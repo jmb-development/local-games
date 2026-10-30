@@ -15,6 +15,8 @@ final class HostMatch {
     var lastPublic: Data?
     var lastPrivate: [PlayerID: Data] = [:]
     var localRuntime: (any ClientGameRuntime)?
+    /// Computer players' runtimes, by seat.
+    var bots: [PlayerID: any BotRuntime] = [:]
     var tickLoop: Task<Void, Never>?
     var scheduledTick: Task<Void, Never>?
     var scheduledTickDelay: TimeInterval?
@@ -32,6 +34,8 @@ final class HostMatch {
     }
 
     func cancelTimers() {
+        for bot in bots.values { bot.stop() }
+        bots = [:]
         tickLoop?.cancel()
         tickLoop = nil
         scheduledTick?.cancel()
@@ -44,6 +48,7 @@ final class HostMatch {
 enum InputSource {
     case host
     case peer(PeerID)
+    case bot(PlayerID)
     case system
 }
 
@@ -61,7 +66,11 @@ extension HostSession {
 
     /// Applies a `.tick(elapsed:)` to the running match immediately (tests).
     public func debugTick(elapsed: TimeInterval) {
-        pump.perform { [weak self] in self?.apply(.tick(elapsed: elapsed), source: .system) }
+        pump.perform { [weak self] in
+            guard let self, let m = self.match else { return }
+            self.apply(.tick(elapsed: elapsed), source: .system)
+            self.tickBots(m, elapsed: elapsed)
+        }
     }
 
     /// The delay of the pending `.scheduleTick`, if one is waiting.
@@ -129,7 +138,9 @@ extension HostSession {
         m.localRuntime = local
         match = m
         phase = .playing(game: game, runtime: local)
+        seatBots(m, seed: seed)
         deliverLocal(m, publicView: nil, privateView: nil)   // lets protocol games emit their first auto actions
+        for p in players { m.bots[p.id]?.start() }
         if let result = runtime.result {
             finish(m, result: result)
             return
@@ -155,9 +166,44 @@ extension HostSession {
         m.cancelTimers()
         m.localRuntime?.sendAction = { _ in }
         send(.gameOver(result), to: activePeers(m))
+        onMatchFinished?(m.game, result)
         phase = .gameOver(game: m.game, result: result)
         lobby.isGameInProgress = false
         publishLobby()
+    }
+
+    // MARK: - Computer players
+
+    /// Creates a runtime for every computer player in the match, fed from the views just computed.
+    private func seatBots(_ m: HostMatch, seed: UInt64) {
+        guard let pub = m.lastPublic else { return }
+        let clock = makeBotClock()
+        for (index, p) in m.players.enumerated() where p.isBot {
+            let skill = botSkills[p.id] ?? .medium
+            let botSeed = seed &+ UInt64(index + 1) &* 0x9E37_79B9_7F4A_7C15
+            do {
+                guard let bot = try m.game.makeBotRuntime(.init(me: p.id, players: m.players, skill: skill, seed: botSeed),
+                                                          clock: clock, publicView: pub,
+                                                          privateView: m.lastPrivate[p.id] ?? Data()) else { continue }
+                let id = p.id
+                bot.sendAction = { [weak self, weak m] data in
+                    guard let self, let m else { return }
+                    self.pump.perform { [weak self] in
+                        guard let self, self.match === m, m.active.contains(id) else { return }
+                        self.apply(.action(data, from: id), source: .bot(id))
+                    }
+                }
+                m.bots[id] = bot
+            } catch {
+                NetworkLog.log("host: could not seat bot \(p.id): \(error)")
+            }
+        }
+    }
+
+    /// Real-time games: lets every computer player act on this tick (after its views were delivered).
+    func tickBots(_ m: HostMatch, elapsed: TimeInterval) {
+        guard match === m, !m.isFinished, m.game.info.tickRate != nil else { return }
+        for p in m.players where m.active.contains(p.id) { m.bots[p.id]?.tick(elapsed: elapsed) }
     }
 
     func activePeers(_ m: HostMatch) -> [PeerID] {
@@ -183,6 +229,7 @@ extension HostSession {
     func playerLeftMatch(_ pid: PlayerID) {
         guard let m = match, !m.isFinished, m.active.contains(pid) else { return }
         m.active.remove(pid)
+        m.bots.removeValue(forKey: pid)?.stop()
         apply(.playerLeft(pid), source: .system)
         guard match === m, !m.isFinished else { return }
         // Nobody left to play with: end it rather than leave the host stuck.
@@ -223,8 +270,11 @@ extension HostSession {
     /// broadcast immediately.
     private func coalescesIntoTick(_ input: GameInput<Data>, source: InputSource, match m: HostMatch,
                                    effects: [GameEffect], result: GameResult?) -> Bool {
-        guard case .action = input, case .peer = source, m.tickLoop != nil else { return false }
-        return effects.isEmpty && result == nil
+        guard case .action = input, m.tickLoop != nil else { return false }
+        switch source {
+        case .peer, .bot: return effects.isEmpty && result == nil
+        case .host, .system: return false
+        }
     }
 
     private func reject(_ message: String, source: InputSource, match m: HostMatch) {
@@ -234,6 +284,8 @@ extension HostSession {
             feedback.toast(message, style: .error)
         case let .peer(peer):
             send(.actionRejected(message: message), to: [peer])
+        case let .bot(id):
+            m.bots[id]?.actionRejected(message)
         case .system:
             NetworkLog.log("host: system input rejected: \(message)")
         }
@@ -263,6 +315,7 @@ extension HostSession {
         }
         let connected = Set(transport.connectedPeers)
         var localPriv: Data?, localPub: Data?
+        var botPriv: [PlayerID: Data] = [:]
         for p in m.players where m.active.contains(p.id) {
             guard let priv = try? m.runtime.privateViewData(for: p.id) else {
                 NetworkLog.log("host: could not encode private view for \(p.id)")
@@ -272,6 +325,8 @@ extension HostSession {
             m.lastPrivate[p.id] = priv
             if p.id == me.id {
                 if changed { localPriv = priv }
+            } else if m.bots[p.id] != nil {
+                if changed { botPriv[p.id] = priv }
             } else if changed || resend, let peer = peerOfPlayer[p.id] {
                 send(.privateView(priv, seq: seq), to: [peer], mode: mode, connected: connected)
             }
@@ -287,6 +342,16 @@ extension HostSession {
             NetworkLog.log("host: could not encode public view")
         }
         if localPub != nil || localPriv != nil { deliverLocal(m, publicView: localPub, privateView: localPriv) }
+        for p in m.players {
+            guard let bot = m.bots[p.id], m.active.contains(p.id), match === m else { continue }
+            let priv = botPriv[p.id]
+            guard localPub != nil || priv != nil else { continue }
+            do {
+                try bot.receive(publicView: localPub, privateView: priv)
+            } catch {
+                NetworkLog.log("host: bot \(p.id) rejected views: \(error)")
+            }
+        }
     }
 
     /// Feeds the host's own runtime and queues any auto actions it returns.
@@ -359,7 +424,11 @@ extension HostSession {
                 last = now
                 // After a long suspension (app backgrounded) don't fire a burst of catch-up ticks.
                 if (now - next).timeInterval > interval * 3 { next = now }
-                self.pump.perform { [weak self] in self?.apply(.tick(elapsed: elapsed), source: .system) }
+                self.pump.perform { [weak self] in
+                    guard let self else { return }
+                    self.apply(.tick(elapsed: elapsed), source: .system)
+                    self.tickBots(m, elapsed: elapsed)
+                }
             }
         }
     }

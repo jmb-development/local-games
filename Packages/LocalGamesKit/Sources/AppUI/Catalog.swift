@@ -1,31 +1,46 @@
 import Foundation
 import GameCore
 
-/// Home-screen filtering: by category chip and/or by how many people want to play.
+/// Home-screen filtering: by category chip, "vs Computer" and/or by how many people want to play.
 public struct CatalogFilter: Hashable, Sendable {
-    /// Only games in this category (`nil` = all). `.solo` also matches any game playable by one person.
+    /// Only games in this category (`nil` = all). `.solo` also matches any game one person can play, alone or
+    /// against computer opponents (`GameInfo.canPlayAlone`).
     public var category: GameCategory?
-    /// Only games that support exactly this many players (`nil` = any).
+    /// Only games that support exactly this many players (`nil` = any). 1 ("Just me") also matches games with
+    /// computer opponents.
     public var playerCount: Int?
+    /// Only games with computer opponents (`GameInfo.supportsBots`).
+    public var computerOpponents: Bool
 
     /// Creates a filter; the defaults match every game.
-    public init(category: GameCategory? = nil, playerCount: Int? = nil) {
+    public init(category: GameCategory? = nil, playerCount: Int? = nil, computerOpponents: Bool = false) {
         self.category = category
         self.playerCount = playerCount
+        self.computerOpponents = computerOpponents
     }
 
     /// True when no criteria are set.
-    public var isEmpty: Bool { category == nil && playerCount == nil }
+    public var isEmpty: Bool { category == nil && playerCount == nil && !computerOpponents }
 
     /// True when `info` passes every criterion.
     public func matches(_ info: GameInfo) -> Bool {
+        if computerOpponents && !info.supportsBots { return false }
         if let category {
-            let inCategory = info.categories.contains(category) || (category == .solo && info.supportsSolo)
+            let inCategory = info.categories.contains(category) || (category == .solo && info.canPlayAlone)
             if !inCategory { return false }
         }
+        // One person can play any game with computer opponents, whatever its own minimum.
+        if playerCount == 1 { return info.canPlayAlone }
         // Plain comparisons, not a ClosedRange: a GameInfo mutated or decoded with min > max must not trap.
         if let n = playerCount, n < info.minPlayers || n > info.maxPlayers { return false }
         return true
+    }
+
+    /// True when the filter is about playing alone ("vs Computer", the Solo chip or "Just me") and `info` is
+    /// only playable alone against the computer, so tapping its card should open the computer setup directly.
+    public func wantsComputer(for info: GameInfo) -> Bool {
+        let alone = computerOpponents || category == .solo || playerCount == 1
+        return alone && info.supportsBots && !info.supportsSolo
     }
 
     /// The matching games, in their original order.
@@ -44,6 +59,9 @@ public struct CatalogFilter: Hashable, Sendable {
 public extension GameInfo {
     /// True when one person can play it (offers "Play solo").
     var supportsSolo: Bool { minPlayers == 1 }
+
+    /// True when one person can play it on their own: solo, or against computer opponents.
+    var canPlayAlone: Bool { supportsSolo || supportsBots }
 
     /// True when it can be hosted for several phones (offers "Host this game").
     var supportsMultiplayer: Bool { maxPlayers > 1 }

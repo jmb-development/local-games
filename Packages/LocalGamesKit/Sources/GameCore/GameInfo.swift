@@ -2,6 +2,8 @@ import Foundation
 
 public enum GameCategory: String, Codable, Sendable, CaseIterable, Hashable {
     case cards
+    /// Turn-based strategy on a board (Chess, Tic-Tac-Toe).
+    case board
     case party
     case socialDeduction
     case realtime
@@ -11,6 +13,7 @@ public enum GameCategory: String, Codable, Sendable, CaseIterable, Hashable {
     public var title: String {
         switch self {
         case .cards: return "Cards"
+        case .board: return "Board"
         case .party: return "Party"
         case .socialDeduction: return "Social Deduction"
         case .realtime: return "Real-time"
@@ -23,6 +26,7 @@ public enum GameCategory: String, Codable, Sendable, CaseIterable, Hashable {
     public var symbol: String {
         switch self {
         case .cards: return "suit.spade.fill"
+        case .board: return "rectangle.split.3x3.fill"
         case .party: return "party.popper.fill"
         case .socialDeduction: return "theatermasks.fill"
         case .realtime: return "bolt.fill"
@@ -59,6 +63,9 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     /// latest-state input that is re-sent on a heartbeat and carries its own sequence number; one-shot actions
     /// (turns, card plays, pause) must stay reliable or taps would be silently lost.
     public var sendsActionsUnreliably: Bool
+    /// Computer-opponent support, or `nil` when the game has no bots. Never set this by hand: `AnyGame` fills it
+    /// in from the game's `BotPlayable` conformance (`BotPlayable.botSupport`).
+    public var botSupport: BotSupport?
 
     public init(id: String, title: String, tagline: String, rules: String, symbol: String,
                 categories: [GameCategory], minPlayers: Int, maxPlayers: Int, minimumAge: Int = 7,
@@ -82,4 +89,6 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
 
     public var isSolo: Bool { maxPlayers == 1 }
     public var isRealtime: Bool { tickRate != nil }
+    /// True when computer players can take seats in this game (see `BotPlayable`).
+    public var supportsBots: Bool { botSupport != nil }
 }

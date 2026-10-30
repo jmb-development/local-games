@@ -124,6 +124,9 @@ public enum Werewolf: GameDefinition {
         public static let night: TimeInterval = 45
         public static let dawn: TimeInterval = 5
         public static let discussion: TimeInterval = 120
+        /// The discussion when at most one living player is a person (the rest are computer players, who can't
+        /// talk): long enough to study the vote record, short enough not to sit and wait.
+        public static let quietDiscussion: TimeInterval = 15
         public static let voting: TimeInterval = 45
         public static let verdict: TimeInterval = 6
         /// A tick this close to the deadline counts as on time.
@@ -174,6 +177,9 @@ public enum Werewolf: GameDefinition {
         /// True once the first phase timer has been scheduled. `initialState` cannot return effects, so the
         /// role-reveal timer is started by the first `.startClock` (sent automatically by every client) or "Got it".
         public var clockStarted = false
+        /// Computer players (`PlayerInfo.isBot`). They can't discuss, which shortens the day when they are nearly
+        /// the only ones left alive.
+        public var computers: Set<PlayerID> = []
     }
 
     public enum Action: Codable, Sendable, Hashable {
@@ -291,6 +297,7 @@ public enum Werewolf: GameDefinition {
         var state = State(seats: seats, names: names, roles: roles, alive: Set(seats),
                           hostID: seats.first ?? PlayerID("host"), rng: rng)
         state.log = ["Welcome to the village. Peek at your role in secret."]
+        state.computers = Set(players.filter(\.isBot).map(\.id))
         if let winner = winningTeam(state) { _ = endGame(&state, winner: winner) }
         return state
     }

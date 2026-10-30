@@ -8,15 +8,27 @@ private hand. Built for iOS 26 and designed for iOS 27 with Apple's Liquid Glass
 
 | Game | Players | Age | Category | Notes |
 | --- | --- | --- | --- | --- |
-| Crazy Eights | 2–6 | 6+ | Cards, kids | Classic match-the-suit; 8s are wild |
-| Cheat | 2–8 | 7+ | Cards, party | Bluff, call CHEAT!, or say "I believe you" to keep it moving |
-| Texas Hold'em | 2–6 | 12+ | Cards, party | No-limit tournament dealt with **mental poker**: no phone, not even the host, can see or rig a card; every hand is verified afterwards |
-| Werewolf | 4–8 | 8+ | Social deduction, party | The app narrates: nobody moderates, nobody closes their eyes |
-| Racing | 1–6 | 6+ | Real-time, kids, solo | Arcade racer (3D chase view, or 2D top-down) at 30 Hz with client-side prediction; hold or slide a thumb on the arrows to steer; solo = time trial |
-| Reflex | 2–8 | 6+ | Party, kids | Five rounds drawn at random from six micro-games: Green Light, Odd One Out, Quick Math, Colour Word, Tap Frenzy, Simon. Each phone times its own reactions, so the host has no network advantage |
-| Memory Match | 1–6 | 4+ | Kids, solo, party | Shared grid of SF Symbol picture pairs, themes change every match |
+| Crazy Eights | 2–6 | 6+ | Cards, kids | Classic match-the-suit; 8s are wild. Computer opponents count the discards, track missing suits and save their 8s |
+| Cheat | 2–8 | 7+ | Cards, party | Bluff, call CHEAT!, or say "I believe you" to keep it moving. Computer opponents count cards, bluff with their spare ranks and call what can't be true (vs Computer seats at least 3 of them: smaller tables can run for an hour) |
+| Texas Hold'em | 2–6 | 12+ | Cards, party | No-limit tournament dealt with **mental poker**: no phone, not even the host, can see or rig a card; every hand is verified afterwards. Computer opponents estimate equity by simulation, read pot odds and learn each opponent's habits |
+| Werewolf | 4–8 | 8+ | Social deduction, party | The app narrates: nobody moderates, nobody closes their eyes. Computer players can't talk, so they act and vote from the public record (a lone person gets a 15 s day and quicker turns) |
+| Racing | 1–6 | 6+ | Real-time, kids, solo | Arcade racer (3D chase view, or 2D top-down) at 30 Hz with client-side prediction; hold or slide a thumb on the arrows to steer; solo = time trial. Computer drivers follow a racing line and overtake |
+| Reflex | 2–8 | 6+ | Party, kids | Five rounds drawn at random from six micro-games: Green Light, Odd One Out, Quick Math, Colour Word, Tap Frenzy, Simon. Each phone times its own reactions, so the host has no network advantage. Computer players have human-like reaction times |
+| Memory Match | 1–6 | 4+ | Kids, solo, party | Shared grid of SF Symbol picture pairs, themes change every match. Computer players remember what they see, more reliably at higher levels |
 | Maze Chase | 1 | 5+ | Solo, real-time | Pac-Man-style maze with four ghost personalities |
-| Tic-Tac-Toe | 2 | 4+ | Kids, party | The reference implementation every other game copies |
+| Chess | 2 | 6+ | Board | Full FIDE rules (castling, en passant, promotion, repetition, fifty-move rule); tap or drag to move. Computer opponent runs a pure-Swift alpha-beta engine, from beginner to full strength |
+| Tic-Tac-Toe | 2 | 4+ | Kids, board, party | The reference implementation every other game copies; reference computer opponent (minimax) |
+
+## Play against the computer
+
+No friends around, or on a plane? Every game with a cpu badge can be played offline against computer opponents
+(airplane mode is fine: no radio, no permissions). Pick **vs Computer** on a game, choose how many opponents and a
+difficulty: **Adaptive** (default) starts gentle and adjusts the computer after every game to keep matches close
+(shown as Computer level 1-20; Easy, Medium, Hard and Expert are levels 3, 9, 15 and 20), or fix it at a preset.
+Quitting a game counts as a loss, so the computer eases off. Werewolf offers presets only, because computer players
+can be on your team there. "Just me", the Solo chip and the vs Computer chip on Home all list these games. Hosts can
+also fill empty seats in a nearby game with computer players. Bots see only what a player sees and play by the same rules. See "Computer players" in
+[ARCHITECTURE.md](ARCHITECTURE.md) to add one to a game.
 
 ## How it is built
 
@@ -34,7 +46,7 @@ private hand. Built for iOS 26 and designed for iOS 27 with Apple's Liquid Glass
 ```
 Packages/LocalGamesKit/Sources/
   GameCore  Cards  MentalPoker  RealtimeKit  Networking  AppUI
-  TicTacToe CrazyEights Cheat HoldEm Werewolf Racing MemoryMatch Reflex MazeChase
+  TicTacToe CrazyEights Cheat HoldEm Werewolf Racing MemoryMatch Reflex MazeChase Chess
   GameCatalog
 App/                      Xcode project, Info.plist, assets, setup guide (App/README.md)
 scripts/test.sh           runs the whole suite on Linux or macOS

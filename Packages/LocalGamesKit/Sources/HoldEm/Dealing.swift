@@ -107,6 +107,18 @@ extension HoldEm {
 
     public static func makeLocalState(me: PlayerID, players: [PlayerInfo]) -> LocalState { LocalState() }
 
+    /// Tests only: when set (and the table uses a test group), every phone derives its per-hand secrets from this
+    /// seed, its id and the hand id instead of the system's secure RNG, so a seeded headless match deals the same
+    /// cards every time. Ignored on the production group.
+    static var testSecretsSeed: UInt64?
+
+    /// FNV-1a: a hash that is the same on every run (unlike `Hasher`).
+    static func stableHash(_ text: String) -> UInt64 {
+        var h: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in text.utf8 { h = (h ^ UInt64(byte)) &* 0x100_0000_01B3 }
+        return h
+    }
+
     /// Protocol steps for this phone. Reads only the private view (see the comment at the top of this file).
     public static func autoActions(local: inout LocalState, me: PlayerID,
                                    publicView: PublicView, privateView: PrivateView) -> [Action] {
@@ -122,7 +134,13 @@ extension HoldEm {
            let ready = local.deckClient.record(message, for: round, state: deck) {
             out.append(.deck(ready))
         }
-        out += local.deckClient.messages(me: id, state: deck, deferringRounds: true).map(Action.deck)
+        if configuration != .standard, let base = testSecretsSeed {
+            // Tests only (never on the production group): reproducible secrets, so seeded matches replay exactly.
+            var rng = GameRNG(seed: base ^ stableHash(id + "|" + deck.handID))
+            out += local.deckClient.messages(me: id, state: deck, deferringRounds: true, using: &rng).map(Action.deck)
+        } else {
+            out += local.deckClient.messages(me: id, state: deck, deferringRounds: true).map(Action.deck)
+        }
         if privateView.releaseKeys, let release = local.deckClient.releaseMessage(me: id, state: deck) {
             out.append(.deck(release))
         }

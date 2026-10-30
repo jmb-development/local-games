@@ -16,6 +16,14 @@ struct GameCardView: View {
                     .frame(height: 48)
                     .accessibilityHidden(true)
                 Spacer(minLength: 4)
+                if info.supportsBots {
+                    Image(systemName: "cpu")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(tint)
+                        .padding(5)
+                        .background(tint.opacity(0.15), in: .circle)
+                        .accessibilityHidden(true)
+                }
                 InfoPill(text: info.ageText, tint: tint)
             }
             Text(info.title)
@@ -49,7 +57,8 @@ struct GameCardView: View {
         }
         .contentShape(.rect(cornerRadius: AppTheme.cornerRadius))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(info.title). \(info.tagline). \(info.playersText), \(info.minutesText), ages \(info.ageText)"))
+        .accessibilityLabel(Text("\(info.title). \(info.tagline). \(info.playersText), \(info.minutesText), ages \(info.ageText)"
+                                 + (info.supportsBots ? ". Play against the computer" : "")))
         .accessibilityAddTraits(.isButton)
     }
 
@@ -108,11 +117,12 @@ struct RulesSheet: View {
     }
 }
 
-/// Game details from the catalog with "Host this game" and/or "Play solo".
+/// Game details from the catalog with "Host this game", "vs Computer" and/or "Play solo".
 struct GameDetailSheet: View {
     let game: AnyGame
     let onHost: () -> Void
     let onSolo: () -> Void
+    let onComputer: () -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -150,12 +160,22 @@ struct GameDetailSheet: View {
                             }
                             .buttonStyle(.bigPrimary(tint: tint))
                         }
-                        if info.supportsSolo {
-                            Button(action: onSolo) {
-                                Label("Play solo", systemImage: "person.fill")
+                        if info.supportsBots || info.supportsSolo {
+                            HStack(spacing: 10) {
+                                if info.supportsBots {
+                                    Button(action: onComputer) {
+                                        Label("vs Computer", systemImage: "cpu")
+                                    }
+                                    .buttonStyle(PrimaryButtonStyle(tint: Color(paletteIndex: 4)))
+                                }
+                                if info.supportsSolo {
+                                    Button(action: onSolo) {
+                                        Label("Play solo", systemImage: "person.fill")
+                                    }
+                                    .buttonStyle(info.supportsMultiplayer ? PrimaryButtonStyle(tint: Color(paletteIndex: 2))
+                                                                          : PrimaryButtonStyle(tint: tint))
+                                }
                             }
-                            .buttonStyle(info.supportsMultiplayer ? PrimaryButtonStyle(tint: Color(paletteIndex: 2))
-                                                                  : PrimaryButtonStyle(tint: tint))
                         }
                     }
                 }

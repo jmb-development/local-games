@@ -7,7 +7,9 @@ import GameCore
 struct HomeView: View {
     @Bindable var model: AppModel
     @State private var detailGame: AnyGame?
-    /// What to do once the detail sheet has finished dismissing (presenting a cover mid-dismissal can fail).
+    /// The game whose "vs Computer" setup sheet is open.
+    @State private var computerGame: AnyGame?
+    /// What to do once a sheet has finished dismissing (presenting a cover mid-dismissal can fail).
     @State private var afterDetail: (() -> Void)?
     @State private var editingProfile = false
     @State private var tapTick = 0
@@ -17,7 +19,8 @@ struct HomeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HomeHeader(profile: model.profile) { editingProfile = true }
-                CategoryChips(categories: model.categories, selection: $model.filter.category)
+                CategoryChips(categories: model.categories, showsComputerChip: !model.botGames.isEmpty,
+                              filter: $model.filter)
                 gameGrid
             }
             .padding(.bottom, 24)
@@ -31,7 +34,14 @@ struct HomeView: View {
         .sheet(item: $detailGame, onDismiss: runAfterDetail) { game in
             GameDetailSheet(game: game,
                             onHost: { close(then: { model.path.append(.hostSetup(gameID: game.id)) }) },
-                            onSolo: { close(then: { _ = model.playSolo(game) }) })
+                            onSolo: { close(then: { _ = model.playSolo(game) }) },
+                            onComputer: { close(then: { computerGame = game }) })
+        }
+        .sheet(item: $computerGame, onDismiss: runAfterDetail) { game in
+            ComputerSetupSheet(model: model, game: game) { opponents, difficulty in
+                afterDetail = { _ = model.playVsComputer(game, opponents: opponents, difficulty: difficulty) }
+                computerGame = nil
+            }
         }
         .sheet(isPresented: $editingProfile) { ProfileEditorSheet(model: model) }
         .sensoryFeedback(.impact(weight: .light), trigger: tapTick)
@@ -71,9 +81,16 @@ struct HomeView: View {
                 ForEach(games) { game in
                     Button {
                         tapTick += 1
-                        detailGame = game
+                        // Browsing for something to play alone: go straight to the computer setup.
+                        if model.filter.wantsComputer(for: game.info) { computerGame = game } else { detailGame = game }
                     } label: {
                         GameCardView(info: game.info)
+                    }
+                    .contextMenu {
+                        if game.supportsBots {
+                            Button("Play vs Computer", systemImage: "cpu") { computerGame = game }
+                        }
+                        Button("Details", systemImage: "info.circle") { detailGame = game }
                     }
                     .buttonStyle(.plain)
                 }
@@ -149,7 +166,7 @@ private struct HomeHeader: View {
             Text("Let's play!")
                 .font(.largeTitle.weight(.heavy))
                 .fontDesign(.rounded)
-            Text("Phones nearby connect to each other. No internet needed.")
+            Text("Phones nearby connect to each other, or play the computer anywhere. No internet needed.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button {
@@ -189,18 +206,34 @@ private struct HomeHeader: View {
     }
 }
 
-/// "All" plus one chip per category; the selected chip is tinted glass.
+/// "All", "vs Computer" (games with computer opponents) and one chip per category; the selected chip is tinted
+/// glass. Exactly one chip is selected at a time.
 private struct CategoryChips: View {
     let categories: [GameCategory]
-    @Binding var selection: GameCategory?
+    let showsComputerChip: Bool
+    @Binding var filter: CatalogFilter
 
     var body: some View {
         ScrollView(.horizontal) {
             GlassEffectContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    chip(title: "All", symbol: "square.grid.2x2.fill", value: nil, colorIndex: 1)
+                    chip(title: "All", symbol: "square.grid.2x2.fill", isOn: filter.category == nil && !filter.computerOpponents,
+                         colorIndex: 1) {
+                        filter.category = nil
+                        filter.computerOpponents = false
+                    }
+                    if showsComputerChip {
+                        chip(title: "vs Computer", symbol: "cpu", isOn: filter.computerOpponents, colorIndex: 0) {
+                            filter.category = nil
+                            filter.computerOpponents = true
+                        }
+                    }
                     ForEach(Array(categories.enumerated()), id: \.element) { index, category in
-                        chip(title: category.title, symbol: category.symbol, value: category, colorIndex: index + 2)
+                        chip(title: category.title, symbol: category.symbol,
+                             isOn: filter.category == category && !filter.computerOpponents, colorIndex: index + 2) {
+                            filter.category = category
+                            filter.computerOpponents = false
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -208,14 +241,12 @@ private struct CategoryChips: View {
             }
         }
         .scrollIndicators(.hidden)
-        .sensoryFeedback(.selection, trigger: selection)
+        .sensoryFeedback(.selection, trigger: filter.category)
+        .sensoryFeedback(.selection, trigger: filter.computerOpponents)
     }
 
-    private func chip(title: String, symbol: String, value: GameCategory?, colorIndex: Int) -> some View {
-        let isOn = selection == value
-        return Button {
-            selection = value
-        } label: {
+    private func chip(title: String, symbol: String, isOn: Bool, colorIndex: Int, select: @escaping () -> Void) -> some View {
+        Button(action: select) {
             Label(title, systemImage: symbol)
                 .font(.subheadline.weight(.semibold))
                 .fontDesign(.rounded)

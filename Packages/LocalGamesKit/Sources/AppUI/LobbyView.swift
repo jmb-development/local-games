@@ -30,7 +30,7 @@ struct LobbyView: View {
                         .font(.subheadline.weight(.semibold))
                 }
             }
-            if host != nil, lobby.maxPlayers > 1, lobby.players.count == 1, aloneForAWhile {
+            if host != nil, lobby.maxPlayers > 1, humanCount == 1, aloneForAWhile {
                 Section {
                     LocalNetworkHelpCard(title: "Friends can't find your game?")
                         .listRowBackground(Color.clear)
@@ -44,25 +44,43 @@ struct LobbyView: View {
             }
             Section {
                 ForEach(lobby.players) { player in
-                    LobbyPlayerRow(player: player, isHost: player.id == lobby.hostID, isMe: player.id == session.me.id)
+                    LobbyPlayerRow(player: player, isHost: player.id == lobby.hostID, isMe: player.id == session.me.id,
+                                   skillLabel: host?.botSkills[player.id].map(BotDifficulty.label(for:)))
                         .swipeActions(edge: .trailing) {
                             if host != nil && player.id != session.me.id {
-                                Button("Remove", systemImage: "person.fill.xmark", role: .destructive) { kickTarget = player }
+                                Button("Remove", systemImage: "person.fill.xmark", role: .destructive) { remove(player) }
                             }
                         }
                         .contextMenu {
+                            if let host, player.isBot {
+                                Picker("Difficulty", selection: Binding(
+                                    get: { host.botSkills[player.id] ?? .medium },
+                                    set: { host.setBotSkill(player.id, $0) })) {
+                                    ForEach(difficultyOptions, id: \.option) { row in
+                                        Label(row.option == .adaptive ? "Adaptive (\(BotDifficulty.label(for: row.skill)))" : row.option.title,
+                                              systemImage: row.option.symbol)
+                                            .tag(row.skill)
+                                    }
+                                }
+                            }
                             if host != nil && player.id != session.me.id {
-                                Button("Remove from session", systemImage: "person.fill.xmark", role: .destructive) {
-                                    kickTarget = player
+                                Button(player.isBot ? "Remove computer player" : "Remove from session",
+                                       systemImage: "person.fill.xmark", role: .destructive) {
+                                    remove(player)
                                 }
                             }
                         }
+                }
+                if let host, canOfferBots(host) {
+                    addBotMenu(host)
                 }
             } header: {
                 Text(LobbyText.playerCount(lobby, game: session.selectedGame?.info))
             } footer: {
                 if host != nil && lobby.players.count < lobby.maxPlayers {
-                    Text("Friends nearby can tap Join a game and pick “\(lobby.sessionName)”.")
+                    Text(session.selectedGame?.supportsBots == false
+                         ? "Friends nearby can tap Join a game and pick “\(lobby.sessionName)”."
+                         : "Friends nearby can tap Join a game and pick “\(lobby.sessionName)”, or fill seats with computer players.")
                 }
             }
         }
@@ -100,14 +118,60 @@ struct LobbyView: View {
                             titleVisibility: .visible, presenting: kickTarget) { player in
             Button("Remove \(player.name)", role: .destructive) { host?.kick(player.id) }
         }
-        .task(id: lobby.players.count == 1) {
+        .task(id: humanCount == 1) {
             aloneForAWhile = false
-            guard host != nil, lobby.players.count == 1 else { return }
+            guard host != nil, humanCount == 1 else { return }
             try? await Task.sleep(for: Self.aloneHelpDelay)
             if !Task.isCancelled { aloneForAWhile = true }
         }
         .sensoryFeedback(.success, trigger: startTick)
         .sensoryFeedback(.impact(weight: .light), trigger: lobby.players.count)
+    }
+
+    private var humanCount: Int { lobby.players.filter { !$0.isBot }.count }
+
+    /// Bots are removed at once; people get a confirmation.
+    private func remove(_ player: PlayerInfo) {
+        if player.isBot { host?.removeBot(player.id) } else { kickTarget = player }
+    }
+
+    /// "Add computer player" shows while a seat is free and the chosen game (if any) has computer players.
+    private func canOfferBots(_ host: HostSession) -> Bool {
+        guard host.canAddBot, phaseAllowsEditing else { return false }
+        if let game = session.selectedGame { return game.supportsBots && lobby.players.count < game.info.maxPlayers }
+        return host.games.contains(where: \.supportsBots)
+    }
+
+    private var phaseAllowsEditing: Bool { !lobby.isGameInProgress }
+
+    /// The difficulties the selected game offers with the skill each means here. Adaptive is dropped when its
+    /// stored level equals a preset, so no two rows share a skill (a Picker needs distinct tags).
+    private var difficultyOptions: [(option: BotDifficulty, skill: BotSkill)] {
+        var seen = Set<BotSkill>()
+        let rows = BotDifficulty.choices(for: session.selectedGame?.info).map { option in
+            (option: option, skill: model.botSkill(option, gameID: lobby.selectedGameID))
+        }
+        // Presets first, so a coinciding Adaptive row is the one dropped; then restore the usual order.
+        let kept = (rows.filter { $0.option != .adaptive } + rows.filter { $0.option == .adaptive })
+            .filter { seen.insert($0.skill).inserted }
+        return rows.filter { row in kept.contains { $0.option == row.option } }
+    }
+
+    private func addBotMenu(_ host: HostSession) -> some View {
+        Menu {
+            ForEach(difficultyOptions, id: \.option) { row in
+                Button {
+                    host.addBot(skill: row.skill)
+                } label: {
+                    Label(row.option == .adaptive ? "Adaptive (\(BotDifficulty.label(for: row.skill)))" : row.option.title,
+                          systemImage: row.option.symbol)
+                }
+            }
+        } label: {
+            Label("Add computer player", systemImage: "cpu")
+                .font(.headline)
+                .fontDesign(.rounded)
+        }
     }
 
     @ViewBuilder
@@ -181,11 +245,12 @@ struct LobbyView: View {
     }
 }
 
-/// One player in the lobby list.
+/// One player in the lobby list. Computer players show "Computer" and, for the host, their difficulty.
 private struct LobbyPlayerRow: View {
     let player: PlayerInfo
     let isHost: Bool
     let isMe: Bool
+    var skillLabel: String?
 
     var body: some View {
         HStack(spacing: 14) {
@@ -193,6 +258,11 @@ private struct LobbyPlayerRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.name).font(.headline).fontDesign(.rounded)
                 if isMe { Text("You").font(.caption.weight(.semibold)).foregroundStyle(Color(player: player)) }
+                if player.isBot {
+                    Label(skillLabel.map { "Computer, \($0)" } ?? "Computer", systemImage: "cpu")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer(minLength: 0)
             if isHost {

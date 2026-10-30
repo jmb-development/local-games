@@ -13,6 +13,11 @@ import Observation
 /// running match. Only when the grace runs out does the game see `.playerLeft`. A client that leaves on
 /// purpose says `goodbye` and is removed at once.
 ///
+/// Computer players (`addBot`) are lobby players with no phone (`PlayerInfo.isBot`). They count toward
+/// min/max players, play through the same validated action path as everyone else, never go away or time out,
+/// and stay in the lobby between matches until the host removes them. A human who joins a full lobby takes a
+/// bot's seat. `vsComputer(...)` builds a whole offline session against bots.
+///
 ///     let host = HostSession(transport: transport, me: me, sessionName: "Ava's table", games: GameCatalog.all)
 ///     host.selectGame("tic-tac-toe")
 ///     if host.canStart { host.startGame() }
@@ -58,6 +63,16 @@ public final class HostSession: PlaySession {
     @ObservationIgnored var viewSeq = 0
     @ObservationIgnored var hasLeft = false
     @ObservationIgnored var awayTimers: [PlayerID: Task<Void, Never>] = [:]
+    /// Strength of each computer player in the lobby.
+    public internal(set) var botSkills: [PlayerID: BotSkill] = [:]
+    /// True for a session made by `vsComputer`: offline, the human against bots.
+    public internal(set) var isVsComputer = false
+    /// Makes the clock bots think on, once per match. Tests swap in a `ManualBotClock` to skip think delays.
+    @ObservationIgnored public var makeBotClock: @MainActor () -> any BotClock = { LiveBotClock() }
+    /// Called on the main actor whenever a match finishes with a result (before the game-over phase is
+    /// observed by the UI), e.g. to record a vs-computer result.
+    @ObservationIgnored public var onMatchFinished: ((AnyGame, GameResult) -> Void)?
+    @ObservationIgnored var botNameRNG = GameRNG(seed: UInt64.random(in: .min ... .max))
 
     /// Default `reconnectGrace`: long enough to unlock a phone, answer a message or walk back into range.
     nonisolated public static let defaultReconnectGrace: TimeInterval = 25
@@ -103,6 +118,9 @@ public final class HostSession: PlaySession {
         }
         if n > info.maxPlayers {
             return "\(info.title) allows at most \(info.maxPlayers) player\(info.maxPlayers == 1 ? "" : "s")"
+        }
+        if !game.supportsBots, lobby.players.contains(where: \.isBot) {
+            return "\(info.title) can't be played with computer players yet"
         }
         return nil
     }
@@ -153,11 +171,74 @@ public final class HostSession: PlaySession {
         }
     }
 
+    // MARK: - Computer players
+
+    /// Computer players in the lobby, in seat order.
+    public var bots: [PlayerInfo] { lobby.players.filter(\.isBot) }
+
+    /// Humans in the lobby (the host included).
+    public var humanCount: Int { lobby.players.count - bots.count }
+
+    /// True when another computer player fits: the session is live and the lobby has a free seat.
+    public var canAddBot: Bool { !hasLeft && !lobby.isFull }
+
+    /// Seats a computer player (friendly name, avatar, free colour) and returns it; `nil` when the lobby is full
+    /// or the session ended. Allowed any time; during a match the bot waits for the next one, like a late joiner.
+    @discardableResult
+    public func addBot(skill: BotSkill = .medium) -> PlayerInfo? {
+        guard canAddBot else { return nil }
+        var bot = BotRoster.makePlayer(avoiding: lobby.players, using: &botNameRNG)
+        bot.colorIndex = lobby.freeColorIndex(preferred: nil)
+        var added = false
+        pump.perform { [weak self] in
+            guard let self, !self.hasLeft, !self.lobby.isFull else { return }
+            self.lobby.players.append(bot)
+            self.botSkills[bot.id] = skill
+            self.publishLobby()
+            added = true
+        }
+        return added ? bot : nil
+    }
+
+    /// Removes a computer player (mid-match the game sees `.playerLeft`). Ignores non-bots.
+    public func removeBot(_ id: PlayerID) {
+        guard !hasLeft else { return }
+        pump.perform { [weak self] in
+            guard let self, self.lobby.player(id)?.isBot == true else { return }
+            self.removePlayer(id, toast: nil)
+        }
+    }
+
+    /// Changes a computer player's strength. A bot already playing keeps its strength until the next match.
+    public func setBotSkill(_ id: PlayerID, _ skill: BotSkill) {
+        guard lobby.player(id)?.isBot == true else { return }
+        botSkills[id] = skill
+    }
+
+    /// Changes every computer player's strength (next match).
+    public func setAllBotSkills(_ skill: BotSkill) {
+        for bot in bots { botSkills[bot.id] = skill }
+    }
+
+    /// Gives a bot's seat to a human: removes the last computer player who is not in a running match. Returns
+    /// false if there is none.
+    func makeRoomForHuman() -> Bool {
+        let busy = match.map { $0.isFinished ? [] : $0.active } ?? []
+        guard let bot = lobby.players.last(where: { $0.isBot && !busy.contains($0.id) }) else { return false }
+        removePlayer(bot.id, toast: "\(bot.name) gave their seat to a friend")
+        return true
+    }
+
     /// Removes a player from the session. They are told why and cannot rejoin this session from the same peer.
+    /// Computer players are simply removed.
     public func kick(_ playerID: PlayerID) {
         guard !hasLeft, playerID != me.id else { return }
         pump.perform { [weak self] in
             guard let self else { return }
+            if self.lobby.player(playerID)?.isBot == true {
+                self.removePlayer(playerID, toast: nil)
+                return
+            }
             if self.endAway(playerID) {   // nobody to tell: just give the seat up
                 let name = self.lobby.player(playerID)?.name ?? playerID.rawValue
                 self.removePlayer(playerID, toast: "\(name) was removed")
@@ -262,6 +343,7 @@ public final class HostSession: PlaySession {
         info.name = String(info.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
         if info.name.isEmpty { info.name = "Player" }
         info.avatar = PlayerAvatar.sanitized(info.avatar)
+        info.isBot = false   // only the host seats computer players
 
         if let existing = playerOfPeer[peer] {
             // Re-hello from a known peer: refresh name/avatar, keep identity and colour.
@@ -273,7 +355,7 @@ public final class HostSession: PlaySession {
             publishLobby(except: peer)
             return
         }
-        if info.id == me.id {
+        if info.id == me.id || lobby.player(info.id)?.isBot == true {
             send(.kicked(reason: "Someone with the same player ID is already in this session"), to: [peer])
             return
         }
@@ -295,7 +377,7 @@ public final class HostSession: PlaySession {
             }
             removePlayer(info.id, toast: nil)
         }
-        guard !lobby.isFull else {
+        guard !lobby.isFull || makeRoomForHuman() else {
             send(.kicked(reason: "This session is full"), to: [peer])
             return
         }
@@ -415,6 +497,7 @@ public final class HostSession: PlaySession {
     func removePlayer(_ pid: PlayerID, toast: String?) {
         lobby.players.removeAll { $0.id == pid }
         roundTripTimes[pid] = nil
+        botSkills[pid] = nil
         publishLobby()
         if let toast { feedback.toast(toast) }
         playerLeftMatch(pid)
