@@ -205,6 +205,18 @@ final class RaceClientTests: XCTestCase {
         XCTAssertEqual(client.predictor.rtt, 0.03, accuracy: 1e-9)
         client.receive(Racing.PrivateView(bestLap: nil, place: 1, ack: seq), at: 1.5)   // re-sent copy: no new sample
         XCTAssertEqual(client.predictor.rtt, 0.03, accuracy: 1e-9)
+        // Controls: sent on change, paced otherwise, numbered upwards.
+        let held = CarInput(steer: 1, throttle: 1)
+        guard case let .input(steer, throttle, first)? = client.action(for: held, at: 2) else { return XCTFail() }
+        XCTAssertEqual(steer, 1)
+        XCTAssertEqual(throttle, 1)
+        XCTAssertGreaterThan(first, seq)
+        XCTAssertNil(client.action(for: held, at: 2.05))
+        guard case let .input(_, _, second)? = client.action(for: held, at: 2.11) else { return XCTFail() }
+        XCTAssertEqual(second, first + 1)
+        XCTAssertFalse(client.isOnRoad(car(me, 0, 0)), "the oval's infield is grass")
+        XCTAssertTrue(client.isOnRoad(car(me, 900, 0)))
+        XCTAssertTrue(RaceClient(me: me).isOnRoad(car(me, 0, 0)), "no track yet: assume on the road")
     }
 
     // MARK: Camera
