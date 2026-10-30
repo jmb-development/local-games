@@ -1,0 +1,174 @@
+#if os(iOS)
+import SwiftUI
+import Observation
+import AppUI
+#if canImport(CoreMotion)
+import CoreMotion
+#endif
+
+/// Big, simple controls for small hands: hold anywhere on the lower-left or lower-right of the screen to steer
+/// (arrow glyphs show where), a brake button in the middle (hold longer to reverse), and a tilt-steering toggle.
+/// The car accelerates by itself.
+struct RaceControls: View {
+    @Binding var left: Bool
+    @Binding var right: Bool
+    @Binding var brake: Bool
+    @Binding var tiltOn: Bool
+    let tiltAvailable: Bool
+    let tint: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                ZStack(alignment: .bottom) {
+                    if !tiltOn {
+                        HStack(spacing: 0) {
+                            SteerZone(systemImage: "arrowshape.left.fill", label: "Steer left", alignment: .bottomLeading,
+                                      isPressed: $left, tint: tint)
+                            SteerZone(systemImage: "arrowshape.right.fill", label: "Steer right", alignment: .bottomTrailing,
+                                      isPressed: $right, tint: tint)
+                        }
+                        .transition(.opacity)
+                    }
+                    VStack(spacing: 10) {
+                        if tiltAvailable {
+                            Button {
+                                tiltOn.toggle()
+                            } label: {
+                                Label(tiltOn ? "Tilt on" : "Tilt", systemImage: "iphone.gen3.radiowaves.left.and.right")
+                                    .font(.subheadline.weight(.bold))
+                                    .fontDesign(.rounded)
+                                    .padding(.horizontal, 6)
+                            }
+                            .buttonStyle(.glass)
+                            .tint(tiltOn ? tint : nil)
+                            .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
+                        }
+                        BrakeButton(isPressed: $brake)
+                    }
+                    .padding(.bottom, 20)
+                }
+                .frame(height: max(220, geo.size.height * 0.42))
+            }
+        }
+        .animation(.smooth, value: tiltOn)
+        .onChange(of: tiltOn) { _, on in
+            if on { left = false; right = false }
+        }
+    }
+}
+
+/// A large invisible touch area with a visible glass arrow in its corner. Pressed while any finger is down on it.
+private struct SteerZone: View {
+    let systemImage: String
+    let label: String
+    let alignment: Alignment
+    @Binding var isPressed: Bool
+    let tint: Color
+
+    var body: some View {
+        Rectangle()
+            .fill(.clear)
+            .contentShape(.rect)
+            .overlay(alignment: alignment) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 36, weight: .bold))
+                    .foregroundStyle(isPressed ? Color.white : Color.primary)
+                    .frame(width: 88, height: 88)
+                    .glassEffect(isPressed ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
+                    .scaleEffect(isPressed ? 0.9 : 1)
+                    .padding(20)
+                    .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if !isPressed { isPressed = true } }
+                    .onEnded { _ in isPressed = false }
+            )
+            .sensoryFeedback(.impact(weight: .light), trigger: isPressed) { _, new in new }
+            .accessibilityElement()
+            .accessibilityLabel(Text(label))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { isPressed.toggle() }
+    }
+}
+
+/// Hold to brake; keep holding to reverse.
+private struct BrakeButton: View {
+    @Binding var isPressed: Bool
+
+    var body: some View {
+        Label("Brake", systemImage: "hand.raised.fill")
+            .font(.headline.weight(.heavy))
+            .fontDesign(.rounded)
+            .foregroundStyle(isPressed ? Color.white : Color.primary)
+            .frame(width: 128, height: 60)
+            .contentShape(.capsule)
+            .glassEffect(isPressed ? Glass.regular.tint(Color(paletteIndex: 0)) : Glass.regular, in: .capsule)
+            .scaleEffect(isPressed ? 0.94 : 1)
+            .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in if !isPressed { isPressed = true } }
+                    .onEnded { _ in isPressed = false }
+            )
+            .sensoryFeedback(.impact(weight: .medium), trigger: isPressed) { _, new in new }
+            .accessibilityElement()
+            .accessibilityLabel(Text("Brake"))
+            .accessibilityHint(Text("Hold to slow down. Keep holding to back up."))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { isPressed.toggle() }
+    }
+}
+
+/// Optional tilt steering from the device's gravity vector: tilt the phone right (like a wheel) to steer right.
+@MainActor
+@Observable
+final class TiltSteering {
+    /// -1 (full left) … +1 (full right).
+    private(set) var steer: Double = 0
+    let isAvailable: Bool
+    /// Tilt (in g along the screen's x axis) that gives full lock.
+    private let fullLock = 0.45
+    private let deadZone = 0.06
+
+    #if canImport(CoreMotion)
+    @ObservationIgnored private let manager = CMMotionManager()
+    #endif
+
+    init() {
+        #if canImport(CoreMotion)
+        isAvailable = manager.isDeviceMotionAvailable
+        #else
+        isAvailable = false
+        #endif
+    }
+
+    func start() {
+        #if canImport(CoreMotion)
+        guard isAvailable, !manager.isDeviceMotionActive else { return }
+        manager.deviceMotionUpdateInterval = 1.0 / 30
+        manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+            guard let x = motion?.gravity.x else { return }
+            MainActor.assumeIsolated { self?.update(gravityX: x) }
+        }
+        #endif
+    }
+
+    func stop() {
+        #if canImport(CoreMotion)
+        manager.stopDeviceMotionUpdates()
+        #endif
+        steer = 0
+    }
+
+    private func update(gravityX: Double) {
+        let magnitude = max(0, abs(gravityX) - deadZone) / (fullLock - deadZone)
+        let value = (gravityX < 0 ? -1 : 1) * min(magnitude, 1)
+        // Quantise a little so tiny wobbles don't flood the network with "changed" inputs.
+        let quantised = (value * 20).rounded() / 20
+        if quantised != steer { steer = quantised }
+    }
+}
+#endif
