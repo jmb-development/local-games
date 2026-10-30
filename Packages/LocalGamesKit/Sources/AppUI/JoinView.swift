@@ -15,7 +15,7 @@ struct JoinView: View {
         Group {
             if let browser {
                 JoinBrowserContent(browser: browser, flow: flow,
-                                   onJoin: join, onRetry: retry, onCancel: { flow.cancel() })
+                                   onJoin: join, onRetry: retry, onCancel: cancel)
             } else {
                 ProgressView()
             }
@@ -43,6 +43,22 @@ struct JoinView: View {
         browser?.stop()
         browser = nil
         flow.cancel()
+    }
+
+    /// Gives up on the current host. MultipeerConnectivity can't withdraw an invitation, so if one is still
+    /// pending (or the host let us in after we stopped waiting) the browser is replaced: otherwise a late accept
+    /// would leave this phone connected to a host that never gets our hello, and joining another host would
+    /// share that radio session.
+    private func cancel() {
+        flow.cancel()
+        guard let browser, !handedOff else { return }
+        var pending = !browser.connectedPeers.isEmpty
+        if case .inviting = browser.joinState { pending = true }
+        guard pending else { return }
+        browser.stop()
+        let fresh = MultipeerTransport(displayName: model.profile.name, role: .client)
+        fresh.start()
+        self.browser = fresh
     }
 
     private func join(_ host: DiscoveredHost) {

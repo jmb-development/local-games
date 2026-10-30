@@ -29,10 +29,11 @@ public struct Countdown: Hashable, Sendable {
     /// Length of the whole phase in seconds (at least a tiny positive number).
     public let total: TimeInterval
 
-    /// Creates a countdown; NaN and negative inputs are treated as 0.
+    /// Creates a countdown; a non-finite or negative `remaining` is treated as 0. A missing (non-finite or
+    /// non-positive) `total` becomes `remaining`, so the ring is full and still shows the real seconds left.
     public init(remaining: TimeInterval, total: TimeInterval) {
-        let t = total.isFinite && total > 0 ? total : 0.000_001
         let r = remaining.isFinite && remaining > 0 ? remaining : 0
+        let t = total.isFinite && total > 0 ? total : max(r, 0.000_001)
         self.total = t
         self.remaining = min(r, t)
     }
@@ -41,7 +42,11 @@ public struct Countdown: Hashable, Sendable {
     public var fraction: Double { remaining / total }
 
     /// Whole seconds to display, rounded up so "1" shows until the very end.
-    public var displaySeconds: Int { Int(remaining.rounded(.up)) }
+    /// Capped so an absurd (but finite) duration such as 1e300 can't trap the `Int` conversion.
+    public var displaySeconds: Int { Int(min(remaining.rounded(.up), Self.maxDisplaySeconds)) }
+
+    /// Largest number of seconds `displaySeconds` reports (about 31 years).
+    static let maxDisplaySeconds: TimeInterval = 999_999_999
 
     /// True in the last quarter (or last 5 seconds), when the ring turns red and pulses.
     public var isUrgent: Bool { remaining > 0 && (fraction <= 0.25 || remaining <= 5) }

@@ -16,6 +16,18 @@ public struct PlayerProfile: Codable, Hashable, Sendable {
     /// Longest name kept. The host trims names to 24 characters, so this leaves headroom.
     public static let maxNameLength = 20
 
+    private enum CodingKeys: String, CodingKey { case id, name, avatar, favoriteColorIndex }
+
+    /// Decodes a stored profile. Only `id` is required: a profile saved by an older or newer build with a
+    /// missing or mistyped field still loads (and `sanitized()` repairs it), so the player keeps their identity.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(PlayerID.self, forKey: .id)
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
+        avatar = (try? c.decodeIfPresent(String.self, forKey: .avatar)) ?? ""
+        favoriteColorIndex = (try? c.decodeIfPresent(Int.self, forKey: .favoriteColorIndex)) ?? 0
+    }
+
     /// Creates a profile. Use `sanitized()` before saving user input.
     public init(id: PlayerID, name: String, avatar: String, favoriteColorIndex: Int = 0) {
         self.id = id
@@ -45,14 +57,40 @@ public struct PlayerProfile: Codable, Hashable, Sendable {
         return copy
     }
 
-    /// `raw` with surrounding whitespace removed, line breaks turned into spaces, runs of spaces collapsed and
-    /// cut to `maxNameLength` characters; `nil` if nothing printable is left.
+    /// `raw` with surrounding whitespace removed, line breaks turned into spaces, runs of spaces collapsed,
+    /// control and text-direction override characters dropped, and cut to `maxNameLength` characters;
+    /// `nil` if nothing visible is left (e.g. only zero-width spaces).
     public static func sanitizedName(_ raw: String) -> String? {
-        let words = raw.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
+        sanitizedText(raw, maxLength: maxNameLength)
+    }
+
+    /// The cleaning behind `sanitizedName`, with a caller-chosen length (session names allow more).
+    static func sanitizedText(_ raw: String, maxLength: Int) -> String? {
+        // Control characters (NUL, BEL, ESC…) and bidi embeddings/overrides/isolates can corrupt or reorder the
+        // text around the name in other players' UIs. Zero-width joiners stay: emoji sequences need them.
+        var scalars = String.UnicodeScalarView()
+        for s in raw.unicodeScalars {
+            if s.properties.generalCategory == .control, !CharacterSet.whitespacesAndNewlines.contains(s) { continue }
+            if (0x202A...0x202E).contains(s.value) || (0x2066...0x2069).contains(s.value) || s.value == 0x200E
+                || s.value == 0x200F || s.value == 0x061C { continue }
+            scalars.append(s)
+        }
+        let words = String(scalars).components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }
         let joined = words.joined(separator: " ")
-        guard !joined.isEmpty else { return nil }
-        let cut = String(joined.prefix(maxNameLength)).trimmingCharacters(in: .whitespaces)
-        return cut.isEmpty ? nil : cut
+        // Something must actually be drawn: zero-width spaces, joiners or variation selectors alone are invisible.
+        guard joined.unicodeScalars.contains(where: isVisible) else { return nil }
+        let cut = String(joined.prefix(max(1, maxLength))).trimmingCharacters(in: .whitespaces)
+        return cut.unicodeScalars.contains(where: isVisible) ? cut : nil
+    }
+
+    private static func isVisible(_ s: Unicode.Scalar) -> Bool {
+        switch s.properties.generalCategory {
+        case .control, .format, .spaceSeparator, .lineSeparator, .paragraphSeparator,
+             .nonspacingMark, .enclosingMark, .unassigned, .surrogate, .privateUse:
+            return false
+        default:
+            return !s.properties.isVariationSelector
+        }
     }
 
     /// True when `avatar` is exactly one emoji character (what the host accepts and the UI can draw in a circle).
@@ -123,10 +161,17 @@ public protocol ProfileStore: AnyObject {
 }
 
 public extension ProfileStore {
-    /// The saved profile (sanitized), or a freshly generated one that is saved immediately so its ID stays stable.
+    /// The saved profile (sanitized, and re-saved if it needed repair), or a freshly generated one that is saved
+    /// immediately so its ID stays stable. A readable stored ID is never changed (an empty one is replaced).
     func loadOrCreate() -> PlayerProfile {
         if let existing = load() {
-            let clean = existing.sanitized()
+            var clean = existing.sanitized()
+            // An empty ID can't identify anyone (and collides with "no host yet"); that is the one case where a
+            // stored profile gets a new identity.
+            if existing.id.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                var rng = SystemRandomNumberGenerator()
+                clean.id = PlayerProfile.newPlayerID(using: &rng)
+            }
             if clean != existing { save(clean) }
             return clean
         }
