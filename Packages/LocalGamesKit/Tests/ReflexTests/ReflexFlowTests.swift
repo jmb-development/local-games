@@ -9,7 +9,7 @@ final class ReflexFlowTests: ReflexTestCase {
         XCTAssertEqual(info.minPlayers, 2)
         XCTAssertEqual(info.maxPlayers, 8)
         XCTAssertEqual(info.minimumAge, 6)
-        XCTAssertEqual(info.estimatedMinutes, 5)
+        XCTAssertEqual(info.estimatedMinutes, 2)
         XCTAssertEqual(info.categories, [.party, .kids])
         XCTAssertNil(info.tickRate, "event-driven")
         XCTAssertFalse(info.sendsViewsUnreliably)
