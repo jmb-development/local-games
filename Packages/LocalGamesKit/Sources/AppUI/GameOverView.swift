@@ -62,7 +62,7 @@ struct GameOverView: View {
             Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { model.leaveSession() }
             Button("Stay", role: .cancel) {}
         }
-        .sensoryFeedback(iWon ? .success : .impact(weight: .medium), trigger: appeared)
+        .sensoryFeedback(iWon ? SensoryFeedback.success : SensoryFeedback.impact(weight: .medium), trigger: appeared)
         .onAppear { appeared = true }
     }
 
@@ -186,7 +186,7 @@ private struct StandingRowView: View {
             }
         }
         .padding(12)
-        .glassEffect(row.isMe ? .regular.tint(Color(paletteIndex: row.colorIndex).opacity(0.3)) : .regular,
+        .glassEffect(row.isMe ? Glass.regular.tint(Color(paletteIndex: row.colorIndex).opacity(0.3)) : Glass.regular,
                      in: .rect(cornerRadius: 18))
         .accessibilityElement(children: .combine)
     }

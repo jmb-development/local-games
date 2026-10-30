@@ -216,7 +216,7 @@ private struct CategoryChips: View {
                 .frame(minHeight: 44)
         }
         .buttonStyle(.plain)
-        .glassEffect(isOn ? .regular.tint(Color(paletteIndex: colorIndex)).interactive() : .regular.interactive(),
+        .glassEffect(isOn ? Glass.regular.tint(Color(paletteIndex: colorIndex)).interactive() : Glass.regular.interactive(),
                      in: .capsule)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
