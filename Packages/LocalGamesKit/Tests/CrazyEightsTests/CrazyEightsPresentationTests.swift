@@ -10,7 +10,7 @@ final class CrazyEightsPresentationTests: XCTestCase {
 
     func testBadges() throws {
         var s = craftedState(hands: ["2H", "4D 5D", "6S 7S 8S"], top: "9H", drawPile: "KH")
-        try C8.reduce(&s, .playerLeft(s.seats[2]))
+        _ = try C8.reduce(&s, .playerLeft(s.seats[2]))
         let badges = P.badges(for: C8.publicView(s), players: players)
         XCTAssertEqual(badges[PlayerID("p1")], "1 card")
         XCTAssertEqual(badges[PlayerID("p2")], "2 cards")
