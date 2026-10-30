@@ -55,7 +55,7 @@ private struct JoiningView: View {
     var body: some View {
         VStack(spacing: 20) {
             RadarView()
-            Text(hostName.map { "Joining \($0)…" } ?? "Joining…")
+            Text(title)
                 .font(.title2.weight(.bold))
                 .fontDesign(.rounded)
                 .multilineTextAlignment(.center)
@@ -66,6 +66,11 @@ private struct JoiningView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
+    }
+
+    private var title: String {
+        guard let hostName else { return "Joining…" }
+        return "Joining \(hostName)…"
     }
 }
 

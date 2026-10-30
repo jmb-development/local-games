@@ -131,8 +131,12 @@ private struct JoinBrowserContent: View {
             .padding(16)
             .animation(.snappy, value: hosts)
         }
-        .safeAreaBar(edge: .bottom) {
-            if flow.isConnecting, let host = flow.host {
+        .safeAreaBar(edge: .bottom) { joiningBar }
+    }
+
+    @ViewBuilder
+    private var joiningBar: some View {
+        if flow.isConnecting, let host = flow.host {
                 HStack(spacing: 12) {
                     ProgressView()
                     Text("Joining \(host.sessionName)…")
@@ -140,13 +144,12 @@ private struct JoinBrowserContent: View {
                         .lineLimit(2)
                     Spacer(minLength: 0)
                     Button("Cancel", action: onCancel).buttonStyle(.glass)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .glassEffect(.regular, in: .capsule)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .glassEffect(.regular, in: .capsule)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
     }
 
@@ -222,7 +225,7 @@ struct RadarView: View {
                     .stroke(AppTheme.accent.opacity(0.5), lineWidth: 3)
                     .scaleEffect(expanding ? 1 : 0.25)
                     .opacity(expanding ? 0 : 0.9)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 2.4).repeatForever(autoreverses: false)
+                    .animation(reduceMotion ? nil : Animation.easeOut(duration: 2.4).repeatForever(autoreverses: false)
                         .delay(Double(i) * 0.8), value: expanding)
             }
             Image(systemName: "antenna.radiowaves.left.and.right")

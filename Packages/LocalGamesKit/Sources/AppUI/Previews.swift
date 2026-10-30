@@ -68,11 +68,12 @@ private struct PreviewGameView: View {
     var body: some View {
         let view = context.publicView
         let myTurn = view.current == context.me
+        let currentName: String = view.current.map { context.name($0) } ?? "Nobody"
         GameScaffold {
             PlayerStrip(players: context.players, current: view.current, badges: badges(view), me: context.me)
         } table: {
             VStack(spacing: 24) {
-                TurnBanner(text: myTurn ? "Your turn!" : "\(view.current.map { context.name($0) } ?? "Nobody")'s turn",
+                TurnBanner(text: myTurn ? "Your turn!" : "\(currentName)'s turn",
                            isMyTurn: myTurn)
                 CountdownRing(remaining: 7, total: 20)
                 Button("Bump!") { context.send(.bump) }

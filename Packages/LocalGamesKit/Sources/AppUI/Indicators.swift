@@ -39,7 +39,7 @@ public struct TurnBanner: View {
         .foregroundStyle(isMyTurn ? Color.white : Color.primary)
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
-        .glassEffect(isMyTurn ? .regular.tint(tint ?? AppTheme.accent) : .regular, in: .capsule)
+        .glassEffect(isMyTurn ? Glass.regular.tint(tint ?? AppTheme.accent) : Glass.regular, in: .capsule)
         .animation(.snappy, value: text)
         .animation(.snappy, value: isMyTurn)
         .accessibilityElement(children: .combine)
@@ -111,12 +111,15 @@ public struct ConfettiView: View {
 
     /// The view content.
     public var body: some View {
+        // Plain Sendable copies, so the timeline/canvas closures never touch the view's main-actor state.
+        let startDate = start
+        let pieces = particles
         Group {
             if !reduceMotion && !finished {
                 TimelineView(.animation) { timeline in
                     Canvas { context, size in
-                        let t = timeline.date.timeIntervalSince(start)
-                        for p in particles {
+                        let t = timeline.date.timeIntervalSince(startDate)
+                        for p in pieces {
                             guard let pos = p.position(at: t) else { continue }
                             var ctx = context
                             ctx.translateBy(x: pos.x * size.width, y: pos.y * size.height)

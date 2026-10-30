@@ -31,7 +31,9 @@ public struct ToastOverlay: View {
         .padding(.top, 4)
         .frame(maxWidth: .infinity)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: shown)
-        .sensoryFeedback(trigger: latestErrorID) { old, new in (new ?? 0) > (old ?? 0) ? .error : nil }
+        .sensoryFeedback(trigger: latestErrorID) { old, new -> SensoryFeedback? in
+            (new ?? 0) > (old ?? 0) ? SensoryFeedback.error : nil
+        }
         .task(id: session.toasts) { await expireToasts() }
     }
 
@@ -65,7 +67,7 @@ private struct ToastBubble: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .glassEffect(isError ? .regular.tint(Color(paletteIndex: 0).opacity(0.25)) : .regular, in: .capsule)
+        .glassEffect(isError ? Glass.regular.tint(Color(paletteIndex: 0).opacity(0.25)) : Glass.regular, in: .capsule)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(Text("Dismiss"))
