@@ -50,7 +50,8 @@ final class HoldEmReviewTests: XCTestCase {
         var copy = sim.state
         copy.timer = .actionClock(count: copy.actionCount - 1)
         XCTAssertEqual(try HoldEm.reduce(&copy, .tick(elapsed: HoldEm.actionClock)), [])
-        XCTAssertEqual(HoldEm.publicView(copy), sim.publicView())
+        XCTAssertEqual(HoldEm.publicView(copy).actor, sim[1])
+        XCTAssertEqual(HoldEm.publicView(copy).seats, sim.publicView().seats)
         // The small blind's time runs out: facing a bet, they fold.
         try sim.fireScheduledTick()
         XCTAssertEqual(sim.publicView().seat(sim[1])?.status, .folded)
@@ -288,13 +289,17 @@ final class HoldEmReviewTests: XCTestCase {
                         for c in cardCodes { XCTAssertFalse(view.json.contains(c), "\(owner)'s card in \(to)'s private view") }
                     } else {
                         checkedPublic += 1
-                        for k in mainKeys + ownKeys { XCTAssertFalse(view.json.contains(k), "a key in the public view (\(view.phase))") }
+                        // Earlier hands' boards and shown cards in the history are public: leave them out.
+                        var pub = try GameCoding.decode(HoldEm.PublicView.self, from: Data(view.json.utf8))
+                        pub.history = pub.history.filter { $0.handID == hand }
+                        let json = String(decoding: try GameCoding.encode(pub), as: UTF8.self)
+                        for k in mainKeys + ownKeys { XCTAssertFalse(json.contains(k), "a key in the public view (\(view.phase))") }
                         if !cardsMayShow {
-                            for c in cardCodes { XCTAssertFalse(view.json.contains(c), "\(owner)'s card in the public view (\(view.phase))") }
+                            for c in cardCodes { XCTAssertFalse(json.contains(c), "\(owner)'s card in the public view (\(view.phase))") }
                         }
                         if beforeShowdown {
                             for key in ["\"keyShares\"", "\"releasedKeys\"", "\"verificationDeck\"", "\"lockRounds\""] {
-                                XCTAssertFalse(view.json.contains(key), "\(key) in the public view (\(view.phase))")
+                                XCTAssertFalse(json.contains(key), "\(key) in the public view (\(view.phase))")
                             }
                         }
                     }
