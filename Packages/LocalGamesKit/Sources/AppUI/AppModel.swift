@@ -1,0 +1,188 @@
+import Foundation
+import GameCore
+import Networking
+import Observation
+
+/// Screens pushed on the home navigation stack.
+public enum AppRoute: Hashable, Sendable {
+    /// Name the session (optionally with a game already chosen), then open the lobby.
+    case hostSetup(gameID: String?)
+    /// Browse for nearby hosts.
+    case join
+}
+
+/// The session currently on screen. Identifiable so it can drive `fullScreenCover(item:)`.
+public struct ActiveSession: Identifiable {
+    /// Unique per session started in this app run.
+    public let id: Int
+    /// The live session (a `HostSession` or `ClientSession`).
+    public let session: any PlaySession
+
+    /// The session as a host, if this device hosts it.
+    @MainActor public var host: HostSession? { session as? HostSession }
+    /// The session as a client, if this device joined it.
+    @MainActor public var client: ClientSession? { session as? ClientSession }
+}
+
+/// App-wide state behind `RootView`: the profile, the game list, navigation, and the session in progress.
+///
+/// Pure Swift (no SwiftUI), so hosting, solo play, joining and leaving are unit-tested on Linux with
+/// `InMemoryNetwork`. On device `makeHostTransport` returns a `MultipeerTransport` in the host role.
+@MainActor
+@Observable
+public final class AppModel {
+    /// Creates the transport a hosted session advertises on: `(displayName, sessionName) -> Transport`.
+    public typealias HostTransportFactory = @MainActor (_ displayName: String, _ sessionName: String) -> any Transport
+
+    /// The local player's profile (always sanitized).
+    public private(set) var profile: PlayerProfile
+    /// Every game the app offers, in catalog order.
+    public let games: [AnyGame]
+    /// The home navigation stack.
+    public var path: [AppRoute] = []
+    /// The session being shown full screen, if any.
+    public var activeSession: ActiveSession?
+    /// The home screen's category / player-count filter.
+    public var filter = CatalogFilter()
+    /// Everyone seen in the current session (lobby and match rosters), so standings can name players who left.
+    public private(set) var knownPlayers: [PlayerID: PlayerInfo] = [:]
+
+    @ObservationIgnored private let store: any ProfileStore
+    @ObservationIgnored private let makeHostTransport: HostTransportFactory
+    @ObservationIgnored private var nextSessionID = 1
+
+    /// Creates the model, loading (or creating and saving) the profile from `store`.
+    /// - Parameter hostTransport: how hosted sessions get their transport; defaults to `MultipeerTransport` where
+    ///   MultipeerConnectivity exists, otherwise a private in-memory transport.
+    public init(games: [AnyGame], store: any ProfileStore, hostTransport: HostTransportFactory? = nil) {
+        self.games = games
+        self.store = store
+        self.profile = store.loadOrCreate()
+        self.makeHostTransport = hostTransport ?? AppModel.defaultHostTransport
+    }
+
+    /// The player this device announces.
+    public var me: PlayerInfo { profile.playerInfo }
+
+    /// Games passing `filter`.
+    public var filteredGames: [AnyGame] { filter.apply(to: games) }
+
+    /// Category chips worth showing for the catalog.
+    public var categories: [GameCategory] { CatalogFilter.categories(in: games.map(\.info)) }
+
+    /// The game with this id.
+    public func game(id: String?) -> AnyGame? {
+        guard let id else { return nil }
+        return games.first { $0.id == id }
+    }
+
+    // MARK: - Profile
+
+    /// Updates and saves the profile. Invalid input falls back (empty name keeps the old one, a non-emoji avatar
+    /// keeps the old one). Ignored while a session is running, because the lobby already has our info.
+    public func updateProfile(name: String, avatar: String, favoriteColorIndex: Int? = nil) {
+        var updated = profile
+        if let clean = PlayerProfile.sanitizedName(name) { updated.name = clean }
+        if PlayerProfile.isValidAvatar(avatar) { updated.avatar = avatar }
+        if let c = favoriteColorIndex { updated.favoriteColorIndex = PlayerTint.wrappedIndex(c) }
+        updated = updated.sanitized()
+        guard updated != profile else { return }
+        profile = updated
+        store.save(updated)
+    }
+
+    // MARK: - Sessions
+
+    /// Hosts a session for nearby phones and shows its lobby. Preselects `gameID` if given.
+    @discardableResult
+    public func host(sessionName: String, gameID: String? = nil) -> HostSession {
+        let name = PlayerProfile.sanitizedName(sessionName).map { String($0.prefix(40)) } ?? profile.defaultSessionName
+        let transport = makeHostTransport(profile.name, name)
+        let session = HostSession(transport: transport, me: me, sessionName: name, games: games)
+        if let gameID { session.selectGame(gameID) }
+        present(session)
+        return session
+    }
+
+    /// Starts `game` alone on this phone (no radio). Returns `nil` if the game can't be played solo.
+    @discardableResult
+    public func playSolo(_ game: AnyGame) -> HostSession? {
+        guard game.info.supportsSolo else { return nil }
+        let session = HostSession.solo(me: me, games: [game], sessionName: "\(game.info.title) solo")
+        session.selectGame(game.id)
+        guard session.startGame() else {
+            session.leave()
+            return nil
+        }
+        present(session)
+        return session
+    }
+
+    /// Joins the host at `host` over an already-connected (or connecting) `transport` and shows the lobby.
+    @discardableResult
+    public func join(transport: any Transport, host: PeerID) -> ClientSession {
+        let session = ClientSession(transport: transport, me: me, games: games, host: host)
+        present(session)
+        return session
+    }
+
+    /// Leaves the current session (ending it for everyone when hosting) and returns home.
+    public func leaveSession() {
+        activeSession?.session.leave()
+        closeSession()
+    }
+
+    /// Returns home after the session already ended (e.g. from the "disconnected" screen).
+    public func closeSession() {
+        activeSession = nil
+        knownPlayers = [:]
+    }
+
+    /// Records players so they can still be named after they leave (call on lobby and phase changes).
+    public func remember(_ players: [PlayerInfo]) {
+        for p in players { knownPlayers[p.id] = p }
+    }
+
+    /// Everyone to name on the standings screen: the current lobby first, then anyone remembered.
+    public func rosterForStandings(lobby: [PlayerInfo]) -> [PlayerInfo] {
+        let inLobby = Set(lobby.map(\.id))
+        return lobby + knownPlayers.values.filter { !inLobby.contains($0.id) }.sorted { $0.id < $1.id }
+    }
+
+    private func present(_ session: any PlaySession) {
+        activeSession?.session.leave()
+        knownPlayers = [:]
+        remember(session.lobby.players)
+        activeSession = ActiveSession(id: nextSessionID, session: session)
+        nextSessionID += 1
+        path = []
+    }
+
+    private static func defaultHostTransport(displayName: String, sessionName: String) -> any Transport {
+        #if canImport(MultipeerConnectivity)
+        return MultipeerTransport(displayName: displayName, role: .host(sessionName: sessionName))
+        #else
+        return InMemoryNetwork().addPeer(named: displayName)
+        #endif
+    }
+}
+
+/// Lobby wording shared by the host and client screens.
+public enum LobbyText {
+    /// "Just you", "2 players", "3 of 4 players" (when the selected game caps it), never more than the cap.
+    public static func playerCount(_ lobby: LobbyState, game: GameInfo? = nil) -> String {
+        let n = lobby.players.count
+        if n == 1 { return "Just you" }
+        if let game, game.maxPlayers > 1 { return "\(n) of \(game.maxPlayers) players" }
+        return "\(n) players"
+    }
+
+    /// What a client sees while the host decides: "Waiting for Ava to pick a game…" or
+    /// "Waiting for Ava to start Tic-Tac-Toe…".
+    public static func clientWaiting(_ lobby: LobbyState, game: GameInfo?) -> String {
+        let host = lobby.host?.name ?? "the host"
+        guard let game else { return "Waiting for \(host) to pick a game…" }
+        if lobby.isGameInProgress { return "A round of \(game.title) is on. You'll join the next one." }
+        return "Waiting for \(host) to start \(game.title)…"
+    }
+}

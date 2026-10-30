@@ -14,6 +14,8 @@ public enum TicTacToe: GameDefinition {
         public var winner: PlayerID?
         public var isDraw = false
         public var forfeited: PlayerID?
+        /// Display names, so headlines never show raw IDs.
+        public var names: [PlayerID: String] = [:]
     }
 
     public enum Action: Codable, Sendable, Hashable {
@@ -47,7 +49,8 @@ public enum TicTacToe: GameDefinition {
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
         var rng = GameRNG(seed: seed)
         let seats = rng.shuffled(players.map(\.id))
-        return State(board: Array(repeating: nil, count: 9), seats: seats, turn: 0)
+        return State(board: Array(repeating: nil, count: 9), seats: seats, turn: 0,
+                     names: Dictionary(uniqueKeysWithValues: players.map { ($0.id, $0.name) }))
     }
 
     public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
@@ -78,7 +81,7 @@ public enum TicTacToe: GameDefinition {
             guard state.winner == nil, !state.isDraw, state.seats.contains(player) else { return [] }
             state.forfeited = player
             state.winner = state.seats.first { $0 != player }
-            return [.announce("\(player.rawValue) left — game over")]
+            return [.announce("\(state.names[player] ?? player.rawValue) left — game over")]
         }
     }
 
@@ -102,7 +105,8 @@ public enum TicTacToe: GameDefinition {
 
     public static func result(_ state: State) -> GameResult? {
         if let w = state.winner {
-            return .winner(w, among: state.seats, headline: state.forfeited == nil ? "\(w.rawValue) wins!" : "\(w.rawValue) wins by forfeit")
+            let name = state.names[w] ?? w.rawValue
+            return .winner(w, among: state.seats, headline: state.forfeited == nil ? "\(name) wins!" : "\(name) wins by forfeit")
         }
         if state.isDraw {
             return GameResult(standings: state.seats.map { PlayerStanding(playerID: $0, rank: 1) }, headline: "It's a draw")
