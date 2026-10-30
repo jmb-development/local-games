@@ -23,6 +23,11 @@ public struct GameSimulator<G: GameDefinition> {
         self.players = players
         self.state = G.initialState(players: players, seed: seed)
         self.locals = Dictionary(uniqueKeysWithValues: players.map { ($0.id, G.makeLocalState(me: $0.id, players: players)) })
+        let initial = G.initialEffects(state)
+        effects += initial
+        for e in initial {
+            if case let .scheduleTick(after) = e { scheduledTick = after }
+        }
         runAutoActionsUntilQuiescent()
     }
 

@@ -19,14 +19,23 @@ import MentalPoker
 //   does not decrypt. ALL cryptography happens here, on the client.
 //
 // WHAT TRAVELS IN THE PRIVATE VIEW
-// `PrivateView.deck` is `state.deck.withoutTranscript()` ONLY while this player has protocol work:
+// `PrivateView.deck` is a transcript-free snapshot of the deck (`State.workDeck`) ONLY while this player has
+// protocol work (judged on the live deck):
 //   commit phase: until my commitment is recorded · shuffle/lock: only on my turn · ready: while I owe key shares,
-//   while I folded and have not released my keys yet (`releaseKeys`), or while my hole cards have become readable
-//   and I have not confirmed them yet (`confirmHoleCards`) · verifying: until my keys are published.
-// Otherwise it is nil, so the (large) deck is not re-sent to everyone on every bet. The full state with transcripts
-// is sent exactly once per hand, in `PublicView.verificationDeck` between hands, after every key was published:
-// each phone audits it with `verifyHand` OFF the main actor (in the view layer) and reports the outcome with
-// `Action.verificationReport` so the host can record a badge in the hand history.
+//   while I folded and have not released my keys yet (`releaseKeys`), or while my hole cards are readable in the
+//   snapshot and I have not confirmed them yet (`confirmHoleCards`) · verifying: until my keys are published.
+// Otherwise it is nil, so the (large) deck is not re-sent to everyone on every bet.
+// The snapshot is retaken only when the host creates work (phase change, card requests, verification) or when
+// every outstanding share has arrived (so players can read their hole cards) — not when a single share arrives.
+// Views are only re-sent when their bytes change, so a phone owing shares gets the deck once per request batch
+// instead of once per share any other phone sends (≈ 60 × 5 copies of a ~100 KB deck per 6-player deal before).
+// A snapshot is always safe to act on: it shows every request this player has to answer, `DeckClient` never resends
+// a step, and a card only counts as readable (or disputable) once every share is in it.
+// The full state with transcripts is sent once per hand, in `PublicView.verificationDeck` between hands, after
+// every key was published, and only until the first phone reports its audit (every phone has it by then).
+// `autoActions` copies it into `LocalState.auditDeck` (cheap, no crypto) so the view can audit it with
+// `verifyHand` OFF the main actor even if two view updates were coalesced into one render; each phone shows its
+// own result and reports it with `Action.verificationReport` so the host records a badge in the hand history.
 //
 // ORDERING / IDEMPOTENCE
 // Public and private views arrive as separate messages (private first), so `autoActions` may see a new private view
@@ -60,6 +69,8 @@ extension HoldEm {
         /// My two cards, once they decrypt.
         public private(set) var holeCards: [Card]?
         var confirmedHandID: String?
+        /// The last finished hand's full transcript, kept for this phone's own audit (see the top of this file).
+        public internal(set) var auditDeck: DeckProtocolState?
 
         public init() {}
 
@@ -82,6 +93,9 @@ extension HoldEm {
     /// Protocol steps for this phone. Reads only the private view (see the comment at the top of this file).
     public static func autoActions(local: inout LocalState, me: PlayerID,
                                    publicView: PublicView, privateView: PrivateView) -> [Action] {
+        if let final = publicView.verificationDeck, final.handID != local.auditDeck?.handID {
+            local.auditDeck = final
+        }
         guard let deck = privateView.deck else { return [] }
         // Never take part with a group other than the one this build expects (no downgrade to the test group).
         guard deck.group.p == configuration.group.p else { return [] }
@@ -104,7 +118,8 @@ extension HoldEm {
 
     /// What `player` must do in the deck protocol now (see the top of this file).
     static func protocolWork(_ state: State, for player: PlayerID) -> (deck: DeckProtocolState?, release: Bool, confirm: Bool) {
-        guard let deck = state.deck, let index = deck.index(of: player.rawValue), !state.departed.contains(player) else {
+        guard let deck = state.deck, let work = state.workDeck, let index = deck.index(of: player.rawValue),
+              !state.departed.contains(player) else {
             return (nil, false, false)
         }
         let inHandPhases: Set<Phase> = [.dealing, .preflop, .flop, .turn, .river, .showdown]
@@ -113,7 +128,7 @@ extension HoldEm {
         let release = folded && deck.phase == .ready && deck.releasedKeys[index] == nil && inHandPhases.contains(state.phase)
         let positions = state.holePositions[player] ?? []
         let confirm = state.phase == .dealing && !state.acked.contains(player)
-        let readable = !positions.isEmpty && positions.allSatisfy { deck.isCardReadable($0, by: index) }
+        let readable = !positions.isEmpty && positions.allSatisfy { work.isCardReadable($0, by: index) }
         let needsDeck: Bool
         switch deck.phase {
         case .commit: needsDeck = deck.commitments[index] == nil
@@ -122,7 +137,7 @@ extension HoldEm {
         case .verifying: needsDeck = deck.publishedKeys[index] == nil
         case .finished: needsDeck = false
         }
-        return (needsDeck ? deck.withoutTranscript() : nil, release, confirm)
+        return (needsDeck ? work : nil, release, confirm)
     }
 
     /// Audits a finished hand (the `PublicView.verificationDeck`). Pure but slow (about 1.5 s for six players with

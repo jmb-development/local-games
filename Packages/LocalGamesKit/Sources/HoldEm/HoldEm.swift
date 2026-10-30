@@ -14,6 +14,10 @@ public enum HoldEm: GameDefinition {
     static let handCompleteDelay: TimeInterval = 6
     static let protocolStallTimeout: TimeInterval = 60
     static let verificationStallTimeout: TimeInterval = 30
+    /// Time the player to act has before they automatically check (or fold, when facing a bet).
+    static let actionClock: TimeInterval = 60
+    /// Pause between streets while an all-in board runs out (hands are face up, so this is the sweat).
+    static let runOutDelay: TimeInterval = 1.5
     static let historyLimit = 10
 
     // MARK: State
@@ -24,6 +28,10 @@ public enum HoldEm: GameDefinition {
         case handComplete
         /// Fires if the deck protocol made no progress since `progress`.
         case stall(progress: Int)
+        /// The actor's time is up (only if no betting action happened since `count`).
+        case actionClock(count: Int)
+        /// Deal the next street of an all-in run-out.
+        case runOut
     }
 
     public struct State: Codable, Sendable {
@@ -40,6 +48,10 @@ public enum HoldEm: GameDefinition {
         var handNumber = 0
         /// The current hand's deck protocol (host side; never contains a secret).
         var deck: DeckProtocolState?
+        /// `deck.withoutTranscript()` as of the last host-side step (phase change, card request, all shares in).
+        /// Private views carry this snapshot rather than the live deck, so a key share arriving from one phone
+        /// does not re-send the whole deck to every other phone that still has work (see Dealing.swift).
+        var workDeck: DeckProtocolState?
         /// Players dealt into the current hand, in protocol order (index i holds deck positions 2i and 2i+1).
         var handPlayers: [PlayerID] = []
         var holePositions: [PlayerID: [Int]] = [:]
@@ -59,8 +71,15 @@ public enum HoldEm: GameDefinition {
         var history: [HandRecord] = []
         /// The last finished hand's complete deck transcript with every key, for client-side audits.
         var finalDeck: DeckProtocolState?
+        /// A phone has reported its audit of `finalDeck`: every phone already has the transcript, so the public
+        /// view stops carrying it (it is sent once per hand, not with every later view change).
+        var auditReported = false
+        /// Every contender is all in (or only one can still bet): hands are face up and the board runs out.
+        var runOut = false
+        /// Counts betting actions (action-clock staleness).
+        var actionCount = 0
         var timer: TimerKind?
-        /// Counts accepted deck messages (stall detection).
+        /// Counts accepted deck messages and hole-card confirmations (stall detection).
         var protocolProgress = 0
         var isOver = false
         var endedByHost = false
@@ -84,6 +103,8 @@ public enum HoldEm: GameDefinition {
         case endGame
         /// A phone's audit of a finished hand (`culprits` empty and `ok` true when fair).
         case verificationReport(handID: String, ok: Bool, culprits: [PlayerID])
+        /// A player who was sat out (their phone stopped responding) rejoins from the next hand.
+        case sitIn
     }
 
     public struct PublicView: Codable, Sendable, Equatable {
@@ -191,6 +212,8 @@ public enum HoldEm: GameDefinition {
             case let .verificationReport(handID, ok, culprits):
                 try recordVerification(&state, handID: handID, ok: ok, culprits: culprits, from: from)
                 return []
+            case .sitIn:
+                return try sitIn(&state, from)
             }
         case .tick:
             return handleTick(&state)
@@ -209,9 +232,11 @@ public enum HoldEm: GameDefinition {
         let bettingOpen = state.phase.isBetting && !boardPending
         let actorSeat = bettingOpen ? table.actor : nil
         let inHandPhase: Set<Phase> = [.shuffling, .dealing, .preflop, .flop, .turn, .river, .showdown, .handComplete]
+        // Hands are face up at showdown, afterwards, and during an all-in run-out (once their cards decrypt).
+        let showsHandInfo = state.phase == .handComplete || state.phase == .verifying || state.phase == .showdown
+            || (state.runOut && state.phase.isBetting)
         let seats: [SeatView] = table.seats.enumerated().map { i, s in
-            let showsHandInfo = state.phase == .handComplete || state.phase == .verifying || state.phase == .showdown
-            return SeatView(playerID: s.id, chips: s.chips, betThisRound: s.bet, status: s.status,
+            SeatView(playerID: s.id, chips: s.chips, betThisRound: s.bet, status: s.status,
                             isDealer: table.dealer == i,
                             isSmallBlind: table.smallBlindSeat == i && state.phase == .preflop,
                             isBigBlind: table.bigBlindSeat == i && state.phase == .preflop,
@@ -221,15 +246,19 @@ public enum HoldEm: GameDefinition {
                             revealedHand: showsHandInfo ? state.shown[s.id] : nil,
                             handName: showsHandInfo ? state.handNames[s.id] : nil,
                             won: showsHandInfo ? state.won[s.id] : nil,
-                            eliminatedInHand: state.eliminatedInHand[s.id])
+                            eliminatedInHand: state.eliminatedInHand[s.id],
+                            isSittingOut: s.isGone && !state.departed.contains(s.id))
         }
         let pots = table.pots()
         let timer: TimerView?
         switch (state.phase, state.timer) {
         case (.waiting, .autoDeal?): timer = TimerView(label: "Next hand", seconds: autoDealDelay)
         case (.handComplete, .handComplete?): timer = TimerView(label: "Checking the deal", seconds: handCompleteDelay)
+        case (_, .actionClock?) where actorSeat != nil: timer = TimerView(label: "Time to act", seconds: actionClock)
         default: timer = nil
         }
+        // Between hands the header shows the level the next hand will be played at.
+        let upcoming = state.phase == .waiting || state.phase == .gameOver ? state.handNumber + 1 : max(1, state.handNumber)
         let (text, fraction) = progress(state)
         return PublicView(
             phase: state.phase, handNumber: state.handNumber, handID: state.deck?.handID, hostID: state.hostID,
@@ -237,11 +266,12 @@ public enum HoldEm: GameDefinition {
             pots: pots.count > 1 ? pots.map { PotView(amount: $0.amount, eligible: $0.eligible.map { table.seats[$0].id }) } : [],
             actor: actorSeat.map { table.seats[$0].id },
             legal: actorSeat.flatMap { table.legalActions(for: $0) },
-            blinds: state.handNumber == 0 ? BlindLevel.forHand(1) : table.blinds,
-            handsUntilBlindsRise: BlindLevel.handsLeft(atHand: max(1, state.handNumber)),
+            blinds: upcoming == state.handNumber ? table.blinds : BlindLevel.forHand(upcoming),
+            handsUntilBlindsRise: BlindLevel.handsLeft(atHand: upcoming),
             progressText: text, progress: fraction, headline: state.headline, history: state.history,
             timer: timer,
-            verificationDeck: state.phase == .waiting || state.phase == .gameOver ? state.finalDeck : nil,
+            verificationDeck: (state.phase == .waiting || state.phase == .gameOver) && !state.auditReported
+                ? state.finalDeck : nil,
             isOver: state.isOver)
     }
 
@@ -259,19 +289,26 @@ public enum HoldEm: GameDefinition {
     public static func result(_ state: State) -> GameResult? {
         guard state.isOver else { return nil }
         let seats = state.table.seats
-        // Alive players by chips, then the eliminated (latest out ranks higher), then those who left.
+        // Players still at the table by chips, then the eliminated (latest out ranks higher), then players who
+        // were sat out (by chips), then those who left.
         var groups: [[PlayerID]] = []
-        let alive = seats.filter { !state.departed.contains($0.id) && $0.chips > 0 }.sorted { $0.chips > $1.chips }
-        var i = 0
-        while i < alive.count {
-            let tied = alive[i...].prefix { $0.chips == alive[i].chips }.map(\.id)
-            groups.append(tied)
-            i += tied.count
+        func addByChips(_ list: [BettingSeat]) {
+            let sorted = list.sorted { $0.chips > $1.chips }
+            var i = 0
+            while i < sorted.count {
+                let tied = sorted[i...].prefix { $0.chips == sorted[i].chips }.map(\.id)
+                groups.append(tied)
+                i += tied.count
+            }
         }
-        for id in state.eliminationOrder.reversed() where !state.departed.contains(id) && !alive.contains(where: { $0.id == id }) {
+        addByChips(seats.filter { !$0.isGone && !state.departed.contains($0.id) && $0.chips > 0 })
+        var placed = Set(groups.flatMap { $0 })
+        for id in state.eliminationOrder.reversed() where !state.departed.contains(id) && !placed.contains(id) {
             groups.append([id])
+            placed.insert(id)
         }
-        let placed = Set(groups.flatMap { $0 })
+        addByChips(seats.filter { $0.isGone && !state.departed.contains($0.id) && $0.chips > 0 && !placed.contains($0.id) })
+        placed = Set(groups.flatMap { $0 })
         let rest = state.order.filter { !placed.contains($0) }
         if !rest.isEmpty { groups.append(rest) }
         var standings: [PlayerStanding] = []
@@ -282,6 +319,8 @@ public enum HoldEm: GameDefinition {
                 let detail: String
                 if state.departed.contains(id) {
                     detail = "Left the table"
+                } else if seat?.isGone == true && (seat?.chips ?? 0) > 0 {
+                    detail = "Sat out · \(seat?.chips ?? 0) chips"
                 } else if let hand = state.eliminatedInHand[id], (seat?.chips ?? 0) == 0 {
                     detail = "Out (hand \(hand))"
                 } else {

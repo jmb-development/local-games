@@ -42,7 +42,6 @@ public struct TurnBanner: View {
         .glassEffect(isMyTurn ? .regular.tint(tint ?? AppTheme.accent) : .regular, in: .capsule)
         .animation(.snappy, value: text)
         .animation(.snappy, value: isMyTurn)
-        .sensoryFeedback(.impact(weight: .light), trigger: isMyTurn) { _, new in new }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
     }

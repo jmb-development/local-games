@@ -119,6 +119,8 @@ extension HoldEm {
         public var won: Int?
         /// Hand number this player was knocked out in.
         public var eliminatedInHand: Int?
+        /// Sat out because their phone stopped responding; they can send `.sitIn` to rejoin from the next hand.
+        public var isSittingOut: Bool
         public var id: PlayerID { playerID }
     }
 

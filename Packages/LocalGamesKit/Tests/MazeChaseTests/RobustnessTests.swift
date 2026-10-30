@@ -184,80 +184,83 @@ final class RobustnessTests: XCTestCase {
 
     // MARK: Every timer
 
+    /// Ticks at the host rate while the phase stays `phase` (and the game isn't finished); returns how long.
+    private func time(in phase: MC.Phase, _ s: inout MC.State, line: UInt = #line) throws -> Double {
+        XCTAssertEqual(s.phase, phase, line: line)
+        var t = 0.0
+        while s.phase == phase && !s.finished && t < 100 {
+            _ = try MC.reduce(&s, .tick(elapsed: hostTick))
+            t += hostTick
+        }
+        return t
+    }
+
+    /// Puts a dangerous ghost on the player.
+    private func catchPlayer(_ s: inout MC.State) {
+        s.ghosts = [MC.Ghost(kind: .red, x: s.pac.x, y: s.pac.y, dir: .left, mode: .roaming, frightened: false)]
+    }
+
     func testEveryTimerPathAtHostTickRate() throws {
+        let slack = hostTick + 1e-9
         var s = MC.initialState(players: .sample(1), seed: 2)
-        // READY (first) → playing after 3 s.
-        XCTAssertEqual(s.phase, .ready)
-        try tickFor(&s, seconds: 2.95)
-        XCTAssertEqual(s.phase, .ready)
-        try tickFor(&s, seconds: 0.1)
+        // READY (first) lasts 3 s.
+        XCTAssertEqual(try time(in: .ready, &s), MC.Tuning.firstReadyTime, accuracy: slack)
         XCTAssertEqual(s.phase, .playing)
-        // Ghosts leave on their timers.
-        try tickFor(&s, seconds: 1.05)
+        // Ghosts leave on their timers: pink after 1 s, orange after 7 s.
+        try tickFor(&s, seconds: 1.1)
         XCTAssertNotEqual(s.ghost(.pink)?.mode, .home)
         XCTAssertEqual(s.ghost(.orange)?.mode, .home)
-        // Scatter → chase after 7 s of play.
+        // Scatter (7 s) → chase, and chase for good after the whole schedule.
         s.ghosts.removeAll()
-        try tickFor(&s, seconds: 5.9)
+        XCTAssertEqual(s.modeIndex, 0)
+        try tickFor(&s, seconds: 7 - s.modeTime - 0.1)
         XCTAssertEqual(s.modeIndex, 0)
         try tickFor(&s, seconds: 0.2)
         XCTAssertEqual(s.modeIndex, 1)
-        // …and chase for good after the whole schedule.
         let wholeSchedule: Double = MC.Tuning.modeSchedule(level: 1).reduce(0, +)
         try tickFor(&s, seconds: wholeSchedule - 7 + 1)
         XCTAssertEqual(s.modeIndex, MC.Tuning.modeSchedule(level: 1).count)
         XCTAssertFalse(MC.isScatter(s))
-        // Popup expires after 1 s.
+        // A points popup lasts 1 s.
         s.popup = MC.Popup(x: 1, y: 1, points: 200)
         s.popupTime = MC.Tuning.popupTime
         try tickFor(&s, seconds: 0.95)
         XCTAssertNotNil(s.popup)
         try tickFor(&s, seconds: 0.1)
         XCTAssertNil(s.popup)
-        // Fright expires.
-        s.frightTime = 0.5
+        // Fright runs out and every ghost turns back.
         s.ghosts = MC.startingGhosts(MC.Maze.classic)
         for i in s.ghosts.indices { s.ghosts[i].frightened = true }
+        s.frightTime = 0.5
         try tickFor(&s, seconds: 0.55)
         XCTAssertEqual(s.frightTime, 0)
         XCTAssertFalse(s.ghosts.contains(where: \.frightened))
-        // Caught → dying (1.6 s) → READY (2 s) → playing.
-        let x = s.pac.x, y = s.pac.y
-        s.ghosts = [MC.Ghost(kind: .red, x: x, y: y, dir: .left, mode: .roaming, frightened: false)]
-        try tickFor(&s, seconds: 1.0 / 30)
-        XCTAssertEqual(s.phase, .dying)
-        try tickFor(&s, seconds: 1.55)
-        XCTAssertEqual(s.phase, .dying)
-        try tickFor(&s, seconds: 0.1)
-        XCTAssertEqual(s.phase, .ready)
-        XCTAssertEqual(s.phaseTime, MC.Tuning.readyTime, accuracy: 0.05)
-        XCTAssertEqual(s.modeIndex, 0, "the scatter/chase clock restarts with the round")
-        try tickFor(&s, seconds: 2.05)
+        // Caught: dying (1.6 s) → READY (2 s) → playing, with the scatter/chase clock restarted.
+        catchPlayer(&s)
+        try tickFor(&s, seconds: hostTick)
+        XCTAssertEqual(try time(in: .dying, &s), MC.Tuning.dyingTime, accuracy: slack)
+        XCTAssertEqual(s.lives, 2)
+        XCTAssertEqual(s.modeIndex, 0)
+        XCTAssertEqual(try time(in: .ready, &s), MC.Tuning.readyTime, accuracy: slack)
         XCTAssertEqual(s.phase, .playing)
-        // Last dot → level clear (2.2 s) → READY on level 2 → playing.
+        // Last dot: level clear (2.2 s) → READY on level 2 (2 s) → playing.
         s.ghosts.removeAll()
-        s.placePac(Cell(9, 15), moving: .left)
         s.pellets = s.pellets.indices.map { $0 == 98 }
         s.powers = [false, false, false, false]
-        try tickFor(&s, seconds: 0.2)
-        XCTAssertEqual(s.phase, .levelClear)
-        try tickFor(&s, seconds: 2.15)
-        XCTAssertEqual(s.phase, .levelClear)
-        try tickFor(&s, seconds: 0.1)
-        XCTAssertEqual(s.phase, .ready)
+        try tickUntil(&s, until: { $0.phase == .levelClear }, limit: 1, step: hostTick)
+        XCTAssertEqual(try time(in: .levelClear, &s), MC.Tuning.levelClearTime, accuracy: slack)
         XCTAssertEqual(s.level, 2)
-        try tickFor(&s, seconds: 2.05)
-        XCTAssertEqual(s.phase, .playing)
-        // Last life: dying → GAME OVER (2.5 s) → result.
+        XCTAssertEqual(try time(in: .ready, &s), MC.Tuning.readyTime, accuracy: slack)
+        // The last life: dying → GAME OVER (2.5 s) → the result.
         s.lives = 1
-        s.ghosts = [MC.Ghost(kind: .red, x: s.pac.x, y: s.pac.y, dir: .left, mode: .roaming, frightened: false)]
-        try tickFor(&s, seconds: 1.0 / 30)
-        try tickFor(&s, seconds: 1.65)
+        catchPlayer(&s)
+        try tickFor(&s, seconds: hostTick)
+        XCTAssertEqual(try time(in: .dying, &s), MC.Tuning.dyingTime, accuracy: slack)
         XCTAssertEqual(s.phase, .gameOver)
-        try tickFor(&s, seconds: 2.45)
         XCTAssertNil(MC.result(s))
-        try tickFor(&s, seconds: 0.1)
-        XCTAssertNotNil(MC.result(s))
+        XCTAssertEqual(try time(in: .gameOver, &s), MC.Tuning.gameOverTime, accuracy: slack)
+        XCTAssertTrue(s.finished)
+        XCTAssertEqual(MC.result(s)?.standings.first?.detail, "Level 2")
     }
 
     func testPauseFreezesEveryTimer() throws {
@@ -309,6 +312,7 @@ final class RobustnessTests: XCTestCase {
         _ = try MC.reduce(&s, .tick(elapsed: 1.0 / 60))
         XCTAssertEqual(s.ghost(.pink)?.mode, .eaten)
         XCTAssertEqual(s.score, 200)
+        s.placePac(Cell(1, 19), moving: nil)   // out of the way of the respawned ghost
         var modes: [MC.GhostMode] = [.eaten]
         let back = try tickUntil(&s, until: { state in
             let m = state.ghost(.pink)!.mode
@@ -326,7 +330,7 @@ final class RobustnessTests: XCTestCase {
         s.setGhost(.red) { g in
             g.mode = .roaming
             g.frightened = false   // came back out of the house
-            g.x = 5
+            g.x = 5.4
             g.y = 15
             g.dir = .right
         }
@@ -342,6 +346,7 @@ final class RobustnessTests: XCTestCase {
         s.frightTime = 4
         s.ghosts = Array(s.ghosts.prefix(2))
         s.placePac(Cell(6, 15), moving: nil)
+        s.pellets[try XCTUnwrap(MC.Maze.classic.pelletIndex(at: Cell(6, 15)))] = false
         s.ghosts[0] = MC.Ghost(kind: .red, x: 6, y: 15, dir: .left, mode: .roaming, frightened: true)
         s.ghosts[1] = MC.Ghost(kind: .pink, x: 6.2, y: 15, dir: .left, mode: .roaming, frightened: false)
         _ = try MC.reduce(&s, .tick(elapsed: 1.0 / 60))

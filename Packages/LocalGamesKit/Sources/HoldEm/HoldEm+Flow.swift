@@ -38,10 +38,18 @@ extension HoldEm {
         state.handNames = [:]
         state.won = [:]
         state.finalDeck = nil
+        state.auditReported = false
+        state.runOut = false
+        refreshWorkDeck(&state)
         state.phase = .shuffling
         state.headline = "Hand \(next): every phone is shuffling the deck"
         effects.append(scheduleStall(&state))
         return effects
+    }
+
+    /// Takes the snapshot private views carry (see `State.workDeck`).
+    static func refreshWorkDeck(_ state: inout State) {
+        state.workDeck = state.deck?.withoutTranscript()
     }
 
     static func scheduleStall(_ state: inout State, after: TimeInterval = protocolStallTimeout) -> GameEffect {
@@ -60,6 +68,7 @@ extension HoldEm {
                 throw GameError("Only a player who folded can hand over their keys")
             }
         }
+        let oldPhase = deck.phase
         do {
             try deck.apply(message, from: from.rawValue)
         } catch let error as DeckProtocolError {
@@ -67,6 +76,11 @@ extension HoldEm {
         }
         state.deck = deck
         state.protocolProgress += 1
+        // New work for someone (next shuffle/lock turn, verification), or every outstanding share just arrived
+        // (players can now read their cards): refresh the snapshot. A single share arriving does not.
+        if deck.phase != oldPhase || (deck.waitingOn.isEmpty && state.workDeck?.waitingOn.isEmpty == false) {
+            refreshWorkDeck(&state)
+        }
         return advance(&state)
     }
 
@@ -80,6 +94,7 @@ extension HoldEm {
         }
         guard !state.acked.contains(from) else { return [] }
         state.acked.insert(from)
+        state.protocolProgress += 1
         return advance(&state)
     }
 
@@ -88,6 +103,7 @@ extension HoldEm {
         var effects: [GameEffect] = []
         for _ in 0..<16 {
             guard let deck = state.deck, !state.isOver else { return effects }
+            if state.runOut && state.phase.isBetting { tableHands(&state) }
             if state.phase != .verifying && state.phase != .handComplete
                 && (!deck.unreadableCards.isEmpty || !deck.disputes.isEmpty) {
                 effects += cancelHand(&state, reason: "Hand cancelled — a card didn't decrypt. Checking the deal…",
@@ -125,6 +141,7 @@ extension HoldEm {
             positions[player] = [2 * i, 2 * i + 1]
         }
         state.deck = deck
+        refreshWorkDeck(&state)
         state.holePositions = positions
         state.phase = .dealing
         state.headline = "Dealing hole cards…"
@@ -152,6 +169,7 @@ extension HoldEm {
         var table = state.table
         try table.apply(action, by: seat)
         state.table = table
+        state.actionCount += 1
         state.headline = "\(name(state, from)) \(describe(table.seats[seat].lastAction))"
         return afterBettingAction(&state)
     }
@@ -160,11 +178,30 @@ extension HoldEm {
     static func afterBettingAction(_ state: inout State) -> [GameEffect] {
         if state.table.contenders.count <= 1 { return finishUncontested(&state) }
         if state.table.actor == nil || state.table.isRoundComplete { return roundOver(&state) }
-        return turnEffects(state)
+        return turnEffects(&state)
     }
 
-    /// The view's `TurnBanner` already taps the phone whose turn it becomes, so no extra haptic here.
-    static func turnEffects(_ state: State) -> [GameEffect] { [] }
+    /// Starts the actor's clock. (The view's `TurnBanner` already taps the phone whose turn it becomes, so no
+    /// extra haptic here.)
+    static func turnEffects(_ state: inout State) -> [GameEffect] {
+        guard state.table.actor != nil, state.phase.isBetting, state.boardPositions.count == state.board.count else { return [] }
+        state.timer = .actionClock(count: state.actionCount)
+        return [.scheduleTick(after: actionClock)]
+    }
+
+    /// The actor ran out of time: check if that is free, otherwise fold.
+    static func actionClockExpired(_ state: inout State, count: Int) -> [GameEffect] {
+        guard count == state.actionCount, state.phase.isBetting, state.boardPositions.count == state.board.count,
+              let seat = state.table.actor, let legal = state.table.legalActions(for: seat) else { return [] }
+        var table = state.table
+        guard (try? table.apply(legal.canCheck ? .check : .fold, by: seat)) != nil else { return [] }
+        if !legal.canCheck { table.seats[seat].lastAction = "Fold (time)" }
+        state.table = table
+        state.actionCount += 1
+        let id = table.seats[seat].id
+        state.headline = "\(name(state, id)) ran out of time and \(legal.canCheck ? "checks" : "folds")"
+        return [.haptic(.warning, players: [id])] + afterBettingAction(&state)
+    }
 
     /// A street's cards are on the table (or the hand just got dealt): open betting, or move on if nobody can bet.
     static func bettingResumed(_ state: inout State, intro: String) -> [GameEffect] {
@@ -175,32 +212,37 @@ extension HoldEm {
         }
         let actor = state.table.seats[state.table.actor!].id
         state.headline = "\(intro) \(name(state, actor)) to act"
-        return turnEffects(state)
+        return turnEffects(&state)
     }
 
     /// The betting round is over: request the next street, run out the board, or go to showdown.
+    ///
+    /// When nobody (or only one player) can bet any more, the hands still in are turned face up and the board is
+    /// run out one street at a time with a short pause between streets (`runOutDelay`), like a real all-in.
     static func roundOver(_ state: inout State) -> [GameEffect] {
         if state.table.contenders.count <= 1 { return finishUncontested(&state) }
         state.table.collectBets()
         if state.board.count >= 5 { return startShowdown(&state) }
-        let runOut = state.table.canAct.count <= 1
-        let count: Int
-        let phase: Phase
-        switch state.board.count {
-        case 0: count = runOut ? 5 : 3; phase = runOut ? .river : .flop
-        case 3: count = runOut ? 2 : 1; phase = runOut ? .river : .turn
-        default: count = 1; phase = .river
-        }
         guard var deck = state.deck else { return [] }
+        if state.table.canAct.count <= 1 && !state.runOut {
+            state.runOut = true
+            // Every contender's own share is released automatically once their card is requested publicly.
+            for seat in state.table.contenders {
+                for card in state.holePositions[state.table.seats[seat].id] ?? [] { try? deck.requestReveal(card: card) }
+            }
+        }
+        let count = state.board.isEmpty ? 3 : 1
+        let phase: Phase = state.board.isEmpty ? .flop : state.board.count == 3 ? .turn : .river
         let base = 2 * state.handPlayers.count + state.boardPositions.count
         var requested: [Int] = []
         for card in base..<(base + count) {
             do { try deck.requestReveal(card: card); requested.append(card) } catch { break }
         }
         state.deck = deck
+        refreshWorkDeck(&state)
         state.boardPositions += requested
         state.phase = phase
-        state.headline = runOut ? "All in! Running out the board…" : "Dealing the \(phase.title.lowercased())…"
+        state.headline = state.runOut ? "All in! Dealing the \(phase.title.lowercased())…" : "Dealing the \(phase.title.lowercased())…"
         return [scheduleStall(&state)] + advance(&state)
     }
 
@@ -215,11 +257,34 @@ extension HoldEm {
         }
         let cards = state.board.map(\.description).joined(separator: " ")
         if state.table.canAct.count <= 1 {
-            state.headline = "\(label): \(cards)"
-            return roundOver(&state)
+            state.headline = state.runOut ? "All in — \(label): \(cards)" : "\(label): \(cards)"
+            if state.runOut { tableHands(&state) }
+            if !state.runOut || state.board.count >= 5 { return roundOver(&state) }
+            state.timer = .runOut
+            return [.scheduleTick(after: runOutDelay)]
         }
         state.table.startNextStreet()
         return bettingResumed(&state, intro: "\(label): \(cards).")
+    }
+
+    /// During a run-out: show the hands still in (once they decrypt) with their best hand on the board so far.
+    static func tableHands(_ state: inout State) {
+        guard let deck = state.deck else { return }
+        for seat in state.table.contenders {
+            let id = state.table.seats[seat].id
+            let positions = state.holePositions[id] ?? []
+            let hole = positions.compactMap { deck.revealedCards[$0].flatMap { Card(index: $0) } }
+            guard hole.count == 2, positions.count == 2 else { continue }
+            state.shown[id] = hole
+            state.handNames[id] = PokerHandEvaluator.evaluate(hole + state.board).name
+        }
+    }
+
+    /// The pause between run-out streets is over: deal the next one.
+    static func runOutNextStreet(_ state: inout State) -> [GameEffect] {
+        guard state.runOut, state.phase.isBetting, state.boardPositions.count == state.board.count,
+              state.board.count < 5 else { return [] }
+        return roundOver(&state)
     }
 
     // MARK: Showdown and awarding
@@ -231,6 +296,7 @@ extension HoldEm {
             for card in state.holePositions[id] ?? [] { try? deck.requestReveal(card: card) }
         }
         state.deck = deck
+        refreshWorkDeck(&state)
         state.phase = .showdown
         state.headline = "Showdown! Revealing hands…"
         return [scheduleStall(&state)] + advance(&state)
@@ -269,23 +335,27 @@ extension HoldEm {
     }
 
     static func handWon(_ state: inout State, won: [Int: Int], returned: [Int: Int], showdown: Bool) -> [GameEffect] {
+        // Uncalled chips coming back are not winnings: they are left out of `won` (and of the confetti).
         var byPlayer: [PlayerID: Int] = [:]
-        var netWin: Set<PlayerID> = []
-        for (seat, amount) in won {
-            let id = state.table.seats[seat].id
-            byPlayer[id] = amount
-            if amount > returned[seat] ?? 0 { netWin.insert(id) }
+        for (seat, amount) in won where amount > returned[seat] ?? 0 {
+            byPlayer[state.table.seats[seat].id] = amount - (returned[seat] ?? 0)
         }
         state.won = byPlayer
-        let winners = state.order.filter { netWin.contains($0) }
+        let winners = state.order.filter { byPlayer[$0] != nil }
         let headline: String
-        let names = winners.map { name(state, $0) }
+        func hand(_ id: PlayerID) -> String { state.handNames[id].map(article) ?? "the best hand" }
         if !showdown, let w = winners.first {
             headline = "\(name(state, w)) wins \(byPlayer[w] ?? 0) — everyone else folded"
         } else if winners.count == 1, let w = winners.first {
-            headline = "\(name(state, w)) wins \(byPlayer[w] ?? 0) with \(state.handNames[w].map(article) ?? "the best hand")"
+            headline = "\(name(state, w)) wins \(byPlayer[w] ?? 0) with \(hand(w))"
+        } else if winners.isEmpty {
+            headline = "Everyone gets their chips back"
+        } else if Set(winners.map { state.handNames[$0] ?? "" }).count == 1 {
+            headline = "\(joinNames(winners.map { name(state, $0) })) split the pot with \(hand(winners[0]))"
         } else {
-            headline = "\(joinNames(names)) split the pot"
+            // Different hands won different pots (an all-in player can only win the main pot).
+            let ranked = winners.sorted { (byPlayer[$0] ?? 0) > (byPlayer[$1] ?? 0) }
+            headline = ranked.map { "\(name(state, $0)) wins \(byPlayer[$0] ?? 0) with \(hand($0))" }.joined(separator: " · ")
         }
         state.headline = headline
         let lines = state.order.compactMap { id -> ResultLine? in
@@ -322,6 +392,7 @@ extension HoldEm {
         guard var deck = state.deck, deck.phase == .ready else { return endOfHand(&state) }
         do { try deck.beginVerification() } catch { return endOfHand(&state) }
         state.deck = deck
+        refreshWorkDeck(&state)
         state.phase = .verifying
         state.headline = "Every phone is publishing its keys…"
         return [scheduleStall(&state, after: verificationStallTimeout)] + advance(&state)
@@ -345,23 +416,19 @@ extension HoldEm {
             state.history[i].verification = missing.isEmpty ? .pending : .incomplete(missing: missing)
         }
         state.finalDeck = deck
+        state.auditReported = false
         return endOfHand(&state)
     }
 
     /// Clears the hand, knocks out empty stacks and either ends the tournament or waits for the next deal.
     static func endOfHand(_ state: inout State) -> [GameEffect] {
-        var effects: [GameEffect] = []
         state.deck = nil
+        state.workDeck = nil
+        state.runOut = false
         state.handPlayers = []
         state.holePositions = [:]
         state.acked = []
-        let eliminated = state.table.finishHand()
-        for seat in eliminated {
-            let id = state.table.seats[seat].id
-            state.eliminatedInHand[id] = state.handNumber
-            state.eliminationOrder.append(id)
-            effects.append(.announce("\(name(state, id)) is out of chips"))
-        }
+        var effects = recordEliminations(&state)
         if state.table.playable.count <= 1 {
             state.isOver = true
             state.phase = .gameOver
@@ -373,6 +440,18 @@ extension HoldEm {
         if state.headline.isEmpty { state.headline = "Next hand coming up" }
         state.timer = .autoDeal
         effects.append(.scheduleTick(after: autoDealDelay))
+        return effects
+    }
+
+    /// Knocks out empty stacks after a hand and remembers when.
+    static func recordEliminations(_ state: inout State) -> [GameEffect] {
+        var effects: [GameEffect] = []
+        for seat in state.table.finishHand() {
+            let id = state.table.seats[seat].id
+            state.eliminatedInHand[id] = state.handNumber
+            state.eliminationOrder.append(id)
+            effects.append(.announce("\(name(state, id)) is out of chips"))
+        }
         return effects
     }
 
@@ -388,8 +467,10 @@ extension HoldEm {
         appendHistory(&state, HandRecord(handNumber: state.handNumber, handID: handID, summary: reason, board: state.board,
                                          lines: [], cancelled: true, verification: verify ? .pending : .skipped))
         var effects: [GameEffect] = [.announce(reason)]
+        state.runOut = false
         if verify, var deck = state.deck, deck.phase == .ready, (try? deck.beginVerification()) != nil {
             state.deck = deck
+            refreshWorkDeck(&state)
             state.phase = .verifying
             effects.append(scheduleStall(&state, after: verificationStallTimeout))
             return effects
@@ -413,6 +494,10 @@ extension HoldEm {
                 return [scheduleStall(&state, after: state.phase == .verifying ? verificationStallTimeout : protocolStallTimeout)]
             }
             return protocolStalled(&state)
+        case let .actionClock(count):
+            return actionClockExpired(&state, count: count)
+        case .runOut:
+            return runOutNextStreet(&state)
         }
     }
 
@@ -430,8 +515,32 @@ extension HoldEm {
         guard let deck = state.deck else { return [] }
         if state.phase == .verifying { return finishVerification(&state) }
         var stuck = deck.waitingOn.map { PlayerID(deck.players[$0]) }
-        if state.phase == .dealing {
-            stuck += state.handPlayers.filter { !state.acked.contains($0) && !stuck.contains($0) }
+        if state.phase == .dealing, let work = state.workDeck {
+            // Only a phone that was sent readable cards and never confirmed them is to blame — not the players
+            // still waiting for someone else's key shares.
+            stuck += state.handPlayers.filter { id in
+                guard !state.acked.contains(id), !stuck.contains(id), let index = work.index(of: id.rawValue),
+                      let positions = state.holePositions[id] else { return false }
+                return positions.allSatisfy { work.isCardReadable($0, by: index) }
+            }
+        }
+        if state.phase == .showdown {
+            // Refusing to turn your cards over forfeits the pot, like mucking: everyone else's cards no longer need
+            // your keys, so the showdown goes on without you (and you sit out until you tap "Sit back in").
+            let contenders = Set(state.table.contenders.map { state.table.seats[$0].id })
+            if !stuck.isEmpty, stuck.allSatisfy({ contenders.contains($0) && canContinueWithout(state, $0) }),
+               contenders.count > stuck.count {
+                for id in stuck {
+                    guard let seat = state.table.index(of: id) else { continue }
+                    state.table.seats[seat].status = .folded
+                    state.table.seats[seat].lastAction = "Didn't show"
+                    state.table.seats[seat].isGone = true
+                }
+                state.headline = "\(joinNames(stuck.map { name(state, $0) })) didn't show their cards and \(stuck.count == 1 ? "forfeits" : "forfeit")"
+                var effects: [GameEffect] = [.announce(state.headline)]
+                effects += state.table.contenders.count <= 1 ? finishUncontested(&state) : advance(&state)
+                return effects
+            }
         }
         for id in stuck { if let seat = state.table.index(of: id) { state.table.seats[seat].isGone = true } }
         let names = stuck.map { name(state, $0) }
@@ -458,6 +567,7 @@ extension HoldEm {
             state.table.refundAll()
             state.table.seats[seat].isGone = true
             state.deck = nil
+            state.workDeck = nil
             state.isOver = true
             state.phase = .gameOver
             state.timer = nil
@@ -478,6 +588,7 @@ extension HoldEm {
         case .preflop, .flop, .turn, .river, .showdown:
             if canContinueWithout(state, player) {
                 state.table.removePlayer(seat)
+                state.actionCount += 1
                 state.headline = "\(who) left and folds"
                 var effects: [GameEffect] = [.announce("\(who) left the table")]
                 if state.phase == .showdown {
@@ -519,12 +630,28 @@ extension HoldEm {
             break
         }
         state.deck = nil
+        state.workDeck = nil
+        // Anyone the last hand already knocked out (its summary may still be on screen) is recorded as out.
+        _ = recordEliminations(&state)
         state.isOver = true
         state.endedByHost = true
         state.phase = .gameOver
         state.timer = nil
         state.headline = "The host ended the game"
         return [.announce("The host ended the game")]
+    }
+
+    /// A sat-out player (their phone stopped responding) comes back; they are dealt in from the next hand.
+    static func sitIn(_ state: inout State, _ player: PlayerID) throws -> [GameEffect] {
+        guard let seat = state.table.index(of: player), state.table.seats[seat].isGone else {
+            throw GameError("You're already at the table")
+        }
+        guard state.table.seats[seat].chips > 0 else { throw GameError("You're out of chips") }
+        state.table.seats[seat].isGone = false
+        var effects: [GameEffect] = [.announce("\(name(state, player)) is back at the table")]
+        // Verification may have been waiting on everyone else; now it waits for this phone's keys too.
+        if state.phase == .verifying { effects += advance(&state) }
+        return effects
     }
 
     static func recordVerification(_ state: inout State, handID: String, ok: Bool, culprits: [PlayerID],
@@ -536,9 +663,13 @@ extension HoldEm {
             state.history[i].verification = ok ? .verified : .failed(culprits: culprits)
         case .verified where !ok:
             state.history[i].verification = .failed(culprits: culprits)
+        case .incomplete where !ok && !culprits.isEmpty:
+            // Keys were missing, but the audit still proved someone cheated.
+            state.history[i].verification = .failed(culprits: culprits)
         default:
             break
         }
+        if handID == state.finalDeck?.handID { state.auditReported = true }
     }
 
     /// "Raise to 80" → "raises to 80" for headlines.
@@ -582,7 +713,9 @@ extension HoldEm {
             let done = state.handPlayers.filter { state.acked.contains($0) }.count
             return ("Dealing hole cards… (\(done)/\(n))", Double(done) / Double(max(1, n)))
         case .flop, .turn, .river:
-            guard state.boardPositions.count > state.board.count else { return (nil, nil) }
+            guard state.boardPositions.count > state.board.count else {
+                return state.runOut ? ("All in — running out the board", nil) : (nil, nil)
+            }
             return ("Dealing the \(state.phase.title.lowercased())…", nil)
         case .showdown:
             return ("Revealing hands…", nil)

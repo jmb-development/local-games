@@ -90,7 +90,7 @@ struct PokerSeatView: View {
         }
         .frame(width: 78)
         .padding(.vertical, 5)
-        .glassEffect(seat.isActor ? .regular.tint(Color(player: player).opacity(0.45)) : .regular,
+        .glassEffect(seat.isActor ? Glass.regular.tint(Color(player: player).opacity(0.45)) : Glass.regular,
                      in: .rect(cornerRadius: 16))
         .opacity(seat.status == .folded || seat.status == .out ? 0.45 : 1)
         .scaleEffect(seat.isActor ? 1.06 : 1)
@@ -128,6 +128,7 @@ struct PokerSeatView: View {
     }
 
     private var chipText: String {
+        if seat.isSittingOut { return "Sitting out" }
         if seat.isGone { return "Left" }
         if seat.status == .out { return seat.eliminatedInHand.map { "Out (hand \($0))" } ?? "Out" }
         if seat.status == .allIn { return "All-in" }

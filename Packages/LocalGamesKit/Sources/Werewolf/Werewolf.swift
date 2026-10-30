@@ -275,7 +275,7 @@ public enum Werewolf: GameDefinition {
         """,
         emoji: "🐺",
         categories: [.socialDeduction, .party],
-        minPlayers: 4, maxPlayers: 10, minimumAge: 8, estimatedMinutes: 20)
+        minPlayers: 4, maxPlayers: 8, minimumAge: 8, estimatedMinutes: 20)   // MultipeerConnectivity caps a session at 8 phones; role tables for 9–10 stay for a future transport
 
     // MARK: - Setup
 

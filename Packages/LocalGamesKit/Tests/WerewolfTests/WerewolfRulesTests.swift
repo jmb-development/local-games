@@ -7,7 +7,7 @@ final class WerewolfRulesTests: XCTestCase {
         let info = Werewolf.info
         XCTAssertEqual(info.id, "werewolf")
         XCTAssertEqual(info.minPlayers, 4)
-        XCTAssertEqual(info.maxPlayers, 10)
+        XCTAssertEqual(info.maxPlayers, 8)   // MC session cap
         XCTAssertEqual(info.minimumAge, 8)
         XCTAssertEqual(info.estimatedMinutes, 20)
         XCTAssertEqual(info.categories, [.socialDeduction, .party])

@@ -73,12 +73,20 @@ public protocol GameDefinition {
     /// Non-nil once the game is over. The session shows the standings screen when this becomes non-nil.
     static func result(_ state: State) -> GameResult?
 
+    /// Effects to run right after `initialState` — typically `.scheduleTick(after:)` so a game whose first phase
+    /// is timed gets its first `.tick` without waiting for a player action. Default: none.
+    static func initialEffects(_ state: State) -> [GameEffect]
+
     static func makeLocalState(me: PlayerID, players: [PlayerInfo]) -> LocalState
 
     /// Called on a client whenever a new public or private view arrives. Returned actions are sent to the host
     /// immediately. Called repeatedly until it returns `[]` (bounded), so it must converge.
     static func autoActions(local: inout LocalState, me: PlayerID,
                             publicView: PublicView, privateView: PrivateView) -> [Action]
+}
+
+public extension GameDefinition {
+    static func initialEffects(_ state: State) -> [GameEffect] { [] }
 }
 
 public extension GameDefinition where LocalState == NoLocalState {

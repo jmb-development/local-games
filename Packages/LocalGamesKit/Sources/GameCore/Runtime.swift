@@ -20,6 +20,8 @@ public protocol HostGameRuntime: AnyObject {
     var result: GameResult? { get }
     /// Full state snapshot (debugging / persistence).
     func stateData() throws -> Data
+    /// Effects the game wants run immediately after creation (see `GameDefinition.initialEffects`).
+    func initialEffects() -> [GameEffect]
 }
 
 /// Client-side game instance.
@@ -68,6 +70,7 @@ public final class HostRuntime<G: GameDefinition>: HostGameRuntime {
     public func privateViewData(for player: PlayerID) throws -> Data { try GameCoding.encode(G.privateView(state, for: player)) }
     public var result: GameResult? { G.result(state) }
     public func stateData() throws -> Data { try GameCoding.encode(state) }
+    public func initialEffects() -> [GameEffect] { G.initialEffects(state) }
 }
 
 /// The client runtime *is* the observable context handed to the game's SwiftUI view. Views read `publicView`,
