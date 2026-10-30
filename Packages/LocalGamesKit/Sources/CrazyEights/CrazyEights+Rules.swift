@@ -109,7 +109,8 @@ extension CrazyEights {
         state.lastActor = player
 
         let name = displayName(player, in: state)
-        if card.rank == .eight, let suit = declaredSuit {
+        if card.rank == .eight, let suit = declaredSuit, !hand.isEmpty {
+            // (A winning 8's suit no longer matters, so the event doesn't mention it.)
             state.lastEvent = "\(name) played \(card) and chose \(suit.symbol)"
         } else {
             state.lastEvent = "\(name) played \(card)"
