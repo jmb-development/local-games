@@ -92,6 +92,7 @@ public final class RaceClient {
     private var lastFrame: Double?
     private var lastAck = 0
     private var sender = RaceInputSender()
+    private var finishedRecorded = false
 
     public init(me: PlayerID) { self.me = me }
 
@@ -102,12 +103,20 @@ public final class RaceClient {
             track = RaceTracks.track(view.trackID)
             buffer.removeAll()
             predictor.reset()
+            finishedRecorded = false
         } else if let latest = buffer.latest, view.tick < latest.tick - 300 {
             buffer.removeAll()   // a new match restarted the step counter
             predictor.reset()
+            finishedRecorded = false
         }
         guard buffer.insert(view, tick: view.tick, receivedAt: time), let track else { return }
-        if view.phase == .racing, let mine = view.car(me), !mine.isFinished {
+        if view.phase == .racing, let mine = view.car(me) {
+            if mine.isFinished && !finishedRecorded {
+                // The host coasts finished cars with no input (and they no longer collide), so keep predicting
+                // with "hands off" — the car glides on smoothly instead of jumping back to the delayed snapshot.
+                finishedRecorded = true
+                predictor.record(.none, at: time)
+            }
             predictor.reconcile(server: mine.carState, at: time, track: track)
         } else {
             predictor.reset()
@@ -148,7 +157,7 @@ public final class RaceClient {
         view.phase = latest.phase
         var focus: Racing.CarView?
         if let idx = view.cars.firstIndex(where: { $0.id == me }) {
-            if predictor.isActive, latest.car(me)?.isFinished == false {
+            if predictor.isActive {
                 predictor.advance(to: time, track: track)
                 if let p = predictor.render(at: time, track: track) {
                     view.cars[idx].x = p.position.x

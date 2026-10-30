@@ -36,7 +36,7 @@ struct RaceControls: View {
                             Button {
                                 tiltOn.toggle()
                             } label: {
-                                Label(tiltOn ? "Tilt on" : "Tilt", systemImage: "iphone.gen3.radiowaves.left.and.right")
+                                Label(tiltOn ? "Tilt on" : "Tilt", systemImage: "iphone.radiowaves.left.and.right")
                                     .font(.subheadline.weight(.bold))
                                     .fontDesign(.rounded)
                                     .padding(.horizontal, 6)
@@ -66,6 +66,8 @@ private struct SteerZone: View {
     let alignment: Alignment
     @Binding var isPressed: Bool
     let tint: Color
+    /// Resets by itself when the touch ends *or is cancelled*, so a car can never get stuck steering.
+    @GestureState private var touching = false
 
     var body: some View {
         Rectangle()
@@ -81,11 +83,8 @@ private struct SteerZone: View {
                     .padding(20)
                     .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
             }
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in if !isPressed { isPressed = true } }
-                    .onEnded { _ in isPressed = false }
-            )
+            .gesture(DragGesture(minimumDistance: 0).updating($touching) { _, state, _ in state = true })
+            .onChange(of: touching) { _, now in isPressed = now }
             .sensoryFeedback(.impact(weight: .light), trigger: isPressed) { _, new in new }
             .accessibilityElement()
             .accessibilityLabel(Text(label))
@@ -97,6 +96,7 @@ private struct SteerZone: View {
 /// Hold to brake; keep holding to reverse.
 private struct BrakeButton: View {
     @Binding var isPressed: Bool
+    @GestureState private var touching = false
 
     var body: some View {
         Label("Brake", systemImage: "hand.raised.fill")
@@ -108,11 +108,8 @@ private struct BrakeButton: View {
             .glassEffect(isPressed ? Glass.regular.tint(Color(paletteIndex: 0)) : Glass.regular, in: .capsule)
             .scaleEffect(isPressed ? 0.94 : 1)
             .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in if !isPressed { isPressed = true } }
-                    .onEnded { _ in isPressed = false }
-            )
+            .gesture(DragGesture(minimumDistance: 0).updating($touching) { _, state, _ in state = true })
+            .onChange(of: touching) { _, now in isPressed = now }
             .sensoryFeedback(.impact(weight: .medium), trigger: isPressed) { _, new in new }
             .accessibilityElement()
             .accessibilityLabel(Text("Brake"))
@@ -128,22 +125,20 @@ private struct BrakeButton: View {
 final class TiltSteering {
     /// -1 (full left) … +1 (full right).
     private(set) var steer: Double = 0
-    let isAvailable: Bool
     /// Tilt (in g along the screen's x axis) that gives full lock.
     private let fullLock = 0.45
     private let deadZone = 0.06
 
     #if canImport(CoreMotion)
-    @ObservationIgnored private let manager = CMMotionManager()
+    private let manager = CMMotionManager()
+
+    /// True on devices with a motion sensor.
+    var isAvailable: Bool { manager.isDeviceMotionAvailable }
+    #else
+    var isAvailable: Bool { false }
     #endif
 
-    init() {
-        #if canImport(CoreMotion)
-        isAvailable = manager.isDeviceMotionAvailable
-        #else
-        isAvailable = false
-        #endif
-    }
+    init() {}
 
     func start() {
         #if canImport(CoreMotion)

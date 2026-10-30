@@ -35,11 +35,11 @@ struct RacingView: View {
     var body: some View {
         let view = context.publicView
         let myCar = view.car(context.me)
-        let canDrive = view.phase != .finished && myCar.map { !$0.isFinished } ?? false
+        let canDrive = view.phase != .finished && (myCar.map { !$0.isFinished } ?? false)
         ZStack {
             TimelineView(.animation) { _ in
-                if let frame = client.frame(at: clock.now()) {
-                    RaceWorldView(frame: frame, me: context.me, players: context.players)
+                if let scene = client.frame(at: clock.now()) {
+                    RaceWorldView(scene: scene, me: context.me, players: context.players)
                 } else {
                     Color.clear
                 }
