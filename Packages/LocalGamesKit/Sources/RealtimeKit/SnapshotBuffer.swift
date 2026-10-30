@@ -15,10 +15,13 @@ import Foundation
 ///     // inside TimelineView(.animation) { _ in ... }
 ///     let shown = buffer.sample(renderTime: clock.now(), interpolate: RacePublicView.interpolate)
 ///
-/// **Timeline.** With `tickInterval` (seconds of host time per tick number, e.g. `1 / tickRate`) snapshots are
-/// placed on the host's *regular* tick timeline, mapped onto the local clock by the earliest arrival in the
-/// buffer (see `timeOffset`), so uneven packet arrival does not make motion stutter. Without it, snapshots are
-/// placed at their `receivedAt` times (simple, robust when ticks are not evenly spaced in time).
+/// **Timeline.** With `tickInterval` (seconds of host time per tick number, e.g. `1 / tickRate`, or `FixedStep.dt`
+/// when the tick number is `FixedStep.tick`) snapshots are placed on the host's *regular* tick timeline, mapped onto
+/// the local clock by the least-delayed recent arrival (see `timeOffset`), so uneven packet arrival does not make
+/// motion stutter. The mapping never makes the view jump backwards: if the host's timeline slips (the host stalled
+/// and its tick counter lost time) the buffer re-anchors and then eases back to the full `delay` over about a
+/// second. Without `tickInterval`, snapshots are placed at their `receivedAt` times (simple, robust when ticks are
+/// not evenly spaced in time); a `receivedAt` earlier than the newest entry's is raised to it.
 ///
 /// **Ordering.** Only snapshots newer than the newest buffered tick are accepted; duplicates and out-of-order
 /// (older) ticks are dropped. Tick numbers must therefore keep increasing for a whole match — if a game restarts its
@@ -71,16 +74,30 @@ public struct SnapshotBuffer<S> {
     /// Maximum number of buffered snapshots (at least 2).
     public let capacity: Int
     /// How far behind the render time the sampled moment is, in seconds. 2–3 tick intervals is typical.
-    public var delay: Double
+    /// Negative and non-finite values are stored as 0.
+    public var delay: Double {
+        didSet { delay = Self.sanitizedDelay(delay) }
+    }
     /// Seconds of host time per tick number (e.g. `1 / tickRate`), or `nil` to place snapshots at `receivedAt`.
     public let tickInterval: Double?
     /// Buffered snapshots, oldest first, strictly increasing `tick`.
     public private(set) var entries: [Entry] = []
-    /// Tick-timeline mode only: the estimated local time of tick 0 — the minimum of `receivedAt − tick × tickInterval`
-    /// over the buffered entries, i.e. the least-delayed recent arrival. Delayed packets never move it; a faster
-    /// route is adopted at once; a permanently slower one is adopted once the old entries leave the buffer (about
-    /// `capacity` ticks). `nil` when empty or without `tickInterval`.
+    /// Tick-timeline mode only: the estimated local time of tick 0, tracking the least-delayed recent arrival
+    /// (`receivedAt − tick × tickInterval`). Delayed packets never move it and a faster route is adopted at once.
+    /// When the fastest arrivals leave the window it drifts later by at most 0.1 s per second of arrivals
+    /// (playback briefly runs up to 10 % slower instead of jumping back). If a snapshot arrives already more than `delay`
+    /// behind the timeline (the host's tick clock slipped), it is re-anchored so that snapshot plays on arrival.
+    /// `nil` when empty or without `tickInterval`.
     public private(set) var timeOffset: Double?
+    /// Entries with a tick below this are ignored when looking for the least-delayed arrival (set on a re-anchor).
+    private var floorFromTick = Int.min
+
+    /// The fastest the timeline mapping drifts later (seconds per second of arrivals): a 10 % slow-down at most.
+    static var maxDriftRate: Double { 0.1 }
+
+    private static func sanitizedDelay(_ value: Double) -> Double {
+        value >= 0 && value.isFinite ? value : 0
+    }
 
     /// Creates a buffer.
     /// - Parameters:
@@ -90,7 +107,7 @@ public struct SnapshotBuffer<S> {
     ///     timeline; `nil` (default) to use arrival times. Non-positive values count as `nil`.
     public init(capacity: Int = 32, delay: Double = 0.1, tickInterval: Double? = nil) {
         self.capacity = max(2, capacity)
-        self.delay = max(0, delay)
+        self.delay = Self.sanitizedDelay(delay)
         if let tickInterval, tickInterval > 0, tickInterval.isFinite {
             self.tickInterval = tickInterval
         } else {
@@ -112,19 +129,55 @@ public struct SnapshotBuffer<S> {
     @discardableResult
     public mutating func insert(_ snapshot: S, tick: Int, receivedAt: Double) -> Bool {
         guard receivedAt.isFinite else { return false }
-        if let last = entries.last, tick <= last.tick { return false }
-        entries.append(Entry(tick: tick, receivedAt: receivedAt, snapshot: snapshot))
+        let previous = entries.last
+        if let previous, tick <= previous.tick { return false }
+        var arrival = receivedAt
+        if tickInterval == nil, let previous {
+            // Arrival timeline: playback times must never decrease (the sample search relies on it).
+            arrival = Swift.max(arrival, previous.receivedAt)
+        }
+        let entry = Entry(tick: tick, receivedAt: arrival, snapshot: snapshot)
+        entries.append(entry)
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
         if let interval = tickInterval {
-            timeOffset = entries.lazy.map { $0.receivedAt - Double($0.tick) * interval }.min()
+            updateTimeOffset(newest: entry, previousArrival: previous?.receivedAt, interval: interval)
         }
         return true
+    }
+
+    private mutating func updateTimeOffset(newest: Entry, previousArrival: Double?, interval: Double) {
+        func tickZeroTime(_ e: Entry) -> Double { e.receivedAt - Double(e.tick) * interval }
+        let implied = tickZeroTime(newest)
+        guard let current = timeOffset, let previousArrival else {
+            timeOffset = implied
+            floorFromTick = newest.tick
+            return
+        }
+        var floor = implied
+        for e in entries where e.tick >= floorFromTick { floor = Swift.min(floor, tickZeroTime(e)) }
+        var offset = current
+        if floor < offset {
+            offset = floor                                  // a faster route: adopt at once (view skips ahead)
+        } else if floor > offset {
+            // The fastest arrivals left the window: move later gradually so the view slows rather than rewinds.
+            let allowed = Self.maxDriftRate * Swift.max(0, newest.receivedAt - previousArrival)
+            offset = Swift.min(floor, offset + allowed)
+        }
+        if implied - delay > offset {
+            // The newest snapshot is already behind the render point as it arrives: the host's tick timeline has
+            // slipped (e.g. the host stalled). Re-anchor so it plays now. The view was holding the previous newest
+            // snapshot, so this only moves it forward; the drift above then restores the full delay.
+            offset = implied - delay
+            floorFromTick = newest.tick
+        }
+        timeOffset = offset
     }
 
     /// Empties the buffer and forgets the timeline estimate (e.g. new round with restarted tick numbers).
     public mutating func removeAll() {
         entries.removeAll()
         timeOffset = nil
+        floorFromTick = .min
     }
 
     /// Where `entry` sits on the local playback timeline, in local clock seconds.

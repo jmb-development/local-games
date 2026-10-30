@@ -202,6 +202,35 @@ public struct DeckProtocolState: Codable, Hashable, Sendable {
         }
     }
 
+    /// Why a decoded state cannot be used (indices out of range, wrong deck size…), or nil when it is well formed.
+    /// Every state built by `init` and mutated by `apply`/host requests is well formed.
+    func structuralProblem() -> String? {
+        let seats = players.indices, cards = 0..<cardCount
+        if players.isEmpty || Set(players).count != players.count { return "players must be unique and non-empty" }
+        if !(1...4096).contains(cardCount) || BigUInt(UInt64(cardCount + 1) * UInt64(cardCount + 1)) >= group.p {
+            return "card count \(cardCount) does not fit the group"
+        }
+        if deck.count != cardCount { return "deck size" }
+        switch phase {
+        case let .shuffle(turn), let .lock(turn): if !seats.contains(turn) { return "turn out of range" }
+        default: break
+        }
+        if shuffleRounds.count > players.count || lockRounds.count > players.count
+            || (shuffleRounds + lockRounds).contains(where: { $0.count != cardCount }) { return "transcript shape" }
+        if !commitments.keys.allSatisfy(seats.contains) || !publishedKeys.keys.allSatisfy(seats.contains) {
+            return "player index out of range"
+        }
+        if !requests.allSatisfy({ cards.contains($0.key) && ($0.value.recipient.map(seats.contains) ?? true) })
+            || !keyShares.allSatisfy({ cards.contains($0.key) && $0.value.keys.allSatisfy(seats.contains) })
+            || !releasedKeys.allSatisfy({ seats.contains($0.key) && $0.value.keys.allSatisfy(cards.contains) })
+            || !revealedCards.allSatisfy({ cards.contains($0.key) && cards.contains($0.value) })
+            || !unreadableCards.allSatisfy(cards.contains)
+            || !disputes.allSatisfy({ cards.contains($0.key) && seats.contains($0.value) }) {
+            return "card or player index out of range"
+        }
+        return nil
+    }
+
     /// A copy without the round transcripts (≈ 2 × players × cardCount elements), for frequent public views.
     /// Players can still compute every message and decrypt their cards from it; send the full state once at
     /// the end of the hand so clients can run `verifyHand`.
@@ -210,5 +239,33 @@ public struct DeckProtocolState: Codable, Hashable, Sendable {
         copy.shuffleRounds = []
         copy.lockRounds = []
         return copy
+    }
+}
+
+extension DeckProtocolState {
+    /// Decodes and validates the structure, so a malformed or hostile view throws here instead of trapping later
+    /// in `pendingMessages`, `decryptCard` or `verifyHand`.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        handID = try c.decode(String.self, forKey: .handID)
+        players = try c.decode([String].self, forKey: .players)
+        group = try c.decode(MentalPokerGroup.self, forKey: .group)
+        cardCount = try c.decode(Int.self, forKey: .cardCount)
+        phase = try c.decode(DeckPhase.self, forKey: .phase)
+        commitments = try c.decode([Int: Data].self, forKey: .commitments)
+        deck = try c.decode([BigUInt].self, forKey: .deck)
+        shuffleRounds = try c.decode([[BigUInt]].self, forKey: .shuffleRounds)
+        lockRounds = try c.decode([[BigUInt]].self, forKey: .lockRounds)
+        requests = try c.decode([Int: CardRequest].self, forKey: .requests)
+        keyShares = try c.decode([Int: [Int: BigUInt]].self, forKey: .keyShares)
+        releasedKeys = try c.decode([Int: [Int: BigUInt]].self, forKey: .releasedKeys)
+        revealedCards = try c.decode([Int: Int].self, forKey: .revealedCards)
+        unreadableCards = try c.decode([Int].self, forKey: .unreadableCards)
+        disputes = try c.decode([Int: Int].self, forKey: .disputes)
+        publishedKeys = try c.decode([Int: PlayerSecretsPublic].self, forKey: .publishedKeys)
+        if let problem = structuralProblem() {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+                                                    debugDescription: "Invalid DeckProtocolState: \(problem)"))
+        }
     }
 }

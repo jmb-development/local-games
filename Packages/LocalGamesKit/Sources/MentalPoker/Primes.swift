@@ -57,6 +57,11 @@ public struct MentalPokerGroup: Codable, Hashable, Sendable {
         p: BigUInt(hex: "9943c564bfd96e69b235314bcd1a3643")!,
         exponentBits: 126)
 
+    /// The built-in group with modulus `p`, if any (`oakley1024` or `testing128`).
+    public static func builtIn(p: BigUInt) -> MentalPokerGroup? {
+        [MentalPokerGroup.oakley1024, .testing128].first { $0.p == p }
+    }
+
     /// Draws a random encryption exponent: `exponentBits` bits, top and bottom bits set, coprime with p − 1.
     public func randomExponent<R: RandomNumberGenerator>(using rng: inout R) -> BigUInt {
         let pm1 = pMinusOne
@@ -67,14 +72,28 @@ public struct MentalPokerGroup: Codable, Hashable, Sendable {
         }
     }
 
-    /// Whether `x` is a quadratic residue mod p (Euler's criterion: x^q ≡ 1). Zero is not.
+    /// Whether `x` is a quadratic residue mod p. Zero is not. Uses the Jacobi symbol, which equals the Legendre
+    /// symbol (and Euler's criterion x^q ≡ 1) for prime p, at the cost of a gcd instead of a full exponentiation.
     public func isQuadraticResidue(_ x: BigUInt) -> Bool {
-        let r = x % p
-        return !r.isZero && r.modPow(q, p) == 1
+        BigUInt.jacobi(x, p) == 1
     }
 
     /// Whether `x` is a valid group element for the protocol (1 < x < p).
     public func isElement(_ x: BigUInt) -> Bool { x > 1 && x < p }
+}
+
+extension MentalPokerGroup {
+    /// Decodes and re-validates a group (a view from another device must not be able to crash this one):
+    /// p must be odd and wider than 16 bits, and `exponentBits` is clamped exactly as `init` does.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let p = try c.decode(BigUInt.self, forKey: .p)
+        guard p.bitWidth > 16, !p.isEven else {
+            throw DecodingError.dataCorruptedError(forKey: .p, in: c, debugDescription: "Invalid group modulus")
+        }
+        self.init(name: try c.decode(String.self, forKey: .name), p: p,
+                  exponentBits: try c.decode(Int.self, forKey: .exponentBits))
+    }
 }
 
 extension BigUInt {
@@ -85,6 +104,28 @@ extension BigUInt {
             r[i] = (i < a.limbs.count ? a.limbs[i] : 0) | (i < b.limbs.count ? b.limbs[i] : 0)
         }
         return BigUInt(limbs: r)
+    }
+
+    /// The Jacobi symbol (a | n) for odd n > 0: 1, −1, or 0 when gcd(a, n) > 1. Binary algorithm (no
+    /// exponentiation), so checking a whole 1024-bit deck costs milliseconds.
+    static func jacobi(_ a: BigUInt, _ n: BigUInt) -> Int {
+        precondition(!n.isEven, "Jacobi symbol needs an odd modulus")
+        var a = a % n, n = n, result = 1
+        while !a.isZero {
+            let zeros = a.trailingZeroBitCount
+            a >>= zeros
+            let n8 = (n.limbs.first ?? 0) & 7
+            if zeros & 1 == 1, n8 == 3 || n8 == 5 { result = -result }
+            if (a.limbs.first ?? 0) & 3 == 3, n8 & 3 == 3 { result = -result }
+            (a, n) = (n % a, a)
+        }
+        return n.limbs == [1] ? result : 0
+    }
+
+    /// Number of trailing zero bits (0 for zero).
+    var trailingZeroBitCount: Int {
+        for (i, limb) in limbs.enumerated() where limb != 0 { return i * 64 + limb.trailingZeroBitCount }
+        return 0
     }
 
     private static let smallPrimes: [UInt64] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61,

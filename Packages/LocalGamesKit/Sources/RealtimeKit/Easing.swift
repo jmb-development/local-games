@@ -51,9 +51,11 @@ public enum Easing {
         return x * x * (3 - 2 * x)
     }
 
-    /// GLSL-style smoothstep: 0 below `edge0`, 1 above `edge1`, smooth in between.
+    /// GLSL-style smoothstep: 0 below `edge0`, 1 above `edge1`, smooth in between. With `edge0 == edge1` it is a
+    /// hard step: 0 below the edge, 1 at or above it.
     public static func smoothStep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
-        smoothStep(inverseLerp(edge0, edge1, x))
+        if edge0 == edge1 { return x < edge0 ? 0 : 1 }
+        return smoothStep(inverseLerp(edge0, edge1, x))
     }
 
     /// Perlin's smootherstep `6t⁵ − 15t⁴ + 10t³`: zero first and second derivatives at both ends.
@@ -131,8 +133,10 @@ public struct SmoothFollow: Hashable, Codable, Sendable {
         let temp = (velocity + omega * change) * dt
         velocity = (velocity - omega * temp) * decay
         var output = goal + (change + temp) * decay
-        // Never overshoot the original target.
-        if (target - current > 0) == (output > target) {
+        // Never overshoot the original target. Already on it counts too: leftover velocity must not carry it past
+        // (the classic `(target - current > 0) == (output > target)` test only caught one direction of that).
+        let toTarget = target - current
+        if (toTarget > 0 && output > target) || (toTarget < 0 && output < target) || (toTarget == 0 && output != target) {
             output = target
             velocity = 0
         }
@@ -153,8 +157,9 @@ public struct SmoothFollow: Hashable, Codable, Sendable {
         let temp = (velocity + change * omega) * dt
         velocity = (velocity - temp * omega) * decay
         var output = goal + (change + temp) * decay
-        // Never overshoot: if we passed the target, stop on it.
-        if (target - current).dot(output - target) > 0 {
+        // Never overshoot: if we passed the target (or were already on it and would drift off), stop on it.
+        let toTarget = target - current
+        if toTarget.dot(output - target) > 0 || (toTarget == .zero && output != target) {
             output = target
             velocity = .zero
         }

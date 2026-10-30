@@ -103,8 +103,11 @@ public struct Polyline: Hashable, Sendable {
     public func closestPoint(to p: Vec2, nearSegment hint: Int, window: Int) -> PathProjection {
         let n = segmentCount
         let w = max(0, window)
-        guard n > 0, 2 * w + 1 < n else { return closestPoint(to: p) }
-        let start = hint - w
+        guard n > 0, w < n / 2 else { return closestPoint(to: p) }   // i.e. 2w + 1 < n, without overflow
+        // Bring the hint into range first so `hint ± w` cannot overflow. On an open path a hint further than `w`
+        // outside the segments matches nothing either way (→ full search below).
+        let h = isClosed ? normalizedSegmentIndex(hint) : min(max(hint, -w - 1), n + w)
+        let start = h - w
         var best: PathProjection?
         for k in 0...(2 * w) {
             let raw = start + k
@@ -183,7 +186,8 @@ public struct Polyline: Hashable, Sendable {
     /// open paths include the end point. At most 100 000 points.
     public func sample(spacing: Double) -> [Vec2] {
         guard spacing > 0, spacing.isFinite, length > 0 else { return points.first.map { [$0] } ?? [] }
-        let count = min(Int((length / spacing).rounded(.down)) + 1, 100_000)
+        let steps = (length / spacing).rounded(.down)          // may exceed Int.max for a tiny spacing
+        let count = steps < 100_000 ? Int(steps) + 1 : 100_000
         var out: [Vec2] = []
         out.reserveCapacity(count + 1)
         for i in 0..<count {
