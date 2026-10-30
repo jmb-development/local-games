@@ -11,6 +11,7 @@ struct CheatTableView: View {
     let context: GameViewContext<Cheat>
     let names: [PlayerID: String]
     @State private var cheatTaps = 0
+    @State private var passTaps = 0
 
     private var view: Cheat.PublicView { context.publicView }
     private var mine: Cheat.PrivateView { context.privateView }
@@ -89,28 +90,73 @@ struct CheatTableView: View {
         }
     }
 
-    /// Countdown while the window is open, and the CHEAT! button for everyone but the player being judged.
-    @ViewBuilder
+    /// Countdown while the window is open, and the CHEAT! button (plus "I believe you") for everyone but the
+    /// player being judged, who sees how many believe them instead.
     private var challengeRow: some View {
         let seconds = view.phase.challengeSeconds
         let isMyPlayBeingJudged = seconds != nil && view.lastPlay?.player == context.me
-        HStack(spacing: 14) {
-            if let seconds, let last = view.lastPlay {
-                ChallengeCountdown(seconds: seconds)
-                    .id(last.number)
-                    .transition(.scale.combined(with: .opacity))
+        return VStack(spacing: 10) {
+            HStack(spacing: 14) {
+                if let seconds, let last = view.lastPlay {
+                    ChallengeCountdown(seconds: seconds)
+                        .id(last.number)
+                        .transition(.scale.combined(with: .opacity))
+                }
+                if isMyPlayBeingJudged {
+                    judgedLabel
+                } else {
+                    cheatButton
+                }
             }
-            if isMyPlayBeingJudged {
-                Text("Will anyone call Cheat?")
-                    .font(.title3.weight(.bold))
-                    .fontDesign(.rounded)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                cheatButton
+            if !isMyPlayBeingJudged {
+                believeRow
             }
         }
         .frame(maxWidth: 420)
+        .animation(.snappy, value: mine.canPass)
+    }
+
+    /// What the player being judged sees instead of the CHEAT! button.
+    private var judgedLabel: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Will anyone call Cheat?")
+                .font(.title3.weight(.bold))
+            if let believers = CheatText.believers(view: view) {
+                Text(believers)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+            }
+        }
+        .fontDesign(.rounded)
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// "I believe you" while I may still pass; afterwards a reminder that I can change my mind.
+    @ViewBuilder
+    private var believeRow: some View {
+        if mine.canPass {
+            Button {
+                passTaps += 1
+                context.send(.pass)
+            } label: {
+                Label("I believe you", systemImage: "hand.thumbsup.fill")
+                    .font(.headline)
+                    .fontDesign(.rounded)
+                    .padding(.horizontal, 6)
+            }
+            .buttonStyle(.glass)
+            .sensoryFeedback(.impact(weight: .light), trigger: passTaps)
+            .transition(.scale.combined(with: .opacity))
+        } else if mine.canCall {
+            Text(CheatText.believed(view.lastPlay, me: context.me, names: names))
+                .font(.subheadline.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .transition(.opacity)
+        }
     }
 
     private var cheatHint: String {

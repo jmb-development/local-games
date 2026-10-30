@@ -120,6 +120,14 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(snapped.ghosts[0].x, 9)
         XCTAssertEqual(snapped.ghosts[0].y, 7)
 
+        // A phase change (here: the reset after losing a life) never glides.
+        var dying = a, reset = b
+        dying.phase = .dying
+        dying.pac.x = 4; dying.pac.y = 15
+        reset.phase = .ready
+        reset.pac.x = 9; reset.pac.y = 15
+        XCTAssertEqual(MC.interpolate(dying, reset, 0.5), reset)
+
         // With a SnapshotBuffer on the host's 60 Hz step timeline.
         var buffer = SnapshotBuffer<MC.PublicView>(delay: 0.1, tickInterval: MC.stepInterval)
         var v1 = a, v2 = a
@@ -147,6 +155,19 @@ final class SnapshotTests: XCTestCase {
         XCTAssertEqual(MC.formatted(1_000), "1,000")
         XCTAssertEqual(MC.formatted(1_234_567), "1,234,567")
         XCTAssertEqual(MC.formatted(-4_200), "-4,200")
+    }
+
+    func testBoardFitsTheScreen() {
+        // iPhone-ish portrait table area: limited by width.
+        let t = MC.tileSize(fittingWidth: 377, height: 430)
+        XCTAssertEqual(t, 18.5)
+        XCTAssertLessThanOrEqual(t * 19.7 + 12, 377)
+        XCTAssertLessThanOrEqual(t * 21.7 + 12, 430)
+        // Short area: limited by height.
+        let short = MC.tileSize(fittingWidth: 377, height: 300)
+        XCTAssertLessThanOrEqual(short * 21.7 + 12, 300)
+        XCTAssertEqual(MC.tileSize(fittingWidth: 0, height: 0), 4, "never collapses")
+        XCTAssertEqual(MC.tileSize(fittingWidth: .nan, height: 100), 4)
     }
 
     func testSwipes() {

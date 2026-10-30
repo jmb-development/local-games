@@ -31,7 +31,8 @@ struct CheatView: View {
         } hand: {
             HandView(cards: mine.hand,
                      selected: picked,
-                     title: CheatText.handTitle(hand: mine.hand, rank: view.currentRank, isMyPlay: mine.isMyPlay),
+                     title: CheatText.handTitle(hand: mine.hand, view: view, me: context.me,
+                                                isMyPlay: mine.isMyPlay, canCall: mine.canCall),
                      actionTitle: CheatText.playButton(selected: picked.count, rank: view.currentRank,
                                                        isMyPlay: mine.isMyPlay),
                      actionEnabled: CheatText.canPlay(selected: picked.count, isMyPlay: mine.isMyPlay),
@@ -56,7 +57,10 @@ struct CheatView: View {
 
     private var badges: [PlayerID: String] {
         var out: [PlayerID: String] = [:]
-        for seat in view.seats { out[seat.id] = CheatText.badge(cards: seat.cards) }
+        let believers = Set(view.passed)
+        for seat in view.seats {
+            out[seat.id] = CheatText.badge(cards: seat.cards, believes: believers.contains(seat.id))
+        }
         return out
     }
 
