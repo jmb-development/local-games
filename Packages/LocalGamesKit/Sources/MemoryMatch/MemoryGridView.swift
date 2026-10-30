@@ -41,7 +41,7 @@ struct MemoryGridView: View {
             matcher: matcher,
             showsMatcherBadge: players.count > 1,
             flipTint: view.currentPlayer.flatMap { player($0) }.map { Color(player: $0) } ?? AppTheme.accent,
-            backTint: AppTheme.color(for: MemoryMatch.info),
+            backPaletteIndex: MemoryMatch.info.accentIndex,
             isEnabled: MemoryMatchPresentation.canFlip(view, index: index, me: me, inFlight: inFlight),
             isPending: inFlight.contains(index),
             label: MemoryMatchPresentation.cardLabel(cell, index: index, columns: view.columns, name: { id in

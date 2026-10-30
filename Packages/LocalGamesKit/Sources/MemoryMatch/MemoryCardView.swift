@@ -14,8 +14,8 @@ struct MemoryCardView: View {
     let showsMatcherBadge: Bool
     /// Outline colour of a face-up card (the player who turned it).
     let flipTint: Color
-    /// Colour of the card backs.
-    let backTint: Color
+    /// Palette index of the card backs (the game's accent).
+    let backPaletteIndex: Int
     let isEnabled: Bool
     /// Tapped, waiting for the host.
     let isPending: Bool
@@ -23,11 +23,13 @@ struct MemoryCardView: View {
     let onTap: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let flipDuration: Double = 0.4
+    private static let flipDuration = MemoryMatchPresentation.cardFlipDuration
 
     private var corner: CGFloat { max(8, side * 0.16) }
     private var isMatched: Bool { cell.matchedBy != nil }
     private var matcherColor: Color { matcher.map { Color(player: $0) } ?? flipTint }
+    /// Black or white, whichever reads best on the card back.
+    private var backInk: Color { Color.readableText(onPaletteIndex: backPaletteIndex) }
 
     var body: some View {
         let showsFace = cell.showsFace
@@ -70,17 +72,17 @@ struct MemoryCardView: View {
 
     private var back: some View {
         RoundedRectangle(cornerRadius: corner, style: .continuous)
-            .fill(backTint.gradient)
+            .fill(Color(paletteIndex: backPaletteIndex).gradient)
             .overlay {
                 RoundedRectangle(cornerRadius: corner * 0.7, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.5), style: StrokeStyle(lineWidth: max(2, side / 30), dash: [side / 12, side / 18]))
+                    .strokeBorder(backInk.opacity(0.35),
+                                  style: StrokeStyle(lineWidth: max(2, side / 30), dash: [side / 12, side / 18]))
                     .padding(side * 0.08)
             }
             .overlay {
                 Image(systemName: "questionmark")
                     .font(.system(size: side * 0.36, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .shadow(color: Color.black.opacity(0.15), radius: 1, y: 1)
+                    .foregroundStyle(backInk.opacity(0.85))
             }
             .shadow(color: Color.black.opacity(0.18), radius: 3, y: 2)
     }
@@ -148,7 +150,7 @@ private struct SparkleBurst: View {
         .accessibilityHidden(true)
         .task {
             guard !reduceMotion else { return }
-            try? await Task.sleep(for: .seconds(MemoryCardView.flipDuration))
+            try? await Task.sleep(for: .seconds(MemoryMatchPresentation.cardFlipDuration))
             withAnimation(.easeOut(duration: 0.22)) { phase = 1 }
             try? await Task.sleep(for: .seconds(0.25))
             withAnimation(.easeIn(duration: 0.6)) { phase = 2 }

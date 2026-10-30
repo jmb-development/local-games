@@ -70,3 +70,11 @@ func botStep(_ sim: inout GameSimulator<C8>) throws -> Bool {
     }
     return true
 }
+
+/// Every card in a (possibly hand-built, partial) state, sorted: compare before/after a move to prove nothing
+/// was created or lost.
+func allCards(_ state: C8.State) -> [Card] {
+    var all: [Card] = state.drawPile.cards + state.discardPile
+    for id in state.seats { all += state.hands[id] ?? [] }
+    return all.sorted()
+}

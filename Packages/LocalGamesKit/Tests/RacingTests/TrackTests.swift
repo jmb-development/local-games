@@ -63,7 +63,7 @@ final class TrackTests: XCTestCase {
                 last = p
                 // Offset sideways too: progress must not depend on where across the road you are.
                 let side = track.pose(atDistance: d, lateralOffset: 50).position
-                XCTAssertEqual(track.progress(of: side), p, accuracy: 0.02, info.name)
+                XCTAssertEqual(Track.progressDelta(from: p, to: track.progress(of: side)), 0, accuracy: 0.02, info.name)
                 d += 13
             }
             XCTAssertEqual(total, 1, accuracy: 0.01, info.name)

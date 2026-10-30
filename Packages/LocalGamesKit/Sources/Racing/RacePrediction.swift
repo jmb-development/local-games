@@ -119,7 +119,7 @@ public struct CarPredictor {
             offset = .zero
             headingOffset = 0
         }
-        if lastDecay == nil { lastDecay = now }
+        lastDecay = now   // the new correction starts fading from now
     }
 
     /// Runs the prediction forward to local time `now` with the inputs active at each step, and blends out the

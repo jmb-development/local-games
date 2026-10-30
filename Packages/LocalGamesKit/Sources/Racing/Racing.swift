@@ -70,7 +70,7 @@ public enum Racing: GameDefinition {
         }
     }
 
-    public struct State: Codable, Sendable {
+    public struct State: Codable, Sendable, Equatable {
         public var rng: GameRNG
         /// Display names for announcements and headlines.
         public var names: [PlayerID: String]
