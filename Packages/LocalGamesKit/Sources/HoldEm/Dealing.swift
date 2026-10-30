@@ -55,7 +55,13 @@ import MentalPoker
 // - A player who leaves without having released their keys makes the rest of the hand impossible: the hand is
 //   cancelled and bets refunded — unless no more of their shares are needed (board complete, or only one player
 //   left in the pot). A folded player releases their keys automatically and can leave without stopping the hand.
-// - A phone that stops answering for 60 s (30 s while verifying) is sat out and the hand cancelled.
+// - A phone that stops answering for 60 s is sat out and the hand cancelled (bets refunded). Only phones the
+//   protocol is actually waiting on are blamed — not players still waiting for someone else's key shares.
+//   At the showdown, a phone that never turns its own cards over forfeits instead (everyone else's cards no longer
+//   need its keys), so withholding a losing hand never wins a refund. A sat-out player taps "Sit back in"
+//   (`Action.sitIn`) to be dealt in again; while fewer than two players are dealt in, the table waits for them.
+// - While verifying, a phone that has not published its keys after 30 s is skipped (the badge says "not fully
+//   checked").
 // - Clients refuse to take part with any group other than the configured one, so a host cannot downgrade the
 //   table to the insecure 128-bit test group.
 

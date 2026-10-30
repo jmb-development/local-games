@@ -96,6 +96,7 @@ struct HoldEmHeader: View {
         switch view.phase {
         case .waiting:
             if view.handNumber == 0 {
+                if view.timer != nil { return "The first hand is coming up" }
                 return context.isHost ? "Tap Deal to start" : "Waiting for \(context.name(view.hostID)) to deal"
             }
             return "Next hand coming up"
@@ -185,14 +186,16 @@ struct MyCardsShelf: View {
 
     private var placeholderText: String {
         if let seat, seat.isSittingOut {
-            return "Your phone stopped answering, so you're sitting out. You'll be dealt in again from the next hand."
+            return "Your phone stopped answering, so you're sitting out. Tap below to be dealt in from the next hand."
         }
         if let seat, seat.isGone { return "You left the table" }
         if let seat, seat.status == .out, view.handNumber > 0 {
             return seat.eliminatedInHand.map { "You're out (hand \($0)). Enjoy the show!" } ?? "You're watching this hand"
         }
         if isBeingDealt { return view.progressText ?? "Shuffling the deck…" }
-        if view.phase == .waiting { return view.handNumber == 0 ? "Cards are dealt when the host starts" : "Waiting for the next hand" }
+        if view.phase == .waiting {
+            return view.handNumber == 0 && view.timer == nil ? "Cards are dealt when the host starts" : "Waiting for the next hand"
+        }
         return "Waiting for the next hand"
     }
 }
@@ -261,6 +264,11 @@ struct HoldEmActionBar: View {
         .accessibilityLabel(Text(timer.label))
     }
 
+    /// Fewer than two players can be dealt in until a sat-out player comes back (the host can still end the game).
+    private var waitingForSatOutPlayers: Bool {
+        view.handNumber > 0 && view.timer == nil && view.seats.contains { $0.isSittingOut }
+    }
+
     private func callTitle(_ legal: LegalActions) -> String {
         if legal.canCheck { return "Check" }
         return legal.callIsAllIn ? "All-in \(legal.callAmount)" : "Call \(legal.callAmount)"
@@ -271,7 +279,13 @@ struct HoldEmActionBar: View {
             if let timer = view.timer {
                 clock(timer, size: 52)
             }
-            if context.isHost {
+            if waitingForSatOutPlayers {
+                Text(view.headline)
+                    .font(.headline)
+                    .fontDesign(.rounded)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if context.isHost {
                 Button(view.handNumber == 0 ? "Deal first hand" : "Deal now") { context.send(.deal) }
                     .buttonStyle(.bigPrimary)
             } else if view.timer != nil {

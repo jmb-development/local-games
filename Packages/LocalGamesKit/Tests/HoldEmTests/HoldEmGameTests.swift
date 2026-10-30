@@ -25,7 +25,7 @@ final class HoldEmGameTests: XCTestCase {
         XCTAssertEqual(HoldEm.Configuration.standard.group, .oakley1024, "production uses the 1024-bit group")
     }
 
-    func testInitialStateWaitsForHost() {
+    func testInitialStateWaitsThenDealsTheFirstHand() throws {
         let sim = makeSim(3)
         let view = sim.publicView()
         XCTAssertEqual(view.phase, .waiting)
@@ -34,6 +34,11 @@ final class HoldEmGameTests: XCTestCase {
         XCTAssertEqual(view.hostID, sim.host)
         XCTAssertNil(sim.privateView(for: sim[1]).deck)
         XCTAssertEqual(sim.state.group, .testing128)
+        // Nobody has to tap anything: the first hand deals itself.
+        var auto = sim
+        try auto.fireScheduledTick()
+        XCTAssertEqual(auto.publicView().handNumber, 1)
+        XCTAssertEqual(auto.phase, .preflop)
     }
 
     // MARK: Full hands through the protocol
@@ -236,8 +241,9 @@ final class HoldEmGameTests: XCTestCase {
 
     func testTimersAutoDealAndVerification() throws {
         var sim = makeSim(3, seed: 4)
-        XCTAssertNil(sim.scheduledTick, "the first hand waits for the host")
-        try sim.deal()
+        XCTAssertEqual(sim.scheduledTick, HoldEm.firstDealDelay, "the first hand deals itself (initialEffects)")
+        XCTAssertEqual(sim.publicView().timer, HoldEm.TimerView(label: "First hand", seconds: HoldEm.firstDealDelay))
+        try sim.deal()   // the host may deal sooner
         XCTAssertEqual(sim.scheduledTick, HoldEm.actionClock, "betting is on the clock")
         // A stale stall tick while betting does nothing.
         var copy = sim.state
