@@ -111,7 +111,7 @@ final class HoldEmProtocolTests: XCTestCase {
         let deckHex = (deck.deck + deck.shuffleRounds.flatMap { $0 } + deck.lockRounds.flatMap { $0 }).map(hex)
         try d.actPassively(times: 3)   // pre-flop, then into the flop
         try d.actPassively(times: 6)   // flop and turn
-        try d.actPassively(times: 2)   // river: the last check triggers the showdown
+        try d.actPassively(times: 3)   // river: the last check triggers the showdown
         XCTAssertEqual(d.state.phase, .handComplete)
 
         var checked = 0

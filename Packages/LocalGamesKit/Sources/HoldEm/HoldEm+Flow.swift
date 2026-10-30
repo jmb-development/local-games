@@ -161,10 +161,8 @@ extension HoldEm {
         return turnEffects(state)
     }
 
-    static func turnEffects(_ state: State) -> [GameEffect] {
-        guard let actor = state.table.actor else { return [] }
-        return [.haptic(.light, players: [state.table.seats[actor].id])]
-    }
+    /// The view's `TurnBanner` already taps the phone whose turn it becomes, so no extra haptic here.
+    static func turnEffects(_ state: State) -> [GameEffect] { [] }
 
     /// A street's cards are on the table (or the hand just got dealt): open betting, or move on if nobody can bet.
     static func bettingResumed(_ state: inout State, intro: String) -> [GameEffect] {

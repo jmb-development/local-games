@@ -346,7 +346,7 @@ public enum Werewolf: GameDefinition {
     }
 
     static func headline(for winner: Team) -> String {
-        winner == .village ? "The village wins! 🏡" : "The werewolves win! 🐺"
+        "\(winner.victoryLine) \(winner.emoji)"
     }
 
     // MARK: - Queries
@@ -388,6 +388,10 @@ public enum Werewolf: GameDefinition {
     }
 
     /// The team that has won, if any: no werewolves alive → village; werewolves ≥ everyone else → werewolves.
+    ///
+    /// This also covers players leaving: leavers die, so with two or fewer living players a team has always
+    /// won, and the only game that continues with fewer than `info.minPlayers` alive is the classic final
+    /// three (one werewolf against two villagers), which is still a real decision for the village.
     static func winningTeam(_ state: State) -> Team? {
         let alive = living(state)
         let wolves = alive.filter { state.roles[$0] == .werewolf }.count
