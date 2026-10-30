@@ -137,13 +137,13 @@ private struct JoinBrowserContent: View {
     @ViewBuilder
     private var joiningBar: some View {
         if flow.isConnecting, let host = flow.host {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    Text("Joining \(host.sessionName)…")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(2)
-                    Spacer(minLength: 0)
-                    Button("Cancel", action: onCancel).buttonStyle(.glass)
+            HStack(spacing: 12) {
+                ProgressView()
+                Text("Joining \(host.sessionName)…")
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Button("Cancel", action: onCancel).buttonStyle(.glass)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
