@@ -90,7 +90,7 @@ struct HoldEmTableView: View {
         guard let record = view.lastHand else { return nil }
         let status = audits[record.handID] ?? record.verification
         if record.cancelled, case .skipped = status { return nil }
-        return HoldEmPresentation.badge(status, cancelled: record.cancelled, name: context.name)
+        return HoldEmPresentation.badge(status, cancelled: record.cancelled, name: { context.name($0) })
     }
 
     /// Audits a finished hand off the main actor (≈1.5 s for six players in release), then tells the host.

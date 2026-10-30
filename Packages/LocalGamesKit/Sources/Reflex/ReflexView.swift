@@ -1,6 +1,9 @@
 import Foundation
 import GameCore
 import AppUI
+#if os(iOS)
+import SwiftUI
+#endif
 
 extension Reflex: GameUI {
     #if os(iOS)
@@ -11,8 +14,6 @@ extension Reflex: GameUI {
 }
 
 #if os(iOS)
-import SwiftUI
-
 /// The Reflex screen: player strip, round header with a countdown and a "what now" banner on top; the current
 /// phase (intro card, micro-game, results, final scores) fills the rest on a backdrop in the micro-game's colour.
 /// Rejected actions are toasted globally by `SessionContainerView`, so this view never shows `lastError`.

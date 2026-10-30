@@ -113,7 +113,7 @@ private struct HistoryRow: View {
     let players: [PlayerInfo]
 
     var body: some View {
-        let badge = HoldEmPresentation.badge(status, cancelled: record.cancelled, name: name)
+        let badge = HoldEmPresentation.badge(status, cancelled: record.cancelled, name: { name($0) })
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Hand \(record.handNumber)")

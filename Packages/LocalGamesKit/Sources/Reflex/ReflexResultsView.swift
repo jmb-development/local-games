@@ -88,7 +88,7 @@ private struct ReflexResultRow: View {
         .fontDesign(.rounded)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .glassEffect(isMe ? .regular.tint(Color(player: player).opacity(0.35)) : .regular,
+        .glassEffect(isMe ? Glass.regular.tint(Color(player: player).opacity(0.35)) : Glass.regular,
                      in: .rect(cornerRadius: 20))
         .opacity(shown ? 1 : 0)
         .offset(x: shown ? 0 : 40)

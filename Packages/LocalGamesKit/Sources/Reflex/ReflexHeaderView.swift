@@ -83,13 +83,20 @@ private struct RoundDots: View {
         HStack(spacing: 5) {
             ForEach(1...max(1, total), id: \.self) { r in
                 Capsule()
-                    .fill(r < round || phase == .finished ? tint : (r == round ? tint.opacity(0.7) : Color.secondary.opacity(0.25)))
+                    .fill(dotColor(r))
                     .frame(width: r == round && phase != .finished ? 16 : 7, height: 7)
             }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.7), value: round)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Round \(round) of \(total)"))
+    }
+
+    /// Done and (once finished) every dot in full tint, the current one lighter, the rest grey.
+    private func dotColor(_ r: Int) -> Color {
+        if r < round || phase == .finished { return tint }
+        if r == round { return tint.opacity(0.7) }
+        return Color.secondary.opacity(0.25)
     }
 }
 
