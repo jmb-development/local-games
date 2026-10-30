@@ -64,13 +64,36 @@ final class WerewolfRulesTests: XCTestCase {
 
     func testRoleRevealTimesOutAfter60Seconds() throws {
         var sim = Sim(playerCount: 4, seed: 3)
+        XCTAssertEqual(sim.scheduledTick, Werewolf.Timing.roleReveal, "the clients' automatic .startClock starts the timer")
+        XCTAssertTrue(sim.state.clockStarted)
+        XCTAssertTrue(sim.locals.values.allSatisfy(\.askedForClock))
         try sim.send(.ready, as: sim[1])
-        XCTAssertEqual(sim.scheduledTick, nil, "no timer scheduled before the first tick: the host starts it")
         try sim.tick(59)
         XCTAssertEqual(sim.phase, .roleReveal)
         XCTAssertEqual(sim.scheduledTick ?? 0, 1, accuracy: 0.001)
         try sim.fireScheduledTick()
         XCTAssertEqual(sim.phase, .night)
+    }
+
+    func testStartClockIsIdempotentAndOnlyAskedOnce() throws {
+        var state = Werewolf.initialState(players: .sample(5), seed: 1)
+        XCTAssertFalse(state.clockStarted)
+        let first = try Werewolf.reduce(&state, .action(.startClock, from: PlayerID("p2")))
+        XCTAssertEqual(first, [.scheduleTick(after: Werewolf.Timing.roleReveal)])
+        XCTAssertEqual(try Werewolf.reduce(&state, .action(.startClock, from: PlayerID("p3"))), [])
+        // The first "Got it" also starts the clock if no client asked.
+        var other = Werewolf.initialState(players: .sample(5), seed: 1)
+        XCTAssertEqual(try Werewolf.reduce(&other, .action(.ready, from: PlayerID("p1"))),
+                       [.scheduleTick(after: Werewolf.Timing.roleReveal)])
+        // autoActions asks exactly once, and only during the role reveal.
+        var local = Werewolf.makeLocalState(me: PlayerID("p1"), players: .sample(5))
+        let pub = Werewolf.publicView(state), priv = Werewolf.privateView(state, for: PlayerID("p1"))
+        XCTAssertEqual(Werewolf.autoActions(local: &local, me: PlayerID("p1"), publicView: pub, privateView: priv), [.startClock])
+        XCTAssertEqual(Werewolf.autoActions(local: &local, me: PlayerID("p1"), publicView: pub, privateView: priv), [])
+        var fresh = Werewolf.LocalState()
+        var night = pub
+        night.phase = .night
+        XCTAssertEqual(Werewolf.autoActions(local: &fresh, me: PlayerID("p1"), publicView: night, privateView: priv), [])
     }
 
     // MARK: Night
@@ -105,7 +128,7 @@ final class WerewolfRulesTests: XCTestCase {
         try sim.send(.pick(wolf), as: seer)
         XCTAssertEqual(sim.privateView(for: seer).seerResults, [Werewolf.SeerResult(night: 1, target: wolf, isWerewolf: true)])
         XCTAssertGameError(try sim.send(.pick(innocent), as: seer), "already made your choice")
-        try sim.night { _ in nil }
+        try sim.night()
         try sim.toVoting()
         try sim.voteAll { _ in nil }
         try sim.timeOut()   // verdict → night 2
@@ -121,8 +144,8 @@ final class WerewolfRulesTests: XCTestCase {
         let doctor = sim.doctor!
         let victim = sim.livingVillageMember(excluding: [doctor])!
         try sim.readyAll()
-        try sim.night { p in
-            if sim.role(p) == .werewolf { return victim }
+        try sim.night { p, role in
+            if role == .werewolf { return victim }
             if p == doctor { return victim }
             return nil
         }
@@ -139,7 +162,7 @@ final class WerewolfRulesTests: XCTestCase {
         let doctor = sim.doctor!
         try sim.readyAll()
         try sim.send(.pick(doctor), as: doctor)   // self-protection is fine
-        try sim.night { _ in nil }
+        try sim.night()
         try sim.toVoting()
         try sim.voteAll { _ in nil }
         try sim.timeOut()
@@ -148,13 +171,13 @@ final class WerewolfRulesTests: XCTestCase {
         XCTAssertGameError(try sim.send(.pick(doctor), as: doctor), "last night")
         let other = sim.livingVillageMember(excluding: [doctor])!
         try sim.send(.pick(other), as: doctor)
-        try sim.night { _ in nil }
+        try sim.night()
         XCTAssertEqual(sim.privateView(for: doctor).lastDoctorPick, other)
         // Night 3: the doctor skips, which clears the restriction for night 4.
         try sim.toVoting(); try sim.voteAll { _ in nil }; try sim.timeOut()
         XCTAssertGameError(try sim.send(.pick(other), as: doctor), "last night")
         try sim.send(.pick(nil), as: doctor)
-        try sim.night { _ in nil }
+        try sim.night()
         XCTAssertNil(sim.privateView(for: doctor).lastDoctorPick)
         try sim.toVoting(); try sim.voteAll { _ in nil }; try sim.timeOut()
         try sim.send(.pick(other), as: doctor)
@@ -164,7 +187,7 @@ final class WerewolfRulesTests: XCTestCase {
         var sim = Sim(playerCount: 6, seed: 8)
         let victim = sim.livingVillageMember(excluding: Set(sim.ids(.doctor)))!
         try sim.readyAll()
-        try sim.night { sim.role($0) == .werewolf ? victim : nil }
+        try sim.night { $1 == .werewolf ? victim : nil }
         XCTAssertEqual(sim.phase, .dawn)
         XCTAssertFalse(sim.state.alive.contains(victim))
         XCTAssertEqual(sim.publicView().nightVictim, victim)
@@ -185,7 +208,7 @@ final class WerewolfRulesTests: XCTestCase {
             let targets = sim.ids.filter { sim.role($0) == .villager }
             let wolves = sim.wolves
             try sim.readyAll()
-            try sim.night { p in
+            try sim.night { p, _ in
                 if p == wolves[0] { return targets[0] }
                 if p == wolves[1] { return targets[1] }
                 return nil
@@ -208,7 +231,7 @@ final class WerewolfRulesTests: XCTestCase {
         XCTAssertEqual(wolves.count, 3)
         let villagers = sim.villagers
         try sim.readyAll()
-        try sim.night { p in
+        try sim.night { p, _ in
             if p == wolves[0] || p == wolves[1] { return villagers[1] }
             if p == wolves[2] { return villagers[0] }
             return nil
@@ -284,9 +307,10 @@ final class WerewolfRulesTests: XCTestCase {
         XCTAssertEqual(progress.pending, 5)
         XCTAssertEqual(progress.expected, 6)
         XCTAssertNil(progress.tally, "no tally while voting is open")
+        let lastVoter = sim.living.last
         try sim.voteAll { p in
             if p == target { return second }
-            return p == sim.living.last ? nil : target
+            return p == lastVoter ? nil : target
         }
         XCTAssertEqual(sim.phase, .verdict)
         let tally = sim.publicView().tally!
@@ -309,11 +333,12 @@ final class WerewolfRulesTests: XCTestCase {
         try sim.voteAll { p in
             if p == a { return b }
             if p == b { return a }
-            return p == voters[0] ? a : (p == voters[1] ? b : nil)
+            return voters.firstIndex(of: p)! % 2 == 0 ? a : b
         }
         let tally = sim.publicView().tally!
         XCTAssertNil(tally.eliminated)
-        XCTAssertEqual(tally.entries.map(\.votes), [2, 2])
+        XCTAssertEqual(tally.entries.map(\.votes), [3, 3])
+        XCTAssertEqual(tally.skips, 0)
         XCTAssertEqual(sim.state.alive.count, 6)
         XCTAssertTrue(sim.publicView().announcements.last!.contains("tied"))
     }
@@ -372,7 +397,6 @@ final class WerewolfRulesTests: XCTestCase {
         XCTAssertEqual(result.standings.first { $0.playerID == sim.seer }?.detail, "Seer")
         XCTAssertEqual(sim.publicView().winner, .village)
         XCTAssertEqual(sim.phase, .gameOver)
-        XCTAssertNil(sim.scheduledTick.map { _ in sim.state.phase == .gameOver ? nil : 1 } ?? nil)
     }
 
     func testWerewolvesWinWhenTheyEqualTheVillage() throws {
@@ -380,12 +404,12 @@ final class WerewolfRulesTests: XCTestCase {
         let wolf = sim.wolves[0]
         try sim.readyAll()
         let first = sim.livingVillageMember()!
-        try sim.night { $0 == wolf ? first : nil }
+        try sim.night { p, _ in p == wolf ? first : nil }
         try sim.toVoting()
         try sim.voteAll { _ in nil }
         try sim.fireScheduledTick()   // verdict → night 2
         let second = sim.livingVillageMember()!
-        try sim.night { $0 == wolf ? second : nil }
+        try sim.night { p, _ in p == wolf ? second : nil }
         XCTAssertEqual(sim.phase, .dawn)
         XCTAssertNil(sim.result)
         try sim.fireScheduledTick()
@@ -400,15 +424,16 @@ final class WerewolfRulesTests: XCTestCase {
         var sim = Sim(playerCount: 6, seed: 14)
         let victim = sim.villagers[0]
         try sim.readyAll()
-        try sim.night { sim.role($0) == .werewolf ? victim : nil }
+        try sim.night { $1 == .werewolf ? victim : nil }
         try sim.toVoting()
-        XCTAssertGameError(try sim.send(.vote(sim.wolves[0]), as: victim), "dead")
+        let wolf = sim.wolves[0]
+        XCTAssertGameError(try sim.send(.vote(wolf), as: victim), "dead")
         XCTAssertEqual(sim.privateView(for: victim).allowedTargets, [])
-        XCTAssertGameError(try sim.send(.vote(victim), as: sim.wolves[0]), "already dead")
+        XCTAssertGameError(try sim.send(.vote(victim), as: wolf), "already dead")
         try sim.voteAll { _ in nil }
         try sim.fireScheduledTick()
         XCTAssertEqual(sim.phase, .night)
-        XCTAssertGameError(try sim.send(.pick(sim.wolves[0]), as: victim), "dead")
+        XCTAssertGameError(try sim.send(.pick(wolf), as: victim), "dead")
         XCTAssertEqual(sim.publicView().expected, 5)
     }
 }

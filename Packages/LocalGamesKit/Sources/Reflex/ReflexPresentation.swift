@@ -119,9 +119,12 @@ public enum ReflexText {
 
     /// Scoreboard rows ranked by points (ties share a rank), seat order within a tie.
     public static func ranked(_ scoreboard: [Reflex.ScoreLine]) -> [(rank: Int, line: Reflex.ScoreLine)] {
-        scoreboard.enumerated()
-            .map { seat, line in (rank: 1 + scoreboard.filter { $0.points > line.points }.count, seat: seat, line: line) }
-            .sorted { a, b in a.rank == b.rank ? a.seat < b.seat : a.rank < b.rank }
-            .map { (rank: $0.rank, line: $0.line) }
+        var rows: [(rank: Int, seat: Int, line: Reflex.ScoreLine)] = []
+        for (seat, line) in scoreboard.enumerated() {
+            let rank = 1 + scoreboard.filter { $0.points > line.points }.count
+            rows.append((rank: rank, seat: seat, line: line))
+        }
+        rows.sort { a, b in a.rank == b.rank ? a.seat < b.seat : a.rank < b.rank }
+        return rows.map { (rank: $0.rank, line: $0.line) }
     }
 }

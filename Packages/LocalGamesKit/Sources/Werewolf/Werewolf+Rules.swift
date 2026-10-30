@@ -17,6 +17,7 @@ extension Werewolf {
     // MARK: - Validation (never mutates)
 
     static func validate(_ action: Action, from player: PlayerID, in state: State) throws {
+        if case .startClock = action { return }   // automatic and idempotent: never toast an error for it
         guard state.winner == nil, state.phase != .gameOver else { throw GameError.gameOver }
         guard let role = state.roles[player] else { throw GameError.unknownPlayer }
         switch action {
@@ -33,6 +34,8 @@ extension Werewolf {
         case .endDiscussion:
             guard state.phase == .discussion else { throw GameError("There's no discussion to end right now") }
             guard player == state.hostID else { throw GameError("Only the host can call the vote") }
+        case .startClock:
+            return
         case let .vote(target):
             guard state.phase == .voting else { throw GameError("Voting hasn't started yet") }
             guard state.alive.contains(player) else { throw deadError }
@@ -71,8 +74,11 @@ extension Werewolf {
 
     private static func apply(_ action: Action, from player: PlayerID, to state: inout State) -> [GameEffect] {
         switch action {
+        case .startClock:
+            return startClockIfNeeded(&state)
         case .ready:
             state.acknowledged.insert(player)
+            if !isPhaseComplete(state) { return startClockIfNeeded(&state) }
         case let .pick(target):
             state.nightPicks[player] = Choice(target)
             if state.roles[player] == .seer, let target {
@@ -99,6 +105,13 @@ extension Werewolf {
     }
 
     // MARK: - Time
+
+    /// Schedules the first phase's timer (later phases schedule theirs in `enter`).
+    private static func startClockIfNeeded(_ state: inout State) -> [GameEffect] {
+        guard !state.clockStarted, state.winner == nil, state.phase != .gameOver else { return [] }
+        state.clockStarted = true
+        return [.scheduleTick(after: max(0, state.phaseRemaining))]
+    }
 
     private static func tick(_ state: inout State, elapsed: TimeInterval) -> [GameEffect] {
         guard state.winner == nil, state.phase != .gameOver else { return [] }
@@ -170,6 +183,7 @@ extension Werewolf {
         state.phaseSerial += 1
         state.phaseDuration = duration
         state.phaseRemaining = duration
+        state.clockStarted = true
         state.acknowledged = []
         state.nightPicks = [:]
         state.votes = [:]
