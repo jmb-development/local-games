@@ -21,8 +21,8 @@ struct PokerTableView: View {
             ZStack {
                 Ellipse()
                     .fill(Self.feltGradient)
-                    .overlay(Ellipse().strokeBorder(Color(red: 0.36, green: 0.22, blue: 0.12), lineWidth: 10))
-                    .overlay(Ellipse().strokeBorder(Color.white.opacity(0.12), lineWidth: 1).padding(14))
+                    .overlay { Ellipse().strokeBorder(Color(red: 0.36, green: 0.22, blue: 0.12), lineWidth: 10) }
+                    .overlay { Ellipse().strokeBorder(Color.white.opacity(0.12), lineWidth: 1).padding(14) }
                     .frame(width: felt.width, height: felt.height)
                     .position(center)
                     .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
@@ -31,7 +31,8 @@ struct PokerTableView: View {
                     .position(center)
                 ForEach(Array(view.seats.enumerated()), id: \.element.playerID) { index, seat in
                     let spot = spots.indices.contains(index) ? spots[index] : HoldEmPresentation.Spot(x: 0.5, y: 1)
-                    let point = CGPoint(x: seatRim.minX + spot.x * seatRim.width, y: seatRim.minY + spot.y * seatRim.height)
+                    let point = CGPoint(x: seatRim.minX + CGFloat(spot.x) * seatRim.width,
+                                        y: seatRim.minY + CGFloat(spot.y) * seatRim.height)
                     if seat.betThisRound > 0 {
                         BetChip(amount: seat.betThisRound)
                             .position(x: point.x + (center.x - point.x) * 0.45, y: point.y + (center.y - point.y) * 0.45)
@@ -185,7 +186,7 @@ struct BoardView: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .glassEffect(.regular.tint(Color.black.opacity(0.25)), in: .capsule)
+                .glassEffect(Glass.regular.tint(Color.black.opacity(0.25)), in: .capsule)
                 .transition(.opacity)
             }
         }
@@ -229,7 +230,7 @@ struct DealerButton: View {
             .foregroundStyle(.black)
             .frame(width: 18, height: 18)
             .background(Color.white, in: .circle)
-            .overlay(Circle().strokeBorder(Color.black.opacity(0.3), lineWidth: 1))
+            .overlay { Circle().strokeBorder(Color.black.opacity(0.3), lineWidth: 1) }
             .accessibilityLabel(Text("Dealer"))
     }
 }
