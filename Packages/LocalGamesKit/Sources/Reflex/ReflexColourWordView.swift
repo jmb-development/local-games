@@ -56,7 +56,7 @@ struct ReflexColourWordView: View {
         } label: {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(Color(paletteIndex: colour).gradient)
-                .frame(height: 108)
+                .frame(height: 96)
                 .overlay(alignment: .bottomLeading) {
                     // Small label for colour-blind players; the swatch itself is the answer.
                     Text(ReflexText.colourName(colour))

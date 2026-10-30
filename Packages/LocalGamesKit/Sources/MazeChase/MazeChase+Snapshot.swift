@@ -142,6 +142,16 @@ extension MazeChase {
         Easing.clamp01(1 - phaseTime / Tuning.dyingTime)
     }
 
+    /// The square size (points) that fits the whole maze, its inner margin (0.35 squares a side) and a fixed
+    /// `frame` of points around it into `width` × `height`; rounded down to half points, never below 4.
+    public static func tileSize(fittingWidth width: Double, height: Double, frame: Double = 12) -> Double {
+        let maze = Maze.classic
+        let w = (width - frame) / (Double(maze.width) + 0.7)
+        let h = (height - frame) / (Double(maze.height) + 0.7)
+        let t = (min(w, h) * 2).rounded(.down) / 2
+        return t.isFinite ? max(4, t) : 4
+    }
+
     /// Dots (small and power) still in the maze.
     public static func dotsLeft(_ view: PublicView) -> Int {
         PelletBits.count(inHex: view.pellets) + view.powers.count

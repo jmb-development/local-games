@@ -41,6 +41,9 @@ struct ReflexOddOneOutView: View {
             .padding(10)
             .glassEffect(.regular.tint(Color(paletteIndex: Reflex.MicroGame.oddOneOut.paletteIndex).opacity(0.2)),
                          in: .rect(cornerRadius: 24))
+            // Square and no bigger than the space left, so all five rows fit on smaller phones too.
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: 440)
         }
         .frame(maxHeight: .infinity)
     }
