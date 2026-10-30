@@ -1,5 +1,8 @@
 import GameCore
 import AppUI
+#if os(iOS)
+import SwiftUI
+#endif
 
 extension TicTacToe: GameUI {
     #if os(iOS)
@@ -10,8 +13,6 @@ extension TicTacToe: GameUI {
 }
 
 #if os(iOS)
-import SwiftUI
-
 struct TicTacToeView: View {
     @Bindable var context: GameViewContext<TicTacToe>
 
