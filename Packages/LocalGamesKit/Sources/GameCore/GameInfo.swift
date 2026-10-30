@@ -26,7 +26,7 @@ public enum GameCategory: String, Codable, Sendable, CaseIterable, Hashable {
         case .party: return "party.popper.fill"
         case .socialDeduction: return "theatermasks.fill"
         case .realtime: return "bolt.fill"
-        case .kids: return "face.smiling.fill"
+        case .kids: return "face.smiling"
         case .solo: return "person.fill"
         }
     }
