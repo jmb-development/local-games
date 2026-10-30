@@ -85,7 +85,8 @@ final class CrazyEightsPresentationTests: XCTestCase {
         guard case let .play(suit) = outcome else { return XCTFail() }
         try act(&s, .play(card("8C"), declaredSuit: suit), as: ava)
         XCTAssertEqual(C8.publicView(s).winner, ava)
-        XCTAssertEqual(C8.publicView(s).lastEvent, "Ava played 8♣ and chose ♣ and has no cards left!")
+        XCTAssertEqual(C8.publicView(s).lastEvent, "Ava played 8♣ and has no cards left!")
+        XCTAssertFalse(C8.publicView(s).suitWasChanged, "no suit badge on the winning card")
     }
 
     func testMissedDrawHintTellsOnlyTheDrawerWhichCardItWas() throws {

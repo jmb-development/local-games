@@ -21,7 +21,12 @@ extension CrazyEights: GameUI {
 struct CrazyEightsView: View {
     let context: GameViewContext<CrazyEights>
     /// The 8 the player tapped, waiting for a suit choice.
-    @State private var pendingEight: Card?
+    @State private var pendingEight: Card? = nil
+
+    /// Explicit so the private `@State` above never narrows the initializer's access (the previews file uses it).
+    init(context: GameViewContext<CrazyEights>) {
+        self.context = context
+    }
 
     private var view: CrazyEights.PublicView { context.publicView }
     private var mine: CrazyEights.PrivateView { context.privateView }
