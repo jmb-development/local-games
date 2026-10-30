@@ -80,7 +80,7 @@ public struct Track: Hashable, Codable, Sendable {
 
     /// A position and heading on the track: `distance` along the lap, shifted `lateralOffset` sideways
     /// (positive = to the right of the direction of travel on a y-down screen). Use it to lay out a starting grid,
-    /// e.g. `pose(atDistance: -8 * row, lateralOffset: column == 0 ? -3 : 3)`.
+    /// e.g. `pose(atDistance: -8 * Double(row), lateralOffset: column == 0 ? -3 : 3)`.
     public func pose(atDistance distance: Double, lateralOffset: Double = 0) -> (position: Vec2, heading: Double) {
         let dir = direction(atDistance: distance)
         return (point(atDistance: distance) + dir.perpendicular * lateralOffset, dir.angle)

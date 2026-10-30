@@ -187,7 +187,7 @@ final class TrackTests: XCTestCase {
         XCTAssertEqual(track.heading(atDistance: 150), .pi / 2, accuracy: 1e-12)
         XCTAssertEqual(track.direction(atDistance: 250), Vec2(-1, 0))
         let grid = track.pose(atDistance: -20, lateralOffset: -3)
-        assertVec(grid.position, Vec2(3, 20), "behind the line on the last straight, left of travel")
+        assertVec(grid.position, Vec2(-3, 20), "behind the line on the last straight, left of travel (screen left)")
         XCTAssertEqual(grid.heading, -.pi / 2, accuracy: 1e-12)
         XCTAssertEqual(track.lateralOffset(of: Vec2(50, 5)), 5, accuracy: 1e-12)
         XCTAssertEqual(track.lateralOffset(of: Vec2(50, -4)), -4, accuracy: 1e-12)

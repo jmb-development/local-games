@@ -7,15 +7,18 @@ import Foundation
 /// default 100 ms) by interpolating between the two buffered snapshots around that moment. Rendering a little
 /// behind hides network jitter and lost packets.
 ///
-///     // Client-only (e.g. in the game's view model / LocalState):
+///     // Client-only: keep it in the game view's @State (never in State or a view sent over the wire).
+///     let clock = SystemClock()     // use the same clock for insert and sample
 ///     var buffer = SnapshotBuffer<RacePublicView>(delay: 0.1, tickInterval: 1.0 / 30)
-///     buffer.insert(view, tick: view.tick, receivedAt: clock.now())          // on every new publicView
-///     let shown = buffer.sample(renderTime: clock.now()) { a, b, t in a.lerp(to: b, t) }  // every frame
+///     // .onChange(of: context.updateCount) { _, _ in
+///     buffer.insert(context.publicView, tick: context.publicView.tick, receivedAt: clock.now())
+///     // inside TimelineView(.animation) { _ in ... }
+///     let shown = buffer.sample(renderTime: clock.now(), interpolate: RacePublicView.interpolate)
 ///
 /// **Timeline.** With `tickInterval` (seconds of host time per tick number, e.g. `1 / tickRate`) snapshots are
-/// placed on the host's *regular* tick timeline, mapped onto the local clock by the earliest arrival in the buffer
-/// (see `timeOffset`), so uneven packet arrival does not make motion stutter. Without it, snapshots are placed at their `receivedAt`
-/// times (simple, robust when ticks are not evenly spaced in time).
+/// placed on the host's *regular* tick timeline, mapped onto the local clock by the earliest arrival in the
+/// buffer (see `timeOffset`), so uneven packet arrival does not make motion stutter. Without it, snapshots are
+/// placed at their `receivedAt` times (simple, robust when ticks are not evenly spaced in time).
 ///
 /// **Ordering.** Only snapshots newer than the newest buffered tick are accepted; duplicates and out-of-order
 /// (older) ticks are dropped. Tick numbers must therefore keep increasing for a whole match — if a game restarts its

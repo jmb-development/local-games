@@ -110,7 +110,8 @@ public struct Polyline: Hashable, Sendable {
             let raw = start + k
             if !isClosed && (raw < 0 || raw >= n) { continue }
             let candidate = project(p, onSegment: normalizedSegmentIndex(raw))
-            if best == nil || candidate.distance < best!.distance { best = candidate }
+            if let current = best, current.distance <= candidate.distance { continue }
+            best = candidate
         }
         return best ?? closestPoint(to: p)
     }

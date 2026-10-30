@@ -128,6 +128,12 @@ final class Vec2Tests: XCTestCase {
         XCTAssertThrowsError(try TestJSON.decode(Vec2.self, from: Data("{\"x\":1,\"y\":2}".utf8)))
     }
 
+    func testAdditiveArithmetic() {
+        XCTAssertEqual([a, b, c].reduce(.zero, +), a + b + c)
+        func sum<T: AdditiveArithmetic>(_ xs: [T]) -> T { xs.reduce(.zero, +) }
+        XCTAssertEqual(sum([Vec2(1, 2), Vec2(3, 4)]), Vec2(4, 6))
+    }
+
     func testHashable() {
         XCTAssertEqual(Set([Vec2(1, 2), Vec2(1, 2), Vec2(2, 1)]).count, 2)
     }

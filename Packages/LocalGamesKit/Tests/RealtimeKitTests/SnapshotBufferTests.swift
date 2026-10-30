@@ -179,8 +179,8 @@ final class SnapshotBufferTests: XCTestCase {
         XCTAssertTrue(smoothSteps.allSatisfy { $0 >= 0 }, "never moves backwards")
         let smoothError = smoothSteps.map { abs($0 - 0.5) }.max()!
         let naiveError = naiveSteps.map { abs($0 - 0.5) }.max()!
-        XCTAssertLessThan(smoothError, 0.2, "tick timeline keeps per-frame motion nearly constant")
-        XCTAssertGreaterThan(naiveError, smoothError, "arrival timeline is visibly jerkier")
+        XCTAssertLessThan(smoothError, 0.15, "tick timeline keeps per-frame motion nearly constant")
+        XCTAssertGreaterThan(naiveError, 4 * smoothError, "arrival timeline is visibly jerkier")
         // Offset settles near the fastest arrivals (base latency 20 ms).
         XCTAssertEqual(smooth.timeOffset!, 0.02, accuracy: 0.02)
     }

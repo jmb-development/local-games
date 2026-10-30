@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// A 2D vector of `Double`s: positions, velocities, directions and offsets in real-time games.
 ///
@@ -150,6 +153,9 @@ public struct Vec2: Hashable, Sendable, CustomStringConvertible {
         abs(x - other.x) <= tolerance && abs(y - other.y) <= tolerance
     }
 }
+
+/// `Vec2` sums like any additive type: `positions.reduce(.zero, +)`.
+extension Vec2: AdditiveArithmetic {}
 
 extension Vec2: Codable {
     /// Decodes from a two-element array `[x, y]`.
