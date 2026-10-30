@@ -42,7 +42,7 @@ extension GameSimulator where G == Racing {
 }
 
 /// A bare racing state on `trackID` for unit-testing the simulation pieces directly.
-func makeState(players: Int = 2, trackID: Int = 0) -> Racing.State {
+func makeState(players: Int = 2, trackID: RaceTrackID = 0) -> Racing.State {
     var s = Racing.initialState(players: .sample(players), seed: 1)
     let track = RaceTracks.track(trackID)
     s.trackID = trackID
@@ -58,8 +58,8 @@ func makeState(players: Int = 2, trackID: Int = 0) -> Racing.State {
     return s
 }
 
-/// Seeds that pick each track (found by scanning, so the tests cover every circuit).
-func seed(forTrack id: Int) -> UInt64 {
-    for seed in UInt64(1)...500 where Racing.initialState(players: .sample(1), seed: seed).trackID == id { return seed }
+/// Seeds that pick each classic track (found by scanning, so the tests cover every circuit).
+func seed(forTrack id: RaceTrackID) -> UInt64 {
+    for seed in UInt64(1)...2000 where Racing.initialState(players: .sample(1), seed: seed).trackID == id { return seed }
     fatalError("no seed picks track \(id)")
 }

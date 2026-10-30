@@ -17,8 +17,9 @@ final class RacingGameTests: XCTestCase {
     }
 
     func testInitialGridAndTrackChoice() {
-        let tracks = Set((1...40).map { Racing.initialState(players: .sample(2), seed: UInt64($0)).trackID })
-        XCTAssertEqual(tracks, [0, 1, 2], "every track gets picked by some seed")
+        let tracks = Set((1...200).map { Racing.initialState(players: .sample(2), seed: UInt64($0)).trackID })
+        XCTAssertTrue(tracks.isSuperset(of: [0, 1, 2]), "every classic gets picked by some seed")
+        XCTAssertTrue(tracks.contains(where: \.isGenerated), "and so do generated circuits")
         let sim = GameSimulator<Racing>(playerCount: 6, seed: 5)
         let view = sim.publicView()
         XCTAssertEqual(view.phase, .countdown)

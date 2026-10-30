@@ -9,7 +9,7 @@ final class RacingBotTests: XCTestCase {
     static let skillLadder: [BotSkill] = [0, 0.25, 0.5, 0.75, 1].map { BotSkill(level: $0) }
 
     /// The first match seed (from 1) whose race is on `trackID`.
-    static func seed(forTrack trackID: Int, after start: UInt64 = 0) -> UInt64 {
+    static func seed(forTrack trackID: RaceTrackID, after start: UInt64 = 0) -> UInt64 {
         var seed = start + 1
         while Racing.initialState(players: .sample(1), seed: seed).trackID != trackID { seed += 1 }
         return seed
@@ -177,14 +177,17 @@ final class RacingBotTests: XCTestCase {
 
     // MARK: With a person in the race
 
-    /// One seat is driven by the test (a centreline autopilot standing in for a person) next to two bots.
+    /// One seat is driven by the test (a centreline autopilot standing in for a person) next to two bots, on Loop
+    /// Valley. (The flat-out autopilot is far steadier than a person: on some smooth generated circuits it can
+    /// edge out an expert that is easing off for it, so this race is pinned to a classic.)
     @MainActor
     func testHumanSeatRacesWithBots() async throws {
         var players = Self.botPlayers(3)
         players[0].isBot = false
         let human = players[0].id
         let arena = BotArena<Racing>(players: players,
-                                     seats: [players[1].id: .bot(.easy), players[2].id: .bot(.expert)], seed: 3)
+                                     seats: [players[1].id: .bot(.easy), players[2].id: .bot(.expert)],
+                                     seed: Self.seed(forTrack: 2))
         let track = RaceTracks.track(arena.state.trackID)
         var seq = 0
         while !arena.isOver, arena.now < 400 {

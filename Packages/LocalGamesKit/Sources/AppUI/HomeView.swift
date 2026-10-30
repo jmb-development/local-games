@@ -13,12 +13,14 @@ struct HomeView: View {
     @State private var afterDetail: (() -> Void)?
     @State private var editingProfile = false
     @State private var tapTick = 0
+    @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HomeHeader(profile: model.profile) { editingProfile = true }
+                if let sharePlay { SharePlayCard(controller: sharePlay) }
                 CategoryChips(categories: model.categories, showsComputerChip: !model.botGames.isEmpty,
                               filter: $model.filter)
                 gameGrid
@@ -44,6 +46,12 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $editingProfile) { ProfileEditorSheet(model: model) }
+        .alert("SharePlay", isPresented: Binding(get: { sharePlay?.errorMessage != nil },
+                                                 set: { if !$0 { sharePlay?.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(sharePlay?.errorMessage ?? "")
+        }
         .sensoryFeedback(.impact(weight: .light), trigger: tapTick)
         .animation(.snappy, value: model.filter)
     }
@@ -166,7 +174,7 @@ private struct HomeHeader: View {
             Text("Let's play!")
                 .font(.largeTitle.weight(.heavy))
                 .fontDesign(.rounded)
-            Text("Phones nearby connect to each other, or play the computer anywhere. No internet needed.")
+            Text("Play with friends and family over FaceTime, with phones nearby, or against the computer anywhere.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             Button {

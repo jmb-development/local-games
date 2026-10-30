@@ -43,9 +43,11 @@ struct RacingView: View {
                 if is3D {
                     RaceWorld3DView(client: client, clock: clock, me: context.me, players: context.players)
                 } else {
-                    // 60 Hz is plenty for a top-down view and halves the CPU drawing on ProMotion screens.
-                    TimelineView(.animation(minimumInterval: 1.0 / 60)) { _ in
-                        if let scene = client.frame(at: clock.now()) {
+                    // Every display refresh (120 Hz on ProMotion): a 60 Hz cap on a 120 Hz screen paces frames
+                    // unevenly, and the chase camera turns the whole world, so any unevenness shows as judder.
+                    TimelineView(.animation) { timeline in
+                        if let scene = client.frame(wall: clock.now(),
+                                                    displayTime: timeline.date.timeIntervalSinceReferenceDate) {
                             RaceWorldView(scene: scene, me: context.me, players: context.players)
                         } else {
                             Color.clear
@@ -68,9 +70,7 @@ struct RacingView: View {
         .background(RaceColors.grass)
         .animation(.smooth, value: canDrive)
         .onChange(of: context.updateCount, initial: true) { _, _ in
-            let now = clock.now()
-            client.receive(context.publicView, at: now)
-            client.receive(context.privateView, at: now)
+            client.receive(context.publicView, context.privateView, at: clock.now())
         }
         .onChange(of: leftHeld) { _, _ in pushInput() }
         .onChange(of: rightHeld) { _, _ in pushInput() }

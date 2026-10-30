@@ -181,7 +181,7 @@ final class RacingFuzzTests: XCTestCase {
         enum Moment: CaseIterable { case start, countdown, racing, closing }
         for players in 1...6 {
             for moment in Moment.allCases {
-                var sim = GameSimulator<Racing>(playerCount: players, seed: seed(forTrack: players % 3))
+                var sim = GameSimulator<Racing>(playerCount: players, seed: seed(forTrack: .classic(players % 3)))
                 switch moment {
                 case .start: break
                 case .countdown: try sim.step(45)

@@ -376,7 +376,12 @@ extension HoldEm {
         state.phase = .handComplete
         state.table.actor = nil
         state.timer = .handComplete
-        return [.scheduleTick(after: handCompleteDelay), .haptic(.success, players: winners)]
+        return [.scheduleTick(after: resultDelay(state)), .haptic(.success, players: winners)]
+    }
+
+    /// How long a finished hand's result stays up: shorter when nobody had to show their cards.
+    static func resultDelay(_ state: State) -> TimeInterval {
+        state.shown.isEmpty ? uncontestedCompleteDelay : handCompleteDelay
     }
 
     /// "Two Pair, Kings and Tens" → "Two Pair, Kings and Tens"; "Flush, Ace high" → "a Flush, Ace high".

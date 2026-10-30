@@ -7,8 +7,10 @@ import RealtimeKit
 /// The client records every input it sends (with its local send time). When an authoritative snapshot arrives,
 /// the host's car state reflects inputs sent up to about one round trip ago, so the predictor re-simulates from
 /// that state over the last `rtt` seconds with the inputs that were active then (same `RacePhysics` as the host,
-/// minus car–car collisions). The visual jump between the old and new prediction is kept as an offset that decays
-/// smoothly (`correctionRate`), and is dropped entirely when it is implausibly large (`snapDistance`).
+/// minus car–car collisions). The visual jump between the old and new prediction is kept as an offset that blends
+/// out with a critically damped spring (`correctionTime`), and is dropped entirely when it is implausibly large
+/// (`snapDistance`). The spring matters for the chase camera, which is pinned to this car: a plain exponential decay
+/// changes the car's velocity abruptly at every correction (30 times a second), which shakes the whole view.
 ///
 /// The round-trip time comes from the `ack` in the private view: the host echoes the latest input `seq` it has
 /// received, and the time from sending that input to seeing its ack is one RTT. The minimum of recent samples
@@ -27,8 +29,9 @@ public struct CarPredictor {
     public static let defaultRTT: Double = 0.08
     /// Corrections larger than this (world units) snap instead of blending.
     public static let snapDistance: Double = 150
-    /// Exponential decay rate (per second) of the visual correction.
-    public static let correctionRate: Double = 9
+    /// Roughly how long (seconds) a visual correction takes to blend out. It starts moving gently (no velocity
+    /// step when a correction lands) and settles about as fast as the exponential decay at 9/s it replaced.
+    public static let correctionTime: Double = 0.2
     /// How much input history is kept (seconds).
     public static let historySpan: Double = 1.5
 
@@ -36,6 +39,8 @@ public struct CarPredictor {
     public private(set) var nextSeq = 1
     /// Current round-trip estimate (seconds).
     public private(set) var rtt: Double = CarPredictor.defaultRTT
+    /// The newest input `seq` the host has acknowledged.
+    public private(set) var hostSeq = 0
     private var rttSamples: [Double] = []
     /// Predicted car at `stateTime` (local clock).
     public private(set) var state: CarState?
@@ -44,6 +49,9 @@ public struct CarPredictor {
     /// Visual correction still to be blended out.
     public private(set) var offset: Vec2 = .zero
     public private(set) var headingOffset: Double = 0
+    /// Rates of change of the correction (carried across corrections, so stacked ones blend smoothly too).
+    private var offsetVelocity: Vec2 = .zero
+    private var headingOffsetVelocity: Double = 0
     private var lastDecay: Double?
 
     public init() {}
@@ -71,6 +79,7 @@ public struct CarPredictor {
 
     /// The host has received input `seq`; seen at `time`. Feeds the RTT estimate.
     public mutating func acknowledge(_ seq: Int, at time: Double) {
+        hostSeq = max(hostSeq, seq)
         guard let sent = history.last(where: { $0.seq == seq }) else { return }
         let sample = time - sent.time
         guard sample.isFinite, sample >= 0 else { return }
@@ -82,6 +91,18 @@ public struct CarPredictor {
     /// The input that was being sent at local time `time` (neutral before the first one).
     public func input(at time: Double) -> CarInput {
         history.last(where: { $0.time <= time })?.input ?? .none
+    }
+
+    /// The input to replay at local time `time` from an authoritative state: as `input(at:)`, except that it is never
+    /// older than `hostSeq`, the newest input the host is known to have been using when it sent that state. The
+    /// round-trip estimate places the replay start only roughly; anchoring it on the acknowledged input removes the
+    /// systematic part of the error (an input that has already turned the host's car is never replayed late).
+    func replayInput(at time: Double) -> CarInput {
+        guard let i = history.lastIndex(where: { $0.time <= time }) else {
+            return history.first(where: { $0.seq == hostSeq })?.input ?? .none
+        }
+        if history[i].seq >= hostSeq { return history[i].input }
+        return history[i...].first(where: { $0.seq == hostSeq })?.input ?? history[i].input
     }
 
     private mutating func trimHistory(now: Double) {
@@ -104,7 +125,7 @@ public struct CarPredictor {
         if let segment, let state, state.position.distance(to: server.position) < Self.snapDistance { seg = segment }
         let dt = Racing.dt
         while t + dt <= now + 1e-9 {
-            let out = RacePhysics.step(car, input: input(at: t), track: track, segment: seg, dt: dt)
+            let out = RacePhysics.step(car, input: replayInput(at: t), track: track, segment: seg, dt: dt)
             car = out.car
             seg = out.segment
             t += dt
@@ -115,15 +136,13 @@ public struct CarPredictor {
         if let before, let after = rawRender(at: now, track: track) {
             let jump = before.position - after.position
             if jump.length > Self.snapDistance || !jump.isFinite {
-                offset = .zero
-                headingOffset = 0
+                clearCorrection()
             } else {
                 offset = jump
                 headingOffset = AngleMath.shortestDifference(from: after.heading, to: before.heading)
             }
         } else {
-            offset = .zero
-            headingOffset = 0
+            clearCorrection()
         }
         lastDecay = now   // the new correction starts fading from now
     }
@@ -145,9 +164,14 @@ public struct CarPredictor {
         state = car
         let elapsed = max(0, now - (lastDecay ?? now))
         lastDecay = now
-        offset = Easing.damp(offset, toward: .zero, rate: Self.correctionRate, dt: elapsed)
-        headingOffset = Easing.damp(headingOffset, toward: 0, rate: Self.correctionRate, dt: elapsed)
-        if offset.length < 0.01 { offset = .zero }
+        offset = SmoothFollow.smoothDamp(current: offset, target: .zero, velocity: &offsetVelocity,
+                                         smoothTime: Self.correctionTime, dt: elapsed)
+        headingOffset = SmoothFollow.smoothDamp(current: headingOffset, target: 0, velocity: &headingOffsetVelocity,
+                                                smoothTime: Self.correctionTime, dt: elapsed)
+        if offset.length < 0.01 && offsetVelocity.length < 0.1 {
+            offset = .zero
+            offsetVelocity = .zero
+        }
     }
 
     /// What to draw at `now`: the prediction extrapolated by the partial step, plus the fading correction.
@@ -161,16 +185,43 @@ public struct CarPredictor {
     private func rawRender(at now: Double, track: Track) -> CarState? {
         guard let state else { return nil }
         let partial = now - stateTime
+        if partial < 0 {
+            // Drawn a hair before the newest predicted step (the frame clock runs a millisecond or two behind the
+            // moment a snapshot was reconciled): extrapolate back along the motion instead of freezing the car
+            // for a frame, which would show as a judder of the whole chase-cam view.
+            let back = max(partial, -Racing.dt)
+            let ahead = CarModel.step(state, input: input(at: stateTime), params: RacePhysics.params, dt: -back)
+            var car = state
+            car.position = state.position * 2 - ahead.position
+            car.heading = AngleMath.wrap(state.heading - AngleMath.shortestDifference(from: state.heading, to: ahead.heading))
+            return car
+        }
         guard partial > 0 else { return state }
-        return CarModel.step(state, input: input(at: stateTime), params: RacePhysics.params, dt: min(partial, Racing.dt))
+        // Normally under one step, but a snapshot can be reconciled at a moment the last frame hadn't advanced to
+        // yet: cover the whole gap (clamping it to one step put `before` in the wrong place and turned every
+        // correction into a one-frame jolt).
+        var car = state, time = stateTime, left = min(partial, Racing.dt * 4)
+        while left > 1e-9 {
+            let step = min(left, Racing.dt)
+            car = CarModel.step(car, input: input(at: time), params: RacePhysics.params, dt: step)
+            time += step
+            left -= step
+        }
+        return car
     }
 
     /// Stops predicting (countdown, finished, or my car is gone). Keeps the input history and RTT estimate.
     public mutating func reset() {
         state = nil
         segment = nil
+        clearCorrection()
+        lastDecay = nil
+    }
+
+    private mutating func clearCorrection() {
         offset = .zero
         headingOffset = 0
-        lastDecay = nil
+        offsetVelocity = .zero
+        headingOffsetVelocity = 0
     }
 }

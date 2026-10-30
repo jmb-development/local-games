@@ -7,7 +7,7 @@ final class RaceClientTests: XCTestCase {
     private let me = PlayerID("p1")
     private let other = PlayerID("p2")
 
-    private func view(tick: Int, phase: Racing.Phase = .racing, cars: [Racing.CarView], trackID: Int = 0) -> Racing.PublicView {
+    private func view(tick: Int, phase: Racing.Phase = .racing, cars: [Racing.CarView], trackID: RaceTrackID = 0) -> Racing.PublicView {
         Racing.PublicView(tick: tick, phase: phase, countdown: 0, raceTime: Double(tick) * Racing.dt, trackID: trackID,
                           laps: 3, closing: nil, cars: cars)
     }
@@ -83,7 +83,7 @@ final class RaceClientTests: XCTestCase {
         let partway = p.render(at: 0.6, track: track)!.position.distance(to: moved.position)
         XCTAssertGreaterThan(partway, 1)
         XCTAssertLessThan(partway, 30)
-        p.advance(to: 1.5, track: track)
+        for i in 1...54 { p.advance(to: 0.6 + Double(i) / 60, track: track) }   // frame by frame, as drawn
         XCTAssertEqual(p.render(at: 1.5, track: track)!.position.distance(to: moved.position), 0, accuracy: 0.05)
         // A teleport-sized correction snaps.
         let far = CarState(position: track.pose(atDistance: 1500).position, heading: 0, speed: 0)
@@ -272,39 +272,122 @@ final class RaceClientTests: XCTestCase {
         XCTAssertEqual(last, 1.5, accuracy: 0.05, "catches up within a fraction of a second")
     }
 
-    // MARK: Steering ramp
-
-    func testSteerRampEasesInAndReleasesQuickly() {
-        var ramp = SteerRamp()
-        XCTAssertEqual(ramp.update(target: 1, dt: 0), 0, "no time, no change")
-        let early = ramp.update(target: 1, dt: 0.016)
-        XCTAssertGreaterThanOrEqual(early, SteerRamp.pressLock, "a tap turns the car straight away")
-        XCTAssertLessThan(early, 1, "but isn't full lock yet")
-        for _ in 0..<4 { _ = ramp.update(target: 1, dt: 0.033) }
-        XCTAssertEqual(ramp.value, 1, "holding builds to full lock")
-        _ = ramp.update(target: 0, dt: SteerRamp.releaseTime + 0.01)
-        XCTAssertEqual(ramp.value, 0, "letting go straightens up promptly")
-        // Switching sides jumps straight to a partial lock the other way, then builds from there.
-        for _ in 0..<6 { _ = ramp.update(target: 1, dt: 0.033) }
-        let switched = ramp.update(target: -1, dt: 0.001)
-        XCTAssertLessThanOrEqual(switched, -SteerRamp.pressLock)
-        XCTAssertGreaterThan(switched, -1)
-        for _ in 0..<20 { _ = ramp.update(target: 5, dt: 0.05) }
-        XCTAssertEqual(ramp.value, 1, "targets are clamped")
-        XCTAssertLessThan(ramp.update(target: 0, dt: 10), 1, "a long stall moves at most one 0.1 s step")
-        let before = ramp.value
-        XCTAssertEqual(ramp.update(target: 1, dt: .nan), before, "bad dt is ignored")
+    func testCameraStartsTurningGentlyAndNeverOvershoots() {
+        // A spring, not a rigid mount or a plain exponential: when the car turns, the view's turn rate builds up
+        // from zero instead of jumping, and it settles without swinging past the car.
+        let client = RaceClient(me: me)
+        client.receive(view(tick: 1, cars: [car(me, 0, 0, heading: 0)]), at: 0)
+        _ = client.frame(at: 0.2)
+        client.receive(view(tick: 2, cars: [car(me, 0, 0, heading: 1)]), at: 0.3)
+        client.receive(view(tick: 3, cars: [car(me, 0, 0, heading: 1)]), at: 0.4)
+        var headings: [Double] = []
+        for i in 1...120 {
+            guard let h = client.frame(at: 0.5 + Double(i) / 120)?.cameraHeading else { return XCTFail("no frame") }
+            headings.append(h)
+        }
+        let firstStep = headings[1] - headings[0]
+        let biggestStep = zip(headings.dropFirst(), headings).map { $0 - $1 }.max()!
+        XCTAssertLessThan(firstStep, biggestStep * 0.6, "the swing eases in")
+        XCTAssertTrue(headings.allSatisfy { $0 <= 1 + 1e-9 }, "never past the car")
+        XCTAssertEqual(headings.last!, 1, accuracy: 0.02, "settled within a second")
     }
 
-    func testSteerRampTapTurnsMeaningfully() {
-        // An 80 ms tap sampled at the 30 Hz input rate averages well over the press lock, so short taps steer.
+    // MARK: Steering ramp
+
+    func testSteerRampPressRegistersAtOnceThenBuildsAlongAnSCurve() {
         var ramp = SteerRamp()
-        var total = 0.0
-        for _ in 0..<3 { total += ramp.update(target: 1, dt: 0.027) }
-        XCTAssertGreaterThan(total / 3, 0.6)
-        // Partial analog targets (none today, but clamp-safe) never overshoot.
+        XCTAssertEqual(ramp.update(target: 1, dt: 0), 0, "no time, no change")
+        let first = ramp.update(target: 1, dt: 0.001)
+        XCTAssertGreaterThanOrEqual(first, SteerRamp.pressLock, "a press turns the car straight away")
+        XCTAssertLessThan(first, SteerRamp.pressLock + 0.01, "but only gently")
+        // Build up in 1/120 s frames and check the shape: slow, faster, slow, reaching full lock on time.
+        var values = [first]
+        var t = 0.001
+        while t < SteerRamp.rampUpTime + 0.02 {
+            values.append(ramp.update(target: 1, dt: 1.0 / 120))
+            t += 1.0 / 120
+        }
+        let steps = zip(values.dropFirst(), values).map { $0 - $1 }
+        XCTAssertTrue(steps.allSatisfy { $0 >= -1e-12 }, "never backs off while held")
+        let middle = steps[steps.count / 2 - 2]
+        XCTAssertLessThan(steps[0], middle * 0.5, "eases in")
+        XCTAssertEqual(ramp.value, 1, "full lock after rampUpTime")
+        // Halfway through the ramp the lock is halfway between the press lock and full (smoothstep midpoint).
+        var half = SteerRamp()
+        _ = half.update(target: 1, dt: 1e-6)
+        _ = half.update(target: 1, dt: SteerRamp.rampUpTime / 4)
+        XCTAssertEqual(half.update(target: 1, dt: SteerRamp.rampUpTime / 4), (1 + SteerRamp.pressLock) / 2, accuracy: 0.01)
+    }
+
+    func testSteerRampReleasesAndSwitchesSmoothly() {
+        var ramp = SteerRamp()
+        for _ in 0..<20 { _ = ramp.update(target: 1, dt: 0.033) }
+        XCTAssertEqual(ramp.value, 1)
+        XCTAssertEqual(ramp.update(target: 0, dt: SteerRamp.releaseTime / 2), 0.5, accuracy: 1e-9,
+                       "letting go straightens up at a steady rate")
+        XCTAssertEqual(ramp.update(target: 0, dt: SteerRamp.releaseTime / 2), 0, accuracy: 1e-9)
+        // Pressed again mid-release: carries on from where the wheel is (never below the press lock).
+        for _ in 0..<20 { _ = ramp.update(target: 1, dt: 0.033) }
+        let releasing = ramp.update(target: 0, dt: SteerRamp.releaseTime * 0.3)
+        XCTAssertGreaterThanOrEqual(ramp.update(target: 1, dt: 0.001), releasing)
+        // Switching sides unwinds through straight first, then presses the other way.
+        for _ in 0..<20 { _ = ramp.update(target: 1, dt: 0.033) }
+        let unwinding = ramp.update(target: -1, dt: SteerRamp.switchTime / 2)
+        XCTAssertEqual(unwinding, 0.5, accuracy: 1e-9, "still turning the old way, less")
+        let switched = ramp.update(target: -1, dt: SteerRamp.switchTime / 2 + 0.001)
+        XCTAssertLessThanOrEqual(switched, -SteerRamp.pressLock)
+        XCTAssertGreaterThan(switched, -SteerRamp.pressLock - 0.01)
+        for _ in 0..<20 { _ = ramp.update(target: -5, dt: 0.05) }
+        XCTAssertEqual(ramp.value, -1, "targets are clamped")
+        XCTAssertGreaterThan(ramp.update(target: 0, dt: 10), -1, "a long stall moves at most one 0.1 s step")
+        let before = ramp.value
+        XCTAssertEqual(ramp.update(target: 1, dt: .nan), before, "bad dt is ignored")
+        // Partial analog targets never overshoot.
         var soft = SteerRamp()
-        XCTAssertEqual(soft.update(target: 0.3, dt: 0.016), 0.3, accuracy: 1e-9)
+        XCTAssertEqual(soft.update(target: 0.2, dt: 0.016), 0.2, accuracy: 1e-9)
+        for _ in 0..<10 { _ = soft.update(target: 0.6, dt: 0.1) }
+        XCTAssertEqual(soft.value, 0.6, accuracy: 1e-9)
+        for _ in 0..<10 { _ = soft.update(target: 0.3, dt: 0.1) }
+        XCTAssertEqual(soft.value, 0.3, accuracy: 1e-9)
+    }
+
+    func testSteerRampTapIsASmallCorrection() {
+        // A 100 ms tap, sampled at the 30 Hz input rate, then let go: it clearly steers, but turns the car only a
+        // few degrees (the old instant 45 % lock and 0.12 s ramp made the same tap a ~20 degree swerve).
+        var ramp = SteerRamp()
+        var integral = 0.0
+        for i in 0..<12 {
+            let held: Double = i < 3 ? 1 : 0
+            integral += ramp.update(target: held, dt: 1.0 / 30) / 30
+        }
+        let degrees = integral * RacePhysics.params.turnRate * 180 / .pi
+        XCTAssertGreaterThan(degrees, 3, "a tap steers")
+        XCTAssertLessThan(degrees, 12, "but only a little")
+        XCTAssertEqual(ramp.value, 0)
+    }
+
+    func testSteerRampCurveInverse() {
+        for f in stride(from: 0.0, through: 1.0, by: 0.1) {
+            XCTAssertEqual(SteerRamp.curveFraction(of: SteerRamp.heldLock(f)), f, accuracy: 1e-6)
+        }
+        XCTAssertEqual(SteerRamp.curveFraction(of: 0.1), 0)
+        XCTAssertEqual(SteerRamp.curveFraction(of: 1), 1)
+    }
+
+    func testLockIsTrimmedOnlyAtSpeed() {
+        let top = RacePhysics.params.maxSpeed
+        XCTAssertEqual(SteerRamp.lockScale(speed: 0), 1)
+        XCTAssertEqual(SteerRamp.lockScale(speed: SteerRamp.trimFromSpeed), 1)
+        XCTAssertEqual(SteerRamp.lockScale(speed: top), SteerRamp.highSpeedLock, accuracy: 1e-12)
+        XCTAssertEqual(SteerRamp.lockScale(speed: top * 2), SteerRamp.highSpeedLock, accuracy: 1e-12)
+        XCTAssertEqual(SteerRamp.lockScale(speed: -top), SteerRamp.highSpeedLock, accuracy: 1e-12, "reversing too")
+        XCTAssertEqual(SteerRamp.lockScale(speed: .nan), 1)
+        var last = 1.0
+        for v in stride(from: 0.0, through: top, by: 10) {
+            let s = SteerRamp.lockScale(speed: v)
+            XCTAssertLessThanOrEqual(s, last + 1e-12)
+            last = s
+        }
     }
 
     func testClientRampsHeldSteering() {
@@ -312,9 +395,104 @@ final class RaceClientTests: XCTestCase {
         XCTAssertEqual(client.rampedSteer(target: 0, at: 10), 0)
         let pressed = client.rampedSteer(target: 1, at: 10.001)
         XCTAssertGreaterThan(pressed, SteerRamp.pressLock, "touch-down steers even right after an input tick")
-        XCTAssertLessThan(pressed, 1)
-        for i in 1...6 { _ = client.rampedSteer(target: 1, at: 10 + 0.033 * Double(i)) }
-        XCTAssertEqual(client.rampedSteer(target: 1, at: 10.3), 1)
-        XCTAssertEqual(client.rampedSteer(target: 0, at: 10.4), 0, "release straightens within a tick or two")
+        XCTAssertLessThan(pressed, 0.5)
+        for i in 1...12 { _ = client.rampedSteer(target: 1, at: 10 + 0.033 * Double(i)) }
+        XCTAssertEqual(client.rampedSteer(target: 1, at: 10.5), 1, "no car to predict yet: full lock")
+        XCTAssertGreaterThan(client.rampedSteer(target: 0, at: 10.533), 0, "release eases out")
+        XCTAssertEqual(client.rampedSteer(target: 0, at: 10.533 + SteerRamp.releaseTime), 0, "and finishes promptly")
+    }
+
+    // MARK: Frame pacing
+
+    func testRenderClockPacesFramesEvenlyAndTracksTheWallClock() {
+        var clock = RenderClock()
+        XCTAssertEqual(clock.time(wall: 5, frameDelta: nil), 5, "starts on the wall clock")
+        var state: UInt64 = 7
+        var last = 5.0, steps: [Double] = []
+        var wall = 5.0
+        for _ in 0..<600 {
+            wall += 1.0 / 120
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let noise = (Double(state >> 11) / Double(1 << 53) - 0.5) * 0.004   // +-2 ms callback jitter
+            let t = clock.time(wall: wall + noise, frameDelta: 1.0 / 120)
+            steps.append(t - last)
+            last = t
+        }
+        XCTAssertLessThan(steps.map { abs($0 - 1.0 / 120) }.max()!, 0.00025, "frame steps stay within 0.25 ms of even")
+        XCTAssertEqual(last, wall, accuracy: 0.002, "no drift from the wall clock")
+        // A hitch (or a suspended app) jumps straight to the wall clock; time never runs backwards.
+        XCTAssertEqual(clock.time(wall: wall + 1, frameDelta: 1.0 / 120), wall + 1)
+        XCTAssertEqual(clock.time(wall: wall, frameDelta: 1.0 / 120), wall + 1, "never backwards")
+        XCTAssertEqual(clock.time(wall: .nan, frameDelta: 1.0 / 120), wall + 1)
+        XCTAssertEqual(clock.time(wall: wall + 2, frameDelta: -1), wall + 2, "a bad interval falls back to the wall clock")
+    }
+
+    func testClientFrameUsesTheDisplayClock() {
+        let client = RaceClient(me: me)
+        client.receive(view(tick: 1, cars: [car(me, 0, 0)]), at: 0)
+        XCTAssertNotNil(client.frame(wall: 1, displayTime: 500))
+        XCTAssertNotNil(client.frame(wall: 1.0101, displayTime: 500 + 1.0 / 120))
+    }
+
+    // MARK: Prediction rendering
+
+    func testPredictionRendersContinuouslyAcrossStepsAndSlightlyEarlyFrames() {
+        let track = RaceTracks.track(0)
+        let pose = track.pose(atDistance: 300)
+        var predictor = CarPredictor()
+        predictor.record(CarInput(steer: 0.5, throttle: 1), at: 0)
+        predictor.reconcile(server: CarState(position: pose.position, heading: pose.heading, speed: 200), at: 1, track: track)
+        let base = predictor.stateTime
+        // Rendering more than a step past the last advance covers the whole gap (it used to stop after one step,
+        // so a snapshot reconciled between frames measured its correction from the wrong place).
+        guard let far = predictor.render(at: base + Racing.dt * 2.5, track: track) else { return XCTFail() }
+        var manual = predictor
+        manual.advance(to: base + Racing.dt * 2.5, track: track)
+        guard let stepped = manual.render(at: base + Racing.dt * 2.5, track: track) else { return XCTFail() }
+        XCTAssertEqual(far.position.distance(to: stepped.position), 0, accuracy: 0.05)
+        // A frame drawn a millisecond before the newest step extrapolates back along the motion: no freeze.
+        guard let early = predictor.render(at: base - 0.002, track: track),
+              let now = predictor.render(at: base, track: track),
+              let later = predictor.render(at: base + 0.002, track: track) else { return XCTFail() }
+        XCTAssertEqual(early.position.distance(to: now.position), now.speed * 0.002, accuracy: 0.01)
+        XCTAssertEqual(early.position.distance(to: now.position), now.position.distance(to: later.position), accuracy: 0.01)
+        XCTAssertLessThan(early.heading, now.heading, "still turning right")
+    }
+
+    func testCorrectionsBlendOutWithoutAVelocityStep() {
+        // The visual correction starts moving gently: the first frame after a correction lands barely moves it,
+        // so the chase camera pinned to the car doesn't jolt 30 times a second.
+        let track = RaceTracks.track(0)
+        let pose = track.pose(atDistance: 300)
+        var predictor = CarPredictor()
+        predictor.record(CarInput(steer: 0, throttle: 1), at: 0)
+        let server = CarState(position: pose.position, heading: pose.heading, speed: 200)
+        predictor.reconcile(server: server, at: 1, track: track)
+        predictor.advance(to: 1.2, track: track)
+        var moved = server
+        moved.position += Vec2(angle: pose.heading).perpendicular * 6
+        predictor.reconcile(server: moved, at: 1.2, track: track)
+        let start = predictor.offset.length
+        XCTAssertGreaterThan(start, 4)
+        var lengths = [start]
+        for i in 1...60 {
+            predictor.advance(to: 1.2 + Double(i) / 120, track: track)
+            lengths.append(predictor.offset.length)
+        }
+        let first = lengths[0] - lengths[1], later = lengths[6] - lengths[7]
+        XCTAssertLessThan(first, later, "eases out of the correction")
+        XCTAssertTrue(zip(lengths.dropFirst(), lengths).allSatisfy { $0 <= $1 + 1e-9 }, "never grows back")
+        XCTAssertLessThan(lengths.last!, start * 0.1, "mostly gone within half a second")
+    }
+
+    func testReplayStartsFromTheInputTheHostAcknowledged() {
+        var predictor = CarPredictor()
+        let a = predictor.record(CarInput(steer: -1, throttle: 1), at: 0)
+        let b = predictor.record(CarInput(steer: 1, throttle: 1), at: 0.05)
+        predictor.acknowledge(a, at: 0.1)
+        XCTAssertEqual(predictor.replayInput(at: 0.07).steer, 1, "not yet acknowledged, but sent by then")
+        predictor.acknowledge(b, at: 0.12)
+        XCTAssertEqual(predictor.replayInput(at: 0.01).steer, 1, "the host already uses b: never replay a")
+        XCTAssertEqual(predictor.input(at: 0.01).steer, -1)
     }
 }

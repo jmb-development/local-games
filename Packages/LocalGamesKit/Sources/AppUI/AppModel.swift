@@ -236,6 +236,55 @@ public final class AppModel {
         return session
     }
 
+    // MARK: - SharePlay (FaceTime)
+
+    /// The SharePlay transport of the session on screen, if it runs over SharePlay rather than the local radio.
+    public var sharePlayTransport: SharePlayTransport? {
+        guard let session = activeSession?.session else { return nil }
+        return ((session as? HostSession)?.transport ?? (session as? ClientSession)?.transport) as? SharePlayTransport
+    }
+
+    /// True when the session on screen is played over SharePlay (a FaceTime or Messages group).
+    public var isOnSharePlay: Bool { sharePlayTransport != nil }
+
+    /// Why the last SharePlay game closed by itself (the call or SharePlay ended); Home shows it once.
+    public var sharePlayNotice: String?
+
+    /// Hosts a session over SharePlay on `transport` (role `.host`) and shows its lobby. Everyone else in the
+    /// group session joins it automatically. A blank name falls back to "<name>'s game".
+    @discardableResult
+    public func hostOverSharePlay(_ transport: SharePlayTransport, sessionName: String, gameID: String? = nil) -> HostSession {
+        let name = PlayerProfile.sanitizedText(sessionName, maxLength: Self.maxSessionNameLength)
+            ?? profile.defaultSessionName
+        watchSharePlayEnd(transport)
+        let session = HostSession(transport: transport, me: me, sessionName: name, games: games)
+        if let gameID, game(id: gameID)?.info.supportsMultiplayer == true { session.selectGame(gameID) }
+        present(session)
+        return session
+    }
+
+    /// Joins the SharePlay host on `transport` (role `.client`) and shows the lobby; the transport finds the
+    /// host by itself, so there is no browsing screen.
+    @discardableResult
+    public func joinOverSharePlay(_ transport: SharePlayTransport) -> ClientSession {
+        watchSharePlayEnd(transport)
+        let session = ClientSession(transport: transport, me: me, games: games)
+        present(session)
+        return session
+    }
+
+    private func watchSharePlayEnd(_ transport: SharePlayTransport) {
+        sharePlayNotice = nil
+        transport.onEnded = { [weak self, weak transport] in
+            guard let self, let transport, self.sharePlayTransport === transport,
+                  let session = self.activeSession?.session else { return }
+            // A client that was already told why (e.g. "The host ended the session") keeps that screen.
+            guard session.phase != .disconnected else { return }
+            self.sharePlayNotice = "SharePlay ended, so the game did too."
+            self.closeSession()
+        }
+    }
+
     /// Leaves the current session (ending it for everyone when hosting) and returns home.
     public func leaveSession() {
         recordComputerForfeit()

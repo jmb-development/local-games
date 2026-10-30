@@ -4,8 +4,10 @@ import GameCore
 import AppUI
 import Cards
 
-/// The felt oval with every seat around it (this phone's seat at the bottom), bets in front of the seats and
-/// the board plus pot in the middle.
+/// The felt with every opponent in an arc along the top, their bets under them and the board plus pot below.
+/// My own seat is the hand row under the table (see `MyHandRow`), so nothing on the felt can cover a community
+/// card or a revealed hand. Everything is placed by `HoldEmPresentation.tableLayout`, which sizes the board from
+/// the room left over, from an iPhone SE up to a Pro Max.
 struct PokerTableView: View {
     let view: HoldEm.PublicView
     let players: [PlayerInfo]
@@ -13,39 +15,55 @@ struct PokerTableView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let felt = CGRect(origin: .zero, size: geo.size).insetBy(dx: 30, dy: 44)
-            let seatRim = CGRect(origin: .zero, size: geo.size).insetBy(dx: 42, dy: 46)
-            let spots = HoldEmPresentation.seatSpots(count: view.seats.count,
-                                                     anchor: view.seats.firstIndex { $0.playerID == me })
-            let center = CGPoint(x: felt.midX, y: felt.midY)
+            let layout = HoldEmPresentation.tableLayout(width: geo.size.width, height: geo.size.height,
+                                                        count: view.seats.count,
+                                                        anchor: view.seats.firstIndex { $0.playerID == me })
+            let board = CGPoint(x: layout.boardCenter.x, y: layout.boardCenter.y)
+            let winning = HoldEmPresentation.winningCards(seats: view.seats, board: view.community)
             ZStack {
-                Ellipse()
+                RoundedRectangle(cornerRadius: min(140, (geo.size.height - layout.feltTop) / 2), style: .continuous)
                     .fill(Self.feltGradient)
-                    .overlay { Ellipse().strokeBorder(Color(red: 0.36, green: 0.22, blue: 0.12), lineWidth: 10) }
-                    .overlay { Ellipse().strokeBorder(Color.white.opacity(0.12), lineWidth: 1).padding(14) }
-                    .frame(width: felt.width, height: felt.height)
-                    .position(center)
-                    .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
-                BoardView(cards: view.community, pot: view.pot, pots: view.pots, players: players,
-                          cardSize: CardSize(width: min(62, max(36, (felt.width - 40) / 5.6))))
-                    .position(center)
-                ForEach(Array(view.seats.enumerated()), id: \.element.playerID) { index, seat in
-                    let spot = spots.indices.contains(index) ? spots[index] : HoldEmPresentation.Spot(x: 0.5, y: 1)
-                    let point = CGPoint(x: seatRim.minX + CGFloat(spot.x) * seatRim.width,
-                                        y: seatRim.minY + CGFloat(spot.y) * seatRim.height)
-                    if seat.betThisRound > 0 {
-                        BetChip(amount: seat.betThisRound)
-                            .position(x: point.x + (center.x - point.x) * 0.45, y: point.y + (center.y - point.y) * 0.45)
-                            .transition(.scale.combined(with: .opacity))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: min(140, (geo.size.height - layout.feltTop) / 2), style: .continuous)
+                            .strokeBorder(Color(red: 0.36, green: 0.22, blue: 0.12), lineWidth: 8)
                     }
-                    PokerSeatView(seat: seat, player: player(seat.playerID), isMe: seat.playerID == me)
-                        .position(point)
+                    .frame(width: geo.size.width - 4, height: max(0, geo.size.height - layout.feltTop - 2))
+                    .position(x: geo.size.width / 2, y: layout.feltTop + (geo.size.height - layout.feltTop) / 2)
+                    .shadow(color: .black.opacity(0.25), radius: 10, y: 5)
+                BoardView(cards: view.community, pot: view.pot, pots: view.pots,
+                          cardSize: CardSize(width: layout.boardCardWidth),
+                          highlight: winning, showsResult: showsResult)
+                    .position(board)
+                ForEach(Array(view.seats.enumerated()), id: \.element.playerID) { index, seat in
+                    let bet = layout.betPoints.indices.contains(index) ? layout.betPoints[index] : layout.boardCenter
+                    let betPoint = CGPoint(x: bet.x, y: bet.y)
+                    // Toward the pot: bets slide in when a round ends, winnings slide out of it at the end.
+                    let toPot = CGSize(width: board.x - betPoint.x, height: board.y - betPoint.y)
+                    if let won = seat.won, won > 0, showsResult {
+                        BetChip(amount: won, isWinnings: true)
+                            .position(betPoint)
+                            .transition(.asymmetric(insertion: .offset(toPot).combined(with: .opacity), removal: .opacity))
+                    } else if seat.betThisRound > 0 {
+                        BetChip(amount: seat.betThisRound)
+                            .position(betPoint)
+                            .transition(.asymmetric(insertion: .scale.combined(with: .opacity),
+                                                    removal: .offset(toPot).combined(with: .opacity)))
+                    }
+                    if let center = layout.seatCenters.indices.contains(index) ? layout.seatCenters[index] : nil {
+                        PokerSeatView(seat: seat, player: player(seat.playerID), width: layout.seatWidth,
+                                      height: layout.seatHeight, highlight: winning, showsResult: showsResult,
+                                      dealFrom: CGSize(width: board.x - center.x, height: board.y - center.y))
+                            .position(x: center.x, y: center.y)
+                    }
                 }
             }
-            .animation(.snappy, value: view.seats)
+            .animation(.spring(response: 0.45, dampingFraction: 0.85), value: view.seats)
+            .animation(.spring(response: 0.45, dampingFraction: 0.85), value: view.phase)
         }
-        .frame(minHeight: 300)
     }
+
+    /// The hand's result is on the table (winning hand highlighted, winnings moving to the winners).
+    private var showsResult: Bool { view.phase == .handComplete || view.phase == .verifying }
 
     private func player(_ id: PlayerID) -> PlayerInfo {
         players.first { $0.id == id } ?? PlayerInfo(id: id, name: "Player")
@@ -53,78 +71,123 @@ struct PokerTableView: View {
 
     static let feltGradient = RadialGradient(colors: [Color(red: 0.11, green: 0.55, blue: 0.34),
                                                       Color(red: 0.04, green: 0.33, blue: 0.21)],
-                                             center: .center, startRadius: 10, endRadius: 260)
+                                             center: .center, startRadius: 10, endRadius: 300)
 }
 
-/// One seat: avatar (glowing when acting), name, chips, the last action and the cards it holds.
+/// One opponent: avatar with their face-down cards (or their revealed cards at a showdown), name and chips, with a
+/// badge on the top edge for their last action, the hand they showed, or a "thinking" indicator on their turn.
+/// It always fills the same `width` × `height`, so nothing moves when its text changes.
 struct PokerSeatView: View {
     let seat: HoldEm.SeatView
     let player: PlayerInfo
-    let isMe: Bool
+    let width: Double
+    let height: Double
+    let highlight: Set<Card>
+    let showsResult: Bool
+    /// From the seat to the board: face-down cards fly in from there when they are dealt.
+    let dealFrom: CGSize
+
+    private var isWinner: Bool { showsResult && (seat.won ?? 0) > 0 }
+    private var revealedCardSize: CardSize { CardSize(width: min(31, (width - 10) / 2)) }
 
     var body: some View {
         VStack(spacing: 2) {
-            PlayerAvatarView(player: player, size: 40, isHighlighted: seat.isActor)
-                .overlay(alignment: .bottomTrailing) {
-                    if seat.isDealer { DealerButton().offset(x: 7, y: 5) }
+            ZStack {
+                if let hand = seat.revealedHand {
+                    HStack(spacing: 2) {
+                        ForEach(hand, id: \.self) { card in
+                            HighlightedCard(card: card, size: revealedCardSize, isHighlighted: highlight.contains(card),
+                                            isDimmed: showsResult && !highlight.isEmpty && !highlight.contains(card))
+                        }
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        PlayerAvatarView(player: player, size: 18).offset(x: 6, y: 4)
+                    }
+                    .transition(.scale(scale: 0.7).combined(with: .opacity))
+                } else {
+                    HStack(spacing: -12) {
+                        PlayerAvatarView(player: player, size: 34, isHighlighted: seat.isActor)
+                            .zIndex(1)
+                        if seat.hasCards {
+                            ZStack {
+                                CardBackView(size: CardSize(width: 20)).rotationEffect(.degrees(-6))
+                                CardBackView(size: CardSize(width: 20)).rotationEffect(.degrees(8)).offset(x: 6)
+                            }
+                            .frame(width: 30)
+                            .transition(.offset(dealFrom).combined(with: .opacity))
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if seat.isDealer { DealerButton().offset(x: -6, y: 4) }
+                    }
+                    .overlay(alignment: .topLeading) { blindTag }
                 }
-                .overlay(alignment: .topLeading) { blindTag }
-            Text(isMe ? "You" : player.name)
+            }
+            .frame(height: 44)
+            Text(player.name)
                 .font(.caption.weight(.bold))
                 .fontDesign(.rounded)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(height: 15)
             Text(chipText)
                 .font(.caption2.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .contentTransition(.numericText(value: Double(seat.chips)))
-            cards
-            if let action = seat.lastAction, seat.revealedHand == nil {
-                Text(action)
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .lineLimit(1)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Color(player: player).opacity(0.25), in: .capsule)
-                    .transition(.opacity)
-            }
+                .frame(height: 14)
         }
-        .frame(width: 78)
-        .padding(.vertical, 5)
-        .glassEffect(seat.isActor ? Glass.regular.tint(Color(player: player).opacity(0.45)) : Glass.regular,
-                     in: .rect(cornerRadius: 16))
+        .padding(.horizontal, 4)
+        .frame(width: width, height: height)
+        .glassEffect(glass, in: .rect(cornerRadius: 16))
+        .overlay(alignment: .top) { badge.offset(y: -HoldEmPresentation.seatBadgeAllowance) }
         .opacity(seat.status == .folded || seat.status == .out ? 0.45 : 1)
-        .scaleEffect(seat.isActor ? 1.06 : 1)
+        .scaleEffect(seat.isActor || isWinner ? 1.05 : 1)
         .animation(.spring(response: 0.35, dampingFraction: 0.75), value: seat.isActor)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(accessibilityText))
     }
 
-    @ViewBuilder private var cards: some View {
-        if let hand = seat.revealedHand {
-            HStack(spacing: 2) {
-                ForEach(hand, id: \.self) { CardView(card: $0, size: .small) }
-            }
-            .transition(.scale.combined(with: .opacity))
-        } else if seat.hasCards && !isMe {
-            HStack(spacing: -22) {
-                CardBackView(size: .small)
-                CardBackView(size: .small).rotationEffect(.degrees(8))
-            }
-            .scaleEffect(0.7)
-            .frame(height: 40)
+    private var glass: Glass {
+        if isWinner { return Glass.regular.tint(Color(paletteIndex: 2).opacity(0.5)) }
+        if seat.isActor { return Glass.regular.tint(Color(player: player).opacity(0.45)) }
+        return Glass.regular
+    }
+
+    /// The thinking dots on their turn, the hand name at a showdown, otherwise their last action.
+    @ViewBuilder private var badge: some View {
+        if seat.isActor {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .heavy))
+                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: true)
+                .frame(width: 30, height: 18)
+                .background(Color(player: player).opacity(0.85), in: .capsule)
+                .foregroundStyle(Color.readableText(onPaletteIndex: player.colorIndex))
+                .accessibilityLabel(Text("thinking"))
+                .transition(.scale.combined(with: .opacity))
+        } else if let text = badgeText {
+            Text(text)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 6)
+                .frame(height: 18)
+                .foregroundStyle(isWinner ? Color.white : Color.primary)
+                .background(isWinner ? AnyShapeStyle(Color(paletteIndex: 2)) : AnyShapeStyle(.regularMaterial), in: .capsule)
+                .transition(.opacity)
         }
+    }
+
+    private var badgeText: String? {
+        if seat.revealedHand != nil, let name = seat.handName { return HoldEmPresentation.shortHandName(name) }
+        return seat.lastAction
     }
 
     @ViewBuilder private var blindTag: some View {
         if seat.isSmallBlind || seat.isBigBlind {
-            Text(seat.isBigBlind ? "BB" : "SB")
-                .font(.system(size: 9, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 1)
-                .background(Color(paletteIndex: seat.isBigBlind ? 4 : 1), in: .capsule)
-                .offset(x: -8, y: -4)
+            BlindTag(isBig: seat.isBigBlind).offset(x: -6, y: -4)
         }
     }
 
@@ -137,58 +200,94 @@ struct PokerSeatView: View {
     }
 
     private var accessibilityText: String {
-        var parts = [isMe ? "You" : player.name, chipText == "\(seat.chips)" ? "\(seat.chips) chips" : chipText]
+        var parts = [player.name, chipText == "\(seat.chips)" ? "\(seat.chips) chips" : chipText]
         if seat.isDealer { parts.append("dealer") }
         if seat.isActor { parts.append("to act") }
         if seat.status == .folded { parts.append("folded") }
         if let action = seat.lastAction { parts.append(action) }
+        if let cards = seat.revealedHand { parts.append("shows " + cards.map(\.name).joined(separator: " and ")) }
         if let hand = seat.handName { parts.append(hand) }
+        if let won = seat.won, won > 0 { parts.append("wins \(won)") }
         return parts.joined(separator: ", ")
     }
 }
 
-/// The five community card slots and the pot.
+/// A face-up card that can be lifted with a gold outline (part of a winning hand) or dimmed (not part of it).
+struct HighlightedCard: View {
+    let card: Card
+    let size: CardSize
+    let isHighlighted: Bool
+    let isDimmed: Bool
+
+    var body: some View {
+        CardView(card: card, size: size)
+            .overlay {
+                if isHighlighted {
+                    RoundedRectangle(cornerRadius: size.cornerRadius)
+                        .strokeBorder(Self.gold, lineWidth: max(2, size.width / 22))
+                        .shadow(color: Self.gold.opacity(0.8), radius: 4)
+                }
+            }
+            .offset(y: isHighlighted ? -max(2, size.height * 0.06) : 0)
+            .opacity(isDimmed ? 0.55 : 1)
+            .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isHighlighted)
+            .animation(.easeOut(duration: 0.3), value: isDimmed)
+    }
+
+    static let gold = Color(red: 1.0, green: 0.8, blue: 0.25)
+}
+
+/// The five community card slots and the pot under them.
 struct BoardView: View {
     let cards: [Card]
     let pot: Int
     let pots: [HoldEm.PotView]
-    let players: [PlayerInfo]
     let cardSize: CardSize
+    /// Cards in a winning hand (lifted and outlined while the result is up; the others dim).
+    let highlight: Set<Card>
+    let showsResult: Bool
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 4) {
+        VStack(spacing: HoldEmPresentation.boardGap) {
+            HStack(spacing: HoldEmPresentation.boardCardSpacing) {
                 ForEach(0..<5, id: \.self) { i in
                     if i < cards.count {
-                        CardView(card: cards[i], size: cardSize)
+                        HighlightedCard(card: cards[i], size: cardSize,
+                                        isHighlighted: showsResult && highlight.contains(cards[i]),
+                                        isDimmed: showsResult && !highlight.isEmpty && !highlight.contains(cards[i]))
                             .id(cards[i])
-                            .transition(.asymmetric(insertion: .scale(scale: 0.6).combined(with: .opacity),
+                            .transition(.asymmetric(insertion: .scale(scale: 0.6).combined(with: .opacity)
+                                                        .combined(with: .offset(y: -12)),
                                                     removal: .opacity))
                     } else {
                         CardSlotView(size: cardSize)
                     }
                 }
             }
-            if pot > 0 {
-                VStack(spacing: 2) {
-                    Label("Pot \(pot)", systemImage: "circle.circle.fill")
-                        .font(.subheadline.weight(.heavy))
-                        .fontDesign(.rounded)
-                        .monospacedDigit()
-                        .contentTransition(.numericText(value: Double(pot)))
-                    if pots.count > 1 {
-                        Text(potsText)
-                            .font(.caption2.weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+            ZStack {
+                if pot > 0 {
+                    VStack(spacing: 0) {
+                        Label("Pot \(pot)", systemImage: "circle.circle.fill")
+                            .font(.subheadline.weight(.heavy))
+                            .monospacedDigit()
+                            .contentTransition(.numericText(value: Double(pot)))
+                        if pots.count > 1 {
+                            Text(potsText)
+                                .font(.system(size: 9, weight: .semibold))
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                        }
                     }
+                    .fontDesign(.rounded)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: HoldEmPresentation.potHeight)
+                    .glassEffect(Glass.regular.tint(Color.black.opacity(0.25)), in: .capsule)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .glassEffect(Glass.regular.tint(Color.black.opacity(0.25)), in: .capsule)
-                .transition(.opacity)
             }
+            .frame(height: HoldEmPresentation.potHeight)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(cards.isEmpty ? "No community cards yet. Pot \(pot)"
@@ -200,15 +299,16 @@ struct BoardView: View {
     }
 }
 
-/// Chips a seat has bet this round.
+/// Chips a seat has bet this round, or (green) chips it just won.
 struct BetChip: View {
     let amount: Int
+    var isWinnings = false
 
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: "circle.circle.fill")
                 .foregroundStyle(Color(paletteIndex: 3))
-            Text("\(amount)")
+            Text(isWinnings ? "+\(amount)" : "\(amount)")
                 .monospacedDigit()
                 .contentTransition(.numericText(value: Double(amount)))
         }
@@ -217,8 +317,23 @@ struct BetChip: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(Color.black.opacity(0.45), in: .capsule)
-        .accessibilityLabel(Text("Bet \(amount)"))
+        .background(isWinnings ? Color(paletteIndex: 2) : Color.black.opacity(0.45), in: .capsule)
+        .accessibilityLabel(Text(isWinnings ? "Won \(amount)" : "Bet \(amount)"))
+    }
+}
+
+/// The small "SB" / "BB" tag on a seat.
+struct BlindTag: View {
+    let isBig: Bool
+
+    var body: some View {
+        Text(isBig ? "BB" : "SB")
+            .font(.system(size: 9, weight: .heavy, design: .rounded))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
+            .background(Color(paletteIndex: isBig ? 4 : 1), in: .capsule)
+            .accessibilityLabel(Text(isBig ? "Big blind" : "Small blind"))
     }
 }
 

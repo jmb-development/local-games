@@ -32,8 +32,11 @@ public enum RaceCamera {
     /// Where on screen (fractions of width/height) the camera's focus point sits: a little below centre, so more of
     /// the road ahead is visible.
     public static let anchor = Vec2(0.5, 0.6)
-    /// How quickly the view turns to follow the car (1/s; higher is snappier).
-    public static let turnFollowRate: Double = 7
+    /// Roughly how long (seconds) the view takes to swing round to the car's heading. The camera follows with a
+    /// critically damped spring, so it starts and stops turning smoothly instead of locking rigidly to the car
+    /// (which made every steering input feel like a snap); the car visibly turns a little ahead of the view.
+    /// Lower is snappier.
+    public static let turnSmoothTime: Double = 0.2
 
     /// The screen rotation (radians) that makes world heading `heading` point straight up.
     public static func rotation(forHeading heading: Double) -> Double { -Double.pi / 2 - heading }
@@ -60,38 +63,137 @@ public enum RaceCamera {
     }
 }
 
-/// Eases button steering in and out without swallowing taps: a press (or a switch to the other side) jumps
-/// straight to `pressLock`, so even a quick tap turns the car, then a held button builds to full lock over
-/// `rampUpTime`. Tilt steering is already analog and skips this.
+/// Eases button steering in and out so the car's turn builds and settles progressively instead of snapping,
+/// without swallowing taps.
+///
+/// - Press: the instant a button goes down the wheel jumps to `pressLock` (so a press visibly registers and even a
+///   quick tap nudges the car), then builds to full lock along an eased curve (half linear, half smoothstep) over
+///   `rampUpTime`. Short taps therefore make small corrections; holding still reaches full lock.
+/// - Release: straightens up at a steady rate, `releaseTime` from full lock.
+/// - Switching sides: unwinds through straight at the quicker `switchTime` rate, then presses the other way.
+/// - Speed: `lockScale(speed:)` trims full lock at racing speed so a held button doesn't whip the nose round.
+///
+/// Tilt steering is already analog and skips this.
 public struct SteerRamp: Sendable {
     /// Lock applied the instant a button goes down, before any easing.
-    public static let pressLock: Double = 0.45
-    /// Seconds from straight to full lock while a button is held (the first `pressLock` of it is instant).
-    public static let rampUpTime: Double = 0.12
-    /// Seconds from full lock back to straight after letting go (quicker, so the car settles promptly).
-    public static let releaseTime: Double = 0.06
+    public static let pressLock: Double = 0.25
+    /// Seconds a held button takes to build from `pressLock` to full lock (along the S-curve).
+    public static let rampUpTime: Double = 0.3
+    /// Seconds from full lock back to straight after letting go.
+    public static let releaseTime: Double = 0.1
+    /// Seconds from full lock back to straight when the other side is pressed (it then presses that way).
+    public static let switchTime: Double = 0.06
+    /// Full lock is trimmed to this fraction at top speed...
+    public static let highSpeedLock: Double = 0.85
+    /// ...starting from this speed (units/s), easing in linearly up to `RacePhysics.params.maxSpeed`.
+    public static let trimFromSpeed: Double = 120
 
     public private(set) var value: Double = 0
 
     public init() {}
 
+    /// Lock magnitude at `fraction` (0…1) of the way through a held press: half linear, half smoothstep, so the
+    /// build starts moving at once (a pure smoothstep sits flat for the first ~50 ms, which reads as hesitation)
+    /// yet still eases into full lock.
+    public static func heldLock(_ fraction: Double) -> Double {
+        let f = min(max(fraction, 0), 1)
+        return pressLock + (1 - pressLock) * (0.5 * f + 0.5 * Easing.smoothStep(f))
+    }
+
+    /// The largest steering magnitude to use at `speed` (1 when slow, `highSpeedLock` at top speed).
+    public static func lockScale(speed: Double) -> Double {
+        let top = RacePhysics.params.maxSpeed
+        guard speed.isFinite, top > trimFromSpeed else { return 1 }
+        let x = min(max((abs(speed) - trimFromSpeed) / (top - trimFromSpeed), 0), 1)
+        return 1 - (1 - highSpeedLock) * x
+    }
+
     /// Moves toward `target` (-1…1) over `dt` seconds and returns the new steering value.
     public mutating func update(target: Double, dt: Double) -> Double {
         let target = CarInput.clampAxis(target)
         guard dt > 0, dt.isFinite else { return value }
-        // A fresh press, or a press on the other side, responds at once instead of easing up from straight.
-        if target != 0, value == 0 || (value > 0) != (target > 0) {
-            value = target > 0 ? min(Self.pressLock, target) : max(-Self.pressLock, target)
+        var time = min(dt, 0.1)
+        // The other side is held: unwind toward straight first (quicker than a plain release).
+        if target != 0, value != 0, (value > 0) != (target > 0) {
+            let needed = abs(value) * Self.switchTime
+            if time < needed {
+                value -= (value > 0 ? 1 : -1) * time / Self.switchTime
+                return value
+            }
+            value = 0
+            time -= needed
         }
-        // Steering back toward centre uses the release speed.
-        let building = target != 0 && abs(target) > abs(value)
-        let rate = 1 / (building ? Self.rampUpTime : Self.releaseTime)
-        let step = rate * min(dt, 0.1)
-        value = value < target ? min(value + step, target) : max(value - step, target)
+        let sign: Double = target > 0 ? 1 : (target < 0 ? -1 : (value >= 0 ? 1 : -1))
+        let want = abs(target)
+        var magnitude = abs(value)
+        if want > magnitude {
+            // Building: a fresh press (or one below the press lock) registers at once, then follows the S-curve.
+            magnitude = max(magnitude, min(Self.pressLock, want))
+            if magnitude < want {
+                let next = Self.heldLock(Self.curveFraction(of: magnitude) + time / Self.rampUpTime)
+                magnitude = min(next, want)
+            }
+        } else {
+            magnitude = max(magnitude - time / Self.releaseTime, want)
+        }
+        value = sign * magnitude
         return value
     }
 
+    /// Where along the press curve (0…1) the lock `magnitude` sits (inverse of `heldLock`).
+    static func curveFraction(of magnitude: Double) -> Double {
+        guard magnitude > pressLock else { return 0 }
+        guard magnitude < 1 else { return 1 }
+        var lo = 0.0, hi = 1.0
+        for _ in 0..<30 {
+            let mid = (lo + hi) / 2
+            if heldLock(mid) < magnitude { lo = mid } else { hi = mid }
+        }
+        return (lo + hi) / 2
+    }
+
     public mutating func reset() { value = 0 }
+}
+
+/// The time to draw each frame at, paced by the display instead of by when the frame callback happened to run.
+///
+/// Reading the wall clock inside a per-frame callback picks up a millisecond or two of scheduling noise every
+/// frame. With a chase camera that noise moves the whole world back and forth (a car at 240 units/s covers
+/// 0.5 units per 2 ms), which reads as judder or "tearing", worse at 120 Hz where each frame is shorter.
+/// This clock advances by the display's frame interval instead and only leans gently toward the wall clock, so
+/// frame-to-frame steps are even while the long-run time still matches the wall clock exactly.
+public struct RenderClock: Sendable {
+    /// Fraction of the remaining wall-clock error removed each frame (small, so it never shows as a step).
+    public static let correction: Double = 0.05
+    /// Off by more than this (a hitch, the app was suspended), jump straight to the wall clock.
+    public static let snapError: Double = 0.05
+
+    public private(set) var time: Double?
+
+    public init() {}
+
+    /// The render time for a frame whose callback read `wall`, `frameDelta` seconds after the previous frame
+    /// (the display's interval, e.g. RealityKit's `SceneEvents.Update.deltaTime`; `nil` when unknown). Never
+    /// goes backwards.
+    public mutating func time(wall: Double, frameDelta: Double?) -> Double {
+        guard wall.isFinite else { return time ?? 0 }
+        guard let last = time, let delta = frameDelta, delta > 0, delta < 0.25, delta.isFinite else {
+            time = max(wall, time ?? wall)
+            return time!
+        }
+        var next = last + delta
+        let error = wall - next
+        if abs(error) > Self.snapError {
+            next = wall
+        } else {
+            next += error * Self.correction
+        }
+        next = max(next, last)
+        time = next
+        return next
+    }
+
+    public mutating func reset() { time = nil }
 }
 
 /// Decides when to send controls: immediately on a change, and at least every `heartbeat` seconds otherwise
@@ -149,7 +251,7 @@ public struct RaceFrame {
     public var camera: Vec2
     /// World heading the camera faces (smoothed toward the followed car's heading).
     public var cameraHeading: Double
-    public var trackID: Int
+    public var trackID: RaceTrackID
 }
 
 /// Everything the race screen keeps between frames on a client: the snapshot buffer, my car's predictor and the
@@ -159,11 +261,15 @@ public final class RaceClient {
     public let me: PlayerID
     public private(set) var buffer = SnapshotBuffer<Racing.PublicView>(capacity: 32, delay: 0.1, tickInterval: Racing.dt)
     public private(set) var predictor = CarPredictor()
-    public private(set) var trackID: Int?
+    public private(set) var trackID: RaceTrackID?
     public private(set) var track: Track?
     private var follow: SmoothFollow?
     private var cameraHeading: Double?
+    /// The camera heading spring's angular velocity (rad/s).
+    private var cameraTurnRate: Double = 0
     private var lastFrame: Double?
+    private var renderClock = RenderClock()
+    private var lastDisplayTime: Double?
     private var lastAck = 0
     private var sender = RaceInputSender()
     private var steerRamp = SteerRamp()
@@ -201,6 +307,13 @@ public final class RaceClient {
         }
     }
 
+    /// Both views of one host update arrived. The private view goes first, so my car's snapshot is reconciled
+    /// knowing exactly which of my inputs the host had at that moment.
+    public func receive(_ view: Racing.PublicView, _ priv: Racing.PrivateView, at time: Double) {
+        receive(priv, at: time)
+        receive(view, at: time)
+    }
+
     /// A private view arrived (its `ack` measures the round trip).
     public func receive(_ priv: Racing.PrivateView, at time: Double) {
         predictor.continueSequence(after: priv.ack)
@@ -223,8 +336,9 @@ public final class RaceClient {
         return .input(steer: input.steer, throttle: input.throttle, seq: seq)
     }
 
-    /// Button steering eased through `SteerRamp`: pass the held direction (-1, 0, +1) on every control change and
-    /// input tick, and send the returned value.
+    /// Button steering eased through `SteerRamp` and trimmed at speed (`SteerRamp.lockScale`, using my predicted
+    /// car's speed): pass the held direction (-1, 0, +1) on every control change and input tick, and send the
+    /// returned value.
     public func rampedSteer(target: Double, at time: Double) -> Double {
         var dt = lastSteerTime.map { time - $0 } ?? 0
         // A press arrives between input ticks, often a hair after the last one: give it at least a frame so the
@@ -232,7 +346,8 @@ public final class RaceClient {
         if target != lastSteerTarget { dt = max(dt, 1.0 / 60) }
         lastSteerTime = time
         lastSteerTarget = target
-        return steerRamp.update(target: target, dt: dt)
+        let steer = steerRamp.update(target: target, dt: dt)
+        return steer * SteerRamp.lockScale(speed: predictor.state?.speed ?? 0)
     }
 
     /// True when my car is on the road (for the "back on the road!" hint); `true` when unknown.
@@ -250,6 +365,15 @@ public final class RaceClient {
         if car.speed > RaceHint.wrongWaySpeed && Vec2(angle: car.heading).dot(along) < -0.5 { return .wrongWay }
         if proj.distance > track.halfWidth { return .offRoad }
         return nil
+    }
+
+    /// The frame for a display refresh: `displayTime` is the display's own monotonic frame timestamp (a
+    /// `TimelineView` date, or RealityKit's summed `deltaTime`), `wall` the game clock read in the callback. Frames are
+    /// drawn at `RenderClock` time, evenly paced at the display rate (see `RenderClock` for why).
+    public func frame(wall: Double, displayTime: Double) -> RaceFrame? {
+        let delta = lastDisplayTime.map { displayTime - $0 }
+        lastDisplayTime = displayTime
+        return frame(at: renderClock.time(wall: wall, frameDelta: delta))
     }
 
     /// The frame to draw at local time `time`.
@@ -288,9 +412,13 @@ public final class RaceClient {
         let wantHeading = focus?.heading ?? track.pose(atDistance: 0).heading
         let heading: Double
         if let current = cameraHeading {
-            heading = AngleMath.lerpAngle(current, wantHeading, 1 - exp(-RaceCamera.turnFollowRate * dt))
+            // Spring toward the heading along the shorter arc (current is kept wrapped, the target unwrapped near it).
+            let target = current + AngleMath.shortestDifference(from: current, to: wantHeading)
+            heading = AngleMath.wrap(SmoothFollow.smoothDamp(current: current, target: target, velocity: &cameraTurnRate,
+                                                             smoothTime: RaceCamera.turnSmoothTime, dt: dt))
         } else {
             heading = wantHeading
+            cameraTurnRate = 0
         }
         cameraHeading = heading
         return RaceFrame(view: view, latest: latest, camera: camera, cameraHeading: heading, trackID: trackID)

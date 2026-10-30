@@ -4,38 +4,6 @@ import GameCore
 import AppUI
 import Cards
 
-/// Shown over the table while a finished hand's summary is up: everyone's revealed cards, hand names and winnings.
-struct ShowdownOverlay: View {
-    let record: HoldEm.HandRecord
-    let players: [PlayerInfo]
-    let me: PlayerID
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Text(record.summary)
-                .font(.title3.weight(.bold))
-                .fontDesign(.rounded)
-                .multilineTextAlignment(.center)
-            ForEach(shownLines) { line in
-                ResultLineRow(line: line, player: player(line.playerID), isMe: line.playerID == me)
-            }
-        }
-        .padding(18)
-        .frame(maxWidth: 360)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-        .padding(20)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var shownLines: [HoldEm.ResultLine] {
-        record.lines.filter { $0.cards != nil || $0.won > 0 }.sorted { $0.won > $1.won }
-    }
-
-    private func player(_ id: PlayerID) -> PlayerInfo {
-        players.first { $0.id == id } ?? PlayerInfo(id: id, name: "Player")
-    }
-}
-
 /// One player's result: avatar, name, hand name, cards and chips won.
 struct ResultLineRow: View {
     let line: HoldEm.ResultLine
