@@ -43,7 +43,7 @@ struct MemoryGridView: View {
             side: side,
             matcher: matcher,
             showsMatcherBadge: players.count > 1,
-            flipTint: view.currentPlayer.flatMap { player($0) }.map { Color(player: $0) } ?? AppTheme.accent,
+            flipTint: flipTint,
             backPaletteIndex: MemoryMatch.info.accentIndex,
             isEnabled: MemoryMatchPresentation.canFlip(view, index: index, me: me, inFlight: inFlight),
             isPending: inFlight.contains(index),
@@ -52,6 +52,12 @@ struct MemoryGridView: View {
             }),
             onTap: { onFlip(index) }
         )
+    }
+
+    /// Outline colour of face-up cards: the colour of the player whose turn it is.
+    private var flipTint: Color {
+        guard let id = view.currentPlayer, let current = player(id) else { return AppTheme.accent }
+        return Color(player: current)
     }
 
     private func player(_ id: PlayerID) -> PlayerInfo? { players.first { $0.id == id } }

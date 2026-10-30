@@ -1,6 +1,9 @@
 import Foundation
 import GameCore
 import AppUI
+#if os(iOS)
+import SwiftUI
+#endif
 
 extension MemoryMatch: GameUI {
     #if os(iOS)
@@ -11,8 +14,6 @@ extension MemoryMatch: GameUI {
 }
 
 #if os(iOS)
-import SwiftUI
-
 /// The Memory Match table: players and pair counts on top, the turn banner and "what just happened", the card
 /// grid, and a glass status bar (theme, moves, pairs left, solo best) at the bottom.
 /// Rejected moves are toasted globally by `SessionContainerView`, so this view never shows `lastError`; it only
