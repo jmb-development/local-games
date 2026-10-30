@@ -75,6 +75,72 @@ final class WerewolfPresentationTests: XCTestCase {
         for phase in Werewolf.Phase.allCases { XCTAssertFalse(phase.symbolName.isEmpty) }
     }
 
+    func testNightChromeIsTheSameForEveryRole() throws {
+        var sim = Sim(playerCount: 8, seed: 52)
+        try sim.readyAll()
+        let view = sim.publicView()
+        // Before anyone picks, the banner state, accents, buttons and counters are identical on every phone;
+        // only the prompt text (required to be role-specific) and the private grid differ.
+        let chrome = Set(sim.living.map { p -> String in
+            let me = sim.privateView(for: p)
+            return [String(Werewolf.needsAction(view, me)), String(Werewolf.canChoose(view, me)),
+                    String(view.phase.accentIndex), Werewolf.confirmTitle(phase: view.phase, targetName: "Ben"),
+                    Werewolf.confirmTitle(phase: view.phase, targetName: nil), Werewolf.progressText(view) ?? ""]
+                .joined(separator: "|")
+        })
+        XCTAssertEqual(chrome.count, 1, "\(chrome)")
+        XCTAssertEqual(Werewolf.confirmTitle(phase: .night, targetName: "Ben"), "Choose Ben")
+        XCTAssertEqual(Werewolf.confirmTitle(phase: .voting, targetName: "Ben"), "Vote out Ben")
+        for phase in Werewolf.Phase.allCases {
+            XCTAssertTrue((0..<PlayerPalette.count).contains(phase.accentIndex))
+        }
+        // Role colours never double as phase accents at night, so a tinted banner can't be mistaken for a role.
+        XCTAssertNotEqual(Werewolf.Phase.night.accentIndex, Role.werewolf.paletteIndex)
+    }
+
+    func testHostButtonAndPackLines() throws {
+        var sim = Sim(playerCount: 6, seed: 53)
+        try sim.readyAll()
+        try sim.night()
+        try sim.fireScheduledTick()
+        XCTAssertTrue(Werewolf.canCallVote(sim.publicView(), me: sim.host))
+        XCTAssertFalse(Werewolf.canCallVote(sim.publicView(), me: sim[1]))
+        try sim.send(.endDiscussion, as: sim.host)
+        XCTAssertFalse(Werewolf.canCallVote(sim.publicView(), me: sim.host), "only during the discussion")
+
+        let a = PlayerID("p1"), b = PlayerID("p2")
+        let name: (PlayerID) -> String = { $0 == a ? "Ava" : "Ben" }
+        XCTAssertEqual(Werewolf.packVoteLine(nil, living: [a, b], name: name), "still deciding…")
+        XCTAssertEqual(Werewolf.packVoteLine(Werewolf.WolfVote(wolf: a, target: nil), living: [a, b], name: name), "no attack")
+        XCTAssertEqual(Werewolf.packVoteLine(Werewolf.WolfVote(wolf: a, target: b), living: [a, b], name: name), "Ben")
+        XCTAssertEqual(Werewolf.packVoteLine(Werewolf.WolfVote(wolf: a, target: b), living: [a], name: name),
+                       "Ben (gone — vote again)")
+    }
+
+    func testAWerewolfIsToldWhenTheirTargetLeaves() throws {
+        var sim = Sim(playerCount: 8, seed: 54)
+        try sim.readyAll()
+        let wolf = sim.wolves[0], target = sim.villagers[0]
+        try sim.send(.pick(target), as: wolf)
+        try sim.playerLeft(target)
+        XCTAssertEqual(sim.phase, .night)
+        XCTAssertEqual(Werewolf.statusLine(sim.publicView(), sim.privateView(for: wolf)), "Your target is gone — choose again")
+        let next = sim.privateView(for: wolf).allowedTargets[0]
+        try sim.send(.pick(next), as: wolf)
+        XCTAssertEqual(Werewolf.statusLine(sim.publicView(), sim.privateView(for: wolf)), "Vote cast — you can still change it")
+    }
+
+    func testBallotLines() {
+        let a = PlayerID("p1"), b = PlayerID("p2"), c = PlayerID("p3"), d = PlayerID("p4")
+        let names = [a: "Ava", b: "Ben", c: "Cleo", d: "Dev"]
+        let tally = Werewolf.VoteTally(day: 2, entries: [Werewolf.TallyEntry(player: b, votes: 2, voters: [a, c]),
+                                                         Werewolf.TallyEntry(player: a, votes: 1, voters: [b])],
+                                       skips: 1, abstained: 0, eliminated: b, skipped: [d])
+        XCTAssertEqual(Werewolf.ballotLines(tally) { names[$0]! }, ["Ben ← Ava, Cleo", "Ava ← Ben", "Skipped: Dev"])
+        let empty = Werewolf.VoteTally(day: 1, entries: [], skips: 0, abstained: 4, eliminated: nil)
+        XCTAssertEqual(Werewolf.ballotLines(empty) { names[$0]! }, [])
+    }
+
     func testSeerLineAndStarField() {
         let result = Werewolf.SeerResult(night: 1, target: PlayerID("p2"), isWerewolf: true)
         XCTAssertEqual(Werewolf.seerLine(result, name: "Ben"), "Ben is a werewolf!")

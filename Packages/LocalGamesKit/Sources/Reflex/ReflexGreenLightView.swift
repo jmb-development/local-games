@@ -11,6 +11,8 @@ struct ReflexGreenLightView: View {
     let status: Reflex.RoundStatus
     let onTap: () -> Void
     @State private var breathe = false
+    /// One tap per round: a second finger would only earn a "you already answered" toast.
+    @State private var sent = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -37,9 +39,13 @@ struct ReflexGreenLightView: View {
         }
         .saturation(canTap ? 1 : 0.35)
         .contentShape(.rect(cornerRadius: 44))
-        .modifier(ReflexTouchDown(isEnabled: canTap, action: onTap))
+        // Collapse to one element first, so the touch-down modifier's button trait and action land on it.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(isLive ? "Green light. Tap now!" : "Red light. Wait for green."))
+        .modifier(ReflexTouchDown(isEnabled: canTap && !sent) {
+            sent = true
+            onTap()
+        })
         .onAppear {
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { breathe = true }

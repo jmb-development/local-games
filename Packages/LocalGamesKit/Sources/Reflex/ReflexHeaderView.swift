@@ -10,7 +10,6 @@ struct ReflexHeader: View {
     let status: Reflex.RoundStatus
     let players: [PlayerInfo]
     let me: PlayerID
-    let stageStart: Date
 
     var body: some View {
         let tint = Color(paletteIndex: view.game.paletteIndex)
@@ -34,8 +33,9 @@ struct ReflexHeader: View {
                 .fontDesign(.rounded)
                 Spacer(minLength: 8)
                 RoundDots(round: view.round, total: view.totalRounds, phase: view.phase, tint: tint)
-                ReflexCountdown(duration: view.phaseDuration, start: stageStart, tint: tint,
+                ReflexCountdown(duration: view.phaseDuration, tint: tint,
                                 isRedLight: view.phase == .play && view.game == .greenLight && !view.isLive)
+                    .id(view.stage)   // a fresh ring (and start time) for every phase / play stage
             }
             .padding(.horizontal, 16)
             TurnBanner(text: banner.text, isMyTurn: banner.canAct, tint: tint, systemImage: symbol)
@@ -94,12 +94,13 @@ private struct RoundDots: View {
 }
 
 /// A `CountdownRing` driven locally from the moment this device saw the phase start. While the light is red the
-/// remaining time is secret, so a pulsing traffic light shows instead.
+/// remaining time is secret, so a pulsing traffic light shows instead. The header gives it a new identity per
+/// stage, so `start` is set when the stage first shows — the ring never flashes a stale, nearly empty frame.
 struct ReflexCountdown: View {
     let duration: TimeInterval?
-    let start: Date
     let tint: Color
     let isRedLight: Bool
+    @State private var start = Date()
     @State private var pulse = false
 
     var body: some View {

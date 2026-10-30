@@ -18,15 +18,12 @@ import SwiftUI
 /// Rejected actions are toasted globally by `SessionContainerView`, so this view never shows `lastError`.
 struct ReflexView: View {
     let context: GameViewContext<Reflex>
-    /// When this device first saw the current phase/stage; the header's countdown ring runs from it.
-    @State private var stageStart = Date()
 
     var body: some View {
         let view = context.publicView
         let status = context.privateView.status
         GameScaffold {
-            ReflexHeader(view: view, status: status, players: context.players, me: context.me,
-                         stageStart: stageStart)
+            ReflexHeader(view: view, status: status, players: context.players, me: context.me)
         } table: {
             phaseContent(view, status: status)
                 .id(contentKey(view))
@@ -46,7 +43,6 @@ struct ReflexView: View {
         .background { ReflexBackdrop(game: view.game, phase: view.phase, isLive: view.isLive) }
         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: contentKey(view))
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: status)
-        .onChange(of: view.stage, initial: true) { _, _ in stageStart = Date() }
     }
 
     /// Identity of the main content: a new round or phase swaps the whole card with a transition.

@@ -128,7 +128,7 @@ struct ReflexLeaderboard: View {
                         GeometryReader { proxy in
                             Capsule()
                                 .fill(Color(player: player).gradient)
-                                .frame(width: max(6, proxy.size.width * Double(row.line.points) / Double(top)))
+                                .frame(width: max(6, proxy.size.width * CGFloat(row.line.points) / CGFloat(top)))
                         }
                         .frame(height: 6)
                     }

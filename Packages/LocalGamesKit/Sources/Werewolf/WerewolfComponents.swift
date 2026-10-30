@@ -211,7 +211,8 @@ struct WerewolfBackdrop: View {
 
 /// The night sky: a navy gradient, a field of stars and a soft glow where the moon hangs.
 struct NightSky: View {
-    private let stars = WerewolfStar.field(count: 80, seed: 11)
+    /// Computed once, not on every render of the backdrop.
+    private static let stars = WerewolfStar.field(count: 80, seed: 11)
 
     var body: some View {
         ZStack {
@@ -222,7 +223,7 @@ struct NightSky: View {
             RadialGradient(colors: [Color(red: 1, green: 0.95, blue: 0.75).opacity(0.22), .clear],
                            center: UnitPoint(x: 0.8, y: 0.12), startRadius: 4, endRadius: 220)
             Canvas { context, size in
-                for star in stars {
+                for star in Self.stars {
                     let rect = CGRect(x: star.x * size.width, y: star.y * size.height,
                                       width: star.size, height: star.size)
                     context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(star.alpha)))

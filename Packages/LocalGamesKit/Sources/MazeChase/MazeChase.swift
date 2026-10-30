@@ -252,6 +252,9 @@ public enum MazeChase: GameDefinition {
             switch action {
             case let .turn(dir):
                 guard !state.paused else { throw GameError("The game is paused — tap Resume to keep playing") }
+                // A swipe during the death or level-clear animation is accepted (no error toast) but changes
+                // nothing: the round is about to reset anyway.
+                guard state.phase == .ready || state.phase == .playing else { return [] }
                 // …mutate second.
                 steer(&state.pac, dir)
                 return []
@@ -279,8 +282,9 @@ public enum MazeChase: GameDefinition {
         }
     }
 
-    /// Applies a steering request: reversing is instant (as in the arcade); any other turn is queued until the
-    /// next square where it is open.
+    /// Applies a steering request: reversing is instant (as in the arcade). Any other turn happens on a square
+    /// centre: right away when the player is on (or has only just passed, see `Tuning.turnGrace`) the centre of a
+    /// square where that way is open, otherwise it is queued until the next square where it is open.
     static func steer(_ pac: inout Pac, _ dir: Direction) {
         if let current = pac.dir, dir == current.opposite {
             pac.dir = dir
@@ -288,9 +292,31 @@ public enum MazeChase: GameDefinition {
             pac.queued = nil
         } else if pac.dir == dir {
             pac.queued = nil
+        } else if let current = pac.dir, takeLateTurn(&pac, moving: current, to: dir) {
+            return
         } else {
             pac.queued = dir
         }
+    }
+
+    /// Forgives a turn asked for a moment too late. What the player sees trails the host by a few frames (snapshot
+    /// interpolation plus touch latency), so a swipe that looks right on screen can arrive just after the chomper
+    /// passed the opening; without this it would be queued for the *next* opening. If the player is at most
+    /// `Tuning.turnGrace` squares past the centre of its square and `dir` is open there, it steps back onto the
+    /// centre and turns. It never leaves its square, so no dot is skipped or eaten twice.
+    static func takeLateTurn(_ pac: inout Pac, moving current: Direction, to dir: Direction) -> Bool {
+        let maze = Maze.classic
+        let cell = maze.cell(x: pac.x, y: pac.y)
+        let past = Double(current.dx) * maze.wrappedDX(from: Double(cell.col), to: pac.x)
+            + Double(current.dy) * (pac.y - Double(cell.row))
+        guard past > -MazeChase.centreTolerance, past <= Tuning.turnGrace,
+              maze.isCorridor(maze.neighbor(of: cell, dir)) else { return false }
+        pac.x = Double(cell.col)
+        pac.y = Double(cell.row)
+        pac.dir = dir
+        pac.facing = dir
+        pac.queued = nil
+        return true
     }
 
     // MARK: Views

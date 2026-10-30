@@ -17,7 +17,11 @@ extension Werewolf {
     // MARK: - Validation (never mutates)
 
     static func validate(_ action: Action, from player: PlayerID, in state: State) throws {
-        if case .startClock = action { return }   // automatic and idempotent: never toast an error for it
+        if case .startClock = action {
+            // Automatic and idempotent: never toast an error at a real player for it (not even after the end).
+            guard state.roles[player] != nil else { throw GameError.unknownPlayer }
+            return
+        }
         guard state.winner == nil, state.phase != .gameOver else { throw GameError.gameOver }
         guard let role = state.roles[player] else { throw GameError.unknownPlayer }
         switch action {
@@ -115,7 +119,9 @@ extension Werewolf {
 
     private static func tick(_ state: inout State, elapsed: TimeInterval) -> [GameEffect] {
         guard state.winner == nil, state.phase != .gameOver else { return [] }
-        let step = elapsed.isFinite ? max(0, elapsed) : 0
+        // NaN and negative ticks are no time at all; anything longer than what is left (including +∞) ends the
+        // phase. Clamping keeps `phaseRemaining` finite, so the state always encodes.
+        let step = elapsed.isNaN ? 0 : min(max(0, elapsed), max(0, state.phaseRemaining))
         state.phaseRemaining -= step
         if state.phaseRemaining > Timing.tolerance {
             // An early or stray tick: keep waiting for the real deadline.
@@ -130,14 +136,22 @@ extension Werewolf {
     private static func playerLeft(_ player: PlayerID, state: inout State) -> [GameEffect] {
         guard state.roles[player] != nil, !state.departed.contains(player) else { return [] }
         state.departed.insert(player)
-        if state.hostID == player, let next = state.seats.first(where: { !state.departed.contains($0) }) {
-            state.hostID = next
+        if state.hostID == player {
+            // Prefer a living player (they're following the discussion), else anyone still connected.
+            let connected = state.seats.filter { !state.departed.contains($0) }
+            if let next = connected.first(where: { state.alive.contains($0) }) ?? connected.first { state.hostID = next }
         }
         guard state.winner == nil, state.phase != .gameOver else { return [] }
         if state.alive.contains(player) {
             kill(player, cause: .left, state: &state)
             let role = state.roles[player] ?? .villager
             state.pendingAnnouncements.append("🚪 \(name(state, player)) left the village. They were \(role.withArticle).")
+            if state.phase == .voting {
+                // Ballots cast for the leaver are handed back so those voters can choose again (otherwise they would
+                // silently turn into skips and could block the real front-runner). Ballots are published when the
+                // vote closes anyway, so reopening them reveals nothing secret.
+                for (voter, choice) in state.votes where choice.target == player { state.votes[voter] = nil }
+            }
         }
         if let winner = winningTeam(state) { return endGame(&state, winner: winner) }
         return isPhaseComplete(state) ? advance(&state) : []
@@ -268,24 +282,29 @@ extension Werewolf {
 
     private static func resolveVote(_ state: inout State) -> [GameEffect] {
         let alive = living(state)
-        var counts: [PlayerID: Int] = [:]
-        var skips = 0
-        for voter in alive {
-            guard let choice = state.votes[voter] else { continue }
-            if let target = choice.target, state.alive.contains(target) {
-                counts[target, default: 0] += 1
+        var voters: [PlayerID: [PlayerID]] = [:]
+        var skipped: [PlayerID] = []
+        var abstained = 0
+        for voter in alive {   // seat order, so each voter list is in seat order too
+            guard let choice = state.votes[voter] else { abstained += 1; continue }
+            if let target = choice.target {
+                // Votes for someone who has since died were handed back in `playerLeft`; never count them.
+                if state.alive.contains(target) { voters[target, default: []].append(voter) } else { abstained += 1 }
             } else {
-                skips += 1
+                skipped.append(voter)
             }
         }
-        let cast = alive.filter { state.votes[$0] != nil }.count
-        let top = counts.values.max() ?? 0
-        let leaders = state.seats.filter { counts[$0] == top && top > 0 }
+        let skips = skipped.count
+        let top = voters.values.map(\.count).max() ?? 0
+        let leaders = state.seats.filter { voters[$0]?.count == top && top > 0 }
         let eliminated: PlayerID? = (leaders.count == 1 && top > skips) ? leaders[0] : nil
-        let entries = state.seats.compactMap { id in counts[id].map { TallyEntry(player: id, votes: $0) } }
-            .sorted { $0.votes > $1.votes }   // stable: equal counts stay in seat order
-        state.tally = VoteTally(day: state.round, entries: entries, skips: skips,
-                                abstained: alive.count - cast, eliminated: eliminated)
+        // Most votes first; equal counts in seat order (explicitly — `sorted` is not documented to be stable).
+        let entries = state.seats.enumerated()
+            .compactMap { seat, id in voters[id].map { (seat, TallyEntry(player: id, votes: $0.count, voters: $0)) } }
+            .sorted { $0.1.votes != $1.1.votes ? $0.1.votes > $1.1.votes : $0.0 < $1.0 }
+            .map(\.1)
+        state.tally = VoteTally(day: state.round, entries: entries, skips: skips, abstained: abstained,
+                                eliminated: eliminated, skipped: skipped)
         let line: String
         if let eliminated {
             kill(eliminated, cause: .voted, state: &state)

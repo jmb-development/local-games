@@ -1,0 +1,389 @@
+import XCTest
+import GameCore
+import RealtimeKit
+@testable import MazeChase
+
+/// Timers, leaving, duplicate and out-of-order actions, late turns and information leaks.
+final class RobustnessTests: XCTestCase {
+    // MARK: Late turns
+
+    func testATurnJustAfterTheOpeningIsStillTaken() throws {
+        var s = playingState(ghosts: false)
+        // Heading left along row 15; (6, 16) below is open. The player is 0.3 squares past (6, 15).
+        s.placePac(Cell(6, 15), moving: .left)
+        s.pac.x = 5.7
+        _ = try MC.reduce(&s, .action(.turn(.down), from: s.player))
+        XCTAssertEqual(s.pac.x, 6, "stepped back onto the centre")
+        XCTAssertEqual(s.pac.dir, .down)
+        XCTAssertEqual(s.pac.facing, .down)
+        XCTAssertNil(s.pac.queued)
+        try tickFor(&s, seconds: 0.2)
+        XCTAssertEqual(s.pac.x, 6)
+        XCTAssertGreaterThan(s.pac.y, 15)
+    }
+
+    func testATurnTooLateWaitsForTheNextOpening() throws {
+        var s = playingState(ghosts: false)
+        s.placePac(Cell(6, 15), moving: .left)
+        s.pac.x = 5.52   // still square 6 but past the grace: the next opening down is (4, 15)
+        _ = try MC.reduce(&s, .action(.turn(.down), from: s.player))
+        XCTAssertEqual(s.pac.x, 5.52)
+        XCTAssertEqual(s.pac.queued, .down)
+        try tickUntil(&s, until: { $0.pac.dir == .down }, limit: 1)
+        XCTAssertEqual(s.pac.x, 4)
+    }
+
+    func testAnEarlyTurnIsQueuedAndANewTurnIntoAWallIsQueuedToo() throws {
+        var s = playingState(ghosts: false)
+        s.placePac(Cell(7, 15), moving: .left)
+        s.pac.x = 6.3   // before the centre of (6, 15)
+        _ = try MC.reduce(&s, .action(.turn(.down), from: s.player))
+        XCTAssertEqual(s.pac.queued, .down)
+        XCTAssertEqual(s.pac.x, 6.3)
+        // Past the centre of (5, 15), whose square below is a wall: queued, nothing moves back.
+        s.placePac(Cell(5, 15), moving: .left)
+        s.pac.x = 4.9
+        _ = try MC.reduce(&s, .action(.turn(.down), from: s.player))
+        XCTAssertEqual(s.pac.queued, .down)
+        XCTAssertEqual(s.pac.x, 4.9)
+    }
+
+    func testLateTurnsNeverSkipOrDoubleEatDots() throws {
+        var s = playingState(ghosts: false)
+        s.placePac(Cell(6, 15), moving: .left)
+        try tickFor(&s, seconds: 1.0 / 30)   // x ≈ 5.77: still on (6, 15), whose dot is eaten
+        let dot = try XCTUnwrap(MC.Maze.classic.pelletIndex(at: Cell(6, 15)))
+        XCTAssertFalse(s.pellets[dot])
+        let scoreBefore = s.score
+        let eatenBefore = s.pellets.filter { !$0 }.count
+        _ = try MC.reduce(&s, .action(.turn(.down), from: s.player))
+        XCTAssertEqual(s.pac.x, 6)
+        XCTAssertEqual(s.score, scoreBefore)
+        XCTAssertEqual(s.pellets.filter { !$0 }.count, eatenBefore)
+        try tickFor(&s, seconds: 0.2)
+        XCTAssertEqual(s.score, scoreBefore + MC.Tuning.pelletPoints, "the next dot is (6, 16)'s")
+    }
+
+    // MARK: Turns that change nothing
+
+    func testTurnsDuringTheDeathAndLevelClearAnimationsChangeNothing() throws {
+        var s = playingState()
+        let x = s.pac.x, y = s.pac.y
+        s.setGhost(.red) { g in g.x = x; g.y = y }
+        _ = try MC.reduce(&s, .tick(elapsed: 1.0 / 60))
+        XCTAssertEqual(s.phase, .dying)
+        for d in MC.Direction.allCases {
+            let before = s
+            XCTAssertEqual(try MC.reduce(&s, .action(.turn(d), from: s.player)), [])
+            XCTAssertEqual(s, before, "turning \(d) while dying")
+        }
+        var c = playingState(ghosts: false)
+        c.pellets = c.pellets.indices.map { $0 == 98 }
+        c.powers = [false, false, false, false]
+        try tickFor(&c, seconds: 0.2)
+        XCTAssertEqual(c.phase, .levelClear)
+        for d in MC.Direction.allCases {
+            let before = c
+            _ = try MC.reduce(&c, .action(.turn(d), from: c.player))
+            XCTAssertEqual(c, before, "turning \(d) while the level clears")
+        }
+    }
+
+    // MARK: Duplicate, out-of-order and foreign actions
+
+    func testDuplicateAndOutOfOrderActions() throws {
+        var sim = GameSimulator<MC>(playerCount: 1, seed: 4)
+        let me = sim[0]
+        func rejects(_ action: MC.Action, as player: PlayerID, _ message: String, line: UInt = #line) {
+            let before = sim.state
+            XCTAssertThrowsError(try sim.send(action, as: player), line: line) {
+                XCTAssertEqual(($0 as? GameError)?.message, message, line: line)
+            }
+            XCTAssertEqual(sim.state, before, line: line)
+        }
+        rejects(.resume, as: me, "The game isn't paused")                 // resume before pause
+        try sim.send(.turn(.right), as: me)
+        try sim.send(.turn(.right), as: me)                                // the same turn twice: harmless
+        XCTAssertEqual(sim.state.pac.dir, .right)
+        XCTAssertNil(sim.state.pac.queued)
+        try sim.send(.turn(.up), as: me)
+        try sim.send(.turn(.up), as: me)
+        XCTAssertEqual(sim.state.pac.queued, .up)
+        try sim.send(.turn(.right), as: me)                                // cancels the queued turn
+        XCTAssertNil(sim.state.pac.queued)
+        try sim.send(.pause, as: me)
+        rejects(.pause, as: me, "The game is already paused")
+        rejects(.turn(.left), as: me, "The game is paused — tap Resume to keep playing")
+        rejects(.turn(.left), as: PlayerID("intruder"), GameError.unknownPlayer.message)
+        let frozen = sim.state
+        for _ in 0..<60 { try sim.tick(hostTick) }
+        XCTAssertEqual(sim.state, frozen, "nothing moves while paused")
+        try sim.send(.resume, as: me)
+        rejects(.resume, as: me, "The game isn't paused")
+        // Foreign players, in every phase the game reaches.
+        var phases = Set<MC.Phase>()
+        while !sim.isOver {
+            phases.insert(sim.state.phase)
+            rejects(.pause, as: PlayerID("intruder"), GameError.unknownPlayer.message)
+            try sim.tick(hostTick)
+        }
+        XCTAssertTrue(phases.isSuperset(of: [.ready, .playing, .dying, .gameOver]))
+        rejects(.turn(.up), as: me, GameError.gameOver.message)
+        rejects(.pause, as: me, GameError.gameOver.message)
+        rejects(.resume, as: me, GameError.gameOver.message)
+        rejects(.resume, as: PlayerID("intruder"), GameError.unknownPlayer.message)
+    }
+
+    // MARK: Leaving
+
+    /// Drives a real game (through the simulator) into `phase` and has the player leave there.
+    func testLeavingThroughTheSimulatorInEveryPhase() throws {
+        func reach(_ wanted: MC.Phase, paused: Bool = false) throws -> GameSimulator<MC> {
+            var sim = GameSimulator<MC>(playerCount: 2, seed: 9)
+            var guardTicks = 0
+            while sim.state.phase != wanted && !sim.isOver && guardTicks < 20_000 {
+                try sim.tick(hostTick)
+                guardTicks += 1
+            }
+            if paused { try sim.send(.pause, as: sim[0]) }
+            return sim
+        }
+        for (phase, paused) in [(MC.Phase.ready, false), (.playing, false), (.playing, true), (.dying, false),
+                                (.dying, true), (.gameOver, false)] {
+            var sim = try reach(phase, paused: paused)
+            XCTAssertEqual(sim.state.phase, phase)
+            XCTAssertNil(sim.result)
+            let score = sim.state.score
+            try sim.playerLeft(sim[1])
+            XCTAssertNil(sim.result, "the spectator leaving changes nothing")
+            try sim.playerLeft(sim[0])
+            let result = try XCTUnwrap(sim.result, "\(phase)")
+            XCTAssertEqual(result.standings.map(\.playerID), [sim[0]])
+            XCTAssertEqual(result.standings[0].score, score)
+            XCTAssertEqual(result.headline, "Ava left the maze with \(MC.formatted(score)) points")
+            XCTAssertFalse(sim.state.paused)
+            let after = sim.state
+            try sim.playerLeft(sim[0])
+            try sim.tick(1)
+            XCTAssertEqual(sim.state, after, "nothing happens after the end")
+            XCTAssertThrowsError(try sim.send(.turn(.up), as: sim[0]))
+        }
+    }
+
+    func testLeavingDuringTheLevelClearAnimation() throws {
+        var s = playingState(ghosts: false)
+        s.pellets = s.pellets.indices.map { $0 == 98 }
+        s.powers = [false, false, false, false]
+        try tickFor(&s, seconds: 0.2)
+        XCTAssertEqual(s.phase, .levelClear)
+        _ = try MC.reduce(&s, .playerLeft(s.player))
+        let result = try XCTUnwrap(MC.result(s))
+        XCTAssertEqual(result.standings[0].detail, "Level 1")
+        XCTAssertTrue(result.headline.hasPrefix("Ava left the maze"))
+    }
+
+    // MARK: Every timer
+
+    func testEveryTimerPathAtHostTickRate() throws {
+        var s = MC.initialState(players: .sample(1), seed: 2)
+        // READY (first) → playing after 3 s.
+        XCTAssertEqual(s.phase, .ready)
+        try tickFor(&s, seconds: 2.95)
+        XCTAssertEqual(s.phase, .ready)
+        try tickFor(&s, seconds: 0.1)
+        XCTAssertEqual(s.phase, .playing)
+        // Ghosts leave on their timers.
+        try tickFor(&s, seconds: 1.05)
+        XCTAssertNotEqual(s.ghost(.pink)?.mode, .home)
+        XCTAssertEqual(s.ghost(.orange)?.mode, .home)
+        // Scatter → chase after 7 s of play.
+        s.ghosts.removeAll()
+        try tickFor(&s, seconds: 5.9)
+        XCTAssertEqual(s.modeIndex, 0)
+        try tickFor(&s, seconds: 0.2)
+        XCTAssertEqual(s.modeIndex, 1)
+        // …and chase for good after the whole schedule.
+        let wholeSchedule: Double = MC.Tuning.modeSchedule(level: 1).reduce(0, +)
+        try tickFor(&s, seconds: wholeSchedule - 7 + 1)
+        XCTAssertEqual(s.modeIndex, MC.Tuning.modeSchedule(level: 1).count)
+        XCTAssertFalse(MC.isScatter(s))
+        // Popup expires after 1 s.
+        s.popup = MC.Popup(x: 1, y: 1, points: 200)
+        s.popupTime = MC.Tuning.popupTime
+        try tickFor(&s, seconds: 0.95)
+        XCTAssertNotNil(s.popup)
+        try tickFor(&s, seconds: 0.1)
+        XCTAssertNil(s.popup)
+        // Fright expires.
+        s.frightTime = 0.5
+        s.ghosts = MC.startingGhosts(MC.Maze.classic)
+        for i in s.ghosts.indices { s.ghosts[i].frightened = true }
+        try tickFor(&s, seconds: 0.55)
+        XCTAssertEqual(s.frightTime, 0)
+        XCTAssertFalse(s.ghosts.contains(where: \.frightened))
+        // Caught → dying (1.6 s) → READY (2 s) → playing.
+        let x = s.pac.x, y = s.pac.y
+        s.ghosts = [MC.Ghost(kind: .red, x: x, y: y, dir: .left, mode: .roaming, frightened: false)]
+        try tickFor(&s, seconds: 1.0 / 30)
+        XCTAssertEqual(s.phase, .dying)
+        try tickFor(&s, seconds: 1.55)
+        XCTAssertEqual(s.phase, .dying)
+        try tickFor(&s, seconds: 0.1)
+        XCTAssertEqual(s.phase, .ready)
+        XCTAssertEqual(s.phaseTime, MC.Tuning.readyTime, accuracy: 0.05)
+        XCTAssertEqual(s.modeIndex, 0, "the scatter/chase clock restarts with the round")
+        try tickFor(&s, seconds: 2.05)
+        XCTAssertEqual(s.phase, .playing)
+        // Last dot → level clear (2.2 s) → READY on level 2 → playing.
+        s.ghosts.removeAll()
+        s.placePac(Cell(9, 15), moving: .left)
+        s.pellets = s.pellets.indices.map { $0 == 98 }
+        s.powers = [false, false, false, false]
+        try tickFor(&s, seconds: 0.2)
+        XCTAssertEqual(s.phase, .levelClear)
+        try tickFor(&s, seconds: 2.15)
+        XCTAssertEqual(s.phase, .levelClear)
+        try tickFor(&s, seconds: 0.1)
+        XCTAssertEqual(s.phase, .ready)
+        XCTAssertEqual(s.level, 2)
+        try tickFor(&s, seconds: 2.05)
+        XCTAssertEqual(s.phase, .playing)
+        // Last life: dying → GAME OVER (2.5 s) → result.
+        s.lives = 1
+        s.ghosts = [MC.Ghost(kind: .red, x: s.pac.x, y: s.pac.y, dir: .left, mode: .roaming, frightened: false)]
+        try tickFor(&s, seconds: 1.0 / 30)
+        try tickFor(&s, seconds: 1.65)
+        XCTAssertEqual(s.phase, .gameOver)
+        try tickFor(&s, seconds: 2.45)
+        XCTAssertNil(MC.result(s))
+        try tickFor(&s, seconds: 0.1)
+        XCTAssertNotNil(MC.result(s))
+    }
+
+    func testPauseFreezesEveryTimer() throws {
+        func frozen(_ state: MC.State, line: UInt = #line) throws {
+            var s = state
+            _ = try MC.reduce(&s, .action(.pause, from: s.player))
+            let paused = s
+            try tickFor(&s, seconds: 10)
+            XCTAssertEqual(s, paused, "phase \(state.phase)", line: line)
+            _ = try MC.reduce(&s, .action(.resume, from: s.player))
+            try tickFor(&s, seconds: 0.1)
+            XCTAssertNotEqual(s.clock.tick, paused.clock.tick, line: line)
+        }
+        let ready = MC.initialState(players: .sample(1), seed: 1)
+        try frozen(ready)
+        var playing = playingState()
+        playing.frightTime = 3
+        playing.popup = MC.Popup(x: 1, y: 1, points: 400)
+        playing.popupTime = 0.5
+        try frozen(playing)
+        var dying = playingState()
+        let x = dying.pac.x, y = dying.pac.y
+        dying.setGhost(.red) { g in g.x = x; g.y = y }
+        _ = try MC.reduce(&dying, .tick(elapsed: 1.0 / 60))
+        XCTAssertEqual(dying.phase, .dying)
+        try frozen(dying)
+        var clearing = playingState(ghosts: false)
+        clearing.pellets = clearing.pellets.indices.map { $0 == 98 }
+        clearing.powers = [false, false, false, false]
+        try tickFor(&clearing, seconds: 0.2)
+        XCTAssertEqual(clearing.phase, .levelClear)
+        try frozen(clearing)
+    }
+
+    // MARK: Ghost edge cases
+
+    func testAGhostEatenOnItsWayOutOfTheHouseGoesBackIn() throws {
+        var s = playingState()
+        s.ghosts = s.ghosts.filter { $0.kind == .pink }
+        s.setGhost(.pink) { g in
+            g.mode = .leaving
+            g.x = 9
+            g.y = 7.4
+            g.dir = .up
+            g.frightened = true
+        }
+        s.frightTime = 5
+        s.placePac(Cell(9, 7), moving: nil)
+        _ = try MC.reduce(&s, .tick(elapsed: 1.0 / 60))
+        XCTAssertEqual(s.ghost(.pink)?.mode, .eaten)
+        XCTAssertEqual(s.score, 200)
+        var modes: [MC.GhostMode] = [.eaten]
+        let back = try tickUntil(&s, until: { state in
+            let m = state.ghost(.pink)!.mode
+            if modes.last != m { modes.append(m) }
+            return m == .roaming
+        }, limit: 5)
+        XCTAssertTrue(back, "\(modes)")
+        XCTAssertEqual(modes, [.eaten, .entering, .leaving, .roaming])
+    }
+
+    func testARespawnedGhostCatchesThePlayerEvenDuringAFright() throws {
+        var s = playingState()
+        s.frightTime = 4
+        s.ghosts = s.ghosts.filter { $0.kind == .red }
+        s.setGhost(.red) { g in
+            g.mode = .roaming
+            g.frightened = false   // came back out of the house
+            g.x = 5
+            g.y = 15
+            g.dir = .right
+        }
+        s.placePac(Cell(6, 15), moving: .left)
+        _ = try MC.reduce(&s, .tick(elapsed: hostTick))
+        XCTAssertEqual(s.phase, .dying)
+        XCTAssertEqual(s.frightTime, 0)
+        XCTAssertEqual(s.lives, 2)
+    }
+
+    func testEatingOneGhostAndBeingCaughtByAnotherInTheSameStep() throws {
+        var s = playingState()
+        s.frightTime = 4
+        s.ghosts = Array(s.ghosts.prefix(2))
+        s.placePac(Cell(6, 15), moving: nil)
+        s.ghosts[0] = MC.Ghost(kind: .red, x: 6, y: 15, dir: .left, mode: .roaming, frightened: true)
+        s.ghosts[1] = MC.Ghost(kind: .pink, x: 6.2, y: 15, dir: .left, mode: .roaming, frightened: false)
+        _ = try MC.reduce(&s, .tick(elapsed: 1.0 / 60))
+        XCTAssertEqual(s.score, 200, "the blue ghost was eaten first")
+        XCTAssertEqual(s.phase, .dying, "then the other one caught the player")
+        XCTAssertFalse(s.ghosts.contains(where: \.frightened))
+    }
+
+    // MARK: Information
+
+    /// Nothing in the public view depends on hidden state, and the private view is the same empty value for
+    /// every seat, so no player can learn anything another can't.
+    func testViewsNeverLeakHiddenStateAlongAWholeGame() throws {
+        var sim = GameSimulator<MC>(playerCount: 2, seed: 31)
+        let bot = Autopilot()
+        var checked = 0
+        while !sim.isOver && checked < 6_000 {
+            let v = sim.publicView()
+            if v.phase == .playing, let d = bot.decide(v) { try? sim.send(.turn(d), as: sim[0]) }
+            try sim.tick(hostTick)
+            checked += 1
+            guard checked % 7 == 0 else { continue }
+            var other = sim.state
+            other.rng = GameRNG(seed: UInt64(checked))
+            other.pac.queued = MC.Direction.allCases[checked % 4]
+            var clock = sim.state.clock
+            _ = clock.advance(by: clock.dt * 0.3)
+            if clock.tick == sim.state.clock.tick { other.clock = clock }
+            other.modeTime += 0.5
+            other.roundTime += 3
+            other.names = [:]
+            other.bonusLifeAwarded.toggle()
+            XCTAssertEqual(MC.publicView(other), MC.publicView(sim.state),
+                           "the view changed with hidden state only")
+            let json = String(decoding: try GameCoding.encode(MC.publicView(sim.state)), as: UTF8.self)
+            for id in sim.ids { XCTAssertFalse(json.contains("\"\(id.rawValue)\"")) }
+            XCTAssertFalse(json.contains("Ava") || json.contains("Ben"))
+            let a = try GameCoding.encode(MC.privateView(sim.state, for: sim[0]))
+            let b = try GameCoding.encode(MC.privateView(sim.state, for: sim[1]))
+            XCTAssertEqual(a, b)
+            XCTAssertEqual(String(decoding: a, as: UTF8.self), "{}")
+        }
+        XCTAssertGreaterThan(checked, 500)
+    }
+}

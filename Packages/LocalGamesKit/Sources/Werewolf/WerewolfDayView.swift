@@ -46,7 +46,8 @@ struct DawnStage: View {
     }
 }
 
-/// Day discussion: a big countdown, the narrator's log and how many are still standing.
+/// Day discussion: a big countdown, the narrator's log, how many are still standing and — from day 2 — who
+/// voted for whom yesterday (the best evidence the village has).
 struct DiscussionStage: View {
     let context: GameViewContext<Werewolf>
     let phaseStart: Date
@@ -67,7 +68,37 @@ struct DiscussionStage: View {
                 CountChip(text: "\(view.dead.count) dead", systemImage: "xmark.circle.fill", tint: Color(paletteIndex: 0))
             }
             AnnouncementsCard(lines: view.announcements)
+            if let tally = view.tally, tally.day < view.round {
+                BallotRecap(tally: tally, context: context)
+            }
         }
+    }
+}
+
+/// "Yesterday's vote": who voted for whom, as plain lines.
+private struct BallotRecap: View {
+    let tally: Werewolf.VoteTally
+    let context: GameViewContext<Werewolf>
+
+    var body: some View {
+        let lines = Werewolf.ballotLines(tally) { context.name($0) }
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Day \(tally.day) vote", systemImage: "hand.raised.fill")
+                .font(.headline)
+                .fontDesign(.rounded)
+            if lines.isEmpty {
+                Text("Nobody voted.").foregroundStyle(.secondary)
+            }
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.thinMaterial, in: .rect(cornerRadius: AppTheme.cornerRadius))
     }
 }
 
@@ -113,7 +144,7 @@ struct VotingStage: View {
                 LockedVoteCard(target: me.myChoice, context: context)
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             } else {
-                Text("Most votes is out. A tie — or as many skips — saves everyone.")
+                Text("The most-voted player is out; a tie, or as many skips, saves everyone. Ballots are shown when voting closes.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

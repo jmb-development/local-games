@@ -40,6 +40,8 @@ extension Reflex {
     }
 
     /// A sum a six-year-old can do quickly, with three distinct non-negative near-miss distractors.
+    /// Adults race on speed, so the numbers stay small: sums to 24, single-digit take-aways, and only the
+    /// friendly end of the times tables (up to 5 × 5) so the youngest players are not shut out of the round.
     static func makeMathProblem(rng: inout GameRNG) -> MathProblem {
         let op = rng.element(of: MathOperator.allCases) ?? .plus
         let left: Int, right: Int
@@ -49,10 +51,10 @@ extension Reflex {
             right = rng.int(in: 2...12)
         case .minus:
             left = rng.int(in: 5...19)
-            right = rng.int(in: 1...(left - 1))
+            right = rng.int(in: 1...min(9, left - 1))
         case .times:
-            left = rng.int(in: 2...9)
-            right = rng.int(in: 2...9)
+            left = rng.int(in: 2...5)
+            right = rng.int(in: 2...5)
         }
         let answer = op.apply(left, right)
         var candidates: [Int] = []

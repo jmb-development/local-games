@@ -31,6 +31,8 @@ extension MazeChase {
         public static let pinkLookahead = 4
         /// Percent of Blue's decisions that are random while chasing.
         public static let blueRandomPercent = 30
+        /// How far past a square's centre (in squares) a turn still counts as asked for on that square.
+        public static let turnGrace = 0.45
 
         /// Player speed in squares per second (about 7, a little faster each level up to level 5).
         public static func pacSpeed(level: Int) -> Double {
@@ -51,11 +53,16 @@ extension MazeChase {
         }
 
         /// Alternating scatter/chase durations (scatter first); after the list, ghosts chase for good.
+        /// Read every simulation step, so the lists are stored once instead of being rebuilt each call.
         public static func modeSchedule(level: Int) -> [Double] {
-            if level <= 1 { return [7, 20, 7, 20, 5, 20, 5] }
-            if level <= 4 { return [7, 20, 7, 20, 5, 30, 3] }
-            return [5, 20, 5, 20, 5, 40, 2]
+            if level <= 1 { return earlySchedule }
+            if level <= 4 { return middleSchedule }
+            return lateSchedule
         }
+
+        private static let earlySchedule: [Double] = [7, 20, 7, 20, 5, 20, 5]
+        private static let middleSchedule: [Double] = [7, 20, 7, 20, 5, 30, 3]
+        private static let lateSchedule: [Double] = [5, 20, 5, 20, 5, 40, 2]
 
         /// Seconds into a round before each ghost leaves the house (sooner on later levels).
         public static func releaseDelay(_ kind: GhostKind, level: Int) -> Double {
@@ -381,9 +388,10 @@ extension MazeChase {
             var dir: Direction? = ghost.dir
             var rng = state.rng
             let snapshot = ghost
-            let world = state
+            // The closure is non-escaping, so it reads `state` in place (no copy that would force the arrays in
+            // `state` to be duplicated when the ghost is written back below).
             travel(x: &x, y: &y, dir: &dir, distance: speed * dt, maze: maze) { cell, current in
-                chooseDirection(for: snapshot, at: cell, current: current, state: world, rng: &rng)
+                chooseDirection(for: snapshot, at: cell, current: current, state: state, rng: &rng)
             }
             state.rng = rng
             ghost.x = x
@@ -431,10 +439,10 @@ extension MazeChase {
     static func eatDot(_ state: inout State, effects: inout [GameEffect]) -> Bool {
         let maze = Maze.classic
         let cell = maze.cell(x: state.pac.x, y: state.pac.y)
-        if let i = maze.pelletIndex(at: cell), state.pellets[i] {
+        if let i = maze.pelletIndex(at: cell), state.pellets.indices.contains(i), state.pellets[i] {
             state.pellets[i] = false
             addScore(&state, Tuning.pelletPoints, effects: &effects)
-        } else if let i = maze.powerIndex(at: cell), state.powers[i] {
+        } else if let i = maze.powerIndex(at: cell), state.powers.indices.contains(i), state.powers[i] {
             state.powers[i] = false
             addScore(&state, Tuning.powerPoints, effects: &effects)
             state.frightTime = Tuning.frightDuration(level: state.level)

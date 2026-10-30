@@ -72,13 +72,16 @@ struct ReflexTapFrenzyView: View {
         if let count = batcher.tap(at: now()) { onProgress(count) }
     }
 
-    /// Sends the unsent taps every batch interval, including the last few after the window closes.
+    /// Sends the unsent taps every batch interval; once the window has closed, the last few go out at once
+    /// (one final send) so they reach the host before its grace period ends.
     private func flushLoop() async {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(100))
             if Task.isCancelled { return }
-            if let count = batcher.flushIfDue(at: now()) { onProgress(count) }
-            if !batcher.hasUnsent && Date().timeIntervalSince(start) > duration + 1 { return }
+            let closed = Date().timeIntervalSince(start) >= duration
+            let count = closed ? batcher.flushAll(at: now()) : batcher.flushIfDue(at: now())
+            if let count { onProgress(count) }
+            if closed && !batcher.hasUnsent { return }
         }
     }
 
