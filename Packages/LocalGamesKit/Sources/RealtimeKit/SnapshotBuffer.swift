@@ -85,8 +85,8 @@ public struct SnapshotBuffer<S> {
     /// Tick-timeline mode only: the estimated local time of tick 0, tracking the least-delayed recent arrival
     /// (`receivedAt − tick × tickInterval`). Delayed packets never move it and a faster route is adopted at once.
     /// When the fastest arrivals leave the window it drifts later by at most 0.1 s per second of arrivals
-    /// (playback briefly runs up to 10 % slower instead of jumping back). If a snapshot arrives already more than `delay`
-    /// behind the timeline (the host's tick clock slipped), it is re-anchored so that snapshot plays on arrival.
+    /// (playback briefly runs up to 10 % slower instead of jumping back). If a snapshot arrives already more than
+    /// `delay` behind the timeline (the host's tick clock slipped), it is re-anchored so that snapshot plays on arrival.
     /// `nil` when empty or without `tickInterval`.
     public private(set) var timeOffset: Double?
     /// Entries with a tick below this are ignored when looking for the least-delayed arrival (set on a re-anchor).

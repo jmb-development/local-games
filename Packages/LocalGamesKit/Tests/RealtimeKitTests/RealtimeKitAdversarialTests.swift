@@ -63,6 +63,23 @@ final class RealtimeKitAdversarialTests: XCTestCase {
         }
     }
 
+    /// The pattern from FixedStep's documentation, as a game reducer would write it: the step closure mutates a
+    /// sibling property of the same `inout` state while `stepper` is being advanced (exclusivity must allow it).
+    func testDocumentedReducerPatternCompilesAndRuns() {
+        struct World: Codable, Equatable { var stepper = FixedStep(rate: 60); var car = CarState(); var steps = 0 }
+        func reduce(_ state: inout World, elapsed: Double) {
+            state.stepper.advance(by: elapsed) { _, dt in
+                CarModel.step(&state.car, input: CarInput(throttle: 1), params: .standard, dt: dt)
+                state.steps += 1
+            }
+        }
+        var world = World()
+        for _ in 0..<30 { reduce(&world, elapsed: 1.0 / 30) }
+        XCTAssertEqual(world.steps, 60)
+        XCTAssertEqual(world.stepper.tick, 60)
+        XCTAssertGreaterThan(world.car.position.x, 0)
+    }
+
     func testFixedStepDecodingRejectsInvalidStepSize() throws {
         let d = JSONDecoder()
         let ok = try JSONEncoder().encode(FixedStep(rate: 30))
@@ -110,6 +127,47 @@ final class RealtimeKitAdversarialTests: XCTestCase {
         // Back to rendering ~delay (3 ticks) behind the newest snapshot, give or take one frame of arrival phase.
         let meanLag = lagsAtEnd.reduce(0, +) / Double(lagsAtEnd.count)
         XCTAssertEqual(meanLag, 0.1 / dt - 0.5, accuracy: 0.6, "lag after recovery \(meanLag) ticks")
+    }
+
+    /// Random network conditions: 0–40 ms jitter, 5 % loss, reordering, host stalls of 0.1–0.6 s (tick counter
+    /// loses the time) and client frame hitches. The view must never visibly rewind, and must not stay starved.
+    func testRandomNetworkFuzzNeverRewinds() {
+        for seed0 in UInt64(1)...40 {
+            var seed = seed0 &* 0x9E3779B97F4A7C15
+            func rand() -> Double {
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                return Double(seed >> 11) / Double(1 << 53)
+            }
+            let dt = 1.0 / 30
+            var buffer = SnapshotBuffer<Vec2>(delay: 0.1, tickInterval: dt)
+            var arrivals: [(tick: Int, at: Double)] = []
+            var hostTime = 5.0
+            for tick in 0..<600 {
+                if rand() < 0.004 { hostTime += 0.1 + rand() * 0.5 }        // host stall: timeline slips
+                hostTime += dt
+                if rand() < 0.05 { continue }                                // lost packet
+                arrivals.append((tick, hostTime + 0.015 + rand() * 0.04))
+            }
+            arrivals.sort { $0.at < $1.at }                                  // late packets become out of order
+            var next = 0, previous = -Double.infinity, now = 5.2
+            var worstBackStep = 0.0, frames = 0, healthy = 0
+            while next < arrivals.count {
+                while next < arrivals.count && arrivals[next].at <= now {
+                    buffer.insert(Vec2(Double(arrivals[next].tick), 0), tick: arrivals[next].tick, receivedAt: arrivals[next].at)
+                    next += 1
+                }
+                if let pair = buffer.samplePair(renderTime: now) {
+                    let x = buffer.sample(renderTime: now, interpolate: Vec2.lerp)!.x
+                    worstBackStep = max(worstBackStep, previous - x)
+                    previous = x
+                    frames += 1
+                    if !pair.isClamped { healthy += 1 }
+                }
+                now += rand() < 0.01 ? 0.2 : 1.0 / 60                         // occasional client hitch
+            }
+            XCTAssertLessThan(worstBackStep, 0.1, "seed \(seed0): rendered tick moved back by \(worstBackStep)")
+            XCTAssertGreaterThan(Double(healthy) / Double(frames), 0.8, "seed \(seed0): mostly interpolating, not starved")
+        }
     }
 
     func testFasterRouteIsAdoptedAndLateBurstDoesNotPinTheEstimate() {
