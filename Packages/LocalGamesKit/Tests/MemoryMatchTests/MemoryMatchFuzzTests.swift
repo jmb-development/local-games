@@ -84,7 +84,8 @@ final class MemoryMatchFuzzTests: XCTestCase {
             for phase in Phase.allCases where phase != .finished {
                 var sim = try Self.sim(at: phase, players: players, seed: UInt64(40 + players))
                 // Leave starting with the current player, so turns move on as people go.
-                let order = sim.state.seats.sorted { a, _ in a == sim.current }
+                let current = sim.current
+                let order = sim.state.seats.filter { $0 == current } + sim.state.seats.filter { $0 != current }
                 for (i, id) in order.enumerated() {
                     XCTAssertNil(sim.result, "\(players) players, \(phase): ended with \(i) gone")
                     try sim.playerLeft(id)

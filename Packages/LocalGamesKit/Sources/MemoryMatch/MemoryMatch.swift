@@ -116,6 +116,16 @@ public enum MemoryMatch: GameDefinition {
         public var faceUpCount: Int { cells.filter(\.faceUp).count }
         /// Pairs found by `player`.
         public func pairs(of player: PlayerID) -> Int { scores.first { $0.player == player }?.pairs ?? 0 }
+        /// Who plays after the current player (players who left are skipped; solo: the current player again),
+        /// or `nil` when nobody has the turn. Derived from `scores`, which is in seat order.
+        public var nextPlayer: PlayerID? {
+            guard let current = currentPlayer, let i = scores.firstIndex(where: { $0.player == current }) else { return nil }
+            for step in 1...scores.count {
+                let s = scores[(i + step) % scores.count]
+                if !s.hasLeft { return s.player }
+            }
+            return nil
+        }
     }
 
     /// Nothing is secret per player: everyone sees the same table.
