@@ -49,6 +49,15 @@ extension CrazyEights {
         !state.drawPile.isEmpty || state.discardPile.count > 1
     }
 
+    /// `player` may end their turn without playing: after drawing, or when there is nothing left to draw and
+    /// nothing they can play (a forced pass). Someone who can play and can't draw must play, as in the real game;
+    /// this also means a table where nobody can draw always makes progress or ends as `blocked`.
+    static func canPass(_ state: State, _ player: PlayerID) -> Bool {
+        guard currentPlayer(state) == player else { return false }
+        if state.hasDrawnThisTurn { return true }
+        return !canDraw(state) && playableCards(for: player, in: state).isEmpty
+    }
+
     /// Nobody can ever move again: nothing to draw and no player holds a playable card.
     static func isBlocked(_ state: State) -> Bool {
         guard !canDraw(state) else { return false }
@@ -90,6 +99,7 @@ extension CrazyEights {
     // MARK: - Mutations
 
     static func applyPlay(_ state: inout State, card: Card, declaredSuit: Suit?, player: PlayerID) -> [GameEffect] {
+        state.missedDraw = nil
         var hand = state.hands[player] ?? []
         hand.remove(card)
         state.hands[player] = hand
@@ -121,6 +131,7 @@ extension CrazyEights {
     }
 
     static func applyDraw(_ state: inout State, player: PlayerID) -> [GameEffect] {
+        state.missedDraw = nil
         let reshuffled = refillDrawPileIfNeeded(&state)
         guard let card = state.drawPile.draw() else { return [] }  // unreachable after validation
         state.hands[player, default: []].append(card)
@@ -137,7 +148,10 @@ extension CrazyEights {
         }
         state.drawnCard = nil
         state.lastEvent = prefix + "\(name) drew a card and passed"
-        return advanceTurn(&state)
+        let effects = advanceTurn(&state)
+        // Only the drawer is told which card it was (their private view), so they can find it in their hand.
+        if !isOver(state) { state.missedDraw = card }
+        return effects
     }
 
     static func applyPlayerLeft(_ state: inout State, player: PlayerID) -> [GameEffect] {
@@ -148,7 +162,15 @@ extension CrazyEights {
         state.seats.remove(at: seat)
         state.departed.append(player)
         state.moveNumber += 1
-        state.lastActor = nil
+        state.lastActor = player
+        state.missedDraw = nil
+        // Keep `turn` on the same player; if the leaver was up, the next player in seat order now sits at `seat`
+        // (wrapping past the end). Done before any early return so `turn` is always a valid index.
+        if seat < state.turn {
+            state.turn -= 1
+        } else if seat == state.turn {
+            state.turn = state.seats.isEmpty ? 0 : seat % state.seats.count
+        }
 
         let name = displayName(player, in: state)
         let cardText = cards.count == 1 ? "1 card goes" : "\(cards.count) cards go"
@@ -165,15 +187,9 @@ extension CrazyEights {
             state.isFinished = true
             state.hasDrawnThisTurn = false
             state.drawnCard = nil
-            return []
+            return state.seats.isEmpty ? [] : [.haptic(.success, players: state.seats)]
         }
 
-        if seat < state.turn {
-            state.turn -= 1
-        } else if seat == state.turn {
-            // The next player in seat order now sits at `seat` (wrapping past the end).
-            state.turn = seat % state.seats.count
-        }
         guard wasCurrent else { return [] }
         state.hasDrawnThisTurn = false
         state.drawnCard = nil
@@ -210,13 +226,13 @@ extension CrazyEights {
     static func endBlocked(_ state: inout State) -> [GameEffect] {
         state.endReason = .blocked
         state.isFinished = true
+        state.missedDraw = nil
         let counts = state.seats.map { state.hands[$0]?.count ?? 0 }
-        if let fewest = counts.min(), counts.filter({ $0 == fewest }).count == 1,
-           let i = counts.firstIndex(of: fewest) {
-            state.winner = state.seats[i]
-        }
+        guard let fewest = counts.min() else { return [] }
+        let best = state.seats.indices.filter { counts[$0] == fewest }.map { state.seats[$0] }
+        if best.count == 1 { state.winner = best[0] }
         state.lastEvent = "Nobody can play or draw. Fewest cards wins!"
-        return []
+        return [.haptic(.success, players: best)]
     }
 
     // MARK: - Result

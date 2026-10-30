@@ -36,6 +36,8 @@ enum CrazyEightsPresentation {
                      name: (PlayerID) -> String) -> String? {
         guard !view.isOver else { return nil }
         guard view.currentPlayer == me else {
+            // The hand is sorted, so a card that just slid into it is easy to miss: say which one it was.
+            if let missed = mine.missedDraw { return "You drew \(missed). No match, so your turn is over." }
             guard let current = view.currentPlayer else { return nil }
             return view.currentPlayerHasDrawn ? "\(name(current)) drew a card and is deciding…" : nil
         }
@@ -47,7 +49,7 @@ enum CrazyEightsPresentation {
             return n == 1 ? "Tap your glowing card to play it" : "Tap one of your \(n) glowing cards to play it"
         }
         if mine.canDraw { return "No match. Tap the draw pile." }
-        if mine.canPass { return "Nothing to play or draw. Tap Pass." }
+        if mine.canPass { return "No match and nothing left to draw. Tap Pass." }
         return nil
     }
 
@@ -78,8 +80,9 @@ enum CrazyEightsPresentation {
     enum TapOutcome: Equatable {
         /// Nothing (not my turn, or the card can't be played).
         case ignore
-        /// Send `.play(card, declaredSuit: nil)` right away.
-        case play
+        /// Send `.play(card, declaredSuit:)` right away. The suit is nil except for an 8 that is your last card:
+        /// you win with it, so asking for a suit would only get in the way (it names its own suit).
+        case play(declaredSuit: Suit?)
         /// Ask which suit first.
         case chooseSuit
     }
@@ -87,6 +90,7 @@ enum CrazyEightsPresentation {
     static func tapOutcome(for card: Card, view: CrazyEights.PublicView, mine: CrazyEights.PrivateView,
                            me: PlayerID) -> TapOutcome {
         guard view.currentPlayer == me, mine.playable.contains(card) else { return .ignore }
-        return card.rank == .eight ? .chooseSuit : .play
+        guard card.rank == .eight else { return .play(declaredSuit: nil) }
+        return mine.hand.count == 1 ? .play(declaredSuit: card.suit) : .chooseSuit
     }
 }

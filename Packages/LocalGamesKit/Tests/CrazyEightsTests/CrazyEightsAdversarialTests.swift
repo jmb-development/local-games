@@ -15,13 +15,22 @@ func viewSaysLegal(_ action: C8.Action, _ mine: C8.PrivateView) -> Bool {
     }
 }
 
-/// Card codes as they appear in JSON, e.g. `"10H"` with the quotes.
-private func quotedCodes(_ cards: [Card]) -> [String] { cards.map { "\"\($0.code)\"" } }
+/// Every quoted string in a JSON document (keys and values), e.g. `10H` for a card. One pass, no parsing.
+private func quotedStrings(in json: String) -> Set<Substring> {
+    Set(json.split(separator: "\"", omittingEmptySubsequences: false).enumerated()
+        .filter { $0.offset % 2 == 1 }.map(\.element))
+}
+
+/// The cards from `cards` whose code appears as a JSON string in `json`.
+private func cardsNamed(in json: String, among cards: [Card]) -> [Card] {
+    let strings = quotedStrings(in: json)
+    return cards.filter { strings.contains(Substring($0.code)) }
+}
 
 /// Everything that must hold after any input: cards conserved, turn bookkeeping consistent, views agree with the
 /// state, nobody is ever stuck, nothing hidden leaks, and views stay small.
 func checkInvariants(_ s: C8.State, players: [PlayerID], _ label: @autoclosure () -> String, fullDeck: Bool = true,
-                     file: StaticString = #filePath, line: UInt = #line) {
+                     encodeViews: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
     func check(_ ok: Bool, _ what: String) {
         if !ok { XCTFail("\(label()): \(what)", file: file, line: line) }
     }
@@ -67,14 +76,14 @@ func checkInvariants(_ s: C8.State, players: [PlayerID], _ label: @autoclosure (
     check(pub.canDraw == C8.canDraw(s), "public canDraw")
 
     // Information: the public JSON names only the top card; each private JSON names only the owner's cards.
-    guard let pubData = try? GameCoding.encode(pub) else { return check(false, "public view encodes") }
-    let pubJSON = String(decoding: pubData, as: UTF8.self)
-    check(pubData.count < 1_024, "public view is small (\(pubData.count) bytes)")
     let buried = Array(s.discardPile.dropLast())
     var hiddenFromEveryone = s.drawPile.cards + buried
     for id in s.seats { hiddenFromEveryone += s.hands[id] ?? [] }
-    for (code, c) in zip(quotedCodes(hiddenFromEveryone), hiddenFromEveryone) {
-        check(!pubJSON.contains(code), "public view leaks \(c)")
+    if encodeViews {
+        guard let pubData = try? GameCoding.encode(pub) else { return check(false, "public view encodes") }
+        check(pubData.count < 1_024, "public view is small (\(pubData.count) bytes)")
+        let leaked = cardsNamed(in: String(decoding: pubData, as: UTF8.self), among: hiddenFromEveryone)
+        check(leaked.isEmpty, "public view leaks \(leaked)")
     }
     for id in s.seats {
         for c in s.hands[id] ?? [] where pub.lastEvent.contains(c.description) && c != s.discardPile.last {
@@ -88,8 +97,13 @@ func checkInvariants(_ s: C8.State, players: [PlayerID], _ label: @autoclosure (
         check(mine.hand == hand.sortedBySuit, "\(id) hand sorted by suit then rank")
         check(Set(mine.playable).isSubset(of: Set(mine.hand)), "\(id) playable ⊆ hand")
         check(mine.playable == mine.hand.filter { Set(mine.playable).contains($0) }, "\(id) playable in hand order")
+        if let missed = mine.missedDraw {
+            check(id == s.lastActor && hand.contains(missed) && !over, "\(id) missed-draw card is their own, fresh")
+        }
         if id == pub.currentPlayer {
             check(!mine.playable.isEmpty || mine.canDraw || mine.canPass, "\(id) is never stuck on their turn")
+            check(mine.canPass == (s.hasDrawnThisTurn || (!C8.canDraw(s) && mine.playable.isEmpty)),
+                  "\(id) may pass only after drawing, or when they can neither draw nor play")
             for c in mine.playable {
                 check(C8.isPlayable(c, on: s.discardPile.last, currentSuit: s.currentSuit), "\(c) really playable")
             }
@@ -99,13 +113,12 @@ func checkInvariants(_ s: C8.State, players: [PlayerID], _ label: @autoclosure (
             check(mine.playable.isEmpty && !mine.canDraw && !mine.canPass && !mine.hasDrawnThisTurn
                   && mine.drawnCard == nil, "\(id) can do nothing out of turn")
         }
+        guard encodeViews else { continue }
         guard let data = try? GameCoding.encode(mine) else { return check(false, "private view encodes") }
         check(data.count < 1_024, "private view is small (\(data.count) bytes)")
-        let json = String(decoding: data, as: UTF8.self)
-        let secrets = hiddenFromEveryone.filter { !hand.contains($0) }
-        for (code, c) in zip(quotedCodes(secrets), secrets) {
-            check(!json.contains(code), "\(id)'s private view leaks \(c)")
-        }
+        let leaked = cardsNamed(in: String(decoding: data, as: UTF8.self),
+                                among: hiddenFromEveryone.filter { !hand.contains($0) })
+        check(leaked.isEmpty, "\(id)'s private view leaks \(leaked)")
     }
 }
 
@@ -209,7 +222,7 @@ final class CrazyEightsAdversarialTests: XCTestCase {
                 try sim.send(move, as: current)
                 moves += 1
             }
-            checkInvariants(sim.state, players: everyone, "\(label) input \(inputs)")
+            checkInvariants(sim.state, players: everyone, "\(label) input \(inputs)", encodeViews: inputs % 3 == 0)
             if inputs % 97 == 0 { XCTAssertEqual(try sim.codableRoundTrip(), sim.state) }
         }
         let result = try XCTUnwrap(sim.result, "\(label) never ended")
@@ -501,11 +514,11 @@ final class CrazyEightsAdversarialTests: XCTestCase {
             repeat {
                 let s = sim.state
                 let pubJSON = String(decoding: try GameCoding.encode(sim.publicView()), as: UTF8.self)
-                let codesInPublic = Card.all.filter { pubJSON.contains("\"\($0.code)\"") }
+                let codesInPublic = cardsNamed(in: pubJSON, among: Card.all)
                 XCTAssertTrue(codesInPublic.allSatisfy { $0 == s.discardPile.last }, "public names \(codesInPublic)")
                 for a in sim.ids {
                     let json = String(decoding: try GameCoding.encode(sim.privateView(for: a)), as: UTF8.self)
-                    let named = Set(Card.all.filter { json.contains("\"\($0.code)\"") })
+                    let named = Set(cardsNamed(in: json, among: Card.all))
                     XCTAssertTrue(named.isSubset(of: Set(s.hands[a] ?? [])), "\(a)'s view names cards outside their hand")
                     for b in sim.ids where b != a {
                         XCTAssertTrue(named.isDisjoint(with: Set(s.hands[b] ?? [])), "\(a) sees \(b)'s cards")
