@@ -23,21 +23,32 @@ public enum RaceInterpolation {
     }
 }
 
-/// World ↔ screen mapping for the race view (north-up, fixed rotation).
+/// World ↔ screen mapping for the race view. The race view is a chase camera: the world turns so the followed car
+/// always points up the screen, which keeps "left" meaning left whichever way the car faces. The minimap stays
+/// north-up (`fit`).
 public enum RaceCamera {
     /// Fraction of a lap the screen diagonal should cover.
     public static let visibleFraction: Double = 0.25
+    /// Where on screen (fractions of width/height) the camera's focus point sits: a little below centre, so more of
+    /// the road ahead is visible.
+    public static let anchor = Vec2(0.5, 0.6)
+    /// How quickly the view turns to follow the car (1/s; higher is snappier).
+    public static let turnFollowRate: Double = 7
+
+    /// The screen rotation (radians) that makes world heading `heading` point straight up.
+    public static func rotation(forHeading heading: Double) -> Double { -Double.pi / 2 - heading }
+
+    /// Screen position of world point `p` for a chase camera at `camera` facing `heading`.
+    public static func toScreen(_ p: Vec2, camera: Vec2, heading: Double, scale: Double, viewSize: Vec2) -> Vec2 {
+        (p - camera).rotated(by: rotation(forHeading: heading)) * scale
+            + Vec2(viewSize.x * anchor.x, viewSize.y * anchor.y)
+    }
 
     /// Points per world unit so the screen diagonal spans about a quarter of the lap.
     public static func scale(viewSize: Vec2, trackLength: Double) -> Double {
         let diagonal = viewSize.length
         guard diagonal > 0, trackLength > 0 else { return 1 }
         return min(max(diagonal / (trackLength * visibleFraction), 0.3), 2.5)
-    }
-
-    /// Screen position of world point `p` with the camera centred on `camera`.
-    public static func toScreen(_ p: Vec2, camera: Vec2, scale: Double, viewSize: Vec2) -> Vec2 {
-        (p - camera) * scale + viewSize * 0.5
     }
 
     /// A transform fitting `bounds` inside a square of side `side` with `padding`: screen = (p - origin) * scale + pad.
@@ -47,6 +58,40 @@ public enum RaceCamera {
         let inset = Vec2((side - bounds.width * scale) / 2, (side - bounds.height * scale) / 2)
         return (bounds.min, scale, inset)
     }
+}
+
+/// Eases button steering in and out without swallowing taps: a press (or a switch to the other side) jumps
+/// straight to `pressLock`, so even a quick tap turns the car, then a held button builds to full lock over
+/// `rampUpTime`. Tilt steering is already analog and skips this.
+public struct SteerRamp: Sendable {
+    /// Lock applied the instant a button goes down, before any easing.
+    public static let pressLock: Double = 0.45
+    /// Seconds from straight to full lock while a button is held (the first `pressLock` of it is instant).
+    public static let rampUpTime: Double = 0.12
+    /// Seconds from full lock back to straight after letting go (quicker, so the car settles promptly).
+    public static let releaseTime: Double = 0.06
+
+    public private(set) var value: Double = 0
+
+    public init() {}
+
+    /// Moves toward `target` (-1…1) over `dt` seconds and returns the new steering value.
+    public mutating func update(target: Double, dt: Double) -> Double {
+        let target = CarInput.clampAxis(target)
+        guard dt > 0, dt.isFinite else { return value }
+        // A fresh press, or a press on the other side, responds at once instead of easing up from straight.
+        if target != 0, value == 0 || (value > 0) != (target > 0) {
+            value = target > 0 ? min(Self.pressLock, target) : max(-Self.pressLock, target)
+        }
+        // Steering back toward centre uses the release speed.
+        let building = target != 0 && abs(target) > abs(value)
+        let rate = 1 / (building ? Self.rampUpTime : Self.releaseTime)
+        let step = rate * min(dt, 0.1)
+        value = value < target ? min(value + step, target) : max(value - step, target)
+        return value
+    }
+
+    public mutating func reset() { value = 0 }
 }
 
 /// Decides when to send controls: immediately on a change, and at least every `heartbeat` seconds otherwise
@@ -100,8 +145,10 @@ public struct RaceFrame {
     public var view: Racing.PublicView
     /// The newest snapshot (for HUD numbers that should never lag).
     public var latest: Racing.PublicView
-    /// World point at the centre of the screen.
+    /// World point the camera is focused on (drawn at `RaceCamera.anchor`).
     public var camera: Vec2
+    /// World heading the camera faces (smoothed toward the followed car's heading).
+    public var cameraHeading: Double
     public var trackID: Int
 }
 
@@ -115,9 +162,13 @@ public final class RaceClient {
     public private(set) var trackID: Int?
     public private(set) var track: Track?
     private var follow: SmoothFollow?
+    private var cameraHeading: Double?
     private var lastFrame: Double?
     private var lastAck = 0
     private var sender = RaceInputSender()
+    private var steerRamp = SteerRamp()
+    private var lastSteerTime: Double?
+    private var lastSteerTarget: Double = 0
     private var finishedRecorded = false
 
     public init(me: PlayerID) { self.me = me }
@@ -127,6 +178,7 @@ public final class RaceClient {
         if trackID != view.trackID {
             trackID = view.trackID
             track = RaceTracks.track(view.trackID)
+            cameraHeading = nil
             buffer.removeAll()
             predictor.reset()
             finishedRecorded = false
@@ -169,6 +221,18 @@ public final class RaceClient {
         guard sender.shouldSend(input, at: time) else { return nil }
         let seq = recordInput(input, at: time)
         return .input(steer: input.steer, throttle: input.throttle, seq: seq)
+    }
+
+    /// Button steering eased through `SteerRamp`: pass the held direction (-1, 0, +1) on every control change and
+    /// input tick, and send the returned value.
+    public func rampedSteer(target: Double, at time: Double) -> Double {
+        var dt = lastSteerTime.map { time - $0 } ?? 0
+        // A press arrives between input ticks, often a hair after the last one: give it at least a frame so the
+        // touch-down itself sends a real steer instead of waiting for the next tick.
+        if target != lastSteerTarget { dt = max(dt, 1.0 / 60) }
+        lastSteerTime = time
+        lastSteerTarget = target
+        return steerRamp.update(target: target, dt: dt)
     }
 
     /// True when my car is on the road (for the "back on the road!" hint); `true` when unknown.
@@ -221,6 +285,14 @@ public final class RaceClient {
             follow = SmoothFollow(position: target, smoothTime: 0.18)
         }
         let camera = follow?.update(target: target, dt: dt) ?? target
-        return RaceFrame(view: view, latest: latest, camera: camera, trackID: trackID)
+        let wantHeading = focus?.heading ?? track.pose(atDistance: 0).heading
+        let heading: Double
+        if let current = cameraHeading {
+            heading = AngleMath.lerpAngle(current, wantHeading, 1 - exp(-RaceCamera.turnFollowRate * dt))
+        } else {
+            heading = wantHeading
+        }
+        cameraHeading = heading
+        return RaceFrame(view: view, latest: latest, camera: camera, cameraHeading: heading, trackID: trackID)
     }
 }

@@ -34,25 +34,7 @@ struct ReflexQuickMathView: View {
             GlassEffectContainer(spacing: 14) {
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(options.indices, id: \.self) { index in
-                        Button {
-                            // One answer per round: a second quick tap would only earn a "you already answered" toast.
-                            guard picked == nil else { return }
-                            picked = index
-                            onChoose(index)
-                        } label: {
-                            Text("\(options[index])")
-                                .font(.system(size: 44, weight: .black))
-                                .monospacedDigit()
-                                .frame(maxWidth: .infinity, minHeight: 96)
-                        }
-                        .buttonStyle(.bigPrimary(tint: Color(paletteIndex: Self.buttonPalette[index % Self.buttonPalette.count])))
-                        .disabled(status != .waiting)
-                        .overlay {
-                            if picked == index && status != .waiting {
-                                Capsule()
-                                    .strokeBorder(status == .out ? Color(paletteIndex: 0) : .white, lineWidth: 4)
-                            }
-                        }
+                        answerTile(index)
                     }
                 }
             }
@@ -61,6 +43,35 @@ struct ReflexQuickMathView: View {
         .onAppear {
             withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { appeared = true }
         }
+    }
+
+    /// A big glass answer capsule (the look of `.bigPrimary`) that answers on touch-down. One answer per round:
+    /// a second quick tap would only earn a "you already answered" toast.
+    private func answerTile(_ index: Int) -> some View {
+        let isEnabled = status == .waiting
+        let tint = Color(paletteIndex: Self.buttonPalette[index % Self.buttonPalette.count])
+        return Text("\(options[index])")
+            .font(.system(size: 44, weight: .black))
+            .fontDesign(.rounded)
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 96)
+            .contentShape(.capsule)
+            .glassEffect(.regular.tint(isEnabled ? tint : Color.gray), in: .capsule)
+            .opacity(isEnabled ? 1 : 0.55)
+            .overlay {
+                if picked == index && status != .waiting {
+                    Capsule()
+                        .strokeBorder(status == .out ? Color(paletteIndex: 0) : .white, lineWidth: 4)
+                }
+            }
+            .modifier(ReflexTouchDown(isEnabled: isEnabled && picked == nil, pressedScale: 0.94) {
+                picked = index
+                onChoose(index)
+            })
+            .accessibilityLabel(Text("\(options[index])"))
     }
 
     /// "7 − 5" read aloud as "7 minus 5".

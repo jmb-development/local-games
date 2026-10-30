@@ -13,7 +13,7 @@ extension GameSimulator where G == MemoryMatch {
         let tiles = state.tiles
         let down = tiles.indices.filter { tiles[$0].matchedBy == nil && !state.faceUp.contains($0) }
         for i in down {
-            if let j = down.first(where: { $0 != i && tiles[$0].emoji == tiles[i].emoji }) { return (i, j) }
+            if let j = down.first(where: { $0 != i && tiles[$0].symbol == tiles[i].symbol }) { return (i, j) }
         }
         return nil
     }
@@ -23,7 +23,7 @@ extension GameSimulator where G == MemoryMatch {
         let tiles = state.tiles
         let down = tiles.indices.filter { tiles[$0].matchedBy == nil && !state.faceUp.contains($0) }
         for i in down {
-            if let j = down.first(where: { tiles[$0].emoji != tiles[i].emoji }) { return (i, j) }
+            if let j = down.first(where: { tiles[$0].symbol != tiles[i].symbol }) { return (i, j) }
         }
         return nil
     }
@@ -81,20 +81,20 @@ func assertNoLeak(_ sim: GameSimulator<MemoryMatch>, json checkJSON: Bool = true
     XCTAssertEqual(view.cells.count, tiles.count, file: file, line: line)
     for (i, cell) in view.cells.enumerated() {
         let shouldShow = tiles[i].matchedBy != nil || sim.state.faceUp.contains(i)
-        XCTAssertEqual(cell.emoji != nil, shouldShow, "cell \(i) leaks or hides its picture", file: file, line: line)
-        if shouldShow { XCTAssertEqual(cell.emoji, tiles[i].emoji, file: file, line: line) }
+        XCTAssertEqual(cell.symbol != nil, shouldShow, "cell \(i) leaks or hides its picture", file: file, line: line)
+        if shouldShow { XCTAssertEqual(cell.symbol, tiles[i].symbol, file: file, line: line) }
     }
-    let visible = Set(tiles.indices.filter { tiles[$0].matchedBy != nil || sim.state.faceUp.contains($0) }.map { tiles[$0].emoji })
-    let hidden = Set(tiles.map(\.emoji)).subtracting(visible)
+    let visible = Set(tiles.indices.filter { tiles[$0].matchedBy != nil || sim.state.faceUp.contains($0) }.map { tiles[$0].symbol })
+    let hidden = Set(tiles.map(\.symbol)).subtracting(visible)
     guard checkJSON else { return }
     guard let data = try? GameCoding.encode(view), let json = String(data: data, encoding: .utf8) else {
         return XCTFail("public view did not encode", file: file, line: line)
     }
-    for emoji in hidden {
-        XCTAssertFalse(json.contains(emoji), "hidden \(emoji) appears in the public view JSON", file: file, line: line)
+    for symbol in hidden {
+        XCTAssertFalse(json.contains(symbol), "hidden \(symbol) appears in the public view JSON", file: file, line: line)
     }
     // Positive control: if pictures were escaped (e.g. "\ud83d…") the check above would pass vacuously.
-    for emoji in visible {
-        XCTAssertTrue(json.contains(emoji), "visible \(emoji) is missing from the JSON", file: file, line: line)
+    for symbol in visible {
+        XCTAssertTrue(json.contains(symbol), "visible \(symbol) is missing from the JSON", file: file, line: line)
     }
 }

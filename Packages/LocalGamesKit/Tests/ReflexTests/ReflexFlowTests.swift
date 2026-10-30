@@ -74,7 +74,7 @@ final class ReflexFlowTests: ReflexTestCase {
                 let result = try XCTUnwrap(sim.result, "seed \(seed), \(count) players")
                 XCTAssertEqual(sim.state.phase, .finished)
                 XCTAssertEqual(result.winners, [sim[0]])
-                XCTAssertEqual(result.headline, "Ava has the fastest reflexes! ⚡️")
+                XCTAssertEqual(result.headline, "Ava has the fastest reflexes!")
                 XCTAssertEqual(result.standings.count, count)
                 // Seat order answered every round: 3, 2, 1 points per round for the first three seats.
                 let scores = Dictionary(uniqueKeysWithValues: result.standings.map { ($0.playerID, $0.score ?? -1) })

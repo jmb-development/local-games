@@ -12,8 +12,8 @@ final class StandingsTests: XCTestCase {
     }
 
     func testMedalsAndScores() {
-        XCTAssertEqual(StandingsFormatter.medal(forRank: 1), "🥇")
-        XCTAssertEqual(StandingsFormatter.medal(forRank: 3), "🥉")
+        XCTAssertEqual(StandingsFormatter.medal(forRank: 1), .gold)
+        XCTAssertEqual(StandingsFormatter.medal(forRank: 3), .bronze)
         XCTAssertNil(StandingsFormatter.medal(forRank: 4))
         XCTAssertEqual(StandingsFormatter.scoreText(1), "1 pt")
         XCTAssertEqual(StandingsFormatter.scoreText(0), "0 pts")
@@ -28,11 +28,11 @@ final class StandingsTests: XCTestCase {
         let rows = StandingsFormatter.rows(for: result, players: players, me: ids[2])
         XCTAssertEqual(rows.map(\.name), ["Ben", "Ava", "Cleo", "Dev"])
         XCTAssertEqual(rows.map(\.rankText), ["1st", "=2nd", "=2nd", "4th"])
-        XCTAssertEqual(rows.map(\.medal), ["🥇", "🥈", "🥈", nil])
+        XCTAssertEqual(rows.map(\.medal), [.gold, .silver, .silver, nil])
         XCTAssertEqual(rows.map(\.scoreText), ["9 pts", "5 pts", "5 pts", "1 pt"])
         XCTAssertEqual(rows.filter(\.isMe).map(\.name), ["Cleo"])
         XCTAssertEqual(rows.filter(\.isWinner).map(\.name), ["Ben"])
-        XCTAssertEqual(rows[0].avatar, "🐼")
+        XCTAssertEqual(rows[0].avatar, [PlayerInfo].sample(2)[1].avatar)
         XCTAssertEqual(rows[0].colorIndex, 1)
         XCTAssertEqual(StandingsFormatter.personalSummary(rows), "You tied for 2nd")
     }

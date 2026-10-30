@@ -67,6 +67,13 @@ public enum HoldEmPresentation {
         return legal.isOpening ? "Bet \(amount)" : "Raise to \(amount)"
     }
 
+    /// Identifies the decision on screen: whose turn it is, in which betting round of which hand. A tapped action is
+    /// "in flight" until this changes (the host applied it) — an unrelated update, such as another phone's deck
+    /// message, leaves it unchanged.
+    public static func decisionKey(_ view: HoldEm.PublicView) -> String {
+        "\(view.handNumber)-\(view.phase.rawValue)-\(view.actor?.rawValue ?? "")"
+    }
+
     /// "You have Two Pair, Kings and Tens" style description of my best hand so far.
     public static func myHandDescription(hole: [Card], board: [Card]) -> String? {
         guard hole.count == 2 else { return nil }

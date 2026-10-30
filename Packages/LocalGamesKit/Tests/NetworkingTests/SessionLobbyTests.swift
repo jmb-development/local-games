@@ -138,11 +138,11 @@ final class SessionLobbyTests: XCTestCase {
         let peer = t.network[1]
         var renamed = t.clients[0].me
         renamed.name = "   "
-        renamed.avatar = "not an emoji"
+        renamed.avatar = "\u{1F642}"
         try sendRaw(.hello(renamed), from: peer, to: t.network[0].localPeer)
         let stored = try XCTUnwrap(t.host.lobby.player(renamed.id))
         XCTAssertEqual(stored.name, "Player")
-        XCTAssertEqual(stored.avatar, "🙂")
+        XCTAssertEqual(stored.avatar, PlayerAvatar.fallback)
         XCTAssertEqual(t.host.lobby.players.count, 2)
     }
 

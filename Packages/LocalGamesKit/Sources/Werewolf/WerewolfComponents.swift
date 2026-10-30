@@ -8,7 +8,7 @@ struct PlayerPickGrid: View {
     let players: [PlayerInfo]
     let allowed: Set<PlayerID>
     let selected: PlayerID?
-    /// Short labels under a tile, e.g. "🐺×2" or "Saved last night".
+    /// Short labels under a tile, e.g. "2 votes" or "Saved last night".
     let badges: [PlayerID: String]
     let me: PlayerID
     let tint: Color
@@ -118,7 +118,7 @@ struct AnnouncementsCard: View {
     }
 }
 
-/// "They were a Werewolf 🐺" in the role's colour.
+/// "They were a Werewolf" with the role's symbol, in the role's colour.
 struct RoleBadge: View {
     let role: Werewolf.Role
     var prefix: String = "They were"
@@ -126,7 +126,7 @@ struct RoleBadge: View {
     var body: some View {
         let tint = Color(paletteIndex: role.paletteIndex)
         HStack(spacing: 8) {
-            Text(role.emoji)
+            Image(systemName: role.symbolName)
             Text("\(prefix) \(role.withArticle)")
         }
         .font(.title3.weight(.bold))
@@ -135,6 +135,17 @@ struct RoleBadge: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
         .glassEffect(.regular.tint(tint), in: .capsule)
+    }
+}
+
+/// The seer's verdict mark: a red paw print for a werewolf, a green check otherwise.
+struct SeerVerdictIcon: View {
+    let isWerewolf: Bool
+
+    var body: some View {
+        Image(systemName: isWerewolf ? "pawprint.circle.fill" : "checkmark.circle.fill")
+            .foregroundStyle(isWerewolf ? Color.red : Color.green)
+            .accessibilityLabel(Text(isWerewolf ? "Werewolf" : "Not a werewolf"))
     }
 }
 
@@ -157,7 +168,7 @@ struct SpectatorNote: View {
 struct DeadBanner: View {
     var body: some View {
         HStack(spacing: 10) {
-            Text("💀").font(.title2)
+            Image(systemName: "xmark.circle.fill").font(.title2)
             Text("You're dead — enjoy the show")
                 .font(.headline)
                 .fontDesign(.rounded)

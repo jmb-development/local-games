@@ -3,7 +3,7 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Odd One Out: a 5 × 5 grid of look-alike emoji. Tap the one that's different.
+/// Odd One Out: a 5 × 5 grid of look-alike symbols. Tap the one that's different.
 struct ReflexOddOneOutView: View {
     let grid: Reflex.OddOneOutGrid
     let status: Reflex.RoundStatus
@@ -19,25 +19,24 @@ struct ReflexOddOneOutView: View {
                 .fontDesign(.rounded)
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(cells.indices, id: \.self) { index in
-                    Button {
-                        // One answer per round: a second quick tap would only earn a "you already answered" toast.
-                        guard picked == nil else { return }
-                        picked = index
-                        onChoose(index)
-                    } label: {
-                        Text(cells[index])
-                            .font(.system(size: 34))
-                            .frame(maxWidth: .infinity)
-                            .aspectRatio(1, contentMode: .fit)
-                            .background(.regularMaterial, in: .rect(cornerRadius: 14))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 14)
-                                    .strokeBorder(highlight(index), lineWidth: 3)
-                            }
-                    }
-                    .buttonStyle(ReflexPressStyle())
-                    .disabled(status != .waiting)
-                    .accessibilityLabel(Text("Picture \(index + 1)"))
+                    Image(systemName: cells[index])
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(Color(paletteIndex: Reflex.MicroGame.oddOneOut.paletteIndex))
+                        .frame(maxWidth: .infinity)
+                        .aspectRatio(1, contentMode: .fit)
+                        .background(.regularMaterial, in: .rect(cornerRadius: 14))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14)
+                                .strokeBorder(highlight(index), lineWidth: 3)
+                        }
+                        .contentShape(.rect(cornerRadius: 14))
+                        // Answers on touch-down. One per round: a second quick tap would only earn a
+                        // "you already answered" toast.
+                        .modifier(ReflexTouchDown(isEnabled: status == .waiting && picked == nil, pressedScale: 0.9) {
+                            picked = index
+                            onChoose(index)
+                        })
+                        .accessibilityLabel(Text("Picture \(index + 1)"))
                 }
             }
             .padding(10)

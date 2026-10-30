@@ -145,7 +145,7 @@ extension Werewolf {
         if state.alive.contains(player) {
             kill(player, cause: .left, state: &state)
             let role = state.roles[player] ?? .villager
-            state.pendingAnnouncements.append("🚪 \(name(state, player)) left the village. They were \(role.withArticle).")
+            state.pendingAnnouncements.append("\(name(state, player)) left the village. They were \(role.withArticle).")
             if state.phase == .voting {
                 // Ballots cast for the leaver are handed back so those voters can choose again (otherwise they would
                 // silently turn into skips and could block the real front-runner). Ballots are published when the
@@ -172,7 +172,7 @@ extension Werewolf {
         case .discussion:
             state.tally = nil
             return enter(.voting, duration: Timing.voting, state: &state,
-                         line: "🗳️ Day \(state.round): voting is open.")
+                         line: "Day \(state.round): voting is open.")
         case .voting:
             return resolveVote(&state)
         case .verdict:
@@ -187,7 +187,7 @@ extension Werewolf {
         state.round += 1
         state.nightVictim = nil
         return enter(.night, duration: Timing.night, state: &state,
-                     line: "🌙 Night \(state.round) falls. Everyone, make your choice.")
+                     line: "Night \(state.round) falls. Everyone, make your choice.")
     }
 
     /// Switches phase, clears per-phase input, flushes queued departure announcements and starts the timer.
@@ -231,12 +231,19 @@ extension Werewolf {
     @discardableResult
     static func endGame(_ state: inout State, winner: Team) -> [GameEffect] {
         state.winner = winner
-        let line = winner == .village ? "🏡 The village wins — every werewolf is gone!"
-                                      : "🐺 The werewolves win — they outnumber the village!"
+        let line = winner == .village ? "The village wins — every werewolf is gone!" : werewolfWinLine(state)
         var effects = enter(.gameOver, duration: 0, state: &state, line: line)
         let winners = state.seats.filter { state.roles[$0]?.team == winner }
         effects.append(.haptic(.success, players: winners))
         return effects
+    }
+
+    /// The werewolves also win on equal numbers (1 against 1 is the usual ending), so "outnumber" is only said
+    /// when it is true.
+    static func werewolfWinLine(_ state: State) -> String {
+        let wolves = state.alive.filter { state.roles[$0] == .werewolf }.count
+        return wolves > state.alive.count - wolves ? "The werewolves win — they outnumber the village!"
+                                                   : "The werewolves win — the village can no longer outvote them!"
     }
 
     // MARK: - Night
@@ -269,9 +276,9 @@ extension Werewolf {
         let line: String
         if let killed {
             let role = state.roles[killed] ?? .villager
-            line = "☀️ \(name(state, killed)) was killed in the night. They were \(role.withArticle)."
+            line = "\(name(state, killed)) was killed in the night. They were \(role.withArticle)."
         } else {
-            line = "☀️ Morning! Nobody died last night."
+            line = "Morning! Nobody died last night."
         }
         var effects = enter(.dawn, duration: Timing.dawn, state: &state, line: line, announce: true)
         effects.insert(.haptic(.heavy, players: []), at: 0)
@@ -309,13 +316,13 @@ extension Werewolf {
         if let eliminated {
             kill(eliminated, cause: .voted, state: &state)
             let role = state.roles[eliminated] ?? .villager
-            line = "⚖️ The village voted out \(name(state, eliminated)). They were \(role.withArticle)."
+            line = "The village voted out \(name(state, eliminated)). They were \(role.withArticle)."
         } else if top == 0 && skips == 0 {
-            line = "⚖️ Nobody voted — nobody was eliminated."
+            line = "Nobody voted — nobody was eliminated."
         } else if skips >= top {
-            line = "⚖️ The village chose to skip — nobody was eliminated."
+            line = "The village chose to skip — nobody was eliminated."
         } else {
-            line = "⚖️ The vote was tied — nobody was eliminated."
+            line = "The vote was tied — nobody was eliminated."
         }
         return enter(.verdict, duration: Timing.verdict, state: &state, line: line, announce: true)
     }

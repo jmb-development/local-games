@@ -29,7 +29,7 @@ public enum MemoryMatchPresentation {
             case let .theirTurn(player): return "\(name(player))'s turn — watch closely!"
             case let .flippingBack(mine): return mine ? "Not a match! Remember them…" : "Not a match! Flipping back…"
             case .youreNext: return "Not a match! You're next — get ready!"
-            case .allFound: return "All pairs found! 🎉"
+            case .allFound: return "All pairs found!"
             case .waiting: return "Waiting…"
             }
         }
@@ -77,8 +77,8 @@ public enum MemoryMatchPresentation {
         let who = event.player == me ? "You" : name(event.player)
         switch event.kind {
         case .match:
-            let picture = event.emoji.map { " of \($0)" } ?? ""
-            return "\(who) found a pair\(picture)!"
+            guard let symbol = event.symbol else { return "\(who) found a pair!" }
+            return "\(who) found the \(MemoryMatch.pictureName(symbol)) pair!"
         case .miss:
             return event.player == me ? "No match this time." : "No match for \(who)."
         case .left:
@@ -99,12 +99,21 @@ public enum MemoryMatchPresentation {
     }
 
     /// Whether `me` may tap the card at `index` right now. `inFlight` are cards already sent but not yet confirmed.
+    /// Solo, a showing mismatch doesn't block: the tap turns it back over and flips this card (either of the
+    /// mismatched cards included).
     public static func canFlip(_ view: MemoryMatch.PublicView, index: Int, me: PlayerID, inFlight: [Int]) -> Bool {
-        guard view.cells.indices.contains(index), !view.isComplete, !view.pendingFlipBack,
-              view.currentPlayer == me else { return false }
+        guard view.cells.indices.contains(index), !view.isComplete, view.currentPlayer == me else { return false }
+        let skipping = view.canSkipFlipBack
+        guard !view.pendingFlipBack || skipping else { return false }
         let cell = view.cells[index]
-        guard !cell.showsFace, !inFlight.contains(index) else { return false }
-        return view.faceUpCount + inFlight.count < 2
+        let hidden = skipping ? cell.matchedBy == nil : !cell.showsFace
+        guard hidden, !inFlight.contains(index) else { return false }
+        return (skipping ? 0 : view.faceUpCount) + inFlight.count < 2
+    }
+
+    /// True while a mismatch locks `me` out of a turn that is theirs, so a tap can at least get a nudge.
+    public static func isWaitingForFlipBack(_ view: MemoryMatch.PublicView, me: PlayerID) -> Bool {
+        view.pendingFlipBack && !view.canSkipFlipBack && view.currentPlayer == me
     }
 
     /// The taps from `inFlight` that are still unanswered once `view` arrives: cards that now show their face
@@ -112,13 +121,14 @@ public enum MemoryMatchPresentation {
     /// board cleared). Clearing everything on every view instead would let a third card through when the views
     /// for a quick double tap arrive one at a time.
     public static func unconfirmed(_ inFlight: [Int], in view: MemoryMatch.PublicView, me: PlayerID) -> [Int] {
-        guard !view.isComplete, !view.pendingFlipBack, view.currentPlayer == me else { return [] }
+        guard !view.isComplete, !view.pendingFlipBack || view.canSkipFlipBack, view.currentPlayer == me else { return [] }
         var waiting: [Int] = []
         for index in inFlight where view.cells.indices.contains(index) && !view.cells[index].showsFace
             && !waiting.contains(index) {
             waiting.append(index)
         }
-        return Array(waiting.prefix(max(0, 2 - view.faceUpCount)))
+        let up = view.canSkipFlipBack ? 0 : view.faceUpCount // a skipped mismatch turns back over first
+        return Array(waiting.prefix(max(0, 2 - up)))
     }
 
     /// Side of a square card so `columns × rows` cards with `spacing` fit in `width × height` (whole points).
@@ -134,8 +144,8 @@ public enum MemoryMatchPresentation {
     public static func cardLabel(_ cell: MemoryMatch.Cell, index: Int, columns: Int, name: (PlayerID) -> String) -> String {
         let cols = max(1, columns)
         let position = "Row \(index / cols + 1), card \(index % cols + 1)"
-        if let by = cell.matchedBy { return "\(position), \(cell.emoji ?? "picture"), found by \(name(by))" }
-        if cell.faceUp { return "\(position), \(cell.emoji ?? "picture")" }
+        if let by = cell.matchedBy { return "\(position), \(cell.symbol.map(MemoryMatch.pictureName) ?? "picture"), found by \(name(by))" }
+        if cell.faceUp { return "\(position), \(cell.symbol.map(MemoryMatch.pictureName) ?? "picture")" }
         return "\(position), face down"
     }
 

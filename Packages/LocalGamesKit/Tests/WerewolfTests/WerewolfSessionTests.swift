@@ -70,6 +70,6 @@ final class WerewolfSessionTests: XCTestCase {
         }
         await settle()
         XCTAssertEqual(host.phase.kind, .gameOver)
-        XCTAssertEqual(host.phase.result?.headline, "The village wins! 🏡")
+        XCTAssertEqual(host.phase.result?.headline, "The village wins!")
     }
 }

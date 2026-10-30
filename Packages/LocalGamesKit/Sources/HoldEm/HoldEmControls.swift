@@ -206,8 +206,18 @@ struct HoldEmActionBar: View {
     let timerStart: Date
     @State private var raising = false
     @State private var raiseValue: Double = 0
+    /// The action just tapped, until the host answers: its button shows a spinner and the others ignore taps, so a
+    /// joining phone reacts at once and an impatient second tap cannot earn a "not your turn" toast.
+    @State private var sent: Sent?
+    @State private var tapCount = 0
+
+    private struct Sent: Equatable {
+        var decision: String
+        var button: String
+    }
 
     private var view: HoldEm.PublicView { context.publicView }
+    private var isSending: Bool { sent != nil }
 
     var body: some View {
         Group {
@@ -222,15 +232,53 @@ struct HoldEmActionBar: View {
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
         .animation(.snappy, value: raising)
+        .animation(.snappy, value: sent)
         .onChange(of: view.actor) { _, _ in raising = false }
+        .onChange(of: context.updateCount) { _, _ in
+            if let sent, sent.decision != HoldEmPresentation.decisionKey(context.publicView) { self.sent = nil }
+        }
+        .onChange(of: context.lastError) { _, error in
+            // Refused (the session toasts why): let the player act again at once.
+            if error != nil { sent = nil }
+        }
+        .task(id: sent) {
+            // If the host never answers, give the buttons back.
+            guard sent != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            sent = nil
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: tapCount)
+    }
+
+    /// Sends `action` once per decision; `button` names the button that shows the spinner.
+    private func send(_ action: HoldEm.Action, button: String) {
+        guard sent == nil else { return }
+        sent = Sent(decision: HoldEmPresentation.decisionKey(view), button: button)
+        tapCount += 1
+        context.send(action)
+    }
+
+    /// The button's title, with a spinner in front while its action is on the way to the host.
+    @ViewBuilder
+    private func sendingLabel(_ title: String, button: String) -> some View {
+        if sent?.button == button {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text(title)
+            }
+        } else {
+            Text(title)
+        }
     }
 
     private func myTurn(_ legal: LegalActions) -> some View {
         VStack(spacing: 10) {
             if raising && legal.canRaise {
                 RaisePanel(legal: legal, pot: view.pot, bigBlind: view.blinds.big, value: $raiseValue) { amount in
+                    guard !isSending else { return }
                     raising = false
-                    context.send(amount >= legal.maxRaiseTo ? .allIn : .raise(to: amount))
+                    send(amount >= legal.maxRaiseTo ? .allIn : .raise(to: amount), button: "raise")
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -239,16 +287,23 @@ struct HoldEmActionBar: View {
                     if let timer = view.timer {
                         clock(timer, size: 40)
                     }
-                    Button("Fold") { context.send(.fold) }
+                    Button { send(.fold, button: "fold") } label: { sendingLabel("Fold", button: "fold") }
                         .buttonStyle(.bigSecondary)
-                    Button(callTitle(legal)) { context.send(legal.canCheck ? .check : .call) }
-                        .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 2)))
+                        .disabled(isSending)
+                    Button { send(legal.canCheck ? .check : .call, button: "call") } label: {
+                        sendingLabel(callTitle(legal), button: "call")
+                    }
+                    .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 2)))
+                    .disabled(isSending)
                     if legal.canRaise {
-                        Button(raising ? "Close" : (legal.isOpening ? "Bet…" : "Raise…")) {
+                        Button {
                             if !raising { raiseValue = Double(legal.minRaiseTo) }
                             raising.toggle()
+                        } label: {
+                            sendingLabel(raising ? "Close" : (legal.isOpening ? "Bet…" : "Raise…"), button: "raise")
                         }
                         .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 5)))
+                        .disabled(isSending)
                     }
                 }
             }
@@ -286,8 +341,11 @@ struct HoldEmActionBar: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if context.isHost {
-                Button(view.handNumber == 0 ? "Deal first hand" : "Deal now") { context.send(.deal) }
-                    .buttonStyle(.bigPrimary)
+                Button { send(.deal, button: "deal") } label: {
+                    sendingLabel(view.handNumber == 0 ? "Deal first hand" : "Deal now", button: "deal")
+                }
+                .buttonStyle(.bigPrimary)
+                .disabled(isSending)
             } else if view.timer != nil {
                 Text("Next hand starting…")
                     .font(.headline)

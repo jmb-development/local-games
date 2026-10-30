@@ -2,7 +2,7 @@
 import SwiftUI
 import GameCore
 
-/// A player's emoji in a circle of their palette colour. `isHighlighted` adds a glowing ring (whose turn it is).
+/// A player's avatar symbol in a circle of their palette colour. `isHighlighted` adds a glowing ring (whose turn it is).
 public struct PlayerAvatarView: View {
     /// Who to draw.
     public let player: PlayerInfo
@@ -23,8 +23,10 @@ public struct PlayerAvatarView: View {
     /// The view content.
     public var body: some View {
         let color = Color(player: player)
-        Text(player.avatar)
-            .font(.system(size: size * 0.55))
+        Image(systemName: PlayerAvatar.sanitized(player.avatar))
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(Color.readableText(onPaletteIndex: player.colorIndex))
             .frame(width: size, height: size)
             .background(color.gradient, in: .circle)
             .overlay {
@@ -48,11 +50,34 @@ public struct PlayerAvatarView: View {
     }
 }
 
+/// A podium medal: `medal.fill` tinted gold, silver or bronze.
+public struct MedalView: View {
+    /// Which medal.
+    public let medal: Medal
+    /// Point size of the symbol.
+    public let size: CGFloat
+
+    /// Creates a medal.
+    public init(_ medal: Medal, size: CGFloat = 28) {
+        self.medal = medal
+        self.size = size
+    }
+
+    /// The view content.
+    public var body: some View {
+        let c = medal.rgb
+        Image(systemName: Medal.symbol)
+            .font(.system(size: size))
+            .foregroundStyle(Color(red: c.r, green: c.g, blue: c.b).gradient)
+            .accessibilityLabel(Text("\(medal.name) medal"))
+    }
+}
+
 /// The top zone of the game template: every player's avatar, name and badge (cards left, score, chips…),
 /// a glowing ring on whose turn it is and a "You" marker on this device's player. Scrolls when crowded.
 ///
 ///     PlayerStrip(players: context.players, current: view.turn,
-///                 badges: view.cardCounts.mapValues { "\($0) 🂠" }, me: context.me)
+///                 badges: view.cardCounts.mapValues { "\($0) cards" }, me: context.me)
 public struct PlayerStrip: View {
     /// Players in seat order.
     public let players: [PlayerInfo]

@@ -13,8 +13,9 @@ extension Racing: GameUI {
 #if os(iOS)
 import SwiftUI
 
-/// The race screen: a full-bleed `Canvas` world (interpolated + predicted, redrawn every display frame), the HUD
-/// on top, and big hold-to-steer zones at the bottom. Toasts (finishes, players leaving, rejected inputs) and the
+/// The race screen: a full-bleed world (interpolated + predicted, redrawn every display frame) drawn either as a
+/// top-down 2D `Canvas` or a 3D chase-cam RealityKit scene, the HUD on top, and big hold-to-steer zones at the
+/// bottom. Both views use a chase camera, so the left button always turns the car left on screen. Toasts (finishes, players leaving, rejected inputs) and the
 /// host's haptics are shown globally by the app shell.
 struct RacingView: View {
     let context: GameViewContext<Racing>
@@ -25,6 +26,7 @@ struct RacingView: View {
     @State private var rightHeld = false
     @State private var brakeHeld = false
     @State private var tiltOn = false
+    @AppStorage("racing.view3D") private var is3D = true
     private let clock = SystemClock()
 
     init(context: GameViewContext<Racing>) {
@@ -37,21 +39,28 @@ struct RacingView: View {
         let myCar = view.car(context.me)
         let canDrive = view.phase != .finished && (myCar.map { !$0.isFinished } ?? false)
         ZStack {
-            TimelineView(.animation) { _ in
-                if let scene = client.frame(at: clock.now()) {
-                    RaceWorldView(scene: scene, me: context.me, players: context.players)
+            Group {
+                if is3D {
+                    RaceWorld3DView(client: client, clock: clock, me: context.me, players: context.players)
                 } else {
-                    Color.clear
+                    // 60 Hz is plenty for a top-down view and halves the CPU drawing on ProMotion screens.
+                    TimelineView(.animation(minimumInterval: 1.0 / 60)) { _ in
+                        if let scene = client.frame(at: clock.now()) {
+                            RaceWorldView(scene: scene, me: context.me, players: context.players)
+                        } else {
+                            Color.clear
+                        }
+                    }
                 }
             }
             .ignoresSafeArea()
             .accessibilityElement()
             .accessibilityLabel(Text(accessibilitySummary(view)))
 
-            RaceHUD(context: context, hint: view.phase == .racing ? myCar.flatMap { client.hint(for: $0) } : nil)
+            RaceHUD(context: context, tiltOn: tiltOn, hint: view.phase == .racing ? myCar.flatMap { client.hint(for: $0) } : nil)
 
             if canDrive {
-                RaceControls(left: $leftHeld, right: $rightHeld, brake: $brakeHeld, tiltOn: $tiltOn,
+                RaceControls(left: $leftHeld, right: $rightHeld, brake: $brakeHeld, tiltOn: $tiltOn, is3D: $is3D,
                              tiltAvailable: tilt.isAvailable, tint: myTint)
                     .transition(.opacity)
             }
@@ -86,17 +95,19 @@ struct RacingView: View {
         context.player(context.me).map { Color(player: $0) } ?? AppTheme.accent
     }
 
-    /// Steering from the held zones (or tilt), automatic throttle, brake/reverse while the brake is held.
-    private var currentInput: CarInput {
+    /// Steering from the held zones (eased in, see `SteerRamp`) or tilt, automatic throttle, brake/reverse while
+    /// the brake is held.
+    private func currentInput(at now: Double) -> CarInput {
         let held: Double = (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0)
-        let steer = tiltOn ? tilt.steer : held
-        return CarInput(steer: steer, throttle: brakeHeld ? -1 : 1)
+        let ramped = client.rampedSteer(target: tiltOn ? 0 : held, at: now)
+        return CarInput(steer: tiltOn ? tilt.steer : ramped, throttle: brakeHeld ? -1 : 1)
     }
 
     private func pushInput() {
         let view = context.publicView
         guard view.phase != .finished, let mine = view.car(context.me), !mine.isFinished else { return }
-        if let action = client.action(for: currentInput, at: clock.now()) {
+        let now = clock.now()
+        if let action = client.action(for: currentInput(at: now), at: now) {
             context.send(action)
         }
     }

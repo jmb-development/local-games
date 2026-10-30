@@ -94,6 +94,12 @@ private struct JoinBrowserContent: View {
     let onJoin: (DiscoveredHost) -> Void
     let onRetry: () -> Void
     let onCancel: () -> Void
+    /// Nothing found for a while: likely Local Network access was denied, which MultipeerConnectivity reports
+    /// as silence rather than an error.
+    @State private var searchIsSlow = false
+
+    /// How long to look before suggesting the Local Network setting.
+    static let slowSearchDelay: Duration = .seconds(10)
 
     var body: some View {
         let hosts = JoinFlow.sorted(browser.discoveredHosts)
@@ -121,6 +127,10 @@ private struct JoinBrowserContent: View {
                             .multilineTextAlignment(.center)
                     }
                     .padding(.top, 40)
+                    if searchIsSlow {
+                        LocalNetworkHelpCard(title: "Can't see anyone?")
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    }
                 } else {
                     ForEach(hosts) { host in
                         HostRow(host: host, isConnecting: flow.isConnecting && flow.host == host,
@@ -130,8 +140,15 @@ private struct JoinBrowserContent: View {
             }
             .padding(16)
             .animation(.snappy, value: hosts)
+            .animation(.snappy, value: searchIsSlow)
         }
         .safeAreaBar(edge: .bottom) { joiningBar }
+        .task(id: hosts.isEmpty) {
+            searchIsSlow = false
+            guard hosts.isEmpty else { return }
+            try? await Task.sleep(for: Self.slowSearchDelay)
+            if !Task.isCancelled { searchIsSlow = true }
+        }
     }
 
     @ViewBuilder
@@ -170,6 +187,31 @@ private struct JoinBrowserContent: View {
     }
 }
 
+/// "Nobody nearby?" help: where the Local Network switch lives, with a button straight to the app's settings.
+/// Shared by the join screen (no hosts found) and the host's lobby (nobody joined).
+struct LocalNetworkHelpCard: View {
+    let title: String
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(title, systemImage: "wifi.exclamationmark")
+                .font(.subheadline.weight(.semibold))
+            Text("Turn on Settings > Privacy & Security > Local Network > Local Games, and keep Wi-Fi and Bluetooth on. Phones should be close together.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Open Settings", systemImage: "gear") {
+                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+            }
+            .buttonStyle(.glass)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular.tint(Color(paletteIndex: 5).opacity(0.2)), in: .rect(cornerRadius: 20))
+    }
+}
+
 private struct HostRow: View {
     let host: DiscoveredHost
     let isConnecting: Bool
@@ -179,8 +221,9 @@ private struct HostRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Text("🎲")
-                    .font(.system(size: 30))
+                Image(systemName: "gamecontroller.fill")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Color(paletteIndex: 1))
                     .frame(width: 52, height: 52)
                     .background(Color(paletteIndex: 1).gradient.opacity(0.3), in: .circle)
                 VStack(alignment: .leading, spacing: 2) {

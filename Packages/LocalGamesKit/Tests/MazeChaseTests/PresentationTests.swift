@@ -63,8 +63,11 @@ final class PresentationTests: XCTestCase {
     func testRenderDelayKeepsInterpolatingAtThirtyHertz() {
         let snapshotInterval = 1 / (MC.info.tickRate ?? 30)
         XCTAssertGreaterThan(MC.renderDelay, snapshotInterval * 1.5)
-        XCTAssertLessThan(MC.renderDelay * MC.Tuning.pacSpeed(level: 1), MC.Tuning.turnGrace + 0.01,
-                          "the drawing lag is within what the late-turn grace forgives")
+        // The drawn chomper trails the host by the render delay plus the newest snapshot's age (up to one
+        // interval). Even at top speed that must leave room inside the reported-square grace for touch latency.
+        let lag = (MC.renderDelay + snapshotInterval) * MC.Tuning.pacSpeed(level: 99)
+        XCTAssertLessThan(lag, MC.Tuning.reportedTurnGrace - 0.2,
+                          "the drawing lag is within what a turn at the drawn square forgives")
 
         // Snapshots every 2 steps (30 Hz), arriving on time: every frame between them interpolates.
         var buffer = SnapshotBufferProbe.make()
@@ -89,6 +92,19 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(MC.swipeDirection(dx: -60, dy: 10, threshold: 17.4), .left)
         XCTAssertEqual(MC.swipeDirection(dx: 3, dy: 70, threshold: 17.4), .down)
         XCTAssertEqual(MC.swipeDirection(dx: 40, dy: -41, threshold: 17.4), .up)
+    }
+
+    func testASwipeSteersAfterAShortFlickButNotOnADiagonal() {
+        var swipe = MC.SwipeTracker()
+        XCTAssertNil(swipe.update(translation: Vec2(0, 12)))
+        XCTAssertEqual(swipe.update(translation: Vec2(2, 15)), .down, "14 points is enough")
+        XCTAssertNil(swipe.update(translation: Vec2(2, 40)), "the same way again sends nothing")
+        XCTAssertEqual(swipe.update(translation: Vec2(20, 42)), .right, "drawing an L steers twice")
+        swipe.reset()
+        XCTAssertNil(swipe.update(translation: Vec2(14, 12)), "a diagonal wobble steers nowhere")
+        XCTAssertEqual(swipe.update(translation: Vec2(26, 14)), .right, "until one axis clearly wins")
+        // The pad keeps the plain rule (no dominance), so a thumb between two keys still picks one.
+        XCTAssertEqual(MC.swipeDirection(dx: 30, dy: 29, threshold: 17.4), .right)
     }
 }
 

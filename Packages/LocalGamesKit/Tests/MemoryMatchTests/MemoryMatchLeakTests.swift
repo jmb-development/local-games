@@ -26,9 +26,9 @@ final class MemoryMatchLeakTests: XCTestCase {
                         try sim.send(.flip(a), as: p)
                     } else if let up = sim.state.faceUp.first {
                         let other = sim.state.tiles.indices.first {
-                            $0 != up && sim.state.tiles[$0].matchedBy == nil && sim.state.tiles[$0].emoji != sim.state.tiles[up].emoji
+                            $0 != up && sim.state.tiles[$0].matchedBy == nil && sim.state.tiles[$0].symbol != sim.state.tiles[up].symbol
                         }
-                        let partner = sim.state.tiles.indices.first { $0 != up && sim.state.tiles[$0].emoji == sim.state.tiles[up].emoji }
+                        let partner = sim.state.tiles.indices.first { $0 != up && sim.state.tiles[$0].symbol == sim.state.tiles[up].symbol }
                         try sim.send(.flip(turn % 2 == 0 ? (other ?? partner!) : partner!), as: p)
                     } else {
                         try sim.matchOne()
@@ -57,14 +57,14 @@ final class MemoryMatchLeakTests: XCTestCase {
     func testThemeIconAndEventsNeverNameAHiddenPicture() throws {
         var sim = GameSimulator<MemoryMatch>(playerCount: 3, seed: 76)
         try sim.missOne(fireTick: false)
-        XCTAssertNil(sim.view.lastEvent?.emoji, "a miss names no picture")
+        XCTAssertNil(sim.view.lastEvent?.symbol, "a miss names no picture")
         try sim.fireScheduledTick()
         try sim.matchOne()
         let event = try XCTUnwrap(sim.view.lastEvent)
         XCTAssertEqual(event.kind, .match)
-        let shown = Set(sim.view.cells.compactMap(\.emoji))
-        XCTAssertTrue(shown.contains(event.emoji ?? "-"), "a match event only names a picture that is on show")
-        XCTAssertFalse(sim.state.tiles.map(\.emoji).contains(sim.view.themeEmoji))
+        let shown = Set(sim.view.cells.compactMap(\.symbol))
+        XCTAssertTrue(shown.contains(event.symbol ?? "-"), "a match event only names a picture that is on show")
+        XCTAssertFalse(sim.state.tiles.map(\.symbol).contains(sim.view.themeSymbol))
     }
 
     // MARK: - Payload size and cost
@@ -73,7 +73,7 @@ final class MemoryMatchLeakTests: XCTestCase {
         // On-device IDs look like "player-k3f9x2m7q8wd"; give everyone a long name too (names are not in the view).
         let players = (0..<6).map { i in
             PlayerInfo(id: PlayerID("player-\(String(repeating: "x", count: 11))\(i)"),
-                       name: "A Very Long Player Name \(i)", avatar: "🦊", colorIndex: i)
+                       name: "A Very Long Player Name \(i)", avatar: "hare.fill", colorIndex: i)
         }
         var sim = GameSimulator<MemoryMatch>(players: players, seed: 77)
         let fresh = try GameCoding.encode(sim.view).count
@@ -112,7 +112,7 @@ final class MemoryMatchLeakTests: XCTestCase {
     private func assertHiddenCardsDoNotMatter(_ sim: GameSimulator<MemoryMatch>, line: UInt = #line) throws {
         let scrambled = Self.scrambleHiddenCards(sim.state)
         let hidden = sim.state.tiles.indices.filter { sim.state.tiles[$0].matchedBy == nil && !sim.state.faceUp.contains($0) }
-        let pictures = Set(hidden.map { sim.state.tiles[$0].emoji })
+        let pictures = Set(hidden.map { sim.state.tiles[$0].symbol })
         if pictures.count > 1 {
             XCTAssertNotEqual(scrambled.tiles, sim.state.tiles, "the scramble must actually move pictures", line: line)
         }
@@ -126,7 +126,7 @@ final class MemoryMatchLeakTests: XCTestCase {
         let hidden = state.tiles.indices.filter { state.tiles[$0].matchedBy == nil && !state.faceUp.contains($0) }
         guard hidden.count > 1 else { return copy }
         for (k, index) in hidden.enumerated() {
-            copy.tiles[index].emoji = state.tiles[hidden[(k + 1) % hidden.count]].emoji
+            copy.tiles[index].symbol = state.tiles[hidden[(k + 1) % hidden.count]].symbol
         }
         return copy
     }

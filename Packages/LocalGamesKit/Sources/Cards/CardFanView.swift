@@ -2,7 +2,8 @@
 import SwiftUI
 
 /// A hand laid out as overlapping cards. The overlap tightens to fit the available width (see
-/// `CardFanLayout`) and the fan scrolls horizontally once even the tightest overlap does not fit.
+/// `CardFanLayout`) and the fan scrolls horizontally once even the tightest overlap does not fit (only then is
+/// it wrapped in a scroll view, which would otherwise delay every tap's pressed state).
 /// Selected cards lift up; disabled cards are dimmed and not tappable. Plays a selection haptic when
 /// `selected` changes.
 ///
@@ -55,24 +56,34 @@ public struct CardFanView: View {
         GeometryReader { proxy in
             let layout = CardFanLayout(cardWidth: size.width, count: cards.count,
                                        availableWidth: proxy.size.width - 2 * edgePadding)
-            ScrollView(.horizontal) {
-                HStack(spacing: layout.spacing) {
-                    ForEach(items) { item in
-                        cardButton(item.card, index: item.index)
-                    }
+            // Only a hand too wide for the screen goes in a scroll view: a scroll view holds back each touch
+            // ~150 ms before the card button sees it, so a quick tap would show no press at all.
+            if layout.needsScrolling {
+                ScrollView(.horizontal) {
+                    fan(layout: layout, minWidth: proxy.size.width)
                 }
-                .padding(.top, lift)
-                .padding(.vertical, edgePadding)
-                .padding(.horizontal, edgePadding)
-                .frame(minWidth: proxy.size.width)
+                .scrollIndicators(.hidden)
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            } else {
+                fan(layout: layout, minWidth: proxy.size.width)
             }
-            .scrollIndicators(.hidden)
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
         .frame(height: size.height + lift + 2 * edgePadding)
         .animation(.snappy, value: cards)
         .animation(.snappy, value: selected)
         .sensoryFeedback(.selection, trigger: selected)
+    }
+
+    private func fan(layout: CardFanLayout, minWidth: CGFloat) -> some View {
+        HStack(spacing: layout.spacing) {
+            ForEach(items) { item in
+                cardButton(item.card, index: item.index)
+            }
+        }
+        .padding(.top, lift)
+        .padding(.vertical, edgePadding)
+        .padding(.horizontal, edgePadding)
+        .frame(minWidth: minWidth)
     }
 
     private func cardButton(_ card: Card, index: Int) -> some View {

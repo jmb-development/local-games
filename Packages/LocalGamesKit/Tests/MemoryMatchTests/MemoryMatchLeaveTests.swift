@@ -35,7 +35,7 @@ final class MemoryMatchLeaveTests: XCTestCase {
         try sim.playerLeft(p)
         XCTAssertEqual(sim.current, next)
         XCTAssertEqual(sim.view.faceUpCount, 0, "their card turns back over")
-        XCTAssertTrue(sim.view.cells.allSatisfy { $0.emoji == nil })
+        XCTAssertTrue(sim.view.cells.allSatisfy { $0.symbol == nil })
         assertNoLeak(sim)
         try sim.send(.flip(3), as: next)
         XCTAssertTrue(sim.view.cells[3].faceUp)

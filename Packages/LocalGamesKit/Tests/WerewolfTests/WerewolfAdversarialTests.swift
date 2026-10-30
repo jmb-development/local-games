@@ -132,7 +132,7 @@ final class WerewolfAdversarialTests: XCTestCase {
                 }
                 // Whatever happened next, the departure was announced (with the role) exactly once.
                 let departures = sim.effects.filter { if case let .announce(t) = $0 { return t.contains(name) && t.contains("left") }; return false }
-                XCTAssertEqual(departures, [.announce("🚪 \(name) left the village. They were \(leaverRole.withArticle).")],
+                XCTAssertEqual(departures, [.announce("\(name) left the village. They were \(leaverRole.withArticle).")],
                                "\(leaverRole) in \(phase)")
             }
         }
@@ -336,7 +336,7 @@ final class WerewolfAdversarialTests: XCTestCase {
         // Realistic worst case: 10 players with full-length IDs and names.
         let players = (0..<10).map { i in
             PlayerInfo(id: PlayerID("player-\(String(repeating: "x", count: 11))\(i)"),
-                       name: String(repeating: "W", count: 19) + "\(i)", avatar: "🦊", colorIndex: i % 8)
+                       name: String(repeating: "W", count: 19) + "\(i)", avatar: "hare.fill", colorIndex: i % 8)
         }
         var maxPublic = 0, maxPrivate = 0
         for seed in 1...8 as ClosedRange<UInt64> {

@@ -61,9 +61,24 @@ public protocol Transport: AnyObject {
     func start()
     /// Disconnects from everyone and stops discovery. Idempotent.
     func stop()
+    /// Like `stop()`, but gives messages already sent a moment to leave the radio first (a goodbye sent right
+    /// before a disconnect is otherwise often lost). Discovery stops at once. Default: `stop()`.
+    func stopAfterFlushing()
+    /// Client role: the link to `peer` dropped; try to connect to it again (browse and re-invite) until it
+    /// comes back (`.peerConnected`) or the transport stops. Default: nothing (the caller waits for a link).
+    func reconnect(to peer: PeerID)
+    /// Last discovery problem worth showing (e.g. Local Network access denied); `nil` when fine. Default: `nil`.
+    var lastError: String? { get }
 }
 
 public extension Transport {
+    /// Default: stops at once (in-memory delivery is synchronous, so nothing is waiting to flush).
+    func stopAfterFlushing() { stop() }
+    /// Default: does nothing; links come back by other means (e.g. `InMemoryNetwork.connect`).
+    func reconnect(to peer: PeerID) {}
+    /// Default: never reports a problem.
+    var lastError: String? { nil }
+
     /// Default broadcast: `send` to `connectedPeers`, logging failures.
     func broadcast(_ data: Data, mode: SendMode) {
         let peers = connectedPeers

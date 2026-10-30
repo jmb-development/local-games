@@ -273,26 +273,45 @@ struct MontgomeryContext {
         }
     }
 
-    /// base^exponent mod m, right-to-left square-and-multiply in Montgomery form. `exponent` must be non-zero.
+    /// Window width for `pow`: 16 precomputed powers turn ~bits/2 multiplications into ~bits/4.
+    static let window = 4
+
+    /// base^exponent mod m in Montgomery form, left to right with a fixed 4-bit window (for a 1024-bit exponent:
+    /// 1024 squarings and at most 256 + 14 multiplications instead of ~512). `exponent` must be non-zero.
     func pow(_ base: BigUInt, _ exponent: BigUInt) -> BigUInt {
         let n = self.n
+        let window = MontgomeryContext.window, tableSize = 1 << window
         let reduced = MontgomeryContext.padded((base % BigUInt(normalizedLimbs: modulus)).limbs, n)
-        let buffer = UnsafeMutablePointer<UInt64>.allocate(capacity: 4 * n + 2)
+        let buffer = UnsafeMutablePointer<UInt64>.allocate(capacity: (tableSize + 3) * n + 2)
         defer { buffer.deallocate() }
-        let acc = buffer, sq = buffer + n, tmp = buffer + 2 * n, t = buffer + 3 * n
+        // table[k] = base^k in Montgomery form, k in 0..<16.
+        let table = buffer, acc = buffer + tableSize * n, tmp = acc + n, t = tmp + n
         let bits = exponent.bitWidth
         modulus.withUnsafeBufferPointer { mpBuf in
             let mp = mpBuf.baseAddress!
+            for i in 0..<n { table[i] = one[i] }
             reduced.withUnsafeBufferPointer { rb in
-                r2.withUnsafeBufferPointer { r2b in mul(rb.baseAddress!, r2b.baseAddress!, sq, t, mp) }
+                r2.withUnsafeBufferPointer { r2b in mul(rb.baseAddress!, r2b.baseAddress!, table + n, t, mp) }
             }
-            for i in 0..<n { acc[i] = one[i] }
+            for k in 2..<tableSize { mul(table + (k - 1) * n, table + n, table + k * n, t, mp) }
             exponent.limbs.withUnsafeBufferPointer { eb in
-                for i in 0..<bits {
-                    if (eb[i >> 6] >> UInt64(i & 63)) & 1 == 1 {
-                        mul(acc, sq, acc, t, mp)
+                /// The exponent bits [low, low + window) as a number (bits past the top read as 0).
+                func digit(_ low: Int) -> Int {
+                    var d = 0
+                    for j in stride(from: min(low + window, bits) - 1, through: low, by: -1) {
+                        d = d << 1 | Int((eb[j >> 6] >> UInt64(j & 63)) & 1)
                     }
-                    if i + 1 < bits { mul(sq, sq, sq, t, mp) }
+                    return d
+                }
+                var low = ((bits - 1) / window) * window   // the top (possibly partial) window
+                let top = table + digit(low) * n
+                for i in 0..<n { acc[i] = top[i] }
+                low -= window
+                while low >= 0 {
+                    for _ in 0..<window { mul(acc, acc, acc, t, mp) }
+                    let d = digit(low)
+                    if d != 0 { mul(acc, table + d * n, acc, t, mp) }
+                    low -= window
                 }
             }
             // Leave Montgomery form: multiply by plain 1.

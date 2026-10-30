@@ -208,25 +208,37 @@ extension MazeChase {
 
     /// The direction of a swipe of (`dx`, `dy`) points, or `nil` if it is shorter than `threshold`. The arrow pad
     /// uses it too, with the touch's offset from the pad's centre and a small dead zone as the threshold.
-    public static func swipeDirection(dx: Double, dy: Double, threshold: Double) -> Direction? {
+    /// With `dominance` above 1, the longer axis must be at least that many times the shorter one, so a short
+    /// diagonal wobble steers nowhere instead of the wrong way.
+    public static func swipeDirection(dx: Double, dy: Double, threshold: Double,
+                                      dominance: Double = 1) -> Direction? {
         guard dx.isFinite, dy.isFinite, max(abs(dx), abs(dy)) >= threshold else { return nil }
+        guard max(abs(dx), abs(dy)) >= dominance * min(abs(dx), abs(dy)) else { return nil }
         if abs(dx) > abs(dy) { return dx > 0 ? .right : .left }
         return dy > 0 ? .down : .up
     }
 
     /// Turns one continuous drag into steering commands: a new direction is reported each time the finger travels
     /// `threshold` points a new way, so drawing an "L" steers twice. Keep one per gesture; `reset()` when it ends.
+    /// The threshold is short so a flick steers early in its travel (at full speed the chomper covers a square in
+    /// about 140 ms); the dominance rule keeps that short distance from misreading a diagonal.
     public struct SwipeTracker: Sendable, Equatable {
+        /// Points of travel before a swipe steers (the drag gesture's minimum distance sits just below it).
+        public static let defaultThreshold = 14.0
+        /// How much longer the steering axis must be than the other one.
+        public static let dominance = 1.3
+
         public var threshold: Double
         private var anchor = Vec2.zero
         private var last: Direction?
 
-        public init(threshold: Double = 22) { self.threshold = threshold }
+        public init(threshold: Double = SwipeTracker.defaultThreshold) { self.threshold = threshold }
 
         /// Feed the drag's total translation; returns a direction when one should be sent.
         public mutating func update(translation: Vec2) -> Direction? {
             let delta = translation - anchor
-            guard let dir = MazeChase.swipeDirection(dx: delta.x, dy: delta.y, threshold: threshold) else { return nil }
+            guard let dir = MazeChase.swipeDirection(dx: delta.x, dy: delta.y, threshold: threshold,
+                                                     dominance: Self.dominance) else { return nil }
             anchor = translation
             guard dir != last else { return nil }
             last = dir

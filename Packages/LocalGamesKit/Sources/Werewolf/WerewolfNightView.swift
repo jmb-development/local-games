@@ -134,7 +134,7 @@ private struct SubmittedCard: View {
 }
 
 /// The Seer's answer for tonight. Drawn in neutral colours (a big red or green block would be readable from
-/// across the table); the words and a small emoji carry the answer.
+/// across the table); the words and a small symbol carry the answer.
 private struct VisionCard: View {
     let result: Werewolf.SeerResult
     let player: PlayerInfo
@@ -144,7 +144,7 @@ private struct VisionCard: View {
         HStack(spacing: 12) {
             PlayerAvatarView(player: player, size: 52)
             VStack(alignment: .leading, spacing: 2) {
-                Text("🔮 Your vision")
+                Label("Your vision", systemImage: "eye.fill")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.secondary)
                 Text(Werewolf.seerLine(result, name: player.name))
@@ -152,7 +152,7 @@ private struct VisionCard: View {
                     .fontDesign(.rounded)
             }
             Spacer(minLength: 0)
-            Text(result.isWerewolf ? "🐺" : "✅").font(.title2)
+            SeerVerdictIcon(isWerewolf: result.isWerewolf).font(.title2)
         }
         .padding(14)
         .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 18))

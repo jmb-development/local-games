@@ -43,6 +43,11 @@ private struct RootContent: View {
         .fullScreenCover(item: $model.activeSession) { active in
             SessionContainerView(model: model, active: active)
         }
+        // Keep the screen awake while in a session: an auto-locked phone is suspended and drops off the radio,
+        // which on the host ends the game for everyone. Cleared again when the session closes.
+        .onChange(of: model.activeSession?.id, initial: true) { _, id in
+            UIApplication.shared.isIdleTimerDisabled = id != nil
+        }
     }
 }
 #endif

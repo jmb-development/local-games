@@ -14,7 +14,7 @@ enum PreviewGame: GameUI {
 
     static let info = GameInfo(id: "preview-bump", title: "Bump Race", tagline: "Tap to bump. First to five wins!",
                                rules: "On your turn tap Bump.\n\nThe first player to reach five wins.",
-                               emoji: "🚀", categories: [.party, .kids, .solo], minPlayers: 1, maxPlayers: 4,
+                               symbol: "arrow.up.circle.fill", categories: [.party, .kids, .solo], minPlayers: 1, maxPlayers: 4,
                                minimumAge: 4, estimatedMinutes: 2)
 
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
@@ -105,7 +105,7 @@ enum PreviewSupport {
 
     static func model(name: String = "Ava") -> AppModel {
         let store = InMemoryProfileStore(profile: PlayerProfile(id: PlayerID("preview-\(name)"), name: name,
-                                                                avatar: "🦊", favoriteColorIndex: 1))
+                                                                avatar: "hare.fill", favoriteColorIndex: 1))
         return AppModel(games: games, store: store) { display, _ in
             network.addPeer(named: "\(display)-\(UUID().uuidString.prefix(6))")
         }

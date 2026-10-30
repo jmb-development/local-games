@@ -22,6 +22,10 @@ struct CrazyEightsView: View {
     let context: GameViewContext<CrazyEights>
     /// The 8 the player tapped, waiting for a suit choice.
     @State private var pendingEight: Card? = nil
+    /// A play, draw or pass sent to the host and not yet answered (keyed by `moveNumber`), and the card played.
+    @State private var pending = PendingAction<Int>()
+    @State private var sentCard: Card?
+    @State private var sends = 0
 
     /// Explicit so the private `@State` above never narrows the initializer's access (the previews file uses it).
     init(context: GameViewContext<CrazyEights>) {
@@ -31,6 +35,7 @@ struct CrazyEightsView: View {
     private var view: CrazyEights.PublicView { context.publicView }
     private var mine: CrazyEights.PrivateView { context.privateView }
     private var isMyTurn: Bool { view.currentPlayer == context.me }
+    private var isWaiting: Bool { pending.isPending(at: view.moveNumber) }
 
     var body: some View {
         GameScaffold {
@@ -39,7 +44,7 @@ struct CrazyEightsView: View {
                         badges: CrazyEightsPresentation.badges(for: view, players: context.players),
                         me: context.me)
         } table: {
-            CrazyEightsTableView(context: context, onDraw: draw)
+            CrazyEightsTableView(context: context, isWaiting: isWaiting, onDraw: draw)
         } hand: {
             hand
         }
@@ -55,7 +60,7 @@ struct CrazyEightsView: View {
         .sheet(item: $pendingEight) { eight in
             SuitPickerSheet(eight: eight, hand: mine.hand) { suit in
                 pendingEight = nil
-                context.send(.play(eight, declaredSuit: suit))
+                send(.play(eight, declaredSuit: suit), card: eight)
             } onCancel: {
                 pendingEight = nil
             }
@@ -64,6 +69,8 @@ struct CrazyEightsView: View {
             // Someone left or the game ended while the picker was open: close it.
             if !nowMyTurn { pendingEight = nil }
         }
+        .sensoryFeedback(.impact(weight: .medium), trigger: sends)
+        .releasesPending($pending, error: context.lastError)
     }
 
     // MARK: Hand
@@ -71,17 +78,21 @@ struct CrazyEightsView: View {
     private var hand: some View {
         let playable: Set<Card> = isMyTurn ? mine.playableSet : []
         let disabled: Set<Card> = isMyTurn ? Set(mine.hand).subtracting(playable) : []
-        let passAction: (() -> Void)? = mine.canPass ? { context.send(.pass) } : nil
+        // While a play is on its way only the card being played stays lifted, so the tap shows at once.
+        let lifted: Set<Card> = isWaiting ? (sentCard.map { [$0] } ?? []) : playable
+        let passAction: (() -> Void)? = mine.canPass ? { send(.pass) } : nil
         return HandView(cards: mine.hand,
-                        selected: playable,
+                        selected: lifted,
                         disabled: disabled,
                         title: handTitle(playableCount: playable.count),
                         actionTitle: mine.canPass ? "Pass" : nil,
-                        actionEnabled: mine.canPass,
+                        actionEnabled: mine.canPass && !isWaiting,
                         onAction: passAction) { card in
             tap(card)
         }
+        .allowsHitTesting(!isWaiting)
         .animation(.snappy, value: mine.hand)
+        .animation(.snappy, value: isWaiting)
         .animation(.snappy, value: mine.canPass)
     }
 
@@ -98,7 +109,7 @@ struct CrazyEightsView: View {
         case .ignore:
             break
         case let .play(suit):
-            context.send(.play(card, declaredSuit: suit))
+            send(.play(card, declaredSuit: suit), card: card)
         case .chooseSuit:
             pendingEight = card
         }
@@ -106,7 +117,15 @@ struct CrazyEightsView: View {
 
     private func draw() {
         guard mine.canDraw else { return }
-        context.send(.draw)
+        send(.draw)
+    }
+
+    /// Sends a move once: further taps are ignored until the host answers, refuses, or 1.5 s pass.
+    private func send(_ action: CrazyEights.Action, card: Card? = nil) {
+        guard pending.begin(at: view.moveNumber) else { return }
+        sentCard = card
+        sends += 1
+        context.send(action)
     }
 }
 

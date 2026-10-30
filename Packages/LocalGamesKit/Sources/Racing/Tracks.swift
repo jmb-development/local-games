@@ -8,8 +8,8 @@ public struct RaceTrackInfo: Sendable {
     public let id: Int
     /// Friendly name shown in the HUD.
     public let name: String
-    /// Emoji shown next to the name.
-    public let emoji: String
+    /// SF Symbol shown next to the name.
+    public let symbol: String
     /// The circuit. The start/finish line is at `centerline.points[0]`; cars drive in point order.
     public let track: Track
 }
@@ -21,11 +21,11 @@ public enum RaceTracks {
 
     /// Every circuit, indexed by id.
     public static let all: [RaceTrackInfo] = [
-        RaceTrackInfo(id: 0, name: "Sunny Oval", emoji: "☀️",
+        RaceTrackInfo(id: 0, name: "Sunny Oval", symbol: "sun.max.fill",
                       track: Track.oval(center: .zero, radiusX: 900, radiusY: 520, segments: 72, halfWidth: halfWidth)),
-        RaceTrackInfo(id: 1, name: "Chicane Park", emoji: "🌳",
+        RaceTrackInfo(id: 1, name: "Chicane Park", symbol: "tree.fill",
                       track: Track(catmullRom(chicaneParkControl, samplesPerSegment: 8), halfWidth: halfWidth)),
-        RaceTrackInfo(id: 2, name: "Loop Valley", emoji: "⛰️",
+        RaceTrackInfo(id: 2, name: "Loop Valley", symbol: "mountain.2.fill",
                       track: Track(catmullRom(loopValleyControl, samplesPerSegment: 8), halfWidth: halfWidth)),
     ]
 

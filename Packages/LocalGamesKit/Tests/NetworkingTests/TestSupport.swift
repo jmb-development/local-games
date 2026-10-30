@@ -29,7 +29,7 @@ enum TallyGame: GameDefinition {
     }
 
     static let target = 3
-    static let info = GameInfo(id: "tally", title: "Tally", tagline: "Count to three", rules: "Bump.", emoji: "🔢",
+    static let info = GameInfo(id: "tally", title: "Tally", tagline: "Count to three", rules: "Bump.", symbol: "star.fill",
                                categories: [.party], minPlayers: 1, maxPlayers: 4)
 
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
@@ -87,9 +87,26 @@ enum FastTally: GameDefinition {
     typealias PublicView = TallyGame.PublicView
     typealias PrivateView = TallyGame.PrivateView
 
-    static let info = GameInfo(id: "fast-tally", title: "Fast Tally", tagline: "Quick!", rules: "Bump fast.", emoji: "⚡️",
+    static let info = GameInfo(id: "fast-tally", title: "Fast Tally", tagline: "Quick!", rules: "Bump fast.", symbol: "star.fill",
                                categories: [.realtime], minPlayers: 1, maxPlayers: 4,
                                tickRate: 50, sendsViewsUnreliably: true)
+    static func initialState(players: [PlayerInfo], seed: UInt64) -> State { TallyGame.initialState(players: players, seed: seed) }
+    static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] { try TallyGame.reduce(&state, input) }
+    static func publicView(_ state: State) -> PublicView { TallyGame.publicView(state) }
+    static func privateView(_ state: State, for player: PlayerID) -> PrivateView { TallyGame.privateView(state, for: player) }
+    static func result(_ state: State) -> GameResult? { TallyGame.result(state) }
+}
+
+/// `FastTally` that opts in to unreliable action delivery, like Racing.
+enum LossyTally: GameDefinition {
+    typealias State = TallyGame.State
+    typealias Action = TallyGame.Action
+    typealias PublicView = TallyGame.PublicView
+    typealias PrivateView = TallyGame.PrivateView
+
+    static let info = GameInfo(id: "lossy-tally", title: "Lossy Tally", tagline: "Quick!", rules: "Bump fast.", symbol: "star.fill",
+                               categories: [.realtime], minPlayers: 1, maxPlayers: 4,
+                               tickRate: 50, sendsViewsUnreliably: true, sendsActionsUnreliably: true)
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State { TallyGame.initialState(players: players, seed: seed) }
     static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] { try TallyGame.reduce(&state, input) }
     static func publicView(_ state: State) -> PublicView { TallyGame.publicView(state) }
@@ -110,7 +127,7 @@ enum AckGame: GameDefinition {
     struct LocalState: Sendable { var lastAcked = -1 }
 
     static let rounds = 3
-    static let info = GameInfo(id: "ack", title: "Ack", tagline: "", rules: "", emoji: "🤝",
+    static let info = GameInfo(id: "ack", title: "Ack", tagline: "", rules: "", symbol: "star.fill",
                                categories: [.party], minPlayers: 1, maxPlayers: 4)
 
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State { State(players: players.map(\.id)) }
@@ -158,7 +175,7 @@ enum StubbornDuel: GameDefinition {
     typealias PublicView = TallyGame.PublicView
     typealias PrivateView = TallyGame.PrivateView
 
-    static let info = GameInfo(id: "duel", title: "Duel", tagline: "", rules: "", emoji: "⚔️",
+    static let info = GameInfo(id: "duel", title: "Duel", tagline: "", rules: "", symbol: "star.fill",
                                categories: [.party], minPlayers: 2, maxPlayers: 2)
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State { TallyGame.initialState(players: players, seed: seed) }
     static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] { try TallyGame.reduce(&state, input) }
@@ -181,11 +198,15 @@ extension TallyGame: GameUI {
 extension FastTally: GameUI {
     @MainActor static func makeView(_ context: GameViewContext<FastTally>) -> some View { Text("Fast Tally") }
 }
+extension LossyTally: GameUI {
+    @MainActor static func makeView(_ context: GameViewContext<LossyTally>) -> some View { Text("Lossy Tally") }
+}
 #else
 extension AckGame: GameUI {}
 extension StubbornDuel: GameUI {}
 extension TallyGame: GameUI {}
 extension FastTally: GameUI {}
+extension LossyTally: GameUI {}
 #endif
 
 let allTestGames: [AnyGame] = [AnyGame(TicTacToe.self), AnyGame(TallyGame.self), AnyGame(FastTally.self)]
@@ -203,14 +224,18 @@ struct Table {
     let clients: [ClientSession]
     let players: [PlayerInfo]
 
-    init(clients count: Int, games: [AnyGame] = allTestGames, options: InMemoryNetwork.Options = .init()) {
+    /// `reconnectGrace` applies to the host and every client. It is 0 by default (a dropped link ends things at
+    /// once, as most tests expect); reconnect tests pass a real grace.
+    init(clients count: Int, games: [AnyGame] = allTestGames, options: InMemoryNetwork.Options = .init(),
+         reconnectGrace: TimeInterval = 0) {
         let net = InMemoryNetwork(peerCount: count + 1, options: options)
         let people = testPlayers(count + 1)
         network = net
         players = people
-        host = HostSession(transport: net[0], me: people[0], sessionName: "Test table", games: games)
+        host = HostSession(transport: net[0], me: people[0], sessionName: "Test table", games: games,
+                           reconnectGrace: reconnectGrace)
         clients = (0..<count).map { i in
-            ClientSession(transport: net[i + 1], me: people[i + 1], games: games)
+            ClientSession(transport: net[i + 1], me: people[i + 1], games: games, reconnectGrace: reconnectGrace)
         }
     }
 

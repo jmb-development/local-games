@@ -6,6 +6,8 @@ import GameCore
 final class HostMatch {
     let game: AnyGame
     let runtime: any HostGameRuntime
+    /// The match's seed, re-sent in `startGame` to a player who reconnects.
+    let seed: UInt64
     /// Seat order at the start; never changes during the match.
     let players: [PlayerInfo]
     /// Players still connected.
@@ -21,9 +23,10 @@ final class HostMatch {
     /// Unreliable views only: when unchanged views were last re-sent, so an update lost on the radio heals.
     var lastUnreliableRefresh = ContinuousClock.now
 
-    init(game: AnyGame, runtime: any HostGameRuntime, players: [PlayerInfo]) {
+    init(game: AnyGame, runtime: any HostGameRuntime, players: [PlayerInfo], seed: UInt64) {
         self.game = game
         self.runtime = runtime
+        self.seed = seed
         self.players = players
         self.active = Set(players.map(\.id))
     }
@@ -88,7 +91,7 @@ extension HostSession {
         if lobby.selectedGameID != game.id { lobby.selectedGameID = game.id }   // play again after picking another
         let players = lobby.players
         let runtime = game.makeHostRuntime(players: players, seed: seed)
-        let m = HostMatch(game: game, runtime: runtime, players: players)
+        let m = HostMatch(game: game, runtime: runtime, players: players, seed: seed)
         let local: any ClientGameRuntime
         viewSeq += 1
         let seq = viewSeq
@@ -137,6 +140,7 @@ extension HostSession {
 
     /// Stops and forgets the running match without announcing anything.
     func endMatch() {
+        defer { dropAwayPlayers() }   // after `match = nil`, so the game doesn't see their late `.playerLeft`
         guard let m = match else { return }
         m.isFinished = true
         m.cancelTimers()
@@ -206,9 +210,21 @@ extension HostSession {
             reject("That didn't work", source: source, match: m)
             return
         }
-        broadcastViews(m)
+        let result = m.runtime.result
+        if !coalescesIntoTick(input, source: source, match: m, effects: effects, result: result) { broadcastViews(m) }
         for effect in effects { deliver(effect, match: m) }
-        if let result = m.runtime.result { finish(m, result: result) }
+        if let result { finish(m, result: result) }
+    }
+
+    /// Real-time games: a peer's plain input (e.g. Racing steering, ~30 per second per player) does not trigger
+    /// its own encode-and-send of every view; the next tick, at most one tick interval later, carries the result
+    /// and the ack. Keeps the host's main thread free for touches and rendering. Inputs with effects or a result,
+    /// the host's own inputs (its screen should react at once) and anything while no tick loop runs are still
+    /// broadcast immediately.
+    private func coalescesIntoTick(_ input: GameInput<Data>, source: InputSource, match m: HostMatch,
+                                   effects: [GameEffect], result: GameResult?) -> Bool {
+        guard case .action = input, case .peer = source, m.tickLoop != nil else { return false }
+        return effects.isEmpty && result == nil
     }
 
     private func reject(_ message: String, source: InputSource, match m: HostMatch) {

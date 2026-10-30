@@ -29,7 +29,7 @@ struct HostSetupView: View {
                 Picker("Game", selection: $chosenGameID) {
                     Text("Decide in the lobby").tag(String?.none)
                     ForEach(multiplayerGames) { game in
-                        Text("\(game.info.emoji)  \(game.info.title)").tag(String?.some(game.id))
+                        Label(game.info.title, systemImage: game.info.symbol).tag(String?.some(game.id))
                     }
                 }
                 .pickerStyle(.navigationLink)

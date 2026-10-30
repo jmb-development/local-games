@@ -21,7 +21,7 @@ final class MemoryMatchPresentationTests: XCTestCase {
         try sim.send(.flip(0), as: p)
         XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false).text(name: name), "Now find its partner!")
 
-        let partnerless = (1..<sim.state.tiles.count).first { sim.state.tiles[$0].emoji != sim.state.tiles[0].emoji }!
+        let partnerless = (1..<sim.state.tiles.count).first { sim.state.tiles[$0].symbol != sim.state.tiles[0].symbol }!
         try sim.send(.flip(partnerless), as: p)
         XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false), .flippingBack(mine: true))
         XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: q, isSolo: false), .youreNext, "two players: q is up next")
@@ -102,7 +102,7 @@ final class MemoryMatchPresentationTests: XCTestCase {
         try sim.match(8)
         let banner = MemoryMatchPresentation.banner(sim.view, me: sim[0], isSolo: true)
         XCTAssertEqual(banner, .allFound)
-        XCTAssertEqual(banner.text(name: name), "All pairs found! 🎉")
+        XCTAssertEqual(banner.text(name: name), "All pairs found!")
         XCTAssertEqual(banner.systemImage, "party.popper.fill")
     }
 
@@ -111,10 +111,10 @@ final class MemoryMatchPresentationTests: XCTestCase {
         let p = try XCTUnwrap(sim.current)
         let q = try XCTUnwrap(sim.ids.first { $0 != p })
         let (a, _) = try XCTUnwrap(sim.faceDownPair())
-        let emoji = sim.state.tiles[a].emoji
+        let symbol = sim.state.tiles[a].symbol
         try sim.matchOne()
-        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: p, name: name), "You found a pair of \(emoji)!")
-        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: q, name: name), "\(name(p)) found a pair of \(emoji)!")
+        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: p, name: name), "You found the \(MemoryMatch.pictureName(symbol)) pair!")
+        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: q, name: name), "\(name(p)) found the \(MemoryMatch.pictureName(symbol)) pair!")
         try sim.playerLeft(q)
         XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: p, name: name), "\(name(q)) left — their pairs still count.")
     }
@@ -153,6 +153,33 @@ final class MemoryMatchPresentationTests: XCTestCase {
         XCTAssertFalse(MemoryMatchPresentation.canFlip(sim.view, index: free, me: p, inFlight: []), "pending flip-back")
     }
 
+    func testSoloMayTapThroughAMismatch() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 1, seed: 35)
+        let p = try XCTUnwrap(sim.current)
+        let (a, b) = try XCTUnwrap(sim.faceDownMismatch())
+        try sim.send(.flip(a), as: p)
+        try sim.send(.flip(b), as: p)
+        XCTAssertTrue(sim.view.pendingFlipBack)
+        XCTAssertTrue(MemoryMatchPresentation.canFlip(sim.view, index: a, me: p, inFlight: []), "a mismatched card")
+        let free = try XCTUnwrap(sim.faceDownPair()).0
+        XCTAssertTrue(MemoryMatchPresentation.canFlip(sim.view, index: free, me: p, inFlight: []))
+        XCTAssertFalse(MemoryMatchPresentation.canFlip(sim.view, index: free, me: p, inFlight: [a, b]), "two already sent")
+        XCTAssertFalse(MemoryMatchPresentation.isWaitingForFlipBack(sim.view, me: p), "nothing to wait for")
+        XCTAssertEqual(MemoryMatchPresentation.unconfirmed([free], in: sim.view, me: p), [free])
+    }
+
+    func testWaitingForFlipBackOnlyForTheMultiplayerCurrentPlayer() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 2, seed: 35)
+        let p = try XCTUnwrap(sim.current)
+        let q = try XCTUnwrap(sim.ids.first { $0 != p })
+        XCTAssertFalse(MemoryMatchPresentation.isWaitingForFlipBack(sim.view, me: p))
+        let (a, b) = try XCTUnwrap(sim.faceDownMismatch())
+        try sim.send(.flip(a), as: p)
+        try sim.send(.flip(b), as: p)
+        XCTAssertTrue(MemoryMatchPresentation.isWaitingForFlipBack(sim.view, me: p))
+        XCTAssertFalse(MemoryMatchPresentation.isWaitingForFlipBack(sim.view, me: q))
+    }
+
     func testCardSideFitsTheSpace() {
         XCTAssertEqual(MemoryMatchPresentation.cardSide(width: 358, height: 500, columns: 4, rows: 4, spacing: 8), 83)
         XCTAssertEqual(MemoryMatchPresentation.cardSide(width: 358, height: 300, columns: 4, rows: 4, spacing: 8), 69)
@@ -165,12 +192,12 @@ final class MemoryMatchPresentationTests: XCTestCase {
 
     func testCardLabelsAndBest() {
         let p = PlayerID("p2")
-        XCTAssertEqual(MemoryMatchPresentation.cardLabel(.init(faceUp: false, matchedBy: nil, emoji: nil), index: 5,
+        XCTAssertEqual(MemoryMatchPresentation.cardLabel(.init(faceUp: false, matchedBy: nil, symbol: nil), index: 5,
                                                          columns: 4, name: name), "Row 2, card 2, face down")
-        XCTAssertEqual(MemoryMatchPresentation.cardLabel(.init(faceUp: true, matchedBy: nil, emoji: "🐶"), index: 0,
-                                                         columns: 4, name: name), "Row 1, card 1, 🐶")
-        XCTAssertEqual(MemoryMatchPresentation.cardLabel(.init(faceUp: false, matchedBy: p, emoji: "🐶"), index: 15,
-                                                         columns: 4, name: name), "Row 4, card 4, 🐶, found by Ben")
+        XCTAssertEqual(MemoryMatchPresentation.cardLabel(.init(faceUp: true, matchedBy: nil, symbol: "dog.fill"), index: 0,
+                                                         columns: 4, name: name), "Row 1, card 1, dog")
+        XCTAssertEqual(MemoryMatchPresentation.cardLabel(.init(faceUp: false, matchedBy: p, symbol: "dog.fill"), index: 15,
+                                                         columns: 4, name: name), "Row 4, card 4, dog, found by Ben")
         XCTAssertNil(MemoryMatchPresentation.bestText(nil))
         XCTAssertNil(MemoryMatchPresentation.bestText(0))
         XCTAssertEqual(MemoryMatchPresentation.bestText(14), "Best: 14 moves")

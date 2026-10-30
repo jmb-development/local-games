@@ -348,7 +348,7 @@ final class MemoryMatchFuzzTests: XCTestCase {
                         // Half the time the player remembers where the partner of their face-up card is.
                         let tiles = sim.state.tiles
                         let up = sim.state.faceUp.first
-                        let partner = up.flatMap { u in tiles.indices.first { $0 != u && tiles[$0].emoji == tiles[u].emoji } }
+                        let partner = up.flatMap { u in tiles.indices.first { $0 != u && tiles[$0].symbol == tiles[u].symbol } }
                         let down = sim.view.cells.indices.filter { !sim.view.cells[$0].showsFace }
                         let index = (rng.int(in: 0...1) == 0 ? partner : nil) ?? rng.element(of: down) ?? 0
                         last = (.flip(index), p)
@@ -478,7 +478,7 @@ extension GameSimulator where G == MemoryMatch {
             }
             guard let p = current else { return XCTFail("stalled: nobody's turn", file: file, line: line) }
             if let up = state.faceUp.first {
-                let partner = state.tiles.indices.first { $0 != up && state.tiles[$0].emoji == state.tiles[up].emoji }!
+                let partner = state.tiles.indices.first { $0 != up && state.tiles[$0].symbol == state.tiles[up].symbol }!
                 try send(.flip(partner), as: p)
             } else {
                 try matchOne()
@@ -503,13 +503,13 @@ func assertInvariants(_ sim: GameSimulator<MemoryMatch>, json: Bool = true,
         if s.tiles.indices.contains(i) { XCTAssertNil(s.tiles[i].matchedBy, "a matched card is face up", file: file, line: line) }
     }
     if s.faceUp.count == 2 {
-        XCTAssertNotEqual(s.tiles[s.faceUp[0]].emoji, s.tiles[s.faceUp[1]].emoji, "a pair left face up", file: file, line: line)
+        XCTAssertNotEqual(s.tiles[s.faceUp[0]].symbol, s.tiles[s.faceUp[1]].symbol, "a pair left face up", file: file, line: line)
     }
     // Pairs: every picture twice, both cards found together by the same player.
-    var byEmoji: [String: [MemoryMatch.Tile]] = [:]
-    for t in s.tiles { byEmoji[t.emoji, default: []].append(t) }
-    for (emoji, tiles) in byEmoji {
-        XCTAssertEqual(tiles.count, 2, "\(emoji) is not on exactly two cards", file: file, line: line)
+    var bySymbol: [String: [MemoryMatch.Tile]] = [:]
+    for t in s.tiles { bySymbol[t.symbol, default: []].append(t) }
+    for (symbol, tiles) in bySymbol {
+        XCTAssertEqual(tiles.count, 2, "\(symbol) is not on exactly two cards", file: file, line: line)
         XCTAssertEqual(tiles.first?.matchedBy, tiles.last?.matchedBy, "half a pair found", file: file, line: line)
     }
     // Scores match the board.

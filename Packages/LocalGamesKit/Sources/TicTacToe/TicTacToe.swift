@@ -40,9 +40,14 @@ public enum TicTacToe: GameDefinition {
         title: "Tic-Tac-Toe",
         tagline: "Three in a row. The classic.",
         rules: "Players take turns placing their mark on a 3×3 grid.\n\nThe first to get three in a row — across, down or diagonally — wins. If the grid fills up, it's a draw.",
-        emoji: "❌",
+        symbol: "number",
         categories: [.kids, .party],
         minPlayers: 2, maxPlayers: 2, minimumAge: 4, estimatedMinutes: 2)
+
+    /// How many marks are on the board; changes with every accepted move (the view's pending-move token).
+    public static func marksPlaced(_ view: PublicView) -> Int {
+        view.board.reduce(0) { $0 + ($1 == nil ? 0 : 1) }
+    }
 
     static let lines: [[Int]] = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]]
 

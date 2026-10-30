@@ -167,7 +167,7 @@ public enum CrazyEights: GameDefinition {
         The first player with no cards left wins! Everyone else is ranked by how few cards they have left. If \
         nobody can move at all, the player with the fewest cards wins.
         """,
-        emoji: "🃏",
+        symbol: "suit.club.fill",
         categories: [.cards, .kids],
         minPlayers: 2, maxPlayers: 6, minimumAge: 6, estimatedMinutes: 10)
 

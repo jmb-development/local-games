@@ -3,8 +3,8 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// "Next up": the micro-game's emoji, name and how to play, on a big card in its colour. It pops in with a
-/// spring and the emoji wiggles while players read.
+/// "Next up": the micro-game's symbol, name and how to play, on a big card in its colour. It pops in with a
+/// spring and the symbol wiggles while players read.
 struct ReflexIntroCard: View {
     let game: Reflex.MicroGame
     let round: Int
@@ -25,8 +25,9 @@ struct ReflexIntroCard: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
                 .glassEffect(.regular.tint(tint.opacity(0.4)), in: .capsule)
-            Text(game.emoji)
-                .font(.system(size: 104))
+            Image(systemName: game.symbol)
+                .font(.system(size: 88, weight: .bold))
+                .foregroundStyle(ink)
                 .scaleEffect(appeared ? 1 : 0.3)
                 .rotationEffect(.degrees(wiggle ? 8 : -8))
                 .accessibilityHidden(true)

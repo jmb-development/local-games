@@ -105,21 +105,20 @@ public enum ReflexText {
     public static func reveal(_ challenge: Reflex.Challenge?) -> String? {
         switch challenge {
         case .greenLight?: return "Fastest fingers after GO"
-        case let .oddOneOut(grid)?: return "The odd one was \(grid.odd)"
+        case let .oddOneOut(grid)?: return "The odd one was the \(Reflex.pictureName(grid.odd))"
         case let .quickMath(question, options, answerIndex)?:
             guard let i = answerIndex, options.indices.contains(i) else { return question }
             return "\(question) = \(options[i])"
         case let .colourWord(card)?: return "The ink was \(colourName(card.ink))"
         case .tapFrenzy?: return "Most taps wins"
-        case let .simon(sequence)?: return "It was " + sequence.map(simonDot).joined(separator: " ")
+        case let .simon(sequence)?: return "It was " + sequence.map(simonColourName).joined(separator: ", ")
         case nil: return nil
         }
     }
 
-    /// A Simon pad (palette 0–3: red, blue, green, yellow) as a coloured dot, for the results reveal.
-    public static func simonDot(_ pad: Int) -> String {
-        let dots = ["🔴", "🔵", "🟢", "🟡"]
-        return dots.indices.contains(pad) ? dots[pad] : "⚪️"
+    /// A Simon pad (palette 0–3: red, blue, green, yellow) as a colour name, for the results reveal.
+    public static func simonColourName(_ pad: Int) -> String {
+        (0..<Reflex.simonPadCount).contains(pad) ? colourName(pad) : "Grey"
     }
 
     /// Badge on the player strip: points, plus ✓ / ✗ during play.

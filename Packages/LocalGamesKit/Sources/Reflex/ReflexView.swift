@@ -19,6 +19,9 @@ extension Reflex: GameUI {
 /// Rejected actions are toasted globally by `SessionContainerView`, so this view never shows `lastError`.
 struct ReflexView: View {
     let context: GameViewContext<Reflex>
+    /// When the current round went live on this screen (system uptime), so answers carry the reaction time
+    /// this device measured (`Action.timed`) and nobody's network delay counts against them.
+    @State private var liveAt: Double?
 
     var body: some View {
         let view = context.publicView
@@ -44,6 +47,16 @@ struct ReflexView: View {
         .background { ReflexBackdrop(game: view.game, phase: view.phase, isLive: view.isLive) }
         .animation(.spring(response: 0.45, dampingFraction: 0.8), value: contentKey(view))
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: status)
+        .onChange(of: view.stage, initial: true) {
+            let now = context.publicView
+            liveAt = now.phase == .play && now.isLive ? ProcessInfo.processInfo.systemUptime : nil
+        }
+    }
+
+    /// Sends an answer stamped with my reaction time; untimed while not live (a red-light tap is simply out).
+    private func answer(_ action: Reflex.Action) {
+        guard let liveAt else { return context.send(action) }
+        context.send(.timed(action, reaction: ProcessInfo.processInfo.systemUptime - liveAt))
     }
 
     /// Identity of the main content: a new round or phase swaps the whole card with a transition.
@@ -69,13 +82,13 @@ struct ReflexView: View {
     private func playContent(_ view: Reflex.PublicView, status: Reflex.RoundStatus) -> some View {
         switch view.challenge {
         case .greenLight?:
-            ReflexGreenLightView(isLive: view.isLive, status: status) { context.send(.tap) }
+            ReflexGreenLightView(isLive: view.isLive, status: status) { answer(.tap) }
         case let .oddOneOut(grid)?:
-            ReflexOddOneOutView(grid: grid, status: status) { context.send(.choose($0)) }
+            ReflexOddOneOutView(grid: grid, status: status) { answer(.choose($0)) }
         case let .quickMath(question, options, _)?:
-            ReflexQuickMathView(question: question, options: options, status: status) { context.send(.choose($0)) }
+            ReflexQuickMathView(question: question, options: options, status: status) { answer(.choose($0)) }
         case let .colourWord(card)?:
-            ReflexColourWordView(card: card, status: status) { context.send(.choose($0)) }
+            ReflexColourWordView(card: card, status: status) { answer(.choose($0)) }
         case .tapFrenzy?:
             ReflexTapFrenzyView(isLive: view.isLive,
                                 duration: view.phaseDuration ?? Reflex.MicroGame.tapFrenzy.playSeconds,
@@ -84,7 +97,7 @@ struct ReflexView: View {
             }
         case let .simon(sequence)?:
             ReflexSimonView(sequence: sequence, isLive: view.isLive, status: status) {
-                context.send(.sequence($0))
+                answer(.sequence($0))
             }
         case nil:
             ProgressView()

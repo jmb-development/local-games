@@ -11,6 +11,10 @@ public enum MultipeerService {
     public static let sessionNameKey = "name"
     /// How long a client waits for a host to accept an invitation.
     public static let inviteTimeout: TimeInterval = 15
+    /// `stopAfterFlushing()`: how long queued messages get before the session disconnects.
+    static let flushDelay: Duration = .milliseconds(400)
+    /// `reconnect(to:)`: how often a client checks whether to invite the lost host again.
+    static let reconnectPollInterval: Duration = .milliseconds(750)
 
     /// Longest session name advertised, in UTF-8 bytes. A Bonjour TXT entry (`name=value`) must fit in 255 bytes,
     /// and MultipeerConnectivity rejects discovery info that does not.
@@ -108,6 +112,9 @@ public final class MultipeerTransport: Transport {
     @ObservationIgnored private var browser: MCNearbyServiceBrowser?
     @ObservationIgnored private var knownPeers: [PeerID: MCPeerID] = [:]
     @ObservationIgnored private var inviteTimeoutTask: Task<Void, Never>?
+    @ObservationIgnored private var reconnectTarget: PeerID?
+    @ObservationIgnored private var reconnectTask: Task<Void, Never>?
+    @ObservationIgnored private var flushTask: Task<Void, Never>?
 
     /// Creates a transport. `displayName` is what other phones see (trimmed to fit MultipeerConnectivity's limit).
     public init(displayName: String, role: Role) {
@@ -162,12 +169,61 @@ public final class MultipeerTransport: Transport {
         browser = nil
         inviteTimeoutTask?.cancel()
         inviteTimeoutTask = nil
+        reconnectTarget = nil
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        flushTask?.cancel()
+        flushTask = nil
         session.disconnect()
         let gone = connectedPeers
         connectedPeers = []
         discoveredHosts = []
         joinState = .idle
         for peer in gone { onEvent?(.peerDisconnected(peer)) }
+    }
+
+    /// Stops discovery now and disconnects a moment later, so a goodbye (`kicked`) queued just before still
+    /// reaches the other phones. `MCSession.send` only queues; an immediate `disconnect()` usually drops it.
+    public func stopAfterFlushing() {
+        guard isRunning else { return }
+        advertiser?.stopAdvertisingPeer()
+        browser?.stopBrowsingForPeers()
+        reconnectTarget = nil
+        reconnectTask?.cancel()
+        guard !connectedPeers.isEmpty else { return stop() }
+        flushTask?.cancel()
+        flushTask = Task { [self] in   // strong: the session may already have let go of this transport
+            try? await Task.sleep(for: MultipeerService.flushDelay)
+            stop()
+        }
+    }
+
+    /// Client role: browses again and keeps re-inviting `peer` (the host) until it is connected or `stop()`.
+    /// The host keeps advertising during a match and its `PeerID` never changes, so it is found by identity.
+    public func reconnect(to peer: PeerID) {
+        guard case .client = role, isRunning, !connectedPeers.contains(peer) else { return }
+        reconnectTarget = peer
+        if case .failed = joinState { joinState = .idle }
+        let b = browser ?? MCNearbyServiceBrowser(peer: mcPeer, serviceType: MultipeerService.serviceType)
+        b.delegate = proxy
+        b.startBrowsingForPeers()
+        browser = b
+        reconnectTask?.cancel()
+        reconnectTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.reconnectTarget != nil else { return }
+                self.retryReconnect()
+                try? await Task.sleep(for: MultipeerService.reconnectPollInterval)
+            }
+        }
+    }
+
+    /// Re-invites the reconnect target when it is visible and no invitation is pending.
+    private func retryReconnect() {
+        guard let target = reconnectTarget, isRunning, !connectedPeers.contains(target) else { return }
+        if case .inviting = joinState { return }
+        guard let host = discoveredHosts.first(where: { $0.peer == target }) else { return }
+        invite(host)
     }
 
     /// Sends to connected peers. `.reliable` maps to `MCSessionSendDataMode.reliable`, `.unreliable` to `.unreliable`.
@@ -217,6 +273,11 @@ public final class MultipeerTransport: Transport {
             knownPeers[id] = mc
             guard isRunning, !connectedPeers.contains(id) else { return }   // duplicate report
             connectedPeers.append(id)
+            if reconnectTarget == id {
+                reconnectTarget = nil
+                reconnectTask?.cancel()
+                reconnectTask = nil
+            }
             if joinState == .inviting(id) {
                 joinState = .connected(id)
                 inviteTimeoutTask?.cancel()
@@ -271,6 +332,7 @@ public final class MultipeerTransport: Transport {
         } else {
             discoveredHosts.append(host)
         }
+        if reconnectTarget == id { retryReconnect() }   // the lost host is back in range: invite right away
     }
 
     fileprivate func lost(_ mc: MCPeerID) {

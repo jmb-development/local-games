@@ -58,17 +58,17 @@ private struct ReflexResultRow: View {
     let delay: Double
     @State private var shown = false
 
-    /// 🥇🥈🥉, then "4", "5"…; a dash for no placing.
-    private var placeText: String {
-        guard let place = line.place else { return "–" }
-        return StandingsFormatter.medal(forRank: place) ?? "\(place)"
-    }
-
     var body: some View {
         HStack(spacing: 12) {
-            Text(placeText)
-                .font(.title2.weight(.heavy))
-                .frame(width: 36)
+            Group {
+                if let place = line.place, let medal = StandingsFormatter.medal(forRank: place) {
+                    MedalView(medal, size: 24)
+                } else {
+                    Text(line.place.map { "\($0)" } ?? "–")
+                        .font(.title2.weight(.heavy))
+                }
+            }
+            .frame(width: 36)
             PlayerAvatarView(player: player, size: 40)
             VStack(alignment: .leading, spacing: 1) {
                 Text(isMe ? player.name + " (you)" : player.name)
@@ -155,8 +155,9 @@ struct ReflexFinalView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                Text("🏆")
-                    .font(.system(size: 80))
+                Image(systemName: "trophy.fill")
+                    .font(.system(size: 64))
+                    .foregroundStyle(Color(red: 0.96, green: 0.75, blue: 0.16).gradient)
                     .accessibilityHidden(true)
                 ReflexLeaderboard(scoreboard: view.scoreboard, players: players, me: me, title: "Final scores")
             }

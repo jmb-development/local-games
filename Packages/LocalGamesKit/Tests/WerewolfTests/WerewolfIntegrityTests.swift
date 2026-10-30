@@ -200,7 +200,7 @@ final class WerewolfIntegrityTests: XCTestCase {
         let wolf = sim.wolves[0]
         try sim.playerLeft(wolf)
         let result = try XCTUnwrap(sim.result)
-        XCTAssertEqual(result.headline, "The village wins! 🏡")
+        XCTAssertEqual(result.headline, "The village wins!")
         XCTAssertEqual(Set(result.winners), Set(sim.ids.filter { $0 != wolf }))
         XCTAssertEqual(sim.phase, .gameOver)
         XCTAssertTrue(sim.publicView().announcements.contains { $0.contains("left") && $0.contains("Werewolf") })

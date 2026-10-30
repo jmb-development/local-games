@@ -115,23 +115,29 @@ struct MemoryCardView: View {
             }
             RoundedRectangle(cornerRadius: corner, style: .continuous)
                 .strokeBorder(isMatched ? matcherColor : flipTint, lineWidth: max(2.5, side / 22))
-            Text(cell.emoji ?? "")
-                .font(.system(size: side * 0.58))
-                .minimumScaleFactor(0.5)
-                .accessibilityHidden(true)
+            if let symbol = cell.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: side * 0.42, weight: .semibold))
+                    .foregroundStyle(Self.faceColor(symbol).gradient)
+                    .accessibilityHidden(true)
+            }
         }
         .overlay(alignment: .bottomTrailing) {
             if isMatched, showsMatcherBadge, let matcher {
-                Text(matcher.avatar)
-                    .font(.system(size: side * 0.17))
-                    .frame(width: side * 0.3, height: side * 0.3)
-                    .background(Color(player: matcher), in: .circle)
+                PlayerAvatarView(player: matcher, size: side * 0.3)
                     .overlay { Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1.5) }
                     .offset(x: side * 0.06, y: side * 0.06)
                     .accessibilityHidden(true)
             }
         }
         .shadow(color: Color.black.opacity(0.12), radius: 3, y: 2)
+    }
+
+    /// A stable colour per picture (same on every phone), skipping yellow, which is hard to see on white.
+    static func faceColor(_ symbol: String) -> Color {
+        let palette = [0, 1, 2, 4, 5, 6, 7]
+        let hash = symbol.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+        return Color(paletteIndex: palette[hash % palette.count])
     }
 }
 

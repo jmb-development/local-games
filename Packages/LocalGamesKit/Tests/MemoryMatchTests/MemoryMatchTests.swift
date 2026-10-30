@@ -19,7 +19,7 @@ final class MemoryMatchTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(info.rules.components(separatedBy: "\n\n").count, 5)
     }
 
-    func testGridSizesAndExactlyTwoOfEachEmoji() {
+    func testGridSizesAndExactlyTwoOfEachSymbol() {
         let expected: [Int: (columns: Int, cards: Int)] = [1: (4, 16), 2: (4, 16), 3: (4, 20), 4: (4, 20), 5: (5, 30), 6: (5, 30)]
         for seed: UInt64 in [1, 2, 3, 77] {
             for (count, want) in expected {
@@ -30,12 +30,12 @@ final class MemoryMatchTests: XCTestCase {
                 XCTAssertEqual(sim.view.rows, want.cards / want.columns)
                 XCTAssertEqual(sim.view.pairsLeft, want.cards / 2)
                 var counts: [String: Int] = [:]
-                for t in sim.state.tiles { counts[t.emoji, default: 0] += 1 }
+                for t in sim.state.tiles { counts[t.symbol, default: 0] += 1 }
                 XCTAssertEqual(counts.count, want.cards / 2)
                 XCTAssertTrue(counts.values.allSatisfy { $0 == 2 }, "every picture exactly twice")
                 let theme = MemoryMatch.themes.first { $0.name == sim.view.themeName }
                 XCTAssertNotNil(theme)
-                XCTAssertEqual(theme?.icon, sim.view.themeEmoji)
+                XCTAssertEqual(theme?.icon, sim.view.themeSymbol)
                 XCTAssertTrue(Set(counts.keys).isSubset(of: Set(theme?.faces ?? [])), "all pictures from one theme")
                 XCTAssertTrue(sim.state.tiles.allSatisfy { $0.matchedBy == nil })
                 XCTAssertEqual(sim.view.moves, 0)
@@ -52,7 +52,14 @@ final class MemoryMatchTests: XCTestCase {
             XCTAssertEqual(Set(theme.faces).count, theme.faces.count, "\(theme.name) has duplicates")
             XCTAssertGreaterThanOrEqual(theme.faces.count, MemoryMatch.maxPairs, theme.name)
             XCTAssertFalse(theme.faces.contains(theme.icon), "\(theme.name) icon would hint at a hidden card")
-            XCTAssertTrue(theme.faces.allSatisfy { $0.count == 1 }, "\(theme.name) faces are single glyphs")
+            for face in theme.faces {
+                XCTAssertNotNil(theme.faceNames[face], "\(face) has a spoken name")
+                XCTAssertTrue(face.allSatisfy { $0.isASCII }, "\(face) is an SF Symbol name, not an emoji")
+                // A hidden face must never be findable inside the public JSON via another face or the icon.
+                for other in theme.faces + [theme.icon] where other != face {
+                    XCTAssertFalse(other.contains(face), "\(face) is part of \(other) in \(theme.name)")
+                }
+            }
         }
         XCTAssertEqual(MemoryMatch.gridSize(forPlayerCount: 9).columns * MemoryMatch.gridSize(forPlayerCount: 9).rows,
                        MemoryMatch.maxPairs * 2)
@@ -64,7 +71,7 @@ final class MemoryMatchTests: XCTestCase {
         XCTAssertEqual(a.state, b.state)
         let themes = Set((1...60).map { GameSimulator<MemoryMatch>(playerCount: 2, seed: UInt64($0)).view.themeName })
         XCTAssertGreaterThan(themes.count, 3, "the RNG picks different themes")
-        let layouts = Set((1...20).map { GameSimulator<MemoryMatch>(playerCount: 2, seed: UInt64($0)).state.tiles.map(\.emoji) })
+        let layouts = Set((1...20).map { GameSimulator<MemoryMatch>(playerCount: 2, seed: UInt64($0)).state.tiles.map(\.symbol) })
         XCTAssertGreaterThan(layouts.count, 15)
         let starters = Set((1...30).map { GameSimulator<MemoryMatch>(playerCount: 3, seed: UInt64($0)).current })
         XCTAssertEqual(starters.count, 3, "any seat can start")
@@ -78,8 +85,8 @@ final class MemoryMatchTests: XCTestCase {
         try sim.send(.flip(5), as: p)
         let view = sim.view
         XCTAssertTrue(view.cells[5].faceUp)
-        XCTAssertEqual(view.cells[5].emoji, sim.state.tiles[5].emoji)
-        XCTAssertEqual(view.cells.filter { $0.emoji != nil }.count, 1)
+        XCTAssertEqual(view.cells[5].symbol, sim.state.tiles[5].symbol)
+        XCTAssertEqual(view.cells.filter { $0.symbol != nil }.count, 1)
         XCTAssertEqual(view.faceUpCount, 1)
         XCTAssertEqual(view.moves, 0, "a move is two flips")
         XCTAssertEqual(view.currentPlayer, p)
@@ -101,11 +108,11 @@ final class MemoryMatchTests: XCTestCase {
         for i in [a, b] {
             XCTAssertEqual(view.cells[i].matchedBy, p)
             XCTAssertFalse(view.cells[i].faceUp)
-            XCTAssertEqual(view.cells[i].emoji, sim.state.tiles[a].emoji)
+            XCTAssertEqual(view.cells[i].symbol, sim.state.tiles[a].symbol)
         }
         XCTAssertEqual(view.lastEvent?.kind, .match)
         XCTAssertEqual(view.lastEvent?.player, p)
-        XCTAssertEqual(view.lastEvent?.emoji, sim.state.tiles[a].emoji)
+        XCTAssertEqual(view.lastEvent?.symbol, sim.state.tiles[a].symbol)
         XCTAssertTrue(sim.effects.contains(.haptic(.success, players: [p])))
         XCTAssertNil(sim.scheduledTick)
         // Still their turn: they can keep flipping.
@@ -130,8 +137,8 @@ final class MemoryMatchTests: XCTestCase {
         XCTAssertEqual(sim.view.currentPlayer, p, "the turn passes only when the cards flip back")
         XCTAssertEqual(sim.view.moves, 1)
         XCTAssertTrue(sim.view.cells[a].faceUp && sim.view.cells[b].faceUp)
-        XCTAssertNotNil(sim.view.cells[a].emoji)
-        XCTAssertNotNil(sim.view.cells[b].emoji)
+        XCTAssertNotNil(sim.view.cells[a].symbol)
+        XCTAssertNotNil(sim.view.cells[b].symbol)
         XCTAssertEqual(sim.view.lastEvent?.kind, .miss)
         assertNoLeak(sim)
 
@@ -148,8 +155,8 @@ final class MemoryMatchTests: XCTestCase {
         try sim.fireScheduledTick()
         XCTAssertFalse(sim.view.pendingFlipBack)
         XCTAssertFalse(sim.view.cells[a].faceUp)
-        XCTAssertNil(sim.view.cells[a].emoji)
-        XCTAssertNil(sim.view.cells[b].emoji)
+        XCTAssertNil(sim.view.cells[a].symbol)
+        XCTAssertNil(sim.view.cells[b].symbol)
         XCTAssertEqual(sim.view.currentPlayer, next)
         XCTAssertEqual(sim.view.pairs(of: p), 0)
         assertNoLeak(sim)
@@ -158,6 +165,54 @@ final class MemoryMatchTests: XCTestCase {
         }
         try sim.send(.flip(other), as: next)
         XCTAssertTrue(sim.view.cells[other].faceUp)
+    }
+
+    func testSoloFlipSkipsTheMismatchWait() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 1, seed: 6)
+        let p = try XCTUnwrap(sim.current)
+        let (a, b) = try XCTUnwrap(sim.faceDownMismatch())
+        try sim.send(.flip(a), as: p)
+        try sim.send(.flip(b), as: p)
+        XCTAssertTrue(sim.view.pendingFlipBack)
+        XCTAssertTrue(sim.view.canSkipFlipBack)
+
+        // Tapping one of the mismatched cards again: the pair turns back over, then that card flips up alone.
+        try sim.send(.flip(a), as: p)
+        XCTAssertFalse(sim.view.pendingFlipBack)
+        XCTAssertEqual(sim.view.faceUpCount, 1)
+        XCTAssertTrue(sim.view.cells[a].faceUp)
+        XCTAssertFalse(sim.view.cells[b].faceUp)
+        XCTAssertNil(sim.view.cells[b].symbol)
+        XCTAssertEqual(sim.view.moves, 1, "skipping the wait is not a move")
+        XCTAssertEqual(sim.current, p)
+        assertNoLeak(sim)
+
+        // The flip-back tick that was scheduled for the skipped mismatch changes nothing now.
+        let before = sim.state
+        try sim.fireScheduledTick()
+        XCTAssertEqual(sim.state, before)
+    }
+
+    func testSkippingTheWaitNeedsEveryoneElseGone() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 2, seed: 6)
+        let p = try XCTUnwrap(sim.current)
+        let q = try XCTUnwrap(sim.state.seats.first { $0 != p })
+        let (a, b) = try XCTUnwrap(sim.faceDownMismatch())
+        try sim.send(.flip(a), as: p)
+        try sim.send(.flip(b), as: p)
+        XCTAssertFalse(sim.view.canSkipFlipBack, "the other player still needs time to look")
+        XCTAssertThrowsError(try sim.send(.flip(a), as: p))
+        try sim.playerLeft(q)
+        XCTAssertTrue(sim.view.canSkipFlipBack, "alone at the table now")
+        try sim.send(.flip(a), as: p)
+        XCTAssertEqual(sim.view.faceUpCount, 1)
+    }
+
+    func testRulesNameEveryTheme() {
+        let rules = MemoryMatch.info.rules.lowercased()
+        for theme in MemoryMatch.themes {
+            XCTAssertTrue(rules.contains(theme.name.lowercased()), "rules should mention \(theme.name)")
+        }
     }
 
     func testStaleTicksAreIgnored() throws {
@@ -307,7 +362,7 @@ final class MemoryMatchTests: XCTestCase {
                 let pairs = sim.state.tiles.count / 2
                 XCTAssertEqual(sim.view.scores.map(\.pairs).reduce(0, +), pairs)
                 XCTAssertEqual(sim.view.pairsLeft, 0)
-                XCTAssertTrue(sim.view.cells.allSatisfy { $0.emoji != nil && $0.matchedBy != nil })
+                XCTAssertTrue(sim.view.cells.allSatisfy { $0.symbol != nil && $0.matchedBy != nil })
                 if count == 1 {
                     XCTAssertEqual(result.headline, "Done in \(sim.view.moves) moves")
                     XCTAssertEqual(result.standings.first?.score, sim.view.moves)
@@ -333,10 +388,10 @@ final class MemoryMatchTests: XCTestCase {
             assertNoLeak(sim)                      // pending flip-back
             try sim.fireScheduledTick()
             assertNoLeak(sim)                      // flipped back: nothing shows
-            XCTAssertTrue(sim.view.cells.allSatisfy { $0.emoji == nil })
+            XCTAssertTrue(sim.view.cells.allSatisfy { $0.symbol == nil })
             try sim.matchOne()
             assertNoLeak(sim)                      // one pair found
-            XCTAssertEqual(sim.view.cells.filter { $0.emoji != nil }.count, 2)
+            XCTAssertEqual(sim.view.cells.filter { $0.symbol != nil }.count, 2)
             for player in sim.ids {
                 XCTAssertEqual(try GameCoding.encode(sim.privateView(for: player)), Data("{}".utf8))
             }
@@ -380,7 +435,7 @@ final class MemoryMatchRuntimeTests: XCTestCase {
         _ = try host.apply(.action(GameCoding.encode(MemoryMatch.Action.flip(2)), from: current))
         _ = try context.receive(publicView: host.publicViewData(), privateView: nil)
         XCTAssertTrue(context.publicView.cells[2].faceUp)
-        XCTAssertNotNil(context.publicView.cells[2].emoji)
+        XCTAssertNotNil(context.publicView.cells[2].symbol)
         XCTAssertEqual(context.updateCount, 1)
         XCTAssertThrowsError(try host.apply(.action(GameCoding.encode(MemoryMatch.Action.flip(2)), from: current)))
         XCTAssertNil(host.result)

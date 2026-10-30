@@ -102,6 +102,29 @@ final class HoldEmProtocolTests: XCTestCase {
         XCTAssertEqual(try! GameCoding.encode(d.state), before, "state must be unchanged", file: file, line: line)
     }
 
+    // MARK: Off the main thread
+
+    /// Once the view installs its handler, a phone's shuffle and lock rounds are computed in the background:
+    /// `autoActions` sends nothing for them at first, then sends the result when asked again, and the hand deals.
+    @MainActor
+    func testRoundsComputedInTheBackgroundAreSentWhenReady() async throws {
+        var d = Driver(2, seed: 21)
+        let worker = d.locals[d[0]]!.rounds
+        var finished = expectation(description: "shuffle computed")
+        worker.computeInBackground { finished.fulfill() }
+        try d.send(.deal, as: d[0])
+        XCTAssertEqual(d.state.deck?.phase, .shuffle(turn: 0), "nothing sent while the shuffle is computing")
+        await fulfillment(of: [finished], timeout: 10)
+        finished = expectation(description: "lock computed")
+        d.runAuto()
+        XCTAssertEqual(d.state.deck?.phase, .lock(turn: 0))
+        await fulfillment(of: [finished], timeout: 10)
+        d.runAuto()
+        XCTAssertEqual(d.state.phase, .preflop)
+        XCTAssertNotNil(d.hole(d[0]))
+        XCTAssertNotNil(d.hole(d[1]))
+    }
+
     // MARK: Information leaks
 
     func testPublicViewNeverLeaksHiddenInformation() throws {

@@ -325,10 +325,10 @@ final class ReflexAdversarialTests: ReflexTestCase {
     }
 
     func testSimonResultsShowTheSequence() {
-        XCTAssertEqual(ReflexText.reveal(.simon(sequence: [0, 3, 1, 2])), "It was 🔴 🟡 🔵 🟢")
+        XCTAssertEqual(ReflexText.reveal(.simon(sequence: [0, 3, 1, 2])), "It was Red, Yellow, Blue, Green")
         XCTAssertEqual((0..<Reflex.simonPadCount).map { ReflexText.colourName($0) }, ["Red", "Blue", "Green", "Yellow"],
                        "the dots match the pad colours")
-        XCTAssertEqual(ReflexText.simonDot(9), "⚪️")
+        XCTAssertEqual(ReflexText.simonColourName(9), "Grey")
     }
 
     func testMathStaysKidFriendly() {

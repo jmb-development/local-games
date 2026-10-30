@@ -22,7 +22,13 @@ struct DawnStage: View {
             if let victim = view.nightVictim, let player = context.player(victim) {
                 PlayerAvatarView(player: player, size: 104)
                     .grayscale(0.8)
-                    .overlay(alignment: .topTrailing) { Text("💀").font(.largeTitle).offset(x: 10, y: -10) }
+                    .overlay(alignment: .topTrailing) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.largeTitle)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .red)
+                            .offset(x: 10, y: -10)
+                    }
                 Text(victim == context.me ? "You were killed in the night" : "\(player.name) was killed in the night")
                     .font(.title2.weight(.bold))
                     .fontDesign(.rounded)
@@ -31,7 +37,10 @@ struct DawnStage: View {
                     RoleBadge(role: role, prefix: victim == context.me ? "You were" : "They were")
                 }
             } else {
-                Text("🎉").font(.system(size: 64))
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 60))
+                    .foregroundStyle(Color.green.gradient)
+                    .accessibilityHidden(true)
                 Text("Everyone survived the night!")
                     .font(.title2.weight(.bold))
                     .fontDesign(.rounded)
@@ -199,14 +208,15 @@ struct GameOverStage: View {
         let me = context.privateView
         let won = me.team != nil && me.team == view.winner
         VStack(spacing: 16) {
-            Text(view.winner?.emoji ?? "🏁")
-                .font(.system(size: 96))
+            Image(systemName: view.winner?.symbolName ?? "flag.checkered")
+                .font(.system(size: 80, weight: .semibold))
+                .foregroundStyle(Color.accentColor.gradient)
             Text(view.winner?.victoryLine ?? "Game over")
                 .font(.largeTitle.weight(.heavy))
                 .fontDesign(.rounded)
                 .multilineTextAlignment(.center)
             if me.team != nil {
-                Text(won ? "Your team won! 🎉" : "Your team lost this time.")
+                Text(won ? "Your team won!" : "Your team lost this time.")
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(.secondary)
             }

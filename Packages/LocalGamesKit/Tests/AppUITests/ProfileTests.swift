@@ -7,7 +7,7 @@ final class ProfileTests: XCTestCase {
     func testInMemoryStoreRoundTrip() async {
         let store = InMemoryProfileStore()
         XCTAssertNil(store.load())
-        let p = PlayerProfile(id: PlayerID("player-abc"), name: "Ava", avatar: "🦊", favoriteColorIndex: 3)
+        let p = PlayerProfile(id: PlayerID("player-abc"), name: "Ava", avatar: "hare.fill", favoriteColorIndex: 3)
         store.save(p)
         XCTAssertEqual(store.load(), p)
         XCTAssertEqual(store.saveCount, 1)
@@ -19,7 +19,7 @@ final class ProfileTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = UserDefaultsProfileStore(defaults: defaults, key: "profile")
         XCTAssertNil(store.load())
-        let p = PlayerProfile(id: PlayerID("player-xyz"), name: "Ben", avatar: "🐼", favoriteColorIndex: 1)
+        let p = PlayerProfile(id: PlayerID("player-xyz"), name: "Ben", avatar: "tortoise.fill", favoriteColorIndex: 1)
         store.save(p)
         XCTAssertEqual(UserDefaultsProfileStore(defaults: defaults, key: "profile").load(), p)
         // Garbage under the key reads as "no profile" rather than crashing.
@@ -43,7 +43,7 @@ final class ProfileTests: XCTestCase {
         let p = store.loadOrCreate()
         XCTAssertEqual(p.id, PlayerID("player-1"), "repair never changes identity")
         XCTAssertTrue(AvatarCatalog.defaultNames.contains(p.name))
-        XCTAssertTrue(AvatarCatalog.emoji.contains(p.avatar))
+        XCTAssertTrue(AvatarCatalog.symbols.contains(p.avatar))
         XCTAssertTrue((0..<PlayerPalette.count).contains(p.favoriteColorIndex))
         XCTAssertEqual(store.profile, p)
     }
@@ -63,9 +63,9 @@ final class ProfileTests: XCTestCase {
     }
 
     func testCatalogsAreValid() async {
-        XCTAssertGreaterThanOrEqual(AvatarCatalog.emoji.count, 40)
-        XCTAssertEqual(Set(AvatarCatalog.emoji).count, AvatarCatalog.emoji.count, "no duplicate avatars")
-        for e in AvatarCatalog.emoji { XCTAssertTrue(PlayerProfile.isValidAvatar(e), "\(e) should be a valid avatar") }
+        XCTAssertGreaterThanOrEqual(AvatarCatalog.symbols.count, 40)
+        XCTAssertEqual(Set(AvatarCatalog.symbols).count, AvatarCatalog.symbols.count, "no duplicate avatars")
+        for e in AvatarCatalog.symbols { XCTAssertTrue(PlayerProfile.isValidAvatar(e), "\(e) should be a valid avatar") }
         XCTAssertGreaterThanOrEqual(AvatarCatalog.defaultNames.count, 20)
         for n in AvatarCatalog.defaultNames {
             XCTAssertLessThanOrEqual(n.count, PlayerProfile.maxNameLength)
@@ -82,23 +82,35 @@ final class ProfileTests: XCTestCase {
     }
 
     func testAvatarValidation() async {
-        XCTAssertTrue(PlayerProfile.isValidAvatar("🦊"))
-        XCTAssertTrue(PlayerProfile.isValidAvatar("❤️"))
-        XCTAssertTrue(PlayerProfile.isValidAvatar("👩‍🚀"), "ZWJ sequences are one character")
+        XCTAssertTrue(PlayerProfile.isValidAvatar("hare.fill"))
+        XCTAssertTrue(PlayerProfile.isValidAvatar("sparkles"))
         XCTAssertFalse(PlayerProfile.isValidAvatar(""))
         XCTAssertFalse(PlayerProfile.isValidAvatar("A"))
-        XCTAssertFalse(PlayerProfile.isValidAvatar("1"), "digits are technically emoji but render as text")
-        XCTAssertFalse(PlayerProfile.isValidAvatar("🦊🐼"))
+        XCTAssertFalse(PlayerProfile.isValidAvatar("trash.fill"), "only curated symbols")
+        XCTAssertFalse(PlayerProfile.isValidAvatar("\u{1F98A}"), "emoji avatars from older builds are no longer valid")
+    }
+
+    func testOldEmojiAvatarMigratesToASymbol() async throws {
+        // A profile saved by an older build, with an emoji avatar.
+        let json = #"{"id":"player-old","name":"Ava","avatar":"\uD83E\uDD8A","favoriteColorIndex":2}"#
+        let old = try JSONDecoder().decode(PlayerProfile.self, from: Data(json.utf8))
+        let store = InMemoryProfileStore(profile: old)
+        let p = store.loadOrCreate()
+        XCTAssertTrue(PlayerAvatar.isValid(p.avatar))
+        XCTAssertEqual(p.name, "Ava")
+        XCTAssertEqual(p.favoriteColorIndex, 2)
+        XCTAssertEqual(store.profile, p, "the migrated profile is saved")
+        XCTAssertEqual(p, store.loadOrCreate(), "migration is stable")
     }
 
     func testPlayerInfoAndSessionName() async {
-        let p = PlayerProfile(id: PlayerID("player-q"), name: "Cleo", avatar: "🐸", favoriteColorIndex: 4)
-        XCTAssertEqual(p.playerInfo, PlayerInfo(id: PlayerID("player-q"), name: "Cleo", avatar: "🐸", colorIndex: 4))
+        let p = PlayerProfile(id: PlayerID("player-q"), name: "Cleo", avatar: "cat.fill", favoriteColorIndex: 4)
+        XCTAssertEqual(p.playerInfo, PlayerInfo(id: PlayerID("player-q"), name: "Cleo", avatar: "cat.fill", colorIndex: 4))
         XCTAssertEqual(p.defaultSessionName, "Cleo's game")
     }
 
     func testProfileCodableRoundTrip() async throws {
-        let p = PlayerProfile(id: PlayerID("player-z"), name: "Dev", avatar: "🦁", favoriteColorIndex: 2)
+        let p = PlayerProfile(id: PlayerID("player-z"), name: "Dev", avatar: "bird.fill", favoriteColorIndex: 2)
         XCTAssertEqual(try JSONDecoder().decode(PlayerProfile.self, from: JSONEncoder().encode(p)), p)
     }
 }

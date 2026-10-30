@@ -47,16 +47,16 @@ final class CheatTextTests: XCTestCase {
         XCTAssertEqual(CheatText.banner(view: view, me: ava, names: names), "Ben is picking cards…")
         view.phase = .challengeWindow(seconds: 6)
         view.lastPlay = Cheat.LastPlay(player: ben, count: 2, rank: .seven, wasCalled: false, number: 1)
-        XCTAssertEqual(CheatText.banner(view: view, me: ava, names: names), "Do you believe Ben? 🤔")
-        XCTAssertEqual(CheatText.banner(view: view, me: ben, names: names), "Fingers crossed… 🤞")
+        XCTAssertEqual(CheatText.banner(view: view, me: ava, names: names), "Do you believe Ben?")
+        XCTAssertEqual(CheatText.banner(view: view, me: ben, names: names), "Fingers crossed…")
         view.phase = .showdown(revealed: Card.list("7S 2C")!, liar: ben, caller: ava, takesPile: ben, pileSize: 5)
-        XCTAssertEqual(CheatText.banner(view: view, me: cleo, names: names), "Ben was bluffing! 😱")
-        XCTAssertEqual(CheatText.banner(view: view, me: ben, names: names), "You got caught! 😱")
+        XCTAssertEqual(CheatText.banner(view: view, me: cleo, names: names), "Ben was bluffing!")
+        XCTAssertEqual(CheatText.banner(view: view, me: ben, names: names), "You got caught!")
         view.phase = .showdown(revealed: Card.list("7S 7C")!, liar: nil, caller: ava, takesPile: ava, pileSize: 5)
-        XCTAssertEqual(CheatText.banner(view: view, me: cleo, names: names), "Ben told the truth! 😇")
+        XCTAssertEqual(CheatText.banner(view: view, me: cleo, names: names), "Ben told the truth!")
         view.phase = .finished
         view.winner = cleo
-        XCTAssertEqual(CheatText.banner(view: view, me: cleo, names: names), "You win! 🎉")
+        XCTAssertEqual(CheatText.banner(view: view, me: cleo, names: names), "You win!")
         XCTAssertEqual(CheatText.banner(view: view, me: ava, names: names), "Cleo wins!")
     }
 
@@ -96,7 +96,7 @@ final class CheatTextTests: XCTestCase {
         view.phase = .challengeWindow(seconds: 6)
         view.lastPlay = Cheat.LastPlay(player: ava, count: 2, rank: .seven, wasCalled: false, number: 1)
         XCTAssertEqual(CheatText.handTitle(hand: hand, view: view, me: cleo, isMyPlay: false, canCall: true),
-                       "You hold 3 Sevens — that claim can't be true! 🧐")
+                       "You hold 3 Sevens — that claim can't be true!")
         XCTAssertEqual(CheatText.handTitle(hand: Card.list("7S 2C")!, view: view, me: cleo, isMyPlay: false,
                                            canCall: true), "You hold 1 Seven")
         XCTAssertEqual(CheatText.handTitle(hand: Card.list("2C")!, view: view, me: cleo, isMyPlay: false,
@@ -121,9 +121,9 @@ final class CheatTextTests: XCTestCase {
         XCTAssertEqual(CheatText.believers(view: view), "1 of 2 believe you")
         view.phase = .playing
         XCTAssertNil(CheatText.believers(view: view))
-        XCTAssertEqual(CheatText.believed(play, me: ben, names: names), "You believe Ava 👍 — you can still call Cheat")
-        XCTAssertEqual(CheatText.badge(cards: 7), "7 🃏")
-        XCTAssertEqual(CheatText.badge(cards: 7, believes: true), "👍 7 🃏")
+        XCTAssertEqual(CheatText.believed(play, me: ben, names: names), "You believe Ava — you can still call Cheat")
+        XCTAssertEqual(CheatText.badge(cards: 7), "7 cards")
+        XCTAssertEqual(CheatText.badge(cards: 7, believes: true), "✓ 7 cards")
         XCTAssertEqual(CheatText.nextSeat(after: cleo, in: seats), ava)
         XCTAssertNil(CheatText.nextSeat(after: PlayerID("gone"), in: seats))
         XCTAssertNil(CheatText.nextSeat(after: nil, in: seats))
@@ -133,7 +133,7 @@ final class CheatTextTests: XCTestCase {
         let hand = Card.list("7S 7H 2C")!
         XCTAssertEqual(CheatText.handTitle(hand: hand, rank: .seven, isMyPlay: true), "You have 2 Sevens")
         XCTAssertEqual(CheatText.handTitle(hand: hand, rank: .two, isMyPlay: true), "You have 1 Two")
-        XCTAssertEqual(CheatText.handTitle(hand: hand, rank: .king, isMyPlay: true), "No Kings… time to bluff! 🤫")
+        XCTAssertEqual(CheatText.handTitle(hand: hand, rank: .king, isMyPlay: true), "No Kings… time to bluff!")
         XCTAssertEqual(CheatText.handTitle(hand: hand, rank: .king, isMyPlay: false), "Your hand · 3 cards")
     }
 }

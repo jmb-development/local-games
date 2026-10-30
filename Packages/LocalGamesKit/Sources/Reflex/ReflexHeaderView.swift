@@ -16,7 +16,8 @@ struct ReflexHeader: View {
         let banner = ReflexText.banner(view, status: status)
         let roundText: String = view.phase == .finished ? "All \(view.totalRounds) rounds played"
                                                         : "Round \(view.round) of \(view.totalRounds)"
-        let titleText: String = view.phase == .finished ? "🏆 Final scores" : "\(view.game.emoji) \(view.game.title)"
+        let titleText: String = view.phase == .finished ? "Final scores" : view.game.title
+        let titleSymbol: String = view.phase == .finished ? "trophy.fill" : view.game.symbol
         VStack(spacing: 8) {
             PlayerStrip(players: playersInGame, badges: badges, me: me)
             HStack(spacing: 12) {
@@ -25,7 +26,7 @@ struct ReflexHeader: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.secondary)
                         .contentTransition(.numericText())
-                    Text(titleText)
+                    Label(titleText, systemImage: titleSymbol)
                         .font(.title3.weight(.heavy))
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
@@ -117,8 +118,9 @@ struct ReflexCountdown: View {
                               size: 50, tint: tint)
             }
         } else {
-            Text(isRedLight ? "🚦" : "⏳")
-                .font(.system(size: 28))
+            Image(systemName: isRedLight ? "light.beacon.max.fill" : "hourglass")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(isRedLight ? Color.red : Color.secondary)
                 .frame(width: 50, height: 50)
                 .glassEffect(.regular, in: .circle)
                 .scaleEffect(pulse ? 1.08 : 0.95)
@@ -129,34 +131,32 @@ struct ReflexCountdown: View {
     }
 }
 
-/// Button feedback for the big custom-drawn targets: a quick squash.
-struct ReflexPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.93 : 1)
-            .brightness(configuration.isPressed ? 0.06 : 0)
-            .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
-    }
-}
-
-/// Fires `action` the instant a finger touches down (not on lift), for reaction-time games.
+/// Fires `action` the instant a finger touches down (not on lift), for every Reflex answer target: lifting a
+/// finger costs a reaction game 60–120 ms, and a Button that waits for it feels like it wants a hold.
+/// One action per touch; each new touch fires again (callers guard against double answers themselves).
 struct ReflexTouchDown: ViewModifier {
     let isEnabled: Bool
+    /// How far the target squashes while pressed.
+    var pressedScale: CGFloat = 0.97
     let action: () -> Void
-    @State private var isDown = false
+    /// A `@GestureState` resets on its own when the touch ends *or is cancelled* (a system swipe, an alert), so
+    /// a cancelled touch can never leave the target stuck pressed and deaf to the next one.
+    @GestureState private var isDown = false
 
     func body(content: Content) -> some View {
+        let pressed = isDown && isEnabled
         content
-            .scaleEffect(isDown && isEnabled ? 0.97 : 1)
-            .animation(.spring(response: 0.15, dampingFraction: 0.6), value: isDown)
+            .scaleEffect(pressed ? pressedScale : 1)
+            .brightness(pressed ? 0.06 : 0)
+            .animation(.spring(response: 0.15, dampingFraction: 0.6), value: pressed)
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
+                    .updating($isDown) { _, isDown, _ in
+                        // The first change of each touch is its touch-down.
                         guard !isDown else { return }
                         isDown = true
                         if isEnabled { action() }
                     }
-                    .onEnded { _ in isDown = false }
             )
             .accessibilityAddTraits(.isButton)
             .accessibilityAction {
@@ -168,6 +168,6 @@ struct ReflexTouchDown: ViewModifier {
 /// A player for avatars and names, with a stand-in for someone who already left.
 func reflexPlayer(_ id: PlayerID, in players: [PlayerInfo]) -> PlayerInfo {
     players.first { $0.id == id }
-        ?? PlayerInfo(id: id, name: StandingsFormatter.departedName, avatar: "👤", colorIndex: 0)
+        ?? PlayerInfo(id: id, name: StandingsFormatter.departedName, avatar: PlayerAvatar.fallback, colorIndex: 0)
 }
 #endif

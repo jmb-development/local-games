@@ -78,7 +78,7 @@ public final class AppModel {
 
     // MARK: - Profile
 
-    /// Updates and saves the profile. Invalid input falls back (empty name keeps the old one, a non-emoji avatar
+    /// Updates and saves the profile. Invalid input falls back (empty name keeps the old one, an unknown avatar
     /// keeps the old one). A session already running keeps the info it was started with; the change applies to
     /// the next session hosted or joined.
     public func updateProfile(name: String, avatar: String, favoriteColorIndex: Int? = nil) {

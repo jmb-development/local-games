@@ -62,7 +62,7 @@ final class WerewolfPresentationTests: XCTestCase {
             XCTAssertFalse(role.nightHint.isEmpty)
             XCTAssertFalse(role.blurb.isEmpty)
             XCTAssertFalse(role.symbolName.isEmpty)
-            XCTAssertFalse(role.emoji.isEmpty)
+            XCTAssertFalse(role.symbolName.isEmpty)
             indices.insert(role.paletteIndex)
             XCTAssertTrue((0..<PlayerPalette.count).contains(role.paletteIndex))
         }
@@ -151,5 +151,29 @@ final class WerewolfPresentationTests: XCTestCase {
         XCTAssertEqual(stars.count, 50)
         XCTAssertTrue(stars.allSatisfy { (0...1).contains($0.x) && (0...0.7).contains($0.y) && $0.alpha <= 1 })
         XCTAssertEqual(WerewolfStar.field(count: -1, seed: 3), [])
+    }
+
+    func testSubmissionsStayPendingUntilTheHostAnswers() throws {
+        var sim = Sim(playerCount: 6, seed: 52)
+        let wolf = sim.wolves[0], seer = sim.seer!
+        let ready = Werewolf.Submission(phaseSerial: sim.publicView().phaseSerial, action: .ready)
+        XCTAssertFalse(Werewolf.isAnswered(ready, view: sim.publicView(), me: sim.privateView(for: seer)))
+        try sim.send(.ready, as: seer)
+        XCTAssertTrue(Werewolf.isAnswered(ready, view: sim.publicView(), me: sim.privateView(for: seer)))
+        try sim.readyAll()
+        XCTAssertEqual(sim.phase, .night)
+        XCTAssertTrue(Werewolf.isAnswered(ready, view: sim.publicView(), me: sim.privateView(for: wolf)),
+                      "a new phase answers anything still pending")
+
+        // A werewolf's changed vote is answered only once the new target shows, although they acted already.
+        let targets = sim.living.filter { sim.role($0) != .werewolf }
+        try sim.send(.pick(targets[0]), as: wolf)
+        let change = Werewolf.Submission(phaseSerial: sim.publicView().phaseSerial, action: .pick(targets[1]))
+        XCTAssertFalse(Werewolf.isAnswered(change, view: sim.publicView(), me: sim.privateView(for: wolf)))
+        try sim.send(.pick(targets[1]), as: wolf)
+        XCTAssertTrue(Werewolf.isAnswered(change, view: sim.publicView(), me: sim.privateView(for: wolf)))
+
+        let call = Werewolf.Submission(phaseSerial: sim.publicView().phaseSerial, action: .endDiscussion)
+        XCTAssertFalse(Werewolf.isAnswered(call, view: sim.publicView(), me: sim.privateView(for: sim.host)))
     }
 }

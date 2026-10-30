@@ -84,7 +84,7 @@ final class ReflexPrivacyTests: ReflexTestCase {
     func testViewsStaySmallWithEightPlayersAndLongIDs() throws {
         let players = (0..<8).map { i in
             PlayerInfo(id: PlayerID("Player-\(i)-" + String(repeating: "x", count: 30)), name: "Somebody \(i)",
-                       avatar: "🦊", colorIndex: i)
+                       avatar: "hare.fill", colorIndex: i)
         }
         var sim = Sim(players: players, seed: 6)
         var largestPublic = 0, largestPrivate = 0

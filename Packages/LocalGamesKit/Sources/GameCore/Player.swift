@@ -20,20 +20,50 @@ public struct PlayerID: Hashable, Codable, Sendable, Comparable, CustomStringCon
     public static func < (a: PlayerID, b: PlayerID) -> Bool { a.rawValue < b.rawValue }
 }
 
-/// Everything the UI needs to show a player: name, emoji avatar and a palette index.
+/// Everything the UI needs to show a player: name, SF Symbol avatar and a palette index.
 public struct PlayerInfo: Hashable, Codable, Sendable, Identifiable {
     public var id: PlayerID
     public var name: String
-    /// A single emoji chosen by the player, e.g. "🦊".
+    /// The SF Symbol name of the player's avatar, one of `PlayerAvatar.symbols`, e.g. "hare.fill".
     public var avatar: String
     /// Index into `PlayerPalette` (0..<PlayerPalette.count). Assigned by the lobby so every player has a distinct colour.
     public var colorIndex: Int
 
-    public init(id: PlayerID, name: String, avatar: String = "🙂", colorIndex: Int = 0) {
+    public init(id: PlayerID, name: String, avatar: String = PlayerAvatar.fallback, colorIndex: Int = 0) {
         self.id = id
         self.name = name
         self.avatar = avatar
         self.colorIndex = colorIndex
+    }
+}
+
+/// The avatars a player can pick: SF Symbol names drawn in a circle of the player's colour.
+/// The wire format is the plain symbol name; the host replaces anything not in `symbols` with `fallback`.
+public enum PlayerAvatar {
+    /// Curated, kid-friendly symbols (animals, nature, sport, objects). All exist in SF Symbols on iOS 26.
+    public static let symbols: [String] = [
+        "hare.fill", "tortoise.fill", "cat.fill", "dog.fill", "bird.fill", "fish.fill", "lizard.fill", "ladybug.fill",
+        "ant.fill", "pawprint.fill", "teddybear.fill", "leaf.fill", "tree.fill", "carrot.fill", "star.fill", "bolt.fill",
+        "flame.fill", "moon.fill", "sun.max.fill", "crown.fill", "heart.fill", "sparkles", "cloud.fill", "snowflake",
+        "drop.fill", "music.note", "gamecontroller.fill", "airplane", "car.fill", "bicycle", "sailboat.fill",
+        "soccerball", "basketball.fill", "football.fill", "tennisball.fill", "trophy.fill", "guitars.fill",
+        "paintpalette.fill", "balloon.fill", "puzzlepiece.fill", "dice.fill", "atom",
+    ]
+
+    /// Used for unknown or invalid avatars (and players who have left).
+    public static let fallback = "person.fill"
+
+    /// True when `avatar` is one of `symbols`.
+    public static func isValid(_ avatar: String) -> Bool { symbols.contains(avatar) }
+
+    /// `avatar` if it is valid, otherwise `fallback`.
+    public static func sanitized(_ avatar: String) -> String { isValid(avatar) ? avatar : fallback }
+
+    /// A readable name for an SF Symbol, for VoiceOver: "hare.fill" → "hare", "sun.max.fill" → "sun".
+    public static func spokenName(_ symbol: String) -> String {
+        let skip: Set<String> = ["fill", "max", "circle", "square", "side", "front"]
+        let words = symbol.split(separator: ".").map(String.init).filter { !skip.contains($0) }
+        return words.isEmpty ? symbol : words.joined(separator: " ")
     }
 }
 
@@ -57,7 +87,7 @@ public extension Array where Element == PlayerInfo {
     /// Convenience used by test code and game setup.
     static func sample(_ count: Int) -> [PlayerInfo] {
         let names = ["Ava", "Ben", "Cleo", "Dev", "Eli", "Fay", "Gus", "Hal", "Ivy", "Jo"]
-        let avatars = ["🦊", "🐼", "🐸", "🦁", "🐙", "🦄", "🐯", "🐧", "🐨", "🦖"]
+        let avatars: [String] = PlayerAvatar.symbols
         return (0..<count).map { i in
             PlayerInfo(id: PlayerID("p\(i + 1)"), name: names[i % names.count],
                        avatar: avatars[i % avatars.count], colorIndex: i % PlayerPalette.count)

@@ -33,6 +33,12 @@ extension MazeChase {
         public static let blueRandomPercent = 30
         /// How far past a square's centre (in squares) a turn still counts as asked for on that square.
         public static let turnGrace = 0.45
+        /// The same, for the square the player *saw* the chomper on (`Action.turn(_:at:swipe:)`): the screen trails
+        /// the host by 0.4–0.65 squares at level-1 speed before touch latency, more than `turnGrace` covers.
+        public static let reportedTurnGrace = 1.0
+        /// Squares a swiped turn that could not be taken yet waits for an opening before it is dropped: enough to
+        /// swipe a little before a corner, not so much that a missed corner fires somewhere unexpected later.
+        public static let swipeQueueReach = 1.5
 
         /// Player speed in squares per second (about 7, a little faster each level up to level 5).
         public static func pacSpeed(level: Int) -> Double {
@@ -264,6 +270,10 @@ extension MazeChase {
     static func movePac(_ state: inout State, dt: Double) {
         let maze = Maze.classic
         var pac = state.pac
+        if let reach = pac.queuedReach, reach <= 0 {
+            pac.queued = nil   // a swipe that never found its opening: drop it rather than turn somewhere unexpected
+            pac.queuedReach = nil
+        }
         var queued = pac.queued
         var dir = pac.dir
         let moved = travel(x: &pac.x, y: &pac.y, dir: &dir, distance: Tuning.pacSpeed(level: state.level) * dt,
@@ -277,6 +287,11 @@ extension MazeChase {
         }
         pac.dir = dir
         pac.queued = queued
+        if queued == nil {
+            pac.queuedReach = nil
+        } else if let reach = pac.queuedReach {
+            pac.queuedReach = reach - moved
+        }
         if let dir { pac.facing = dir }
         if moved > 0 {
             pac.mouth = (pac.mouth + moved * Tuning.chompsPerSquare).truncatingRemainder(dividingBy: 1)
@@ -473,7 +488,7 @@ extension MazeChase {
         if !state.bonusLifeAwarded && state.score >= Tuning.bonusLifeScore {
             state.bonusLifeAwarded = true
             state.lives += 1
-            effects.append(.announce("Bonus life! ❤️"))
+            effects.append(.announce("Bonus life!"))
             effects.append(.haptic(.success, players: [state.player]))
         }
     }
@@ -503,6 +518,7 @@ extension MazeChase {
                 state.lives -= 1
                 state.frightTime = 0
                 state.pac.queued = nil
+                state.pac.queuedReach = nil
                 for g in state.ghosts.indices { state.ghosts[g].frightened = false }
                 effects.append(.haptic(.error, players: [state.player]))
                 return true

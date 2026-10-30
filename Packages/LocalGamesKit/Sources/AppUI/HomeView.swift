@@ -101,7 +101,7 @@ struct HomeView: View {
             Button {
                 editingProfile = true
             } label: {
-                Text(model.profile.avatar)
+                PlayerAvatarView(player: model.profile.playerInfo, size: 30)
             }
             .accessibilityLabel(Text("Edit profile"))
         }
@@ -129,7 +129,7 @@ struct HomeView: View {
     }
 }
 
-/// Greeting, profile chip and a playful row of emoji over a gradient that extends under the toolbar.
+/// Greeting, profile chip and a playful row of game symbols over a gradient that extends under the toolbar.
 private struct HomeHeader: View {
     let profile: PlayerProfile
     let onEditProfile: () -> Void
@@ -137,9 +137,15 @@ private struct HomeHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("🎲 🃏 🐺 🏎️ 🧠")
-                .font(.system(size: 34))
-                .accessibilityHidden(true)
+            HStack(spacing: 14) {
+                ForEach(Array(["dice.fill", "suit.club.fill", "moon.stars.fill", "flag.checkered", "square.grid.3x3.fill"]
+                    .enumerated()), id: \.offset) { i, name in
+                    Image(systemName: name)
+                        .foregroundStyle(Color(paletteIndex: i).gradient)
+                }
+            }
+            .font(.system(size: 28, weight: .semibold))
+            .accessibilityHidden(true)
             Text("Let's play!")
                 .font(.largeTitle.weight(.heavy))
                 .fontDesign(.rounded)
@@ -162,6 +168,9 @@ private struct HomeHeader: View {
                 .padding(.leading, 4)
                 .padding(.trailing, 12)
                 .padding(.vertical, 4)
+                // A plain button only hit-tests drawn content; without this, taps on the glass padding
+                // make the chip shimmer but never run the action.
+                .contentShape(.capsule)
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
@@ -214,6 +223,7 @@ private struct CategoryChips: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(minHeight: 44)
+                .contentShape(.capsule) // the whole glass chip is tappable, not just the glyphs
         }
         .buttonStyle(.plain)
         .glassEffect(isOn ? Glass.regular.tint(Color(paletteIndex: colorIndex)).interactive() : Glass.regular.interactive(),

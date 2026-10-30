@@ -3,26 +3,19 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Role art: the role's emoji on a gradient disc with its SF Symbol as a corner badge.
+/// Role art: the role's SF Symbol on a gradient disc.
 struct RoleArt: View {
     let role: Werewolf.Role
     var size: CGFloat = 116
 
     var body: some View {
         let tint = Color(paletteIndex: role.paletteIndex)
-        Text(role.emoji)
-            .font(.system(size: size * 0.5))
+        Image(systemName: role.symbolName)
+            .font(.system(size: size * 0.42, weight: .bold))
+            .foregroundStyle(Color.readableText(onPaletteIndex: role.paletteIndex))
             .frame(width: size, height: size)
             .background(tint.gradient, in: .circle)
             .overlay { Circle().strokeBorder(Color.white.opacity(0.4), lineWidth: 3) }
-            .overlay(alignment: .bottomTrailing) {
-                Image(systemName: role.symbolName)
-                    .font(.system(size: size * 0.16, weight: .bold))
-                    .foregroundStyle(tint)
-                    .frame(width: size * 0.34, height: size * 0.34)
-                    .background(Color.white, in: .circle)
-                    .shadow(color: .black.opacity(0.2), radius: 3, y: 1)
-            }
             .shadow(color: tint.opacity(0.45), radius: 14, y: 6)
             .accessibilityHidden(true)
     }
@@ -228,7 +221,7 @@ struct SeerResultsList: View {
                 .fontDesign(.rounded)
             ForEach(Array(results.reversed().enumerated()), id: \.offset) { _, result in
                 HStack(spacing: 8) {
-                    Text(result.isWerewolf ? "🐺" : "✅")
+                    SeerVerdictIcon(isWerewolf: result.isWerewolf)
                     Text(Werewolf.seerLine(result, name: context.name(result.target)))
                         .font(.callout.weight(result.isWerewolf ? Font.Weight.bold : Font.Weight.regular))
                     Spacer(minLength: 4)

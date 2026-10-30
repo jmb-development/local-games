@@ -103,6 +103,87 @@ final class DeckClientTests: XCTestCase {
     }
 }
 
+final class DeckRoundTests: XCTestCase {
+    /// Rounds taken through `dueRound` / `compute` / `record` (as the app does off the main thread) produce exactly
+    /// the deck the inline path produces with the same secrets, and each is sent once.
+    func testDeferredRoundsMatchTheInlinePath() throws {
+        let ids = ["ava", "ben", "cleo"]
+        func run(deferred: Bool) throws -> DeckProtocolState {
+            var state = DeckProtocolState(handID: "h1", players: ids, group: .testing128)
+            var clients = Array(repeating: DeckClient(), count: ids.count)
+            var rngs = (0..<ids.count).map { TestRNG(seed: UInt64(300 + $0)) }
+            for _ in 0..<50 {
+                var any = false
+                for i in ids.indices {
+                    var out: [DeckMessage] = []
+                    if deferred, let round = clients[i].dueRound(me: ids[i], state: state) {
+                        let message = round.compute()
+                        out.append(try XCTUnwrap(clients[i].record(message, for: round, state: state)))
+                        XCTAssertNil(clients[i].record(message, for: round, state: state), "sent once")
+                        XCTAssertNil(clients[i].dueRound(me: ids[i], state: state))
+                    }
+                    out += clients[i].messages(me: ids[i], state: state, deferringRounds: deferred, using: &rngs[i])
+                    for m in out { any = true; try state.apply(m, from: i) }
+                }
+                if !any { break }
+            }
+            return state
+        }
+        let deferred = try run(deferred: true)
+        XCTAssertEqual(deferred.phase, .ready)
+        XCTAssertEqual(deferred, try run(deferred: false))
+    }
+
+    /// Both players committed; it is ava's (seat 0) turn to shuffle. Returns the state and ava's client.
+    private func shuffleTurn(seed: UInt64) throws -> (DeckProtocolState, DeckClient) {
+        var state = DeckProtocolState(handID: "h1", players: ["ava", "ben"], group: .testing128)
+        var ava = DeckClient(), ben = DeckClient()
+        var rng = TestRNG(seed: seed)
+        for m in ava.messages(me: "ava", state: state, using: &rng) { try state.apply(m, from: 0) }
+        for m in ben.messages(me: "ben", state: state, using: &rng) { try state.apply(m, from: 1) }
+        return (state, ava)
+    }
+
+    /// A result that arrives after the snapshot moved on (another hand, or the round already applied) is dropped.
+    func testStaleResultsAreNotSent() throws {
+        var (state, client) = try shuffleTurn(seed: 9)
+        var rng = TestRNG(seed: 9)
+        XCTAssertEqual(state.phase, .shuffle(turn: 0))
+        XCTAssertEqual(client.messages(me: "ava", state: state, deferringRounds: true, using: &rng), [])
+        let round = try XCTUnwrap(client.dueRound(me: "ava", state: state))
+        XCTAssertNil(client.record(round.compute(), for: round, state: DeckProtocolState(handID: "h1", players: ["ava", "ben"],
+                                                                                       group: .testing128)),
+                     "not ava's turn in that snapshot")
+        let shuffle = try XCTUnwrap(client.dueRound(me: "ava", state: state))
+        let next = DeckProtocolState(handID: "h2", players: ["ava", "ben"], group: .testing128)
+        XCTAssertNil(client.record(shuffle.compute(), for: shuffle, state: next), "another hand")
+        let message = try XCTUnwrap(client.record(shuffle.compute(), for: shuffle, state: state))
+        try state.apply(message, from: 0)
+        XCTAssertEqual(state.phase, .shuffle(turn: 1))
+        XCTAssertNil(client.dueRound(me: "ava", state: state))
+        XCTAssertNil(client.record(shuffle.compute(), for: shuffle, state: state), "the shuffle is no longer asked for")
+    }
+
+    /// Without a handler the worker computes inline; with one it computes in the background, calls back on the
+    /// main actor, and then hands out the same message.
+    @MainActor
+    func testWorkerRunsInlineOrInTheBackground() async throws {
+        let (state, client) = try shuffleTurn(seed: 10)
+        let round = try XCTUnwrap(client.dueRound(me: "ava", state: state))
+        let expected = round.compute()
+        XCTAssertEqual(DeckRoundWorker().result(for: round), expected)
+
+        let worker = DeckRoundWorker()
+        let done = expectation(description: "finished")
+        worker.computeInBackground { done.fulfill() }
+        XCTAssertNil(worker.result(for: round))
+        let again = worker.result(for: round)   // still running, or (small test group) already done
+        XCTAssertTrue(again == nil || again == expected, "never started twice (the expectation would overfulfill)")
+        await fulfillment(of: [done], timeout: 10)
+        XCTAssertEqual(worker.result(for: round), expected)
+    }
+}
+
 final class CodingTests: XCTestCase {
     func roundTrip<T: Codable & Equatable>(_ value: T, file: StaticString = #filePath, line: UInt = #line) throws {
         let data = try JSONEncoder().encode(value)

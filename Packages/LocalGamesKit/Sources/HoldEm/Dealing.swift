@@ -18,6 +18,15 @@ import MentalPoker
 //   shares, publication), decrypts this player's cards into `knownCards`, and raises a dispute if a dealt card
 //   does not decrypt. ALL cryptography happens here, on the client.
 //
+// OFF THE MAIN THREAD
+// The shuffle and lock rounds are 52 big exponentiations each (≈ 0.1 s on one core, which froze the buttons and,
+// on the host, the whole session pump). `autoActions` hands them to `LocalState.rounds`: once the table view has
+// installed its handler, the worker computes the round on a background queue (spread over every core), and
+// when it is done the view runs `autoActions` again, which now finds the result and sends it. Without a handler
+// (tests, simulations) the worker computes inline, so the protocol is exactly as before. `DeckClient` still owns
+// the send-once bookkeeping: `dueRound` only offers a round that was never sent, and `record` sends a result only
+// while the current snapshot still asks for that very round.
+//
 // WHAT TRAVELS IN THE PRIVATE VIEW
 // `PrivateView.deck` is a transcript-free snapshot of the deck (`State.workDeck`) ONLY while this player has
 // protocol work (judged on the live deck):
@@ -77,6 +86,8 @@ extension HoldEm {
         var confirmedHandID: String?
         /// The last finished hand's full transcript, kept for this phone's own audit (see the top of this file).
         public internal(set) var auditDeck: DeckProtocolState?
+        /// Computes the shuffle and lock rounds; the table view moves them off the main actor (see the top).
+        public let rounds = DeckRoundWorker()
 
         public init() {}
 
@@ -106,7 +117,12 @@ extension HoldEm {
         // Never take part with a group other than the one this build expects (no downgrade to the test group).
         guard deck.group.p == configuration.group.p else { return [] }
         let id = me.rawValue
-        var out = local.deckClient.messages(me: id, state: deck).map(Action.deck)
+        var out: [Action] = []
+        if let round = local.deckClient.dueRound(me: id, state: deck), let message = local.rounds.result(for: round),
+           let ready = local.deckClient.record(message, for: round, state: deck) {
+            out.append(.deck(ready))
+        }
+        out += local.deckClient.messages(me: id, state: deck, deferringRounds: true).map(Action.deck)
         if privateView.releaseKeys, let release = local.deckClient.releaseMessage(me: id, state: deck) {
             out.append(.deck(release))
         }

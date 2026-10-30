@@ -78,15 +78,18 @@ public struct PlayerSecrets: Codable, Hashable, Sendable {
         publicPart.commitment(handID: state.handID, playerIndex: playerIndex, group: state.group)
     }
 
-    /// Round 1: encrypt every element with the main key, then apply the secret permutation.
+    /// Round 1: encrypt every element with the main key, then apply the secret permutation. The exponentiations
+    /// are independent, so they run on every core (same result as a plain map).
     public func shuffle(_ deck: [BigUInt]) -> [BigUInt] {
-        permutation.map { key.encrypt(deck[$0]) }
+        let key = key, permutation = permutation
+        return DeckMath.parallelMap(count: permutation.count) { key.encrypt(deck[permutation[$0]]) }
     }
 
-    /// Round 2: element j ↦ (x^d)^(e_j), computed as one exponentiation by d·e_j mod (p − 1).
+    /// Round 2: element j ↦ (x^d)^(e_j), computed as one exponentiation by d·e_j mod (p − 1), on every core.
     public func lock(_ deck: [BigUInt], group: MentalPokerGroup) -> [BigUInt] {
-        deck.indices.map { j in
-            deck[j].modPow(DeckMath.lockExponent(d: key.d, cardKey: cardKeys[j], group: group), group.p)
+        let d = key.d, cardKeys = cardKeys
+        return DeckMath.parallelMap(count: deck.count) { j in
+            deck[j].modPow(DeckMath.lockExponent(d: d, cardKey: cardKeys[j], group: group), group.p)
         }
     }
 
@@ -157,6 +160,87 @@ public func decryptCard(card: Int, secrets: PlayerSecrets, state: DeckProtocolSt
     return DeckMath.decrypt(state.deck[card], keys: keys, group: state.group, cardCount: state.cardCount)
 }
 
+extension DeckMath {
+    /// `(0..<count).map(transform)`, with the calls spread over every core (DispatchQueue.concurrentPerform).
+    /// Each slot is written exactly once, so the result is the same as the sequential map.
+    static func parallelMap(count: Int, _ transform: (Int) -> BigUInt) -> [BigUInt] {
+        guard count > 1 else { return (0..<max(0, count)).map(transform) }
+        return [BigUInt](unsafeUninitializedCapacity: count) { buffer, initialized in
+            let base = buffer.baseAddress!
+            DispatchQueue.concurrentPerform(iterations: count) { (base + $0).initialize(to: transform($0)) }
+            initialized = count
+        }
+    }
+}
+
+// MARK: - Heavy rounds off the main thread
+
+/// A shuffle or lock round this player owes: 52 big exponentiations (~30 ms and ~110 ms on one core), packaged
+/// with everything it needs so it can be computed on a background thread. Get one from `DeckClient.dueRound`,
+/// compute it, and hand the result back through `DeckClient.record` (which keeps the send-once bookkeeping).
+public struct DeckRound: Sendable {
+    public enum Kind: String, Sendable { case shuffle, lock }
+
+    public let kind: Kind
+    public let handID: String
+    /// The deck the round was computed from (the host's snapshot when it became this player's turn).
+    public let input: [BigUInt]
+    let secrets: PlayerSecrets
+    let group: MentalPokerGroup
+
+    /// Unique per hand and round.
+    public var id: String { "\(handID)#\(kind.rawValue)" }
+
+    /// The message to send. Pure and slow: call it off the main thread.
+    public func compute() -> DeckMessage {
+        switch kind {
+        case .shuffle: return .shuffledDeck(secrets.shuffle(input))
+        case .lock: return .lockedDeck(secrets.lock(input, group: group))
+        }
+    }
+}
+
+/// Computes `DeckRound`s for a client. Without a completion handler (tests, tools) `result(for:)` computes inline,
+/// exactly like before; once `computeInBackground` installs one, it starts the round on a background queue, returns
+/// nil, and calls the handler on the main actor when the result is ready (the client then asks again).
+/// A reference type so a game's `LocalState` can share it with the view that installs the handler.
+public final class DeckRoundWorker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var onFinish: (@MainActor @Sendable () -> Void)?
+    private var running: Set<String> = []
+    private var finished: [String: DeckMessage] = [:]
+
+    public init() {}
+
+    /// From now on compute rounds on a background queue and call `onFinish` on the main actor after each one.
+    public func computeInBackground(onFinish: @escaping @MainActor @Sendable () -> Void) {
+        lock.withLock { self.onFinish = onFinish }
+    }
+
+    /// The round's message if it is ready (computing it inline when there is no handler); otherwise starts it
+    /// once in the background and returns nil.
+    public func result(for round: DeckRound) -> DeckMessage? {
+        let (ready, handler, start) = lock.withLock { () -> (DeckMessage?, (@MainActor @Sendable () -> Void)?, Bool) in
+            if let done = finished[round.id] { return (done, nil, false) }
+            guard let onFinish else { return (nil, nil, false) }
+            return (nil, onFinish, running.insert(round.id).inserted)
+        }
+        if let ready { return ready }
+        guard let handler else { return round.compute() }
+        guard start else { return nil }   // already on its way
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            let message = round.compute()
+            lock.withLock {
+                running.remove(round.id)
+                finished = finished.filter { $0.key.hasPrefix(round.handID + "#") }   // drop earlier hands
+                finished[round.id] = message
+            }
+            Task { @MainActor in handler() }
+        }
+        return nil
+    }
+}
+
 // MARK: - DeckClient
 
 /// Ready-made client-side driver to keep in a game's `LocalState`. It creates fresh secrets for each hand
@@ -179,24 +263,26 @@ public struct DeckClient: Codable, Hashable, Sendable {
     /// An empty client; secrets are created on the first `messages` call for a hand.
     public init() {}
 
-    /// Messages to send for `state`, using the system's secure RNG for new secrets.
-    public mutating func messages(me: String, state: DeckProtocolState) -> [DeckMessage] {
+    /// Messages to send for `state`, using the system's secure RNG for new secrets. With `deferringRounds`, a
+    /// shuffle or lock round is left out: the caller computes it via `dueRound` / `record` (off the main thread).
+    public mutating func messages(me: String, state: DeckProtocolState, deferringRounds: Bool = false) -> [DeckMessage] {
         var rng = SystemRandomNumberGenerator()
-        return messages(me: me, state: state, using: &rng)
+        return messages(me: me, state: state, deferringRounds: deferringRounds, using: &rng)
     }
 
     /// Messages to send for `state` (each step at most once per hand). `rng` is only used for new secrets.
     public mutating func messages<R: RandomNumberGenerator>(me: String, state: DeckProtocolState,
+                                                            deferringRounds: Bool = false,
                                                             using rng: inout R) -> [DeckMessage] {
         guard let index = prepare(me: me, state: state, using: &rng), let secrets else { return [] }
         // Skip recomputing a whole round (52 exponentiations) that was already sent while the view is stale.
-        let alreadySentRound: Bool
+        let skipRound: Bool
         switch state.phase {
-        case .shuffle: alreadySentRound = sent.contains("shuffle")
-        case .lock: alreadySentRound = sent.contains("lock")
-        default: alreadySentRound = false
+        case .shuffle: skipRound = deferringRounds || sent.contains("shuffle")
+        case .lock: skipRound = deferringRounds || sent.contains("lock")
+        default: skipRound = false
         }
-        var out = alreadySentRound ? []
+        var out = skipRound ? []
             : pendingMessages(for: index, state: state, secrets: secrets).filter { !sent.contains($0.dedupKey) }
         for card in state.requests.keys.sorted() where knownCards[card] == nil && state.disputes[card] == nil
             && !sent.contains("dispute:\(card)") && !state.unreadableCards.contains(card)
@@ -218,6 +304,31 @@ public struct DeckClient: Codable, Hashable, Sendable {
             out.append(release)
         }
         return out
+    }
+
+    /// The shuffle or lock round this player must send now for `state` and has not sent yet, ready to compute
+    /// elsewhere. Nil when none is due, or before `messages` has set this hand up (secrets are made at commit).
+    public func dueRound(me: String, state: DeckProtocolState) -> DeckRound? {
+        guard let index = state.index(of: me), handID == state.handID, playerIndex == index, let secrets,
+              secrets.fits(state) else { return nil }
+        let kind: DeckRound.Kind
+        switch state.phase {
+        case let .shuffle(turn) where turn == index: kind = .shuffle
+        case let .lock(turn) where turn == index: kind = .lock
+        default: return nil
+        }
+        guard !sent.contains(kind.rawValue) else { return nil }
+        return DeckRound(kind: kind, handID: state.handID, input: state.deck, secrets: secrets, group: state.group)
+    }
+
+    /// Takes the computed `message` for `round` and returns it to send — once, and only while `state` still asks
+    /// for exactly that round (same hand, same turn, same input deck); otherwise nil.
+    public mutating func record(_ message: DeckMessage, for round: DeckRound, state: DeckProtocolState) -> DeckMessage? {
+        guard let me = playerIndex.flatMap({ state.players.indices.contains($0) ? state.players[$0] : nil }),
+              let due = dueRound(me: me, state: state), due.id == round.id, due.input == round.input,
+              message.dedupKey == round.kind.rawValue else { return nil }
+        sent.insert(message.dedupKey)
+        return message
     }
 
     /// The `.releaseKeys` message for folding out of the deal (at most once per hand).

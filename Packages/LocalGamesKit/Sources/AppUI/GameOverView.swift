@@ -22,8 +22,9 @@ struct GameOverView: View {
         let iWon = rows.contains { $0.isMe && $0.isWinner }
         ScrollView {
             VStack(spacing: 20) {
-                Text(game.info.emoji)
-                    .font(.system(size: 56))
+                Image(systemName: game.info.symbol)
+                    .font(.system(size: 52, weight: .semibold))
+                    .foregroundStyle(AppTheme.color(for: game.info).gradient)
                     .accessibilityHidden(true)
                 Text(StandingsFormatter.headline(for: result, players: roster))
                     .font(.largeTitle.weight(.heavy))
@@ -135,7 +136,11 @@ private struct PodiumView: View {
                         .fontDesign(.rounded)
                         .lineLimit(1)
                     VStack(spacing: 2) {
-                        Text(row.medal ?? row.rankText).font(.title)
+                        if let medal = row.medal {
+                            MedalView(medal, size: 30)
+                        } else {
+                            Text(row.rankText).font(.title.weight(.bold)).fontDesign(.rounded)
+                        }
                         if let score = row.scoreText {
                             Text(score).font(.caption.weight(.bold)).monospacedDigit()
                         }

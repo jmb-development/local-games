@@ -166,7 +166,7 @@ final class ReflexPresentationTests: XCTestCase {
         XCTAssertEqual(ranked.map(\.line.player.rawValue), ["b", "a", "c"])
         XCTAssertEqual(ReflexText.reveal(.quickMath(question: "7 + 5", options: [11, 12], answerIndex: 1)), "7 + 5 = 12")
         XCTAssertEqual(ReflexText.reveal(.colourWord(.init(word: 0, ink: 1, options: [0, 1, 2, 3]))), "The ink was Blue")
-        XCTAssertEqual(ReflexText.reveal(.oddOneOut(.init(common: "🐶", odd: "🐺", oddIndex: 3))), "The odd one was 🐺")
+        XCTAssertEqual(ReflexText.reveal(.oddOneOut(.init(common: "star.fill", odd: "star.leadinghalf.filled", oddIndex: 3))), "The odd one was the half star")
         XCTAssertNil(ReflexText.reveal(nil))
         XCTAssertEqual(ReflexText.colourName(3), "Yellow")
     }
