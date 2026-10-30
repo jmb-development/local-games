@@ -87,8 +87,8 @@ public struct CarParams: Hashable, Codable, Sendable {
 /// same result, so the host can run it in `reduce` and clients can run it for prediction.
 ///
 /// Per step: (1) speed moves toward the throttle's target speed (`throttle × maxSpeed`, or `× maxReverseSpeed` when
-/// negative) using `acceleration` to speed up, `brake` when the throttle opposes the motion (stopping exactly at 0
-/// before reversing), and `drag` when coasting/easing off; (2) heading turns by
+/// negative) using `acceleration` to speed up, `brake × |throttle|` (at least `drag`) when the throttle opposes the
+/// motion (stopping exactly at 0 before reversing), and `drag` when coasting/easing off; (2) heading turns by
 /// `steer × turnRate × clamp(speed / fullTurnSpeed, -1, 1) × dt` (reversing inverts steering, like a real car);
 /// (3) position advances along the new heading by `speed × dt`.
 public enum CarModel {
@@ -114,12 +114,15 @@ public enum CarModel {
     /// The speed after `dt` seconds with the given throttle (see the type's documentation for the rules).
     public static func newSpeed(_ speed: Double, throttle: Double, params: CarParams, dt: Double) -> Double {
         guard dt > 0, dt.isFinite else { return speed }
+        let throttle = CarInput.clampAxis(throttle)
         let current = speed.isFinite ? speed : 0
         let target = throttle >= 0 ? throttle * params.maxSpeed : throttle * params.maxReverseSpeed
 
-        // Throttle against the direction of motion: brake, stopping exactly at zero this step.
-        if current > 0 && throttle < 0 { return max(current - params.brake * dt, 0) }
-        if current < 0 && throttle > 0 { return min(current + params.brake * dt, 0) }
+        // Throttle against the direction of motion: brake (in proportion to the pedal, never weaker than coasting),
+        // stopping exactly at zero this step.
+        let braking = max(params.brake * abs(throttle), params.drag) * dt
+        if current > 0 && throttle < 0 { return max(current - braking, 0) }
+        if current < 0 && throttle > 0 { return min(current + braking, 0) }
 
         if current == target { return current }
         let speedingUp = abs(target) > abs(current) && (throttle != 0)

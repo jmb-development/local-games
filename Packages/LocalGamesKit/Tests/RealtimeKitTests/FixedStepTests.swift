@@ -96,7 +96,7 @@ final class FixedStepTests: XCTestCase {
         XCTAssertEqual(calls.map(\.1), [0.25, 0.25])
         XCTAssertEqual(alpha, 0.4, accuracy: 1e-9)
         s.advance(by: 0.4) { tick, _ in calls.append((tick, 0)) }
-        XCTAssertEqual(calls.map(\.0), [0, 1, 2])
+        XCTAssertEqual(calls.map(\.0), [0, 1, 2, 3], "0.1 left over + 0.4 = two more steps")
     }
 
     func testResetAndCodable() throws {
