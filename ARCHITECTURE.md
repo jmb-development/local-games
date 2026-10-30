@@ -26,7 +26,8 @@ scripts/test.sh                runs the whole suite on Linux
 
 ## Platform and design language
 
-- **Minimum deployment target: iOS 26.0. Designed for iOS 27** (the current release). Built with Xcode 26 or later.
+- **Minimum deployment target: iOS 26.0. Designed for iOS 27** (the current release). Build with Xcode 27 (iOS 27 SDK);
+  Xcode 26 also works as long as no `#available(iOS 27, *)` code paths exist in the tree.
 - iOS 26 introduced Apple's **Liquid Glass** design. Use it on purpose: system toolbars, tab bars, sheets and alerts pick it
   up automatically when built with the iOS 26 SDK; for custom floating controls use `.glassEffect(_:in:)`,
   `GlassEffectContainer`, `.buttonStyle(.glass)` / `.glassProminent`, `.safeAreaBar(edge:)` for bottom action bars,

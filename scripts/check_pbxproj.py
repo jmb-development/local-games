@@ -16,8 +16,11 @@ project.pbxproj is parsed with the small OpenStep-plist parser below. Checks:
     PBXBuildFile in the Frameworks phase; the XCLocalSwiftPackageReference is in the project's packageReferences
     and points at a directory with a Package.swift that declares that library product;
   * every file reference / group path exists on disk relative to the project;
-  * required build settings; Info.plist, entitlements, asset catalog, shared scheme, workspace, the app's Swift
-    entry point and App/project.yml agree with the project.
+  * no file or package product is built twice by one target;
+  * required build settings; Info.plist, entitlements, privacy manifest, asset catalog (or an Icon Composer
+    AppIcon.icon), shared scheme, workspace, the app's Swift entry point and App/project.yml agree with the project.
+  * the settings the README tells you to change in Xcode (team, bundle id, version, build number) are only
+    format-checked, so the checker stays green after you follow the README.
 Exit status 0 when everything passes, 1 otherwise.
 """
 import json
@@ -231,6 +234,16 @@ FORMAT_SETTINGS = {
 # Swift 6 settings must sit on the app target so they never apply to anything else.
 TARGET_LEVEL_ONLY = ["SWIFT_VERSION", "SWIFT_APPROACHABLE_CONCURRENCY", "SWIFT_DEFAULT_ACTOR_ISOLATION"]
 
+PRIVACY_MANIFEST = "PrivacyInfo.xcprivacy"
+# Required-reason API categories and the reason codes Apple documents for each (TN: "Describing use of required
+# reason API"). A typo in a code means App Store Connect treats the API as undeclared.
+PRIVACY_REASONS = {
+    "NSPrivacyAccessedAPICategoryUserDefaults": {"CA92.1", "1C8F.1", "C56D.1", "AC6B.1"},
+    "NSPrivacyAccessedAPICategorySystemBootTime": {"35F9.1", "8FFB.1", "3D61.1"},
+    "NSPrivacyAccessedAPICategoryFileTimestamp": {"DDA9.1", "C617.1", "3B52.1", "0A2A.1"},
+    "NSPrivacyAccessedAPICategoryDiskSpace": {"85F4.1", "E174.1", "7D9E.1", "B728.1"},
+    "NSPrivacyAccessedAPICategoryActiveKeyboards": {"3EC4.1", "54BD.1"},
+}
 LOCAL_NETWORK_TEXT = "Local Games connects to nearby phones so you can play together without internet."
 XCODE_PROVIDED_VARS = {"EXECUTABLE_NAME", "PRODUCT_BUNDLE_PACKAGE_TYPE", "DEVELOPMENT_LANGUAGE", "PRODUCT_NAME",
                        "PRODUCT_MODULE_NAME", "TARGET_NAME"}
@@ -314,7 +327,7 @@ class Checker:
             parser = Parser(self.text)
             self.root = parser.parse()
             self.annotations = parser.annotations
-        except (ParseError, IndexError) as e:
+        except (ParseError, IndexError, RecursionError) as e:
             self.check(False, f"project.pbxproj does not parse: {e}")
             return self
         self.check(True, "project.pbxproj parses as an OpenStep plist with unique keys")
@@ -323,7 +336,7 @@ class Checker:
         steps = [self.check_ids, self.check_project, self.check_config_lists, self.check_targets,
                  self.check_build_phases, self.check_package, self.check_groups_and_paths,
                  self.check_package_folder_reference, self.check_reachability, self.check_comments, self.check_settings, self.check_info_plist,
-                 self.check_entitlements, self.check_assets, self.check_scheme, self.check_workspace,
+                 self.check_entitlements, self.check_privacy_manifest, self.check_assets, self.check_scheme, self.check_workspace,
                  self.check_app_source, self.check_project_yml]
         for step in steps:
             try:
@@ -338,8 +351,8 @@ class Checker:
         ok = self.check(isinstance(r, dict), "root is a dictionary")
         ok = ok and self.check(r.get("archiveVersion") == "1", "archiveVersion is 1")
         ok = ok and self.check(isinstance(r.get("classes"), dict), "classes is a dictionary")
-        ov = r.get("objectVersion", "")
-        ok = ok and self.check(ov.isdigit() and int(ov) >= 56, f"objectVersion {ov!r} is 56 or newer")
+        ov = r.get("objectVersion", "") if ok else ""
+        ok = ok and self.check(isinstance(ov, str) and ov.isdigit() and int(ov) >= 56, f"objectVersion {ov!r} is 56 or newer")
         ok = ok and self.check(isinstance(r.get("objects"), dict) and r["objects"], "objects is a non-empty dictionary")
         if ok:
             self.objects = r["objects"]
@@ -468,14 +481,20 @@ class Checker:
         if self.app_target_id is None:
             return
         app = self.objects[self.app_target_id]
-        in_phase = {}
+        in_phase, built = {}, []
         for ph in app.get("buildPhases", []):
             kind = self.objects.get(ph, {}).get("isa")
             for bf in self.objects.get(ph, {}).get("files", []):
                 ref = self.objects.get(bf, {}).get("fileRef") or self.objects.get(bf, {}).get("productRef")
                 in_phase.setdefault(kind, []).append(self.display_name(ref))
+                built.append(ref)
+        twice = sorted(set(f"{self.display_name(r)} ({r})" for r in built if built.count(r) > 1))
+        self.check(not twice, f"{APP_TARGET} builds/links/copies each file or product once (more than once: {twice})")
         self.check("LocalGamesApp.swift" in in_phase.get("PBXSourcesBuildPhase", []), "LocalGamesApp.swift is compiled (Sources phase)")
         self.check("Assets.xcassets" in in_phase.get("PBXResourcesBuildPhase", []), "Assets.xcassets is in the Resources phase")
+        self.check(PRIVACY_MANIFEST in in_phase.get("PBXResourcesBuildPhase", []),
+                   f"{PRIVACY_MANIFEST} is in the Resources phase (copied to the app bundle root)")
+        self.resources = in_phase.get("PBXResourcesBuildPhase", [])
         everywhere = [n for names in in_phase.values() for n in names]
         self.check("Info.plist" not in everywhere, "Info.plist is not in any build phase (it is processed via INFOPLIST_FILE)")
         self.check(not any(str(n).endswith(".entitlements") for n in everywhere), "the entitlements file is not in any build phase")
@@ -723,6 +742,31 @@ class Checker:
         except Exception as e:
             self.check(False, f"entitlements file parses: {e}")
 
+    def check_privacy_manifest(self):
+        path = os.path.join(self.source_root, "LocalGames", PRIVACY_MANIFEST)
+        try:
+            with open(path, "rb") as f:
+                manifest = plistlib.load(f)
+        except Exception as e:
+            self.check(False, f"{PRIVACY_MANIFEST} parses: {e}")
+            return
+        self.check(isinstance(manifest, dict), f"{PRIVACY_MANIFEST} is a plist dictionary")
+        if not isinstance(manifest, dict):
+            return
+        self.check(manifest.get("NSPrivacyTracking") is False, f"{PRIVACY_MANIFEST}: NSPrivacyTracking is false")
+        self.check(manifest.get("NSPrivacyTrackingDomains") == [], f"{PRIVACY_MANIFEST}: no tracking domains")
+        self.check(isinstance(manifest.get("NSPrivacyCollectedDataTypes"), list),
+                   f"{PRIVACY_MANIFEST}: NSPrivacyCollectedDataTypes is an array")
+        apis = manifest.get("NSPrivacyAccessedAPITypes")
+        self.check(isinstance(apis, list), f"{PRIVACY_MANIFEST}: NSPrivacyAccessedAPITypes is an array")
+        for entry in apis if isinstance(apis, list) else []:
+            category = entry.get("NSPrivacyAccessedAPIType") if isinstance(entry, dict) else None
+            reasons = entry.get("NSPrivacyAccessedAPITypeReasons") if isinstance(entry, dict) else None
+            allowed = PRIVACY_REASONS.get(category, set())
+            self.check(category in PRIVACY_REASONS and isinstance(reasons, list) and reasons
+                       and all(r in allowed for r in reasons),
+                       f"{PRIVACY_MANIFEST}: {category} has valid reason codes (found {reasons})")
+
     def _json(self, path):
         try:
             with open(path, encoding="utf-8") as f:
@@ -736,7 +780,13 @@ class Checker:
         top = self._json(os.path.join(catalog, "Contents.json"))
         self.check(top is not None and top.get("info", {}).get("version") == 1, "Assets.xcassets/Contents.json has info.version 1")
         icon_name = self.effective["Debug"].get("ASSETCATALOG_COMPILER_APPICON_NAME")
-        icon = self._json(os.path.join(catalog, f"{icon_name}.appiconset", "Contents.json"))
+        iconset = os.path.join(catalog, f"{icon_name}.appiconset")
+        icon_composer = f"{icon_name}.icon"
+        has_icon_file = icon_composer in getattr(self, "resources", [])
+        self.check(os.path.isdir(iconset) or has_icon_file,
+                   f"app icon {icon_name!r} exists: {icon_name}.appiconset in Assets.xcassets, or an Icon Composer "
+                   f"{icon_composer} in the Resources phase")
+        icon = self._json(os.path.join(iconset, "Contents.json")) if os.path.isdir(iconset) else None
         if icon is not None:
             images = icon.get("images", [])
             self.check(any(i.get("idiom") == "universal" and i.get("platform") == "ios" and i.get("size") == "1024x1024"
@@ -820,6 +870,11 @@ class Checker:
                    f"project.yml declares the {APP_TARGET} iOS application target")
         target = self.configs(self.objects[self.app_target_id])["Debug"]
         for key, value in target.items():
+            if key in FORMAT_SETTINGS:
+                # The README tells the user to change these in Xcode (team, bundle id, version, build number),
+                # so the two files are allowed to differ; regenerating from project.yml resets them.
+                self.check(re.search(r"^\s+" + key + r":", yml, re.M), f"project.yml target sets {key}")
+                continue
             if isinstance(value, list):
                 block = re.search(r"^(\s+)" + key + r":\s*\n((?:\1  - .*\n)+)", yml, re.M)
                 got = [v.strip().strip('"') for v in re.findall(r"- (.*)", block.group(2))] if block else None
@@ -876,17 +931,57 @@ def self_test(xcodeproj):
         ("Info.plist in Resources", (f"{by_id('0B')} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {by_id('07')}",
                                      f"{by_id('0B')} /* Info.plist in Resources */ = {{isa = PBXBuildFile; fileRef = {by_id('08')}"),
          "Info.plist is not in any build phase"),
+        ("same file compiled twice",
+         [(f"{by_id('0A')} /* LocalGamesApp.swift in Sources */,\n",
+           f"{by_id('0A')} /* LocalGamesApp.swift in Sources */,\n\t\t\t\t{by_id('9A')} /* LocalGamesApp.swift in Sources */,\n"),
+          ("/* End PBXBuildFile section */",
+           f"\t\t{by_id('9A')} /* LocalGamesApp.swift in Sources */ = {{isa = PBXBuildFile; "
+           f"fileRef = {by_id('06')} /* LocalGamesApp.swift */; }};\n/* End PBXBuildFile section */")], "more than once"),
+        ("privacy manifest not copied", (f"\t\t\t\t{by_id('1C')} /* PrivacyInfo.xcprivacy in Resources */,\n", ""),
+         "PrivacyInfo.xcprivacy is in the Resources phase"),
+        ("objectVersion is not a number", ("objectVersion = 56;", "objectVersion = (56);"), "objectVersion"),
+    ]
+    # Edits the README tells the user to make in Xcode: the checker must stay green after each one.
+    allowed_edits = [
+        ("team chosen in Signing & Capabilities", ('DEVELOPMENT_TEAM = "";', "DEVELOPMENT_TEAM = ABCDE12345;")),
+        ("bundle id changed", ("com.jmb.localgames", "com.yourname.localgames")),
+        ("build number bumped", ("CURRENT_PROJECT_VERSION = 1;", "CURRENT_PROJECT_VERSION = 2;")),
+        ("version bumped", ("MARKETING_VERSION = 1.0;", "MARKETING_VERSION = 1.1;")),
+        ("package 'Packages' group deleted in Xcode",
+         (f"\t\t\t\t{by_id('19')} /* Packages */,\n", "")),
+        ("product dependency written with a package key",
+         ("isa = XCSwiftPackageProductDependency;\n",
+          f"isa = XCSwiftPackageProductDependency;\n\t\t\tpackage = {by_id('17')} /* XCLocalSwiftPackageReference \"../Packages/LocalGamesKit\" */;\n")),
     ]
     failed = []
-    for name, (old, new), needle in mutations:
-        if good.count(old) < 1:
-            failed.append(f"{name}: mutation anchor not found: {old!r}")
+    for name, edits, needle in mutations:
+        mutated, missing = good, None
+        for old, new in edits if isinstance(edits, list) else [edits]:
+            if mutated.count(old) < 1:
+                missing = old
+                break
+            mutated = mutated.replace(old, new, 1)
+        if missing is not None:
+            failed.append(f"{name}: mutation anchor not found: {missing!r}")
             continue
-        bad = Checker(xcodeproj, good.replace(old, new, 1)).run()
+        bad = Checker(xcodeproj, mutated).run()
         if not any(needle in m for m in bad.failures):
             failed.append(f"{name}: expected a failure mentioning {needle!r}, got {bad.failures}")
         else:
             print(f"  caught: {name}")
+    for name, (old, new) in allowed_edits:
+        if good.count(old) < 1:
+            failed.append(f"{name}: edit anchor not found: {old!r}")
+            continue
+        edited = good.replace(old, new)
+        if name.startswith("package 'Packages' group deleted"):
+            edited = re.sub(r"\t\t" + by_id("19") + r" /\* Packages \*/ = \{.*?\n\t\t\};\n", "", edited, flags=re.S)
+            edited = re.sub(r"\t\t" + by_id("1A") + r" /\* LocalGamesKit \*/ = \{[^\n]*\n", "", edited)
+        result = Checker(xcodeproj, edited).run()
+        if result.failures:
+            failed.append(f"{name}: expected no failures, got {result.failures}")
+        else:
+            print(f"  allowed: {name}")
     # Parser unit checks.
     parsed = Parser('// !$*UTF8*$!\n{ a = "x\\"y"; b = ( c, "d e", ); /* note */ f = g /* label */; }').parse()
     if parsed != {"a": 'x"y', "b": ["c", "d e"], "f": "g"}:
@@ -894,7 +989,8 @@ def self_test(xcodeproj):
     if failed:
         print("SELF-TEST FAILED:\n  " + "\n  ".join(failed))
         return 1
-    print(f"self-test passed: {len(mutations)} corruptions caught, baseline clean ({len(baseline.results)} checks)")
+    print(f"self-test passed: {len(mutations)} corruptions caught, {len(allowed_edits)} README edits accepted, "
+          f"baseline clean ({len(baseline.results)} checks)")
     return 0
 
 

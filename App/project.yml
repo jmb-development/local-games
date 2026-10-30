@@ -4,7 +4,10 @@
 # gets damaged, regenerate it with ../scripts/regen-xcodeproj.sh (runs `xcodegen generate` in this folder).
 # scripts/check_pbxproj.py checks that the key settings here match the .xcodeproj, so edit both together.
 #
-# Minimum deployment target iOS 26.0, designed for iOS 27. Build with Xcode 26 or later.
+# Minimum deployment target iOS 26.0, designed for iOS 27. Build with Xcode 27 (Xcode 26 also works while the
+# package uses no iOS 27-only API). PRODUCT_BUNDLE_IDENTIFIER, DEVELOPMENT_TEAM, MARKETING_VERSION and
+# CURRENT_PROJECT_VERSION are expected to differ once you change them in Xcode; regenerating resets them to the
+# values below.
 name: LocalGames
 
 options:
@@ -97,8 +100,8 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "26.0"
-    # LocalGamesApp.swift (Sources), Assets.xcassets (Resources); Info.plist and the entitlements file are
-    # referenced by build settings only and XcodeGen keeps them out of the build phases.
+    # LocalGamesApp.swift (Sources), Assets.xcassets and PrivacyInfo.xcprivacy (Resources); Info.plist and the
+    # entitlements file are referenced by build settings only and XcodeGen keeps them out of the build phases.
     sources:
       - path: LocalGames
     dependencies:
