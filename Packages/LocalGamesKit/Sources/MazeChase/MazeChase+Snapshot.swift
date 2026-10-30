@@ -1,0 +1,181 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+extension MazeChase {
+    /// How a ghost is drawn.
+    public enum GhostLook: Int, Codable, Sendable, Hashable {
+        case normal = 0
+        /// Blue and edible (flashes white near the end; see `MazeChase.isFlashing(fright:)`).
+        case frightened = 1
+        /// Eaten: only the eyes, heading home.
+        case eyes = 2
+    }
+
+    /// The player's chomper in a snapshot. Encoded as `[x, y, dir, mouth]`.
+    public struct PacView: Codable, Sendable, Equatable {
+        public var x: Double
+        public var y: Double
+        public var dir: Direction
+        /// Chomp phase in `[0, 1)`: 0 closed, 0.5 wide open.
+        public var mouth: Double
+
+        public init(x: Double, y: Double, dir: Direction, mouth: Double) {
+            self.x = x
+            self.y = y
+            self.dir = dir
+            self.mouth = mouth
+        }
+
+        public init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            x = try c.decode(Double.self)
+            y = try c.decode(Double.self)
+            dir = try c.decode(Direction.self)
+            mouth = try c.decode(Double.self)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.unkeyedContainer()
+            try c.encode(x)
+            try c.encode(y)
+            try c.encode(dir)
+            try c.encode(mouth)
+        }
+    }
+
+    /// One ghost in a snapshot. Encoded as `[x, y, look, kind, dir]`.
+    public struct GhostView: Codable, Sendable, Equatable {
+        public var x: Double
+        public var y: Double
+        public var look: GhostLook
+        public var kind: GhostKind
+        public var dir: Direction
+
+        public init(x: Double, y: Double, look: GhostLook, kind: GhostKind, dir: Direction) {
+            self.x = x
+            self.y = y
+            self.look = look
+            self.kind = kind
+            self.dir = dir
+        }
+
+        public init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            x = try c.decode(Double.self)
+            y = try c.decode(Double.self)
+            look = try c.decode(GhostLook.self)
+            kind = try c.decode(GhostKind.self)
+            dir = try c.decode(Direction.self)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.unkeyedContainer()
+            try c.encode(x)
+            try c.encode(y)
+            try c.encode(look)
+            try c.encode(kind)
+            try c.encode(dir)
+        }
+    }
+
+    /// Seconds per simulation step: the spacing of `PublicView.tick` (pass it as `SnapshotBuffer.tickInterval`).
+    public static var stepInterval: Double { 1 / Tuning.simulationRate }
+
+    // MARK: Client-side helpers (rendering and input; no game rules)
+
+    /// Snapshot interpolation for `SnapshotBuffer.sample`: positions glide from `a` to `b` (the short way through
+    /// the tunnel; teleports such as a respawn snap), everything else comes from the newer snapshot `b`.
+    public static func interpolate(_ a: PublicView, _ b: PublicView, _ t: Double) -> PublicView {
+        let maze = Maze.classic
+        var out = b
+        let p = lerpPosition(maze, ax: a.pac.x, ay: a.pac.y, bx: b.pac.x, by: b.pac.y, t)
+        out.pac.x = p.x
+        out.pac.y = p.y
+        out.pac.mouth = lerpPhase(a.pac.mouth, b.pac.mouth, t)
+        if a.ghosts.count == b.ghosts.count {
+            for i in b.ghosts.indices where a.ghosts[i].kind == b.ghosts[i].kind {
+                let g = lerpPosition(maze, ax: a.ghosts[i].x, ay: a.ghosts[i].y,
+                                     bx: b.ghosts[i].x, by: b.ghosts[i].y, t)
+                out.ghosts[i].x = g.x
+                out.ghosts[i].y = g.y
+            }
+        }
+        if a.phase == b.phase {
+            out.phaseTime = Easing.lerp(a.phaseTime, b.phaseTime, t)
+        }
+        out.fright = Easing.lerp(a.fright, b.fright, t)
+        return out
+    }
+
+    /// Wrap-aware position interpolation. A jump of more than 2 squares is a teleport: show `b` at once.
+    static func lerpPosition(_ maze: Maze, ax: Double, ay: Double, bx: Double, by: Double,
+                             _ t: Double) -> (x: Double, y: Double) {
+        let dx = maze.wrappedDX(from: ax, to: bx)
+        let dy = by - ay
+        guard abs(dx) + abs(dy) <= 2 else { return (bx, by) }
+        return (maze.wrapX(ax + dx * t), ay + dy * t)
+    }
+
+    /// Interpolates a `[0, 1)` cyclic phase forwards.
+    static func lerpPhase(_ a: Double, _ b: Double, _ t: Double) -> Double {
+        var target = b
+        if target < a { target += 1 }
+        let v = (a + (target - a) * t).truncatingRemainder(dividingBy: 1)
+        return v < 0 ? v + 1 : v
+    }
+
+    /// Half the mouth opening in radians for a chomp phase (0.5 = widest).
+    public static func mouthHalfAngle(phase: Double) -> Double {
+        let open = 1 - abs(2 * phase.truncatingRemainder(dividingBy: 1) - 1)
+        return Double.pi * (0.03 + 0.22 * Easing.clamp01(open))
+    }
+
+    /// True while a frightened ghost should be drawn white: it blinks during the last two seconds of fright.
+    public static func isFlashing(fright: Double) -> Bool {
+        guard fright > 0, fright < Tuning.flashWarning else { return false }
+        return Int((fright * 5).rounded(.down)) % 2 == 0
+    }
+
+    /// 0 → 1 over the death animation.
+    public static func dyingProgress(phaseTime: Double) -> Double {
+        Easing.clamp01(1 - phaseTime / Tuning.dyingTime)
+    }
+
+    /// Dots (small and power) still in the maze.
+    public static func dotsLeft(_ view: PublicView) -> Int {
+        PelletBits.count(inHex: view.pellets) + view.powers.count
+    }
+
+    /// The direction of a swipe of (`dx`, `dy`) points, or `nil` if it is shorter than `threshold`.
+    public static func swipeDirection(dx: Double, dy: Double, threshold: Double) -> Direction? {
+        guard dx.isFinite, dy.isFinite, max(abs(dx), abs(dy)) >= threshold else { return nil }
+        if abs(dx) > abs(dy) { return dx > 0 ? .right : .left }
+        return dy > 0 ? .down : .up
+    }
+
+    /// Turns one continuous drag into steering commands: a new direction is reported each time the finger travels
+    /// `threshold` points a new way, so drawing an "L" steers twice. Keep one per gesture; `reset()` when it ends.
+    public struct SwipeTracker: Sendable, Equatable {
+        public var threshold: Double
+        private var anchor = Vec2.zero
+        private var last: Direction?
+
+        public init(threshold: Double = 22) { self.threshold = threshold }
+
+        /// Feed the drag's total translation; returns a direction when one should be sent.
+        public mutating func update(translation: Vec2) -> Direction? {
+            let delta = translation - anchor
+            guard let dir = MazeChase.swipeDirection(dx: delta.x, dy: delta.y, threshold: threshold) else { return nil }
+            anchor = translation
+            guard dir != last else { return nil }
+            last = dir
+            return dir
+        }
+
+        public mutating func reset() {
+            anchor = .zero
+            last = nil
+        }
+    }
+}

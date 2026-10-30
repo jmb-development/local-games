@@ -397,6 +397,7 @@ final class WerewolfRulesTests: XCTestCase {
         XCTAssertEqual(result.standings.first { $0.playerID == sim.seer }?.detail, "Seer")
         XCTAssertEqual(sim.publicView().winner, .village)
         XCTAssertEqual(sim.phase, .gameOver)
+        XCTAssertEqual(Werewolf.statusLine(sim.publicView(), sim.privateView(for: wolf)), "The village wins!")
     }
 
     func testWerewolvesWinWhenTheyEqualTheVillage() throws {

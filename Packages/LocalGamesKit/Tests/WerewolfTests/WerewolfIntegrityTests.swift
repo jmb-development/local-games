@@ -74,6 +74,17 @@ final class WerewolfIntegrityTests: XCTestCase {
         try rejects(.pick(villager), as: wolves[0], "already dead")
     }
 
+    func testDepartedPlayersCannotAct() throws {
+        var sim = Sim(playerCount: 7, seed: 30)
+        let leaver = sim.villagers[0]
+        try sim.playerLeft(leaver)
+        XCTAssertGameError(try sim.send(.ready, as: leaver), "dead")
+        try sim.readyAll()
+        XCTAssertGameError(try sim.send(.pick(nil), as: leaver), "dead")
+        XCTAssertTrue(sim.privateView(for: leaver).isDead)
+        XCTAssertEqual(sim.privateView(for: leaver).allowedTargets, [])
+    }
+
     func testActionsAfterTheGameEndsAreRejected() throws {
         var sim = Sim(playerCount: 4, seed: 32)
         let wolf = sim.wolves[0]

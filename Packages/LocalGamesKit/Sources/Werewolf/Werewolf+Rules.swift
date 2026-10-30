@@ -119,6 +119,7 @@ extension Werewolf {
         state.phaseRemaining -= step
         if state.phaseRemaining > Timing.tolerance {
             // An early or stray tick: keep waiting for the real deadline.
+            state.clockStarted = true
             return [.scheduleTick(after: state.phaseRemaining)]
         }
         return advance(&state)
