@@ -14,18 +14,24 @@ WindowGroup { RootView(games: GameCatalog.all) }
 | `LocalGames/Info.plist` | Display name, Local Network and Bluetooth texts, Bonjour services, portrait only |
 | `LocalGames/Assets.xcassets` | App icon slot (no image yet) and the teal accent color |
 | `LocalGames/LocalGames.entitlements` | Empty: no special entitlements are needed |
+| `LocalGames/PrivacyInfo.xcprivacy` | Privacy manifest: no tracking, no data collected, and the reasons for the "required reason" APIs App Store Connect checks for (UserDefaults, system boot time) |
 | `project.yml` | XcodeGen spec for the same project, used to regenerate it if it is ever damaged |
 
 **Platform:** minimum deployment target **iOS 26.0**, designed for **iOS 27**. The same build runs on iPhones with
 iOS 26 or iOS 27. Any iOS 27-only polish in the package sits behind `if #available(iOS 27, *)` with an iOS 26
 fallback. iPhone only, portrait only.
 
+**Which Xcode:** use **Xcode 27** (iOS 27 SDK). Building with the iOS 27 SDK is what gives iOS 27 phones the iOS 27
+look, and the app still installs and runs on iOS 26 because the deployment target stays 26.0. Xcode 26 (iOS 26 SDK)
+also builds the app, but only while the package uses no iOS 27-only API: `if #available(iOS 27, *)` is checked
+when the app runs, so the compiler still needs an SDK that contains the iOS 27 API.
+
 **Liquid Glass:** the app is built with the iOS 26 (or later) SDK and does *not* set `UIDesignRequiresCompatibility`,
 so navigation bars, sheets, alerts and system controls get Liquid Glass automatically.
 
 ## What you need
 
-- A Mac with **Xcode 26 or later** (the iOS 26 SDK is required; Xcode 27 works too).
+- A Mac with **Xcode 27** (recommended) or Xcode 26. See *Which Xcode* above.
 - One or more iPhones with **iOS 26 or iOS 27**. To play together you need at least two.
 - An Apple ID added in Xcode (Xcode > Settings > Accounts). A free account can run the app on your own phones. For
   TestFlight you need a paid Apple Developer Program membership.
@@ -86,6 +92,8 @@ Settings > Apps > Local Games. If iOS asks about Bluetooth, allow that too.
 4. When the Organizer opens, select the archive, click **Distribute App** and choose **TestFlight Internal Only**.
    (Choose *App Store Connect* instead if you also want external testers or an App Store release later.) Xcode signs
    and uploads the build.
+   The app's privacy manifest (`PrivacyInfo.xcprivacy`) is already in the bundle. If App Store Connect ever emails
+   about a missing API declaration (ITMS-91053), add the category and reason it names to that file and upload again.
 5. Wait for the processing email. In App Store Connect > your app > TestFlight, answer the **export compliance**
    question if it shows "Missing Compliance". MultipeerConnectivity uses Apple's built-in encryption, and the poker
    game implements its own card-shuffling cryptography (SRA mental poker). Read Apple's export compliance guidance
@@ -123,17 +131,20 @@ without an icon, but uploads don't. Pick one of these:
   ```
 
 - The app target uses the **Swift 6** language mode with **Approachable Concurrency** and **MainActor default
-  isolation**, the Xcode 26 defaults for new apps. The package stays in Swift 5 mode through its own manifest.
+  isolation** (the last two are the Xcode 26 defaults for new apps). These settings apply to the app target only;
+  the package stays in Swift 5 mode through its own manifest.
 
 ## Keeping the project healthy
 
 - Add new files to the app target in Xcode as usual. Most new code belongs in the package, though, not here.
 - `python3 -I scripts/check_pbxproj.py` checks `project.pbxproj` without Xcode: object references, build phases,
   the package link, file paths and build settings. Run it after hand-editing the project file. Its `--self-test`
-  option proves the checks catch broken projects.
+  option proves the checks catch broken projects, and that the edits this README asks for (Team, bundle ID,
+  version, build number, an Icon Composer icon) keep it green.
 - If the project is ever damaged, regenerate it from `project.yml` with XcodeGen: `brew install xcodegen`, then
-  run `scripts/regen-xcodeproj.sh`. This overwrites `LocalGames.xcodeproj`, so set your Team again afterwards. If you
-  change a build setting in Xcode, make the same change in `project.yml`.
+  run `scripts/regen-xcodeproj.sh`. This overwrites `LocalGames.xcodeproj`, so set your Team, bundle ID and build
+  number again afterwards (or put them in `project.yml`). If you change any other build setting in Xcode, make the
+  same change in `project.yml`.
 
 ## Troubleshooting
 
@@ -145,3 +156,5 @@ without an icon, but uploads don't. Pick one of these:
 | "…already opened from another project or workspace" | Close the other Xcode window that has `Packages/LocalGamesKit` open. |
 | Phones can't see each other | Allow Local Network on **every** phone (step 4), keep Wi-Fi and Bluetooth on, and make sure every phone runs the same build. |
 | Upload rejected for a missing icon | Add an app icon (see *App icon*). |
+| "'…' is only available in iOS 27" or "has no member" errors inside `if #available(iOS 27, *)` | You are building with Xcode 26. Use Xcode 27 (see *Which Xcode*). |
+| Email about ITMS-91053 "Missing API declaration" | Add the category and reason it names to `LocalGames/PrivacyInfo.xcprivacy`, then upload again. |

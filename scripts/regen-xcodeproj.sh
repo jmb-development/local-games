@@ -2,7 +2,8 @@
 # Regenerates App/LocalGames.xcodeproj from App/project.yml with XcodeGen (macOS).
 #
 # Use this only if the hand-written project ever drifts or gets damaged. It overwrites
-# App/LocalGames.xcodeproj (your Signing team choice lives in it, so set the team again afterwards).
+# App/LocalGames.xcodeproj. Your Signing team, a changed bundle id and bumped build numbers live in it, so set them
+# again afterwards (or put them in App/project.yml first).
 #
 #   brew install xcodegen      # once
 #   scripts/regen-xcodeproj.sh
