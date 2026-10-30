@@ -1,0 +1,27 @@
+import GameCore
+import TicTacToe
+import CrazyEights
+import Cheat
+import HoldEm
+import Werewolf
+import Racing
+import MemoryMatch
+import Reflex
+import MazeChase
+
+/// Every game the app offers, in the order the home screen shows them.
+public enum GameCatalog {
+    public static let all: [AnyGame] = [
+        AnyGame(CrazyEights.self),
+        AnyGame(Cheat.self),
+        AnyGame(HoldEm.self),
+        AnyGame(Werewolf.self),
+        AnyGame(Racing.self),
+        AnyGame(Reflex.self),
+        AnyGame(MemoryMatch.self),
+        AnyGame(MazeChase.self),
+        AnyGame(TicTacToe.self),
+    ]
+
+    public static func game(id: String) -> AnyGame? { all.first { $0.id == id } }
+}

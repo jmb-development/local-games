@@ -1,0 +1,48 @@
+#if os(iOS)
+import SwiftUI
+import GameCore
+
+/// The whole app: home with its navigation stack (host setup, join), and the running session shown full screen
+/// (lobby, game, standings). The app target's `WindowGroup` contains just this.
+///
+///     WindowGroup { RootView(games: GameCatalog.all) }
+public struct RootView: View {
+    @State private var model: AppModel
+
+    /// Creates the app UI for `games`, with the profile stored in `UserDefaults`.
+    public init(games: [AnyGame]) {
+        _model = State(initialValue: AppModel(games: games, store: UserDefaultsProfileStore()))
+    }
+
+    /// Creates the app UI around an existing model (previews, UI tests).
+    public init(model: AppModel) {
+        _model = State(initialValue: model)
+    }
+
+    /// The view content.
+    public var body: some View {
+        RootContent(model: model)
+    }
+}
+
+private struct RootContent: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        NavigationStack(path: $model.path) {
+            HomeView(model: model)
+                .navigationDestination(for: AppRoute.self) { route in
+                    switch route {
+                    case let .hostSetup(gameID):
+                        HostSetupView(model: model, gameID: gameID)
+                    case .join:
+                        JoinView(model: model)
+                    }
+                }
+        }
+        .fullScreenCover(item: $model.activeSession) { active in
+            SessionContainerView(model: model, active: active)
+        }
+    }
+}
+#endif

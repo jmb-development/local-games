@@ -1,0 +1,147 @@
+#if os(iOS)
+import SwiftUI
+import GameCore
+
+/// A player's emoji in a circle of their palette colour. `isHighlighted` adds a glowing ring (whose turn it is).
+public struct PlayerAvatarView: View {
+    /// Who to draw.
+    public let player: PlayerInfo
+    /// Diameter in points.
+    public let size: CGFloat
+    /// Draw the glowing "current player" ring.
+    public let isHighlighted: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var glow = false
+
+    /// Creates an avatar.
+    public init(player: PlayerInfo, size: CGFloat = 44, isHighlighted: Bool = false) {
+        self.player = player
+        self.size = size
+        self.isHighlighted = isHighlighted
+    }
+
+    /// The view content.
+    public var body: some View {
+        let color = Color(player: player)
+        Text(player.avatar)
+            .font(.system(size: size * 0.55))
+            .frame(width: size, height: size)
+            .background(color.gradient, in: .circle)
+            .overlay {
+                Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: max(1, size / 22))
+            }
+            .overlay {
+                if isHighlighted {
+                    Circle()
+                        .strokeBorder(color, lineWidth: max(2, size / 14))
+                        .padding(-max(3, size / 10))
+                        .shadow(color: color.opacity(0.9), radius: glow ? size / 4 : size / 10)
+                        .onAppear {
+                            guard !reduceMotion else { return }
+                            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { glow = true }
+                        }
+                        .onDisappear { glow = false }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(player.name))
+    }
+}
+
+/// The top zone of the game template: every player's avatar, name and badge (cards left, score, chips…),
+/// a glowing ring on whose turn it is and a "You" marker on this device's player. Scrolls when crowded.
+///
+///     PlayerStrip(players: context.players, current: view.turn,
+///                 badges: view.cardCounts.mapValues { "\($0) 🂠" }, me: context.me)
+public struct PlayerStrip: View {
+    /// Players in seat order.
+    public let players: [PlayerInfo]
+    /// Whose turn it is, if anyone's.
+    public let current: PlayerID?
+    /// Short badge text per player, e.g. "5 cards" or "120".
+    public let badges: [PlayerID: String]
+    /// This device's player.
+    public let me: PlayerID?
+
+    /// Creates a strip.
+    public init(players: [PlayerInfo], current: PlayerID? = nil, badges: [PlayerID: String] = [:], me: PlayerID? = nil) {
+        self.players = players
+        self.current = current
+        self.badges = badges
+        self.me = me
+    }
+
+    /// The view content.
+    public var body: some View {
+        // Centred when everyone fits; scrolls horizontally when the table is crowded.
+        ViewThatFits(in: .horizontal) {
+            row.frame(maxWidth: .infinity)
+            ScrollView(.horizontal) { row }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: current)
+    }
+
+    private var row: some View {
+        HStack(alignment: .top, spacing: 14) {
+            ForEach(players) { player in
+                PlayerStripItem(player: player, isCurrent: player.id == current,
+                                badge: badges[player.id], isMe: player.id == me)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+}
+
+private struct PlayerStripItem: View {
+    let player: PlayerInfo
+    let isCurrent: Bool
+    let badge: String?
+    let isMe: Bool
+
+    var body: some View {
+        VStack(spacing: 4) {
+            PlayerAvatarView(player: player, size: 48, isHighlighted: isCurrent)
+                .scaleEffect(isCurrent ? 1.08 : 1)
+                .overlay(alignment: .bottom) {
+                    if isMe {
+                        Text("YOU")
+                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Color.readableText(onPaletteIndex: player.colorIndex))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color(player: player), in: .capsule)
+                            .offset(y: 6)
+                    }
+                }
+            Text(player.name)
+                .font(.caption.weight(isCurrent ? .bold : .medium))
+                .fontDesign(.rounded)
+                .lineLimit(1)
+                .frame(maxWidth: 76)
+                .padding(.top, isMe ? 4 : 0)
+            if let badge {
+                Text(badge)
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color(player: player).opacity(0.2), in: .capsule)
+                    .contentTransition(.numericText())
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(label))
+    }
+
+    private var label: String {
+        var parts = [isMe ? "\(player.name), you" : player.name]
+        if let badge { parts.append(badge) }
+        if isCurrent { parts.append("their turn") }
+        return parts.joined(separator: ", ")
+    }
+}
+#endif

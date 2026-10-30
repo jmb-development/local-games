@@ -1,0 +1,183 @@
+import Foundation
+import Observation
+
+// MARK: - Type-erased runtimes
+//
+// The session layer (Networking) never knows concrete game types. It works with `AnyGame`, which produces a
+// host runtime (owns the real `State`) and a client runtime (owns views + `LocalState`). Actions and views cross
+// the wire as JSON `Data`.
+
+/// Host-side game instance. Everything is @MainActor: the session layer delivers all events on the main actor.
+@MainActor
+public protocol HostGameRuntime: AnyObject {
+    var info: GameInfo { get }
+    var players: [PlayerInfo] { get }
+    /// Apply an input whose action payload is JSON-encoded `Action`. Throws `GameError` for illegal actions
+    /// and `DecodingError` for malformed payloads; state is unchanged in both cases.
+    func apply(_ input: GameInput<Data>) throws -> [GameEffect]
+    func publicViewData() throws -> Data
+    func privateViewData(for player: PlayerID) throws -> Data
+    var result: GameResult? { get }
+    /// Full state snapshot (debugging / persistence).
+    func stateData() throws -> Data
+    /// Effects the game wants run immediately after creation (see `GameDefinition.initialEffects`).
+    func initialEffects() -> [GameEffect]
+}
+
+/// Client-side game instance.
+@MainActor
+public protocol ClientGameRuntime: AnyObject {
+    var info: GameInfo { get }
+    var me: PlayerID { get }
+    var players: [PlayerInfo] { get }
+    /// Deliver new views. Either may be nil if unchanged. Returns JSON-encoded auto actions to send to the host.
+    func receive(publicView: Data?, privateView: Data?) throws -> [Data]
+    /// Host rejected one of our actions with this message.
+    func actionRejected(_ message: String)
+    /// Called by the UI/session to send an already-encoded action.
+    var sendAction: (Data) -> Void { get set }
+}
+
+public final class HostRuntime<G: GameDefinition>: HostGameRuntime {
+    public let info: GameInfo
+    public let players: [PlayerInfo]
+    public private(set) var state: G.State
+
+    public init(players: [PlayerInfo], seed: UInt64) {
+        self.info = G.info
+        self.players = players
+        self.state = G.initialState(players: players, seed: seed)
+    }
+
+    public func apply(_ input: GameInput<Data>) throws -> [GameEffect] {
+        let typed: GameInput<G.Action>
+        switch input {
+        case let .action(data, from):
+            typed = .action(try GameCoding.decode(G.Action.self, from: data), from: from)
+        case let .tick(elapsed):
+            typed = .tick(elapsed: elapsed)
+        case let .playerLeft(p):
+            typed = .playerLeft(p)
+        }
+        return try apply(typed)
+    }
+
+    public func apply(_ input: GameInput<G.Action>) throws -> [GameEffect] {
+        try G.reduce(&state, input)
+    }
+
+    public func publicViewData() throws -> Data { try GameCoding.encode(G.publicView(state)) }
+    public func privateViewData(for player: PlayerID) throws -> Data { try GameCoding.encode(G.privateView(state, for: player)) }
+    public var result: GameResult? { G.result(state) }
+    public func stateData() throws -> Data { try GameCoding.encode(state) }
+    public func initialEffects() -> [GameEffect] { G.initialEffects(state) }
+}
+
+/// The client runtime *is* the observable context handed to the game's SwiftUI view. Views read `publicView`,
+/// `privateView`, `localState` and call `send(_:)`. It is `@Observable`, so SwiftUI re-renders on change.
+@MainActor
+@Observable
+public final class GameViewContext<G: GameDefinition>: ClientGameRuntime {
+    public let info: GameInfo
+    public let me: PlayerID
+    public let players: [PlayerInfo]
+    public let isHost: Bool
+    public private(set) var publicView: G.PublicView
+    public private(set) var privateView: G.PrivateView
+    public private(set) var localState: G.LocalState
+    /// Last rejection message from the host (cleared when the view changes). Show it as a toast.
+    public var lastError: String?
+    /// Incremented every time a view arrives; useful for driving animations.
+    public private(set) var updateCount: Int = 0
+
+    @ObservationIgnored public var sendAction: (Data) -> Void = { _ in }
+
+    public init(me: PlayerID, players: [PlayerInfo], isHost: Bool,
+                publicView: G.PublicView, privateView: G.PrivateView) {
+        self.info = G.info
+        self.me = me
+        self.players = players
+        self.isHost = isHost
+        self.publicView = publicView
+        self.privateView = privateView
+        self.localState = G.makeLocalState(me: me, players: players)
+    }
+
+    public func player(_ id: PlayerID) -> PlayerInfo? { players.first { $0.id == id } }
+    public func name(_ id: PlayerID) -> String { player(id)?.name ?? id.rawValue }
+    public var isSolo: Bool { players.count == 1 }
+
+    /// Send an action to the host.
+    public func send(_ action: G.Action) {
+        do { sendAction(try GameCoding.encode(action)) } catch { lastError = "Could not encode action: \(error)" }
+    }
+
+    public func receive(publicView: Data?, privateView: Data?) throws -> [Data] {
+        if let publicView { self.publicView = try GameCoding.decode(G.PublicView.self, from: publicView) }
+        if let privateView { self.privateView = try GameCoding.decode(G.PrivateView.self, from: privateView) }
+        updateCount += 1
+        lastError = nil
+        return try runAutoActions().map { try GameCoding.encode($0) }
+    }
+
+    public func actionRejected(_ message: String) { lastError = message }
+
+    /// Runs `autoActions` until it returns nothing (bounded at 32 rounds).
+    public func runAutoActions() -> [G.Action] {
+        var out: [G.Action] = []
+        for _ in 0..<32 {
+            let batch = G.autoActions(local: &localState, me: me, publicView: publicView, privateView: privateView)
+            if batch.isEmpty { break }
+            out += batch
+        }
+        return out
+    }
+}
+
+/// Type-erased game used by the catalog, lobby and session layer.
+public final class AnyGame: Identifiable, @unchecked Sendable {
+    public let info: GameInfo
+    public var id: String { info.id }
+
+    private let _makeHost: @MainActor ([PlayerInfo], UInt64) -> any HostGameRuntime
+    private let _makeClient: @MainActor (PlayerID, [PlayerInfo], Bool, Data, Data) throws -> any ClientGameRuntime
+    #if os(iOS)
+    private let _makeView: @MainActor (any ClientGameRuntime) -> AnyView
+    #endif
+
+    public init<G: GameUI>(_ game: G.Type) {
+        info = G.info
+        _makeHost = { players, seed in HostRuntime<G>(players: players, seed: seed) }
+        _makeClient = { me, players, isHost, pub, priv in
+            GameViewContext<G>(me: me, players: players, isHost: isHost,
+                               publicView: try GameCoding.decode(G.PublicView.self, from: pub),
+                               privateView: try GameCoding.decode(G.PrivateView.self, from: priv))
+        }
+        #if os(iOS)
+        _makeView = { runtime in
+            guard let ctx = runtime as? GameViewContext<G> else {
+                return AnyView(Text("Wrong runtime for \(G.info.title)"))
+            }
+            return AnyView(G.makeView(ctx))
+        }
+        #endif
+    }
+
+    @MainActor public func makeHostRuntime(players: [PlayerInfo], seed: UInt64) -> any HostGameRuntime {
+        _makeHost(players, seed)
+    }
+
+    /// Create a client runtime from the first public/private views the host sent.
+    @MainActor public func makeClientRuntime(me: PlayerID, players: [PlayerInfo], isHost: Bool,
+                                             publicView: Data, privateView: Data) throws -> any ClientGameRuntime {
+        try _makeClient(me, players, isHost, publicView, privateView)
+    }
+
+    #if os(iOS)
+    @MainActor public func makeView(for runtime: any ClientGameRuntime) -> AnyView { _makeView(runtime) }
+    #endif
+}
+
+#if os(iOS)
+import SwiftUI
+#endif
