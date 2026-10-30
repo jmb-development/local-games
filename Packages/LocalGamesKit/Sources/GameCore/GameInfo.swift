@@ -1,0 +1,77 @@
+import Foundation
+
+public enum GameCategory: String, Codable, Sendable, CaseIterable, Hashable {
+    case cards
+    case party
+    case socialDeduction
+    case realtime
+    case kids
+    case solo
+
+    public var title: String {
+        switch self {
+        case .cards: return "Cards"
+        case .party: return "Party"
+        case .socialDeduction: return "Social Deduction"
+        case .realtime: return "Real-time"
+        case .kids: return "Kids"
+        case .solo: return "Solo"
+        }
+    }
+
+    /// SF Symbol name used by the catalog UI.
+    public var symbol: String {
+        switch self {
+        case .cards: return "suit.spade.fill"
+        case .party: return "party.popper.fill"
+        case .socialDeduction: return "theatermasks.fill"
+        case .realtime: return "bolt.fill"
+        case .kids: return "face.smiling.fill"
+        case .solo: return "person.fill"
+        }
+    }
+}
+
+/// Static metadata describing a game. Shown in the catalog and used by the session layer.
+public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
+    /// Stable identifier, lowercase-kebab, e.g. "crazy-eights". Sent over the wire to start a game.
+    public var id: String
+    public var title: String
+    /// One short sentence shown under the title.
+    public var tagline: String
+    /// Rules summary shown in the "How to play" sheet. Plain text with blank lines between paragraphs.
+    public var rules: String
+    public var emoji: String
+    public var categories: [GameCategory]
+    public var minPlayers: Int
+    public var maxPlayers: Int
+    public var minimumAge: Int
+    public var estimatedMinutes: Int
+    /// For real-time games: how many times per second the host delivers `.tick`. `nil` means event-driven
+    /// (the host only ticks when the game returns `.scheduleTick`).
+    public var tickRate: Double?
+    /// When true the host may broadcast public/private views over the unreliable channel (lower latency,
+    /// may drop). Only set this for real-time games whose views are full snapshots.
+    public var sendsViewsUnreliably: Bool
+
+    public init(id: String, title: String, tagline: String, rules: String, emoji: String,
+                categories: [GameCategory], minPlayers: Int, maxPlayers: Int, minimumAge: Int = 7,
+                estimatedMinutes: Int = 10, tickRate: Double? = nil, sendsViewsUnreliably: Bool = false) {
+        precondition(minPlayers >= 1 && maxPlayers >= minPlayers)
+        self.id = id
+        self.title = title
+        self.tagline = tagline
+        self.rules = rules
+        self.emoji = emoji
+        self.categories = categories
+        self.minPlayers = minPlayers
+        self.maxPlayers = maxPlayers
+        self.minimumAge = minimumAge
+        self.estimatedMinutes = estimatedMinutes
+        self.tickRate = tickRate
+        self.sendsViewsUnreliably = sendsViewsUnreliably
+    }
+
+    public var isSolo: Bool { maxPlayers == 1 }
+    public var isRealtime: Bool { tickRate != nil }
+}
