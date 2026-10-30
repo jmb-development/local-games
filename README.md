@@ -59,9 +59,12 @@ On a Mac `swift test` compiles only the logic; the SwiftUI views are compiled by
 
 ## Status and known gaps (v1)
 
-- All game logic, networking, crypto and real-time code is built and tested on Linux. **The SwiftUI layer and the
-  MultipeerConnectivity transport have been reviewed line by line but never compiled**, because this code was
-  written on a Linux machine. Expect a short round of compile fixes on the first Xcode build.
+- All game logic, networking, crypto and real-time code is built and tested on Linux (946 tests). **The SwiftUI
+  layer and the MultipeerConnectivity transport have never been compiled**, because this code was written on a Linux
+  machine. Every UI module was audited twice by reading (a review pass and a "be the Xcode compiler" pass that checked
+  each cross-module call against the final sources and the iOS 26 SDK), so expect a short round of compile fixes on
+  the first Xcode build rather than a long one. The residual risks each auditor listed are in the git history of the
+  `v1` branch (commit messages starting "Xcode audit").
 - No reconnection: if a phone backgrounds the app, it drops out of the session and lands on a "disconnected" screen.
 - No app icon yet (needed before a TestFlight upload). An Icon Composer `.icon` file drops straight in.
 - Hold'em: the host's own crypto runs on the main actor, so expect brief (~0.3 s) pauses per shuffle round on the
