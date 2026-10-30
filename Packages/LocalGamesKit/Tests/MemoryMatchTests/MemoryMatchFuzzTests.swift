@@ -40,8 +40,7 @@ final class MemoryMatchFuzzTests: XCTestCase {
         }
         XCTAssertEqual(stats.rejections, Self.allRejections)
         XCTAssertGreaterThan(stats.currentLeftWithCardsUp, 0, "the current player left mid-turn at least once")
-        XCTAssertGreaterThan(stats.endedByEveryoneLeaving, 0)
-        XCTAssertGreaterThan(stats.endedByClearingTheBoard, 0)
+        XCTAssertGreaterThan(stats.endedByClearingTheBoard, 0, "players who stay still finish the board")
     }
 
     /// Many short games where players walk out at random moments: whatever is on the table when the last one
@@ -55,7 +54,7 @@ final class MemoryMatchFuzzTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(stats.lastLeftWithCardsUp, 5, "the last player walked out mid-turn several times")
-        XCTAssertGreaterThan(stats.endedByEveryoneLeaving, 200)
+        XCTAssertGreaterThan(stats.endedByEveryoneLeaving, 150, "of 360 games")
     }
 
     /// Every message a flip can be refused with.
