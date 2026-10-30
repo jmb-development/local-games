@@ -38,7 +38,7 @@ struct MazeBoardView: View {
         return ZStack {
             MazeWallsLayer(tile: tile, flashing: view.phase == .levelClear)
             TimelineView(.animation(minimumInterval: nil, paused: view.paused)) { timeline in
-                MazeSpritesLayer(snapshot: frame(), tile: tile,
+                MazeSpritesLayer(snapshot: currentSnapshot(), tile: tile,
                                  time: timeline.date.timeIntervalSinceReferenceDate)
             }
             banner(tile: tile)
@@ -55,7 +55,8 @@ struct MazeBoardView: View {
     }
 
     /// What to draw now: the buffered snapshots interpolated ~100 ms in the past, or the newest one.
-    private func frame() -> MazeChase.PublicView {
+    /// (Not named `frame()`, which would overload `View.frame()`.)
+    private func currentSnapshot() -> MazeChase.PublicView {
         buffer.sample(renderTime: clock.now(), interpolate: MazeChase.interpolate) ?? view
     }
 

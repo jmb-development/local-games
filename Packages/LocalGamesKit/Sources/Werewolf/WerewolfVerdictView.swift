@@ -131,7 +131,7 @@ private struct TallyRow: View {
                 .frame(width: 84, alignment: .leading)
             Capsule()
                 .fill(tint.gradient)
-                .frame(width: grown ? max(10, 150 * CGFloat(votes) / CGFloat(most)) : 10, height: 14)
+                .frame(width: grown ? max(10, 130 * CGFloat(votes) / CGFloat(most)) : 10, height: 14)
             Text("\(votes)")
                 .font(.callout.weight(.bold))
                 .monospacedDigit()

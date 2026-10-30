@@ -58,6 +58,11 @@ struct MazeHUD: View {
 
     private var isFrightened: Bool { MazeChase.ghostsAreScared(view) }
 
+    private var levelLabel: String {
+        let lives = view.lives == 1 ? "1 life" : "\(view.lives) lives"
+        return "Level \(view.level), \(lives) left"
+    }
+
     private var scoreChip: some View {
         HStack(spacing: 8) {
             if let player {
@@ -100,7 +105,7 @@ struct MazeHUD: View {
         .animation(.snappy, value: view.level)
         .animation(.spring(response: 0.35, dampingFraction: 0.6), value: view.lives)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Level \(view.level), \(view.lives == 1 ? "1 life" : "\(view.lives) lives") left"))
+        .accessibilityLabel(Text(verbatim: levelLabel))
     }
 }
 
