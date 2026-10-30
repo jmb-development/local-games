@@ -1,4 +1,6 @@
-#if canImport(SwiftUI)
+#if os(iOS)
+// UI guard convention (ARCHITECTURE.md): views compile only for iOS, so `swift build`/`swift test` on Linux and
+// macOS build just the card logic.
 import SwiftUI
 
 // Cards are drawn entirely with SwiftUI shapes and Text: no image assets. Card faces stay white with dark

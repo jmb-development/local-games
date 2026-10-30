@@ -24,9 +24,10 @@ public struct CardSize: Hashable, Sendable {
     /// Height ÷ width for every card.
     public static let aspectRatio: CGFloat = 1.4
 
-    /// Derives every metric from the card width.
+    /// Derives every metric from the card width. Widths below 16 pt, and non-finite widths (NaN or infinity,
+    /// e.g. from a degenerate geometry pass), fall back to 16 pt.
     public init(width: CGFloat) {
-        let w = Swift.max(width, 16)
+        let w = width.isFinite ? Swift.max(width, 16) : 16
         self.width = w
         self.height = (w * CardSize.aspectRatio).rounded()
         self.cornerRadius = (w * 0.1).rounded()
@@ -63,8 +64,11 @@ public struct CardFanLayout: Hashable, Sendable {
     /// Smallest fraction left visible (enough for the corner index) before the fan scrolls instead.
     public static let minimumVisibleFraction: CGFloat = 0.36
 
-    /// Computes the fan for `count` cards of `cardWidth` in `availableWidth`.
+    /// Computes the fan for `count` cards of `cardWidth` in `availableWidth`. A negative or non-finite card
+    /// width is treated as 0 and a NaN available width as 0, so the results are always finite.
     public init(cardWidth: CGFloat, count: Int, availableWidth: CGFloat) {
+        let cardWidth = cardWidth.isFinite ? Swift.max(cardWidth, 0) : 0
+        let availableWidth = availableWidth.isNaN ? 0 : availableWidth
         self.cardWidth = cardWidth
         self.count = Swift.max(0, count)
         self.availableWidth = availableWidth
@@ -88,4 +92,18 @@ public struct CardFanLayout: Hashable, Sendable {
 
     /// Leading x position of the card at `index`.
     public func offset(at index: Int) -> CGFloat { CGFloat(index) * step }
+}
+
+extension CardFanLayout {
+    /// Unique, stable `ForEach` identities for a fan's cards: each card's `id` ("AS"), with "#2", "#3"…
+    /// appended to repeated copies (multi-deck games such as Cheat or Crazy Eights with many players), so
+    /// SwiftUI never sees a duplicate ID. A hand of unique cards gets exactly its cards' IDs.
+    static func identities(for cards: [Card]) -> [String] {
+        var seen: [Card: Int] = [:]
+        return cards.map { card in
+            let n = seen[card, default: 0] + 1
+            seen[card] = n
+            return n == 1 ? card.id : "\(card.id)#\(n)"
+        }
+    }
 }

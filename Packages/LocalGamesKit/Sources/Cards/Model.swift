@@ -182,9 +182,10 @@ public struct Card: Hashable, Codable, Comparable, Identifiable, Sendable, Lossl
 
     /// Parses a card code: rank ("2"…"10", "T", "J", "Q", "K", "A") followed by a suit letter or glyph,
     /// case-insensitive and ignoring surrounding whitespace. Accepts "AS", "10H", "Th", "qc", "A♠".
+    /// Whitespace inside the code ("A S") is rejected.
     public init?(_ string: String) {
         let s = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard s.count >= 2, s.count <= 3, let last = s.last,
+        guard s.count >= 2, s.count <= 3, !s.contains(where: \.isWhitespace), let last = s.last,
               let suit = Suit(code: String(last)),
               let rank = Rank(short: String(s.dropLast())) else { return nil }
         self.init(rank: rank, suit: suit)
@@ -218,9 +219,10 @@ public struct Card: Hashable, Codable, Comparable, Identifiable, Sendable, Lossl
     /// All 52 cards in `index` order (clubs 2…A, diamonds, hearts, spades).
     public static let all: [Card] = Suit.allCases.flatMap { suit in Rank.allCases.map { Card(rank: $0, suit: suit) } }
 
-    /// Parses a whitespace- or comma-separated list such as "AS KD 10h". Returns nil if any token is invalid.
+    /// Parses a whitespace- or comma-separated list such as "AS KD 10h" (any Unicode whitespace, including
+    /// "\r\n" line breaks and non-breaking spaces). Returns nil if any token is invalid.
     public static func list(_ string: String) -> [Card]? {
-        let tokens = string.split { $0 == " " || $0 == "," || $0 == "\n" || $0 == "\t" }
+        let tokens = string.split { $0.isWhitespace || $0 == "," }
         var cards: [Card] = []
         for token in tokens {
             guard let card = Card(String(token)) else { return nil }
