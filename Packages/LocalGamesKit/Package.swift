@@ -11,7 +11,7 @@ func game(_ name: String, _ extra: [String]) -> [Target] {
     for e in extra { deps.append(.target(name: e)) }
     return [
         .target(name: name, dependencies: deps),
-        .testTarget(name: name + "Tests", dependencies: [.target(name: name), .target(name: "GameCore")]),
+        .testTarget(name: name + "Tests", dependencies: [.target(name: name), .target(name: "GameCore"), .target(name: "Cards"), .target(name: "Networking"), .target(name: "AppUI")]),
     ]
 }
 
