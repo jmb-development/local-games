@@ -122,9 +122,22 @@ final class HoldEmGameTests: XCTestCase {
     func testAllInRunOutAndElimination() throws {
         var sim = makeSim(2, seed: 11)
         try sim.deal()
-        // Heads-up: dealer (p1) shoves, big blind calls → board runs out without more betting.
+        // Heads-up: dealer (p1) shoves, big blind calls → both hands are turned face up and the board runs out
+        // one street at a time, with a pause (a scheduled tick) between streets.
         try sim.send(.allIn, as: sim.publicView().actor!)
         try sim.send(.call, as: sim.publicView().actor!)
+        XCTAssertEqual(sim.phase, .flop)
+        XCTAssertNil(sim.publicView().actor)
+        XCTAssertEqual(sim.publicView().community.count, 3)
+        XCTAssertTrue(sim.publicView().seats.allSatisfy { $0.revealedHand?.count == 2 && $0.handName != nil },
+                      "all-in hands are tabled before the run-out")
+        XCTAssertEqual(sim.scheduledTick, HoldEm.runOutDelay)
+        XCTAssertEqual(sim.publicView().progressText, "All in — running out the board")
+        XCTAssertThrowsError(try sim.send(.check, as: sim[0]))
+        try sim.fireScheduledTick()
+        XCTAssertEqual(sim.phase, .turn)
+        XCTAssertEqual(sim.publicView().community.count, 4)
+        try sim.runOut()
         XCTAssertEqual(sim.phase, .handComplete)
         let view = sim.publicView()
         XCTAssertEqual(view.community.count, 5)
@@ -225,10 +238,13 @@ final class HoldEmGameTests: XCTestCase {
         var sim = makeSim(3, seed: 4)
         XCTAssertNil(sim.scheduledTick, "the first hand waits for the host")
         try sim.deal()
-        XCTAssertEqual(sim.scheduledTick, HoldEm.protocolStallTimeout)
+        XCTAssertEqual(sim.scheduledTick, HoldEm.actionClock, "betting is on the clock")
         // A stale stall tick while betting does nothing.
-        try sim.fireScheduledTick()
-        XCTAssertEqual(sim.phase, .preflop)
+        var copy = sim.state
+        copy.timer = .stall(progress: copy.protocolProgress)
+        XCTAssertEqual(try HoldEm.reduce(&copy, .tick(elapsed: HoldEm.protocolStallTimeout)), [])
+        XCTAssertEqual(HoldEm.publicView(copy).phase, .preflop)
+        XCTAssertNotNil(HoldEm.publicView(copy).actor)
         try sim.playHand(.passive)
         XCTAssertEqual(sim.scheduledTick, HoldEm.handCompleteDelay)
         XCTAssertEqual(sim.publicView().timer?.seconds, HoldEm.handCompleteDelay)

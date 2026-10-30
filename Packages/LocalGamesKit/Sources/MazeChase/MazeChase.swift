@@ -190,8 +190,9 @@ public enum MazeChase: GameDefinition {
         title: "Maze Chase",
         tagline: "Gobble every dot — and dodge the ghosts!",
         rules: """
-        Steer your chomper through the maze and eat every dot. Swipe anywhere on the screen, or use the arrow pad, \
-        to pick a direction. Swipe a little early and you'll turn at the very next corner.
+        Steer your chomper through the maze and eat every dot. Swipe anywhere on the screen, or use the arrow pad \
+        (slide your thumb around it like a joystick), to pick a direction. Swipe a little early and you'll turn at \
+        the very next corner.
 
         Small dots are worth 10 points. The four big flashing dots are power pellets (50 points): for a few seconds \
         the ghosts turn blue, slow down and run away. Catch them for 200, 400, 800 and then 1,600 points! When they \
@@ -203,8 +204,8 @@ public enum MazeChase: GameDefinition {
         The tunnel on the sides wraps around to the other side — and ghosts slow down inside it.
 
         You have 3 lives, plus a bonus life at 10,000 points. Clear every dot to reach the next level, where the \
-        ghosts are faster and stay scared for less time. The game ends when you run out of lives. Tap pause any \
-        time you need a break.
+        ghosts are faster and stay scared for less time. The game ends when you run out of lives — then try to beat \
+        your best score! Tap pause any time you need a break.
         """,
         emoji: "👻",
         categories: [.solo, .realtime],

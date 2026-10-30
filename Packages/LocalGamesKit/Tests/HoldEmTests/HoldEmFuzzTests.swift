@@ -20,6 +20,11 @@ struct Harness {
     var lastPublic: Data?
     var lastPrivate: [PlayerID: Data] = [:]
     var publicBytes = 0, privateBytes = 0, maxPublic = 0, maxPublicInHand = 0, maxPrivate = 0
+    /// How many times a public view carrying each hand's full transcript was sent.
+    var transcriptSends: [String: Int] = [:]
+    /// Every view the host would have sent, for leak checks: (hand id, phase, recipient (nil = public), JSON).
+    var recorded: [(hand: String?, phase: HoldEm.Phase, to: PlayerID?, json: String)] = []
+    var recordViews = false
     var unexpected: [String] = []
     let totalChips: Int
 
@@ -80,6 +85,7 @@ struct Harness {
         for p in players where !departed.contains(p.id) {
             let data = try! GameCoding.encode(HoldEm.privateView(state, for: p.id))
             if data != lastPrivate[p.id] {
+                if recordViews { recorded.append((state.deck?.handID, state.phase, p.id, String(decoding: data, as: UTF8.self))) }
                 privateBytes += data.count
                 maxPrivate = max(maxPrivate, data.count)
                 lastPrivate[p.id] = data
@@ -87,6 +93,8 @@ struct Harness {
         }
         let pub = try! GameCoding.encode(HoldEm.publicView(state))
         if pub != lastPublic {
+            if recordViews { recorded.append((state.deck?.handID, state.phase, nil, String(decoding: pub, as: UTF8.self))) }
+            if let hand = HoldEm.publicView(state).verificationDeck?.handID { transcriptSends[hand, default: 0] += 1 }
             publicBytes += pub.count * live.count
             maxPublic = max(maxPublic, pub.count)
             if state.phase != .waiting && state.phase != .gameOver { maxPublicInHand = max(maxPublicInHand, pub.count) }
@@ -257,6 +265,8 @@ final class HoldEmFuzzTests: XCTestCase {
         XCTAssertEqual(Set(result?.standings.map(\.playerID) ?? []), Set(h.players.map(\.id)), file: file, line: line)
         XCTAssertLessThan(h.maxPublicInHand, 16_000, "public view during a hand", file: file, line: line)
         XCTAssertLessThan(h.maxPrivate, 16_000, "private view (128-bit group)", file: file, line: line)
+        XCTAssertLessThanOrEqual(h.transcriptSends.values.max() ?? 0, 2, "the full transcript travels about once per hand",
+                                 file: file, line: line)
         print("fuzz \(players)p seed \(seed): \(steps) steps, \(h.state.handNumber) hands, public \(h.publicBytes / 1000) KB (max \(h.maxPublic), in hand \(h.maxPublicInHand)), private \(h.privateBytes / 1000) KB (max \(h.maxPrivate))")
     }
 
