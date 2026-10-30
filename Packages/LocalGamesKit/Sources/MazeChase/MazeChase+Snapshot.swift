@@ -82,6 +82,12 @@ extension MazeChase {
     /// Seconds per simulation step: the spacing of `PublicView.tick` (pass it as `SnapshotBuffer.tickInterval`).
     public static var stepInterval: Double { 1 / Tuning.simulationRate }
 
+    /// How far behind the newest snapshot the board is drawn (`SnapshotBuffer.delay`). Maze Chase is always solo,
+    /// so snapshots come from this same phone at a steady 30 Hz: a little under two snapshot intervals is enough
+    /// to always have a pair to interpolate between, and every millisecond less makes steering feel more direct
+    /// (at 7 squares a second, 100 ms is most of a square).
+    public static let renderDelay = 0.06
+
     // MARK: Client-side helpers (rendering and input; no game rules)
 
     /// Snapshot interpolation for `SnapshotBuffer.sample`: positions glide from `a` to `b` (the short way through
@@ -157,7 +163,51 @@ extension MazeChase {
         PelletBits.count(inHex: view.pellets) + view.powers.count
     }
 
-    /// The direction of a swipe of (`dx`, `dy`) points, or `nil` if it is shorter than `threshold`.
+    /// True while the ghosts are blue and the round is running (the HUD shows the fright ring then).
+    public static func ghostsAreScared(_ view: PublicView) -> Bool {
+        view.fright > 0 && view.phase == .playing && !view.paused
+    }
+
+    /// The HUD banner: what is happening and what to do now. `best` is the best score saved on this phone before
+    /// this game started (0 when there is none).
+    public static func statusText(_ view: PublicView, best: Int) -> String {
+        if view.paused { return "Paused" }
+        let beatBest = best > 0 && view.score > best
+        switch view.phase {
+        case .ready:
+            if view.level == 1 && view.score == 0 {
+                return best > 0 ? "Swipe to steer — beat \(formatted(best))!" : "Swipe to steer — eat every dot!"
+            }
+            return view.lives == 1 ? "Last life — get ready!" : "Get ready!"
+        case .playing:
+            if ghostsAreScared(view) { return "The ghosts are scared — chase them!" }
+            let dots = dotsLeft(view)
+            if dots <= 10 { return "Only \(dots) \(dots == 1 ? "dot" : "dots") left!" }
+            return beatBest ? "New best score — keep going!" : "Eat the dots, dodge the ghosts!"
+        case .dying:
+            if view.lives == 0 { return "Caught! No lives left" }
+            return "Caught! \(view.lives) \(view.lives == 1 ? "life" : "lives") left"
+        case .levelClear:
+            return "Level \(view.level) cleared!"
+        case .gameOver:
+            return beatBest ? "New best — \(formatted(view.score)) points!" : "Game over — \(formatted(view.score)) points"
+        }
+    }
+
+    /// The SF Symbol shown in the HUD banner next to `statusText`.
+    public static func statusSymbol(_ view: PublicView) -> String {
+        if view.paused { return "pause.fill" }
+        switch view.phase {
+        case .ready: return "flag.fill"
+        case .playing: return ghostsAreScared(view) ? "bolt.fill" : "hand.draw.fill"
+        case .dying: return "heart.slash.fill"
+        case .levelClear: return "star.fill"
+        case .gameOver: return "flag.checkered"
+        }
+    }
+
+    /// The direction of a swipe of (`dx`, `dy`) points, or `nil` if it is shorter than `threshold`. The arrow pad
+    /// uses it too, with the touch's offset from the pad's centre and a small dead zone as the threshold.
     public static func swipeDirection(dx: Double, dy: Double, threshold: Double) -> Direction? {
         guard dx.isFinite, dy.isFinite, max(abs(dx), abs(dy)) >= threshold else { return nil }
         if abs(dx) > abs(dy) { return dx > 0 ? .right : .left }

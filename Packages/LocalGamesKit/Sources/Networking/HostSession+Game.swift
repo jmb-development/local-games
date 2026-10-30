@@ -132,6 +132,7 @@ extension HostSession {
             return
         }
         startTickLoop(m)
+        for effect in runtime.initialEffects() { deliver(effect, match: m) }   // e.g. a first-phase timer
     }
 
     /// Stops and forgets the running match without announcing anything.

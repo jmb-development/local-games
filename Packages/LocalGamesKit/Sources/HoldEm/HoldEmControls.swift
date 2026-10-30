@@ -17,15 +17,14 @@ struct HoldEmHeader: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                Text(view.handNumber == 0 ? "Blinds \(view.blinds.small)/\(view.blinds.big)"
-                     : "Hand \(view.handNumber) · \(view.blinds.small)/\(view.blinds.big)")
+                Text(headerTitle)
                     .font(.caption.weight(.bold))
                     .fontDesign(.rounded)
                     .monospacedDigit()
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .glassEffect(.regular, in: .capsule)
-                    .accessibilityLabel(Text("Hand \(view.handNumber), blinds \(view.blinds.small) and \(view.blinds.big), they rise in \(view.handsUntilBlindsRise) hands"))
+                    .accessibilityLabel(Text("\(headerTitle). Blinds rise in \(view.handsUntilBlindsRise) hands"))
                 if let badge {
                     Button(action: onHistory) {
                         Label(badge.text, systemImage: badge.symbol)
@@ -69,6 +68,14 @@ struct HoldEmHeader: View {
         }
         .padding(.top, 4)
         .padding(.bottom, 6)
+    }
+
+    /// During a hand: its number and blinds. Between hands: the blinds the next hand is played at.
+    private var headerTitle: String {
+        let blinds = "\(view.blinds.small)/\(view.blinds.big)"
+        if view.handNumber == 0 { return "Blinds \(blinds)" }
+        if view.phase == .waiting || view.phase == .gameOver { return "Next hand · \(blinds)" }
+        return "Hand \(view.handNumber) · \(blinds)"
     }
 
     private func badgeTint(_ isGood: Bool?) -> Color? {
@@ -152,6 +159,11 @@ struct MyCardsShelf: View {
                         content.offset(y: lifted ? -3 : 0)
                     } animation: { _ in .easeInOut(duration: 0.8) }
                 }
+                if seat?.isSittingOut == true && !view.isOver {
+                    Button("Sit back in", systemImage: "arrow.uturn.backward.circle") { context.send(.sitIn) }
+                        .buttonStyle(.bigPrimary)
+                        .padding(.horizontal, 24)
+                }
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
@@ -172,6 +184,9 @@ struct MyCardsShelf: View {
     }
 
     private var placeholderText: String {
+        if let seat, seat.isSittingOut {
+            return "Your phone stopped answering, so you're sitting out. You'll be dealt in again from the next hand."
+        }
         if let seat, seat.isGone { return "You left the table" }
         if let seat, seat.status == .out, view.handNumber > 0 {
             return seat.eliminatedInHand.map { "You're out (hand \($0)). Enjoy the show!" } ?? "You're watching this hand"
@@ -218,6 +233,9 @@ struct HoldEmActionBar: View {
             }
             GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
+                    if let timer = view.timer {
+                        clock(timer, size: 40)
+                    }
                     Button("Fold") { context.send(.fold) }
                         .buttonStyle(.bigSecondary)
                     Button(callTitle(legal)) { context.send(legal.canCheck ? .check : .call) }
@@ -234,6 +252,15 @@ struct HoldEmActionBar: View {
         }
     }
 
+    /// The host's countdown, animated locally from when this phone saw it start.
+    private func clock(_ timer: HoldEm.TimerView, size: CGFloat) -> some View {
+        TimelineView(.periodic(from: timerStart, by: 0.25)) { timeline in
+            CountdownRing(remaining: timer.seconds - timeline.date.timeIntervalSince(timerStart),
+                          total: timer.seconds, size: size)
+        }
+        .accessibilityLabel(Text(timer.label))
+    }
+
     private func callTitle(_ legal: LegalActions) -> String {
         if legal.canCheck { return "Check" }
         return legal.callIsAllIn ? "All-in \(legal.callAmount)" : "Call \(legal.callAmount)"
@@ -242,11 +269,7 @@ struct HoldEmActionBar: View {
     private var waiting: some View {
         HStack(spacing: 12) {
             if let timer = view.timer {
-                TimelineView(.periodic(from: timerStart, by: 0.25)) { timeline in
-                    CountdownRing(remaining: timer.seconds - timeline.date.timeIntervalSince(timerStart),
-                                  total: timer.seconds, size: 52)
-                }
-                .accessibilityLabel(Text(timer.label))
+                clock(timer, size: 52)
             }
             if context.isHost {
                 Button(view.handNumber == 0 ? "Deal first hand" : "Deal now") { context.send(.deal) }

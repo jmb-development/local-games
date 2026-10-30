@@ -9,6 +9,8 @@ struct MazeHUD: View {
     let view: MazeChase.PublicView
     let player: PlayerInfo?
     let tint: Color
+    /// The best score on this phone before this game (0 if none).
+    let best: Int
     @Binding var showsPad: Bool
     let onPause: () -> Void
 
@@ -37,8 +39,10 @@ struct MazeHUD: View {
                 }
             }
             HStack(spacing: 10) {
-                TurnBanner(text: status, isMyTurn: view.phase == .playing && !view.paused,
-                           tint: isFrightened ? MazePalette.frightened : tint, systemImage: symbol)
+                TurnBanner(text: MazeChase.statusText(view, best: best),
+                           isMyTurn: view.phase == .playing && !view.paused,
+                           tint: isFrightened ? MazePalette.frightened : tint,
+                           systemImage: MazeChase.statusSymbol(view))
                 if isFrightened {
                     CountdownRing(remaining: view.fright, total: MazeChase.Tuning.frightDuration(level: view.level),
                                   size: 40, tint: MazePalette.frightened)
@@ -47,12 +51,12 @@ struct MazeHUD: View {
             }
             .animation(.snappy, value: isFrightened)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.top, 6)
         .padding(.bottom, 2)
     }
 
-    private var isFrightened: Bool { view.fright > 0 && view.phase == .playing && !view.paused }
+    private var isFrightened: Bool { MazeChase.ghostsAreScared(view) }
 
     private var scoreChip: some View {
         HStack(spacing: 8) {
@@ -66,6 +70,8 @@ struct MazeHUD: View {
                 Text(MazeChase.formatted(view.score))
                     .font(.title3.weight(.black))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)   // 375-point phones with a 6-digit score
                     .contentTransition(.numericText(value: Double(view.score)))
             }
             .fontDesign(.rounded)
@@ -95,37 +101,6 @@ struct MazeHUD: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.6), value: view.lives)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Level \(view.level), \(view.lives == 1 ? "1 life" : "\(view.lives) lives") left"))
-    }
-
-    private var status: String {
-        if view.paused { return "Paused" }
-        switch view.phase {
-        case .ready:
-            if view.level == 1 && view.score == 0 { return "Swipe to steer — eat every dot!" }
-            return view.lives == 1 ? "Last life — get ready!" : "Get ready!"
-        case .playing:
-            if isFrightened { return "The ghosts are scared — chase them!" }
-            let dots = MazeChase.dotsLeft(view)
-            return dots <= 10 ? "Only \(dots) \(dots == 1 ? "dot" : "dots") left!" : "Eat the dots, dodge the ghosts!"
-        case .dying:
-            if view.lives == 0 { return "Caught! No lives left" }
-            return "Caught! \(view.lives) \(view.lives == 1 ? "life" : "lives") left"
-        case .levelClear:
-            return "Level \(view.level) cleared!"
-        case .gameOver:
-            return "Game over — \(MazeChase.formatted(view.score)) points"
-        }
-    }
-
-    private var symbol: String {
-        if view.paused { return "pause.fill" }
-        switch view.phase {
-        case .ready: return "flag.fill"
-        case .playing: return isFrightened ? "bolt.fill" : "hand.draw.fill"
-        case .dying: return "heart.slash.fill"
-        case .levelClear: return "star.fill"
-        case .gameOver: return "flag.checkered"
-        }
     }
 }
 

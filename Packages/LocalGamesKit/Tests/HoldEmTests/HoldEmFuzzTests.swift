@@ -124,7 +124,7 @@ struct Harness {
             XCTAssertEqual(v.seat(actor)?.status, .active, file: file, line: line)
             XCTAssertFalse(departed.contains(actor), "a departed player must never be the actor", file: file, line: line)
         }
-        if state.phase.isBetting, state.boardPositions.count == state.board.count, !state.isOver {
+        if state.phase.isBetting, state.boardPositions.count == state.board.count, !state.isOver, !state.runOut {
             XCTAssertNotNil(v.actor, "open betting round with nobody to act (\(v.headline))", file: file, line: line)
         }
         for seat in v.seats where seat.revealedHand != nil {

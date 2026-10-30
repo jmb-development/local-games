@@ -29,7 +29,8 @@ struct HoldEmTableView: View {
 
     private var view: HoldEm.PublicView { context.publicView }
     private var myHole: [Card]? { context.localState.holeCards(for: view.handID) }
-    private var timerKey: String { "\(view.handNumber)-\(view.phase.rawValue)" }
+    /// Restarts the local countdown whenever the host starts a new timer (new phase, or a new player to act).
+    private var timerKey: String { "\(view.handNumber)-\(view.phase.rawValue)-\(view.actor?.rawValue ?? "")-\(view.timer?.label ?? "")" }
 
     var body: some View {
         GameScaffold {
@@ -62,7 +63,9 @@ struct HoldEmTableView: View {
         .animation(.snappy, value: view.community)
         .animation(.snappy, value: view.actor)
         .onChange(of: timerKey, initial: true) { _, _ in timerStart = Date() }
-        .task(id: view.verificationDeck?.handID) { await audit(view.verificationDeck) }
+        // The transcript is captured into LocalState by autoActions, so the audit starts even if the view that
+        // carried it was coalesced with the next one before this body ran.
+        .task(id: context.localState.auditDeck?.handID) { await audit(context.localState.auditDeck) }
         .sheet(isPresented: $showingHistory) {
             HandHistorySheet(history: view.history, audits: audits, players: context.players)
         }

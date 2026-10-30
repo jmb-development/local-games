@@ -74,7 +74,9 @@ Read `Sources/GameCore/GameDefinition.swift` and `Runtime.swift`; copy `Sources/
   `.playerLeft(id)`. Games must survive a player leaving mid-game.
 - Randomness: keep a `GameRNG` (Codable, deterministic) inside `State`, seeded from `initialState(players:seed:)`.
   Never use `SystemRandomNumberGenerator` in a reducer.
-- Timers: event-driven games return `.scheduleTick(after:)` and get a `.tick` later. Real-time games set
+- Timers: event-driven games return `.scheduleTick(after:)` and get a `.tick` later. A game whose *first* phase is
+  timed implements `initialEffects(_ state:)` (default `[]`) to schedule that first tick; the host runs those effects
+  right after creating the match. Real-time games set
   `GameInfo.tickRate` (e.g. 30) and get `.tick` continuously; their `PublicView` is a full snapshot and they set
   `sendsViewsUnreliably: true`.
 - `result(state)` becomes non-nil when the game is over → the app shows the standings screen.
