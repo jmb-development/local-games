@@ -201,6 +201,7 @@ public enum CrazyEights: GameDefinition {
         state.names = names
         if seats.count >= 2 {
             state.lastEvent = "\(displayName(seats[turn], in: state)) goes first"
+            state.lastActor = seats[turn]
         } else {
             // Not enough players to play (the lobby normally prevents this): end at once.
             state.winner = seats.first

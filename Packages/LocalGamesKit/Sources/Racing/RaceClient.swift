@@ -91,6 +91,7 @@ public final class RaceClient {
     private var follow: SmoothFollow?
     private var lastFrame: Double?
     private var lastAck = 0
+    private var sender = RaceInputSender()
 
     public init(me: PlayerID) { self.me = me }
 
@@ -124,6 +125,20 @@ public final class RaceClient {
     @discardableResult
     public func recordInput(_ input: CarInput, at time: Double) -> Int {
         predictor.record(input, at: time)
+    }
+
+    /// The action to send for the controls held at `time`, or `nil` when nothing needs sending yet (unchanged and
+    /// sent less than `RaceInputSender.heartbeat` ago). Call it on every control change and from a ~30 Hz loop.
+    public func action(for input: CarInput, at time: Double) -> Racing.Action? {
+        guard sender.shouldSend(input, at: time) else { return nil }
+        let seq = recordInput(input, at: time)
+        return .input(steer: input.steer, throttle: input.throttle, seq: seq)
+    }
+
+    /// True when my car is on the road (for the "back on the road!" hint); `true` when unknown.
+    public func isOnRoad(_ car: Racing.CarView) -> Bool {
+        guard let track else { return true }
+        return track.closestPoint(to: car.position).distance <= track.halfWidth
     }
 
     /// The frame to draw at local time `time`.
