@@ -2,7 +2,7 @@
 import SwiftUI
 import GameCore
 
-/// Edit name, avatar and favourite colour. Big emoji grid and colour swatches so kids can do it alone.
+/// Edit name, avatar and favourite colour. Big avatar symbol grid and colour swatches so kids can do it alone.
 struct ProfileEditorSheet: View {
     let model: AppModel
     @State private var name: String
@@ -124,24 +124,25 @@ struct ProfileEditorSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Pick your avatar").font(.headline).fontDesign(.rounded)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 10)], spacing: 10) {
-                ForEach(AvatarCatalog.emoji, id: \.self) { emoji in
+                ForEach(AvatarCatalog.symbols, id: \.self) { symbol in
                     Button {
-                        avatar = emoji
+                        avatar = symbol
                         picks += 1
                     } label: {
-                        Text(emoji)
-                            .font(.system(size: 34))
+                        Image(systemName: symbol)
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(symbol == avatar ? Color.readableText(onPaletteIndex: colorIndex) : Color.primary)
                             .frame(width: 56, height: 56)
                             .background {
-                                Circle().fill(emoji == avatar ? Color(paletteIndex: colorIndex).opacity(0.35) : Color.clear)
+                                Circle().fill(symbol == avatar ? Color(paletteIndex: colorIndex) : Color.secondary.opacity(0.12))
                             }
                             .overlay {
-                                Circle().strokeBorder(emoji == avatar ? Color(paletteIndex: colorIndex) : Color.clear, lineWidth: 3)
+                                Circle().strokeBorder(symbol == avatar ? Color(paletteIndex: colorIndex) : Color.clear, lineWidth: 3)
                             }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text(emoji))
-                    .accessibilityAddTraits(emoji == avatar ? .isSelected : [])
+                    .accessibilityLabel(Text(PlayerAvatar.spokenName(symbol)))
+                    .accessibilityAddTraits(symbol == avatar ? .isSelected : [])
                 }
             }
         }

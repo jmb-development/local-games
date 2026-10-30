@@ -24,7 +24,7 @@ func centerlinePath(_ track: Track) -> Path {
 }
 
 /// The race world for one frame: grass, road with kerbs and lane dashes, the chequered start line and the cars,
-/// drawn around the camera at a zoom that shows about a quarter of the lap.
+/// drawn around a chase camera (my car points up the screen) at a zoom that shows about a quarter of the lap.
 struct RaceWorldView: View {
     let scene: RaceFrame
     let me: PlayerID
@@ -35,43 +35,68 @@ struct RaceWorldView: View {
         Canvas { ctx, size in
             RaceRenderer.draw(&ctx, size: size, scene: scene, me: me, players: players)
         }
+        // Rasterise through Metal: the full-lap strokes are too heavy to redraw on the CPU every frame.
+        .drawingGroup()
     }
 }
 
 /// Stateless drawing routines (no view state, no actor isolation) used by `RaceWorldView`'s `Canvas`.
 enum RaceRenderer {
-    static func draw(_ ctx: inout GraphicsContext, size: CGSize, scene: RaceFrame, me: PlayerID, players: [PlayerInfo]) {
-        let track = RaceTracks.track(scene.trackID)
-        let viewSize = Vec2(size)
-        let scale = RaceCamera.scale(viewSize: viewSize, trackLength: track.length)
-        drawWorld(&ctx, size: size, track: track, camera: scene.camera, scale: scale)
-        let cars = scene.view.cars.sorted { a, b in a.id != me && b.id == me }   // mine on top
-        for car in cars {
-            let screen = RaceCamera.toScreen(car.position, camera: scene.camera, scale: scale, viewSize: viewSize)
-            guard screen.x > -60, screen.y > -60, screen.x < viewSize.x + 60, screen.y < viewSize.y + 60 else { continue }
-            drawCar(&ctx, car: car, at: screen.cgPoint, scale: scale, player: players.first(where: { $0.id == car.id }),
-                    isMe: car.id == me)
-        }
+    /// The static paths for each circuit, built once per app instead of every frame.
+    private struct TrackPaths: Sendable {
+        let road: Path
+        let stripes: Path
     }
 
-    static func drawWorld(_ ctx: inout GraphicsContext, size: CGSize, track: Track, camera: Vec2, scale: Double) {
-        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(RaceColors.grass))
-        var world = ctx
-        world.translateBy(x: size.width / 2, y: size.height / 2)
-        world.scaleBy(x: scale, y: scale)
-        world.translateBy(x: -camera.x, y: -camera.y)
+    private static let trackPaths: [TrackPaths] = (0..<RaceTracks.count).map { id in
+        let track = RaceTracks.track(id)
         // Mown stripes in the grass give a sense of speed.
+        var stripes = Path()
         if let bounds = track.bounds?.expanded(by: 600) {
-            var stripes = Path()
             var y = (bounds.min.y / 120).rounded(.down) * 120
             while y < bounds.max.y {
                 stripes.addRect(CGRect(x: bounds.min.x, y: y, width: bounds.width, height: 60))
                 y += 120
             }
-            world.fill(stripes, with: .color(RaceColors.grassStripe))
         }
+        return TrackPaths(road: centerlinePath(track), stripes: stripes)
+    }
 
-        let road = centerlinePath(track)
+    /// Wraps out-of-range ids the same way `RaceTracks.info` does.
+    private static func paths(_ id: Int) -> TrackPaths {
+        let n = trackPaths.count
+        return trackPaths[((id % n) + n) % n]
+    }
+
+    static func draw(_ ctx: inout GraphicsContext, size: CGSize, scene: RaceFrame, me: PlayerID, players: [PlayerInfo]) {
+        let track = RaceTracks.track(scene.trackID)
+        let viewSize = Vec2(size)
+        let scale = RaceCamera.scale(viewSize: viewSize, trackLength: track.length)
+        let rotation = RaceCamera.rotation(forHeading: scene.cameraHeading)
+        drawWorld(&ctx, size: size, track: track, trackID: scene.trackID, camera: scene.camera, rotation: rotation,
+                  scale: scale)
+        let cars = scene.view.cars.sorted { a, b in a.id != me && b.id == me }   // mine on top
+        for car in cars {
+            let screen = RaceCamera.toScreen(car.position, camera: scene.camera, heading: scene.cameraHeading,
+                                             scale: scale, viewSize: viewSize)
+            guard screen.x > -60, screen.y > -60, screen.x < viewSize.x + 60, screen.y < viewSize.y + 60 else { continue }
+            drawCar(&ctx, car: car, at: screen.cgPoint, screenHeading: car.heading + rotation, scale: scale,
+                    player: players.first(where: { $0.id == car.id }), isMe: car.id == me)
+        }
+    }
+
+    static func drawWorld(_ ctx: inout GraphicsContext, size: CGSize, track: Track, trackID: Int, camera: Vec2,
+                          rotation: Double, scale: Double) {
+        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(RaceColors.grass))
+        var world = ctx
+        world.translateBy(x: size.width * RaceCamera.anchor.x, y: size.height * RaceCamera.anchor.y)
+        world.scaleBy(x: scale, y: scale)
+        world.rotate(by: .radians(rotation))
+        world.translateBy(x: -camera.x, y: -camera.y)
+        let cached = paths(trackID)
+        world.fill(cached.stripes, with: .color(RaceColors.grassStripe))
+
+        let road = cached.road
         let width = track.halfWidth * 2
         world.stroke(road, with: .color(RaceColors.kerbWhite), style: StrokeStyle(lineWidth: width + 16, lineJoin: .round))
         world.stroke(road, with: .color(RaceColors.kerbRed),
@@ -102,8 +127,8 @@ enum RaceRenderer {
         line.fill(black, with: .color(.black))
     }
 
-    static func drawCar(_ ctx: inout GraphicsContext, car: Racing.CarView, at point: CGPoint, scale: Double,
-                        player: PlayerInfo?, isMe: Bool) {
+    static func drawCar(_ ctx: inout GraphicsContext, car: Racing.CarView, at point: CGPoint, screenHeading: Double,
+                        scale: Double, player: PlayerInfo?, isMe: Bool) {
         let color = player.map { Color(player: $0) } ?? .gray
         let length = CGFloat(max(26 * scale, 20)), width = CGFloat(max(15 * scale, 12))
         let body = Path(roundedRect: CGRect(x: -length / 2, y: -width / 2, width: length, height: width),
@@ -112,7 +137,7 @@ enum RaceRenderer {
         var carCtx = ctx
         if car.isFinished { carCtx.opacity = 0.55 }   // finished cars are ghosts
         carCtx.translateBy(x: point.x, y: point.y)
-        carCtx.rotate(by: .radians(car.heading))
+        carCtx.rotate(by: .radians(screenHeading))
         var shadow = carCtx
         shadow.translateBy(x: 2, y: 3)
         shadow.fill(body, with: .color(.black.opacity(0.3)))
@@ -122,10 +147,8 @@ enum RaceRenderer {
                               cornerRadius: 2)
         carCtx.fill(windscreen, with: .color(.black.opacity(0.5)))
 
-        // Emoji and name stay upright.
-        ctx.draw(Text(player?.avatar ?? "🚗").font(.system(size: max(10, width * 0.75))), at: point)
-        let label = isMe ? "You" : (player?.name ?? "")
-        guard !label.isEmpty else { return }
+        // The name stays upright. My car always points up the screen, so a label on it would cover the road ahead.
+        guard !isMe, let label = player?.name, !label.isEmpty else { return }
         let text = ctx.resolve(Text(label).font(.caption2.weight(.bold)).foregroundStyle(.white))
         let textSize = text.measure(in: CGSize(width: 120, height: 30))
         let labelCenter = CGPoint(x: point.x, y: point.y - length / 2 - 12)

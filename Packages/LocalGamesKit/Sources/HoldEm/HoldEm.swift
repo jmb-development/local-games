@@ -162,7 +162,7 @@ public enum HoldEm: GameDefinition {
         rules: """
         Everyone starts with 1,000 chips. Each hand you get two private cards, and five shared cards are dealt face up in the middle: three (the flop), then one (the turn), then one more (the river). Your hand is the best five cards out of your two plus the five on the table.
 
-        Before the cards come out, the two players after the dealer button post the small and big blinds. Then, in turn, you can fold (give up the hand), check (pass when there is nothing to call), call (match the current bet), raise (a raise must be at least as big as the last raise), or go all-in. There is a round of betting before the flop and after each new card. You have a minute to act; if time runs out you check, or fold if there is a bet to you.
+        Before the cards come out, the two players after the dealer button post the small and big blinds (with only two players, the dealer posts the small blind and acts first before the flop). Then, in turn, you can fold (give up the hand), check (pass when there is nothing to call), call (match the current bet), raise (a raise must be at least as big as the last raise), or go all-in. There is a round of betting before the flop and after each new card. You have a minute to act; if time runs out you check, or fold if there is a bet to you.
 
         If everyone else folds, the last player in wins the pot without showing. When everyone left is all-in, the hands are turned face up and the board is dealt out one card at a time. Otherwise the players still in reveal their cards at the showdown and the best hand wins: royal flush, straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card. If someone is all-in, side pots make sure they can only win what they put in from each opponent.
 
@@ -170,7 +170,7 @@ public enum HoldEm: GameDefinition {
 
         The deck is shuffled by every phone together using "mental poker" cryptography: each phone locks the deck with its own secret keys and shuffles it, so no single phone — not even the host's — can see or choose the cards. After each hand every phone publishes its keys and checks the whole deal; you'll see "Verified fair" (or who cheated). That check also lets a phone work out the cards folded that hand.
         """,
-        emoji: "♠️",
+        symbol: "suit.diamond.fill",
         categories: [.cards, .party],
         minPlayers: 2, maxPlayers: 6, minimumAge: 12, estimatedMinutes: 30)
 

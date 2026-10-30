@@ -31,14 +31,16 @@ struct WerewolfView: View {
         GameScaffold {
             WerewolfTopBar(context: context, phaseStart: phaseStart, showingRole: $showingRole)
         } table: {
-            ScrollView {
-                stage(view.phase)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: 560)
-                    .frame(maxWidth: .infinity)
+            // Scroll only when the stage really overflows: a scroll view holds back touches ~150 ms, so the
+            // pick tiles would only look pressed on a long press.
+            ViewThatFits(in: .vertical) {
+                paddedStage(view.phase)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                ScrollView {
+                    paddedStage(view.phase)
+                }
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
             .saturation(me.isDead && view.phase != .gameOver ? 0.55 : 1)
         } hand: {
             WerewolfActionBar(context: context, selection: $selection, hasPeeked: hasPeeked)
@@ -62,6 +64,14 @@ struct WerewolfView: View {
         }
         .sensoryFeedback(.success, trigger: me.hasActed) { old, new in !old && new }
         .sheet(isPresented: $showingRole) { RoleSheet(context: context) }
+    }
+
+    private func paddedStage(_ phase: Werewolf.Phase) -> some View {
+        stage(phase)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder

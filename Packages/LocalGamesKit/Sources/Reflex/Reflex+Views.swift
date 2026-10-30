@@ -109,7 +109,7 @@ extension Reflex {
         case .completed, nil:
             break
         }
-        if winners.count == 1, let w = winners.first { return "\(name(w)) has the fastest reflexes! ⚡️" }
+        if winners.count == 1, let w = winners.first { return "\(name(w)) has the fastest reflexes!" }
         if winners.isEmpty { return "Game over" }
         return "It's a tie between \(listText(winners.map(name)))!"
     }

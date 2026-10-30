@@ -7,6 +7,8 @@ import AppUI
 /// countdown, short "what just happened" flashes, and the finish card.
 struct RaceHUD: View {
     let context: GameViewContext<Racing>
+    /// Tilt steering is on (the steer arrows are hidden), so the countdown tip says to tilt instead.
+    let tiltOn: Bool
     /// A coaching hint for my car (wrong way, on the grass), or `nil`.
     let hint: RaceHint?
     @State private var flash: String? = nil
@@ -53,11 +55,11 @@ struct RaceHUD: View {
         .animation(.smooth, value: view.raceTime < 1)
         .onChange(of: mine?.lap ?? 0) { old, new in
             guard new > old, new < view.laps else { return }
-            showFlash(new == view.laps - 1 ? "🔔 Final lap!" : "Lap \(new + 1)!")
+            showFlash(new == view.laps - 1 ? "Final lap!" : "Lap \(new + 1)!")
         }
         .onChange(of: mine?.place ?? 0) { old, new in
             guard view.phase == .racing, old > 0, new > 0, new < old, !context.isSolo, mine?.isFinished == false else { return }
-            showFlash("⬆️ \(RaceFormat.ordinal(new)) place!")
+            showFlash("Up to \(RaceFormat.ordinal(new))!")
         }
         .task(id: flashID) {
             guard flash != nil else { return }
@@ -80,7 +82,7 @@ struct RaceHUD: View {
     @ViewBuilder
     private func center(view: Racing.PublicView, mine: Racing.CarView?) -> some View {
         if view.phase == .countdown {
-            CountdownBanner(seconds: Int(view.countdown.rounded(.up)), trackID: view.trackID)
+            CountdownBanner(seconds: Int(view.countdown.rounded(.up)), trackID: view.trackID, tiltOn: tiltOn)
         } else if view.phase == .racing, view.raceTime < 1, mine?.isFinished == false {
             Text("GO!")
                 .font(.system(size: 96, weight: .black, design: .rounded))
@@ -176,7 +178,8 @@ private struct Leaderboard: View {
                             .lineLimit(1)
                             .frame(maxWidth: 64, alignment: .leading)
                         if let time = car.finishTime {
-                            Text("🏁 \(RaceFormat.time(time))")
+                            Label(RaceFormat.time(time), systemImage: "flag.checkered")
+                                .labelStyle(.titleAndIcon)
                                 .font(.caption2.weight(.semibold).monospacedDigit())
                                 .lineLimit(1)
                         }
@@ -203,11 +206,12 @@ private struct Leaderboard: View {
 private struct CountdownBanner: View {
     let seconds: Int
     let trackID: Int
+    let tiltOn: Bool
 
     var body: some View {
         let info = RaceTracks.info(trackID)
         VStack(spacing: 12) {
-            Text("\(info.emoji) \(info.name)")
+            Label(info.name, systemImage: info.symbol)
                 .font(.headline)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
@@ -218,7 +222,8 @@ private struct CountdownBanner: View {
                 .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
                 .contentTransition(.numericText(countsDown: true))
                 .animation(.snappy, value: seconds)
-            Text("Hold ◀ or ▶ to steer · hold Brake to slow down")
+            Text(tiltOn ? "Tilt your phone to steer · hold Brake to slow down"
+                        : "Hold the arrows to steer · hold Brake to slow down")
                 .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 16)
@@ -245,12 +250,14 @@ private struct FinishCard: View {
         return place == 1 ? "You win!" : "You came \(RaceFormat.ordinal(place))!"
     }
 
-    private var icon: String { isSolo ? "⏱️" : (place == 1 ? "🏆" : "🏁") }
+    private var icon: String { isSolo ? "stopwatch.fill" : (place == 1 ? "trophy.fill" : "flag.checkered") }
 
     var body: some View {
         VStack(spacing: 10) {
-            Text(icon)
-                .font(.system(size: 60))
+            Image(systemName: icon)
+                .font(.system(size: 52, weight: .semibold))
+                .foregroundStyle(place == 1 && !isSolo ? Color(red: 0.96, green: 0.75, blue: 0.16) : Color.primary)
+                .accessibilityHidden(true)
             Text(title)
                 .font(.title.weight(.heavy))
             Text("Time \(RaceFormat.time(time))")

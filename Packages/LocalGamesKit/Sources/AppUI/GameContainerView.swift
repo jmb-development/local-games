@@ -4,7 +4,7 @@ import GameCore
 import Networking
 
 /// A running match: the game's own view (`game.makeView(for:)`) filling the screen under a native glass
-/// toolbar with the game's emoji and title, "How to play", host round controls, and Leave with confirmation.
+/// toolbar with the game's symbol and title, "How to play", host round controls, and Leave with confirmation.
 /// Toasts (including rejected moves) and haptics are layered on by `SessionContainerView`.
 struct GameContainerView: View {
     let model: AppModel
@@ -29,7 +29,8 @@ struct GameContainerView: View {
                 }
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 6) {
-                        Text(game.info.emoji)
+                        Image(systemName: game.info.symbol)
+                            .foregroundStyle(AppTheme.color(for: game.info))
                         Text(game.info.title)
                             .font(.headline)
                             .fontDesign(.rounded)
@@ -76,6 +77,8 @@ struct GameContainerView: View {
     private var leaveMessage: String {
         if isSolo { return "This game won't be saved." }
         if host != nil { return "You're the host, so the game ends for everyone." }
+        // A match needs two players, so leaving a two-player game ends it for the one left behind.
+        if session.lobby.players.count <= 2 { return "This ends the game for the other player." }
         return "The others can keep playing without you."
     }
 }

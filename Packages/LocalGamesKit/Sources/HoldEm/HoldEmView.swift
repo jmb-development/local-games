@@ -63,6 +63,14 @@ struct HoldEmTableView: View {
         .animation(.snappy, value: view.community)
         .animation(.snappy, value: view.actor)
         .onChange(of: timerKey, initial: true) { _, _ in timerStart = Date() }
+        .onAppear { [context] in
+            // Shuffle and lock rounds are computed in the background from now on; when one is done, run the
+            // protocol step again so it is sent (see "OFF THE MAIN THREAD" in Dealing.swift).
+            context.localState.rounds.computeInBackground { [weak context] in
+                guard let context else { return }
+                for action in context.runAutoActions() { context.send(action) }
+            }
+        }
         // The transcript is captured into LocalState by autoActions, so the audit starts even if the view that
         // carried it was coalesced with the next one before this body ran.
         .task(id: context.localState.auditDeck?.handID) { await audit(context.localState.auditDeck) }

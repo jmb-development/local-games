@@ -38,15 +38,6 @@ public enum Werewolf: GameDefinition {
         }
 
         public var team: Team { self == .werewolf ? .werewolves : .village }
-
-        public var emoji: String {
-            switch self {
-            case .werewolf: return "🐺"
-            case .seer: return "🔮"
-            case .doctor: return "🩺"
-            case .villager: return "🧑‍🌾"
-            }
-        }
     }
 
     public enum Phase: String, Codable, Sendable, Hashable, CaseIterable {
@@ -261,7 +252,7 @@ public enum Werewolf: GameDefinition {
         rules: """
         Werewolves are hiding among the villagers. The app is the narrator, so nobody has to sit out and nobody has to close their eyes — everyone just looks at their own phone. Keep your role secret!
 
-        Roles: with 4–5 players there is 1 Werewolf, with 6–8 there are 2, and with 9–10 there are 3. There is always a Seer, a Doctor joins from 5 players, and everyone else is a Villager. Tap your card to see your role, then tap Got it.
+        Roles: with 4–5 players there is 1 Werewolf and with 6–8 there are 2. There is always a Seer, a Doctor joins from 5 players, and everyone else is a Villager. Tap your card to see your role, then tap Got it.
 
         Night: every living player makes a choice on their phone, so nobody can tell who is who by watching. The Werewolves choose a victim together — they can see each other and each other's votes. The most-voted player is attacked; ties are settled by chance. The Seer checks one player and learns whether they are a werewolf. The Doctor protects one player (themselves too), but never the same person two nights in a row. Villagers answer "Who do you suspect?" just to blend in. Night ends when everyone has chosen, or after 45 seconds.
 
@@ -273,7 +264,7 @@ public enum Werewolf: GameDefinition {
 
         Dead players keep watching and can see the roles of the dead, but they can't choose or vote — and no hints for the living! Anyone who leaves the game dies on the spot; if they leave mid-vote, everyone who voted for them votes again.
         """,
-        emoji: "🐺",
+        symbol: "moon.stars.fill",
         categories: [.socialDeduction, .party],
         minPlayers: 4, maxPlayers: 8, minimumAge: 8, estimatedMinutes: 20)   // MultipeerConnectivity caps a session at 8 phones; role tables for 9–10 stay for a future transport
 
@@ -299,7 +290,7 @@ public enum Werewolf: GameDefinition {
         for p in players where names[p.id] == nil { names[p.id] = p.name }
         var state = State(seats: seats, names: names, roles: roles, alive: Set(seats),
                           hostID: seats.first ?? PlayerID("host"), rng: rng)
-        state.log = ["🌕 Welcome to the village. Peek at your role in secret."]
+        state.log = ["Welcome to the village. Peek at your role in secret."]
         if let winner = winningTeam(state) { _ = endGame(&state, winner: winner) }
         return state
     }
@@ -367,7 +358,7 @@ public enum Werewolf: GameDefinition {
     }
 
     static func headline(for winner: Team) -> String {
-        "\(winner.victoryLine) \(winner.emoji)"
+        winner.victoryLine
     }
 
     // MARK: - Queries

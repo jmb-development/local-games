@@ -67,7 +67,7 @@ final class CatalogTests: XCTestCase {
     }
 
     func testRulesParagraphs() {
-        let g = GameInfo(id: "r", title: "R", tagline: "", rules: "One.\n\n  Two.\r\n\r\nThree.\n\n\n\n", emoji: "🎲",
+        let g = GameInfo(id: "r", title: "R", tagline: "", rules: "One.\n\n  Two.\r\n\r\nThree.\n\n\n\n", symbol: "star.fill",
                          categories: [], minPlayers: 1, maxPlayers: 1)
         XCTAssertEqual(g.rulesParagraphs, ["One.", "Two.", "Three."])
     }
@@ -100,7 +100,7 @@ final class PaletteTests: XCTestCase {
     }
 
     func testPlayerColourComesFromColorIndex() {
-        let p = PlayerInfo(id: PlayerID("a"), name: "A", avatar: "🦊", colorIndex: 2)
+        let p = PlayerInfo(id: PlayerID("a"), name: "A", avatar: "hare.fill", colorIndex: 2)
         XCTAssertEqual(PlayerTint(player: p), PlayerTint(index: 2))
     }
 

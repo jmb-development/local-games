@@ -2,7 +2,7 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-/// Real-time top-down arcade racer for 1–6 phones (solo = time trial).
+/// Real-time arcade racer for 1–6 phones (solo = time trial), shown in a 3D chase view or a 2D top-down view.
 ///
 /// The host simulates at 30 Hz with fixed steps (`FixedStep` in `State`), so the race is deterministic for a given
 /// seed and input sequence. Every step it moves cars with `RacePhysics`, separates touching cars, counts laps
@@ -175,7 +175,7 @@ public enum Racing: GameDefinition {
         rules: """
         Everyone races little cars around the same track. Finish 3 laps before anyone else to win! Playing on your own? It's a time trial — try to beat your best time.
 
-        Your car drives forward by itself. Hold the left side of the screen to turn left and the right side to turn right. Hold the brake button in the middle to slow down — keep holding it to back up. You can also switch on tilt steering and steer by tilting your phone like a wheel.
+        Your car drives forward by itself. Hold the left arrow at the bottom-left of the screen to turn left and the right arrow at the bottom-right to turn right — you can slide your thumb across to switch. Hold the brake button in the middle to slow down — keep holding it to back up. You can also switch on tilt steering and steer by tilting your phone like a wheel, and tap 3D / 2D to switch between the chase view and the top-down view.
 
         Wait for 3-2-1-GO! Then stay on the grey road: on the grass your car slows right down. Bumping into other cars slows you down too, so find a gap and go around.
 
@@ -183,10 +183,10 @@ public enum Racing: GameDefinition {
 
         When the first car crosses the finish line after 3 laps, everyone else has 20 seconds to finish. Cars that don't make it are ranked by how far they got.
         """,
-        emoji: "🏎️",
+        symbol: "flag.checkered",
         categories: [.realtime, .kids, .solo],
         minPlayers: 1, maxPlayers: 6, minimumAge: 6, estimatedMinutes: 5,
-        tickRate: Racing.stepRate, sendsViewsUnreliably: true)
+        tickRate: Racing.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: true)
 
     // MARK: Setup
 

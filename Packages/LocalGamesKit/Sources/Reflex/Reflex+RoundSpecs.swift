@@ -20,14 +20,15 @@ extension Reflex {
             }
         }
 
-        public var emoji: String {
+        /// SF Symbol for the intro card and header.
+        public var symbol: String {
             switch self {
-            case .greenLight: return "🚦"
-            case .oddOneOut: return "🔍"
-            case .quickMath: return "🧮"
-            case .colourWord: return "🎨"
-            case .tapFrenzy: return "👆"
-            case .simon: return "🧠"
+            case .greenLight: return "light.beacon.max.fill"
+            case .oddOneOut: return "magnifyingglass"
+            case .quickMath: return "plus.forwardslash.minus"
+            case .colourWord: return "paintpalette.fill"
+            case .tapFrenzy: return "hand.tap.fill"
+            case .simon: return "square.grid.2x2.fill"
             }
         }
 

@@ -2,7 +2,7 @@
 import SwiftUI
 import GameCore
 
-/// A catalog tile: big emoji, title, tagline, player range, minutes and age badge on a tinted rounded card.
+/// A catalog tile: big symbol, title, tagline, player range, minutes and age badge on a tinted rounded card.
 struct GameCardView: View {
     let info: GameInfo
 
@@ -10,8 +10,10 @@ struct GameCardView: View {
         let tint = AppTheme.color(for: info)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
-                Text(info.emoji)
-                    .font(.system(size: 44))
+                Image(systemName: info.symbol)
+                    .font(.system(size: 38, weight: .semibold))
+                    .foregroundStyle(tint.gradient)
+                    .frame(height: 48)
                     .accessibilityHidden(true)
                 Spacer(minLength: 4)
                 InfoPill(text: info.ageText, tint: tint)
@@ -93,7 +95,7 @@ struct RulesSheet: View {
             ScrollView {
                 RulesContent(info: info).padding(20)
             }
-            .navigationTitle("\(info.emoji) \(info.title)")
+            .navigationTitle(info.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -119,8 +121,9 @@ struct GameDetailSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    Text(info.emoji)
-                        .font(.system(size: 80))
+                    Image(systemName: info.symbol)
+                        .font(.system(size: 60, weight: .semibold))
+                        .foregroundStyle(tint.gradient)
                         .frame(width: 128, height: 128)
                         .background(tint.gradient.opacity(0.25), in: .circle)
                         .accessibilityHidden(true)

@@ -26,7 +26,7 @@ struct MazeChaseView: View {
     /// board's `TimelineView` with the same clock. Tick numbers are `FixedStep` ticks, so the interval is one step.
     @State private var buffer = SnapshotBuffer<MazeChase.PublicView>(capacity: 32, delay: MazeChase.renderDelay,
                                                                      tickInterval: MazeChase.stepInterval)
-    @State private var swipe = MazeChase.SwipeTracker(threshold: 22)
+    @State private var swipe = MazeChase.SwipeTracker()
     @State private var steerCount = 0
     /// The best score on this phone before this game, the target shown in the HUD.
     @State private var bestBefore: Int? = nil
@@ -51,7 +51,7 @@ struct MazeChaseView: View {
         } hand: {
             MazeControls(showsPad: showsPad, current: view.pac.dir, tint: tint,
                          isEnabled: !view.paused && view.phase != .gameOver) { dir in
-                steer(dir)
+                steer(dir, swipe: false)   // the pad's key stays down while the player waits for the opening
             }
         }
         .contentShape(.rect)
@@ -79,11 +79,15 @@ struct MazeChaseView: View {
         context.player(context.me).map { Color(player: $0) } ?? AppTheme.accent
     }
 
-    /// Sends a turn when it can matter: during READY (it is queued for the start) and while playing.
-    private func steer(_ dir: MazeChase.Direction) {
+    /// Sends a turn when it can matter: during READY (it is queued for the start) and while playing. It names the
+    /// square the chomper is drawn on right now, so the host turns where the player saw it (the drawing trails
+    /// the host by most of a square at full speed).
+    private func steer(_ dir: MazeChase.Direction, swipe: Bool) {
         let view = context.publicView
         guard !view.paused, view.phase == .ready || view.phase == .playing else { return }
-        context.send(.turn(dir))
+        let drawn = buffer.sample(renderTime: clock.now(), interpolate: MazeChase.interpolate) ?? view
+        let cell = MazeChase.Maze.classic.cell(x: drawn.pac.x, y: drawn.pac.y)
+        context.send(.turn(dir, at: cell, swipe: swipe))
         steerCount += 1
     }
 
@@ -96,9 +100,9 @@ struct MazeChaseView: View {
     /// Swipes anywhere on the screen steer; one drag can steer several times (draw an "L" to turn twice).
     /// Attached with `.gesture`, so the pad and the HUD buttons keep their own touches.
     private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 10)
+        DragGesture(minimumDistance: 8)
             .onChanged { value in
-                if let dir = swipe.update(translation: Vec2(value.translation)) { steer(dir) }
+                if let dir = swipe.update(translation: Vec2(value.translation)) { steer(dir, swipe: true) }
             }
             .onEnded { _ in swipe.reset() }
     }

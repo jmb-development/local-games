@@ -73,7 +73,7 @@ public extension Werewolf.Role {
 }
 
 public extension Werewolf.Team {
-    var emoji: String { self == .village ? "🏡" : "🐺" }
+    var symbolName: String { self == .village ? "house.fill" : "pawprint.fill" }
     var title: String { self == .village ? "Team Village" : "Team Werewolves" }
     /// "The village wins!" / "The werewolves win!"
     var victoryLine: String { self == .village ? "The village wins!" : "The werewolves win!" }
@@ -227,6 +227,29 @@ public extension Werewolf {
         if top == 0 && tally.skips == 0 { return "Nobody voted" }
         if tally.skips >= top { return "The village chose to skip" }
         return "It's a tie — nobody is eliminated"
+    }
+
+    /// An action this phone has sent but the host has not answered yet. While one is out, the action bar keeps
+    /// the chosen tile highlighted, shows a spinner and ignores further taps (a re-tap would only be refused).
+    struct Submission: Equatable, Sendable {
+        public var phaseSerial: Int
+        public var action: Action
+
+        public init(phaseSerial: Int, action: Action) {
+            self.phaseSerial = phaseSerial
+            self.action = action
+        }
+    }
+
+    /// True once the views show the host handled `submission`, or the phase moved on without it. A werewolf
+    /// changing their night vote has already acted, so for picks the recorded choice must match too.
+    static func isAnswered(_ submission: Submission, view: PublicView, me: PrivateView) -> Bool {
+        if view.phaseSerial != submission.phaseSerial || me.isDead { return true }
+        switch submission.action {
+        case .ready, .vote: return me.hasActed
+        case let .pick(target): return me.hasActed && me.myChoice == target
+        case .endDiscussion, .startClock: return false   // answered by the phase change above
+        }
     }
 }
 

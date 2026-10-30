@@ -188,6 +188,30 @@ final class BigUIntBehaviourTests: XCTestCase {
             XCTAssertEqual(base.modPow(e, m), expected % m)
         }
     }
+
+    /// The windowed Montgomery pow (odd moduli) against plain square-and-multiply, across window boundaries:
+    /// exponents of 1–9 bits, around limb edges, and the 1024-bit sizes the lock round uses.
+    func testWindowedMontgomeryPowMatchesSquareAndMultiply() {
+        var rng = TestRNG(seed: 13)
+        for exponentBits in [1, 2, 3, 4, 5, 7, 8, 9, 63, 64, 65, 128, 255, 256, 1023, 1024] {
+            for modulusBits in [64, 130, 1024] {
+                var m = BigUInt(randomBits: modulusBits, using: &rng)
+                if m.isEven { m = m + 1 }
+                guard m > 1 else { continue }
+                let base = BigUInt(randomBits: modulusBits + 7, using: &rng)
+                let low = exponentBits > 1 ? BigUInt(randomBits: exponentBits - 1, using: &rng) : BigUInt()
+                let e = (BigUInt(1) << (exponentBits - 1)) + low   // exactly `exponentBits` bits
+                var expected = BigUInt(1)
+                var i = e.bitWidth - 1
+                while i >= 0 {
+                    expected = (expected * expected) % m
+                    if e.bit(i) { expected = (expected * base) % m }
+                    i -= 1
+                }
+                XCTAssertEqual(base.modPow(e, m), expected, "e \(exponentBits) bits, m \(modulusBits) bits")
+            }
+        }
+    }
 }
 
 final class SHA256Tests: XCTestCase {

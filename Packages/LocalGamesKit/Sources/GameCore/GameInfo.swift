@@ -41,7 +41,8 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     public var tagline: String
     /// Rules summary shown in the "How to play" sheet. Plain text with blank lines between paragraphs.
     public var rules: String
-    public var emoji: String
+    /// SF Symbol name for the game's icon, e.g. "suit.club.fill". Shown on catalog cards and headers.
+    public var symbol: String
     public var categories: [GameCategory]
     public var minPlayers: Int
     public var maxPlayers: Int
@@ -53,16 +54,22 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     /// When true the host may broadcast public/private views over the unreliable channel (lower latency,
     /// may drop). Only set this for real-time games whose views are full snapshots.
     public var sendsViewsUnreliably: Bool
+    /// When true (and the game has a `tickRate`) joining phones send their actions over the unreliable channel,
+    /// so one lost packet can't hold up every later input. Only for games whose **every** action is a
+    /// latest-state input that is re-sent on a heartbeat and carries its own sequence number; one-shot actions
+    /// (turns, card plays, pause) must stay reliable or taps would be silently lost.
+    public var sendsActionsUnreliably: Bool
 
-    public init(id: String, title: String, tagline: String, rules: String, emoji: String,
+    public init(id: String, title: String, tagline: String, rules: String, symbol: String,
                 categories: [GameCategory], minPlayers: Int, maxPlayers: Int, minimumAge: Int = 7,
-                estimatedMinutes: Int = 10, tickRate: Double? = nil, sendsViewsUnreliably: Bool = false) {
+                estimatedMinutes: Int = 10, tickRate: Double? = nil, sendsViewsUnreliably: Bool = false,
+                sendsActionsUnreliably: Bool = false) {
         precondition(minPlayers >= 1 && maxPlayers >= minPlayers)
         self.id = id
         self.title = title
         self.tagline = tagline
         self.rules = rules
-        self.emoji = emoji
+        self.symbol = symbol
         self.categories = categories
         self.minPlayers = minPlayers
         self.maxPlayers = maxPlayers
@@ -70,6 +77,7 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
         self.estimatedMinutes = estimatedMinutes
         self.tickRate = tickRate
         self.sendsViewsUnreliably = sendsViewsUnreliably
+        self.sendsActionsUnreliably = sendsActionsUnreliably
     }
 
     public var isSolo: Bool { maxPlayers == 1 }

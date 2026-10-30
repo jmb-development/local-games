@@ -17,6 +17,12 @@ struct SessionContainerView: View {
                 .overlay(alignment: .top) {
                     ToastOverlay(session: session, players: model.rosterForStandings(lobby: session.lobby.players))
                 }
+                .overlay {
+                    if let client = active.client, client.isReconnecting {
+                        ReconnectingOverlay(hostName: client.hostPeer?.displayName) { model.leaveSession() }
+                            .transition(.opacity)
+                    }
+                }
         }
         .sessionHaptics(session)
         .onChange(of: session.lobby.players, initial: true) { _, players in model.remember(players) }
@@ -24,6 +30,7 @@ struct SessionContainerView: View {
             if let runtime = phase.runtime { model.remember(runtime.players) }
         }
         .animation(.smooth, value: session.phase.kind)
+        .animation(.smooth, value: active.client?.isReconnecting)
     }
 
     @ViewBuilder
@@ -74,14 +81,47 @@ private struct JoiningView: View {
     }
 }
 
+/// The link to the host dropped; the session is finding it again. Covers the game so taps don't go nowhere.
+private struct ReconnectingOverlay: View {
+    let hostName: String?
+    let onLeave: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ProgressView()
+                .controlSize(.large)
+            Text("Reconnecting to \(hostName ?? "the host")…")
+                .font(.title3.weight(.bold))
+                .fontDesign(.rounded)
+                .multilineTextAlignment(.center)
+            Text("Keep this app open and stay close to the host.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Leave", action: onLeave)
+                .buttonStyle(.bigSecondary)
+                .frame(maxWidth: 240)
+        }
+        .padding(24)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.black.opacity(0.35))
+        .contentShape(.rect)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+}
+
 /// Between the host's "start" and the first views.
 private struct StartingView: View {
     let game: AnyGame?
 
     var body: some View {
         VStack(spacing: 16) {
-            Text(game?.info.emoji ?? "🎲")
-                .font(.system(size: 72))
+            Image(systemName: game?.info.symbol ?? "gamecontroller.fill")
+                .font(.system(size: 60, weight: .semibold))
+                .foregroundStyle(game.map { AppTheme.color(for: $0.info) } ?? Color.accentColor)
                 .accessibilityHidden(true)
             Text("Starting \(game?.info.title ?? "the game")…")
                 .font(.title2.weight(.bold))

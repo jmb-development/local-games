@@ -8,6 +8,8 @@ import Cards
 /// what you can do now. Cards grow to `.large` when there is room and shrink on small phones.
 struct CrazyEightsTableView: View {
     let context: GameViewContext<CrazyEights>
+    /// True while my last move is on its way to the host; the draw pile stops taking taps.
+    var isWaiting = false
     let onDraw: () -> Void
 
     private var view: CrazyEights.PublicView { context.publicView }
@@ -17,12 +19,19 @@ struct CrazyEightsTableView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            ScrollView {
-                content(cardSize: cardSize(forHeight: proxy.size.height))
-                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+            let size = cardSize(forHeight: proxy.size.height)
+            // Scroll only when the table really overflows: a scroll view holds back touches ~150 ms, so the
+            // draw pile would only look pressed on a long press.
+            ViewThatFits(in: .vertical) {
+                content(cardSize: size)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                ScrollView {
+                    content(cardSize: size)
+                        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollIndicators(.hidden)
         }
     }
 
@@ -39,7 +48,7 @@ struct CrazyEightsTableView: View {
                        systemImage: bannerSymbol)
 
             HStack(alignment: .top, spacing: 32) {
-                DrawPileButton(count: view.drawPileCount, size: cardSize, isEnabled: mine.canDraw,
+                DrawPileButton(count: view.drawPileCount, size: cardSize, isEnabled: mine.canDraw && !isWaiting,
                                isSuggested: mine.canDraw && mine.playable.isEmpty, action: onDraw)
                 DiscardPileView(view: view, size: cardSize)
             }

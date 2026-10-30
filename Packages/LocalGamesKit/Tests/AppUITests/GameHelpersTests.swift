@@ -23,6 +23,19 @@ final class GameHelpersTests: XCTestCase {
         XCTAssertEqual(HandSelection.toggle(a, in: [], limit: 0), [])
     }
 
+    func testPendingActionEndsWhenTheTokenMoves() {
+        var pending = PendingAction<Int>()
+        XCTAssertFalse(pending.isPending(at: 3))
+        XCTAssertTrue(pending.begin(at: 3))
+        XCTAssertTrue(pending.isPending(at: 3))
+        XCTAssertFalse(pending.begin(at: 3), "a double tap before the answer is dropped")
+        XCTAssertFalse(pending.isPending(at: 4), "the host's answer moved the token on")
+        XCTAssertTrue(pending.begin(at: 4), "the next move can go at once")
+        pending.clear()
+        XCTAssertFalse(pending.isPending(at: 4), "a refusal or timeout lets the player try again")
+        XCTAssertNil(pending.sentAt)
+    }
+
     func testCountdown() {
         let c = Countdown(remaining: 7.2, total: 30)
         XCTAssertEqual(c.displaySeconds, 8)
@@ -63,7 +76,7 @@ final class GameHelpersTests: XCTestCase {
     }
 
     func testStandingRowPlayerInfo() {
-        let p = PlayerInfo(id: PlayerID("x"), name: "Xi", avatar: "🐙", colorIndex: 5)
+        let p = PlayerInfo(id: PlayerID("x"), name: "Xi", avatar: "dog.fill", colorIndex: 5)
         let rows = StandingsFormatter.rows(for: GameResult(standings: [PlayerStanding(playerID: p.id, rank: 1)], headline: ""),
                                            players: [p], me: p.id)
         XCTAssertEqual(rows[0].playerInfo, p)

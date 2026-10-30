@@ -9,7 +9,7 @@ enum BumpGame: GameUI {
     struct PrivateView: Codable, Equatable, Sendable { var mine: Int }
 
     static let info = GameInfo(id: "bump", title: "Bump", tagline: "Count to three", rules: "Bump.\n\nWin.",
-                               emoji: "👊", categories: [.party, .kids], minPlayers: 1, maxPlayers: 4,
+                               symbol: "star.fill", categories: [.party, .kids], minPlayers: 1, maxPlayers: 4,
                                minimumAge: 4, estimatedMinutes: 1)
 
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
@@ -45,7 +45,7 @@ enum DuelGame: GameUI {
     typealias PrivateView = BumpGame.PrivateView
 
     static let info = GameInfo(id: "duel", title: "Duel", tagline: "Two players", rules: "Duel.",
-                               emoji: "⚔️", categories: [.cards], minPlayers: 2, maxPlayers: 2)
+                               symbol: "star.fill", categories: [.cards], minPlayers: 2, maxPlayers: 2)
 
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State { BumpGame.initialState(players: players, seed: seed) }
     static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] { try BumpGame.reduce(&state, input) }
@@ -55,7 +55,7 @@ enum DuelGame: GameUI {
 }
 
 func info(_ id: String, min: Int, max: Int, categories: [GameCategory]) -> GameInfo {
-    GameInfo(id: id, title: id.capitalized, tagline: "", rules: "", emoji: "🎲", categories: categories,
+    GameInfo(id: id, title: id.capitalized, tagline: "", rules: "", symbol: "star.fill", categories: categories,
              minPlayers: min, maxPlayers: max)
 }
 

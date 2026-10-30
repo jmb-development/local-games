@@ -54,7 +54,7 @@ struct WerewolfTopBar: View {
     private func badges(view: Werewolf.PublicView) -> [PlayerID: String] {
         var badges: [PlayerID: String] = [:]
         for death in view.dead {
-            badges[death.player] = (death.cause == .left ? "🚪 " : "💀 ") + death.role.name
+            badges[death.player] = (death.cause == .left ? "Left · " : "Dead · ") + death.role.name
         }
         return badges
     }
@@ -68,6 +68,9 @@ struct WerewolfActionBar: View {
     @Binding var selection: PlayerID?
     /// The player has looked at their role card at least once.
     let hasPeeked: Bool
+    /// Sent but not answered by the host yet: the buttons show a spinner and ignore taps until the views catch
+    /// up, the host refuses it, or 1.5 s pass (see `Werewolf.isAnswered`).
+    @State private var submitted: Werewolf.Submission?
 
     var body: some View {
         let view = context.publicView
@@ -87,15 +90,58 @@ struct WerewolfActionBar: View {
         .animation(.snappy, value: selection)
         .animation(.snappy, value: me.hasActed)
         .animation(.snappy, value: view.phase)
+        .animation(.snappy, value: submitted)
+        .onChange(of: context.updateCount) { _, _ in
+            guard let submitted, Werewolf.isAnswered(submitted, view: context.publicView, me: context.privateView)
+            else { return }
+            self.submitted = nil
+            // A werewolf changing their vote has already acted, so `hasActed` will not clear the grid for them.
+            if case .pick = submitted.action { selection = nil }
+        }
+        .onChange(of: context.lastError) { _, error in
+            // Refused (the session toasts why): let the player try again at once.
+            if error != nil { submitted = nil }
+        }
+        .task(id: submitted) {
+            // If the host never answers, give the buttons back.
+            guard submitted != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            submitted = nil
+        }
+    }
+
+    private var isSending: Bool { submitted != nil }
+
+    /// A button label that turns into a spinner while its action is on the way to the host.
+    @ViewBuilder
+    private func sendingLabel(_ title: String, systemImage: String? = nil, for action: Werewolf.Action) -> some View {
+        if submitted?.action == action {
+            HStack(spacing: 8) {
+                ProgressView()
+                Text(title)
+            }
+        } else if let systemImage {
+            Label(title, systemImage: systemImage)
+        } else {
+            Text(title)
+        }
+    }
+
+    private func send(_ action: Werewolf.Action) {
+        guard submitted == nil else { return }
+        submitted = Werewolf.Submission(phaseSerial: context.publicView.phaseSerial, action: action)
+        context.send(action)
     }
 
     private var callTheVote: some View {
         Button {
-            context.send(.endDiscussion)
+            send(.endDiscussion)
         } label: {
-            Label("Call the vote", systemImage: "hand.raised.fill")
+            sendingLabel("Call the vote", systemImage: "hand.raised.fill", for: .endDiscussion)
         }
         .buttonStyle(.bigPrimary(tint: Color(paletteIndex: Werewolf.Phase.voting.accentIndex)))
+        .disabled(isSending)
     }
 
     @ViewBuilder
@@ -105,25 +151,31 @@ struct WerewolfActionBar: View {
         case .roleReveal:
             if me.role != nil && !me.hasActed {
                 Button {
-                    context.send(.ready)
+                    send(.ready)
                 } label: {
-                    Label(hasPeeked ? "Got it" : "Tap the card first", systemImage: "checkmark")
+                    sendingLabel(hasPeeked ? "Got it" : "Tap the card first", systemImage: "checkmark", for: .ready)
                 }
                 .buttonStyle(.bigPrimary(tint: tint))
-                .disabled(!hasPeeked)
+                .disabled(!hasPeeked || isSending)
             }
         case .night, .voting:
             if Werewolf.canChoose(view, me) {
                 GlassEffectContainer(spacing: 12) {
                     HStack(spacing: 12) {
-                        Button(view.phase == .voting ? "Skip vote" : "Skip") { submit(nil, phase: view.phase) }
-                            .buttonStyle(.bigSecondary)
-                            .frame(maxWidth: 130)
-                        Button(Werewolf.confirmTitle(phase: view.phase, targetName: selection.map { context.name($0) })) {
-                            submit(selection, phase: view.phase)
+                        let skip = choice(nil, phase: view.phase)
+                        Button { send(skip) } label: {
+                            sendingLabel(view.phase == .voting ? "Skip vote" : "Skip", for: skip)
+                        }
+                        .buttonStyle(.bigSecondary)
+                        .frame(maxWidth: 130)
+                        .disabled(isSending)
+                        let confirm = choice(selection, phase: view.phase)
+                        Button { send(confirm) } label: {
+                            sendingLabel(Werewolf.confirmTitle(phase: view.phase, targetName: selection.map { context.name($0) }),
+                                         for: confirm)
                         }
                         .buttonStyle(.bigPrimary(tint: tint))
-                        .disabled(selection == nil)
+                        .disabled(selection == nil || isSending)
                     }
                 }
             }
@@ -143,9 +195,10 @@ struct WerewolfActionBar: View {
         }
     }
 
-    private func submit(_ target: PlayerID?, phase: Werewolf.Phase) {
-        context.send(phase == .voting ? Werewolf.Action.vote(target) : Werewolf.Action.pick(target))
-        selection = nil
+    /// The night pick or day vote for `target`. The selection is kept while it is on its way (the tile stays lit);
+    /// WerewolfView clears it once `hasActed` arrives, and `onChange(of: updateCount)` for a werewolf's re-vote.
+    private func choice(_ target: PlayerID?, phase: Werewolf.Phase) -> Werewolf.Action {
+        phase == .voting ? .vote(target) : .pick(target)
     }
 }
 #endif

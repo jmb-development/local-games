@@ -60,6 +60,9 @@ public enum MazeChase: GameDefinition {
         public var facing: Direction
         /// A turn the player asked for that happens at the next square where it is possible.
         public var queued: Direction?
+        /// Squares the player may still travel before a swiped `queued` turn is dropped; `nil` = it waits for good
+        /// (the arrow pad, whose key stays down while the player waits for the opening).
+        public var queuedReach: Double? = nil
         /// Chomp animation phase in `[0, 1)`; advances with distance travelled.
         public var mouth: Double
     }
@@ -145,7 +148,11 @@ public enum MazeChase: GameDefinition {
 
     public enum Action: Codable, Sendable, Hashable {
         /// Steer: turn now if possible, otherwise at the next square where that way is open.
-        case turn(Direction)
+        /// `at` is the square the chomper was *drawn* on when the player steered (the screen trails the host), so a
+        /// turn meant for that corner is still taken there. `swipe` marks a one-off flick: if it has to wait, it
+        /// only waits `Tuning.swipeQueueReach` squares instead of firing at some unrelated corner later on.
+        /// Both are optional so older senders (and tests) can keep sending `.turn(dir)`.
+        case turn(Direction, at: Cell? = nil, swipe: Bool? = nil)
         case pause
         case resume
     }
@@ -191,8 +198,8 @@ public enum MazeChase: GameDefinition {
         tagline: "Gobble every dot — and dodge the ghosts!",
         rules: """
         Steer your chomper through the maze and eat every dot. Swipe anywhere on the screen, or use the arrow pad \
-        (slide your thumb around it like a joystick), to pick a direction. Swipe a little early and you'll turn at \
-        the very next corner.
+        (slide your thumb around it like a joystick), to pick a direction. Swipe just before a corner and you'll \
+        turn there; hold an arrow down and you'll turn at the next opening that way.
 
         Small dots are worth 10 points. The four big flashing dots are power pellets (50 points): for a few seconds \
         the ghosts turn blue, slow down and run away. Catch them for 200, 400, 800 and then 1,600 points! When they \
@@ -207,7 +214,7 @@ public enum MazeChase: GameDefinition {
         ghosts are faster and stay scared for less time. The game ends when you run out of lives — then try to beat \
         your best score! Tap pause any time you need a break.
         """,
-        emoji: "👻",
+        symbol: "gamecontroller.fill",
         categories: [.solo, .realtime],
         minPlayers: 1, maxPlayers: 1, minimumAge: 5, estimatedMinutes: 5,
         tickRate: 30, sendsViewsUnreliably: true)
@@ -251,13 +258,13 @@ public enum MazeChase: GameDefinition {
             }
             guard !state.finished, state.phase != .gameOver else { throw GameError.gameOver }
             switch action {
-            case let .turn(dir):
+            case let .turn(dir, cell, swipe):
                 guard !state.paused else { throw GameError("The game is paused — tap Resume to keep playing") }
                 // A swipe during the death or level-clear animation is accepted (no error toast) but changes
                 // nothing: the round is about to reset anyway.
                 guard state.phase == .ready || state.phase == .playing else { return [] }
                 // …mutate second.
-                steer(&state.pac, dir)
+                steer(&state.pac, dir, at: cell, expires: swipe ?? false)
                 return []
             case .pause:
                 guard !state.paused else { throw GameError("The game is already paused") }
@@ -284,40 +291,64 @@ public enum MazeChase: GameDefinition {
     }
 
     /// Applies a steering request: reversing is instant (as in the arcade). Any other turn happens on a square
-    /// centre: right away when the player is on (or has only just passed, see `Tuning.turnGrace`) the centre of a
-    /// square where that way is open, otherwise it is queued until the next square where it is open.
-    static func steer(_ pac: inout Pac, _ dir: Direction) {
+    /// centre: right away when the player is on (or has only just passed, see `takeLateTurn`) the centre of a
+    /// square where that way is open, otherwise it is queued until the next square where it is open. A queued turn
+    /// that `expires` (a swipe) is dropped after `Tuning.swipeQueueReach` squares.
+    static func steer(_ pac: inout Pac, _ dir: Direction, at drawn: Cell? = nil, expires: Bool = false) {
         if let current = pac.dir, dir == current.opposite {
             pac.dir = dir
             pac.facing = dir
             pac.queued = nil
+            pac.queuedReach = nil
         } else if pac.dir == dir {
             pac.queued = nil
-        } else if let current = pac.dir, takeLateTurn(&pac, moving: current, to: dir) {
+            pac.queuedReach = nil
+        } else if let current = pac.dir, takeLateTurn(&pac, moving: current, to: dir, at: drawn) {
             return
         } else {
             pac.queued = dir
+            pac.queuedReach = expires ? Tuning.swipeQueueReach : nil
         }
     }
 
-    /// Forgives a turn asked for a moment too late. What the player sees trails the host by a few frames (snapshot
-    /// interpolation plus touch latency), so a swipe that looks right on screen can arrive just after the chomper
-    /// passed the opening; without this it would be queued for the *next* opening. If the player is at most
-    /// `Tuning.turnGrace` squares past the centre of its square and `dir` is open there, it steps back onto the
-    /// centre and turns. It never leaves its square, so no dot is skipped or eaten twice.
-    static func takeLateTurn(_ pac: inout Pac, moving current: Direction, to dir: Direction) -> Bool {
+    /// Forgives a turn asked for a moment too late. What the player sees trails the host (snapshot age, the render
+    /// delay, touch latency and the swipe's travel add up to most of a square at full speed), so a swipe that looks
+    /// right on screen can arrive after the chomper passed the opening; without this it would be queued for the
+    /// *next* opening. Tried in order:
+    /// - `drawn`, the square the player saw the chomper on: if `dir` is open there and the chomper is less than
+    ///   `Tuning.reportedTurnGrace` squares past its centre, straight along its current way;
+    /// - its own square, if it is at most `Tuning.turnGrace` squares past the centre.
+    /// It then steps back onto that centre and turns. It only goes back along the straight stretch it just
+    /// travelled (whose dots are already eaten), so no dot is skipped or eaten twice. Maze Chase is solo, so
+    /// trusting the reported square gives nobody an unfair edge.
+    static func takeLateTurn(_ pac: inout Pac, moving current: Direction, to dir: Direction,
+                             at drawn: Cell? = nil) -> Bool {
         let maze = Maze.classic
-        let cell = maze.cell(x: pac.x, y: pac.y)
-        let past = Double(current.dx) * maze.wrappedDX(from: Double(cell.col), to: pac.x)
-            + Double(current.dy) * (pac.y - Double(cell.row))
-        guard past > -MazeChase.centreTolerance, past <= Tuning.turnGrace,
-              maze.isCorridor(maze.neighbor(of: cell, dir)) else { return false }
-        pac.x = Double(cell.col)
-        pac.y = Double(cell.row)
-        pac.dir = dir
-        pac.facing = dir
-        pac.queued = nil
-        return true
+        var candidates: [(cell: Cell, grace: Double)] = []
+        if let drawn, maze.isCorridor(drawn) { candidates.append((drawn, Tuning.reportedTurnGrace)) }
+        candidates.append((maze.cell(x: pac.x, y: pac.y), Tuning.turnGrace))
+        for (cell, grace) in candidates {
+            let dx = maze.wrappedDX(from: Double(cell.col), to: pac.x)
+            let dy = pac.y - Double(cell.row)
+            // On the square's line along the current way (not on a crossing corridor)…
+            let off = current.isHorizontal ? dy : dx
+            guard abs(off) < MazeChase.centreTolerance else { continue }
+            // …on or just past its centre (the reported square's window stops short of the next centre, where the
+            // chomper could already have turned off this line)…
+            let past = Double(current.dx) * dx + Double(current.dy) * dy
+            let inWindow = cell == drawn ? past < grace : past <= grace
+            guard past > -MazeChase.centreTolerance, inWindow,
+                  maze.isCorridor(maze.neighbor(of: cell, dir)) else { continue }
+            // …and `dir` is open there: step back and turn.
+            pac.x = Double(cell.col)
+            pac.y = Double(cell.row)
+            pac.dir = dir
+            pac.facing = dir
+            pac.queued = nil
+            pac.queuedReach = nil
+            return true
+        }
+        return false
     }
 
     // MARK: Views

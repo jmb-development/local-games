@@ -161,7 +161,7 @@ final class RacingRaceTests: XCTestCase {
         XCTAssertEqual(result.standings[0].detail, RaceFormat.time(sim.racer(fast).finishTime!))
         XCTAssertTrue(result.standings[1].detail!.hasPrefix("Lap "))
         XCTAssertEqual(result.headline, "Ava wins!")
-        XCTAssertTrue(sim.effects.contains(.announce("⏱️ Time's up!")))
+        XCTAssertTrue(sim.effects.contains(.announce("Time's up!")))
     }
 
     func testPlacesFollowTheRaceOrder() throws {

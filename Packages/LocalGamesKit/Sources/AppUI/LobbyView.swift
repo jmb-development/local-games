@@ -13,12 +13,30 @@ struct LobbyView: View {
     @State private var confirmingLeave = false
     @State private var kickTarget: PlayerInfo?
     @State private var startTick = 0
+    /// The host has been alone for a while: offer Local Network help (a denied permission is silent).
+    @State private var aloneForAWhile = false
+
+    /// How long a host waits alone before the lobby suggests the Local Network setting.
+    static let aloneHelpDelay: Duration = .seconds(20)
 
     private var host: HostSession? { session as? HostSession }
     private var lobby: LobbyState { session.lobby }
 
     var body: some View {
         List {
+            if let host, let error = host.transport.lastError {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+            if host != nil, lobby.maxPlayers > 1, lobby.players.count == 1, aloneForAWhile {
+                Section {
+                    LocalNetworkHelpCard(title: "Friends can't find your game?")
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
             Section {
                 gameRow
             } header: {
@@ -82,6 +100,12 @@ struct LobbyView: View {
                             titleVisibility: .visible, presenting: kickTarget) { player in
             Button("Remove \(player.name)", role: .destructive) { host?.kick(player.id) }
         }
+        .task(id: lobby.players.count == 1) {
+            aloneForAWhile = false
+            guard host != nil, lobby.players.count == 1 else { return }
+            try? await Task.sleep(for: Self.aloneHelpDelay)
+            if !Task.isCancelled { aloneForAWhile = true }
+        }
         .sensoryFeedback(.success, trigger: startTick)
         .sensoryFeedback(.impact(weight: .light), trigger: lobby.players.count)
     }
@@ -90,8 +114,9 @@ struct LobbyView: View {
     private var gameRow: some View {
         if let game = session.selectedGame {
             HStack(spacing: 14) {
-                Text(game.info.emoji)
-                    .font(.system(size: 40))
+                Image(systemName: game.info.symbol)
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(AppTheme.color(for: game.info).gradient)
                     .frame(width: 60, height: 60)
                     .background(AppTheme.color(for: game.info).gradient.opacity(0.25), in: .rect(cornerRadius: 16))
                 VStack(alignment: .leading, spacing: 4) {
@@ -199,7 +224,10 @@ struct GamePickerSheet: View {
                     dismiss()
                 } label: {
                     HStack(spacing: 14) {
-                        Text(game.info.emoji).font(.system(size: 34))
+                        Image(systemName: game.info.symbol)
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundStyle(AppTheme.color(for: game.info))
+                            .frame(width: 40)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(game.info.title).font(.headline).fontDesign(.rounded).foregroundStyle(Color.primary)
                             Text(game.info.playerCountProblem(playerCount) ?? game.info.playersText)

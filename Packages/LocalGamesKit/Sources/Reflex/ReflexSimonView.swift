@@ -74,26 +74,26 @@ struct ReflexSimonView: View {
         let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
         return LazyVGrid(columns: columns, spacing: 14) {
             ForEach(0..<Reflex.simonPadCount, id: \.self) { pad in
-                Button {
-                    press(pad)
-                } label: {
-                    let isLit = lit == pad
-                    RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .fill(Color(paletteIndex: pad).gradient)
-                        .aspectRatio(1, contentMode: .fit)
-                        .brightness(isLit ? 0.25 : 0)
-                        .opacity(isLit ? 1 : 0.45)
-                        .scaleEffect(isLit && !reduceMotion ? 1.06 : 1)
-                        .shadow(color: isLit ? Color(paletteIndex: pad) : .clear, radius: isLit ? 22 : 0)
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                                .strokeBorder(.white.opacity(isLit ? 0.9 : 0.3), lineWidth: isLit ? 5 : 2)
-                        }
-                        .animation(.easeOut(duration: 0.12), value: isLit)
-                }
-                .buttonStyle(ReflexPressStyle())
-                .disabled(!isLive || status != .waiting || submitted)
-                .accessibilityLabel(Text(ReflexText.colourName(pad)))
+                let isLit = lit == pad
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .fill(Color(paletteIndex: pad).gradient)
+                    .aspectRatio(1, contentMode: .fit)
+                    .brightness(isLit ? 0.25 : 0)
+                    .opacity(isLit ? 1 : 0.45)
+                    .scaleEffect(isLit && !reduceMotion ? 1.06 : 1)
+                    .shadow(color: isLit ? Color(paletteIndex: pad) : .clear, radius: isLit ? 22 : 0)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 30, style: .continuous)
+                            .strokeBorder(.white.opacity(isLit ? 0.9 : 0.3), lineWidth: isLit ? 5 : 2)
+                    }
+                    .animation(.easeOut(duration: 0.12), value: isLit)
+                    .contentShape(.rect(cornerRadius: 30, style: .continuous))
+                    // Pads register on touch-down, so a quick run of colours never waits on finger lifts.
+                    .modifier(ReflexTouchDown(isEnabled: isLive && status == .waiting && !submitted,
+                                              pressedScale: 0.93) {
+                        press(pad)
+                    })
+                    .accessibilityLabel(Text(ReflexText.colourName(pad)))
             }
         }
         .aspectRatio(1, contentMode: .fit)

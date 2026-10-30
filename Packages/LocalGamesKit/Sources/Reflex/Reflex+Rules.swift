@@ -27,7 +27,7 @@ extension Reflex {
     public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
         switch input {
         case let .action(action, from: player):
-            return try apply(action, from: player, to: &state)
+            return try apply(action, from: player, to: &state, reaction: nil)
         case let .tick(elapsed):
             return tick(&state, elapsed: elapsed)
         case let .playerLeft(player):
@@ -35,8 +35,19 @@ extension Reflex {
         }
     }
 
-    static func apply(_ action: Action, from player: PlayerID, to state: inout State) throws -> [GameEffect] {
+    /// `reaction` is the time the player's device measured (unwrapped from `.timed`); nil uses the host's clock.
+    static func apply(_ action: Action, from player: PlayerID, to state: inout State,
+                      reaction: TimeInterval?) throws -> [GameEffect] {
         guard state.seats.contains(player) else { throw GameError.unknownPlayer }
+
+        if case let .timed(inner, reported) = action {
+            switch inner {
+            case .tap, .choose, .sequence:
+                return try apply(inner, from: player, to: &state, reaction: reported)
+            case .ready, .tapProgress, .timed:
+                throw GameError("That move can't be timed")
+            }
+        }
 
         if case .ready = action {
             // Every client sends one; only the first starts the clock. Never an error (it is automatic).
@@ -59,13 +70,13 @@ extension Reflex {
         }
 
         switch action {
-        case .ready:
+        case .ready, .timed:
             return []
 
         case .tap:
             guard state.game == .greenLight else { throw wrongGame(state) }
             try requireWaiting(player, state)
-            if state.isLive { return recordCorrect(player, &state) }
+            if state.isLive { return recordCorrect(player, &state, reaction: reaction) }
             return recordOut(player, &state)          // tapped on red
 
         case let .choose(index):
@@ -73,15 +84,15 @@ extension Reflex {
             case let .oddOneOut(grid):
                 guard (0..<gridCellCount).contains(index) else { throw GameError("Tap one of the pictures") }
                 try requireWaiting(player, state)
-                return index == grid.oddIndex ? recordCorrect(player, &state) : recordOut(player, &state)
+                return index == grid.oddIndex ? recordCorrect(player, &state, reaction: reaction) : recordOut(player, &state)
             case let .quickMath(problem):
                 guard problem.options.indices.contains(index) else { throw GameError("Tap one of the answers") }
                 try requireWaiting(player, state)
-                return index == problem.correctIndex ? recordCorrect(player, &state) : recordOut(player, &state)
+                return index == problem.correctIndex ? recordCorrect(player, &state, reaction: reaction) : recordOut(player, &state)
             case let .colourWord(card):
                 guard card.options.indices.contains(index) else { throw GameError("Tap one of the colours") }
                 try requireWaiting(player, state)
-                return index == card.correctIndex ? recordCorrect(player, &state) : recordOut(player, &state)
+                return index == card.correctIndex ? recordCorrect(player, &state, reaction: reaction) : recordOut(player, &state)
             case .greenLight, .tapFrenzy, .simon:
                 throw wrongGame(state)
             }
@@ -104,7 +115,7 @@ extension Reflex {
                 throw GameError("That's not one of Simon's colours")
             }
             try requireWaiting(player, state)
-            if entered == sequence { return recordCorrect(player, &state) }
+            if entered == sequence { return recordCorrect(player, &state, reaction: reaction) }
             // Like real Simon, the first wrong colour ends your go: clients send as soon as their entry goes
             // wrong. A correct start that is not finished yet is not an answer.
             guard entered != Array(sequence.prefix(entered.count)) else {
@@ -123,15 +134,28 @@ extension Reflex {
         if state.outPlayers.contains(player) { throw GameError("You're out this round — get ready for the next one") }
     }
 
-    static func recordCorrect(_ player: PlayerID, _ state: inout State) -> [GameEffect] {
-        state.answerOrder.append(player)
-        if let since = state.liveSince {
-            let t = clock() - since
-            if t.isFinite { state.answerTimes[player] = (max(0, t) * 100).rounded() / 100 }
-        }
+    static func recordCorrect(_ player: PlayerID, _ state: inout State, reaction: TimeInterval?) -> [GameEffect] {
+        if let time = reactionTime(reported: reaction, state) { state.answerTimes[player] = time }
+        // Fastest first: slot in after everyone at least as quick, so arrival order breaks ties (and anyone
+        // without a time goes last).
+        let mine = state.answerTimes[player] ?? .infinity
+        let slot = state.answerOrder.firstIndex { (state.answerTimes[$0] ?? .infinity) > mine }
+        state.answerOrder.insert(player, at: slot ?? state.answerOrder.endIndex)
         var effects: [GameEffect] = [.haptic(.success, players: [player])]
         if allDone(state) { effects += endPlay(&state) }
         return effects
+    }
+
+    /// The reaction time to rank and show, to the hundredth: what the device reported, clamped to
+    /// `minReaction...hostElapsed` (a client sees the round go live after the host does, so its honest time is
+    /// never longer than the host's), or the host's own measurement when nothing usable was reported.
+    static func reactionTime(reported: TimeInterval?, _ state: State) -> TimeInterval? {
+        guard let since = state.liveSince else { return nil }
+        let hostElapsed = clock() - since
+        guard hostElapsed.isFinite else { return nil }
+        var time = max(0, hostElapsed)
+        if let reported, reported.isFinite { time = min(max(reported, minReaction), time) }
+        return (time * 100).rounded() / 100
     }
 
     static func recordOut(_ player: PlayerID, _ state: inout State) -> [GameEffect] {

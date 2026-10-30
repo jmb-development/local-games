@@ -5,11 +5,15 @@ import AppUI
 import Cards
 
 /// The middle of the Cheat screen. Top to bottom: whose turn / what's happening, the face-down pile next to the
-/// rank being played, the last play, the challenge (countdown + CHEAT! button) and what just happened.
-/// During a showdown the revealed cards flip over on top of it all.
+/// rank being played, the last play and what just happened, with the challenge (countdown + CHEAT! button)
+/// pinned below. During a showdown the revealed cards flip over on top of it all.
 struct CheatTableView: View {
     let context: GameViewContext<Cheat>
     let names: [PlayerID: String]
+    /// True while my last move is on its way to the host: CHEAT! and "I believe you" ignore further taps.
+    var isWaiting = false
+    /// Sends a move through `CheatView`, which drops double taps.
+    let send: (Cheat.Action) -> Void
     @State private var cheatTaps = 0
     @State private var passTaps = 0
 
@@ -25,6 +29,13 @@ struct CheatTableView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
+        }
+        // Outside the scroll view: a scroll view holds back a touch ~150 ms before a button inside it sees it,
+        // so CHEAT! would only look pressed on a long press.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            challengeRow
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
         }
         .overlay {
             if let showdown = view.phase.showdown {
@@ -60,8 +71,6 @@ struct CheatTableView: View {
                     .id(last.number)
                     .transition(.scale(scale: 0.6).combined(with: .opacity))
             }
-
-            challengeRow
 
             if let outcome = view.lastOutcome {
                 Text(outcome)
@@ -139,7 +148,7 @@ struct CheatTableView: View {
         if mine.canPass {
             Button {
                 passTaps += 1
-                context.send(.pass)
+                send(.pass)
             } label: {
                 Label("I believe you", systemImage: "hand.thumbsup.fill")
                     .font(.headline)
@@ -147,6 +156,7 @@ struct CheatTableView: View {
                     .padding(.horizontal, 6)
             }
             .buttonStyle(.glass)
+            .allowsHitTesting(!isWaiting)
             .sensoryFeedback(.impact(weight: .light), trigger: passTaps)
             .transition(.scale.combined(with: .opacity))
         } else if mine.canCall {
@@ -166,7 +176,7 @@ struct CheatTableView: View {
     private var cheatButton: some View {
         Button {
             cheatTaps += 1
-            context.send(.callCheat)
+            send(.callCheat)
         } label: {
             Label("CHEAT!", systemImage: "hand.raised.fill")
                 .font(.system(size: 30, weight: .black, design: .rounded))
@@ -174,6 +184,7 @@ struct CheatTableView: View {
         }
         .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 0)))
         .disabled(!mine.canCall)
+        .allowsHitTesting(!isWaiting)
         .scaleEffect(mine.canCall ? 1 : 0.94)
         .animation(.spring(response: 0.3, dampingFraction: 0.6), value: mine.canCall)
         .sensoryFeedback(.impact(weight: .heavy), trigger: cheatTaps)

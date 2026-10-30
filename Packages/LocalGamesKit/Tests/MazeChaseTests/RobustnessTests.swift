@@ -64,6 +64,134 @@ final class RobustnessTests: XCTestCase {
         XCTAssertEqual(s.score, scoreBefore + MC.Tuning.pelletPoints, "the next dot is (6, 16)'s")
     }
 
+    // MARK: Turns at the square the player saw
+
+    func testATurnAtTheDrawnSquareIsTakenThereEvenNearlyASquareLate() throws {
+        var s = playingState(ghosts: false)
+        // The screen showed the chomper on (6, 15) (opening below), but the host is already 0.8 squares past it,
+        // in square 5 (wall below). The reported square wins: back to (6, 15) and down.
+        s.placePac(Cell(6, 15), moving: .left)
+        s.pac.x = 5.2
+        let eatenBefore = s.pellets.filter { !$0 }.count
+        _ = try MC.reduce(&s, .action(.turn(.down, at: Cell(6, 15), swipe: true), from: s.player))
+        XCTAssertEqual(s.pac.x, 6)
+        XCTAssertEqual(s.pac.y, 15)
+        XCTAssertEqual(s.pac.dir, .down)
+        XCTAssertNil(s.pac.queued)
+        XCTAssertNil(s.pac.queuedReach)
+        XCTAssertEqual(s.pellets.filter { !$0 }.count, eatenBefore, "stepping back eats nothing")
+        try tickFor(&s, seconds: 0.2)
+        XCTAssertEqual(s.pac.x, 6)
+        XCTAssertGreaterThan(s.pac.y, 15)
+
+        // Without the reported square the same turn is too late and waits for (4, 15).
+        var plain = playingState(ghosts: false)
+        plain.placePac(Cell(6, 15), moving: .left)
+        plain.pac.x = 5.2
+        _ = try MC.reduce(&plain, .action(.turn(.down), from: plain.player))
+        XCTAssertEqual(plain.pac.queued, .down)
+        XCTAssertEqual(plain.pac.x, 5.2)
+    }
+
+    func testTheDrawnSquareIsOnlyTrustedAlongTheStretchJustTravelled() throws {
+        // A whole square (or more) past it: the chomper could have turned since, so it is not taken.
+        var s = playingState(ghosts: false)
+        s.placePac(Cell(5, 15), moving: .left)
+        _ = try MC.reduce(&s, .action(.turn(.down, at: Cell(6, 15)), from: s.player))
+        XCTAssertEqual(s.pac.x, 5)
+        XCTAssertEqual(s.pac.queued, .down)
+
+        // Not on that square's line (a different row), or a wall: ignored, the normal rules apply.
+        for bad in [Cell(6, 16), Cell(6, 14), Cell(0, 0), Cell(-3, 99)] {
+            var t = playingState(ghosts: false)
+            t.placePac(Cell(6, 15), moving: .left)
+            t.pac.x = 5.4
+            _ = try MC.reduce(&t, .action(.turn(.down, at: bad), from: t.player))
+            XCTAssertEqual(t.pac.x, 5.4, "reported \(bad)")
+            XCTAssertEqual(t.pac.queued, .down, "reported \(bad)")
+        }
+
+        // The reported square ahead of the chomper (it never gets there before the host does): just queued,
+        // and the normal turn happens on arrival.
+        var ahead = playingState(ghosts: false)
+        ahead.placePac(Cell(7, 15), moving: .left)
+        ahead.pac.x = 6.6
+        _ = try MC.reduce(&ahead, .action(.turn(.down, at: Cell(6, 15), swipe: true), from: ahead.player))
+        XCTAssertEqual(ahead.pac.queued, .down)
+        try tickUntil(&ahead, until: { $0.pac.dir == .down }, limit: 1)
+        XCTAssertEqual(ahead.pac.x, 6)
+    }
+
+    func testTheDrawnSquareWorksThroughTheTunnel() throws {
+        // Row 9 wraps: the chomper went left out of (0, 9) and is now drawn there but already at x = 18.3 on the host.
+        var s = playingState(ghosts: false)
+        s.placePac(Cell(18, 9), moving: .left)
+        s.pac.x = 18.3
+        _ = try MC.reduce(&s, .action(.turn(.right, at: Cell(0, 9)), from: s.player))
+        XCTAssertEqual(s.pac.dir, .right, "reversing is always instant")
+        // A sideways turn at the drawn tunnel square is a wall, so nothing moves back.
+        var t = playingState(ghosts: false)
+        t.placePac(Cell(18, 9), moving: .left)
+        t.pac.x = 18.3
+        _ = try MC.reduce(&t, .action(.turn(.up, at: Cell(0, 9), swipe: true), from: t.player))
+        XCTAssertEqual(t.pac.x, 18.3)
+        XCTAssertEqual(t.pac.queued, .up)
+    }
+
+    // MARK: Queued turns
+
+    func testASwipedTurnThatFindsNoOpeningSoonIsDropped() throws {
+        var s = playingState(ghosts: false)
+        // Heading right along row 15 from (7, 15): the next opening down is (12, 15), five squares on.
+        s.placePac(Cell(7, 15), moving: .right)
+        _ = try MC.reduce(&s, .action(.turn(.down, swipe: true), from: s.player))
+        XCTAssertEqual(s.pac.queued, .down)
+        XCTAssertEqual(s.pac.queuedReach, MC.Tuning.swipeQueueReach)
+        try tickUntil(&s, until: { $0.pac.x >= 12.5 }, limit: 2)
+        XCTAssertEqual(s.pac.dir, .right, "the stale swipe did not fire at (12, 15)")
+        XCTAssertNil(s.pac.queued)
+        XCTAssertNil(s.pac.queuedReach)
+
+        // The arrow pad (no `swipe`) still waits for the opening, however far.
+        var pad = playingState(ghosts: false)
+        pad.placePac(Cell(7, 15), moving: .right)
+        _ = try MC.reduce(&pad, .action(.turn(.down, at: Cell(7, 15)), from: pad.player))
+        XCTAssertNil(pad.pac.queuedReach)
+        try tickUntil(&pad, until: { $0.pac.dir == .down }, limit: 2)
+        XCTAssertEqual(pad.pac.x, 12)
+    }
+
+    func testASwipeALittleEarlyStillTurnsAtTheNextCorner() throws {
+        var s = playingState(ghosts: false)
+        s.placePac(Cell(11, 15), moving: .right)
+        s.pac.x = 10.7   // 1.3 squares before (12, 15)
+        _ = try MC.reduce(&s, .action(.turn(.down, at: Cell(11, 15), swipe: true), from: s.player))
+        XCTAssertEqual(s.pac.queued, .down)
+        try tickUntil(&s, until: { $0.pac.dir == .down }, limit: 1)
+        XCTAssertEqual(s.pac.x, 12)
+        XCTAssertNil(s.pac.queuedReach)
+    }
+
+    func testASwipeAfterAnExpiredOneOrAReverseStartsFresh() throws {
+        var s = playingState(ghosts: false)
+        s.placePac(Cell(7, 15), moving: .right)
+        _ = try MC.reduce(&s, .action(.turn(.down, swipe: true), from: s.player))
+        _ = try MC.reduce(&s, .action(.turn(.left), from: s.player))   // reverse: clears the queue
+        XCTAssertNil(s.pac.queued)
+        XCTAssertNil(s.pac.queuedReach)
+        _ = try MC.reduce(&s, .action(.turn(.down, swipe: true), from: s.player))
+        _ = try MC.reduce(&s, .action(.turn(.up), from: s.player))    // a held pad key replaces the swipe for good
+        XCTAssertEqual(s.pac.queued, .up)
+        XCTAssertNil(s.pac.queuedReach)
+    }
+
+    func testOldTurnMessagesStillDecode() throws {
+        let old = Data(#"{"turn":{"_0":1}}"#.utf8)
+        XCTAssertEqual(try GameCoding.decode(MC.Action.self, from: old), .turn(.left))
+        let new = MC.Action.turn(.up, at: Cell(3, 4), swipe: true)
+        XCTAssertEqual(try GameCoding.decode(MC.Action.self, from: encoded(new)), new)
+    }
+
     // MARK: Turns that change nothing
 
     func testTurnsDuringTheDeathAndLevelClearAnimationsChangeNothing() throws {

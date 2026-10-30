@@ -11,7 +11,7 @@ final class AppModelTests: XCTestCase {
     func makeModel(name: String = "Ava", games: [AnyGame]? = nil) -> AppModel {
         if network == nil { network = InMemoryNetwork() }
         let store = InMemoryProfileStore(profile: PlayerProfile(id: PlayerID("player-\(name.lowercased())"),
-                                                                name: name, avatar: "🦊", favoriteColorIndex: 2))
+                                                                name: name, avatar: "hare.fill", favoriteColorIndex: 2))
         return AppModel(games: games ?? [AnyGame(BumpGame.self), AnyGame(DuelGame.self)], store: store) { [unowned self] display, _ in
             let t = self.network.addPeer(named: "\(display)-host\(self.hostTransports.count)")
             self.hostTransports.append(t)
@@ -23,16 +23,16 @@ final class AppModelTests: XCTestCase {
         let store = InMemoryProfileStore()
         let model = AppModel(games: [], store: store)
         let original = model.profile
-        model.updateProfile(name: "  Zoe  ", avatar: "🐙", favoriteColorIndex: 9)
+        model.updateProfile(name: "  Zoe  ", avatar: "dog.fill", favoriteColorIndex: 9)
         XCTAssertEqual(model.profile.name, "Zoe")
-        XCTAssertEqual(model.profile.avatar, "🐙")
+        XCTAssertEqual(model.profile.avatar, "dog.fill")
         XCTAssertEqual(model.profile.favoriteColorIndex, 1)
         XCTAssertEqual(model.profile.id, original.id)
         XCTAssertEqual(store.profile, model.profile)
         let saves = store.saveCount
-        model.updateProfile(name: "   ", avatar: "not emoji")
+        model.updateProfile(name: "   ", avatar: "not a symbol")
         XCTAssertEqual(model.profile.name, "Zoe", "invalid input keeps the old values")
-        XCTAssertEqual(model.profile.avatar, "🐙")
+        XCTAssertEqual(model.profile.avatar, "dog.fill")
         XCTAssertEqual(store.saveCount, saves, "no change, no save")
     }
 

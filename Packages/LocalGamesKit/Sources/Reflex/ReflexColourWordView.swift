@@ -50,37 +50,36 @@ struct ReflexColourWordView: View {
     }
 
     private func swatch(index: Int, colour: Int) -> some View {
-        Button {
-            // One answer per round: a second quick tap would only earn a "you already answered" toast.
-            guard picked == nil else { return }
-            picked = index
-            onChoose(index)
-        } label: {
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Color(paletteIndex: colour).gradient)
-                .frame(height: 96)
-                .overlay(alignment: .bottomLeading) {
-                    // Small label for colour-blind players; the swatch itself is the answer.
-                    Text(ReflexText.colourName(colour))
-                        .font(.subheadline.weight(.bold))
-                        .fontDesign(.rounded)
-                        .foregroundStyle(Color.readableText(onPaletteIndex: colour).opacity(0.85))
-                        .padding(12)
+        RoundedRectangle(cornerRadius: 28, style: .continuous)
+            .fill(Color(paletteIndex: colour).gradient)
+            .frame(height: 96)
+            .overlay(alignment: .bottomLeading) {
+                // Small label for colour-blind players; the swatch itself is the answer.
+                Text(ReflexText.colourName(colour))
+                    .font(.subheadline.weight(.bold))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(Color.readableText(onPaletteIndex: colour).opacity(0.85))
+                    .padding(12)
+            }
+            .overlay {
+                if picked == index && status != .waiting {
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .strokeBorder(.white, lineWidth: 5)
+                    Image(systemName: status == .out ? "xmark" : "checkmark")
+                        .font(.system(size: 40, weight: .black))
+                        .foregroundStyle(.white)
                 }
-                .overlay {
-                    if picked == index && status != .waiting {
-                        RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            .strokeBorder(.white, lineWidth: 5)
-                        Image(systemName: status == .out ? "xmark" : "checkmark")
-                            .font(.system(size: 40, weight: .black))
-                            .foregroundStyle(.white)
-                    }
-                }
-                .shadow(color: Color(paletteIndex: colour).opacity(0.4), radius: 10, y: 5)
-        }
-        .buttonStyle(ReflexPressStyle())
-        .disabled(status != .waiting)
-        .accessibilityLabel(Text(ReflexText.colourName(colour)))
+            }
+            .shadow(color: Color(paletteIndex: colour).opacity(0.4), radius: 10, y: 5)
+            .contentShape(.rect(cornerRadius: 28, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            // Answers on touch-down. One per round: a second quick tap would only earn a
+            // "you already answered" toast.
+            .modifier(ReflexTouchDown(isEnabled: status == .waiting && picked == nil, pressedScale: 0.93) {
+                picked = index
+                onChoose(index)
+            })
+            .accessibilityLabel(Text(ReflexText.colourName(colour)))
     }
 }
 #endif

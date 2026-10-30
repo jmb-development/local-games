@@ -13,7 +13,7 @@ enum QuietRealtime: GameDefinition {
     struct PublicView: Codable, Equatable, Sendable { var counts: [Int] }
     typealias PrivateView = TallyGame.PrivateView
 
-    static let info = GameInfo(id: "quiet-rt", title: "Quiet", tagline: "", rules: "", emoji: "🤫",
+    static let info = GameInfo(id: "quiet-rt", title: "Quiet", tagline: "", rules: "", symbol: "star.fill",
                                categories: [.realtime], minPlayers: 1, maxPlayers: 4,
                                tickRate: 40, sendsViewsUnreliably: true)
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State { TallyGame.initialState(players: players, seed: seed) }
@@ -31,7 +31,7 @@ enum WeirdRate: GameDefinition {
     typealias PrivateView = TallyGame.PrivateView
     nonisolated(unsafe) static var rate: Double = 1
     static var info: GameInfo {
-        GameInfo(id: "weird-rate", title: "Weird", tagline: "", rules: "", emoji: "🌀",
+        GameInfo(id: "weird-rate", title: "Weird", tagline: "", rules: "", symbol: "star.fill",
                  categories: [.realtime], minPlayers: 1, maxPlayers: 4, tickRate: rate, sendsViewsUnreliably: true)
     }
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State { TallyGame.initialState(players: players, seed: seed) }
@@ -48,7 +48,7 @@ enum UnreliableTurnBased: GameDefinition {
     typealias Action = TallyGame.Action
     typealias PublicView = TallyGame.PublicView
     typealias PrivateView = TallyGame.PrivateView
-    static let info = GameInfo(id: "unreliable-tb", title: "UTB", tagline: "", rules: "", emoji: "🐢",
+    static let info = GameInfo(id: "unreliable-tb", title: "UTB", tagline: "", rules: "", symbol: "star.fill",
                                categories: [.party], minPlayers: 1, maxPlayers: 4, sendsViewsUnreliably: true)
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State { TallyGame.initialState(players: players, seed: seed) }
     static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] { try TallyGame.reduce(&state, input) }

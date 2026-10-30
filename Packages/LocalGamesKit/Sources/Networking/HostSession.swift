@@ -8,6 +8,11 @@ import Observation
 /// identical on every phone. Every input (transport events, local actions, ticks, UI calls) runs through a
 /// serial pump, so synchronous transports and re-entrant callbacks are safe.
 ///
+/// A player whose link drops mid-match is not dropped from it at once: their seat is held for
+/// `reconnectGrace` (`awayPlayers`) and a `hello` with the same `PlayerID` puts them straight back into the
+/// running match. Only when the grace runs out does the game see `.playerLeft`. A client that leaves on
+/// purpose says `goodbye` and is removed at once.
+///
 ///     let host = HostSession(transport: transport, me: me, sessionName: "Ava's table", games: GameCatalog.all)
 ///     host.selectGame("tic-tac-toe")
 ///     if host.canStart { host.startGame() }
@@ -28,6 +33,10 @@ public final class HostSession: PlaySession {
     public internal(set) var connectionError: String?
     /// Last measured round-trip time per player (seconds), from `pingAll()`.
     public internal(set) var roundTripTimes: [PlayerID: TimeInterval] = [:]
+    /// Players whose link dropped mid-match and whose seat is being held for them to reconnect.
+    public internal(set) var awayPlayers: Set<PlayerID> = []
+    /// How long a dropped player's seat is held in a running match (0 = drop them at once).
+    @ObservationIgnored public var reconnectGrace: TimeInterval
     /// Toasts to show on the host's screen.
     public var toasts: [Toast] { feedback.toasts }
     /// Latest haptic for the host's own device.
@@ -48,14 +57,20 @@ public final class HostSession: PlaySession {
     @ObservationIgnored var match: HostMatch?
     @ObservationIgnored var viewSeq = 0
     @ObservationIgnored var hasLeft = false
+    @ObservationIgnored var awayTimers: [PlayerID: Task<Void, Never>] = [:]
+
+    /// Default `reconnectGrace`: long enough to unlock a phone, answer a message or walk back into range.
+    nonisolated public static let defaultReconnectGrace: TimeInterval = 25
 
     /// Creates the session, takes over `transport.onEvent` and starts the transport.
     /// - Parameters:
     ///   - maxPlayers: session cap including the host (defaults to the palette size, 8). Clamped to
     ///     `1...PlayerPalette.count` so every player keeps a distinct colour (MultipeerConnectivity also caps a
     ///     session at 8 devices).
+    ///   - reconnectGrace: how long a dropped player's seat is held mid-match; see `awayPlayers`.
     public init(transport: any Transport, me: PlayerInfo, sessionName: String, games: [AnyGame],
-                maxPlayers: Int = PlayerPalette.count) {
+                maxPlayers: Int = PlayerPalette.count, reconnectGrace: TimeInterval = HostSession.defaultReconnectGrace) {
+        self.reconnectGrace = reconnectGrace
         var host = me
         if !(0..<PlayerPalette.count).contains(host.colorIndex) { host.colorIndex = 0 }
         self.me = host
@@ -81,7 +96,8 @@ public final class HostSession: PlaySession {
         default: return "A game is already running"
         }
         guard let game else { return "Pick a game" }
-        let n = lobby.players.count, info = game.info
+        // Players still away from the last match are dropped when the next one starts, so they don't count.
+        let n = lobby.players.count - awayPlayers.count, info = game.info
         if n < info.minPlayers {
             return "\(info.title) needs at least \(info.minPlayers) player\(info.minPlayers == 1 ? "" : "s")"
         }
@@ -141,7 +157,13 @@ public final class HostSession: PlaySession {
     public func kick(_ playerID: PlayerID) {
         guard !hasLeft, playerID != me.id else { return }
         pump.perform { [weak self] in
-            guard let self, let peer = self.peerOfPlayer[playerID] else { return }
+            guard let self else { return }
+            if self.endAway(playerID) {   // nobody to tell: just give the seat up
+                let name = self.lobby.player(playerID)?.name ?? playerID.rawValue
+                self.removePlayer(playerID, toast: "\(name) was removed")
+                return
+            }
+            guard let peer = self.peerOfPlayer[playerID] else { return }
             self.send(.kicked(reason: "The host removed you from the session"), to: [peer])
             self.kickedPeers.insert(peer)
             self.forget(peer: peer)
@@ -150,14 +172,16 @@ public final class HostSession: PlaySession {
         }
     }
 
-    /// Ends the session for everyone and stops the transport.
+    /// Ends the session for everyone and stops the transport. The UI can go home at once; the radio stays up a
+    /// moment longer (`stopAfterFlushing`) so friends get "The host ended the session", not "Lost connection".
     public func leave() {
         guard !hasLeft else { return }
         send(.kicked(reason: "The host ended the session"), to: playerPeers)
+        for pid in awayPlayers { endAway(pid) }
         endMatch()
         hasLeft = true
         transport.onEvent = nil
-        transport.stop()
+        transport.stopAfterFlushing()
         phase = .disconnected
     }
 
@@ -193,6 +217,7 @@ public final class HostSession: PlaySession {
                 self.lastActionSeq[peer] = nil
                 guard let pid = self.playerOfPeer[peer] else { return }
                 self.forget(peer: peer)
+                if self.holdSeat(pid) { return }
                 let name = self.lobby.player(pid)?.name ?? pid.rawValue
                 self.removePlayer(pid, toast: "\(name) left")
             case let .message(data, from: peer):
@@ -222,6 +247,11 @@ public final class HostSession: PlaySession {
         case let .pong(nonce):
             guard let sent = pingsSent[nonce], let pid = playerOfPeer[peer] else { return }
             roundTripTimes[pid] = (ContinuousClock.now - sent).timeInterval
+        case .goodbye:
+            guard let pid = playerOfPeer[peer] else { return }
+            forget(peer: peer)
+            let name = lobby.player(pid)?.name ?? pid.rawValue
+            removePlayer(pid, toast: "\(name) left")
         default:
             NetworkLog.log("host: ignoring \(message.kind) from \(peer)")
         }
@@ -231,7 +261,7 @@ public final class HostSession: PlaySession {
         var info = requested
         info.name = String(info.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
         if info.name.isEmpty { info.name = "Player" }
-        if info.avatar.isEmpty || info.avatar.count > 2 { info.avatar = "🙂" }
+        info.avatar = PlayerAvatar.sanitized(info.avatar)
 
         if let existing = playerOfPeer[peer] {
             // Re-hello from a known peer: refresh name/avatar, keep identity and colour.
@@ -247,13 +277,22 @@ public final class HostSession: PlaySession {
             send(.kicked(reason: "Someone with the same player ID is already in this session"), to: [peer])
             return
         }
+        if awayPlayers.contains(info.id) {
+            rejoin(info, from: peer)
+            return
+        }
         if let old = peerOfPlayer[info.id] {
             if transport.connectedPeers.contains(old) {
                 send(.kicked(reason: "Someone with the same player ID is already in this session"), to: [peer])
                 return
             }
-            // The old connection is dead but its disconnect hasn't arrived yet: treat it as gone.
+            // The old connection is dead but its disconnect hasn't arrived yet: treat it as gone. Mid-match that
+            // is a reconnect, so they keep their seat.
             forget(peer: old)
+            if reconnectGrace > 0, let m = match, !m.isFinished, m.active.contains(info.id) {
+                rejoin(info, from: peer)
+                return
+            }
             removePlayer(info.id, toast: nil)
         }
         guard !lobby.isFull else {
@@ -265,8 +304,101 @@ public final class HostSession: PlaySession {
         playerOfPeer[peer] = info.id
         peerOfPlayer[info.id] = peer
         lastActionSeq[peer] = nil
+        // A phone whose seat was already given up may still show the old match: put it in the lobby with everyone
+        // else (a brand-new joiner ignores this, as it comes before the welcome).
+        resync(info.id, peer: peer)
         send(.welcome(lobby), to: [peer])
         publishLobby(except: peer)
+    }
+
+    // MARK: - Reconnect grace
+
+    /// Holds `pid`'s seat if they were playing in the running match. Returns false when they should just leave.
+    private func holdSeat(_ pid: PlayerID) -> Bool {
+        guard reconnectGrace > 0, let m = match, !m.isFinished, m.active.contains(pid) else { return false }
+        awayPlayers.insert(pid)
+        awayTimers[pid]?.cancel()
+        let grace = min(reconnectGrace, 3600)
+        awayTimers[pid] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(grace))
+            guard !Task.isCancelled, let self else { return }
+            self.pump.perform { [weak self] in self?.awayExpired(pid) }
+        }
+        let name = lobby.player(pid)?.name ?? pid.rawValue
+        let text = "\(name) lost connection. Waiting for them to come back…"
+        feedback.toast(text)
+        send(.effect(.announce(text)), to: activePeers(m))
+        return true
+    }
+
+    /// Stops holding `pid`'s seat. Returns true if it was held.
+    @discardableResult
+    func endAway(_ pid: PlayerID) -> Bool {
+        awayTimers.removeValue(forKey: pid)?.cancel()
+        return awayPlayers.remove(pid) != nil
+    }
+
+    /// The match their seat was held in is over (a new one starts, or back to the lobby): give up every held
+    /// seat now, so nobody is dealt into the next match without a phone. They can still rejoin as a newcomer.
+    func dropAwayPlayers() {
+        for pid in awayPlayers.sorted(by: { $0.rawValue < $1.rawValue }) where endAway(pid) {
+            let name = lobby.player(pid)?.name ?? pid.rawValue
+            removePlayer(pid, toast: "\(name) left")
+        }
+    }
+
+    private func awayExpired(_ pid: PlayerID) {
+        guard !hasLeft, endAway(pid) else { return }
+        let name = lobby.player(pid)?.name ?? pid.rawValue
+        removePlayer(pid, toast: "\(name) left")
+    }
+
+    /// An away player said hello again: bind the new peer to the held seat (colour and match seat kept), then
+    /// send the current match state and the lobby.
+    private func rejoin(_ info: PlayerInfo, from peer: PeerID) {
+        let pid = info.id
+        endAway(pid)
+        if let old = peerOfPlayer[pid] { forget(peer: old) }
+        playerOfPeer[peer] = pid
+        peerOfPlayer[pid] = peer
+        lastActionSeq[peer] = nil     // a new link restarts nothing on the client, but a stale seq must not block it
+        if let i = lobby.players.firstIndex(where: { $0.id == pid }) {
+            lobby.players[i].name = info.name
+            lobby.players[i].avatar = info.avatar
+        }
+        resync(pid, peer: peer)
+        send(.welcome(lobby), to: [peer])
+        publishLobby(except: peer)
+        let name = lobby.player(pid)?.name ?? pid.rawValue
+        feedback.toast("\(name) is back")
+    }
+
+    /// Brings a returning player's phone to where the session is: the running match (fresh `startGame` plus full
+    /// views) if they are in it, its result, or the lobby. Sent before `welcome`, which ends the client's
+    /// reconnecting state.
+    private func resync(_ pid: PlayerID, peer: PeerID) {
+        switch phase {
+        case .playing:
+            guard let m = match, !m.isFinished, m.active.contains(pid) else {
+                send(.returnToLobby, to: [peer])
+                return
+            }
+            do {
+                let pub = try m.runtime.publicViewData()
+                let priv = try m.runtime.privateViewData(for: pid)
+                m.lastPrivate[pid] = priv
+                viewSeq += 1
+                send(.startGame(gameID: m.game.id, seed: m.seed, players: m.players), to: [peer])
+                send(.initialViews(publicView: pub, privateView: priv, seq: viewSeq), to: [peer])
+            } catch {
+                NetworkLog.log("host: could not resync \(pid): \(error)")
+                send(.returnToLobby, to: [peer])
+            }
+        case let .gameOver(_, result):
+            send(.gameOver(result), to: [peer])
+        case .lobby, .starting, .disconnected:
+            send(.returnToLobby, to: [peer])
+        }
     }
 
     // MARK: - Helpers

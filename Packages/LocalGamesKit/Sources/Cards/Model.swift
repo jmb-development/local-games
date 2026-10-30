@@ -59,7 +59,7 @@ public enum Suit: String, CaseIterable, Codable, Sendable, Hashable, Comparable,
 
     /// Parses a suit letter (`C D H S`, any case) or glyph (`♣♦♥♠`, outlined variants too).
     public init?(code: String) {
-        // Drop emoji/text variation selectors so "♠️" parses like "♠".
+        // Drop emoji/text variation selectors so "♠\u{FE0F}" parses like "♠".
         let scalars = code.unicodeScalars.filter { $0 != "\u{FE0E}" && $0 != "\u{FE0F}" }
         switch String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces).uppercased() {
         case "C", "♣", "♧": self = .clubs

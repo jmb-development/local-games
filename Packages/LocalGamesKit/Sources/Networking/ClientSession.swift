@@ -8,6 +8,11 @@ import Observation
 ///
 /// The host is the first connected peer that answers `hello` with `welcome` (or `host`, if given). Messages
 /// from any other peer are ignored, which also makes a MultipeerConnectivity mesh harmless.
+///
+/// If the link to the host drops after joining (screen locked, app switched, walked out of range), the session
+/// does not end at once: it shows `isReconnecting`, asks the transport to find the host again, and re-sends
+/// `hello`. The host keeps the seat for a while and drops the player straight back into the running match.
+/// Only after `reconnectGrace` without the host does it end with "Lost connection to the host".
 @MainActor
 @Observable
 public final class ClientSession: PlaySession {
@@ -37,6 +42,14 @@ public final class ClientSession: PlaySession {
     @ObservationIgnored public let transport: any Transport
     /// The host's peer, once known.
     @ObservationIgnored public private(set) var hostPeer: PeerID?
+    /// True while the link to the host is down and the session is trying to get back in.
+    public private(set) var isReconnecting = false
+    /// How long to keep trying to reach a lost host before giving up (0 = give up at once).
+    @ObservationIgnored public var reconnectGrace: TimeInterval
+
+    /// Default `reconnectGrace`: shorter than the host's seat hold (`HostSession.defaultReconnectGrace`), so a
+    /// client that does get back always still has its seat.
+    nonisolated public static let defaultReconnectGrace: TimeInterval = 20
 
     private var feedback = FeedbackState()
     @ObservationIgnored private let pump = SerialPump()
@@ -49,13 +62,19 @@ public final class ClientSession: PlaySession {
     @ObservationIgnored private var pingsSent: [UInt64: ContinuousClock.Instant] = [:]
     @ObservationIgnored private var nextPingNonce: UInt64 = 1
     @ObservationIgnored private var hasLeft = false
+    /// Channel for this match's actions (`GameInfo.actionSendMode`).
+    @ObservationIgnored private var actionMode: SendMode = .reliable
+    @ObservationIgnored private var reconnectTimer: Task<Void, Never>?
 
     /// Creates the session, takes over `transport.onEvent`, starts the transport and says hello to the host
     /// as soon as it is connected.
     /// - Parameter host: the host's peer if already known (e.g. the one invited); otherwise every connected
     ///   peer is greeted and the first to answer `welcome` becomes the host.
-    public init(transport: any Transport, me: PlayerInfo, games: [AnyGame], host: PeerID? = nil) {
+    ///   - reconnectGrace: how long to try to get back to a lost host; see `isReconnecting`.
+    public init(transport: any Transport, me: PlayerInfo, games: [AnyGame], host: PeerID? = nil,
+                reconnectGrace: TimeInterval = ClientSession.defaultReconnectGrace) {
         self.me = me
+        self.reconnectGrace = reconnectGrace
         self.games = games
         self.transport = transport
         self.hostPeer = host
@@ -68,10 +87,12 @@ public final class ClientSession: PlaySession {
         }
     }
 
-    /// Leaves the session and stops the transport.
+    /// Leaves the session and stops the transport. Tells the host first, so it frees the seat at once instead
+    /// of holding it for a reconnect.
     public func leave() {
         guard !hasLeft else { return }
-        end(error: nil)
+        if let host = hostPeer, hasJoined, !isReconnecting { send(.goodbye, to: host) }
+        end(error: nil, flush: true)
     }
 
     /// Removes a toast.
@@ -107,7 +128,10 @@ public final class ClientSession: PlaySession {
                 self.sayHello(to: peer)
             case let .peerDisconnected(peer):
                 self.helloSent.remove(peer)
-                if peer == self.hostPeer {
+                guard peer == self.hostPeer else { return }
+                if self.hasJoined, self.reconnectGrace > 0 {
+                    self.beginReconnecting(to: peer)
+                } else {
                     self.end(error: self.hasJoined ? "Lost connection to the host" : "Couldn't join the host")
                 }
             case let .message(data, from: peer):
@@ -148,6 +172,7 @@ public final class ClientSession: PlaySession {
             hostPeer = peer
             hasJoined = true
             applyLobby(state)
+            if isReconnecting { finishReconnecting() }
         case let .lobby(state):
             applyLobby(state)
         case let .kicked(reason):
@@ -183,7 +208,7 @@ public final class ClientSession: PlaySession {
             send(.pong(nonce), to: peer)
         case let .pong(nonce):
             if let sent = pingsSent.removeValue(forKey: nonce) { hostRoundTrip = (ContinuousClock.now - sent).timeInterval }
-        case .hello, .action:
+        case .hello, .action, .goodbye:
             break
         }
     }
@@ -228,6 +253,7 @@ public final class ClientSession: PlaySession {
         }
         lastPublicSeq = seq
         lastPrivateSeq = seq
+        actionMode = start.game.info.actionSendMode
         rt.sendAction = { [weak self, weak rt] data in
             guard let self, let rt, self.runtime === rt else { return }
             self.sendAction(data)
@@ -248,7 +274,33 @@ public final class ClientSession: PlaySession {
     private func sendAction(_ data: Data) {
         guard let host = hostPeer, runtime != nil else { return }
         actionSeq += 1
-        send(.action(data, seq: actionSeq), to: host)
+        send(.action(data, seq: actionSeq), to: host, mode: actionMode)
+    }
+
+    // MARK: - Reconnecting
+
+    private func beginReconnecting(to host: PeerID) {
+        guard !isReconnecting else { return }
+        isReconnecting = true
+        transport.reconnect(to: host)
+        reconnectTimer?.cancel()
+        let grace = min(reconnectGrace, 3600)
+        reconnectTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(grace))
+            guard !Task.isCancelled, let self else { return }
+            self.pump.perform { [weak self] in
+                guard let self, self.isReconnecting, !self.hasLeft else { return }
+                self.end(error: "Lost connection to the host")
+            }
+        }
+    }
+
+    /// The host welcomed us back. Before the welcome it re-sent where the session is: the running match
+    /// (`startGame` + `initialViews`) if it still held our seat, otherwise the result or the lobby.
+    private func finishReconnecting() {
+        isReconnecting = false
+        reconnectTimer?.cancel()
+        reconnectTimer = nil
     }
 
     private func teardownMatch() {
@@ -266,18 +318,21 @@ public final class ClientSession: PlaySession {
         onEffect?(effect)
     }
 
-    private func end(error: String?) {
+    private func end(error: String?, flush: Bool = false) {
         teardownMatch()
         hasLeft = true
+        isReconnecting = false
+        reconnectTimer?.cancel()
+        reconnectTimer = nil
         connectionError = error
         phase = .disconnected
         transport.onEvent = nil
-        transport.stop()
+        if flush { transport.stopAfterFlushing() } else { transport.stop() }
     }
 
-    private func send(_ message: WireMessage, to peer: PeerID) {
+    private func send(_ message: WireMessage, to peer: PeerID, mode: SendMode = .reliable) {
         do {
-            try transport.send(WireCodec.encode(message), to: [peer], mode: .reliable)
+            try transport.send(WireCodec.encode(message), to: [peer], mode: mode)
         } catch {
             NetworkLog.log("client: failed to send \(message.kind): \(error)")
         }

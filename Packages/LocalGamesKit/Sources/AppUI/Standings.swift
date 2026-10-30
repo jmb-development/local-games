@@ -9,11 +9,11 @@ public struct StandingRow: Identifiable, Hashable, Sendable {
     public let rank: Int
     /// "1st", "2nd", "=3rd" for ties.
     public let rankText: String
-    /// 🥇🥈🥉 for ranks 1–3, else `nil`.
-    public let medal: String?
+    /// Medal tier for ranks 1–3 (gold, silver, bronze), else `nil`.
+    public let medal: Medal?
     /// Display name (a placeholder if the player already left the session).
     public let name: String
-    /// Emoji avatar.
+    /// Avatar SF Symbol name.
     public let avatar: String
     /// Palette index for the player's colour.
     public let colorIndex: Int
@@ -27,6 +27,32 @@ public struct StandingRow: Identifiable, Hashable, Sendable {
     public var isWinner: Bool { rank == 1 }
     /// Identity for lists.
     public var id: PlayerID { playerID }
+}
+
+/// A podium medal. Views draw it as a tinted `medal.fill` symbol.
+public enum Medal: Int, Hashable, Sendable {
+    case gold = 1, silver, bronze
+
+    /// SF Symbol drawn for every medal.
+    public static let symbol = "medal.fill"
+
+    /// (red, green, blue) in 0...1.
+    public var rgb: (r: Double, g: Double, b: Double) {
+        switch self {
+        case .gold: return (0.96, 0.75, 0.16)
+        case .silver: return (0.66, 0.70, 0.75)
+        case .bronze: return (0.80, 0.50, 0.25)
+        }
+    }
+
+    /// "Gold", "Silver", "Bronze" (for accessibility).
+    public var name: String {
+        switch self {
+        case .gold: return "Gold"
+        case .silver: return "Silver"
+        case .bronze: return "Bronze"
+        }
+    }
 }
 
 /// Turns a `GameResult` into display rows, a podium and friendly text.
@@ -51,12 +77,12 @@ public enum StandingsFormatter {
         return "\(n)\(suffix)"
     }
 
-    /// 🥇 / 🥈 / 🥉 for ranks 1–3.
-    public static func medal(forRank rank: Int) -> String? {
+    /// Gold / silver / bronze for ranks 1–3.
+    public static func medal(forRank rank: Int) -> Medal? {
         switch rank {
-        case 1: return "🥇"
-        case 2: return "🥈"
-        case 3: return "🥉"
+        case 1: return .gold
+        case 2: return .silver
+        case 3: return .bronze
         default: return nil
         }
     }
@@ -86,7 +112,7 @@ public enum StandingsFormatter {
                                rankText: (tied ? "=" : "") + ordinal(s.rank),
                                medal: medal(forRank: s.rank),
                                name: info?.name ?? departedName,
-                               avatar: info?.avatar ?? "👤",
+                               avatar: info?.avatar ?? PlayerAvatar.fallback,
                                colorIndex: info?.colorIndex ?? PlayerTint.wrappedIndex(index),
                                scoreText: scoreText(s.score),
                                detail: s.detail.map { PlayerNameResolver.replacingIDs(in: $0, players: players) },

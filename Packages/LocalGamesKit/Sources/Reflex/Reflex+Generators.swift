@@ -3,12 +3,35 @@ import GameCore
 
 /// Round generators. All randomness comes from the `GameRNG` in `State`.
 extension Reflex {
-    /// Pairs of look-alike emoji for Odd One Out. Either one may be the odd one.
+    /// Pairs of look-alike SF Symbols for Odd One Out. Either one may be the odd one.
     static let lookAlikes: [(String, String)] = [
-        ("🐶", "🐺"), ("😀", "😃"), ("🍎", "🍅"), ("🌲", "🌳"), ("🐭", "🐹"),
-        ("⭐️", "🌟"), ("🚗", "🚕"), ("🐟", "🐠"), ("😺", "😸"), ("🌙", "🌛"),
-        ("🍇", "🫐"), ("🐻", "🐨"), ("😐", "😑"), ("🙂", "😊"), ("🔵", "🟣"),
+        ("star.fill", "star.leadinghalf.filled"), ("heart.fill", "heart.slash.fill"), ("moon.fill", "moon.stars.fill"),
+        ("cloud.fill", "cloud.drizzle.fill"), ("bell.fill", "bell.slash.fill"),
+        ("speaker.wave.2.fill", "speaker.wave.1.fill"), ("battery.100", "battery.75"), ("lock.fill", "lock.open.fill"),
+        ("sun.max.fill", "sun.min.fill"), ("eye.fill", "eye.slash.fill"), ("cat.fill", "dog.fill"),
+        ("circle.fill", "circle.bottomhalf.filled"), ("hand.thumbsup.fill", "hand.thumbsdown.fill"),
+        ("arrow.up.circle.fill", "arrow.up.right.circle.fill"), ("clock.fill", "alarm.fill"),
     ]
+
+    /// Spoken names for the Odd One Out pictures, for the results reveal and VoiceOver.
+    static let lookAlikeNames: [String: String] = [
+        "star.fill": "star", "star.leadinghalf.filled": "half star", "heart.fill": "heart",
+        "heart.slash.fill": "crossed-out heart", "moon.fill": "moon", "moon.stars.fill": "moon with stars",
+        "cloud.fill": "cloud", "cloud.drizzle.fill": "drizzle cloud", "bell.fill": "bell",
+        "bell.slash.fill": "crossed-out bell", "speaker.wave.2.fill": "loud speaker",
+        "speaker.wave.1.fill": "quiet speaker", "battery.100": "full battery", "battery.75": "three-quarter battery",
+        "lock.fill": "locked padlock", "lock.open.fill": "open padlock", "sun.max.fill": "big sun",
+        "sun.min.fill": "small sun", "eye.fill": "eye", "eye.slash.fill": "crossed-out eye", "cat.fill": "cat",
+        "dog.fill": "dog", "circle.fill": "full circle", "circle.bottomhalf.filled": "half-filled circle",
+        "hand.thumbsup.fill": "thumbs up", "hand.thumbsdown.fill": "thumbs down",
+        "arrow.up.circle.fill": "up arrow", "arrow.up.right.circle.fill": "diagonal arrow",
+        "clock.fill": "clock", "alarm.fill": "alarm clock",
+    ]
+
+    /// The spoken name of an Odd One Out picture.
+    public static func pictureName(_ symbol: String) -> String {
+        lookAlikeNames[symbol] ?? PlayerAvatar.spokenName(symbol)
+    }
 
     /// Five different micro-games in a random order.
     static func makePlan(rng: inout GameRNG) -> [MicroGame] {

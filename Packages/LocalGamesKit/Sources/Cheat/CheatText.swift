@@ -50,7 +50,7 @@ enum CheatText {
     static func banner(view: Cheat.PublicView, me: PlayerID, names: [PlayerID: String]) -> String {
         switch view.phase {
         case .finished:
-            if let w = view.winner { return w == me ? "You win! 🎉" : "\(names[w] ?? "Someone") wins!" }
+            if let w = view.winner { return w == me ? "You win!" : "\(names[w] ?? "Someone") wins!" }
             return "Game over"
         case .playing:
             guard let current = view.currentPlayer else { return "Get ready…" }
@@ -58,14 +58,14 @@ enum CheatText {
             return "\(names[current] ?? "Someone") is picking cards…"
         case .challengeWindow:
             guard let last = view.lastPlay else { return "Anyone calling Cheat?" }
-            if last.player == me { return "Fingers crossed… 🤞" }
-            return "Do you believe \(names[last.player] ?? "them")? 🤔"
+            if last.player == me { return "Fingers crossed…" }
+            return "Do you believe \(names[last.player] ?? "them")?"
         case let .showdown(_, liar, _, _, _):
             guard let last = view.lastPlay else { return "Showdown!" }
             let mine = last.player == me
             let who = names[last.player] ?? "Someone"
-            if liar != nil { return mine ? "You got caught! 😱" : "\(who) was bluffing! 😱" }
-            return mine ? "You told the truth! 😇" : "\(who) told the truth! 😇"
+            if liar != nil { return mine ? "You got caught!" : "\(who) was bluffing!" }
+            return mine ? "You told the truth!" : "\(who) told the truth!"
         }
     }
 
@@ -95,7 +95,7 @@ enum CheatText {
     static func handTitle(hand: [Card], rank: Rank, isMyPlay: Bool) -> String {
         guard isMyPlay else { return "Your hand · \(cards(hand.count))" }
         let have = hand.count(of: rank)
-        if have == 0 { return "No \(rank.pluralName)… time to bluff! 🤫" }
+        if have == 0 { return "No \(rank.pluralName)… time to bluff!" }
         return "You have \(have) \(have == 1 ? rank.name : rank.pluralName)"
     }
 
@@ -115,13 +115,13 @@ enum CheatText {
     }
 
     /// What my own cards say about someone's claim: "You hold 1 Seven" or, when the claim needs more of a rank
-    /// than are left outside my hand, "You hold 3 Sevens — that claim can't be true! 🧐".
+    /// than are left outside my hand, "You hold 3 Sevens — that claim can't be true!".
     static func challengeHint(hand: [Card], play: Cheat.LastPlay) -> String {
         let have = hand.count(of: play.rank)
         let held = have == 0 ? "You hold no \(play.rank.pluralName)" :
             "You hold \(have) \(have == 1 ? play.rank.name : play.rank.pluralName)"
         if have + play.count > 4 {
-            return "\(held) — that claim can't be true! 🧐"
+            return "\(held) — that claim can't be true!"
         }
         return held
     }
@@ -142,12 +142,13 @@ enum CheatText {
 
     /// Shown under the CHEAT! button once I've said I believe the play.
     static func believed(_ play: Cheat.LastPlay?, me: PlayerID, names: [PlayerID: String]) -> String {
-        guard let play else { return "You believe it 👍" }
-        return "You believe \(name(play.player, me: me, names: names)) 👍 — you can still call Cheat"
+        guard let play else { return "You believe it" }
+        return "You believe \(name(play.player, me: me, names: names)) — you can still call Cheat"
     }
 
-    /// Badge under each avatar in the player strip: card count, with a thumbs-up for "I believe you".
+    /// Badge under each avatar in the player strip: card count, with a check mark for "I believe you".
     static func badge(cards n: Int, believes: Bool = false) -> String {
-        believes ? "👍 \(n) 🃏" : "\(n) 🃏"
+        let count = "\(n) \(n == 1 ? "card" : "cards")"
+        return believes ? "✓ \(count)" : count
     }
 }

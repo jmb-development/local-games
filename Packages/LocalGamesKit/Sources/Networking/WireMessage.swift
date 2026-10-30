@@ -36,6 +36,9 @@ public enum WireMessage: Codable, Hashable, Sendable {
     case ping(UInt64)
     /// ↔: answer to `ping`.
     case pong(UInt64)
+    /// C→H: "I'm leaving on purpose": free my seat now instead of holding it for a reconnect. Older hosts
+    /// can't decode it and ignore it (they drop the player on disconnect anyway), so no version bump.
+    case goodbye
 }
 
 /// The versioned envelope every message travels in: `{"v": 1, "body": …}`.
@@ -108,6 +111,7 @@ extension WireMessage {
         case .returnToLobby: return "returnToLobby"
         case .ping: return "ping"
         case .pong: return "pong"
+        case .goodbye: return "goodbye"
         }
     }
 }

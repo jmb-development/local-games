@@ -5,7 +5,7 @@ import GameCore
 /// again, a mismatch stays visible for a moment, flips back and the turn passes. Most pairs wins.
 /// Solo: clear the board in as few moves as you can.
 ///
-/// The host keeps the full layout in `State`; `PublicView` only ever carries the emoji of cards that are face up
+/// The host keeps the full layout in `State`; `PublicView` only ever carries the symbol of cards that are face up
 /// or already matched, so a client can never peek at face-down cards.
 public enum MemoryMatch: GameDefinition {
 
@@ -14,7 +14,7 @@ public enum MemoryMatch: GameDefinition {
     /// One card on the table (host only).
     public struct Tile: Codable, Sendable, Hashable {
         /// The picture; the other card of the pair has the same one.
-        public var emoji: String
+        public var symbol: String
         /// Who found this pair, once found.
         public var matchedBy: PlayerID?
     }
@@ -22,7 +22,7 @@ public enum MemoryMatch: GameDefinition {
     /// "What just happened", shown under the turn banner.
     public struct Event: Codable, Sendable, Hashable {
         public enum Kind: String, Codable, Sendable, Hashable {
-            /// `player` found a pair of `emoji`.
+            /// `player` found a pair of `symbol`.
             case match
             /// `player` flipped two different cards.
             case miss
@@ -31,7 +31,7 @@ public enum MemoryMatch: GameDefinition {
         }
         public var kind: Kind
         public var player: PlayerID
-        public var emoji: String?
+        public var symbol: String?
         /// Increases with every event, so two identical events in a row still differ.
         public var serial: Int
     }
@@ -55,7 +55,7 @@ public enum MemoryMatch: GameDefinition {
         /// Completed turns (two flips each), across all players.
         public var moves: Int
         public var themeName: String
-        public var themeEmoji: String
+        public var themeSymbol: String
         /// Display names, so headlines never show raw IDs.
         public var names: [PlayerID: String]
         public var rng: GameRNG
@@ -70,14 +70,14 @@ public enum MemoryMatch: GameDefinition {
         case flip(Int)
     }
 
-    /// One card as everyone sees it. `emoji` is non-nil only when the card is face up or matched.
+    /// One card as everyone sees it. `symbol` is non-nil only when the card is face up or matched.
     public struct Cell: Codable, Sendable, Hashable {
         /// Turned up this turn (and not yet matched).
         public var faceUp: Bool
         /// Who found this pair, if it has been found.
         public var matchedBy: PlayerID?
         /// The picture — only for face-up or matched cards.
-        public var emoji: String?
+        public var symbol: String?
 
         /// True when the picture is showing (face up or matched).
         public var showsFace: Bool { faceUp || matchedBy != nil }
@@ -98,12 +98,12 @@ public enum MemoryMatch: GameDefinition {
         public var currentPlayer: PlayerID?
         /// Every seated player's pairs, in seat order (departed players included).
         public var scores: [Score]
-        /// A mismatch is showing; every flip is rejected until it flips back.
+        /// A mismatch is showing; every flip is rejected until it flips back (solo: see `canSkipFlipBack`).
         public var pendingFlipBack: Bool
         /// Completed turns (two flips each).
         public var moves: Int
         public var themeName: String
-        public var themeEmoji: String
+        public var themeSymbol: String
         public var lastEvent: Event?
         /// Every pair has been found (the celebration before the results).
         public var isComplete: Bool
@@ -114,6 +114,9 @@ public enum MemoryMatch: GameDefinition {
         public var pairsLeft: Int { cells.filter { $0.matchedBy == nil }.count / 2 }
         /// Cards turned up this turn.
         public var faceUpCount: Int { cells.filter(\.faceUp).count }
+        /// A mismatch is showing with only one player left at the table: their next flip turns it back over at
+        /// once instead of waiting out `flipBackDelay` (nobody else needs the time to memorise it).
+        public var canSkipFlipBack: Bool { pendingFlipBack && scores.filter { !$0.hasLeft }.count == 1 }
         /// Pairs found by `player`.
         public func pairs(of player: PlayerID) -> Int { scores.first { $0.player == player }?.pairs ?? 0 }
         /// Who plays after the current player (players who left are skipped; solo: the current player again),
@@ -151,17 +154,17 @@ public enum MemoryMatch: GameDefinition {
 
         If the two pictures match, the pair is yours — it stays face up in your colour — and you go again!
 
-        If they don't match, look closely: both cards stay up for a moment, then flip back over and it's the next player's turn. Watch every flip, even on other players' turns — remembering where things are is the whole trick.
+        If they don't match, look closely: both cards stay up for a moment, then flip back over and it's the next player's turn. (Playing solo, you can tap your next card straight away.) Watch every flip, even on other players' turns — remembering where things are is the whole trick.
 
         When every pair has been found, the player with the most pairs wins. Players with the same number of pairs share the win.
 
         Playing solo? Clear the board in as few moves as you can. One move is two flips.
 
-        The grid grows with the group: 16 cards for 1–2 players, 20 cards for 3–4 players and 30 cards for 5–6 players. Each game picks a picture theme — animals, food, outer space, under the sea and more.
+        The grid grows with the group: 16 cards for 1–2 players, 20 cards for 3–4 players and 30 cards for 5–6 players. Each game picks a picture theme — nature, weather, sports, things that go, party time, shapes or things at home.
 
         If someone leaves, their turns are skipped and the pairs they found still count.
         """,
-        emoji: "🧠",
+        symbol: "square.grid.3x3.fill",
         categories: [.kids, .solo, .party],
         minPlayers: 1, maxPlayers: 6, minimumAge: 4, estimatedMinutes: 8)
 
@@ -173,14 +176,14 @@ public enum MemoryMatch: GameDefinition {
         let pairs = size.columns * size.rows / 2
         let theme = themes[rng.int(in: 0...(themes.count - 1))]
         let faces = Array(rng.shuffled(theme.faces).prefix(pairs))
-        let tiles = rng.shuffled(faces + faces).map { Tile(emoji: $0, matchedBy: nil) }
+        let tiles = rng.shuffled(faces + faces).map { Tile(symbol: $0, matchedBy: nil) }
         var seats: [PlayerID] = []
         for p in players where !seats.contains(p.id) { seats.append(p.id) }
         let first = seats.isEmpty ? 0 : rng.int(in: 0...(seats.count - 1))
         return State(columns: size.columns, rows: size.rows, tiles: tiles, faceUp: [], pendingFlipBack: false,
                      seats: seats, departed: [], turn: first,
                      scores: Dictionary(uniqueKeysWithValues: seats.map { ($0, 0) }),
-                     moves: 0, themeName: theme.name, themeEmoji: theme.icon,
+                     moves: 0, themeName: theme.name, themeSymbol: theme.icon,
                      names: Dictionary(players.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }),
                      rng: rng, lastEvent: nil, eventSerial: 0, finished: false)
     }
@@ -204,26 +207,37 @@ public enum MemoryMatch: GameDefinition {
         guard !isComplete(state), !everyoneLeft(state) else { throw GameError.gameOver }
         guard state.seats.contains(player) else { throw GameError.unknownPlayer }
         guard !state.departed.contains(player) else { throw GameError("You've left this game") }
-        guard !state.pendingFlipBack else { throw GameError("Wait for the cards to flip back") }
+        guard !state.pendingFlipBack || canSkipFlipBack(state) else { throw GameError("Wait for the cards to flip back") }
         guard currentPlayer(state) == player else { throw GameError.notYourTurn }
         guard state.tiles.indices.contains(index) else { throw GameError("There's no card there") }
         guard state.tiles[index].matchedBy == nil else { throw GameError("That pair has already been found") }
-        guard !state.faceUp.contains(index) else { throw GameError("That card is already face up — pick another one") }
+        // A skipped mismatch turns back over first, so either of its cards may be picked again.
+        guard state.pendingFlipBack || !state.faceUp.contains(index) else {
+            throw GameError("That card is already face up — pick another one")
+        }
     }
 
     private static func applyFlip(_ state: inout State, index: Int, by player: PlayerID) -> [GameEffect] {
+        if state.pendingFlipBack {
+            // Solo player skipping the wait (validated above): flip the mismatch back now, then this card. The
+            // scheduled flip-back tick may later end a *new* mismatch early; that's fine, the player could skip
+            // it just the same.
+            state.faceUp = []
+            state.pendingFlipBack = false
+            if let next = nextActiveSeat(after: state.turn, in: state) { state.turn = next }
+        }
         guard let first = state.faceUp.first else {
             state.faceUp = [index]
             return []
         }
         state.moves += 1
-        let emoji = state.tiles[index].emoji
-        if state.tiles[first].emoji == emoji {
+        let symbol = state.tiles[index].symbol
+        if state.tiles[first].symbol == symbol {
             state.tiles[first].matchedBy = player
             state.tiles[index].matchedBy = player
             state.faceUp = []
             state.scores[player, default: 0] += 1
-            record(&state, .match, player, emoji: emoji)
+            record(&state, .match, player, symbol: symbol)
             if isComplete(state) {
                 return [.haptic(.success, players: []), .scheduleTick(after: celebrationDelay)]
             }
@@ -231,7 +245,7 @@ public enum MemoryMatch: GameDefinition {
         }
         state.faceUp = [first, index]
         state.pendingFlipBack = true
-        record(&state, .miss, player, emoji: nil)
+        record(&state, .miss, player, symbol: nil)
         return [.haptic(.light, players: [player]), .scheduleTick(after: flipBackDelay)]
     }
 
@@ -255,7 +269,7 @@ public enum MemoryMatch: GameDefinition {
         guard state.seats.contains(player), !state.departed.contains(player), result(state) == nil else { return [] }
         let wasCurrent = currentPlayer(state) == player
         state.departed.insert(player)
-        record(&state, .left, player, emoji: nil)
+        record(&state, .left, player, symbol: nil)
         if wasCurrent {
             // Their face-up cards (a single flip or a pending mismatch) turn back over at once and play moves on.
             // A flip-back tick that is still scheduled arrives later as a harmless stale tick. This also runs when
@@ -268,9 +282,9 @@ public enum MemoryMatch: GameDefinition {
         return []
     }
 
-    private static func record(_ state: inout State, _ kind: Event.Kind, _ player: PlayerID, emoji: String?) {
+    private static func record(_ state: inout State, _ kind: Event.Kind, _ player: PlayerID, symbol: String?) {
         state.eventSerial += 1
-        state.lastEvent = Event(kind: kind, player: player, emoji: emoji, serial: state.eventSerial)
+        state.lastEvent = Event(kind: kind, player: player, symbol: symbol, serial: state.eventSerial)
     }
 
     // MARK: - Queries
@@ -278,6 +292,11 @@ public enum MemoryMatch: GameDefinition {
     /// Every pair has been found.
     static func isComplete(_ state: State) -> Bool {
         !state.tiles.isEmpty && state.tiles.allSatisfy { $0.matchedBy != nil }
+    }
+
+    /// A mismatch is showing and only one player is still here, who may flip on without waiting.
+    static func canSkipFlipBack(_ state: State) -> Bool {
+        state.pendingFlipBack && state.seats.filter { !state.departed.contains($0) }.count == 1
     }
 
     /// Nobody is left at the table.
@@ -313,14 +332,14 @@ public enum MemoryMatch: GameDefinition {
         let cells = state.tiles.enumerated().map { index, tile -> Cell in
             let up = state.faceUp.contains(index) && tile.matchedBy == nil
             let visible = up || tile.matchedBy != nil
-            return Cell(faceUp: up, matchedBy: tile.matchedBy, emoji: visible ? tile.emoji : nil)
+            return Cell(faceUp: up, matchedBy: tile.matchedBy, symbol: visible ? tile.symbol : nil)
         }
         let scores = state.seats.map {
             Score(player: $0, pairs: state.scores[$0] ?? 0, hasLeft: state.departed.contains($0))
         }
         return PublicView(columns: state.columns, cells: cells, currentPlayer: currentPlayer(state), scores: scores,
                           pendingFlipBack: state.pendingFlipBack, moves: state.moves,
-                          themeName: state.themeName, themeEmoji: state.themeEmoji,
+                          themeName: state.themeName, themeSymbol: state.themeSymbol,
                           lastEvent: state.lastEvent, isComplete: isComplete(state))
     }
 

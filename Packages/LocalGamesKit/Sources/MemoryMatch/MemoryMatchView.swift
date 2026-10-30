@@ -23,6 +23,8 @@ struct MemoryMatchView: View {
     /// Cards tapped but not yet confirmed by the host (stops double taps and third flips).
     @State private var inFlight: [Int] = []
     @State private var tapCount = 0
+    /// Taps on the grid while my own mismatch is still showing (multiplayer): a soft bump says "not yet".
+    @State private var nudges = 0
     @State private var bestMoves: Int?
     @State private var isNewBest = false
 
@@ -71,6 +73,10 @@ struct MemoryMatchView: View {
             MemoryGridView(view: view, players: context.players, me: context.me, inFlight: inFlight) { index in
                 flip(index)
             }
+            // The cards are disabled then, so without this a tap would do nothing at all.
+            .simultaneousGesture(TapGesture().onEnded { nudges += 1 },
+                                 isEnabled: MemoryMatchPresentation.isWaitingForFlipBack(view, me: context.me))
+            .sensoryFeedback(.impact(weight: .light, intensity: 0.5), trigger: nudges)
         }
         .padding(.horizontal, 12)
         .padding(.top, 6)
@@ -151,8 +157,8 @@ struct MemoryStatusBar: View {
     var body: some View {
         HStack(spacing: 14) {
             HStack(spacing: 6) {
-                Text(view.themeEmoji)
-                    .font(.title2)
+                Image(systemName: view.themeSymbol)
+                    .font(.title3.weight(.semibold))
                     .accessibilityHidden(true)
                 Text(view.themeName)
                     .font(.subheadline.weight(.bold))
@@ -202,8 +208,8 @@ enum MemoryMatchPreview {
     static func context(players count: Int, seed: UInt64 = 5) -> GameViewContext<MemoryMatch> {
         let players = [PlayerInfo].sample(count)
         var state = MemoryMatch.initialState(players: players, seed: seed)
-        if let owner = state.seats.first, let first = state.tiles.first?.emoji {
-            for i in state.tiles.indices where state.tiles[i].emoji == first { state.tiles[i].matchedBy = owner }
+        if let owner = state.seats.first, let first = state.tiles.first?.symbol {
+            for i in state.tiles.indices where state.tiles[i].symbol == first { state.tiles[i].matchedBy = owner }
             state.scores[owner] = 1
         }
         return GameViewContext<MemoryMatch>(me: players[0].id, players: players, isHost: true,

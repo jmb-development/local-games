@@ -52,8 +52,8 @@ final class CrazyEightsPresentationTests: XCTestCase {
 
         try act(&s, .play(card("6S"), declaredSuit: nil), as: cleo)
         view = C8.publicView(s)
-        XCTAssertEqual(P.banner(view: view, me: cleo, name: name), "You win! 🎉")
-        XCTAssertEqual(P.banner(view: view, me: ava, name: name), "Cleo wins! 🎉")
+        XCTAssertEqual(P.banner(view: view, me: cleo, name: name), "You win!")
+        XCTAssertEqual(P.banner(view: view, me: ava, name: name), "Cleo wins!")
         XCTAssertNil(P.hint(view: view, mine: C8.privateView(s, for: ava), me: ava, name: name))
         XCTAssertNil(P.matchText(view: view))
     }

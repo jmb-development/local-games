@@ -7,7 +7,7 @@ import Networking
 @MainActor
 final class SessionTests: XCTestCase {
     func testSoloSessionPlaysToTheEnd() async throws {
-        let me = PlayerInfo(id: PlayerID("zoe-7f3a"), name: "Zoe", avatar: "🦊", colorIndex: 2)
+        let me = PlayerInfo(id: PlayerID("zoe-7f3a"), name: "Zoe", avatar: "hare.fill", colorIndex: 2)
         let solo = HostSession.solo(me: me, games: [AnyGame(MazeChase.self)])
         defer { solo.leave() }
         XCTAssertEqual(solo.lobby.selectedGameID, "maze-chase")

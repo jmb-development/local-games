@@ -7,13 +7,15 @@ import CoreMotion
 #endif
 
 /// Big, simple controls for small hands: hold anywhere on the lower-left or lower-right of the screen to steer
-/// (arrow glyphs show where), a brake button in the middle (hold longer to reverse), and a tilt-steering toggle.
+/// (arrow glyphs show where; a finger can slide across to switch sides), a brake button in the middle (hold
+/// longer to reverse), a tilt-steering toggle and a 2D / 3D view switch.
 /// The car accelerates by itself.
 struct RaceControls: View {
     @Binding var left: Bool
     @Binding var right: Bool
     @Binding var brake: Bool
     @Binding var tiltOn: Bool
+    @Binding var is3D: Bool
     let tiltAvailable: Bool
     let tint: Color
 
@@ -23,27 +25,35 @@ struct RaceControls: View {
                 Spacer(minLength: 0)
                 ZStack(alignment: .bottom) {
                     if !tiltOn {
-                        HStack(spacing: 0) {
-                            SteerZone(systemImage: "arrowshape.left.fill", label: "Steer left", alignment: .bottomLeading,
-                                      isPressed: $left, tint: tint)
-                            SteerZone(systemImage: "arrowshape.right.fill", label: "Steer right", alignment: .bottomTrailing,
-                                      isPressed: $right, tint: tint)
-                        }
-                        .transition(.opacity)
+                        SteerPad(left: $left, right: $right, tint: tint)
+                            .transition(.opacity)
                     }
                     VStack(spacing: 10) {
-                        if tiltAvailable {
+                        HStack(spacing: 8) {
                             Button {
-                                tiltOn.toggle()
+                                is3D.toggle()
                             } label: {
-                                Label(tiltOn ? "Tilt on" : "Tilt", systemImage: "iphone.radiowaves.left.and.right")
+                                Label(is3D ? "3D" : "2D", systemImage: is3D ? "view.3d" : "view.2d")
                                     .font(.subheadline.weight(.bold))
                                     .fontDesign(.rounded)
                                     .padding(.horizontal, 6)
                             }
                             .buttonStyle(.glass)
-                            .tint(tiltOn ? tint : nil)
-                            .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
+                            .accessibilityLabel(Text(is3D ? "3D view" : "Top-down view"))
+                            .accessibilityHint(Text("Switch between the 3D chase view and the top-down view"))
+                            if tiltAvailable {
+                                Button {
+                                    tiltOn.toggle()
+                                } label: {
+                                    Label(tiltOn ? "Tilt on" : "Tilt", systemImage: "iphone.radiowaves.left.and.right")
+                                        .font(.subheadline.weight(.bold))
+                                        .fontDesign(.rounded)
+                                        .padding(.horizontal, 6)
+                                }
+                                .buttonStyle(.glass)
+                                .tint(tiltOn ? tint : nil)
+                                .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
+                            }
                         }
                         BrakeButton(isPressed: $brake)
                     }
@@ -59,32 +69,65 @@ struct RaceControls: View {
     }
 }
 
-/// A large invisible touch area with a visible glass arrow in its corner. Pressed while any finger is down on it.
-private struct SteerZone: View {
-    let systemImage: String
-    let label: String
-    let alignment: Alignment
-    @Binding var isPressed: Bool
+/// Which halves of the steering pad have a finger on them.
+private struct SteerTouches: Equatable {
+    var left = false
+    var right = false
+}
+
+/// The steering area: one invisible full-width touch layer with a glass arrow in each bottom corner. Every finger
+/// counts by where it is *now*, so rocking a thumb across the middle switches direction without lifting it.
+private struct SteerPad: View {
+    @Binding var left: Bool
+    @Binding var right: Bool
     let tint: Color
-    /// Resets by itself when the touch ends *or is cancelled*, so a car can never get stuck steering.
-    @GestureState private var touching = false
+    /// Resets by itself when the touches end *or are cancelled*, so a car can never get stuck steering.
+    @GestureState private var touches = SteerTouches()
 
     var body: some View {
-        Rectangle()
-            .fill(.clear)
-            .contentShape(.rect)
-            .overlay(alignment: alignment) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 36, weight: .bold))
-                    .foregroundStyle(isPressed ? Color.white : Color.primary)
-                    .frame(width: 88, height: 88)
-                    .glassEffect(isPressed ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
-                    .scaleEffect(isPressed ? 0.9 : 1)
-                    .padding(20)
-                    .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
-            }
-            .gesture(DragGesture(minimumDistance: 0).updating($touching) { _, state, _ in state = true })
-            .onChange(of: touching) { _, now in isPressed = now }
+        GeometryReader { geo in
+            let mid = geo.size.width / 2
+            Rectangle()
+                .fill(.clear)
+                .contentShape(.rect)
+                .overlay(alignment: .bottomLeading) {
+                    SteerArrow(systemImage: "arrowshape.left.fill", label: "Steer left", isPressed: $left, tint: tint)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    SteerArrow(systemImage: "arrowshape.right.fill", label: "Steer right", isPressed: $right, tint: tint)
+                }
+                .gesture(
+                    SpatialEventGesture()
+                        .updating($touches) { events, state, _ in
+                            let down = events.filter { $0.phase == .active }
+                            state = SteerTouches(left: down.contains { $0.location.x < mid },
+                                                 right: down.contains { $0.location.x >= mid })
+                        }
+                )
+        }
+        .onChange(of: touches) { _, now in
+            if left != now.left { left = now.left }
+            if right != now.right { right = now.right }
+        }
+    }
+}
+
+/// A glass arrow showing where to steer; lights up while its side is held.
+private struct SteerArrow: View {
+    let systemImage: String
+    let label: String
+    @Binding var isPressed: Bool
+    let tint: Color
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.system(size: 36, weight: .bold))
+            .foregroundStyle(isPressed ? Color.white : Color.primary)
+            .frame(width: 88, height: 88)
+            .glassEffect(isPressed ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
+            .scaleEffect(isPressed ? 0.9 : 1)
+            .padding(20)
+            .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
             .sensoryFeedback(.impact(weight: .light), trigger: isPressed) { _, new in new }
             .accessibilityElement()
             .accessibilityLabel(Text(label))

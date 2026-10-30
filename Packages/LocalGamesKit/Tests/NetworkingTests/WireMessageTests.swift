@@ -3,8 +3,8 @@ import GameCore
 @testable import Networking
 
 final class WireMessageTests: XCTestCase {
-    let ava = PlayerInfo(id: PlayerID("ava"), name: "Ava", avatar: "🦊", colorIndex: 2)
-    let ben = PlayerInfo(id: PlayerID("ben"), name: "Ben", avatar: "🐼", colorIndex: 1)
+    let ava = PlayerInfo(id: PlayerID("ava"), name: "Ava", avatar: "hare.fill", colorIndex: 2)
+    let ben = PlayerInfo(id: PlayerID("ben"), name: "Ben", avatar: "tortoise.fill", colorIndex: 1)
 
     var allCases: [WireMessage] {
         let lobby = LobbyState(sessionName: "Table", hostID: ava.id, players: [ava, ben], selectedGameID: "tic-tac-toe",
@@ -28,12 +28,13 @@ final class WireMessageTests: XCTestCase {
             .returnToLobby,
             .ping(42),
             .pong(UInt64.max),
+            .goodbye,
         ]
     }
 
     func testEveryCaseRoundTrips() throws {
         let cases = allCases
-        XCTAssertEqual(Set(cases.map(\.kind)).count, 15, "every WireMessage case is covered")
+        XCTAssertEqual(Set(cases.map(\.kind)).count, 16, "every WireMessage case is covered")
         for message in cases {
             let data = try WireCodec.encode(message)
             XCTAssertEqual(try WireCodec.decode(data), message, "\(message.kind)")

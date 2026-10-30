@@ -18,6 +18,9 @@ import SwiftUI
 struct CheatView: View {
     let context: GameViewContext<Cheat>
     @State private var picked: Set<Card> = []
+    /// A play, call or pass sent to the host and not yet answered. Keyed by my private view, which every one of
+    /// those changes (hand, `canCall`, `canPass`), so other players' moves don't end it early.
+    @State private var pending = PendingAction<Cheat.PrivateView>()
 
     private var view: Cheat.PublicView { context.publicView }
     private var mine: Cheat.PrivateView { context.privateView }
@@ -27,7 +30,7 @@ struct CheatView: View {
         GameScaffold {
             PlayerStrip(players: seatedPlayers, current: view.currentPlayer, badges: badges, me: context.me)
         } table: {
-            CheatTableView(context: context, names: names)
+            CheatTableView(context: context, names: names, isWaiting: isWaiting, send: send)
         } hand: {
             HandView(cards: mine.hand,
                      selected: picked,
@@ -35,18 +38,28 @@ struct CheatView: View {
                                                 isMyPlay: mine.isMyPlay, canCall: mine.canCall),
                      actionTitle: CheatText.playButton(selected: picked.count, rank: view.currentRank,
                                                        isMyPlay: mine.isMyPlay),
-                     actionEnabled: CheatText.canPlay(selected: picked.count, isMyPlay: mine.isMyPlay),
+                     actionEnabled: CheatText.canPlay(selected: picked.count, isMyPlay: mine.isMyPlay) && !isWaiting,
                      onAction: { play() },
                      onTap: { card in
                          picked = HandSelection.toggle(card, in: picked, limit: Cheat.maxCardsPerPlay)
                      })
+                .allowsHitTesting(!isWaiting)
         }
+        .releasesPending($pending, error: context.lastError)
         .onChange(of: mine.hand) { _, hand in
             // Cards that left the hand (played, or the hand changed) can't stay selected.
             picked.formIntersection(hand)
         }
         .animation(.snappy, value: view.seats)
         .animation(.snappy, value: view.currentPlayer)
+    }
+
+    private var isWaiting: Bool { pending.isPending(at: mine) }
+
+    /// Sends a move once: further taps are ignored until the host answers, refuses, or 1.5 s pass.
+    private func send(_ action: Cheat.Action) {
+        guard pending.begin(at: mine) else { return }
+        context.send(action)
     }
 
     /// Players still at the table, in seat order.
@@ -71,7 +84,7 @@ struct CheatView: View {
     private func play() {
         let cards = mine.hand.filter { picked.contains($0) }
         guard CheatText.canPlay(selected: cards.count, isMyPlay: mine.isMyPlay) else { return }
-        context.send(.play(cards))
+        send(.play(cards))
         withAnimation(.snappy) { picked = [] }
     }
 }

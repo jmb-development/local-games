@@ -111,7 +111,7 @@ enum RaceSimulation {
         let name = Racing.name(r.id, in: s)
         if s.startedWith > 1 {
             let place = RaceFormat.ordinal(s.finishers)
-            effects.append(.announce("🏁 \(name) finishes \(place) in \(RaceFormat.time(crossTime))"))
+            effects.append(.announce("\(name) finishes \(place) in \(RaceFormat.time(crossTime))"))
         }
         if s.closingAt == nil { s.closingAt = s.raceSteps + Racing.closingSteps }
     }
@@ -121,10 +121,10 @@ enum RaceSimulation {
             s.phase = .finished
         } else if let closing = s.closingAt, s.raceSteps >= closing {
             s.phase = .finished
-            effects.append(.announce("⏱️ Time's up!"))
+            effects.append(.announce("Time's up!"))
         } else if s.raceSteps >= Racing.maxRaceSteps {
             s.phase = .finished
-            effects.append(.announce("⏱️ Time's up!"))
+            effects.append(.announce("Time's up!"))
         }
     }
 }

@@ -176,7 +176,7 @@ public enum Cheat: GameDefinition {
 
         When someone wins, everyone else is ranked by how few cards they have left.
         """,
-        emoji: "🤥",
+        symbol: "eye.slash.fill",
         categories: [.cards, .party],
         minPlayers: 2, maxPlayers: 8, minimumAge: 7, estimatedMinutes: 15)
 

@@ -13,6 +13,9 @@ final class WerewolfRulesTests: XCTestCase {
         XCTAssertEqual(info.categories, [.socialDeduction, .party])
         XCTAssertNil(info.tickRate)
         XCTAssertGreaterThan(info.rules.components(separatedBy: "\n\n").count, 4)
+        // The rules never describe a table bigger than the lobby allows (role tables for 9–10 stay for later).
+        for n in (info.maxPlayers + 1)...12 { XCTAssertFalse(info.rules.contains("\(n) players"), "\(n)") }
+        XCTAssertFalse(info.rules.contains("9–10"))
     }
 
     // MARK: Roles
@@ -393,7 +396,7 @@ final class WerewolfRulesTests: XCTestCase {
         XCTAssertNil(sim.result, "the reveal plays before the game ends")
         try sim.fireScheduledTick()
         let result = try XCTUnwrap(sim.result)
-        XCTAssertEqual(result.headline, "The village wins! 🏡")
+        XCTAssertEqual(result.headline, "The village wins!")
         XCTAssertEqual(Set(result.winners), Set(sim.ids.filter { $0 != wolf }))
         XCTAssertEqual(result.standings.first { $0.playerID == wolf }?.rank, 2)
         XCTAssertEqual(result.standings.first { $0.playerID == wolf }?.detail, "Werewolf")
@@ -419,9 +422,19 @@ final class WerewolfRulesTests: XCTestCase {
         try sim.fireScheduledTick()
         let result = try XCTUnwrap(sim.result)
         XCTAssertEqual(result.winners, [wolf])
-        XCTAssertEqual(result.headline, "The werewolves win! 🐺")
+        XCTAssertEqual(result.headline, "The werewolves win!")
         XCTAssertEqual(result.standings.count, 4)
         XCTAssertTrue(sim.effects.contains(.haptic(.success, players: [wolf])))
+    }
+
+    func testWerewolfWinLineOnlySaysOutnumberWhenTrue() {
+        let sim = Sim(playerCount: 4, seed: 13)
+        let wolf = sim.wolves[0], others = sim.ids.filter { $0 != wolf }
+        var state = sim.state
+        state.alive = [wolf, others[0]]   // 1 against 1: the usual ending
+        XCTAssertEqual(Werewolf.werewolfWinLine(state), "The werewolves win — the village can no longer outvote them!")
+        state.alive = [wolf]
+        XCTAssertEqual(Werewolf.werewolfWinLine(state), "The werewolves win — they outnumber the village!")
     }
 
     func testDeadPlayersCannotAct() throws {

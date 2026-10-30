@@ -12,7 +12,7 @@ WindowGroup { RootView(games: GameCatalog.all) }
 | `LocalGames.xcodeproj` | Xcode project (hand-written, classic groups). Open this. |
 | `LocalGames/LocalGamesApp.swift` | `@main` app entry point |
 | `LocalGames/Info.plist` | Display name, Local Network and Bluetooth texts, Bonjour services, portrait only |
-| `LocalGames/Assets.xcassets` | App icon slot (no image yet) and the teal accent color |
+| `LocalGames/Assets.xcassets` | App icon (`AppIcon.png`) and the teal accent color |
 | `LocalGames/LocalGames.entitlements` | Empty: no special entitlements are needed |
 | `LocalGames/PrivacyInfo.xcprivacy` | Privacy manifest: no tracking, no data collected, and the reasons for the "required reason" APIs App Store Connect checks for (UserDefaults, system boot time) |
 | `project.yml` | XcodeGen spec for the same project, used to regenerate it if it is ever damaged |
@@ -83,7 +83,8 @@ Settings > Apps > Local Games. If iOS asks about Bluetooth, allow that too.
 
 ## 5. TestFlight (to share with friends and family)
 
-1. **Add an app icon first.** App Store Connect rejects uploads that have no icon (see *App icon* below).
+1. **Check the app icon.** One is already in the asset catalog; App Store Connect rejects uploads without one (see
+   *App icon* below).
 2. In [App Store Connect](https://appstoreconnect.apple.com), go to Apps > **+** > New App. Choose platform iOS,
    enter a name (it must be unique on the App Store), pick the bundle ID `com.jmb.localgames` (or yours), and enter
    any SKU. Automatic signing has already registered the bundle ID by then. You can also let Xcode create the app
@@ -106,14 +107,13 @@ Settings > Apps > Local Games. If iOS asks about Bluetooth, allow that too.
 
 ## App icon
 
-`Assets.xcassets/AppIcon.appiconset` has one 1024x1024 "universal" slot and no image yet. Builds and device runs work
-without an icon, but uploads don't. Pick one of these:
+`Assets.xcassets/AppIcon.appiconset` holds the icon: one 1024x1024 "universal" PNG (`AppIcon.png`). To change it:
 
-- **Quick:** drag a 1024x1024 PNG (no transparency) onto the AppIcon slot in `Assets.xcassets`.
+- **Quick:** drag a new 1024x1024 PNG (no transparency) onto the AppIcon slot in `Assets.xcassets`.
 - **Full iOS 26 layered (Liquid Glass) icon:** design it in **Icon Composer** (Xcode > Open Developer Tool >
   Icon Composer) and save it as `AppIcon.icon`. Drag that file into the **LocalGames** group in Xcode with the
   LocalGames target checked. Keep the target's App Icon setting at `AppIcon`
-  (`ASSETCATALOG_COMPILER_APPICON_NAME`). Then delete the empty `AppIcon` set from `Assets.xcassets`, so only one
+  (`ASSETCATALOG_COMPILER_APPICON_NAME`). Then delete the `AppIcon` set from `Assets.xcassets`, so only one
   icon is named `AppIcon`. The `.icon` file gives you the layered icon with light, dark, tinted and clear
   appearances.
 

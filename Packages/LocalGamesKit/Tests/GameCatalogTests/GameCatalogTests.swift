@@ -20,4 +20,21 @@ final class GameCatalogTests: XCTestCase {
             XCTAssertFalse(g.info.rules.isEmpty, g.id)
         }
     }
+
+    /// A game icon that matches a category chip reads as that category, not as the game.
+    func testGameSymbolsDifferFromCategoryChips() {
+        let chips = Set(GameCategory.allCases.map(\.symbol))
+        for g in GameCatalog.all {
+            XCTAssertFalse(chips.contains(g.info.symbol), g.id)
+        }
+    }
+
+    /// Only games that send nothing but heartbeat-re-sent inputs may drop actions.
+    func testOnlyRacingSendsActionsUnreliably() {
+        let lossy = GameCatalog.all.filter(\.info.sendsActionsUnreliably).map(\.id)
+        XCTAssertEqual(lossy, ["racing"])
+        for g in GameCatalog.all where g.info.sendsActionsUnreliably {
+            XCTAssertNotNil(g.info.tickRate, g.id)
+        }
+    }
 }

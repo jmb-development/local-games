@@ -2,11 +2,13 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-/// Reflex: five quick micro-games for 2–8 players. Each round has an intro, a play phase and a results
-/// screen; the first three correct players score 3/2/1 points and the most points after five rounds wins.
+/// Reflex: five quick rounds for 2–8 players, each a different micro-game drawn from six. Each round has an
+/// intro, a play phase and a results screen; the three fastest correct players score 3/2/1 points and the most
+/// points after five rounds wins.
 ///
-/// Event-driven: every phase change is a `.scheduleTick`. The host's arrival order decides who was first
-/// (fair on a local network). The match clock starts when the first `.ready` arrives — each client sends
+/// Event-driven: every phase change is a `.scheduleTick`. Placings follow reaction times measured on each
+/// player's own device (`Action.timed`) and clamped by the host, so nobody — the host included — gains or
+/// loses the network round trip; arrival order only breaks ties. The match clock starts when the first `.ready` arrives — each client sends
 /// one automatically through `autoActions` (the host's own client does so the moment the match starts),
 /// because `initialState` cannot schedule a tick by itself.
 ///
@@ -49,6 +51,8 @@ public enum Reflex: GameDefinition {
     public static let simonStep: TimeInterval = 0.7
     public static let simonFlash: TimeInterval = 0.45
     public static let simonTail: TimeInterval = 0.4
+    /// The fastest reaction a player may claim (`Action.timed`); quicker than this is not humanly possible.
+    public static let minReaction: TimeInterval = 0.08
     /// A tick this close to its deadline counts as on time (the host measures real elapsed time).
     static let timerTolerance: TimeInterval = 0.05
 
@@ -58,9 +62,9 @@ public enum Reflex: GameDefinition {
         return (raw * 100).rounded() / 100
     }
 
-    /// Host-side monotonic clock (seconds). It is read only to label reaction times ("0.42 s") in a round's
-    /// results; placings never depend on it — they follow the order actions reach the host. Tests swap it for
-    /// a fake so labels are deterministic.
+    /// Host-side monotonic clock (seconds). It caps the reaction time a player reports (no answer can have
+    /// taken longer than the host has been live), and times answers sent without one. Tests swap it
+    /// for a fake so times are deterministic.
     nonisolated(unsafe) static var clock: () -> Double = { SystemClock().now() }
 
     // MARK: - Metadata
@@ -68,29 +72,29 @@ public enum Reflex: GameDefinition {
     public static let info = GameInfo(
         id: "reflex",
         title: "Reflex",
-        tagline: "Five lightning-fast mini games. Be the quickest!",
+        tagline: "Five lightning-fast rounds. Be the quickest!",
         rules: """
-        Reflex is five quick rounds, each one a different mini game. Everyone plays at the same time on their own phone.
+        Reflex is five quick rounds, each one a different mini game picked at random from the six below. Everyone plays at the same time on their own phone.
 
         Before each round a card tells you which game is next and how to play it. Then it's GO!
 
-        🚦 Green Light — wait for the screen to turn green, then tap. Tap while it's red and you're out for the round.
+        Green Light — wait for the screen to turn green, then tap. Tap while it's red and you're out for the round.
 
-        🔍 Odd One Out — one picture in the grid is slightly different. Find it and tap it.
+        Odd One Out — one picture in the grid is slightly different. Find it and tap it.
 
-        🧮 Quick Math — solve the sum and tap the right answer.
+        Quick Math — solve the sum and tap the right answer.
 
-        🎨 Colour Word — a colour word is printed in a different colour. Tap the colour of the INK, not the word!
+        Colour Word — a colour word is printed in a different colour. Tap the colour of the INK, not the word!
 
-        👆 Tap Frenzy — tap the big button as fast as you can for 5 seconds. Most taps wins.
+        Tap Frenzy — tap the big button as fast as you can for 5 seconds. Most taps wins.
 
-        🧠 Simon — watch the colours flash, then tap them back in the same order.
+        Simon — watch the colours flash, then tap them back in the same order.
 
         In most games a wrong tap knocks you out for that round, so be quick but careful. The fastest correct player scores 3 points, the second 2 and the third 1.
 
         After every round you'll see who was fastest and the leaderboard. After five rounds the player with the most points wins. Tied players share their place.
         """,
-        emoji: "⚡️",
+        symbol: "hand.tap.fill",
         categories: [.party, .kids],
         minPlayers: 2, maxPlayers: 8, minimumAge: 6, estimatedMinutes: 2)
 
@@ -110,7 +114,8 @@ public enum Reflex: GameDefinition {
     /// The local player's state in the current round.
     public enum RoundStatus: Codable, Sendable, Hashable {
         case waiting
-        /// Correct; `place` is the order the host received it (1 = fastest).
+        /// Correct; `place` is my rank by reaction time so far (1 = fastest). A quicker answer still in flight
+        /// can push it down a place before the round ends.
         case answered(place: Int)
         /// Disqualified for this round (tapped on red, wrong answer or wrong sequence).
         case out
@@ -176,9 +181,9 @@ public enum Reflex: GameDefinition {
         public var spec: RoundSpec = .tapFrenzy
         public var scores: [PlayerID: Int] = [:]
         public var roundWins: [PlayerID: Int] = [:]
-        /// Correct answers this round in the order the host received them.
+        /// Correct answers this round, fastest reaction first (ties in the order the host received them).
         public var answerOrder: [PlayerID] = []
-        /// Reaction time per correct answer (cosmetic: results labels only).
+        /// Reaction time per correct answer: the time the player's device measured, clamped by the host.
         public var answerTimes: [PlayerID: TimeInterval] = [:]
         /// Disqualified this round.
         public var outPlayers: [PlayerID] = []
@@ -211,6 +216,11 @@ public enum Reflex: GameDefinition {
         case tapProgress(Int)
         /// Simon: the whole sequence of pad indices.
         case sequence([Int])
+        /// `.tap`, `.choose` or `.sequence` with the reaction time measured on the sender's own device, from the
+        /// moment the round went live on its screen to the touch. The host clamps it to
+        /// `minReaction...` (what it saw itself) and ranks by it, so the network delay costs nobody a place.
+        /// The bare actions still work and are timed by the host's clock.
+        indirect case timed(Action, reaction: TimeInterval)
     }
 
     public struct PublicView: Codable, Sendable, Equatable {

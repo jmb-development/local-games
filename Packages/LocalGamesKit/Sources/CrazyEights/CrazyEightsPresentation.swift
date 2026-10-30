@@ -24,7 +24,7 @@ enum CrazyEightsPresentation {
     /// The turn banner: who is playing, or who won.
     static func banner(view: CrazyEights.PublicView, me: PlayerID, name: (PlayerID) -> String) -> String {
         if let winner = view.winner {
-            return winner == me ? "You win! 🎉" : "\(name(winner)) wins! 🎉"
+            return winner == me ? "You win!" : "\(name(winner)) wins!"
         }
         if view.isOver { return "Game over" }
         guard let current = view.currentPlayer else { return "Waiting…" }

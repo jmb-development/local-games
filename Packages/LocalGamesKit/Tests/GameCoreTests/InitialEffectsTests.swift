@@ -8,7 +8,7 @@ enum KickoffGame: GameDefinition {
     struct PublicView: Codable, Equatable, Sendable { var started: Bool }
     struct PrivateView: Codable, Equatable, Sendable {}
 
-    static let info = GameInfo(id: "kickoff", title: "Kickoff", tagline: "", rules: "r", emoji: "⏱️",
+    static let info = GameInfo(id: "kickoff", title: "Kickoff", tagline: "", rules: "r", symbol: "star.fill",
                                categories: [.party], minPlayers: 1, maxPlayers: 4)
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State { State(players: players.map(\.id)) }
     static func initialEffects(_ state: State) -> [GameEffect] { [.scheduleTick(after: 0.05)] }
@@ -49,7 +49,7 @@ enum TicTacToeLike: GameDefinition {
     enum Action: Codable, Sendable { case noop }
     struct PublicView: Codable, Equatable, Sendable {}
     struct PrivateView: Codable, Equatable, Sendable {}
-    static let info = GameInfo(id: "x", title: "X", tagline: "", rules: "r", emoji: "x", categories: [.party], minPlayers: 1, maxPlayers: 2)
+    static let info = GameInfo(id: "x", title: "X", tagline: "", rules: "r", symbol: "star.fill", categories: [.party], minPlayers: 1, maxPlayers: 2)
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State { State() }
     static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] { [] }
     static func publicView(_ state: State) -> PublicView { PublicView() }

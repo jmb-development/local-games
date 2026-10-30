@@ -2,13 +2,13 @@ import Foundation
 import GameCore
 
 /// The local player's identity, kept on this device: a stable `PlayerID` generated once, a display name,
-/// an emoji avatar and a favourite palette colour (the host honours it when nobody else has it).
+/// an SF Symbol avatar and a favourite palette colour (the host honours it when nobody else has it).
 public struct PlayerProfile: Codable, Hashable, Sendable {
     /// Stable identity, generated on first launch and never changed.
     public var id: PlayerID
     /// Display name shown to other players (see `maxNameLength`).
     public var name: String
-    /// A single emoji, e.g. "🦊".
+    /// An SF Symbol name from `PlayerAvatar.symbols`, e.g. "hare.fill".
     public var avatar: String
     /// Preferred index into `PlayerPalette`; the host may assign another if it is taken.
     public var favoriteColorIndex: Int
@@ -44,12 +44,12 @@ public struct PlayerProfile: Codable, Hashable, Sendable {
     /// Suggested session name when hosting, e.g. "Ava's game".
     public var defaultSessionName: String { "\(name)'s game" }
 
-    /// A copy with a cleaned name (falls back to a fun default), a valid single-emoji avatar and an in-range colour.
+    /// A copy with a cleaned name (falls back to a fun default), a valid avatar symbol (older builds saved emoji; those migrate here) and an in-range colour.
     public func sanitized() -> PlayerProfile {
         var copy = self
         copy.name = Self.sanitizedName(name) ?? AvatarCatalog.defaultNames[Self.stableIndex(id.rawValue, AvatarCatalog.defaultNames.count)]
         if !Self.isValidAvatar(avatar) {
-            copy.avatar = AvatarCatalog.emoji[Self.stableIndex(id.rawValue, AvatarCatalog.emoji.count)]
+            copy.avatar = AvatarCatalog.symbols[Self.stableIndex(id.rawValue, AvatarCatalog.symbols.count)]
         }
         if !(0..<PlayerPalette.count).contains(favoriteColorIndex) {
             copy.favoriteColorIndex = PlayerTint.wrappedIndex(favoriteColorIndex)
@@ -93,19 +93,16 @@ public struct PlayerProfile: Codable, Hashable, Sendable {
         }
     }
 
-    /// True when `avatar` is exactly one emoji character (what the host accepts and the UI can draw in a circle).
+    /// True when `avatar` is one of the curated avatar symbols (what the host accepts).
     public static func isValidAvatar(_ avatar: String) -> Bool {
-        guard avatar.count == 1, let first = avatar.unicodeScalars.first else { return false }
-        if first.properties.isEmojiPresentation { return true }
-        // Text-default emoji such as "❤️" count when followed by the emoji variation selector.
-        return first.properties.isEmoji && avatar.unicodeScalars.contains { $0.value == 0xFE0F }
+        PlayerAvatar.isValid(avatar)
     }
 
     /// A brand-new profile with a fresh ID, a fun default name, a random avatar and colour.
     public static func makeDefault<R: RandomNumberGenerator>(using rng: inout R) -> PlayerProfile {
         PlayerProfile(id: newPlayerID(using: &rng),
                       name: AvatarCatalog.defaultNames.randomElement(using: &rng)!,
-                      avatar: AvatarCatalog.emoji.randomElement(using: &rng)!,
+                      avatar: AvatarCatalog.symbols.randomElement(using: &rng)!,
                       favoriteColorIndex: Int.random(in: 0..<PlayerPalette.count, using: &rng))
     }
 
@@ -130,15 +127,10 @@ public struct PlayerProfile: Codable, Hashable, Sendable {
     }
 }
 
-/// Curated avatar emoji and fun default names for new players.
+/// Curated avatar symbols and fun default names for new players.
 public enum AvatarCatalog {
-    /// About forty bright, kid-friendly avatar emoji, all single-character and emoji-presentation.
-    public static let emoji: [String] = [
-        "🦊", "🐼", "🐸", "🦁", "🐙", "🦄", "🐯", "🐧", "🐨", "🦖",
-        "🐶", "🐱", "🐰", "🐻", "🐮", "🐷", "🐵", "🦉", "🦋", "🐢",
-        "🐳", "🦈", "🦜", "🦩", "🐝", "🐞", "🦔", "🦦", "🦥", "🐲",
-        "👽", "🤖", "👻", "🎃", "🌵", "🍄", "🍕", "🍩", "🚀", "⭐",
-    ]
+    /// The avatar SF Symbols offered in the profile editor (same list the host accepts).
+    public static let symbols: [String] = PlayerAvatar.symbols
 
     /// Friendly default names (all at most `PlayerProfile.maxNameLength` characters).
     public static let defaultNames: [String] = [

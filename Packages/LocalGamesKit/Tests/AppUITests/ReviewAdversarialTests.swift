@@ -109,7 +109,7 @@ final class ReviewPureTests: XCTestCase {
     }
 
     func testProfileEncodingIsUnchanged() throws {
-        let p = PlayerProfile(id: PlayerID("player-x"), name: "Ava", avatar: "🦊", favoriteColorIndex: 3)
+        let p = PlayerProfile(id: PlayerID("player-x"), name: "Ava", avatar: "hare.fill", favoriteColorIndex: 3)
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as? [String: Any]
         XCTAssertEqual(Set(try XCTUnwrap(json).keys), ["id", "name", "avatar", "favoriteColorIndex"])
         XCTAssertEqual(try JSONDecoder().decode(PlayerProfile.self, from: JSONEncoder().encode(p)), p)
@@ -148,7 +148,7 @@ final class ReviewSessionTests: XCTestCase {
     func makeModel(name: String, games: [AnyGame] = [AnyGame(BumpGame.self), AnyGame(DuelGame.self)]) -> AppModel {
         if network == nil { network = InMemoryNetwork() }
         let store = InMemoryProfileStore(profile: PlayerProfile(id: PlayerID("player-\(name.lowercased())"),
-                                                                name: name, avatar: "🦊", favoriteColorIndex: 2))
+                                                                name: name, avatar: "hare.fill", favoriteColorIndex: 2))
         return AppModel(games: games, store: store) { [unowned self] display, _ in
             let t = self.network.addPeer(named: "\(display)-host\(self.hostTransports.count)")
             self.hostTransports.append(t)
@@ -181,7 +181,7 @@ final class ReviewSessionTests: XCTestCase {
     }
 
     func testEmptyStoredIDIsReplacedOnce() async {
-        let store = InMemoryProfileStore(profile: PlayerProfile(id: PlayerID("  "), name: "Ava", avatar: "🦊"))
+        let store = InMemoryProfileStore(profile: PlayerProfile(id: PlayerID("  "), name: "Ava", avatar: "hare.fill"))
         let first = store.loadOrCreate(), second = store.loadOrCreate()
         XCTAssertTrue(first.id.rawValue.hasPrefix("player-"))
         XCTAssertEqual(first, second, "the new ID is saved and then stable")

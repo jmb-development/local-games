@@ -27,6 +27,16 @@ final class TicTacToeTests: XCTestCase {
         XCTAssertEqual(sim.publicView().currentPlayer, o)
     }
 
+    func testMarksPlacedChangesWithEveryMove() throws {
+        var sim = GameSimulator<TicTacToe>(playerCount: 2, seed: 3)
+        let x = sim.publicView().seats[0], o = sim.publicView().seats[1]
+        XCTAssertEqual(TicTacToe.marksPlaced(sim.publicView()), 0)
+        try sim.send(.place(4), as: x)
+        XCTAssertEqual(TicTacToe.marksPlaced(sim.publicView()), 1)
+        try sim.send(.place(0), as: o)
+        XCTAssertEqual(TicTacToe.marksPlaced(sim.publicView()), 2)
+    }
+
     func testDraw() throws {
         var sim = GameSimulator<TicTacToe>(playerCount: 2, seed: 3)
         let x = sim.publicView().seats[0], o = sim.publicView().seats[1]
