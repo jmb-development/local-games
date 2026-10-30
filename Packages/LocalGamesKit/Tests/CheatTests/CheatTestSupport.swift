@@ -38,7 +38,7 @@ struct RiggedTable {
     mutating func leave(_ i: Int) throws { try apply(.playerLeft(self[i])) }
 
     /// Asserts `body` throws a `GameError` and leaves the state untouched.
-    mutating func assertRejected(_ body: (inout RiggedTable) throws -> Void, file: StaticString = #filePath,
+    func assertRejected(_ body: (inout RiggedTable) throws -> Void, file: StaticString = #filePath,
                                  line: UInt = #line) {
         let before = state
         var copy = self

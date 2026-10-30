@@ -1,0 +1,164 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+/// Interpolation between two snapshots (by car id; headings along the shorter arc).
+public enum RaceInterpolation {
+    /// Cars that moved further than this between snapshots (a respawn) are not blended.
+    public static let teleportDistance: Double = 200
+
+    public static func interpolate(_ a: Racing.PublicView, _ b: Racing.PublicView, _ t: Double) -> Racing.PublicView {
+        var out = b
+        out.cars = b.cars.map { cb in
+            guard let ca = a.cars.first(where: { $0.id == cb.id }),
+                  ca.position.distance(to: cb.position) < teleportDistance else { return cb }
+            var c = cb
+            c.x = Easing.lerp(ca.x, cb.x, t)
+            c.y = Easing.lerp(ca.y, cb.y, t)
+            c.heading = AngleMath.lerpAngle(ca.heading, cb.heading, t)
+            c.speed = Easing.lerp(ca.speed, cb.speed, t)
+            return c
+        }
+        return out
+    }
+}
+
+/// World ↔ screen mapping for the race view (north-up, fixed rotation).
+public enum RaceCamera {
+    /// Fraction of a lap the screen diagonal should cover.
+    public static let visibleFraction: Double = 0.25
+
+    /// Points per world unit so the screen diagonal spans about a quarter of the lap.
+    public static func scale(viewSize: Vec2, trackLength: Double) -> Double {
+        let diagonal = viewSize.length
+        guard diagonal > 0, trackLength > 0 else { return 1 }
+        return min(max(diagonal / (trackLength * visibleFraction), 0.3), 2.5)
+    }
+
+    /// Screen position of world point `p` with the camera centred on `camera`.
+    public static func toScreen(_ p: Vec2, camera: Vec2, scale: Double, viewSize: Vec2) -> Vec2 {
+        (p - camera) * scale + viewSize * 0.5
+    }
+
+    /// A transform fitting `bounds` inside a square of side `side` with `padding`: screen = (p - origin) * scale + pad.
+    public static func fit(bounds: AABB, side: Double, padding: Double) -> (origin: Vec2, scale: Double, inset: Vec2) {
+        let usable = max(1, side - padding * 2)
+        let scale = usable / max(bounds.width, bounds.height, 1)
+        let inset = Vec2((side - bounds.width * scale) / 2, (side - bounds.height * scale) / 2)
+        return (bounds.min, scale, inset)
+    }
+}
+
+/// Decides when to send controls: immediately on a change, and at least every `heartbeat` seconds otherwise
+/// (the host treats a second of silence as "hands off").
+public struct RaceInputSender: Sendable {
+    public static let heartbeat: Double = 0.1
+    public private(set) var lastSent: CarInput?
+    public private(set) var lastTime: Double = -.infinity
+
+    public init() {}
+
+    /// Returns true (and remembers it) when `input` should be sent at `now`.
+    public mutating func shouldSend(_ input: CarInput, at now: Double) -> Bool {
+        let changed = lastSent.map { abs($0.steer - input.steer) > 0.02 || abs($0.throttle - input.throttle) > 0.02 } ?? true
+        guard changed || now - lastTime >= Self.heartbeat else { return false }
+        lastSent = input
+        lastTime = now
+        return true
+    }
+}
+
+/// What to draw this frame.
+public struct RaceFrame {
+    /// Snapshot to draw: other cars interpolated ~100 ms behind, my car predicted at "now".
+    public var view: Racing.PublicView
+    /// The newest snapshot (for HUD numbers that should never lag).
+    public var latest: Racing.PublicView
+    /// World point at the centre of the screen.
+    public var camera: Vec2
+    public var trackID: Int
+}
+
+/// Everything the race screen keeps between frames on a client: the snapshot buffer, my car's predictor and the
+/// camera. A plain class (not observable) so the view can mutate it from inside `TimelineView`/`Canvas` without
+/// triggering SwiftUI updates. Keep one per view in `@State`; feed it with the same clock for receive and frame.
+public final class RaceClient {
+    public let me: PlayerID
+    public private(set) var buffer = SnapshotBuffer<Racing.PublicView>(capacity: 32, delay: 0.1, tickInterval: Racing.dt)
+    public private(set) var predictor = CarPredictor()
+    public private(set) var trackID: Int?
+    public private(set) var track: Track?
+    private var follow: SmoothFollow?
+    private var lastFrame: Double?
+    private var lastAck = 0
+
+    public init(me: PlayerID) { self.me = me }
+
+    /// A new public view arrived at local time `time`.
+    public func receive(_ view: Racing.PublicView, at time: Double) {
+        if trackID != view.trackID {
+            trackID = view.trackID
+            track = RaceTracks.track(view.trackID)
+            buffer.removeAll()
+            predictor.reset()
+        } else if let latest = buffer.latest, view.tick < latest.tick - 300 {
+            buffer.removeAll()   // a new match restarted the step counter
+            predictor.reset()
+        }
+        guard buffer.insert(view, tick: view.tick, receivedAt: time), let track else { return }
+        if view.phase == .racing, let mine = view.car(me), !mine.isFinished {
+            predictor.reconcile(server: mine.carState, at: time, track: track)
+        } else {
+            predictor.reset()
+        }
+    }
+
+    /// A private view arrived (its `ack` measures the round trip).
+    public func receive(_ priv: Racing.PrivateView, at time: Double) {
+        guard priv.ack != lastAck else { return }
+        lastAck = priv.ack
+        predictor.acknowledge(priv.ack, at: time)
+    }
+
+    /// Records an input about to be sent and returns its `seq`.
+    @discardableResult
+    public func recordInput(_ input: CarInput, at time: Double) -> Int {
+        predictor.record(input, at: time)
+    }
+
+    /// The frame to draw at local time `time`.
+    public func frame(at time: Double) -> RaceFrame? {
+        guard let latest = buffer.latestSnapshot, let track, let trackID else { return nil }
+        var view = buffer.sample(renderTime: time, interpolate: RaceInterpolation.interpolate) ?? latest
+        view.phase = latest.phase
+        var focus: Racing.CarView?
+        if let idx = view.cars.firstIndex(where: { $0.id == me }) {
+            if predictor.isActive, latest.car(me)?.isFinished == false {
+                predictor.advance(to: time, track: track)
+                if let p = predictor.render(at: time, track: track) {
+                    view.cars[idx].x = p.position.x
+                    view.cars[idx].y = p.position.y
+                    view.cars[idx].heading = p.heading
+                    view.cars[idx].speed = p.speed
+                }
+            }
+            focus = view.cars[idx]
+        } else {
+            focus = view.cars.min { $0.place < $1.place }
+        }
+        let target: Vec2
+        if let focus {
+            let lookAhead = min(max(focus.speed, 0) * 0.3, 70)
+            target = focus.position + Vec2(angle: focus.heading) * lookAhead
+        } else {
+            target = track.point(atDistance: 0)
+        }
+        let dt = min(max(time - (lastFrame ?? time), 0), 0.1)
+        lastFrame = time
+        if follow == nil || (follow.map { $0.position.distance(to: target) > 600 } ?? false) {
+            follow = SmoothFollow(position: target, smoothTime: 0.18)
+        }
+        let camera = follow?.update(target: target, dt: dt) ?? target
+        return RaceFrame(view: view, latest: latest, camera: camera, trackID: trackID)
+    }
+}
