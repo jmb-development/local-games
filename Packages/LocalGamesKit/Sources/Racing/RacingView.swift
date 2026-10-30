@@ -48,7 +48,7 @@ struct RacingView: View {
             .accessibilityElement()
             .accessibilityLabel(Text(accessibilitySummary(view)))
 
-            RaceHUD(context: context, onRoad: myCar.map { client.isOnRoad($0) } ?? true)
+            RaceHUD(context: context, hint: view.phase == .racing ? myCar.flatMap { client.hint(for: $0) } : nil)
 
             if canDrive {
                 RaceControls(left: $leftHeld, right: $rightHeld, brake: $brakeHeld, tiltOn: $tiltOn,

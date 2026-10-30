@@ -23,12 +23,15 @@ struct MemoryGridView: View {
                                                                 columns: columns, rows: rows,
                                                                 spacing: Double(spacing)))
             let items = Array(repeating: GridItem(.fixed(side), spacing: spacing), count: columns)
-            LazyVGrid(columns: items, spacing: spacing) {
-                ForEach(view.cells.indices, id: \.self) { index in
-                    card(at: index, side: side)
+            // The first layout pass can offer no space at all; draw nothing rather than zero-sized cards.
+            if side > 0 {
+                LazyVGrid(columns: items, spacing: spacing) {
+                    ForEach(view.cells.indices, id: \.self) { index in
+                        card(at: index, side: side)
+                    }
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
         }
     }
 

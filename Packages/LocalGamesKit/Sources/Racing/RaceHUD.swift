@@ -7,8 +7,8 @@ import AppUI
 /// countdown, short "what just happened" flashes, and the finish card.
 struct RaceHUD: View {
     let context: GameViewContext<Racing>
-    /// False while my car is on the grass (shows a hint).
-    let onRoad: Bool
+    /// A coaching hint for my car (wrong way, on the grass), or `nil`.
+    let hint: RaceHint?
     @State private var flash: String? = nil
     @State private var flashID = 0
 
@@ -20,11 +20,11 @@ struct RaceHUD: View {
         VStack(spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 8) {
-                    StatusPanel(view: view, mine: mine, isSolo: context.isSolo)
+                    StatusPanel(view: view, mine: mine, isSolo: context.isSolo, bestLap: context.privateView.bestLap)
                     if !context.isSolo { Leaderboard(view: view, me: context.me, players: context.players) }
                 }
                 Spacer(minLength: 0)
-                RaceMinimap(view: view, me: context.me, players: context.players)
+                RaceMinimap(view: view, me: context.me, players: context.players, side: 92)
             }
             .padding(.horizontal, 12)
             .padding(.top, 4)
@@ -39,20 +39,21 @@ struct RaceHUD: View {
                     .id(flashID)
             }
             Spacer()
-            if !onRoad, view.phase == .racing, mine?.isFinished == false {
-                Label("Back onto the road!", systemImage: "arrow.uturn.backward")
+            if let hint {
+                Label(hint.text, systemImage: hint.symbol)
                     .font(.headline)
                     .fontDesign(.rounded)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
-                    .glassEffect(.regular.tint(Color(paletteIndex: 3).opacity(0.7)), in: .capsule)
+                    .glassEffect(.regular.tint(Color(paletteIndex: hint == .wrongWay ? 0 : 3).opacity(0.7)), in: .capsule)
                     .padding(.bottom, 170)
                     .transition(.opacity)
+                    .id(hint)
             }
         }
         .overlay { center(view: view, mine: mine) }
         .animation(.spring(response: 0.35, dampingFraction: 0.7), value: flashID)
-        .animation(.smooth, value: onRoad)
+        .animation(.smooth, value: hint)
         .animation(.smooth, value: view.phase)
         .animation(.smooth, value: view.raceTime < 1)
         .onChange(of: mine?.lap ?? 0) { old, new in
@@ -108,14 +109,17 @@ private struct StatusPanel: View {
     let view: Racing.PublicView
     let mine: Racing.CarView?
     let isSolo: Bool
+    /// My best lap so far (shown in a time trial, where there is no place to show).
+    let bestLap: Double?
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             stat("LAP", "\(min((mine?.lap ?? 0) + 1, view.laps))/\(view.laps)")
             if !isSolo, let mine { stat("PLACE", RaceFormat.ordinal(mine.place)) }
             stat("TIME", RaceFormat.time(mine?.finishTime ?? view.raceTime))
+            if isSolo, let bestLap { stat("BEST", RaceFormat.time(bestLap)) }
             if let closing = view.closing, mine?.isFinished == false {
-                CountdownRing(remaining: closing, total: Double(Racing.closingSteps) * Racing.dt, size: 40,
+                CountdownRing(remaining: closing, total: Double(Racing.closingSteps) * Racing.dt, size: 36,
                               tint: Color(paletteIndex: 5))
                     .accessibilityLabel(Text("Hurry! \(Int(closing.rounded(.up))) seconds left to finish"))
             }
@@ -133,6 +137,8 @@ private struct StatusPanel: View {
                 .foregroundStyle(.secondary)
             Text(value)
                 .font(.title3.weight(.bold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .contentTransition(.numericText())
                 .animation(.snappy, value: value)
         }
@@ -160,17 +166,27 @@ private struct Leaderboard: View {
                             .font(.caption.weight(car.id == me ? .bold : .medium))
                             .lineLimit(1)
                             .frame(maxWidth: 64, alignment: .leading)
-                        if car.isFinished { Text("🏁").font(.caption) }
+                        if let time = car.finishTime {
+                            Text("🏁 \(RaceFormat.time(time))")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .lineLimit(1)
+                        }
                     }
                     .fontDesign(.rounded)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text("\(RaceFormat.ordinal(car.place)): \(car.id == me ? "you" : player.name)"))
+                    .accessibilityLabel(Text(accessibilityText(car, player: player)))
                 }
             }
         }
         .padding(8)
         .glassEffect(.regular, in: .rect(cornerRadius: 16))
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: order.map(\.id))
+    }
+
+    private func accessibilityText(_ car: Racing.CarView, player: PlayerInfo) -> String {
+        let who = car.id == me ? "you" : player.name
+        guard let time = car.finishTime else { return "\(RaceFormat.ordinal(car.place)): \(who)" }
+        return "\(RaceFormat.ordinal(car.place)): \(who), finished in \(RaceFormat.time(time))"
     }
 }
 

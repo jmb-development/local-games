@@ -119,6 +119,18 @@ private struct BrakeButton: View {
     }
 }
 
+/// The app's single `CMMotionManager` (Apple asks for one per app). Kept outside the `@Observable` class so a
+/// `TiltSteering` created by every `RacingView` init doesn't allocate a manager each time.
+@MainActor
+private enum MotionSource {
+    #if canImport(CoreMotion)
+    static let manager = CMMotionManager()
+    static var isAvailable: Bool { manager.isDeviceMotionAvailable }
+    #else
+    static var isAvailable: Bool { false }
+    #endif
+}
+
 /// Optional tilt steering from the device's gravity vector: tilt the phone right (like a wheel) to steer right.
 @MainActor
 @Observable
@@ -129,20 +141,15 @@ final class TiltSteering {
     private let fullLock = 0.45
     private let deadZone = 0.06
 
-    #if canImport(CoreMotion)
-    private let manager = CMMotionManager()
-
     /// True on devices with a motion sensor.
-    var isAvailable: Bool { manager.isDeviceMotionAvailable }
-    #else
-    var isAvailable: Bool { false }
-    #endif
+    var isAvailable: Bool { MotionSource.isAvailable }
 
     init() {}
 
     func start() {
         #if canImport(CoreMotion)
-        guard isAvailable, !manager.isDeviceMotionActive else { return }
+        let manager = MotionSource.manager
+        guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
         manager.deviceMotionUpdateInterval = 1.0 / 30
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let x = motion?.gravity.x else { return }
@@ -153,7 +160,7 @@ final class TiltSteering {
 
     func stop() {
         #if canImport(CoreMotion)
-        manager.stopDeviceMotionUpdates()
+        MotionSource.manager.stopDeviceMotionUpdates()
         #endif
         steer = 0
     }

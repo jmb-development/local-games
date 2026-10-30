@@ -63,21 +63,24 @@ func publicJSON(_ view: Cheat.PublicView) throws -> String {
 
 /// Fails if the public view mentions any card other than the ones legitimately face up (a showdown's revealed cards).
 func assertNoHiddenCards(_ view: Cheat.PublicView, file: StaticString = #filePath, line: UInt = #line) throws {
-    let json = try publicJSON(view)
+    let data = try GameCoding.encode(view)
     let faceUp = Set(view.phase.showdown?.revealed ?? [])
-    for card in Card.all where !faceUp.contains(card) {
-        XCTAssertFalse(json.contains("\"\(card.code)\""), "public view leaks \(card.code): \(json)", file: file, line: line)
+    for card in cardsMentioned(in: data) where !faceUp.contains(card) {
+        XCTFail("public view leaks \(card.code): \(String(decoding: data, as: UTF8.self))", file: file, line: line)
     }
 }
 
 /// Plays a whole game with simple bots: honest when possible (up to 4 of the rank), otherwise a one-card bluff;
 /// opponents call when they can prove a lie, and sometimes on a hunch. Checks invariants at every step.
-func playFullGame(players: Int, seed: UInt64, maxSteps: Int = 20_000) throws -> GameSimulator<Cheat> {
+/// `onStep` runs before every input with the current simulator (for extra per-step checks).
+func playFullGame(players: Int, seed: UInt64, maxSteps: Int = 20_000,
+                  onStep: (GameSimulator<Cheat>) throws -> Void = { _ in }) throws -> GameSimulator<Cheat> {
     var sim = GameSimulator<Cheat>(playerCount: players, seed: seed)
     var rng = GameRNG(seed: seed &+ 1_000)
     var steps = 0
     while sim.result == nil && steps < maxSteps {
         steps += 1
+        try onStep(sim)
         let view = sim.view
         XCTAssertEqual(sim.totalCards, 52, "cards must be conserved")
         try assertNoHiddenCards(view)

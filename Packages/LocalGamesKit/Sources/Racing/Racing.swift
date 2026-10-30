@@ -27,6 +27,10 @@ public enum Racing: GameDefinition {
     public static let inputTimeoutSteps = 30
     /// Checkpoints per lap (at 1/4, 1/2, 3/4 and the finish line); they must be passed in order.
     public static let checkpoints = 4
+    /// An input whose `seq` is at most this far below the newest one seen is a late, out-of-order copy and is
+    /// ignored. Anything further below means the phone restarted its numbering (its race screen was rebuilt), so it
+    /// is accepted — otherwise that player could never steer again.
+    public static let staleInputWindow = 60
 
     // MARK: Types
 
@@ -215,11 +219,12 @@ public enum Racing: GameDefinition {
             }
             guard steer.isFinite, throttle.isFinite else { throw GameError("Those controls didn't make sense") }
             guard seq >= 0 else { throw GameError("Those controls arrived scrambled") }
+            let last = state.racers[i].lastSeq
             // A late, out-of-order input is simply stale: ignore it quietly (no toast).
-            if seq != 0 && seq < state.racers[i].lastSeq { return [] }
+            if seq != 0 && seq < last && last - seq <= staleInputWindow { return [] }
             state.racers[i].input = CarInput(steer: steer, throttle: throttle)
             state.racers[i].inputAge = 0
-            state.racers[i].lastSeq = max(state.racers[i].lastSeq, seq)
+            if seq != 0 { state.racers[i].lastSeq = seq }   // newer, or a restarted sequence
             return []
 
         case let .tick(elapsed):
@@ -244,11 +249,13 @@ public enum Racing: GameDefinition {
             if present.isEmpty || (state.startedWith > 1 && present.count < 2) {
                 state.phase = .finished
                 state.endedByDepartures = true
+                // The last driver still here wins (unless someone already finished ahead of them).
+                if let survivor = present.first, finalOrder(state).first?.id == survivor.id {
+                    effects.append(.haptic(.success, players: [survivor.id]))
+                }
             } else if present.allSatisfy({ $0.finishTime != nil }) {
+                // Everyone still here has already finished (and had their buzz): just close the race.
                 state.phase = .finished
-            }
-            if state.phase == .finished, let winner = present.first {
-                effects.append(.haptic(.success, players: [winner.id]))
             }
             return effects
         }

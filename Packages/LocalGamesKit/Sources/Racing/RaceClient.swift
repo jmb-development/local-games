@@ -68,6 +68,32 @@ public struct RaceInputSender: Sendable {
     }
 }
 
+/// A coaching message for the local driver.
+public enum RaceHint: String, Sendable, Hashable {
+    /// Driving the wrong way round the track.
+    case wrongWay
+    /// Out on the grass.
+    case offRoad
+
+    /// Below this speed a car facing backwards is just turning round, so no hint.
+    public static let wrongWaySpeed: Double = 20
+
+    public var text: String {
+        switch self {
+        case .wrongWay: return "Wrong way! Turn around"
+        case .offRoad: return "Back onto the road!"
+        }
+    }
+
+    /// SF Symbol shown with the text.
+    public var symbol: String {
+        switch self {
+        case .wrongWay: return "arrow.uturn.left"
+        case .offRoad: return "arrow.uturn.backward"
+        }
+    }
+}
+
 /// What to draw this frame.
 public struct RaceFrame {
     /// Snapshot to draw: other cars interpolated ~100 ms behind, my car predicted at "now".
@@ -125,6 +151,7 @@ public final class RaceClient {
 
     /// A private view arrived (its `ack` measures the round trip).
     public func receive(_ priv: Racing.PrivateView, at time: Double) {
+        predictor.continueSequence(after: priv.ack)
         guard priv.ack != lastAck else { return }
         lastAck = priv.ack
         predictor.acknowledge(priv.ack, at: time)
@@ -148,6 +175,17 @@ public final class RaceClient {
     public func isOnRoad(_ car: Racing.CarView) -> Bool {
         guard let track else { return true }
         return track.closestPoint(to: car.position).distance <= track.halfWidth
+    }
+
+    /// What, if anything, the driver should be told right now: turned around, or out on the grass.
+    public func hint(for car: Racing.CarView) -> RaceHint? {
+        guard let track, !car.isFinished else { return nil }
+        let proj = track.closestPoint(to: car.position)
+        let along = track.direction(atDistance: proj.distanceAlong)
+        // Facing backwards along the road and actually rolling that way (reversing out of a wall is fine).
+        if car.speed > RaceHint.wrongWaySpeed && Vec2(angle: car.heading).dot(along) < -0.5 { return .wrongWay }
+        if proj.distance > track.halfWidth { return .offRoad }
+        return nil
     }
 
     /// The frame to draw at local time `time`.

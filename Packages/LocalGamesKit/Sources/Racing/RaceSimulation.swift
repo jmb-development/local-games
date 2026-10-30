@@ -4,6 +4,11 @@ import RealtimeKit
 
 /// The host's fixed-step race simulation (one call = one 1/30 s step). Pure and deterministic: iterates arrays
 /// only (never dictionaries), so two hosts fed the same seed and inputs produce identical states.
+extension Racing.Racer {
+    /// Still on the track and racing (not finished, not gone): only these cars bump each other.
+    var collides: Bool { !hasLeft && finishTime == nil }
+}
+
 enum RaceSimulation {
     static func step(_ s: inout Racing.State, track: Track, effects: inout [GameEffect]) {
         switch s.phase {
@@ -44,12 +49,12 @@ enum RaceSimulation {
     /// Equal-mass circle separation between racing cars. A car driving into another loses some speed.
     /// Finished cars are ghosts so they never block the line.
     static func collide(_ s: inout Racing.State) {
-        let active = s.racers.indices.filter { !s.racers[$0].hasLeft && s.racers[$0].finishTime == nil }
-        guard active.count > 1 else { return }
+        let n = s.racers.count
+        guard n > 1 else { return }
         let radius = RacePhysics.carRadius
-        for a in 0..<(active.count - 1) {
-            for b in (a + 1)..<active.count {
-                let ia = active[a], ib = active[b]
+        // Plain index loops: no per-step allocation.
+        for ia in 0..<(n - 1) where s.racers[ia].collides {
+            for ib in (ia + 1)..<n where s.racers[ib].collides {
                 var pa = s.racers[ia].car.position, pb = s.racers[ib].car.position
                 guard let contact = Collision.resolveCircles(&pa, radiusA: radius, &pb, radiusB: radius),
                       contact.depth > 0 else { continue }
@@ -112,8 +117,7 @@ enum RaceSimulation {
     }
 
     static func checkEnd(_ s: inout Racing.State, effects: inout [GameEffect]) {
-        let present = s.racers.filter { !$0.hasLeft }
-        if present.allSatisfy({ $0.finishTime != nil }) {
+        if s.racers.allSatisfy({ $0.hasLeft || $0.finishTime != nil }) {
             s.phase = .finished
         } else if let closing = s.closingAt, s.raceSteps >= closing {
             s.phase = .finished

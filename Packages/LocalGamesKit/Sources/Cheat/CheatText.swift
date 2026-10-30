@@ -115,7 +115,7 @@ enum CheatText {
     }
 
     /// What my own cards say about someone's claim: "You hold 1 Seven" or, when the claim needs more of a rank
-    /// than are left outside my hand, "You hold 3 Sevens — Ben can't have 2! 🧐".
+    /// than are left outside my hand, "You hold 3 Sevens — that claim can't be true! 🧐".
     static func challengeHint(hand: [Card], play: Cheat.LastPlay) -> String {
         let have = hand.count(of: play.rank)
         let held = have == 0 ? "You hold no \(play.rank.pluralName)" :

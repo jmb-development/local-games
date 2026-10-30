@@ -72,8 +72,10 @@ extension GameSimulator where G == MemoryMatch {
     }
 }
 
-/// Asserts the public view shows no picture of a face-down card, neither per cell nor anywhere in its JSON.
-func assertNoLeak(_ sim: GameSimulator<MemoryMatch>, file: StaticString = #filePath, line: UInt = #line) {
+/// Asserts the public view shows no picture of a face-down card, neither per cell nor anywhere in its JSON
+/// (`json: false` skips the encoding, for hot fuzz loops).
+func assertNoLeak(_ sim: GameSimulator<MemoryMatch>, json checkJSON: Bool = true,
+                  file: StaticString = #filePath, line: UInt = #line) {
     let view = sim.publicView()
     let tiles = sim.state.tiles
     XCTAssertEqual(view.cells.count, tiles.count, file: file, line: line)
@@ -84,10 +86,15 @@ func assertNoLeak(_ sim: GameSimulator<MemoryMatch>, file: StaticString = #fileP
     }
     let visible = Set(tiles.indices.filter { tiles[$0].matchedBy != nil || sim.state.faceUp.contains($0) }.map { tiles[$0].emoji })
     let hidden = Set(tiles.map(\.emoji)).subtracting(visible)
+    guard checkJSON else { return }
     guard let data = try? GameCoding.encode(view), let json = String(data: data, encoding: .utf8) else {
         return XCTFail("public view did not encode", file: file, line: line)
     }
     for emoji in hidden {
         XCTAssertFalse(json.contains(emoji), "hidden \(emoji) appears in the public view JSON", file: file, line: line)
+    }
+    // Positive control: if pictures were escaped (e.g. "\ud83d…") the check above would pass vacuously.
+    for emoji in visible {
+        XCTAssertTrue(json.contains(emoji), "visible \(emoji) is missing from the JSON", file: file, line: line)
     }
 }
