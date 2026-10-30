@@ -92,7 +92,7 @@ public enum Reflex: GameDefinition {
         """,
         emoji: "⚡️",
         categories: [.party, .kids],
-        minPlayers: 2, maxPlayers: 8, minimumAge: 6, estimatedMinutes: 5)
+        minPlayers: 2, maxPlayers: 8, minimumAge: 6, estimatedMinutes: 2)
 
     // MARK: - Progress
 
