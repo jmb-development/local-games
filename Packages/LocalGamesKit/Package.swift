@@ -2,7 +2,7 @@
 // LocalGamesKit — all game logic, networking and UI for the Local Games iOS app.
 //
 // Everything that is not SwiftUI/MultipeerConnectivity compiles and tests on Linux
-// (`swift test`). SwiftUI views live in files wrapped in `#if canImport(SwiftUI)`.
+// (`swift test`). SwiftUI views live in files wrapped in `#if os(iOS)`.
 import PackageDescription
 
 /// Declares a game module + its test target with the standard layout.

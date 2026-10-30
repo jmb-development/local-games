@@ -1,4 +1,4 @@
-#if canImport(SwiftUI)
+#if os(iOS)
 import SwiftUI
 
 /// A hand laid out as overlapping cards. The overlap tightens to fit the available width (see
@@ -8,7 +8,8 @@ import SwiftUI
 ///
 ///     CardFanView(cards: hand, selected: picked) { card in toggle(card) }
 ///
-/// Cards should be unique within one fan (they are identified by `Card.id`).
+/// Duplicate cards (multi-deck games) are fine: each copy gets its own identity, though selecting or
+/// disabling a card applies to every copy because `selected`/`disabled` are `Set<Card>`.
 public struct CardFanView: View {
     /// The cards, left to right.
     public let cards: [Card]
@@ -34,6 +35,18 @@ public struct CardFanView: View {
         self.onTap = onTap
     }
 
+    /// One fan position. IDs come from `CardFanLayout.identities(for:)`, so repeated cards never collide.
+    private struct FanItem: Identifiable {
+        let id: String
+        let card: Card
+        let index: Int
+    }
+
+    private var items: [FanItem] {
+        let ids = CardFanLayout.identities(for: cards)
+        return cards.indices.map { FanItem(id: ids[$0], card: cards[$0], index: $0) }
+    }
+
     private var lift: CGFloat { (size.height * 0.2).rounded() }
     private var edgePadding: CGFloat { 8 }
 
@@ -44,8 +57,8 @@ public struct CardFanView: View {
                                        availableWidth: proxy.size.width - 2 * edgePadding)
             ScrollView(.horizontal) {
                 HStack(spacing: layout.spacing) {
-                    ForEach(Array(cards.enumerated()), id: \.element.id) { item in
-                        cardButton(item.element, index: item.offset)
+                    ForEach(items) { item in
+                        cardButton(item.card, index: item.index)
                     }
                 }
                 .padding(.top, lift)
@@ -195,7 +208,7 @@ public struct CardPileView: View {
             CardPileView(count: 0)
         }
         CardFanView(cards: hand, selected: selected, disabled: [Card(.two, .spades)]) { card in
-            if selected.contains(card) { selected.remove(card) } else { selected.insert(card) }
+            selected.formSymmetricDifference([card])
         }
     }
     .padding()
