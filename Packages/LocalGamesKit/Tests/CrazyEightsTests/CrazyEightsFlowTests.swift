@@ -55,10 +55,10 @@ final class CrazyEightsFlowTests: XCTestCase {
     func testStandingsRankOthersByFewerCards() throws {
         var s = craftedState(hands: ["2H", "4D 5D 6D", "7C", "9S 10S JS"], top: "9H", drawPile: "KC QC")
         let ids = s.seats
-        try C8.reduce(&s, .playerLeft(ids[3]))                     // Dev leaves: ranked last
+        _ = try C8.reduce(&s, .playerLeft(ids[3]))                     // Dev leaves: ranked last
         try act(&s, .play(card("2H"), declaredSuit: nil), as: ids[0])
         XCTAssertNil(C8.result(s), "celebrating first")
-        try C8.reduce(&s, .tick(elapsed: C8.celebrationDelay))
+        _ = try C8.reduce(&s, .tick(elapsed: C8.celebrationDelay))
         let result = try XCTUnwrap(C8.result(s))
         XCTAssertEqual(result.headline, "Ava wins!")
         let byID = Dictionary(uniqueKeysWithValues: result.standings.map { ($0.playerID, $0) })
@@ -76,7 +76,7 @@ final class CrazyEightsFlowTests: XCTestCase {
     func testTiedLosersShareARank() throws {
         var s = craftedState(hands: ["2H", "4D 5D", "6C 7C"], top: "9H", drawPile: "KC")
         try act(&s, .play(card("2H"), declaredSuit: nil), as: s.seats[0])
-        try C8.reduce(&s, .tick(elapsed: 3))
+        _ = try C8.reduce(&s, .tick(elapsed: 3))
         let ranks = try XCTUnwrap(C8.result(s)).standings.map(\.rank)
         XCTAssertEqual(ranks, [1, 2, 2])
     }
@@ -99,10 +99,10 @@ final class CrazyEightsFlowTests: XCTestCase {
         XCTAssertFalse(C8.privateView(s, for: ben).canDraw)
         XCTAssertTrue(C8.privateView(s, for: ben).playable.isEmpty)
 
-        try C8.reduce(&s, .tick(elapsed: C8.celebrationDelay))
+        _ = try C8.reduce(&s, .tick(elapsed: C8.celebrationDelay))
         XCTAssertEqual(C8.result(s)?.winners, [ava])
         // Late ticks are harmless.
-        try C8.reduce(&s, .tick(elapsed: 1))
+        _ = try C8.reduce(&s, .tick(elapsed: 1))
         XCTAssertEqual(C8.result(s)?.winners, [ava])
     }
 
@@ -220,7 +220,7 @@ final class CrazyEightsFlowTests: XCTestCase {
         let ava = s.seats[0], ben = s.seats[1]
         try act(&s, .play(card("2H"), declaredSuit: nil), as: ava)
         XCTAssertNil(C8.result(s))
-        try C8.reduce(&s, .playerLeft(ben))
+        _ = try C8.reduce(&s, .playerLeft(ben))
         let result = try XCTUnwrap(C8.result(s))
         XCTAssertEqual(result.winners, [ava])
         XCTAssertEqual(result.headline, "Ava wins!")
@@ -230,7 +230,7 @@ final class CrazyEightsFlowTests: XCTestCase {
         var s = craftedState(hands: ["2H", "4D 5D", "6S"], top: "9H", drawPile: "KH")
         let ava = s.seats[0]
         try act(&s, .play(card("2H"), declaredSuit: nil), as: ava)
-        try C8.reduce(&s, .playerLeft(ava))
+        _ = try C8.reduce(&s, .playerLeft(ava))
         XCTAssertEqual(C8.result(s)?.headline, "Ava wins!")
         XCTAssertTrue(C8.result(s)?.winners.contains(ava) == true)
     }

@@ -151,7 +151,7 @@ public enum CrazyEights: GameDefinition {
         any club or on any other 7. Cards you can play glow and lift up in your hand; just tap one to play it.
 
         Eights are wild! You can play an 8 on anything, and then you choose the suit the next player has to \
-        match. A badge on the discard pile shows the suit that was chosen.
+        match. When an 8 changes the suit, a badge on the discard pile shows the new one.
 
         Can't play, or don't want to? Tap the draw pile to take one card. If it matches, you may play it right \
         away or pass. If it doesn't, your turn ends. You can only draw once per turn.
