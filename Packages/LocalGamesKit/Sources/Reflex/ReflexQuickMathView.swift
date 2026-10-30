@@ -35,6 +35,8 @@ struct ReflexQuickMathView: View {
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(options.indices, id: \.self) { index in
                         Button {
+                            // One answer per round: a second quick tap would only earn a "you already answered" toast.
+                            guard picked == nil else { return }
                             picked = index
                             onChoose(index)
                         } label: {

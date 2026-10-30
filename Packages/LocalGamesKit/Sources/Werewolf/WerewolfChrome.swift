@@ -3,8 +3,11 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Top zone: every player (dead ones badged with their revealed role, your pack marked at night), the phase
-/// banner saying what to do now, the countdown, and a button to peek at your role.
+/// Top zone: every player (dead ones badged with their revealed role), the phase banner saying what to do now,
+/// the countdown, and a button to peek at your role.
+///
+/// Nothing here depends on your role: the banner tint is the phase's, and the pack is shown only inside the
+/// night stage and on the role card. A neighbour glancing at the top of your screen learns nothing.
 struct WerewolfTopBar: View {
     let context: GameViewContext<Werewolf>
     let phaseStart: Date
@@ -14,7 +17,7 @@ struct WerewolfTopBar: View {
         let view = context.publicView
         let me = context.privateView
         VStack(spacing: 4) {
-            PlayerStrip(players: context.players, current: nil, badges: badges(view: view, me: me), me: context.me)
+            PlayerStrip(players: context.players, current: nil, badges: badges(view: view), me: context.me)
             Text(Werewolf.phaseTitle(view).uppercased())
                 .font(.caption.weight(.heavy))
                 .fontDesign(.rounded)
@@ -22,7 +25,7 @@ struct WerewolfTopBar: View {
                 .contentTransition(.opacity)
             HStack(spacing: 10) {
                 TurnBanner(text: Werewolf.statusLine(view, me), isMyTurn: Werewolf.needsAction(view, me),
-                           tint: me.role.map { Color(paletteIndex: $0.paletteIndex) },
+                           tint: Color(paletteIndex: view.phase.accentIndex),
                            systemImage: view.phase.symbolName)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if view.phase.showsClock && view.phaseDuration > 0 {
@@ -47,12 +50,9 @@ struct WerewolfTopBar: View {
         .padding(.bottom, 8)
     }
 
-    /// Dead players show their revealed role; at night a werewolf also sees their pack marked.
-    private func badges(view: Werewolf.PublicView, me: Werewolf.PrivateView) -> [PlayerID: String] {
+    /// Dead players show their revealed role (public information only).
+    private func badges(view: Werewolf.PublicView) -> [PlayerID: String] {
         var badges: [PlayerID: String] = [:]
-        if view.phase == .night || view.phase == .roleReveal {
-            for wolf in me.fellowWolves { badges[wolf] = "🐺 Pack" }
-        }
         for death in view.dead {
             badges[death.player] = (death.cause == .left ? "🚪 " : "💀 ") + death.role.name
         }
@@ -61,7 +61,8 @@ struct WerewolfTopBar: View {
 }
 
 /// Bottom zone: the one thing this player can do right now — "Got it", confirm/skip a choice, or (host) call
-/// the vote. Dead players get the "enjoy the show" banner instead.
+/// the vote. Dead players get the "enjoy the show" banner instead (a dead host keeps the "Call the vote" button).
+/// Buttons are tinted by phase, never by role, and the night button reads "Choose …" for everyone.
 struct WerewolfActionBar: View {
     let context: GameViewContext<Werewolf>
     @Binding var selection: PlayerID?
@@ -73,6 +74,7 @@ struct WerewolfActionBar: View {
         let me = context.privateView
         VStack(spacing: 8) {
             if me.isDead && view.phase != .gameOver {
+                if Werewolf.canCallVote(view, me: context.me) { callTheVote }
                 DeadBanner()
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
@@ -87,9 +89,18 @@ struct WerewolfActionBar: View {
         .animation(.snappy, value: view.phase)
     }
 
+    private var callTheVote: some View {
+        Button {
+            context.send(.endDiscussion)
+        } label: {
+            Label("Call the vote", systemImage: "hand.raised.fill")
+        }
+        .buttonStyle(.bigPrimary(tint: Color(paletteIndex: Werewolf.Phase.voting.accentIndex)))
+    }
+
     @ViewBuilder
     private func controls(view: Werewolf.PublicView, me: Werewolf.PrivateView) -> some View {
-        let tint = me.role.map { Color(paletteIndex: $0.paletteIndex) } ?? AppTheme.accent
+        let tint = Color(paletteIndex: view.phase.accentIndex)
         switch view.phase {
         case .roleReveal:
             if me.role != nil && !me.hasActed {
@@ -108,20 +119,18 @@ struct WerewolfActionBar: View {
                         Button(view.phase == .voting ? "Skip vote" : "Skip") { submit(nil, phase: view.phase) }
                             .buttonStyle(.bigSecondary)
                             .frame(maxWidth: 130)
-                        Button(confirmTitle(view: view, me: me)) { submit(selection, phase: view.phase) }
-                            .buttonStyle(.bigPrimary(tint: view.phase == .voting ? Color(paletteIndex: 5) : tint))
-                            .disabled(selection == nil)
+                        Button(Werewolf.confirmTitle(phase: view.phase, targetName: selection.map { context.name($0) })) {
+                            submit(selection, phase: view.phase)
+                        }
+                        .buttonStyle(.bigPrimary(tint: tint))
+                        .disabled(selection == nil)
                     }
                 }
             }
         case .discussion:
-            if context.isHost || view.hostID == context.me {
-                Button {
-                    context.send(.endDiscussion)
-                } label: {
-                    Label("Call the vote", systemImage: "hand.raised.fill")
-                }
-                .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 5)))
+            // The reducer's `hostID` is authoritative (it moves on if the host leaves), not `context.isHost`.
+            if Werewolf.canCallVote(view, me: context.me) {
+                callTheVote
             } else {
                 Text("\(context.name(view.hostID)) can call the vote early")
                     .font(.subheadline.weight(.semibold))
@@ -132,13 +141,6 @@ struct WerewolfActionBar: View {
         case .dawn, .verdict, .gameOver:
             EmptyView()
         }
-    }
-
-    private func confirmTitle(view: Werewolf.PublicView, me: Werewolf.PrivateView) -> String {
-        guard let selection else { return "Pick a player" }
-        let name = context.name(selection)
-        if view.phase == .voting { return "Vote out \(name)" }
-        return "\(me.role?.nightVerb ?? "Choose") \(name)"
     }
 
     private func submit(_ target: PlayerID?, phase: Werewolf.Phase) {

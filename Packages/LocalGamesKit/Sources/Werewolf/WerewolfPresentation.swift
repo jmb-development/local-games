@@ -60,7 +60,8 @@ public extension Werewolf.Role {
         }
     }
 
-    /// Verb for the confirm button at night: "Attack Ben".
+    /// What this role's night choice does ("Attack", "Reveal"…). Deliberately *not* shown on the shared confirm
+    /// button (see `Werewolf.confirmTitle`), so a glance at someone's phone can't tell the roles apart.
     var nightVerb: String {
         switch self {
         case .werewolf: return "Attack"
@@ -97,6 +98,16 @@ public extension Werewolf.Phase {
 
     /// True for phases with a small countdown in the top bar (the discussion shows a big one on the table).
     var showsClock: Bool { self == .roleReveal || self == .night || self == .voting }
+
+    /// Player-palette index for this phase's accents (banner, buttons, selection). It depends only on the phase,
+    /// never on the role, so every phone looks the same from across the table: role colours appear only on the
+    /// role card itself, which is face down unless its owner is peeking.
+    var accentIndex: Int {
+        switch self {
+        case .roleReveal, .night, .dawn, .gameOver: return 1   // blue (moonlight)
+        case .discussion, .voting, .verdict: return 5          // orange (daylight)
+        }
+    }
 }
 
 public extension Werewolf {
@@ -129,6 +140,26 @@ public extension Werewolf {
         }
     }
 
+    /// True when `me` may end the discussion early: the host, even if dead (the host keeps the pace of the game
+    /// like a narrator; a dead host could otherwise never call the vote, as no one else may).
+    static func canCallVote(_ view: PublicView, me: PlayerID) -> Bool {
+        view.phase == .discussion && view.winner == nil && view.hostID == me
+    }
+
+    /// The confirm button's title: identical for every role at night ("Choose Ben"), so the big button gives
+    /// nothing away to a neighbour.
+    static func confirmTitle(phase: Phase, targetName: String?) -> String {
+        guard let targetName else { return phase == .voting ? "Pick someone to vote out" : "Pick a player" }
+        return phase == .voting ? "Vote out \(targetName)" : "Choose \(targetName)"
+    }
+
+    /// A werewolf's line for one packmate's vote tonight.
+    static func packVoteLine(_ vote: WolfVote?, living: [PlayerID], name: (PlayerID) -> String) -> String {
+        guard let vote else { return "still deciding…" }
+        guard let target = vote.target else { return "no attack" }
+        return living.contains(target) ? name(target) : "\(name(target)) (gone — vote again)"
+    }
+
     /// The one-line status for the banner: what's happening and what I can do now.
     static func statusLine(_ view: PublicView, _ me: PrivateView) -> String {
         if view.phase == .gameOver, let winner = view.winner { return winner.victoryLine }
@@ -139,7 +170,11 @@ public extension Werewolf {
         case .night:
             guard let role = me.role else { return "The village sleeps…" }
             if !me.hasActed { return role.nightPrompt }
-            return role == .werewolf ? "Vote cast — you can still change it" : "Submitted — waiting for the village…"
+            if role == .werewolf {
+                if let target = me.myChoice, !view.living.contains(target) { return "Your target is gone — choose again" }
+                return "Vote cast — you can still change it"
+            }
+            return "Submitted — waiting for the village…"
         case .dawn:
             return view.nightVictim == nil ? "Everyone survived the night!" : "The village wakes to bad news…"
         case .discussion:
@@ -168,6 +203,16 @@ public extension Werewolf {
     /// The revealed role of a dead player, from the public view.
     static func revealedRole(of player: PlayerID, in view: PublicView) -> Role? {
         view.dead.first { $0.player == player }?.role
+    }
+
+    /// One line per ballot choice, most votes first, for recalling a past vote:
+    /// ["Ben ← Ava, Cleo", "Dev ← Eli", "Skipped: Fay"].
+    static func ballotLines(_ tally: VoteTally, name: (PlayerID) -> String) -> [String] {
+        var lines = tally.entries.map { entry in
+            "\(name(entry.player)) ← " + (entry.voters.isEmpty ? "\(entry.votes)" : entry.voters.map(name).joined(separator: ", "))
+        }
+        if !tally.skipped.isEmpty { lines.append("Skipped: " + tally.skipped.map(name).joined(separator: ", ")) }
+        return lines
     }
 
     /// The Seer's verdict line for one result, e.g. "Ben is a werewolf!".

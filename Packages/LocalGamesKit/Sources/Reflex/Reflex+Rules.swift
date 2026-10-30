@@ -97,14 +97,20 @@ extension Reflex {
         case let .sequence(entered):
             guard case let .simon(sequence) = state.spec else { throw wrongGame(state) }
             guard state.isLive else { throw GameError("Watch the colours first!") }
-            guard entered.count == sequence.count else {
+            guard !entered.isEmpty, entered.count <= sequence.count else {
                 throw GameError("Tap all \(sequence.count) colours, then send")
             }
             guard entered.allSatisfy({ (0..<simonPadCount).contains($0) }) else {
                 throw GameError("That's not one of Simon's colours")
             }
             try requireWaiting(player, state)
-            return entered == sequence ? recordCorrect(player, &state) : recordOut(player, &state)
+            if entered == sequence { return recordCorrect(player, &state) }
+            // Like real Simon, the first wrong colour ends your go: clients send as soon as their entry goes
+            // wrong. A correct start that is not finished yet is not an answer.
+            guard entered != Array(sequence.prefix(entered.count)) else {
+                throw GameError("Tap all \(sequence.count) colours, then send")
+            }
+            return recordOut(player, &state)
         }
     }
 
@@ -144,7 +150,8 @@ extension Reflex {
     // MARK: - Leaving
 
     static func playerLeft(_ player: PlayerID, state: inout State) -> [GameEffect] {
-        guard let index = state.active.firstIndex(of: player) else { return [] }
+        // Once the match is over its result is final: a later departure must not rewrite the standings.
+        guard state.phase != .finished, let index = state.active.firstIndex(of: player) else { return [] }
         state.active.remove(at: index)
         state.scores[player] = nil
         state.roundWins[player] = nil
@@ -153,7 +160,6 @@ extension Reflex {
         state.outPlayers.removeAll { $0 == player }
         state.taps[player] = nil
         state.results.removeAll { $0.player == player }
-        guard state.phase != .finished else { return [] }
         if state.active.count < info.minPlayers {
             finish(&state, reason: .playersLeft)
             return []

@@ -32,6 +32,15 @@ public struct TapBatcher: Hashable, Sendable {
         return count
     }
 
+    /// The final send when the tapping window closes: hands out any unsent taps now, without waiting for the
+    /// interval, so the last batch reaches the host well inside `Reflex.frenzyGrace`.
+    public mutating func flushAll(at now: Double) -> Int? {
+        guard count > sentCount else { return nil }
+        sentCount = count
+        lastSentAt = now
+        return count
+    }
+
     /// True while some taps have not been sent yet.
     public var hasUnsent: Bool { count > sentCount }
 }
@@ -102,9 +111,15 @@ public enum ReflexText {
             return "\(question) = \(options[i])"
         case let .colourWord(card)?: return "The ink was \(colourName(card.ink))"
         case .tapFrenzy?: return "Most taps wins"
-        case let .simon(sequence)?: return "\(sequence.count) colours to remember"
+        case let .simon(sequence)?: return "It was " + sequence.map(simonDot).joined(separator: " ")
         case nil: return nil
         }
+    }
+
+    /// A Simon pad (palette 0–3: red, blue, green, yellow) as a coloured dot, for the results reveal.
+    public static func simonDot(_ pad: Int) -> String {
+        let dots = ["🔴", "🔵", "🟢", "🟡"]
+        return dots.indices.contains(pad) ? dots[pad] : "⚪️"
     }
 
     /// Badge on the player strip: points, plus ✓ / ✗ during play.

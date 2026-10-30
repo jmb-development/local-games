@@ -4,7 +4,8 @@ import GameCore
 import AppUI
 
 /// Simon: four colour pads. First the sequence flashes (every device animates it from the public sequence,
-/// starting when the round appears on screen), then players tap it back; the full sequence is sent once complete.
+/// starting when the round appears on screen), then players tap it back. The entry is sent once complete, or
+/// at the first wrong colour (like real Simon, a mistake ends your go at once).
 struct ReflexSimonView: View {
     let sequence: [Int]
     /// False while the sequence is playing.
@@ -14,6 +15,7 @@ struct ReflexSimonView: View {
     /// The view gets a fresh identity each round, so this is when the show started on this device.
     @State private var shownAt = Date()
     @State private var entered: [Int] = []
+    @State private var submitted = false
     @State private var pressed: Int?
     @State private var tapCount = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -35,7 +37,10 @@ struct ReflexSimonView: View {
         .frame(maxHeight: .infinity)
         .sensoryFeedback(.selection, trigger: tapCount)
         .animation(.snappy, value: entered)
-        .onChange(of: isLive) { _, _ in entered = [] }
+        .onChange(of: isLive) { _, _ in
+            entered = []
+            submitted = false
+        }
     }
 
     private var caption: String {
@@ -87,7 +92,7 @@ struct ReflexSimonView: View {
                         .animation(.easeOut(duration: 0.12), value: isLit)
                 }
                 .buttonStyle(ReflexPressStyle())
-                .disabled(!isLive || status != .waiting || entered.count >= sequence.count)
+                .disabled(!isLive || status != .waiting || submitted)
                 .accessibilityLabel(Text(ReflexText.colourName(pad)))
             }
         }
@@ -96,7 +101,7 @@ struct ReflexSimonView: View {
     }
 
     private func press(_ pad: Int) {
-        guard isLive, status == .waiting, entered.count < sequence.count else { return }
+        guard isLive, status == .waiting, !submitted, entered.count < sequence.count else { return }
         entered.append(pad)
         tapCount += 1
         pressed = pad
@@ -104,7 +109,11 @@ struct ReflexSimonView: View {
             try? await Task.sleep(for: .milliseconds(180))
             if pressed == pad { pressed = nil }
         }
-        if entered.count == sequence.count { onSubmit(entered) }
+        let wentWrong = entered != Array(sequence.prefix(entered.count))
+        if wentWrong || entered.count == sequence.count {
+            submitted = true
+            onSubmit(entered)
+        }
     }
 }
 #endif

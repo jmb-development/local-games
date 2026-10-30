@@ -51,6 +51,8 @@ struct ReflexColourWordView: View {
 
     private func swatch(index: Int, colour: Int) -> some View {
         Button {
+            // One answer per round: a second quick tap would only earn a "you already answered" toast.
+            guard picked == nil else { return }
             picked = index
             onChoose(index)
         } label: {

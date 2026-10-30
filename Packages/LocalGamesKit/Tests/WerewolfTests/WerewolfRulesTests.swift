@@ -315,7 +315,10 @@ final class WerewolfRulesTests: XCTestCase {
         XCTAssertEqual(sim.phase, .verdict)
         let tally = sim.publicView().tally!
         XCTAssertEqual(tally.eliminated, target)
-        XCTAssertEqual(tally.entries.first, Werewolf.TallyEntry(player: target, votes: 4))
+        XCTAssertEqual(tally.entries.first?.player, target)
+        XCTAssertEqual(tally.entries.first?.votes, 4)
+        XCTAssertEqual(tally.entries.first?.voters.count, 4)
+        XCTAssertEqual(tally.skipped, [lastVoter!])
         XCTAssertEqual(tally.skips, 1)
         XCTAssertFalse(sim.state.alive.contains(target))
         XCTAssertEqual(sim.publicView().dead.last, Werewolf.Death(player: target, role: .villager, cause: .voted, round: 1))

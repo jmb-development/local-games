@@ -92,9 +92,18 @@ public enum Werewolf: GameDefinition {
     public struct TallyEntry: Codable, Sendable, Hashable {
         public var player: PlayerID
         public var votes: Int
+        /// Who voted for `player`, in seat order. Ballots are open once voting closes, like a show of hands.
+        public var voters: [PlayerID]
+
+        public init(player: PlayerID, votes: Int, voters: [PlayerID] = []) {
+            self.player = player
+            self.votes = votes
+            self.voters = voters
+        }
     }
 
-    /// The result of a day's vote (counts only — who voted for whom stays secret).
+    /// The result of a day's vote, published when voting closes. Like hands raised around a real table, it says
+    /// who voted for whom (who voted how is fair game for the next discussion); nothing about roles.
     public struct VoteTally: Codable, Sendable, Hashable {
         public var day: Int
         /// Players who received votes, most votes first.
@@ -104,6 +113,18 @@ public enum Werewolf: GameDefinition {
         public var abstained: Int
         /// Who was voted out, if anyone.
         public var eliminated: PlayerID?
+        /// Who chose to skip, in seat order.
+        public var skipped: [PlayerID]
+
+        public init(day: Int, entries: [TallyEntry], skips: Int, abstained: Int, eliminated: PlayerID?,
+                    skipped: [PlayerID] = []) {
+            self.day = day
+            self.entries = entries
+            self.skips = skips
+            self.abstained = abstained
+            self.eliminated = eliminated
+            self.skipped = skipped
+        }
     }
 
     /// Phase lengths in seconds.
@@ -174,7 +195,7 @@ public enum Werewolf: GameDefinition {
         /// Day vote; nil = skip.
         case vote(PlayerID?)
         /// Sent automatically by each client when the match starts, so the host schedules the role-reveal timer.
-        /// Idempotent and never rejected.
+        /// Idempotent, and never rejected for a player in the game (only strangers get `GameError.unknownPlayer`).
         case startClock
     }
 
@@ -246,11 +267,11 @@ public enum Werewolf: GameDefinition {
 
         Dawn: the app announces who was killed and reveals their role. If the Doctor protected the victim, nobody dies.
 
-        Day: talk it over for up to 2 minutes — accuse, defend, bluff. The host can call the vote early. Then every living player votes for someone to eliminate, or skips. The player with the most votes is out and their role is revealed. A tie, or at least as many skips as votes for the leader, means nobody is eliminated. Voting ends when everyone has voted, or after 45 seconds.
+        Day: talk it over for up to 2 minutes — accuse, defend, bluff. The host can call the vote early. Then every living player votes for someone to eliminate, or skips. The player with the most votes is out and their role is revealed. A tie, or at least as many skips as votes for the leader, means nobody is eliminated. Voting ends when everyone has voted, or after 45 seconds. Then everyone sees who voted for whom — remember it tomorrow!
 
         Winning: the village wins when every werewolf is gone. The werewolves win as soon as they equal or outnumber everyone else still alive. Everyone on the winning team wins — even if they died along the way.
 
-        Dead players keep watching and can see the roles of the dead, but they can't choose or vote — and no hints for the living! Anyone who leaves the game dies on the spot.
+        Dead players keep watching and can see the roles of the dead, but they can't choose or vote — and no hints for the living! Anyone who leaves the game dies on the spot; if they leave mid-vote, everyone who voted for them votes again.
         """,
         emoji: "🐺",
         categories: [.socialDeduction, .party],

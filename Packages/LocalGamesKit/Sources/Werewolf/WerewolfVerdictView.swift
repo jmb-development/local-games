@@ -47,7 +47,7 @@ struct VerdictStage: View {
     }
 }
 
-/// Vote counts as bars (who voted for whom stays secret).
+/// Vote counts as bars, each with the faces of who voted that way (ballots are open once the vote closes).
 private struct TallyView: View {
     let tally: Werewolf.VoteTally
     let context: GameViewContext<Werewolf>
@@ -60,10 +60,12 @@ private struct TallyView: View {
                 .fontDesign(.rounded)
             ForEach(tally.entries, id: \.player) { entry in
                 TallyRow(label: context.name(entry.player), player: context.player(entry.player),
-                         votes: entry.votes, most: most, isOut: entry.player == tally.eliminated)
+                         votes: entry.votes, most: most, isOut: entry.player == tally.eliminated,
+                         voters: entry.voters.compactMap { context.player($0) })
             }
             if tally.skips > 0 {
-                TallyRow(label: "Skip", player: nil, votes: tally.skips, most: most, isOut: false)
+                TallyRow(label: "Skip", player: nil, votes: tally.skips, most: most, isOut: false,
+                         voters: tally.skipped.compactMap { context.player($0) })
             }
             if tally.entries.isEmpty && tally.skips == 0 {
                 Text("No votes were cast.").foregroundStyle(.secondary)
@@ -86,11 +88,36 @@ private struct TallyRow: View {
     let votes: Int
     let most: Int
     let isOut: Bool
+    /// Who cast these votes.
+    let voters: [PlayerInfo]
     @State private var grown = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            bar
+            if !voters.isEmpty {
+                HStack(spacing: -6) {
+                    ForEach(voters) { voter in
+                        PlayerAvatarView(player: voter, size: 22)
+                    }
+                }
+                .padding(.leading, 40)
+            }
+        }
+        .onAppear { withAnimation(.spring(duration: 0.8, bounce: 0.2).delay(0.2)) { grown = true } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(accessibilityText))
+    }
+
+    private var accessibilityText: String {
+        var text = "\(label): \(votes) vote\(votes == 1 ? "" : "s")"
+        if !voters.isEmpty { text += ", from \(voters.map(\.name).formatted(.list(type: .and)))" }
+        return text
+    }
+
+    private var bar: some View {
         let tint = player.map { Color(player: $0) } ?? Color.gray
-        HStack(spacing: 10) {
+        return HStack(spacing: 10) {
             if let player {
                 PlayerAvatarView(player: player, size: 30)
             } else {
@@ -110,9 +137,6 @@ private struct TallyRow: View {
                 .monospacedDigit()
             Spacer(minLength: 0)
         }
-        .onAppear { withAnimation(.spring(duration: 0.8, bounce: 0.2).delay(0.2)) { grown = true } }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(label): \(votes) vote\(votes == 1 ? "" : "s")"))
     }
 }
 #endif
