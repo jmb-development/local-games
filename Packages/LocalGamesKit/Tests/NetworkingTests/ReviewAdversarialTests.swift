@@ -41,6 +41,22 @@ enum WeirdRate: GameDefinition {
     static func result(_ state: State) -> GameResult? { TallyGame.result(state) }
 }
 
+/// Event-driven game that (wrongly) asks for unreliable views: with no tick stream a lost view could never heal,
+/// so the host must send its views reliably.
+enum UnreliableTurnBased: GameDefinition {
+    typealias State = TallyGame.State
+    typealias Action = TallyGame.Action
+    typealias PublicView = TallyGame.PublicView
+    typealias PrivateView = TallyGame.PrivateView
+    static let info = GameInfo(id: "unreliable-tb", title: "UTB", tagline: "", rules: "", emoji: "🐢",
+                               categories: [.party], minPlayers: 1, maxPlayers: 4, sendsViewsUnreliably: true)
+    static func initialState(players: [PlayerInfo], seed: UInt64) -> State { TallyGame.initialState(players: players, seed: seed) }
+    static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] { try TallyGame.reduce(&state, input) }
+    static func publicView(_ state: State) -> PublicView { TallyGame.publicView(state) }
+    static func privateView(_ state: State, for player: PlayerID) -> PrivateView { TallyGame.privateView(state, for: player) }
+    static func result(_ state: State) -> GameResult? { TallyGame.result(state) }
+}
+
 #if os(iOS)
 import SwiftUI
 extension QuietRealtime: GameUI {
@@ -49,9 +65,13 @@ extension QuietRealtime: GameUI {
 extension WeirdRate: GameUI {
     @MainActor static func makeView(_ context: GameViewContext<WeirdRate>) -> some View { Text("Weird") }
 }
+extension UnreliableTurnBased: GameUI {
+    @MainActor static func makeView(_ context: GameViewContext<UnreliableTurnBased>) -> some View { Text("UTB") }
+}
 #else
 extension QuietRealtime: GameUI {}
 extension WeirdRate: GameUI {}
+extension UnreliableTurnBased: GameUI {}
 #endif
 
 /// Adversarial tests added in review: boundaries, every-phase departures, re-entrancy, lossy real-time.
@@ -377,5 +397,62 @@ final class ReviewAdversarialTests: XCTestCase {
         XCTAssertLessThanOrEqual(clamped.utf8.count, 200)
         XCTAssertTrue(family.hasPrefix(clamped), "never splits a character")
         XCTAssertEqual(MultipeerService.clamp("Ava", maxUTF8Bytes: 200), "Ava")
+    }
+
+    func testEventDrivenGameAskingForUnreliableViewsGetsReliableOnes() async {
+        let t = Table(clients: 1, games: [AnyGame(UnreliableTurnBased.self)], options: .init(dropProbability: 1))
+        XCTAssertTrue(t.host.startGame())
+        let client = t.contexts(UnreliableTurnBased.self)[1]
+        client.send(.bump)
+        XCTAssertEqual(client.publicView.counts, [0, 1])
+        XCTAssertEqual(client.privateView.myCount, 1)
+        XCTAssertEqual(t.network.stats.unreliableSent, 0)
+    }
+
+    func testDuplicateHapticTargetsBuzzOnce() async {
+        let t = Table(clients: 1)
+        var clientEffects = 0, hostEffects = 0
+        t.clients[0].onEffect = { _ in clientEffects += 1 }
+        t.host.onEffect = { _ in hostEffects += 1 }
+        t.host.selectGame("tally")
+        t.host.startGame()
+        let p1 = t.players[1].id, p0 = t.players[0].id
+        t.contexts(TallyGame.self)[0].send(.buzz([p1, p1, p0, p0]))
+        XCTAssertEqual(clientEffects, 1)
+        XCTAssertEqual(hostEffects, 1)
+    }
+
+    func testUnansweredClientPingsAreBounded() async {
+        let net = InMemoryNetwork(peerCount: 2)
+        net[0].start()     // a "host" that never answers
+        let client = ClientSession(transport: net[1], me: testPlayers(2)[1], games: allTestGames, host: net[0].localPeer)
+        for _ in 0..<100 { client.pingHost() }
+        XCTAssertLessThanOrEqual(client.debugPendingPingCount, 16)
+    }
+
+    func testRealtimeMatchOverLatentJitteryLossyNetworkConverges() async {
+        let t = Table(clients: 3, options: .init(latency: 0.002, unreliableJitter: 0.006, dropProbability: 0.3, seed: 5))
+        await t.network.settle()
+        XCTAssertTrue(t.clients.allSatisfy(\.hasJoined))
+        t.host.selectGame("fast-tally")
+        XCTAssertTrue(t.host.startGame())
+        await t.network.settle()
+        let ctxs = t.contexts(FastTally.self)
+        XCTAssertEqual(ctxs.count, 4)
+        for c in ctxs.dropFirst() { c.send(.bump) }
+        let bumped = await waitUntil(timeout: 3) { ctxs.allSatisfy { $0.publicView.counts == [0, 1, 1, 1] } }
+        XCTAssertTrue(bumped, "everyone sees every bump despite loss: \(ctxs.map(\.publicView.counts))")
+        ctxs[2].send(.bump)
+        ctxs[2].send(.bump)
+        let over = await waitUntil(timeout: 3) { t.sessions.allSatisfy { $0.phase.kind == .gameOver } }
+        XCTAssertTrue(over)
+        await t.network.settle()
+        XCTAssertEqual(Set(t.sessions.compactMap(\.phase.result)).count, 1, "one result everywhere")
+        // Seats follow the order hellos reached the host, which latency may shuffle.
+        var expected = [0, 1, 1, 1]
+        expected[ctxs[0].players.firstIndex { $0.id == ctxs[2].me }!] = 3
+        XCTAssertTrue(ctxs.allSatisfy { $0.publicView.counts == expected }, "final views: \(ctxs.map(\.publicView.counts))")
+        XCTAssertEqual(ctxs.map(\.privateView.myCount), [0, 1, 3, 1])
+        XCTAssertGreaterThan(t.network.stats.dropped, 0)
     }
 }

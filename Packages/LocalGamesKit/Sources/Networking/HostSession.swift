@@ -296,7 +296,8 @@ public final class HostSession: PlaySession {
     /// `transport.connectedPeers`) when sending many messages in a row, e.g. one private view per player.
     func send(_ message: WireMessage, to peers: [PeerID], mode: SendMode = .reliable, connected: Set<PeerID>? = nil) {
         let connected = connected ?? Set(transport.connectedPeers)
-        let targets = peers.filter { connected.contains($0) }
+        var seen = Set<PeerID>()
+        let targets = peers.filter { connected.contains($0) && seen.insert($0).inserted }   // a peer listed twice gets one copy
         guard !targets.isEmpty else { return }
         do {
             let data = try WireCodec.encode(message)

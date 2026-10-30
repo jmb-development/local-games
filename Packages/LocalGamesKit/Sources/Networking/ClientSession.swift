@@ -83,8 +83,13 @@ public final class ClientSession: PlaySession {
         let nonce = nextPingNonce
         nextPingNonce += 1
         pingsSent[nonce] = ContinuousClock.now
+        // An unanswered ping (old host, dropped link) must not grow this forever.
+        if pingsSent.count > 16, let oldest = pingsSent.keys.min() { pingsSent[oldest] = nil }
         send(.ping(nonce), to: host)
     }
+
+    /// Pings still waiting for a pong (tests).
+    var debugPendingPingCount: Int { pingsSent.count }
 
     /// Lets queued main-actor work run (see `HostSession.settle()`).
     public func settle() async {

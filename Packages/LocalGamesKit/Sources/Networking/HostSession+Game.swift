@@ -294,7 +294,9 @@ extension HostSession {
             send(.effect(effect), to: activePeers(m))
             surface(effect)
         case let .haptic(_, players):
-            let targets = (players.isEmpty ? m.players.map(\.id) : players).filter { m.active.contains($0) }
+            var seen = Set<PlayerID>()
+            let targets = (players.isEmpty ? m.players.map(\.id) : players)
+                .filter { m.active.contains($0) && seen.insert($0).inserted }
             if targets.contains(me.id) { surface(effect) }
             send(.effect(effect), to: targets.compactMap { $0 == me.id ? nil : peerOfPlayer[$0] })
         }
