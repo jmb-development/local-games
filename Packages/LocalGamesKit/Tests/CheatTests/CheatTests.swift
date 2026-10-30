@@ -198,7 +198,7 @@ final class CheatTests: XCTestCase {
         try t.call(as: 0)
         XCTAssertEqual(t.view.phase.showdown?.pileSize, 5)
         XCTAssertEqual(t.hand(2).count, 6)
-        XCTAssertEqual(t.view.seats.map(\.cards).reduce(0, +), 11)
+        XCTAssertEqual(t.view.seats.map(\.cards).reduce(0, +), 9, "every card is back in a hand")
     }
 
     // MARK: Timers
