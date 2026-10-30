@@ -51,9 +51,13 @@ swift test  --scratch-path /tmp/lg-build-$NAME --filter <YourModule>Tests
 
 Swift 6.0.3 toolchain, Swift **5 language mode** (tools-version 5.9). No external package dependencies — ever.
 SwiftUI, Combine, UIKit, MultipeerConnectivity, CoreHaptics, AVFoundation, OSLog do **not** exist on Linux.
-Anything that imports them goes in a file (or block) wrapped in `#if canImport(SwiftUI)` /
-`#if canImport(MultipeerConnectivity)`. Everything else — all game logic — must compile and be tested on Linux.
-`Observation` (`@Observable`) **is** available on Linux and is used by `GameViewContext`.
+
+**UI guard convention: every SwiftUI/UIKit file or block is wrapped in `#if os(iOS)`.** (If a task brief says
+`#if canImport(SwiftUI)`, use `#if os(iOS)` instead — the brief predates this rule.) Reason: the package also declares
+macOS so `swift test` works on a Mac, and that build must compile only logic, never views that use iOS-only APIs such
+as `fullScreenCover` or navigation-bar modifiers. Xcode builds the iOS app and compiles all views. MultipeerConnectivity
+code uses `#if canImport(MultipeerConnectivity)` (it exists on macOS too). Everything else — all game logic — must
+compile and be tested on Linux. `Observation` (`@Observable`) **is** available on Linux and is used by `GameViewContext`.
 
 XCTest on Linux: a `@MainActor` test method must be `async` (`func testX() async throws`). Synchronous
 main-actor tests fail to compile in the discovery shim.
@@ -76,7 +80,7 @@ Read `Sources/GameCore/GameDefinition.swift` and `Runtime.swift`; copy `Sources/
 - `LocalState` + `autoActions`: client-only secrets/buffers (mental poker keys) and automatic protocol steps.
   Most games keep the default `NoLocalState`.
 - **UI:** conform to `GameUI` and implement `makeView(_ context: GameViewContext<Self>) -> some View` inside
-  `#if canImport(SwiftUI)`. The view reads `context.publicView`, `context.privateView`, `context.localState`,
+  `#if os(iOS)`. The view reads `context.publicView`, `context.privateView`, `context.localState`,
   `context.me`, `context.players`, and calls `context.send(action)`. `context.lastError` holds the latest rejection.
 - **Tests:** use `GameSimulator<YourGame>` (in-memory host + clients, runs auto actions). Every game needs tests for:
   legal play through to a `result`, every illegal-action path, `playerLeft` mid-game, and `codableRoundTrip()`.

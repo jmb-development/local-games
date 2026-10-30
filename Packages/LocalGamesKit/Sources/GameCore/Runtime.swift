@@ -138,7 +138,7 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
 
     private let _makeHost: @MainActor ([PlayerInfo], UInt64) -> any HostGameRuntime
     private let _makeClient: @MainActor (PlayerID, [PlayerInfo], Bool, Data, Data) throws -> any ClientGameRuntime
-    #if canImport(SwiftUI)
+    #if os(iOS)
     private let _makeView: @MainActor (any ClientGameRuntime) -> AnyView
     #endif
 
@@ -150,7 +150,7 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
                                publicView: try GameCoding.decode(G.PublicView.self, from: pub),
                                privateView: try GameCoding.decode(G.PrivateView.self, from: priv))
         }
-        #if canImport(SwiftUI)
+        #if os(iOS)
         _makeView = { runtime in
             guard let ctx = runtime as? GameViewContext<G> else {
                 return AnyView(Text("Wrong runtime for \(G.info.title)"))
@@ -170,11 +170,11 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
         try _makeClient(me, players, isHost, publicView, privateView)
     }
 
-    #if canImport(SwiftUI)
+    #if os(iOS)
     @MainActor public func makeView(for runtime: any ClientGameRuntime) -> AnyView { _makeView(runtime) }
     #endif
 }
 
-#if canImport(SwiftUI)
+#if os(iOS)
 import SwiftUI
 #endif

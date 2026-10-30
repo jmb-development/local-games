@@ -87,16 +87,17 @@ public extension GameDefinition where LocalState == NoLocalState {
                             publicView: PublicView, privateView: PrivateView) -> [Action] { [] }
 }
 
-/// The SwiftUI half of a game. On Linux (tests) this is an empty marker protocol; on Apple platforms a game
-/// must provide `makeView`. Conform with `extension MyGame: GameUI { #if canImport(SwiftUI) ... #endif }`.
+/// The SwiftUI half of a game. When building for iOS a game must provide `makeView`; on Linux and on macOS
+/// (`swift test` on a Mac) this is an empty marker protocol so only logic is compiled and tested.
+/// Conform with `extension MyGame: GameUI { #if os(iOS) ... #endif }`.
 public protocol GameUI: GameDefinition {
-    #if canImport(SwiftUI)
+    #if os(iOS)
     associatedtype Body: View
     @MainActor static func makeView(_ context: GameViewContext<Self>) -> Body
     #endif
 }
 
-#if canImport(SwiftUI)
+#if os(iOS)
 import SwiftUI
 #endif
 

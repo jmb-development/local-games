@@ -2,14 +2,14 @@ import GameCore
 import AppUI
 
 extension TicTacToe: GameUI {
-    #if canImport(SwiftUI)
+    #if os(iOS)
     @MainActor public static func makeView(_ context: GameViewContext<TicTacToe>) -> some View {
         TicTacToeView(context: context)
     }
     #endif
 }
 
-#if canImport(SwiftUI)
+#if os(iOS)
 import SwiftUI
 
 struct TicTacToeView: View {
