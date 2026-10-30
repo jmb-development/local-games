@@ -62,7 +62,7 @@ targets += [
 
 let package = Package(
     name: "LocalGamesKit",
-    platforms: [.iOS(.v17), .macOS(.v14)],
+    platforms: [.iOS("26.0"), .macOS("26.0")],
     products: [
         // The iOS app links this single product.
         .library(name: "LocalGamesKit", targets: ["GameCore", "Networking", "AppUI", "GameCatalog"]),

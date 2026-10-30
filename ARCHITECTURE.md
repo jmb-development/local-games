@@ -24,6 +24,22 @@ App/                           thin iOS app target (Xcode project) that links Lo
 scripts/test.sh                runs the whole suite on Linux
 ```
 
+## Platform and design language
+
+- **Minimum deployment target: iOS 26.0. Designed for iOS 27** (the current release). Built with Xcode 26 or later.
+- iOS 26 introduced Apple's **Liquid Glass** design. Use it on purpose: system toolbars, tab bars, sheets and alerts pick it
+  up automatically when built with the iOS 26 SDK; for custom floating controls use `.glassEffect(_:in:)`,
+  `GlassEffectContainer`, `.buttonStyle(.glass)` / `.glassProminent`, `.safeAreaBar(edge:)` for bottom action bars,
+  `.scrollEdgeEffectStyle`, and `.backgroundExtensionEffect()` for hero art. Never set `UIDesignRequiresCompatibility`.
+- Haptics through SwiftUI `.sensoryFeedback(_:trigger:)`, not UIKit generators. Symbol animations through
+  `.symbolEffect` (SF Symbols 7 `.drawOn`/`.drawOff` are available on iOS 26).
+- No deprecated API: `foregroundStyle` not `foregroundColor`, `.clipShape(.rect(cornerRadius:))` not `.cornerRadius`,
+  `onChange(of:) { old, new in }`, `NavigationStack` not `NavigationView`, `@Observable` not `ObservableObject`.
+- iOS 27-only APIs are allowed only for polish, behind `if #available(iOS 27, *)` with an iOS 26 fallback, and only when
+  you are certain the API exists. Core functionality must work on iOS 26.
+- The package manifest stays at tools-version 5.9 / Swift 5 language mode so that game code written without compiler
+  feedback is not tripped up by strict concurrency; the thin app target uses Swift 6 with main-actor default isolation.
+
 ## Toolchain on this machine (Linux)
 
 ```
@@ -70,7 +86,7 @@ Don't put the full deck in a public view; put counts.
 
 ## Shared UI conventions (AppUI)
 
-iOS 17+, SwiftUI only, portrait phones. One screen template for all turn-based games:
+iOS 26+, SwiftUI only, portrait phones, Liquid Glass accents on a bright, kid-friendly palette. One screen template for all turn-based games:
 
 - **Top strip** `PlayerStrip`: every player's avatar/name/colour, a badge (card count, score, chips…), and a highlight
   on whose turn it is.
@@ -87,6 +103,8 @@ Game views must handle `context.players.count == 1` gracefully where the game su
   main actor.
 - `InMemoryNetwork` creates N linked `InMemoryTransport`s with optional latency/drop for tests.
 - `MultipeerTransport` (iOS only) — service type `local-games`; host advertises, clients browse and invite.
+  MultipeerConnectivity remains the transport for v1 (it discovers over Wi‑Fi and Bluetooth with no setup); the
+  `Transport` protocol keeps the door open for a Network.framework / Wi‑Fi Aware transport later.
 - `WireMessage` (Codable, versioned): hello, lobby snapshot, start game (gameID, seed, players), action(Data),
   publicView(Data, seq), privateView(Data, seq), actionRejected(message), effect(GameEffect), gameOver(GameResult),
   returnToLobby, ping/pong.
