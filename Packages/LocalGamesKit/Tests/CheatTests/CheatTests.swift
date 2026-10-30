@@ -201,6 +201,96 @@ final class CheatTests: XCTestCase {
         XCTAssertEqual(t.view.seats.map(\.cards).reduce(0, +), 9, "every card is back in a hand")
     }
 
+    // MARK: I believe you
+
+    func testEveryoneBelievingClosesTheWindowEarly() throws {
+        var t = RiggedTable(hands: ["AS 2C", "KC KD", "QC QD"])
+        try t.play("AS", as: 0)
+        XCTAssertTrue(t.priv(1).canPass)
+        XCTAssertFalse(t.priv(0).canPass, "nobody passes on their own play")
+        try t.pass(as: 1)
+        XCTAssertEqual(t.lastEffects, [])
+        XCTAssertEqual(t.view.passed, [t[1]])
+        XCTAssertFalse(t.priv(1).canPass)
+        XCTAssertTrue(t.priv(1).canCall, "you may still change your mind")
+        XCTAssertEqual(t.view.phase, .challengeWindow(seconds: 6))
+        try t.pass(as: 1)                                                // a double tap is harmless
+        XCTAssertEqual(t.view.passed, [t[1]])
+        try t.pass(as: 2)
+        XCTAssertEqual(t.view.phase, .playing)
+        XCTAssertEqual(t.view.currentPlayer, t[1])
+        XCTAssertEqual(t.view.currentRank, .two)
+        XCTAssertEqual(t.view.passed, [])
+        XCTAssertEqual(t.view.lastOutcome, "Everyone believed Ava.")
+        XCTAssertEqual(t.view.lastPlay?.wasCalled, false)
+        XCTAssertEqual(t.view.pileCount, 1)
+        t.assertRejected { try $0.call(as: 2) }                          // the window is gone
+    }
+
+    func testBelieverCanStillCall() throws {
+        var t = RiggedTable(hands: ["AS 2C 3C", "KC KD", "QC QD"])
+        try t.play("2C", as: 0)
+        try t.pass(as: 1)
+        try t.call(as: 1)
+        XCTAssertEqual(t.view.phase.showdown?.liar, t[0])
+        XCTAssertEqual(t.view.passed, [])
+        try t.pass(as: 2)
+        XCTAssertNotNil(t.view.phase.showdown, "a pass during the showdown changes nothing")
+    }
+
+    func testCannotPassOnOwnPlay() throws {
+        var t = RiggedTable(hands: ["AS 2C", "KC KD"])
+        try t.play("AS", as: 0)
+        t.assertRejected { try $0.pass(as: 0) }
+    }
+
+    func testBelievedLastCardsWin() throws {
+        var t = RiggedTable(hands: ["9C", "KC KD"])
+        try t.play("9C", as: 0)                                          // a bluff nobody questions
+        try t.pass(as: 1)
+        let result = try XCTUnwrap(t.result)
+        XCTAssertEqual(result.winners, [t[0]])
+        XCTAssertEqual(t.lastEffects, [.haptic(.success, players: [t[0]])])
+        XCTAssertEqual(t.view.lastOutcome, "Everyone believed Ava — and that was the last card!")
+        try t.tick()                                                     // the stale window timer is harmless
+        XCTAssertEqual(t.result, result)
+    }
+
+    func testLastDoubterLeavingClosesTheWindow() throws {
+        var t = RiggedTable(hands: ["AS 2C", "KC KD", "QC QD", "JC JD"])
+        try t.play("AS", as: 0)
+        try t.pass(as: 1)
+        try t.pass(as: 3)
+        try t.leave(2)
+        XCTAssertEqual(t.view.phase, .playing)
+        XCTAssertEqual(t.view.currentPlayer, t[1])
+        XCTAssertEqual(t.view.currentRank, .two)
+    }
+
+    func testBelieverLeavingIsForgotten() throws {
+        var t = RiggedTable(hands: ["AS 2C", "KC KD", "QC QD", "JC JD"])
+        try t.play("AS", as: 0)
+        try t.pass(as: 1)
+        try t.leave(1)
+        XCTAssertEqual(t.view.passed, [])
+        XCTAssertEqual(t.view.phase, .challengeWindow(seconds: 6))
+        try t.pass(as: 2)
+        try t.pass(as: 3)
+        XCTAssertEqual(t.view.phase, .playing)
+        XCTAssertEqual(t.view.currentPlayer, t[2])
+    }
+
+    func testPassesResetForEveryPlay() throws {
+        var t = RiggedTable(hands: ["AS 3C", "2C 2D", "QC QD"])
+        try t.play("AS", as: 0)
+        try t.pass(as: 1)
+        try t.tick()
+        XCTAssertEqual(t.view.passed, [])
+        try t.play("2C", as: 1)
+        XCTAssertTrue(t.priv(0).canPass)
+        XCTAssertTrue(t.priv(2).canPass)
+    }
+
     // MARK: Timers
 
     func testWindowTimeoutAdvancesRankAndPlayer() throws {
