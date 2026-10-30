@@ -23,16 +23,19 @@ extension GameSimulator where G == Werewolf {
         for p in living where state.phase == .roleReveal { try send(.ready, as: p) }
     }
 
-    /// Every living player submits a night pick (`pick` returns nil for "nobody"), in seat order.
-    mutating func night(_ pick: (PlayerID) -> PlayerID? = { _ in nil }) throws {
+    /// Every living player who hasn't yet submits a night pick (`pick` returns nil for "nobody"), in seat order.
+    mutating func night(_ pick: (PlayerID, Werewolf.Role) -> PlayerID? = { _, _ in nil }) throws {
         precondition(state.phase == .night)
-        for p in living where state.phase == .night { try send(.pick(pick(p)), as: p) }
+        let roles = state.roles
+        for p in living where state.phase == .night && state.nightPicks[p] == nil {
+            try send(.pick(pick(p, roles[p]!)), as: p)
+        }
     }
 
-    /// Every living player votes (`vote` returns nil to skip), in seat order.
+    /// Every living player who hasn't yet votes (`vote` returns nil to skip), in seat order.
     mutating func voteAll(_ vote: (PlayerID) -> PlayerID?) throws {
         precondition(state.phase == .voting)
-        for p in living where state.phase == .voting { try send(.vote(vote(p)), as: p) }
+        for p in living where state.phase == .voting && state.votes[p] == nil { try send(.vote(vote(p)), as: p) }
     }
 
     /// Skips the dawn/discussion timers up to the vote.

@@ -159,6 +159,9 @@ public enum Werewolf: GameDefinition {
         public var hostID: PlayerID
         public var winner: Team?
         public var rng: GameRNG
+        /// True once the first phase timer has been scheduled. `initialState` cannot return effects, so the
+        /// role-reveal timer is started by the first `.startClock` (sent automatically by every client) or "Got it".
+        public var clockStarted = false
     }
 
     public enum Action: Codable, Sendable, Hashable {
@@ -170,6 +173,16 @@ public enum Werewolf: GameDefinition {
         case endDiscussion
         /// Day vote; nil = skip.
         case vote(PlayerID?)
+        /// Sent automatically by each client when the match starts, so the host schedules the role-reveal timer.
+        /// Idempotent and never rejected.
+        case startClock
+    }
+
+    /// Client-only bookkeeping for `autoActions`.
+    public struct LocalState: Sendable, Hashable {
+        /// True once this client has asked the host to start the role-reveal timer.
+        public var askedForClock = false
+        public init() {}
     }
 
     public struct PublicView: Codable, Sendable, Equatable {
@@ -268,6 +281,18 @@ public enum Werewolf: GameDefinition {
         state.log = ["🌕 Welcome to the village. Peek at your role in secret."]
         if let winner = winningTeam(state) { _ = endGame(&state, winner: winner) }
         return state
+    }
+
+    // MARK: - Client automation
+
+    public static func makeLocalState(me: PlayerID, players: [PlayerInfo]) -> LocalState { LocalState() }
+
+    /// Asks the host (once) to start the role-reveal timer: `initialState` cannot schedule a tick itself.
+    public static func autoActions(local: inout LocalState, me: PlayerID,
+                                   publicView: PublicView, privateView: PrivateView) -> [Action] {
+        guard !local.askedForClock, publicView.phase == .roleReveal, privateView.role != nil else { return [] }
+        local.askedForClock = true
+        return [.startClock]
     }
 
     // MARK: - Views

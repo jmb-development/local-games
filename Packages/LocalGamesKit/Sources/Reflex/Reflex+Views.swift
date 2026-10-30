@@ -82,15 +82,18 @@ extension Reflex {
     public static func result(_ state: State) -> GameResult? {
         guard state.phase == .finished else { return nil }
         let players = state.active
-        let standings = players.enumerated().map { seat, player -> (Int, PlayerStanding) in
-            let points = state.scores[player] ?? 0
-            let rank = 1 + players.filter { (state.scores[$0] ?? 0) > points }.count
+        let points: [Int] = players.map { state.scores[$0] ?? 0 }
+        var standings: [PlayerStanding] = []
+        for (player, score) in zip(players, points) {
+            let rank = 1 + points.filter { $0 > score }.count
             let wins = state.roundWins[player] ?? 0
-            let detail = wins > 0 ? "\(wins) round win\(wins == 1 ? "" : "s")" : nil
-            return (seat, PlayerStanding(playerID: player, rank: rank, score: points, detail: detail))
+            let detail: String? = wins > 0 ? "\(wins) round win\(wins == 1 ? "" : "s")" : nil
+            standings.append(PlayerStanding(playerID: player, rank: rank, score: score, detail: detail))
         }
-        .sorted { a, b in a.1.rank == b.1.rank ? a.0 < b.0 : a.1.rank < b.1.rank }
-        .map(\.1)
+        // Stable: seat order within a shared rank.
+        standings = standings.enumerated()
+            .sorted { a, b in a.element.rank == b.element.rank ? a.offset < b.offset : a.element.rank < b.element.rank }
+            .map { $0.element }
         return GameResult(standings: standings, headline: headline(state, standings: standings))
     }
 
