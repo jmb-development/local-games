@@ -9,9 +9,10 @@ import GameCore
 public struct RootView: View {
     @State private var model: AppModel
 
-    /// Creates the app UI for `games`, with the profile stored in `UserDefaults`.
+    /// Creates the app UI for `games`, with the profile and vs-computer records stored in `UserDefaults`.
     public init(games: [AnyGame]) {
-        _model = State(initialValue: AppModel(games: games, store: UserDefaultsProfileStore()))
+        _model = State(initialValue: AppModel(games: games, store: UserDefaultsProfileStore(),
+                                              computerRecords: UserDefaultsComputerRecordStore()))
     }
 
     /// Creates the app UI around an existing model (previews, UI tests).

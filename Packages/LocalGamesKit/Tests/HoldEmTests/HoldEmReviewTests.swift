@@ -400,3 +400,35 @@ final class HoldEmReviewTests: XCTestCase {
         XCTAssertEqual(h.unexpected, [])
     }
 }
+
+/// Regression for the rare fuzz failure "only players still in show cards" (HoldEmFuzzTests, six players with
+/// leaves): during an all-in run-out every hand is tabled; if a player who already sent their river key share
+/// leaves while another phone is still working on it, the hand goes on without them (they fold) — and their
+/// tabled cards used to stay on show next to a folded seat.
+final class HoldEmRunOutLeaveTests: XCTestCase {
+    func testAPlayerWhoLeavesDuringARunOutStopsShowingTheirHand() throws {
+        var h = Harness(3, seed: 5)
+        h.fireTick()                                              // first deal
+        XCTAssertEqual(h.state.phase, .preflop)
+        while let actor = h.view.actor, let legal = h.view.legal {
+            XCTAssertTrue(h.send(legal.canRaise ? .allIn : .call, as: actor))
+        }
+        XCTAssertTrue(h.state.runOut)
+        while h.state.board.count < 4 { h.fireTick() }           // flop, turn (hands are tabled)
+        let leaver = h[0], slow = h[2]
+        XCTAssertNotNil(h.view.seat(leaver)?.revealedHand)
+        h.paused.insert(slow)                                     // still working on the river share
+        h.fireTick()                                              // river requested
+        XCTAssertEqual(h.state.boardPositions.count, 5)
+        XCTAssertEqual(h.state.board.count, 4)
+        h.leave(leaver)
+        h.checkInvariants()
+        XCTAssertEqual(h.view.seat(leaver)?.status, .folded)
+        XCTAssertNil(h.view.seat(leaver)?.revealedHand)
+        h.paused.remove(slow)
+        h.runAuto()
+        XCTAssertEqual(h.state.board.count, 5)
+        h.checkInvariants()
+        XCTAssertEqual(h.unexpected, [])
+    }
+}

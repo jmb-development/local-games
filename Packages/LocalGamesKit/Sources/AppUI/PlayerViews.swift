@@ -3,6 +3,7 @@ import SwiftUI
 import GameCore
 
 /// A player's avatar symbol in a circle of their palette colour. `isHighlighted` adds a glowing ring (whose turn it is).
+/// Computer players get a small "cpu" badge, so they read as bots everywhere avatars appear.
 public struct PlayerAvatarView: View {
     /// Who to draw.
     public let player: PlayerInfo
@@ -45,8 +46,35 @@ public struct PlayerAvatarView: View {
                         .onDisappear { glow = false }
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if player.isBot && size >= 24 {
+                    BotBadge(size: max(12, size * 0.36))
+                        .offset(x: size * 0.06, y: size * 0.06)
+                }
+            }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(player.name))
+            .accessibilityLabel(Text(player.isBot ? "\(player.name), computer player" : player.name))
+    }
+}
+
+/// The "computer player" mark: a `cpu` symbol in a small dark circle. `PlayerAvatarView` adds it by itself; use
+/// it directly next to a bot's name where no avatar is shown.
+public struct BotBadge: View {
+    /// Diameter in points.
+    public let size: CGFloat
+
+    /// Creates a badge.
+    public init(size: CGFloat = 18) { self.size = size }
+
+    /// The view content.
+    public var body: some View {
+        Image(systemName: "cpu")
+            .font(.system(size: size * 0.6, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Color.black.opacity(0.75), in: .circle)
+            .overlay { Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: max(1, size / 12)) }
+            .accessibilityLabel(Text("Computer player"))
     }
 }
 
@@ -164,6 +192,7 @@ private struct PlayerStripItem: View {
 
     private var label: String {
         var parts = [isMe ? "\(player.name), you" : player.name]
+        if player.isBot { parts.append("computer player") }
         if let badge { parts.append(badge) }
         if isCurrent { parts.append("their turn") }
         return parts.joined(separator: ", ")

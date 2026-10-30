@@ -14,7 +14,12 @@ struct GameOverView: View {
     @State private var appeared = false
 
     private var host: HostSession? { session as? HostSession }
-    private var isSolo: Bool { session.lobby.maxPlayers == 1 }
+    /// The level/record change, for a vs-computer match of this game.
+    private var computerOutcome: ComputerMatchOutcome? {
+        guard host?.isVsComputer == true, let outcome = model.lastComputerOutcome, outcome.gameID == game.id else { return nil }
+        return outcome
+    }
+    private var isSolo: Bool { session.isOffline }
 
     var body: some View {
         let roster = model.rosterForStandings(lobby: session.lobby.players)
@@ -35,6 +40,10 @@ struct GameOverView: View {
                         .font(.title3.weight(.semibold))
                         .fontDesign(.rounded)
                         .foregroundStyle(.secondary)
+                }
+                if let outcome = computerOutcome {
+                    ComputerOutcomeCard(outcome: outcome)
+                        .frame(maxWidth: 420)
                 }
                 if rows.count > 1 {
                     PodiumView(rows: StandingsFormatter.podium(rows))
@@ -81,7 +90,7 @@ struct GameOverView: View {
                         Button {
                             host.playAgain()
                         } label: {
-                            Label("Play again", systemImage: "arrow.clockwise")
+                            Label(host.isVsComputer ? "Rematch" : "Play again", systemImage: "arrow.clockwise")
                         }
                         .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 2)))
                         .disabled(!host.canStart)
@@ -178,9 +187,17 @@ private struct StandingRowView: View {
                 .frame(minWidth: 44, alignment: .leading)
             PlayerAvatarView(player: row.playerInfo, size: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.isMe ? "\(row.name) (you)" : row.name)
-                    .font(.headline)
-                    .fontDesign(.rounded)
+                HStack(spacing: 6) {
+                    Text(row.isMe ? "\(row.name) (you)" : row.name)
+                        .font(.headline)
+                        .fontDesign(.rounded)
+                    if row.isBot {
+                        Image(systemName: "cpu")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(Text("Computer player"))
+                    }
+                }
                 if let detail = row.detail {
                     Text(detail).font(.subheadline).foregroundStyle(.secondary)
                 }

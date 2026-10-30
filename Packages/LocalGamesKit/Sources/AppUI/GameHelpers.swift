@@ -108,5 +108,5 @@ public extension GameInfo {
 
 public extension StandingRow {
     /// The row as a `PlayerInfo`, for avatar views.
-    var playerInfo: PlayerInfo { PlayerInfo(id: playerID, name: name, avatar: avatar, colorIndex: colorIndex) }
+    var playerInfo: PlayerInfo { PlayerInfo(id: playerID, name: name, avatar: avatar, colorIndex: colorIndex, isBot: isBot) }
 }

@@ -23,6 +23,8 @@ public struct StandingRow: Identifiable, Hashable, Sendable {
     public let detail: String?
     /// True for this device's player.
     public let isMe: Bool
+    /// True for a computer player.
+    public var isBot: Bool = false
     /// True for rank 1.
     public var isWinner: Bool { rank == 1 }
     /// Identity for lists.
@@ -116,7 +118,8 @@ public enum StandingsFormatter {
                                colorIndex: info?.colorIndex ?? PlayerTint.wrappedIndex(index),
                                scoreText: scoreText(s.score),
                                detail: s.detail.map { PlayerNameResolver.replacingIDs(in: $0, players: players) },
-                               isMe: s.playerID == me)
+                               isMe: s.playerID == me,
+                               isBot: info?.isBot ?? false)
         }
     }
 

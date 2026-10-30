@@ -16,7 +16,7 @@ struct GameContainerView: View {
     @State private var confirmingEndRound = false
 
     private var host: HostSession? { session as? HostSession }
-    private var isSolo: Bool { session.lobby.maxPlayers == 1 }
+    private var isSolo: Bool { session.isOffline }
 
     var body: some View {
         game.makeView(for: runtime)
@@ -75,6 +75,7 @@ struct GameContainerView: View {
     }
 
     private var leaveMessage: String {
+        if model.isMidComputerMatch { return "Leaving now counts as a loss against the computer." }
         if isSolo { return "This game won't be saved." }
         if host != nil { return "You're the host, so the game ends for everyone." }
         // A match needs two players, so leaving a two-player game ends it for the one left behind.

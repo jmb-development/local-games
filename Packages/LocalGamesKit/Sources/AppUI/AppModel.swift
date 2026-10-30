@@ -46,17 +46,28 @@ public final class AppModel {
     public var filter = CatalogFilter()
     /// Everyone seen in the current session (lobby and match rosters), so standings can name players who left.
     public private(set) var knownPlayers: [PlayerID: PlayerInfo] = [:]
+    /// What the last finished vs-computer match did to the player's level and record (results screen).
+    public private(set) var lastComputerOutcome: ComputerMatchOutcome?
+    /// Bumps whenever a computer record is saved, so views showing records refresh.
+    public private(set) var computerRecordsVersion = 0
 
     @ObservationIgnored private let store: any ProfileStore
+    @ObservationIgnored private let computerRecords: any ComputerRecordStore
+    /// The running vs-computer session's difficulty and adaptive gain (to count a quit as a loss).
+    @ObservationIgnored private var computerMatch: (session: HostSession, difficulty: BotDifficulty, gain: Double)?
     @ObservationIgnored private let makeHostTransport: HostTransportFactory
     @ObservationIgnored private var nextSessionID = 1
 
     /// Creates the model, loading (or creating and saving) the profile from `store`.
     /// - Parameter hostTransport: how hosted sessions get their transport; defaults to `MultipeerTransport` where
     ///   MultipeerConnectivity exists, otherwise a private in-memory transport.
-    public init(games: [AnyGame], store: any ProfileStore, hostTransport: HostTransportFactory? = nil) {
+    /// - Parameter computerRecords: where vs-computer levels and records live; in memory unless given (the app
+    ///   passes a `UserDefaultsComputerRecordStore`).
+    public init(games: [AnyGame], store: any ProfileStore, computerRecords: (any ComputerRecordStore)? = nil,
+                hostTransport: HostTransportFactory? = nil) {
         self.games = games
         self.store = store
+        self.computerRecords = computerRecords ?? InMemoryComputerRecordStore()
         self.profile = store.loadOrCreate()
         self.makeHostTransport = hostTransport ?? AppModel.defaultHostTransport
     }
@@ -124,6 +135,99 @@ public final class AppModel {
         return session
     }
 
+    // MARK: - Computer opponents
+
+    /// Games that offer computer opponents, in catalog order.
+    public var botGames: [AnyGame] { games.filter(\.supportsBots) }
+
+    /// This player's level and record against the computer in `gameID` (a fresh record if none is stored).
+    public func computerRecord(gameID: String) -> ComputerRecord {
+        _ = computerRecordsVersion   // observed, so views refresh after a save
+        return computerRecords.record(gameID: gameID, player: profile.id) ?? ComputerRecord()
+    }
+
+    /// The bot strength `difficulty` means for this player in `gameID` (adaptive uses their stored level).
+    /// Also what a LAN host's "Add computer player" uses.
+    public func botSkill(_ difficulty: BotDifficulty, gameID: String?) -> BotSkill {
+        guard let gameID else { return difficulty.skill(adaptiveLevel: AdaptiveDifficulty.startingLevel) }
+        return difficulty.skill(adaptiveLevel: computerRecord(gameID: gameID).level)
+    }
+
+    /// The difficulty the setup sheet starts with: the last one picked, if `game` still offers it.
+    public func suggestedDifficulty(for game: AnyGame) -> BotDifficulty {
+        computerRecord(gameID: game.id).lastDifficulty.offered(by: game.info)
+    }
+
+    /// The opponent count the setup sheet starts with: the last one picked if still allowed, else the game's
+    /// default.
+    public func suggestedOpponents(for game: AnyGame) -> Int {
+        guard let support = game.info.botSupport else { return 1 }
+        if let last = computerRecord(gameID: game.id).lastOpponents, support.opponents.contains(last) { return last }
+        return support.defaultOpponents
+    }
+
+    /// Starts `game` offline against `opponents` computer players (clamped to the game's range) and shows it,
+    /// like `playSolo`. No radio, no Local Network prompt: works in airplane mode. After every match the
+    /// player's record is updated (and, for `.adaptive`, their level, which also applies to the rematch).
+    /// Leaving mid-match counts as a loss (see `leaveSession`). `.adaptive` becomes
+    /// `BotDifficulty.fixedFallback` for games that don't adapt (`BotSupport.adaptsLevel`).
+    /// Returns `nil` if the game has no computer players.
+    @discardableResult
+    public func playVsComputer(_ game: AnyGame, opponents: Int? = nil, difficulty requested: BotDifficulty = .adaptive) -> HostSession? {
+        guard let support = game.info.botSupport else { return nil }
+        let difficulty = requested.offered(by: game.info)
+        let count = min(max(opponents ?? suggestedOpponents(for: game), support.opponents.lowerBound),
+                        support.opponents.upperBound)
+        var record = computerRecord(gameID: game.id)
+        if record.lastDifficulty != difficulty || record.lastOpponents != count {
+            record.lastDifficulty = difficulty
+            record.lastOpponents = count
+            saveComputerRecord(record, gameID: game.id)
+        }
+        guard let session = HostSession.vsComputer(me: me, game: game, opponents: count,
+                                                   skill: difficulty.skill(adaptiveLevel: record.level)) else { return nil }
+        let player = profile.id
+        session.onMatchFinished = { [weak self, weak session] finished, result in
+            guard let self else { return }
+            let before = self.computerRecords.record(gameID: finished.id, player: player) ?? ComputerRecord()
+            let after = AdaptiveDifficulty.record(before, after: result, for: player, difficulty: difficulty,
+                                                  gainScale: support.adaptiveGain)
+            self.saveComputerRecord(after, gameID: finished.id)
+            self.lastComputerOutcome = ComputerMatchOutcome(
+                gameID: finished.id, difficulty: difficulty,
+                performance: AdaptiveDifficulty.performance(of: player, in: result), before: before, after: after)
+            if difficulty == .adaptive { session?.setAllBotSkills(BotSkill(level: after.level)) }
+        }
+        guard session.startGame() else {
+            session.leave()
+            return nil
+        }
+        present(session)
+        computerMatch = (session, difficulty, support.adaptiveGain)
+        return session
+    }
+
+    /// True while a vs-computer match is being played: leaving now counts as a loss.
+    public var isMidComputerMatch: Bool {
+        guard let host = activeSession?.session as? HostSession, host.isVsComputer,
+              case .playing = host.phase else { return false }
+        return true
+    }
+
+    /// Counts quitting a running vs-computer match as a loss (and, for Adaptive, lowers the level).
+    private func recordComputerForfeit() {
+        guard isMidComputerMatch, let match = computerMatch, match.session === activeSession?.session,
+              case let .playing(game, _) = match.session.phase else { return }
+        let before = computerRecord(gameID: game.id)
+        let after = AdaptiveDifficulty.recordQuit(before, difficulty: match.difficulty, gainScale: match.gain)
+        saveComputerRecord(after, gameID: game.id)
+    }
+
+    private func saveComputerRecord(_ record: ComputerRecord, gameID: String) {
+        computerRecords.save(record, gameID: gameID, player: profile.id)
+        computerRecordsVersion += 1
+    }
+
     /// Joins the host at `host` over an already-connected (or connecting) `transport` and shows the lobby.
     @discardableResult
     public func join(transport: any Transport, host: PeerID) -> ClientSession {
@@ -134,6 +238,7 @@ public final class AppModel {
 
     /// Leaves the current session (ending it for everyone when hosting) and returns home.
     public func leaveSession() {
+        recordComputerForfeit()
         closeSession()   // leaves first, then clears
     }
 
@@ -143,6 +248,8 @@ public final class AppModel {
         activeSession?.session.leave()
         activeSession = nil
         knownPlayers = [:]
+        lastComputerOutcome = nil
+        computerMatch = nil
     }
 
     /// Records players so they can still be named after they leave (call on lobby and phase changes).
@@ -160,6 +267,8 @@ public final class AppModel {
     private func present(_ session: any PlaySession) {
         activeSession?.session.leave()
         knownPlayers = [:]
+        lastComputerOutcome = nil
+        computerMatch = nil
         remember(session.lobby.players)
         activeSession = ActiveSession(id: nextSessionID, session: session)
         nextSessionID += 1
@@ -173,6 +282,12 @@ public final class AppModel {
         return InMemoryNetwork().addPeer(named: displayName)
         #endif
     }
+}
+
+public extension PlaySession {
+    /// True for a session only this phone plays in: solo, or against computer players (`vsComputer`). Its
+    /// screens offer "Home" instead of a lobby and leaving never ends anything for anyone else.
+    var isOffline: Bool { lobby.maxPlayers == 1 || (self as? HostSession)?.isVsComputer == true }
 }
 
 /// Lobby wording shared by the host and client screens.

@@ -10,7 +10,8 @@ party games together. One phone **hosts** a session; the others **join** over Mu
 Packages/LocalGamesKit/        Swift package — ALL logic, networking and SwiftUI views
   Package.swift                every target is already declared here; do not edit it
   Sources/
-    GameCore/                  the game contract (read this first): GameDefinition, GameViewContext, AnyGame, GameSimulator
+    GameCore/                  the game contract (read this first): GameDefinition, GameViewContext, AnyGame, GameSimulator,
+                               computer players (Bots.swift, BotRuntime.swift, BotArena.swift)
     Cards/                     playing-card model, deck, hand evaluators, CardView
     MentalPoker/               BigUInt + SRA commutative encryption + verifiable shuffle/deal protocol
     RealtimeKit/               fixed-step simulation helpers, interpolation, vector math for real-time games
@@ -115,7 +116,7 @@ Game views must handle `context.players.count == 1` gracefully where the game su
 - `WireMessage` (Codable, versioned): hello, lobby snapshot, start game (gameID, seed, players), action(Data),
   publicView(Data, seq), privateView(Data, seq), actionRejected(message), effect(GameEffect), gameOver(GameResult),
   returnToLobby, ping/pong.
-- `HostSession`: owns the lobby (player list, chosen game, ready state), creates the `HostGameRuntime`, applies
+- `HostSession`: owns the lobby (player list, chosen game, ready state, computer players), creates the `HostGameRuntime`, applies
   actions, runs the tick loop, broadcasts views (coalesced per input; unreliable channel when the game asks),
   delivers effects, handles `playerLeft`. The host is also a player: it drives its own `ClientGameRuntime` through an
   in-process loopback, so UI code is identical for host and client.
@@ -136,3 +137,108 @@ published at the end of a hand so anyone can verify the whole deal. Hold'em uses
 Host simulates at `tickRate`; clients send inputs as actions every tick; the host's `PublicView` is a snapshot with a
 tick number; clients interpolate between the last two snapshots and may predict their own entity. RealtimeKit provides
 the vector math, fixed-step integration helpers, a snapshot interpolation buffer, and simple 2D collision helpers.
+
+## Computer players (GameCore Bots*.swift, Networking, AppUI)
+
+Every game can be played offline against computer opponents (`HostSession.vsComputer`, airplane mode, no Local
+Network prompt), and a LAN host can fill empty seats with them ("Add computer player"). A bot is **just another
+seat**: it sees only its public view, its private view and its own `LocalState`, runs the game's `autoActions` like
+any phone (Hold'em's mental poker included), and its actions go through the same validating `reduce` as a human's.
+
+### Opting a game in
+
+```swift
+public struct MyBot: GameBot {                       // a value type the runtime owns
+    public typealias Game = MyGame
+    let me: PlayerID; let skill: BotSkill
+    var rng: GameRNG                                 // seeded from makeBot's seed; never SystemRandomNumberGenerator
+    public mutating func act(_ ctx: BotContext<MyGame>) -> BotDecision<MyGame.Action> {
+        guard ctx.publicView.currentPlayer == me else { return .wait }
+        let move = skill.blunders(&rng, weakest: 0.6, strongest: 0) ? randomLegalMove(ctx) : bestMove(ctx)
+        return .play(move, after: BotThinkTime.delay(using: &rng))
+    }
+}
+extension MyGame: BotPlayable {
+    public static func makeBot(me: PlayerID, players: [PlayerInfo], skill: BotSkill, seed: UInt64) -> MyBot {
+        MyBot(me: me, skill: skill, rng: GameRNG(seed: seed))
+    }
+    // optional: public static var botSupport: BotSupport { BotSupport(opponents: 1...3, defaultOpponents: 2) }
+}
+```
+
+`AnyGame(MyGame.self)` detects `BotPlayable` by itself (no catalog edit): `AnyGame.supportsBots`,
+`GameInfo.botSupport`, and the home screen's "vs Computer" button/chip appear. `TicTacToe/TicTacToeBot.swift` is
+the reference (minimax; `skill` sets the slip chance; at `.expert` it never loses).
+
+- **Skill** `BotSkill.level` is a continuous 0...1 dial (presets `.easy` 0.15, `.medium` 0.45, `.hard` 0.75,
+  `.expert` 1). Adaptive difficulty moves it in small steps, so map it smoothly: `skill.scaled(weakest:strongest:)`
+  (mistake rates, search depth, reaction time) and `skill.blunders(&rng, weakest:strongest:)`.
+- **When `act` runs.** Turn-based games: after every change to the bot's views, ~0.25 s after a rejection (at most 3
+  retries until the views change; `ctx.lastRejection` holds the message, don't resend it), and on `wake`. Real-time
+  games (`tickRate != nil`): once per host tick, after that tick's views, with `ctx.tickElapsed` set. Each decision
+  replaces the one still waiting, so a bot always acts on its newest views. Return `.wait` when it is not your move.
+- **Think delays.** `BotDecision.delay` is counted from when the bot *started* on the decision (a re-decision after
+  new views does not restart it, so busy tables cannot starve a bot). Turn-based bots use `BotThinkTime.delay`
+  (0.5–1.6 s; `BotThinkTime.obvious` 0.35–0.7 s for forced moves). Real-time bots send at once (delay 0) and model
+  reaction time themselves.
+- **Off the main actor.** Any `act` that can take more than ~2 ms (search, equity simulation) sets
+  `static var computesOffMainActor: Bool { true }`: the runtime runs it on a background task and applies the result
+  on the main actor; a decision made for views that changed meanwhile is dropped and `act` runs again. Heavy
+  `autoActions` work (mental poker rounds) is moved off-main in `prepare(local:wake:)`, e.g. installing a background
+  handler that calls `wake` when done; `wake` is `nil` in headless runs, so compute inline there.
+- **Bots must not** read `State`, use global/static mutable state, do I/O, or depend on wall-clock time (use
+  `ctx.now`). A bot's own fields are its only memory.
+
+### Testing bots: `BotArena`
+
+`BotArena<MyGame>` plays whole matches headlessly, synchronously and deterministically on a fake clock with the
+same `BotDriver` the app uses (views go through JSON, `autoActions` run, `.scheduleTick` and `tickRate` honoured):
+
+```swift
+@MainActor func testHardBeatsEasy() async throws {
+    var wins = 0
+    for seed in 1...40 as ClosedRange<UInt64> {
+        let first = seed % 2 == 0                                    // alternate seats
+        let arena = BotArena<MyGame>(skills: first ? [.hard, .easy] : [.easy, .hard], seed: seed)
+        let result = try XCTUnwrap(arena.run(timeLimit: 600))        // fake seconds
+        if result.winners == [arena.ids[first ? 0 : 1]] { wins += 1 }
+        XCTAssertTrue(arena.rejections.isEmpty)
+    }
+    XCTAssertGreaterThan(wins, 25)
+}
+```
+
+Seats can be `.bot(skill)`, `.custom(anyGameBot)` (e.g. a `ScriptedBot { ctx in ... }` playing randomly) or `.idle`
+(protocol steps only). `arena.send(_:as:)`, `playerLeft(_:)`, `advance(by:)`, `state`, `effects`, `acceptedActions`
+and `rejections` cover the rest. `GameCatalogTests/BotCatalogTests` also smoke-runs every catalog bot through the
+type-erased path; add your game id to its `gamesWithBots` list.
+
+### Sessions
+
+Bots are lobby players with no phone: `PlayerInfo.isBot` (optional on the wire, only the host sets it) and ids
+starting `bot-` (`BotRoster`). `HostSession.addBot(skill:)`, `removeBot(_:)`, `setBotSkill(_:_:)`,
+`setAllBotSkills(_:)`, `botSkills`, `bots`. They count toward min/max players, never go away or time out, stay in the
+lobby across matches, and give up their seat to a human joining a full lobby. A game without bots can't start while
+bots are seated. Per match the host builds a `BotRuntime` per bot seat (`AnyGame.makeBotRuntime`), feeds it the same
+changed views it would send a phone (and real-time ticks), and applies its actions through the normal path (source
+`.bot`). `HostSession.makeBotClock` lets tests swap in a `ManualBotClock`.
+
+### Adaptive difficulty (AppUI `ComputerOpponents.swift`)
+
+Per game and per player profile a `ComputerRecord` (level, wins/losses/draws, games) lives in a
+`ComputerRecordStore` (`UserDefaultsComputerRecordStore` in the app). After each vs-computer match the player's
+placement becomes a performance in 0...1 (alone 1st = 1, last = 0, ties share the average place); for **Adaptive**
+the level moves by `gain * 2 * (performance - 0.5)`, with the gain shrinking from 0.15 (fast calibration) to 0.04,
+clamped to 0.05...1, so the player wins about half of 1v1 games and averages mid-table with more opponents. Presets
+(Easy...Expert) never change the level; the record always updates. Players see "Computer level 1-20"
+(`AdaptiveDifficulty.displayLevel`; the presets are levels 3, 9, 15, 20). `AppModel.playVsComputer(_:opponents:difficulty:)` starts a match and records
+the outcome (`lastComputerOutcome`, shown on the results screen); a rematch uses the updated level. Leaving a
+running vs-computer match (`AppModel.leaveSession`) records a loss and, for Adaptive, moves the level as for last
+place (`AdaptiveDifficulty.recordQuit`). A first place counts as a win when anyone placed below the player (team
+wins included); a draw only when everyone shares first.
+
+Per-game knobs on `BotSupport`: `adaptsLevel: false` for games where bots can be the person's teammates (Werewolf:
+one shared level would weaken your own side after a loss), which then offer presets only
+(`BotDifficulty.choices(for:)`); `adaptiveGain` (0...1) slows the level for luck-heavy games (Crazy Eights and
+Hold'em use 0.5); `defaultOpponents` and `opponents` set the setup sheet's stepper (Cheat requires 3+ opponents
+because smaller tables can run for an hour).

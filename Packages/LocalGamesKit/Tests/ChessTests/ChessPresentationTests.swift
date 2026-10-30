@@ -1,0 +1,89 @@
+import XCTest
+import GameCore
+@testable import Chess
+
+final class ChessPresentationTests: XCTestCase {
+    private let names: (PlayerID) -> String = { $0 == PlayerID("p1") ? "Ava" : "Ben" }
+
+    private func view(fen: String = Position.startFEN, seats: [String] = ["p1", "p2"], current: String? = "p1",
+                      inCheck: Bool = false, outcome: Chess.Outcome? = nil) -> Chess.PublicView {
+        Chess.PublicView(fen: fen, seats: seats.map(PlayerID.init), currentPlayer: current.map(PlayerID.init),
+                         sanMoves: [], lastMove: nil, inCheck: inCheck, outcome: outcome, drawOfferBy: nil,
+                         canOfferDraw: [:])
+    }
+
+    func testCapturedAndMaterial() throws {
+        // White has lost a knight and two pawns; Black has lost a queen.
+        let p = try Position(fen: "rnb1kbnr/pppppppp/8/8/8/8/PPPPPP2/R1BQKBNR w KQkq - 0 1")
+        XCTAssertEqual(ChessPresentation.captured(.white, in: p), [.knight, .pawn, .pawn])
+        XCTAssertEqual(ChessPresentation.captured(.black, in: p), [.queen])
+        XCTAssertEqual(ChessPresentation.materialBalance(p), 9 - 5)
+        XCTAssertEqual(ChessPresentation.advantage(of: .white, in: p), 4)
+        XCTAssertNil(ChessPresentation.advantage(of: .black, in: p))
+        XCTAssertEqual(ChessPresentation.captured(.white, in: Position()), [])
+    }
+
+    func testPromotedPieceCancelsMissingPawn() throws {
+        // White promoted a pawn to a second queen: no White piece counts as captured.
+        let p = try Position(fen: "4k3/8/8/8/8/8/PPPPPPP1/RNBQKBNQ w - - 0 1")
+        XCTAssertEqual(ChessPresentation.captured(.white, in: p), [.rook])
+    }
+
+    func testMovePairs() {
+        let pairs = ChessPresentation.movePairs(["e4", "e5", "Nf3"])
+        XCTAssertEqual(pairs.count, 2)
+        XCTAssertEqual(pairs[0].number, 1)
+        XCTAssertEqual(pairs[0].black, "e5")
+        XCTAssertEqual(pairs[1].white, "Nf3")
+        XCTAssertNil(pairs[1].black)
+        XCTAssertEqual(pairs[1].whiteIndex, 2)
+        XCTAssertTrue(ChessPresentation.movePairs([]).isEmpty)
+    }
+
+    func testSquareLabels() {
+        let p = Position()
+        XCTAssertEqual(ChessPresentation.squareLabel(Square("g1")!, in: p), "g1, white knight")
+        XCTAssertEqual(ChessPresentation.squareLabel(Square("e8")!, in: p), "e8, black king")
+        XCTAssertEqual(ChessPresentation.squareLabel(Square("e4")!, in: p), "e4, empty")
+    }
+
+    func testDisplayedAppliesPendingMove() {
+        let v = view()
+        let shown = ChessPresentation.displayed(v, pending: Move(uci: "e2e4"))
+        XCTAssertEqual(shown.piece(at: Square("e4")!), Piece(.white, .pawn))
+        XCTAssertEqual(ChessPresentation.displayed(v, pending: nil).fen, Position.startFEN)
+        // An unreadable FEN falls back to the start position instead of crashing.
+        XCTAssertEqual(ChessPresentation.position(view(fen: "nonsense")).fen, Position.startFEN)
+    }
+
+    func testPromotionMovesAreGroupedBySquare() throws {
+        let p = try Position(fen: "8/P6k/8/8/8/8/8/4K3 w - - 0 1")
+        XCTAssertEqual(ChessPresentation.moves(from: Square("a7")!, to: Square("a8")!, in: p).count, 4)
+        XCTAssertEqual(ChessPresentation.moves(from: Square("e1")!, to: Square("e2")!, in: p).count, 1)
+        XCTAssertTrue(ChessPresentation.moves(from: Square("e1")!, to: Square("e3")!, in: p).isEmpty)
+    }
+
+    func testStatusLines() {
+        let me = PlayerID("p1"), them = PlayerID("p2")
+        XCTAssertEqual(ChessPresentation.status(view(), me: me, name: names), "Your move")
+        XCTAssertEqual(ChessPresentation.status(view(inCheck: true), me: me, name: names), "Check! Your move")
+        XCTAssertEqual(ChessPresentation.status(view(current: "p2"), me: me, name: names), "Ben to move")
+        XCTAssertEqual(ChessPresentation.status(view(current: "p2", inCheck: true), me: me, name: names), "Ben is in check")
+        let computer: (PlayerID) -> Bool = { $0 == them }
+        XCTAssertEqual(ChessPresentation.status(view(current: "p2"), me: me, name: names, isComputer: computer),
+                       "Ben is thinking")
+        XCTAssertEqual(ChessPresentation.status(view(), me: me, name: names, isComputer: computer), "Your move")
+
+        let mate = view(current: nil, outcome: .checkmate(winner: .white))
+        XCTAssertEqual(ChessPresentation.status(mate, me: me, name: names), "Checkmate! You win")
+        XCTAssertEqual(ChessPresentation.status(mate, me: them, name: names), "Checkmate. Ava wins")
+        let resigned = view(current: nil, outcome: .resignation(winner: .black))
+        XCTAssertEqual(ChessPresentation.status(resigned, me: me, name: names), "You resigned")
+        XCTAssertEqual(ChessPresentation.status(resigned, me: them, name: names), "Ava resigned. You win!")
+        let left = view(current: nil, outcome: .forfeit(winner: .white))
+        XCTAssertEqual(ChessPresentation.status(left, me: me, name: names), "Ben left. You win!")
+        XCTAssertEqual(ChessPresentation.status(left, me: PlayerID("x"), name: names), "Ben left the game")
+        let draw = view(current: nil, outcome: .stalemate)
+        XCTAssertEqual(ChessPresentation.status(draw, me: me, name: names), "Stalemate")
+    }
+}

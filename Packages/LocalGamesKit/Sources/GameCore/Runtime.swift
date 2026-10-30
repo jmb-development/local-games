@@ -139,14 +139,42 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
     public let info: GameInfo
     public var id: String { info.id }
 
+    /// Arguments for `makeBotRuntime`.
+    public struct BotSeat {
+        public var me: PlayerID
+        public var players: [PlayerInfo]
+        public var skill: BotSkill
+        public var seed: UInt64
+
+        public init(me: PlayerID, players: [PlayerInfo], skill: BotSkill, seed: UInt64) {
+            self.me = me
+            self.players = players
+            self.skill = skill
+            self.seed = seed
+        }
+    }
+
+    private typealias BotFactory = @MainActor (BotSeat, any BotClock, Bool, Data, Data) throws -> any BotRuntime
+
     private let _makeHost: @MainActor ([PlayerInfo], UInt64) -> any HostGameRuntime
     private let _makeClient: @MainActor (PlayerID, [PlayerInfo], Bool, Data, Data) throws -> any ClientGameRuntime
+    private let _makeBot: BotFactory?
     #if os(iOS)
     private let _makeView: @MainActor (any ClientGameRuntime) -> AnyView
     #endif
 
+    /// Wraps a game. If `G` also conforms to `BotPlayable` its computer players are picked up automatically
+    /// (`supportsBots`, `info.botSupport`, `makeBotRuntime`).
     public init<G: GameUI>(_ game: G.Type) {
-        info = G.info
+        var info = G.info
+        if let playable = G.self as? any BotPlayable.Type {
+            _makeBot = Self.botFactory(playable)
+            info.botSupport = Self.botSupport(playable)
+        } else {
+            _makeBot = nil
+            info.botSupport = nil
+        }
+        self.info = info
         _makeHost = { players, seed in HostRuntime<G>(players: players, seed: seed) }
         _makeClient = { me, players, isHost, pub, priv in
             GameViewContext<G>(me: me, players: players, isHost: isHost,
@@ -176,6 +204,30 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
     #if os(iOS)
     @MainActor public func makeView(for runtime: any ClientGameRuntime) -> AnyView { _makeView(runtime) }
     #endif
+
+    /// True when the game offers computer players (`BotPlayable`).
+    public var supportsBots: Bool { _makeBot != nil }
+
+    /// A computer player for `seat`, from the first views the host computed for that seat (like
+    /// `makeClientRuntime`). `nil` when the game has no bots. `background: false` runs the bot fully inline
+    /// (headless tests); the app passes true.
+    @MainActor public func makeBotRuntime(_ seat: BotSeat, clock: any BotClock, background: Bool = true,
+                                          publicView: Data, privateView: Data) throws -> (any BotRuntime)? {
+        guard let make = _makeBot else { return nil }
+        return try make(seat, clock, background, publicView, privateView)
+    }
+
+    private static func botFactory<B: BotPlayable>(_ game: B.Type) -> BotFactory {
+        { seat, clock, background, pub, priv in
+            BotDriver(bot: B.makeBot(me: seat.me, players: seat.players, skill: seat.skill, seed: seat.seed),
+                      me: seat.me, players: seat.players, skill: seat.skill, clock: clock,
+                      publicView: try GameCoding.decode(B.PublicView.self, from: pub),
+                      privateView: try GameCoding.decode(B.PrivateView.self, from: priv),
+                      background: background)
+        }
+    }
+
+    private static func botSupport<B: BotPlayable>(_ game: B.Type) -> BotSupport { B.botSupport }
 }
 
 #if os(iOS)

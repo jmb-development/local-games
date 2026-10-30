@@ -182,6 +182,9 @@ private struct PackPanel: View {
                 HStack(spacing: 8) {
                     Text(wolf == context.me ? "You" : context.name(wolf))
                         .font(.callout.weight(.bold))
+                    if wolf != context.me, context.player(wolf)?.isBot == true {
+                        BotBadge(size: 14)
+                    }
                     Image(systemName: "arrow.right")
                         .font(.caption)
                         .foregroundStyle(.secondary)

@@ -168,7 +168,7 @@ extension Werewolf {
             return resolveNight(&state)
         case .dawn:
             if let winner = winningTeam(state) { return endGame(&state, winner: winner) }
-            return enter(.discussion, duration: Timing.discussion, state: &state)
+            return enter(.discussion, duration: discussionLength(state), state: &state)
         case .discussion:
             state.tally = nil
             return enter(.voting, duration: Timing.voting, state: &state,
@@ -181,6 +181,12 @@ extension Werewolf {
         case .gameOver:
             return []
         }
+    }
+
+    /// The full discussion while at least two living people can talk; `Timing.quietDiscussion` otherwise.
+    static func discussionLength(_ state: State) -> TimeInterval {
+        let people = living(state).filter { !state.computers.contains($0) }.count
+        return people >= 2 ? Timing.discussion : Timing.quietDiscussion
     }
 
     private static func startNight(_ state: inout State) -> [GameEffect] {

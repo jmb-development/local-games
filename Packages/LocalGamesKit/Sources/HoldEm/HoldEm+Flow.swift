@@ -556,6 +556,9 @@ extension HoldEm {
                     state.table.seats[seat].status = .folded
                     state.table.seats[seat].lastAction = "Didn't show"
                     state.table.seats[seat].isGone = true
+                    // A hand tabled during an all-in run-out is no longer in: stop showing it.
+                    state.shown[id] = nil
+                    state.handNames[id] = nil
                 }
                 state.headline = "\(joinNames(stuck.map { name(state, $0) })) didn't show their cards and \(stuck.count == 1 ? "forfeits" : "forfeit")"
                 var effects: [GameEffect] = [.announce(state.headline)]
@@ -609,6 +612,9 @@ extension HoldEm {
         case .preflop, .flop, .turn, .river, .showdown:
             if canContinueWithout(state, player) {
                 state.table.removePlayer(seat)
+                // They fold. A hand tabled during an all-in run-out is no longer in: stop showing it.
+                state.shown[player] = nil
+                state.handNames[player] = nil
                 state.actionCount += 1
                 state.headline = "\(who) left and folds"
                 var effects: [GameEffect] = [.announce("\(who) left the table")]

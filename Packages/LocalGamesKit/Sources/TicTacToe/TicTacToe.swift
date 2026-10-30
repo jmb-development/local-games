@@ -41,7 +41,7 @@ public enum TicTacToe: GameDefinition {
         tagline: "Three in a row. The classic.",
         rules: "Players take turns placing their mark on a 3×3 grid.\n\nThe first to get three in a row — across, down or diagonally — wins. If the grid fills up, it's a draw.",
         symbol: "number",
-        categories: [.kids, .party],
+        categories: [.kids, .board, .party],
         minPlayers: 2, maxPlayers: 2, minimumAge: 4, estimatedMinutes: 2)
 
     /// How many marks are on the board; changes with every accepted move (the view's pending-move token).

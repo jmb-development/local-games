@@ -28,12 +28,39 @@ public struct PlayerInfo: Hashable, Codable, Sendable, Identifiable {
     public var avatar: String
     /// Index into `PlayerPalette` (0..<PlayerPalette.count). Assigned by the lobby so every player has a distinct colour.
     public var colorIndex: Int
+    /// True for a computer player (`GameBot`) seated by the host. Bots have no phone: they never go "away",
+    /// never reconnect, and are removed by the host only. Only the host sets this; joiners can't claim it.
+    public var isBot: Bool
 
-    public init(id: PlayerID, name: String, avatar: String = PlayerAvatar.fallback, colorIndex: Int = 0) {
+    public init(id: PlayerID, name: String, avatar: String = PlayerAvatar.fallback, colorIndex: Int = 0,
+                isBot: Bool = false) {
         self.id = id
         self.name = name
         self.avatar = avatar
         self.colorIndex = colorIndex
+        self.isBot = isBot
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, avatar, colorIndex, isBot }
+
+    /// `isBot` is optional in JSON (older builds never send it) and is only written when true, so a human
+    /// player's encoding is unchanged.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(PlayerID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        avatar = try c.decode(String.self, forKey: .avatar)
+        colorIndex = try c.decode(Int.self, forKey: .colorIndex)
+        isBot = try c.decodeIfPresent(Bool.self, forKey: .isBot) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(avatar, forKey: .avatar)
+        try c.encode(colorIndex, forKey: .colorIndex)
+        if isBot { try c.encode(true, forKey: .isBot) }
     }
 }
 

@@ -13,3 +13,24 @@ public extension HostSession {
                            games: games.filter { $0.info.minPlayers == 1 }, maxPlayers: 1)
     }
 }
+
+public extension HostSession {
+    /// An offline session against computer players: `me` plus `opponents` bots at `skill`, on a private
+    /// in-memory transport. No radio is used and the Local Network permission is never requested, so it works in
+    /// airplane mode. Returns `nil` if `game` has no bots or `opponents` is outside its `BotSupport.opponents`.
+    ///
+    /// The game is preselected; call `startGame()`. `playAgain()` is a rematch against the same opponents.
+    static func vsComputer(me: PlayerInfo, game: AnyGame, opponents: Int, skill: BotSkill,
+                           sessionName: String? = nil) -> HostSession? {
+        guard game.supportsBots, let support = game.info.botSupport, support.opponents.contains(opponents),
+              opponents + 1 <= PlayerPalette.count else { return nil }
+        let network = InMemoryNetwork()
+        let transport = network.addPeer(named: "computer-\(me.id.rawValue)")
+        let session = HostSession(transport: transport, me: me, sessionName: sessionName ?? "\(game.info.title) vs computer",
+                                  games: [game], maxPlayers: opponents + 1, reconnectGrace: 0)
+        session.isVsComputer = true
+        for _ in 0..<opponents { session.addBot(skill: skill) }
+        session.selectGame(game.id)
+        return session
+    }
+}
