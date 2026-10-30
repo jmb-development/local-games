@@ -91,6 +91,7 @@ struct ReflexSimonView: View {
                 .accessibilityLabel(Text(ReflexText.colourName(pad)))
             }
         }
+        .aspectRatio(1, contentMode: .fit)
         .frame(maxWidth: 360)
     }
 
