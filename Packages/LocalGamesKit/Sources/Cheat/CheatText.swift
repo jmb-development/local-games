@@ -27,7 +27,12 @@ enum CheatText {
     }
 
     /// The hand's action button: "Play 2 as Sevens", "Play 1 as an Ace", or a hint when nothing is picked.
-    static func playButton(selected: Int, rank: Rank) -> String {
+    /// Off turn it doesn't name a rank (yours will be a different one).
+    static func playButton(selected: Int, rank: Rank, isMyPlay: Bool = true) -> String {
+        if !isMyPlay {
+            if selected > Cheat.maxCardsPerPlay { return "Too many — pick up to \(Cheat.maxCardsPerPlay)" }
+            return selected == 0 ? "Wait for your turn" : "Play \(selected) on your turn"
+        }
         switch selected {
         case 0: return "Pick cards to play as \(rank.pluralName)"
         case 1: return "Play 1 as \(article(rank)) \(rank.name)"

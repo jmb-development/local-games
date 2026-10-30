@@ -4,6 +4,9 @@ import GameCore
 /// Display text and layout numbers for the Memory Match screen. Pure Swift so it is tested on Linux;
 /// `MemoryMatchView` only arranges what this returns.
 public enum MemoryMatchPresentation {
+    /// Seconds a card takes to flip over (the faces swap half-way, when it is edge-on).
+    public static let cardFlipDuration: Double = 0.4
+
     /// What the turn banner says.
     public enum Banner: Hashable, Sendable {
         case myTurn(firstCardUp: Bool, solo: Bool)

@@ -73,7 +73,8 @@ extension Cheat {
         let liar: PlayerID? = lied ? last.player : nil
         let taker = liar ?? caller
         let pileSize = state.pile.count
-        state.hands[taker, default: []].append(contentsOf: state.pile)
+        // Both the player being judged and the caller are still seated (a departure resolves the window first).
+        state.hands[taker]?.append(contentsOf: state.pile)
         state.pile = []
         state.pendingPlay = []
         state.lastPlay?.wasCalled = true

@@ -229,12 +229,29 @@ extension CrazyEights {
         }
     }
 
+    private struct RankEntry {
+        let id: PlayerID
+        /// Sort key: -1 for the winner, otherwise cards left (fewer is better).
+        let key: Int
+        let cards: Int
+        let seat: Int
+    }
+
     static func makeResult(_ state: State) -> GameResult {
-        // Remaining players: the winner first, then fewest cards; seat order breaks ties for listing only.
-        let entries = state.seats.enumerated().map { seat, id -> (id: PlayerID, key: Int, cards: Int, seat: Int) in
-            let cards = state.hands[id]?.count ?? 0
-            return (id, id == state.winner ? -1 : cards, cards, seat)
-        }.sorted { a, b in a.key != b.key ? a.key < b.key : a.seat < b.seat }
+        // The winner keeps first place even if they left during the celebration.
+        var ranked = state.seats
+        if let winner = state.winner, !ranked.contains(winner) { ranked.insert(winner, at: 0) }
+
+        // Winner first, then fewest cards; seat order breaks ties for listing only.
+        var entries: [RankEntry] = []
+        for (seat, id) in ranked.enumerated() {
+            let cards: Int = state.hands[id]?.count ?? 0
+            let key: Int = id == state.winner ? -1 : cards
+            entries.append(RankEntry(id: id, key: key, cards: cards, seat: seat))
+        }
+        entries.sort { (a: RankEntry, b: RankEntry) -> Bool in
+            a.key != b.key ? a.key < b.key : a.seat < b.seat
+        }
 
         var standings: [PlayerStanding] = []
         var rank = 0
@@ -244,7 +261,7 @@ extension CrazyEights {
             standings.append(PlayerStanding(playerID: e.id, rank: rank, detail: cardsLeftText(e.cards)))
         }
         let departedRank = entries.count + 1
-        for id in state.departed {
+        for id in state.departed where !ranked.contains(id) {
             standings.append(PlayerStanding(playerID: id, rank: departedRank, detail: "Left the game"))
         }
         return GameResult(standings: standings, headline: headline(state, standings: standings))

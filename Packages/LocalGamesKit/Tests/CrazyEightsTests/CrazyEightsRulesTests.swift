@@ -154,6 +154,7 @@ final class CrazyEightsRulesTests: XCTestCase {
     func testDrawThenPlayTheDrawnCard() throws {
         var s = craftedState(hands: ["2C 3C", "4D 5D"], top: "9H", drawPile: "KH 7S")
         let ava = s.seats[0], ben = s.seats[1]
+        let before = allCards(s)
         XCTAssertTrue(C8.privateView(s, for: ava).playable.isEmpty)
         XCTAssertTrue(C8.privateView(s, for: ava).canDraw)
         XCTAssertFalse(C8.privateView(s, for: ava).canPass)
@@ -177,7 +178,7 @@ final class CrazyEightsRulesTests: XCTestCase {
         XCTAssertEqual(C8.publicView(s).currentPlayer, ben)
         XCTAssertFalse(C8.publicView(s).currentPlayerHasDrawn)
         XCTAssertFalse(C8.privateView(s, for: ben).hasDrawnThisTurn)
-        assertConserved(s)
+        XCTAssertEqual(allCards(s), before)
     }
 
     func testAfterDrawingOnlyTheDrawnCardMayBePlayed() throws {
@@ -207,6 +208,7 @@ final class CrazyEightsRulesTests: XCTestCase {
     func testDrawUnplayableEndsTheTurnAutomatically() throws {
         var s = craftedState(hands: ["2C 3C", "4D 5D"], top: "9H", drawPile: "7S KH")
         let ava = s.seats[0], ben = s.seats[1]
+        let before = allCards(s)
         let effects = try act(&s, .draw, as: ava)                          // 7♠ does not match 9♥
         XCTAssertEqual(effects, [.haptic(.light, players: [ben])])
         XCTAssertEqual(C8.publicView(s).currentPlayer, ben)
@@ -215,7 +217,7 @@ final class CrazyEightsRulesTests: XCTestCase {
         XCTAssertTrue(C8.privateView(s, for: ava).playable.isEmpty)
         XCTAssertFalse(C8.privateView(s, for: ben).hasDrawnThisTurn, "Ben starts fresh")
         XCTAssertTrue(C8.privateView(s, for: ben).canDraw)
-        assertConserved(s)
+        XCTAssertEqual(allCards(s), before)
     }
 
     func testReshuffleWhenDrawPileIsEmpty() throws {
