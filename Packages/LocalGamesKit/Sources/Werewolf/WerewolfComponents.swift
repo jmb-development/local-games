@@ -224,8 +224,8 @@ struct NightSky: View {
                            center: UnitPoint(x: 0.8, y: 0.12), startRadius: 4, endRadius: 220)
             Canvas { context, size in
                 for star in Self.stars {
-                    let rect = CGRect(x: star.x * size.width, y: star.y * size.height,
-                                      width: star.size, height: star.size)
+                    let rect = CGRect(x: CGFloat(star.x) * size.width, y: CGFloat(star.y) * size.height,
+                                      width: CGFloat(star.size), height: CGFloat(star.size))
                     context.fill(Path(ellipseIn: rect), with: .color(.white.opacity(star.alpha)))
                 }
             }
