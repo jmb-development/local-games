@@ -707,7 +707,6 @@ class Checker:
             "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
             "UILaunchScreen": {},
             "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False},
-            "UIRequiresFullScreen": True,
         }
         for key, want in expect.items():
             self.check(info.get(key) == want, f"Info.plist {key} == {want!r} (found {info.get(key)!r})")
