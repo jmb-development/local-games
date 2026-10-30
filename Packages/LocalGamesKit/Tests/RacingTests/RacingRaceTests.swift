@@ -96,6 +96,10 @@ final class RacingRaceTests: XCTestCase {
             XCTAssertEqual(result.standings.count, players, name)
             XCTAssertEqual(result.standings.map(\.rank), Array(1...players), name)
             XCTAssertEqual(sim.publicView().phase, .finished)
+            XCTAssertNil(sim.scheduledTick, "a tick-rate game never needs scheduled ticks")
+            XCTAssertFalse(sim.effects.contains { if case .scheduleTick = $0 { return true }; return false })
+            try sim.fireScheduledTick()   // no-op
+            XCTAssertNotNil(sim.result)
             // The autopilot gets everyone round: all finished, in finish-time order.
             let times = result.standings.map { sim.racer($0.playerID).finishTime }
             XCTAssertFalse(times.contains(nil), name)

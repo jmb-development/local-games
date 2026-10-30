@@ -26,32 +26,40 @@ func centerlinePath(_ track: Track) -> Path {
 /// The race world for one frame: grass, road with kerbs and lane dashes, the chequered start line and the cars,
 /// drawn around the camera at a zoom that shows about a quarter of the lap.
 struct RaceWorldView: View {
-    let frame: RaceFrame
+    let scene: RaceFrame
     let me: PlayerID
     let players: [PlayerInfo]
 
     var body: some View {
+        let scene = self.scene, me = self.me, players = self.players
         Canvas { ctx, size in
-            let track = RaceTracks.track(frame.trackID)
-            let viewSize = Vec2(size)
-            let scale = RaceCamera.scale(viewSize: viewSize, trackLength: track.length)
-            drawWorld(&ctx, size: size, track: track, scale: scale)
-            let cars = frame.view.cars.sorted { a, b in a.id != me && b.id == me }   // mine on top
-            for car in cars {
-                let screen = RaceCamera.toScreen(car.position, camera: frame.camera, scale: scale, viewSize: viewSize)
-                guard screen.x > -60, screen.y > -60, screen.x < viewSize.x + 60, screen.y < viewSize.y + 60 else { continue }
-                drawCar(&ctx, car: car, at: screen.cgPoint, scale: scale)
-            }
+            RaceRenderer.draw(&ctx, size: size, scene: scene, me: me, players: players)
+        }
+    }
+}
+
+/// Stateless drawing routines (no view state, no actor isolation) used by `RaceWorldView`'s `Canvas`.
+enum RaceRenderer {
+    static func draw(_ ctx: inout GraphicsContext, size: CGSize, scene: RaceFrame, me: PlayerID, players: [PlayerInfo]) {
+        let track = RaceTracks.track(scene.trackID)
+        let viewSize = Vec2(size)
+        let scale = RaceCamera.scale(viewSize: viewSize, trackLength: track.length)
+        drawWorld(&ctx, size: size, track: track, camera: scene.camera, scale: scale)
+        let cars = scene.view.cars.sorted { a, b in a.id != me && b.id == me }   // mine on top
+        for car in cars {
+            let screen = RaceCamera.toScreen(car.position, camera: scene.camera, scale: scale, viewSize: viewSize)
+            guard screen.x > -60, screen.y > -60, screen.x < viewSize.x + 60, screen.y < viewSize.y + 60 else { continue }
+            drawCar(&ctx, car: car, at: screen.cgPoint, scale: scale, player: players.first(where: { $0.id == car.id }),
+                    isMe: car.id == me)
         }
     }
 
-    private func drawWorld(_ ctx: inout GraphicsContext, size: CGSize, track: Track, scale: Double) {
+    static func drawWorld(_ ctx: inout GraphicsContext, size: CGSize, track: Track, camera: Vec2, scale: Double) {
         ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(RaceColors.grass))
         var world = ctx
         world.translateBy(x: size.width / 2, y: size.height / 2)
         world.scaleBy(x: scale, y: scale)
-        world.translateBy(x: -frame.camera.x, y: -frame.camera.y)
-
+        world.translateBy(x: -camera.x, y: -camera.y)
         // Mown stripes in the grass give a sense of speed.
         if let bounds = track.bounds?.expanded(by: 600) {
             var stripes = Path()
@@ -75,7 +83,7 @@ struct RaceWorldView: View {
     }
 
     /// A two-row chequered strip across the road at the start/finish line.
-    private func drawStartLine(_ world: inout GraphicsContext, track: Track) {
+    static func drawStartLine(_ world: inout GraphicsContext, track: Track) {
         let pose = track.pose(atDistance: 0)
         var line = world
         line.translateBy(x: pose.position.x, y: pose.position.y)
@@ -94,8 +102,8 @@ struct RaceWorldView: View {
         line.fill(black, with: .color(.black))
     }
 
-    private func drawCar(_ ctx: inout GraphicsContext, car: Racing.CarView, at point: CGPoint, scale: Double) {
-        let player = players.first { $0.id == car.id }
+    static func drawCar(_ ctx: inout GraphicsContext, car: Racing.CarView, at point: CGPoint, scale: Double,
+                        player: PlayerInfo?, isMe: Bool) {
         let color = player.map { Color(player: $0) } ?? .gray
         let length = CGFloat(max(26 * scale, 20)), width = CGFloat(max(15 * scale, 12))
         let body = Path(roundedRect: CGRect(x: -length / 2, y: -width / 2, width: length, height: width),
@@ -109,14 +117,14 @@ struct RaceWorldView: View {
         shadow.translateBy(x: 2, y: 3)
         shadow.fill(body, with: .color(.black.opacity(0.3)))
         carCtx.fill(body, with: .color(color))
-        carCtx.stroke(body, with: .color(.white.opacity(0.85)), lineWidth: car.id == me ? 2.5 : 1.5)
+        carCtx.stroke(body, with: .color(.white.opacity(0.85)), lineWidth: isMe ? 2.5 : 1.5)
         let windscreen = Path(roundedRect: CGRect(x: length * 0.08, y: -width * 0.32, width: length * 0.2, height: width * 0.64),
                               cornerRadius: 2)
         carCtx.fill(windscreen, with: .color(.black.opacity(0.5)))
 
         // Emoji and name stay upright.
         ctx.draw(Text(player?.avatar ?? "🚗").font(.system(size: max(10, width * 0.75))), at: point)
-        let label = car.id == me ? "You" : (player?.name ?? "")
+        let label = isMe ? "You" : (player?.name ?? "")
         guard !label.isEmpty else { return }
         let text = ctx.resolve(Text(label).font(.caption2.weight(.bold)).foregroundStyle(.white))
         let textSize = text.measure(in: CGSize(width: 120, height: 30))
@@ -152,7 +160,7 @@ struct RaceMinimap: View {
                 let p = toMini(car.position)
                 let r: CGFloat = car.id == me ? 6 : 4
                 let dot = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
-                let color = players.first { $0.id == car.id }.map { Color(player: $0) } ?? .gray
+                let color = players.first(where: { $0.id == car.id }).map { Color(player: $0) } ?? Color.gray
                 ctx.fill(dot, with: .color(color))
                 if car.id == me { ctx.stroke(dot, with: .color(.white), lineWidth: 2) }
             }

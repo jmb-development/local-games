@@ -9,7 +9,7 @@ struct RaceHUD: View {
     let context: GameViewContext<Racing>
     /// False while my car is on the grass (shows a hint).
     let onRoad: Bool
-    @State private var flash: String?
+    @State private var flash: String? = nil
     @State private var flashID = 0
 
     private var closingTotal: Double { Double(Racing.closingSteps) * Racing.dt }
@@ -54,6 +54,7 @@ struct RaceHUD: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.7), value: flashID)
         .animation(.smooth, value: onRoad)
         .animation(.smooth, value: view.phase)
+        .animation(.smooth, value: view.raceTime < 1)
         .onChange(of: mine?.lap ?? 0) { old, new in
             guard new > old, new < view.laps else { return }
             showFlash(new == view.laps - 1 ? "🔔 Final lap!" : "Lap \(new + 1)!")
@@ -91,11 +92,11 @@ struct RaceHUD: View {
                 .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
                 .transition(.scale(scale: 1.6).combined(with: .opacity))
         } else if let mine, let time = mine.finishTime {
+            let othersRacing = view.cars.contains(where: { !$0.isFinished })
             ZStack {
                 if mine.place == 1 && !context.isSolo { ConfettiView(count: 120, seed: 3) }
                 FinishCard(place: mine.place, time: time, bestLap: context.privateView.bestLap, isSolo: context.isSolo,
-                           closing: view.cars.contains { !$0.isFinished } ? view.closing : nil,
-                           closingTotal: closingTotal)
+                           closing: othersRacing ? view.closing : nil, closingTotal: closingTotal)
             }
             .transition(.scale(scale: 0.8).combined(with: .opacity))
         }
@@ -214,11 +215,18 @@ private struct FinishCard: View {
     let closing: Double?
     let closingTotal: Double
 
+    private var title: String {
+        if isSolo { return "Finished!" }
+        return place == 1 ? "You win!" : "You came \(RaceFormat.ordinal(place))!"
+    }
+
+    private var icon: String { isSolo ? "⏱️" : (place == 1 ? "🏆" : "🏁") }
+
     var body: some View {
         VStack(spacing: 10) {
-            Text(isSolo ? "⏱️" : (place == 1 ? "🏆" : "🏁"))
+            Text(icon)
                 .font(.system(size: 60))
-            Text(isSolo ? "Finished!" : (place == 1 ? "You win!" : "You came \(RaceFormat.ordinal(place))!"))
+            Text(title)
                 .font(.title.weight(.heavy))
             Text("Time \(RaceFormat.time(time))")
                 .font(.title3.weight(.bold).monospacedDigit())

@@ -185,9 +185,13 @@ final class RaceClientTests: XCTestCase {
         XCTAssertNotEqual(frame.view.car(me)!.position, mine.position, "my car is predicted ahead of the snapshot")
         XCTAssertLessThan(frame.camera.distance(to: mine.position), 120, "the camera follows my car")
 
-        // Countdown / finished: no prediction, the snapshot is shown as-is.
-        let done = car(me, 5, 5, finish: 60)
-        client.receive(view(tick: 12, phase: .finished, cars: [done, car(other, 20, -520)]), at: 2)
+        // After my finish the car keeps being predicted, coasting hands-off like the host does.
+        let done = car(me, pose.position.x, pose.position.y, heading: pose.heading, speed: 200, finish: 60)
+        client.receive(view(tick: 12, cars: [done, car(other, 20, -520)]), at: 1.2)
+        XCTAssertTrue(client.predictor.isActive)
+        XCTAssertEqual(client.predictor.history.last?.input, CarInput.none)
+        // Race over: no prediction, the snapshot is shown as-is.
+        client.receive(view(tick: 13, phase: .finished, cars: [done, car(other, 20, -520)]), at: 2)
         XCTAssertFalse(client.predictor.isActive)
         // A different track resets the buffer.
         client.receive(view(tick: 3, phase: .countdown, cars: [car(me, 1, 1)], trackID: 2), at: 3)
