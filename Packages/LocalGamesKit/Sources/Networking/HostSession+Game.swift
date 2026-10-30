@@ -1,0 +1,310 @@
+import Foundation
+import GameCore
+
+/// Book-keeping for one running match on the host.
+@MainActor
+final class HostMatch {
+    let game: AnyGame
+    let runtime: any HostGameRuntime
+    /// Seat order at the start; never changes during the match.
+    let players: [PlayerInfo]
+    /// Players still connected.
+    var active: Set<PlayerID>
+    var lastPublic: Data?
+    var lastPrivate: [PlayerID: Data] = [:]
+    var localRuntime: (any ClientGameRuntime)?
+    var tickLoop: Task<Void, Never>?
+    var scheduledTick: Task<Void, Never>?
+    var scheduledTickDelay: TimeInterval?
+    var scheduledTickGeneration = 0
+    var isFinished = false
+
+    init(game: AnyGame, runtime: any HostGameRuntime, players: [PlayerInfo]) {
+        self.game = game
+        self.runtime = runtime
+        self.players = players
+        self.active = Set(players.map(\.id))
+    }
+
+    func cancelTimers() {
+        tickLoop?.cancel()
+        tickLoop = nil
+        scheduledTick?.cancel()
+        scheduledTick = nil
+        scheduledTickDelay = nil
+    }
+}
+
+/// Where an input came from, so rejections go back to the right place.
+enum InputSource {
+    case host
+    case peer(PeerID)
+    case system
+}
+
+extension HostSession {
+    // MARK: - Test / debug hooks
+
+    /// Applies a `.tick(elapsed:)` to the running match immediately (tests).
+    public func debugTick(elapsed: TimeInterval) {
+        pump.perform { [weak self] in self?.apply(.tick(elapsed: elapsed), source: .system) }
+    }
+
+    /// The delay of the pending `.scheduleTick`, if one is waiting.
+    public var debugPendingTick: TimeInterval? { match?.scheduledTickDelay }
+
+    /// Fires the pending scheduled tick now (with its scheduled delay as `elapsed`) instead of waiting.
+    public func debugFireScheduledTick() {
+        guard let m = match, let delay = m.scheduledTickDelay else { return }
+        let generation = m.scheduledTickGeneration
+        m.scheduledTick?.cancel()
+        pump.perform { [weak self] in self?.fireScheduledTick(m, generation: generation, elapsed: delay) }
+    }
+
+    /// Full host-side state of the current (or just finished) match as JSON, for debugging; `nil` in the lobby.
+    public func debugStateData() -> Data? { try? match?.runtime.stateData() }
+
+    // MARK: - Match lifecycle
+
+    func beginMatch(game: AnyGame, seed: UInt64) {
+        endMatch()
+        let players = lobby.players
+        let runtime = game.makeHostRuntime(players: players, seed: seed)
+        let m = HostMatch(game: game, runtime: runtime, players: players)
+        let local: any ClientGameRuntime
+        viewSeq += 1
+        let seq = viewSeq
+        var initial: [(PeerID, Data)] = []
+        do {
+            let pub = try runtime.publicViewData()
+            m.lastPublic = pub
+            var mine: Data?
+            for p in players {
+                let priv = try runtime.privateViewData(for: p.id)
+                m.lastPrivate[p.id] = priv
+                if p.id == me.id { mine = priv } else if let peer = peerOfPlayer[p.id] { initial.append((peer, priv)) }
+            }
+            local = try game.makeClientRuntime(me: me.id, players: players, isHost: true,
+                                               publicView: pub, privateView: mine ?? Data())
+            lobby.isGameInProgress = true
+            publishLobby()
+            send(.startGame(gameID: game.id, seed: seed, players: players), to: initial.map(\.0))
+            for (peer, priv) in initial {
+                send(.initialViews(publicView: pub, privateView: priv, seq: seq), to: [peer])
+            }
+        } catch {
+            NetworkLog.log("host: could not start \(game.id): \(error)")
+            feedback.toast("Couldn't start \(game.info.title)", style: .error)
+            return
+        }
+        local.sendAction = { [weak self, weak m] data in
+            guard let self, let m else { return }
+            self.pump.perform { [weak self] in
+                guard let self, self.match === m else { return }
+                self.apply(.action(data, from: self.me.id), source: .host)
+            }
+        }
+        m.localRuntime = local
+        match = m
+        phase = .playing(game: game, runtime: local)
+        deliverLocal(m, publicView: nil, privateView: nil)   // lets protocol games emit their first auto actions
+        if let result = runtime.result {
+            finish(m, result: result)
+            return
+        }
+        startTickLoop(m)
+    }
+
+    /// Stops and forgets the running match without announcing anything.
+    func endMatch() {
+        guard let m = match else { return }
+        m.isFinished = true
+        m.cancelTimers()
+        m.localRuntime?.sendAction = { _ in }
+        match = nil
+    }
+
+    func finish(_ m: HostMatch, result: GameResult) {
+        guard !m.isFinished else { return }
+        if m.game.info.sendsViewsUnreliably { broadcastViews(m, force: true) }  // final views reliably
+        m.isFinished = true
+        m.cancelTimers()
+        m.localRuntime?.sendAction = { _ in }
+        send(.gameOver(result), to: activePeers(m))
+        phase = .gameOver(game: m.game, result: result)
+        lobby.isGameInProgress = false
+        publishLobby()
+    }
+
+    func activePeers(_ m: HostMatch) -> [PeerID] {
+        m.players.compactMap { m.active.contains($0.id) ? peerOfPlayer[$0.id] : nil }
+    }
+
+    // MARK: - Inputs
+
+    func receiveAction(_ data: Data, seq: Int, from peer: PeerID) {
+        guard let pid = playerOfPeer[peer] else {
+            NetworkLog.log("host: action from \(peer), who never said hello; ignored")
+            return
+        }
+        guard let m = match, !m.isFinished, m.active.contains(pid) else { return }
+        if let last = lastActionSeq[peer], seq <= last {
+            NetworkLog.log("host: duplicate action seq \(seq) from \(peer); ignored")
+            return
+        }
+        lastActionSeq[peer] = seq
+        apply(.action(data, from: pid), source: .peer(peer))
+    }
+
+    func playerLeftMatch(_ pid: PlayerID) {
+        guard let m = match, !m.isFinished, m.active.contains(pid) else { return }
+        m.active.remove(pid)
+        apply(.playerLeft(pid), source: .system)
+        guard match === m, !m.isFinished else { return }
+        // Nobody left to play with: end it rather than leave the host stuck.
+        let needed = m.game.info.minPlayers > 1 ? 2 : 1
+        if m.active.count < needed {
+            let standings = m.players.map { PlayerStanding(playerID: $0.id, rank: m.active.contains($0.id) ? 1 : 2) }
+            finish(m, result: GameResult(standings: standings, headline: "Everyone else left"))
+        }
+    }
+
+    /// Runs one input through the reducer, then views, effects and the game-over check.
+    func apply(_ input: GameInput<Data>, source: InputSource) {
+        guard let m = match, !m.isFinished else { return }
+        let effects: [GameEffect]
+        do {
+            effects = try m.runtime.apply(input)
+        } catch let error as GameError {
+            reject(error.message, source: source, match: m)
+            return
+        } catch is DecodingError {
+            NetworkLog.log("host: malformed action ignored")
+            return
+        } catch {
+            NetworkLog.log("host: reducer error \(error)")
+            reject("That didn't work", source: source, match: m)
+            return
+        }
+        broadcastViews(m)
+        for effect in effects { deliver(effect, match: m) }
+        if let result = m.runtime.result { finish(m, result: result) }
+    }
+
+    private func reject(_ message: String, source: InputSource, match m: HostMatch) {
+        switch source {
+        case .host:
+            m.localRuntime?.actionRejected(message)
+            feedback.toast(message, style: .error)
+        case let .peer(peer):
+            send(.actionRejected(message: message), to: [peer])
+        case .system:
+            NetworkLog.log("host: system input rejected: \(message)")
+        }
+    }
+
+    // MARK: - Views
+
+    /// Sends each changed private view, then the public view if it changed (private first, so a client never
+    /// sees a new public view paired with a stale private one). `force` resends everything reliably.
+    func broadcastViews(_ m: HostMatch, force: Bool = false) {
+        viewSeq += 1
+        let seq = viewSeq
+        let mode: SendMode = m.game.info.sendsViewsUnreliably && !force ? .unreliable : .reliable
+        var localPriv: Data?, localPub: Data?
+        for p in m.players where m.active.contains(p.id) {
+            guard let priv = try? m.runtime.privateViewData(for: p.id) else {
+                NetworkLog.log("host: could not encode private view for \(p.id)")
+                continue
+            }
+            let changed = priv != m.lastPrivate[p.id]
+            m.lastPrivate[p.id] = priv
+            if p.id == me.id {
+                if changed { localPriv = priv }
+            } else if changed || force, let peer = peerOfPlayer[p.id] {
+                send(.privateView(priv, seq: seq), to: [peer], mode: mode)
+            }
+        }
+        if let pub = try? m.runtime.publicViewData() {
+            let changed = pub != m.lastPublic
+            m.lastPublic = pub
+            if changed { localPub = pub }
+            if changed || force { send(.publicView(pub, seq: seq), to: activePeers(m), mode: mode) }
+        } else {
+            NetworkLog.log("host: could not encode public view")
+        }
+        if localPub != nil || localPriv != nil { deliverLocal(m, publicView: localPub, privateView: localPriv) }
+    }
+
+    /// Feeds the host's own runtime and queues any auto actions it returns.
+    func deliverLocal(_ m: HostMatch, publicView: Data?, privateView: Data?) {
+        guard let local = m.localRuntime else { return }
+        do {
+            for action in try local.receive(publicView: publicView, privateView: privateView) {
+                local.sendAction(action)
+            }
+        } catch {
+            NetworkLog.log("host: local runtime rejected views: \(error)")
+        }
+    }
+
+    // MARK: - Effects and time
+
+    func deliver(_ effect: GameEffect, match m: HostMatch) {
+        switch effect {
+        case let .scheduleTick(after):
+            scheduleTick(after: after, match: m)
+        case .announce:
+            send(.effect(effect), to: activePeers(m))
+            surface(effect)
+        case let .haptic(_, players):
+            let targets = (players.isEmpty ? m.players.map(\.id) : players).filter { m.active.contains($0) }
+            if targets.contains(me.id) { surface(effect) }
+            send(.effect(effect), to: targets.compactMap { $0 == me.id ? nil : peerOfPlayer[$0] })
+        }
+    }
+
+    private func scheduleTick(after: TimeInterval, match m: HostMatch) {
+        m.scheduledTick?.cancel()
+        m.scheduledTickGeneration += 1
+        let generation = m.scheduledTickGeneration
+        let delay = max(0, after)
+        m.scheduledTickDelay = delay
+        let start = ContinuousClock.now
+        m.scheduledTick = Task { [weak self, weak m] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, let m else { return }
+            let elapsed = (ContinuousClock.now - start).timeInterval
+            self.pump.perform { [weak self] in self?.fireScheduledTick(m, generation: generation, elapsed: elapsed) }
+        }
+    }
+
+    func fireScheduledTick(_ m: HostMatch, generation: Int, elapsed: TimeInterval) {
+        guard match === m, !m.isFinished, m.scheduledTickGeneration == generation, m.scheduledTickDelay != nil else { return }
+        m.scheduledTickDelay = nil
+        m.scheduledTick = nil
+        apply(.tick(elapsed: elapsed), source: .system)
+    }
+
+    /// Real-time games: deliver `.tick` at `tickRate`, with the actually measured elapsed time.
+    private func startTickLoop(_ m: HostMatch) {
+        guard let rate = m.game.info.tickRate, rate > 0 else { return }
+        let interval = 1.0 / rate
+        m.tickLoop = Task { [weak self, weak m] in
+            let clock = ContinuousClock()
+            var last = clock.now
+            var next = last
+            while !Task.isCancelled {
+                next = next.advanced(by: .seconds(interval))
+                try? await Task.sleep(until: next, clock: .continuous)
+                guard !Task.isCancelled, let self, let m, self.match === m, !m.isFinished else { return }
+                let now = clock.now
+                let elapsed = (now - last).timeInterval
+                last = now
+                // After a long suspension (app backgrounded) don't fire a burst of catch-up ticks.
+                if (now - next).timeInterval > interval * 3 { next = now }
+                self.pump.perform { [weak self] in self?.apply(.tick(elapsed: elapsed), source: .system) }
+            }
+        }
+    }
+}
