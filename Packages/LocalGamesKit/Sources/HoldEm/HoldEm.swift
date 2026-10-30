@@ -11,6 +11,8 @@ public enum HoldEm: GameDefinition {
     static var configuration: Configuration = .standard
 
     static let autoDealDelay: TimeInterval = 4
+    /// The first hand deals itself after this long (time to look at the table); the host can deal sooner.
+    static let firstDealDelay: TimeInterval = 8
     static let handCompleteDelay: TimeInterval = 6
     static let protocolStallTimeout: TimeInterval = 60
     static let verificationStallTimeout: TimeInterval = 30
@@ -160,9 +162,9 @@ public enum HoldEm: GameDefinition {
         rules: """
         Everyone starts with 1,000 chips. Each hand you get two private cards, and five shared cards are dealt face up in the middle: three (the flop), then one (the turn), then one more (the river). Your hand is the best five cards out of your two plus the five on the table.
 
-        Before the cards come out, the two players after the dealer button post the small and big blinds. Then, in turn, you can fold (give up the hand), check (pass when there is nothing to call), call (match the current bet), raise (a raise must be at least as big as the last raise), or go all-in. There is a round of betting before the flop and after each new card.
+        Before the cards come out, the two players after the dealer button post the small and big blinds. Then, in turn, you can fold (give up the hand), check (pass when there is nothing to call), call (match the current bet), raise (a raise must be at least as big as the last raise), or go all-in. There is a round of betting before the flop and after each new card. You have a minute to act; if time runs out you check, or fold if there is a bet to you.
 
-        If everyone else folds, the last player in wins the pot without showing. Otherwise the players still in reveal their cards at the showdown and the best hand wins: royal flush, straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card. If someone is all-in, side pots make sure they can only win what they put in from each opponent.
+        If everyone else folds, the last player in wins the pot without showing. When everyone left is all-in, the hands are turned face up and the board is dealt out one card at a time. Otherwise the players still in reveal their cards at the showdown and the best hand wins: royal flush, straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card. If someone is all-in, side pots make sure they can only win what they put in from each opponent.
 
         Blinds start at 10/20 and go up every 10 hands. Run out of chips and you are out. The last player with chips wins the tournament; if the host ends the game early, the biggest stack wins.
 
@@ -178,10 +180,19 @@ public enum HoldEm: GameDefinition {
         var rng = GameRNG(seed: seed)
         let tag = String(rng.next(), radix: 36)
         let ids = players.map(\.id)
-        return State(rng: rng, group: configuration.group, tableTag: tag, hostID: ids.first ?? PlayerID("host"),
-                     order: ids,
-                     names: Dictionary(players.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
-                     table: BettingTable(players: ids))
+        var state = State(rng: rng, group: configuration.group, tableTag: tag, hostID: ids.first ?? PlayerID("host"),
+                          order: ids,
+                          names: Dictionary(players.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
+                          table: BettingTable(players: ids))
+        state.timer = .autoDeal
+        state.headline = "The first hand is dealt in a moment"
+        return state
+    }
+
+    /// Starts the first hand's countdown (the session runs this right after `initialState`).
+    public static func initialEffects(_ state: State) -> [GameEffect] {
+        state.phase == .waiting && state.handNumber == 0 && state.timer == .autoDeal
+            ? [.scheduleTick(after: firstDealDelay)] : []
     }
 
     // MARK: Reducer
@@ -205,6 +216,10 @@ public enum HoldEm: GameDefinition {
             case .deal:
                 guard from == state.hostID else { throw GameError("Only the host can deal") }
                 guard state.phase == .waiting else { throw GameError("A hand is already being played") }
+                let satOut = sittingOut(state)
+                if state.table.playable.count < 2 && !satOut.isEmpty {
+                    throw GameError("Waiting for \(joinNames(satOut.map { name(state, $0) })) to sit back in — or end the game")
+                }
                 return startHand(&state)
             case .endGame:
                 guard from == state.hostID else { throw GameError("Only the host can end the game") }
@@ -252,7 +267,9 @@ public enum HoldEm: GameDefinition {
         let pots = table.pots()
         let timer: TimerView?
         switch (state.phase, state.timer) {
-        case (.waiting, .autoDeal?): timer = TimerView(label: "Next hand", seconds: autoDealDelay)
+        case (.waiting, .autoDeal?):
+            timer = state.handNumber == 0 ? TimerView(label: "First hand", seconds: firstDealDelay)
+                : TimerView(label: "Next hand", seconds: autoDealDelay)
         case (.handComplete, .handComplete?): timer = TimerView(label: "Checking the deal", seconds: handCompleteDelay)
         case (_, .actionClock?) where actorSeat != nil: timer = TimerView(label: "Time to act", seconds: actionClock)
         default: timer = nil

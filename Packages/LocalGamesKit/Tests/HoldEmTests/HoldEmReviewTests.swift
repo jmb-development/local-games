@@ -36,6 +36,70 @@ final class HoldEmReviewTests: XCTestCase {
         XCTAssertEqual(d.state.phase, .waiting)
     }
 
+    /// Heads-up, a 60-second hiccup must not hand the tournament to the other player: the table waits for the
+    /// sat-out player to tap "Sit back in" (or for the host to end the game).
+    func testHeadsUpTableWaitsForASatOutPlayerToComeBack() throws {
+        var d = Driver(2, seed: 51)
+        let (ava, ben) = (d[0], d[1])
+        d.tamper = { player, action in
+            if player == ben, case .deck(.keyShare) = action { return .holeCardsReady(handID: "withheld") }
+            return action
+        }
+        try d.send(.deal, as: ava)
+        XCTAssertEqual(d.state.phase, .dealing)
+        try d.input(.tick(elapsed: HoldEm.protocolStallTimeout))
+        try d.input(.tick(elapsed: HoldEm.protocolStallTimeout))
+        XCTAssertFalse(d.state.isOver)
+        XCTAssertEqual(d.state.phase, .waiting)
+        XCTAssertNil(d.state.timer, "no automatic deal with one player")
+        XCTAssertEqual(d.view.headline, "Waiting for Ben to sit back in")
+        XCTAssertEqual(d.view.seat(ben)?.isSittingOut, true)
+        XCTAssertEqual(d.view.seats.map(\.chips), [1000, 1000])
+        XCTAssertThrowsError(try d.send(.deal, as: ava)) {
+            XCTAssertEqual(($0 as? GameError)?.message, "Waiting for Ben to sit back in — or end the game")
+        }
+        d.tamper = nil
+        let before = d.effects.count
+        try d.send(.sitIn, as: ben)
+        XCTAssertTrue(d.effects[before...].contains(.scheduleTick(after: HoldEm.autoDealDelay)))
+        XCTAssertEqual(d.view.timer?.label, "Next hand")
+        try d.input(.tick(elapsed: HoldEm.autoDealDelay))
+        XCTAssertEqual(d.state.phase, .preflop)
+        XCTAssertEqual(d.state.deck?.players, [ava.rawValue, ben.rawValue])
+        // If the sat-out player leaves for good instead, the other player wins.
+        var e = Driver(2, seed: 52)
+        let benAgain = e[1]
+        e.tamper = { player, action in
+            if player == benAgain, case .deck(.keyShare) = action { return .holeCardsReady(handID: "withheld") }
+            return action
+        }
+        try e.send(.deal, as: e[0])
+        try e.input(.tick(elapsed: HoldEm.protocolStallTimeout))
+        try e.input(.tick(elapsed: HoldEm.protocolStallTimeout))
+        XCTAssertFalse(e.state.isOver)
+        try e.leave(e[1])
+        XCTAssertEqual(HoldEm.result(e.state)?.winners, [e[0]])
+    }
+
+    /// A key share computed just before the hand moved on to publishing keys is dropped quietly (no toast on an
+    /// honest phone right after "Hand cancelled — a card didn't decrypt").
+    func testLateKeyShareDuringVerificationIsDroppedQuietly() throws {
+        var d = Driver(3, seed: 53)
+        try d.send(.deal, as: d[0])
+        try d.actPassively(times: 12)
+        XCTAssertEqual(d.state.phase, .handComplete)
+        d.paused = [d[2]]
+        try d.input(.tick(elapsed: HoldEm.handCompleteDelay))
+        XCTAssertEqual(d.state.phase, .verifying)
+        let before = try GameCoding.encode(d.state)
+        XCTAssertEqual(try HoldEm.reduce(&d.state, .action(.deck(.keyShare(card: 30, key: BigUInt(5))), from: d[1])), [])
+        XCTAssertEqual(try GameCoding.encode(d.state), before)
+        // Other out-of-phase steps are still refused with the protocol's message.
+        XCTAssertThrowsError(try HoldEm.reduce(&d.state, .action(.deck(.lockedDeck([])), from: d[1]))) {
+            XCTAssertEqual(($0 as? GameError)?.message, "That deck step is not expected now")
+        }
+    }
+
     // MARK: Action clock
 
     func testActionClockChecksOrFoldsForAnAbsentPlayer() throws {

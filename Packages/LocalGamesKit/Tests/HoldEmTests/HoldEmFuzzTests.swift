@@ -26,6 +26,8 @@ struct Harness {
     var recorded: [(hand: String?, phase: HoldEm.Phase, to: PlayerID?, json: String)] = []
     var recordViews = false
     var unexpected: [String] = []
+    /// The hand each `unexpected` entry happened in.
+    var unexpectedHands: [String?] = []
     let totalChips: Int
 
     init(_ count: Int, seed: UInt64) {
@@ -35,6 +37,7 @@ struct Harness {
         state = HoldEm.initialState(players: players, seed: seed)
         locals = Dictionary(uniqueKeysWithValues: players.map { ($0.id, HoldEm.makeLocalState(me: $0.id, players: players)) })
         totalChips = BettingTable.startingStack * count
+        for e in HoldEm.initialEffects(state) { if case let .scheduleTick(after) = e { scheduled = after } }
         broadcast()
     }
 
@@ -53,10 +56,10 @@ struct Harness {
             broadcast()
             return true
         } catch is GameError {
-            if (try! GameCoding.encode(state)) != before { unexpected.append("state changed by a rejected \(input)") }
+            if (try! GameCoding.encode(state)) != before { unexpected.append("state changed by a rejected \(input)"); unexpectedHands.append(nil) }
             return false
         } catch {
-            unexpected.append("non-GameError \(error) for \(input)")
+            unexpected.append("non-GameError \(error) for \(input)"); unexpectedHands.append(nil)
             return false
         }
     }
@@ -113,12 +116,16 @@ struct Harness {
                 for a in actions {
                     any = true
                     history[p.id, default: []].append(a)
-                    if !input(.action(a, from: p.id)) { unexpected.append("automatic \(short(a)) from \(p.id) rejected in \(state.phase)") }
+                    let hand = state.deck?.handID
+                    if !input(.action(a, from: p.id)) {
+                        unexpected.append("automatic \(short(a)) from \(p.id) rejected in \(state.phase)")
+                        unexpectedHands.append(hand)
+                    }
                 }
             }
             if !any { return }
         }
-        unexpected.append("autoActions did not converge")
+        unexpected.append("autoActions did not converge"); unexpectedHands.append(nil)
     }
 
     /// Invariants that must hold after every input.
@@ -174,7 +181,18 @@ final class HoldEmFuzzTests: XCTestCase {
     }
 
     /// A random betting action for the actor: mostly legal, sometimes slightly off (must be rejected cleanly).
-    func randomBet(_ legal: LegalActions, _ rng: inout GameRNG) -> HoldEm.Action {
+    func randomBet(_ legal: LegalActions, _ rng: inout GameRNG, calm: Bool = false) -> HoldEm.Action {
+        if calm {
+            // Mostly calls and small raises, rare folds and shoves: long tournaments where the blinds climb.
+            if legal.callAmount * 5 > legal.stack { return rng.int(in: 0...9) < 8 ? .fold : .call }
+            switch rng.int(in: 0...39) {
+            case 0...1: return .fold
+            case 2...3:
+                guard legal.canRaise, legal.minRaiseTo * 4 < legal.maxRaiseTo else { return legal.canCheck ? .check : .call }
+                return .raise(to: legal.minRaiseTo)
+            default: return legal.canCheck ? .check : .call
+            }
+        }
         switch rng.int(in: 0...19) {
         case 0...3: return .fold
         case 4...10: return legal.canCheck ? .check : .call
@@ -191,7 +209,8 @@ final class HoldEmFuzzTests: XCTestCase {
     }
 
     func randomAction(_ h: Harness, _ rng: inout GameRNG) -> HoldEm.Action {
-        switch rng.int(in: 0...10) {
+        switch rng.int(in: 0...11) {
+        case 11: return .sitIn
         case 0: return .fold
         case 1: return .check
         case 2: return .call
@@ -208,24 +227,31 @@ final class HoldEmFuzzTests: XCTestCase {
     }
 
     /// Random play (legal and illegal), replays, strangers, stalls, departures and every timer until the game ends.
-    func fuzz(players: Int, seed: UInt64, leaves: Bool, file: StaticString = #filePath, line: UInt = #line) {
+    func fuzz(players: Int, seed: UInt64, leaves: Bool, calm: Bool = false, maxSteps: Int = 6000,
+              file: StaticString = #filePath, line: UInt = #line) {
         var h = Harness(players, seed: seed)
         var rng = GameRNG(seed: seed &* 7919)
         var leavesLeft = leaves ? max(0, players - 2) : 0
+        // Hands in which a forged protocol message (random or replayed) was accepted: their audit may rightly fail.
+        var tainted: Set<String> = []
+        func forged(_ h: inout Harness, _ action: HoldEm.Action, as who: PlayerID) {
+            let hand = h.state.deck?.handID
+            if h.send(action, as: who), case .deck = action, let hand { tainted.insert(hand) }
+        }
         var steps = 0
-        while !h.state.isOver && steps < 6000 {
+        while !h.state.isOver && steps < maxSteps {
             steps += 1
             let roll = rng.int(in: 0...999)
             if let actor = h.view.actor, let legal = h.view.legal, roll < 700 {
-                _ = h.send(randomBet(legal, &rng), as: actor)
+                _ = h.send(randomBet(legal, &rng, calm: calm), as: actor)
             } else if roll < 760 {
                 let who = h[rng.int(in: 0...(players - 1))]
-                _ = h.send(randomAction(h, &rng), as: who)
+                forged(&h, randomAction(h, &rng), as: who)
             } else if roll < 800 {
                 // A duplicate or out-of-order protocol message (a replay of something sent earlier).
                 let who = h[rng.int(in: 0...(players - 1))]
                 if let old = h.history[who], !old.isEmpty, !h.departed.contains(who) {
-                    _ = h.send(old[rng.int(in: 0...(old.count - 1))], as: who)
+                    forged(&h, old[rng.int(in: 0...(old.count - 1))], as: who)
                 }
             } else if roll < 810 {
                 XCTAssertFalse(h.send(.check, as: PlayerID("stranger")), file: file, line: line)
@@ -243,10 +269,26 @@ final class HoldEmFuzzTests: XCTestCase {
                 // A phone finishes its audit of the last hand and reports it.
                 let who = h.live[rng.int(in: 0...(h.live.count - 1))]
                 let status = HoldEm.audit(deck)
-                if case .failed = status { XCTFail("honest hand failed its audit: \(status)", file: file, line: line) }
+                if case .failed = status, !tainted.contains(deck.handID) {
+                    XCTFail("honest hand failed its audit: \(status)", file: file, line: line)
+                }
                 _ = h.send(.verificationReport(handID: deck.handID, ok: status == .verified, culprits: []), as: who)
             } else if h.scheduled != nil && (h.view.actor == nil || roll > 990) {
                 h.fireTick()
+            } else if h.state.phase == .waiting, h.scheduled == nil, h.state.handNumber > 0,
+                      let back = HoldEm.sittingOut(h.state).first {
+                // The table is waiting for a sat-out player: they come back (or, sometimes, the host gives up).
+                if roll % 10 == 0 {
+                    _ = h.send(.endGame, as: h[0])
+                } else {
+                    h.paused.remove(back)
+                    XCTAssertTrue(h.send(.sitIn, as: back), file: file, line: line)
+                    if h.state.table.playable.count >= 2 {
+                        XCTAssertNotNil(h.scheduled, "dealing resumes once two players can play", file: file, line: line)
+                    } else {
+                        XCTAssertNil(h.scheduled, "still waiting for another sat-out player", file: file, line: line)
+                    }
+                }
             } else if h.state.phase == .waiting, h.view.actor == nil {
                 if roll % 2 == 0 { _ = h.send(.deal, as: h[0]) } else { h.fireTick() }
             }
@@ -260,12 +302,17 @@ final class HoldEmFuzzTests: XCTestCase {
         }
         XCTAssertTrue(h.state.isOver, "\(players) players, seed \(seed): game did not end (hand \(h.state.handNumber))",
                       file: file, line: line)
-        XCTAssertEqual(h.unexpected, [], file: file, line: line)
+        // An honest phone's automatic step may be refused in a hand where the fuzzer forged a protocol message.
+        let honest = zip(h.unexpected, h.unexpectedHands).filter { $0.1.map { !tainted.contains($0) } ?? true }.map(\.0)
+        XCTAssertEqual(honest, [], file: file, line: line)
         let result = HoldEm.result(h.state)
         XCTAssertEqual(Set(result?.standings.map(\.playerID) ?? []), Set(h.players.map(\.id)), file: file, line: line)
         XCTAssertLessThan(h.maxPublicInHand, 16_000, "public view during a hand", file: file, line: line)
         XCTAssertLessThan(h.maxPrivate, 16_000, "private view (128-bit group)", file: file, line: line)
-        XCTAssertLessThanOrEqual(h.transcriptSends.values.max() ?? 0, 2, "the full transcript travels about once per hand",
+        // Real phones report their audit within seconds; this fuzzer delays reports for many steps, so a leave or
+        // sit-in in between may re-send the waiting view once or twice. The clean path sends it exactly once
+        // (testTheFullTranscriptIsSentOnceAndCapturedForTheAudit).
+        XCTAssertLessThanOrEqual(h.transcriptSends.values.max() ?? 0, 3, "the full transcript travels about once per hand",
                                  file: file, line: line)
         print("fuzz \(players)p seed \(seed): \(steps) steps, \(h.state.handNumber) hands, public \(h.publicBytes / 1000) KB (max \(h.maxPublic), in hand \(h.maxPublicInHand)), private \(h.privateBytes / 1000) KB (max \(h.maxPrivate))")
     }
@@ -274,4 +321,9 @@ final class HoldEmFuzzTests: XCTestCase {
     func testFuzzThreePlayersWithLeaves() { for seed in UInt64(10)...14 { fuzz(players: 3, seed: seed, leaves: true) } }
     func testFuzzFourPlayers() { for seed in UInt64(20)...22 { fuzz(players: 4, seed: seed, leaves: false) } }
     func testFuzzSixPlayersWithLeaves() { for seed in UInt64(30)...32 { fuzz(players: 6, seed: seed, leaves: true) } }
+    /// Long tournaments: the blinds have to climb several levels before someone wins everything.
+    func testFuzzLongCalmTournaments() {
+        fuzz(players: 3, seed: 40, leaves: false, calm: true, maxSteps: 40_000)
+        fuzz(players: 5, seed: 41, leaves: true, calm: true, maxSteps: 40_000)
+    }
 }

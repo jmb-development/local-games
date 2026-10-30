@@ -63,6 +63,14 @@ extension HoldEm {
         // Protocol messages are automatic: one computed for a hand that has just been cancelled is dropped quietly
         // (no state change) instead of showing that phone an error toast.
         guard var deck = state.deck else { return [] }
+        // Likewise for a share or release computed just before the hand moved on to publishing keys (e.g. it was
+        // cancelled because a card did not decrypt): nothing needs it any more.
+        switch (message, deck.phase) {
+        case (.keyShare, .verifying), (.keyShare, .finished), (.releaseKeys, .verifying), (.releaseKeys, .finished):
+            return []
+        default:
+            break
+        }
         if case .releaseKeys = message {
             guard let seat = state.table.index(of: from), state.table.seats[seat].status == .folded else {
                 throw GameError("Only a player who folded can hand over their keys")
@@ -429,7 +437,8 @@ extension HoldEm {
         state.holePositions = [:]
         state.acked = []
         var effects = recordEliminations(&state)
-        if state.table.playable.count <= 1 {
+        let satOut = sittingOut(state)
+        if state.table.playable.count + satOut.count <= 1 {
             state.isOver = true
             state.phase = .gameOver
             state.timer = nil
@@ -437,10 +446,22 @@ extension HoldEm {
             return effects
         }
         state.phase = .waiting
+        if state.table.playable.count <= 1 {
+            // Someone with chips was only sat out (their phone stopped answering): wait for them to sit back in
+            // rather than handing the tournament to the last player dealt in. The host can still end the game.
+            state.timer = nil
+            state.headline = "Waiting for \(joinNames(satOut.map { name(state, $0) })) to sit back in"
+            return effects
+        }
         if state.headline.isEmpty { state.headline = "Next hand coming up" }
         state.timer = .autoDeal
         effects.append(.scheduleTick(after: autoDealDelay))
         return effects
+    }
+
+    /// Players with chips who were sat out but are still connected (they can sit back in).
+    static func sittingOut(_ state: State) -> [PlayerID] {
+        state.table.seats.filter { $0.isGone && $0.chips > 0 && !state.departed.contains($0.id) }.map(\.id)
     }
 
     /// Knocks out empty stacks after a hand and remembers when.
@@ -561,7 +582,7 @@ extension HoldEm {
         // Only one player left with chips: they win (bets this hand go back first).
         let remaining = state.table.seats.indices.filter { i in
             let s = state.table.seats[i]
-            return i != seat && !s.isGone && s.chips + s.committed > 0
+            return i != seat && !state.departed.contains(s.id) && s.chips + s.committed > 0
         }
         if remaining.count <= 1 {
             state.table.refundAll()
@@ -651,6 +672,12 @@ extension HoldEm {
         var effects: [GameEffect] = [.announce("\(name(state, player)) is back at the table")]
         // Verification may have been waiting on everyone else; now it waits for this phone's keys too.
         if state.phase == .verifying { effects += advance(&state) }
+        // The table was waiting for players to come back: deal again once two can play.
+        if state.phase == .waiting, state.handNumber > 0, state.timer == nil, state.table.playable.count >= 2 {
+            state.headline = "Next hand coming up"
+            state.timer = .autoDeal
+            effects.append(.scheduleTick(after: autoDealDelay))
+        }
         return effects
     }
 
