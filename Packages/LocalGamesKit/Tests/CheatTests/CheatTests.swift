@@ -267,13 +267,46 @@ final class CheatTests: XCTestCase {
         var t = RiggedTable(hands: ["AS AD", "KC KD", "QC QD QH"], pile: "2C")
         try t.play("AS AD", as: 0)
         try t.call(as: 2)
-        let result = try XCTUnwrap(t.result, "the game ends immediately")
-        XCTAssertEqual(result.winners, [t[0]])
+        // Everyone gets to see the honest cards flip over (the 3 s showdown) before the game-over screen.
+        XCTAssertNil(t.result)
+        XCTAssertEqual(t.view.phase.showdown?.liar, nil)
         XCTAssertEqual(t.hand(2).count, 6, "the caller still picks up the pile")
+        XCTAssertEqual(t.lastEffects, [.haptic(.medium, players: []),
+                                       .announce("Ava told the truth with the last cards! Cleo takes 3 cards."),
+                                       .scheduleTick(after: 3)])
+        t.assertRejected { try $0.call(as: 1) }
+        // The game ends as soon as the showdown does — no further turns.
+        try t.tick(3)
+        let result = try XCTUnwrap(t.result)
+        XCTAssertEqual(result.winners, [t[0]])
         XCTAssertEqual(result.standings.map(\.playerID), [t[0], t[1], t[2]])
         XCTAssertEqual(result.headline, "Ava wins — Cleo called Cheat, but it was the truth!")
-        XCTAssertTrue(t.lastEffects.contains(.announce("Ava told the truth! Cleo takes 3 cards.")))
-        XCTAssertFalse(t.lastEffects.contains { if case .scheduleTick = $0 { return true } else { return false } })
+        XCTAssertEqual(t.lastEffects, [.haptic(.success, players: [t[0]])])
+        XCTAssertEqual(t.view.phase, .finished)
+        XCTAssertEqual(t.view.winner, t[0])
+    }
+
+    func testHonestLastCardsWinnerLeavingDuringShowdownDoesNotWin() throws {
+        var t = RiggedTable(hands: ["AS", "KC KD", "QC QD"])
+        try t.play("AS", as: 0)
+        try t.call(as: 1)
+        try t.leave(0)
+        try t.tick(3)
+        XCTAssertNil(t.result, "they left before the win was declared; the others play on")
+        XCTAssertEqual(t.view.currentPlayer, t[1])
+        XCTAssertEqual(t.view.currentRank, .two)
+    }
+
+    func testHonestLastCardsWinnerLastOneStanding() throws {
+        var t = RiggedTable(hands: ["AS", "KC KD", "QC QD"])
+        try t.play("AS", as: 0)
+        try t.call(as: 1)
+        try t.leave(1)
+        XCTAssertNil(t.result)
+        try t.leave(2)
+        XCTAssertEqual(t.result?.winners, [t[0]])
+        try t.tick(3)
+        XCTAssertEqual(t.result?.winners, [t[0]])
     }
 
     func testNoWinWhenCaughtLyingOnLastCards() throws {

@@ -42,7 +42,7 @@ final class CheatTextTests: XCTestCase {
 
     func testBanner() {
         var view = Cheat.PublicView(seats: [], currentRank: .seven, currentPlayer: ben, phase: .playing, pileCount: 0,
-                                    lastPlay: nil, lastOutcome: nil, winner: nil)
+                                    lastPlay: nil, lastOutcome: nil, winner: nil, passed: [])
         XCTAssertEqual(CheatText.banner(view: view, me: ben, names: names), "Your turn! Play Sevens")
         XCTAssertEqual(CheatText.banner(view: view, me: ava, names: names), "Ben is picking cards…")
         view.phase = .challengeWindow(seconds: 6)
@@ -77,6 +77,56 @@ final class CheatTextTests: XCTestCase {
                        "Ben was honest, so you take the pile (1 card).")
         XCTAssertEqual(CheatText.verdictDetail(honest, player: ben, me: ben, names: names),
                        "You were honest, so Ava takes the pile (1 card).")
+    }
+
+    func testHandTitleInEverySituation() {
+        let seats = [Cheat.Seat(id: ava, cards: 5), Cheat.Seat(id: ben, cards: 6), Cheat.Seat(id: cleo, cards: 7)]
+        var view = Cheat.PublicView(seats: seats, currentRank: .seven, currentPlayer: ava, phase: .playing,
+                                    pileCount: 0, lastPlay: nil, lastOutcome: nil, winner: nil, passed: [])
+        let hand = Card.list("7S 7H 7C 2C")!
+        // My turn.
+        XCTAssertEqual(CheatText.handTitle(hand: hand, view: view, me: ava, isMyPlay: true, canCall: false),
+                       "You have 3 Sevens")
+        // Up next (Ben plays after Ava) and not up next.
+        XCTAssertEqual(CheatText.handTitle(hand: hand, view: view, me: ben, isMyPlay: false, canCall: false),
+                       "You're next — get your Eights ready!")
+        XCTAssertEqual(CheatText.handTitle(hand: hand, view: view, me: cleo, isMyPlay: false, canCall: false),
+                       "Your hand · 4 cards")
+        // Judging Ava's claim of two Sevens while holding three: impossible.
+        view.phase = .challengeWindow(seconds: 6)
+        view.lastPlay = Cheat.LastPlay(player: ava, count: 2, rank: .seven, wasCalled: false, number: 1)
+        XCTAssertEqual(CheatText.handTitle(hand: hand, view: view, me: cleo, isMyPlay: false, canCall: true),
+                       "You hold 3 Sevens — that claim can't be true! 🧐")
+        XCTAssertEqual(CheatText.handTitle(hand: Card.list("7S 2C")!, view: view, me: cleo, isMyPlay: false,
+                                           canCall: true), "You hold 1 Seven")
+        XCTAssertEqual(CheatText.handTitle(hand: Card.list("2C")!, view: view, me: cleo, isMyPlay: false,
+                                           canCall: true), "You hold no Sevens")
+        // The player being judged.
+        XCTAssertEqual(CheatText.handTitle(hand: hand, view: view, me: ava, isMyPlay: false, canCall: false),
+                       "Your hand · 4 cards")
+        // Over.
+        view.phase = .finished
+        XCTAssertEqual(CheatText.handTitle(hand: hand, view: view, me: ben, isMyPlay: false, canCall: false),
+                       "Your hand · 4 cards")
+    }
+
+    func testBelieversAndBadges() {
+        let seats = [Cheat.Seat(id: ava, cards: 5), Cheat.Seat(id: ben, cards: 6), Cheat.Seat(id: cleo, cards: 7)]
+        let play = Cheat.LastPlay(player: ava, count: 2, rank: .seven, wasCalled: false, number: 1)
+        var view = Cheat.PublicView(seats: seats, currentRank: .seven, currentPlayer: ava,
+                                    phase: .challengeWindow(seconds: 6), pileCount: 2, lastPlay: play,
+                                    lastOutcome: nil, winner: nil, passed: [])
+        XCTAssertNil(CheatText.believers(view: view))
+        view.passed = [cleo]
+        XCTAssertEqual(CheatText.believers(view: view), "1 of 2 believe you")
+        view.phase = .playing
+        XCTAssertNil(CheatText.believers(view: view))
+        XCTAssertEqual(CheatText.believed(play, me: ben, names: names), "You believe Ava 👍 — you can still call Cheat")
+        XCTAssertEqual(CheatText.badge(cards: 7), "7 🃏")
+        XCTAssertEqual(CheatText.badge(cards: 7, believes: true), "👍 7 🃏")
+        XCTAssertEqual(CheatText.nextSeat(after: cleo, in: seats), ava)
+        XCTAssertNil(CheatText.nextSeat(after: PlayerID("gone"), in: seats))
+        XCTAssertNil(CheatText.nextSeat(after: nil, in: seats))
     }
 
     func testHandTitle() {

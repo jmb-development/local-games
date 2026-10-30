@@ -52,7 +52,9 @@ extension HoldEm {
     // MARK: Protocol messages
 
     static func applyDeckMessage(_ state: inout State, _ message: DeckMessage, from: PlayerID) throws -> [GameEffect] {
-        guard var deck = state.deck else { throw GameError("No hand is being dealt right now") }
+        // Protocol messages are automatic: one computed for a hand that has just been cancelled is dropped quietly
+        // (no state change) instead of showing that phone an error toast.
+        guard var deck = state.deck else { return [] }
         if case .releaseKeys = message {
             guard let seat = state.table.index(of: from), state.table.seats[seat].status == .folded else {
                 throw GameError("Only a player who folded can hand over their keys")
@@ -69,7 +71,7 @@ extension HoldEm {
     }
 
     static func confirmHoleCards(_ state: inout State, handID: String, from: PlayerID) throws -> [GameEffect] {
-        guard let deck = state.deck, deck.handID == handID else { throw GameError("That hand is over") }
+        guard let deck = state.deck, deck.handID == handID else { return [] }   // stale (automatic) confirmation
         guard state.handPlayers.contains(from) else { throw GameError("You're not in this hand") }
         guard let positions = state.holePositions[from],
               let index = deck.index(of: from.rawValue),
@@ -377,9 +379,7 @@ extension HoldEm {
     /// Returns every bet and abandons the hand (optionally still auditing the deck to find a cheater).
     static func cancelHand(_ state: inout State, reason: String, verify: Bool) -> [GameEffect] {
         state.table.refundAll()
-        for i in state.table.seats.indices where state.table.seats[i].status == .folded || state.table.seats[i].isContender {
-            if !state.table.seats[i].isGone { state.table.seats[i].lastAction = nil }
-        }
+        for i in state.table.seats.indices where !state.table.seats[i].isGone { state.table.seats[i].lastAction = nil }
         state.shown = [:]
         state.handNames = [:]
         state.won = [:]

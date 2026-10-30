@@ -95,6 +95,13 @@ final class HoldEmProtocolTests: XCTestCase {
         XCTAssertEqual(try! GameCoding.encode(d.state), before, "state must be unchanged", file: file, line: line)
     }
 
+    func assertIgnored(_ d: inout Driver, _ action: HoldEm.Action, as player: PlayerID,
+                       file: StaticString = #filePath, line: UInt = #line) {
+        let before = try! GameCoding.encode(d.state)
+        XCTAssertEqual(try HoldEm.reduce(&d.state, .action(action, from: player)), [], file: file, line: line)
+        XCTAssertEqual(try! GameCoding.encode(d.state), before, "state must be unchanged", file: file, line: line)
+    }
+
     // MARK: Information leaks
 
     func testPublicViewNeverLeaksHiddenInformation() throws {
@@ -298,6 +305,22 @@ final class HoldEmProtocolTests: XCTestCase {
         XCTAssertEqual(result.standings.last?.detail, "Left the table")
     }
 
+    func testLeaveWhileTheSummaryIsShowing() throws {
+        var d = Driver(4, seed: 16)
+        try d.send(.deal, as: d[0])
+        try d.actPassively(times: 16)
+        XCTAssertEqual(d.state.phase, .handComplete)
+        let chips = d.view.seats.map(\.chips)
+        try d.leave(d[3])
+        XCTAssertEqual(d.state.phase, .handComplete, "the pot is already awarded")
+        XCTAssertEqual(d.view.seats.map(\.chips), chips)
+        try d.input(.tick(elapsed: HoldEm.handCompleteDelay))
+        XCTAssertEqual(d.state.phase, .waiting)
+        XCTAssertEqual(d.view.lastHand?.verification, .incomplete(missing: [d[3]]))
+        try d.input(.tick(elapsed: HoldEm.autoDealDelay))
+        XCTAssertFalse(d.state.deck?.players.contains(d[3].rawValue) ?? true)
+    }
+
     func testLeaveWhileWaitingAndDownToOnePlayer() throws {
         var sim = makeSim(3, seed: 15)
         try sim.playerLeft(sim[1])
@@ -319,7 +342,7 @@ final class HoldEmProtocolTests: XCTestCase {
         var d = Driver(3, seed: 20)
         let (ava, ben, cleo) = (d[0], d[1], d[2])
         assertRejects(&d, .check, as: ava, "Wait for the next hand")
-        assertRejects(&d, .deck(.commit(Data(count: 32))), as: ava, "No hand is being dealt right now")
+        assertIgnored(&d, .deck(.commit(Data(count: 32))), as: ava)   // a stale automatic step: no toast
         assertRejects(&d, .check, as: PlayerID("stranger"), "Unknown player")
         d.paused = [cleo]
         try d.send(.deal, as: ava)
@@ -331,7 +354,7 @@ final class HoldEmProtocolTests: XCTestCase {
         d.runAuto()
         XCTAssertEqual(d.state.phase, .preflop)
         let handID = d.state.deck!.handID
-        assertRejects(&d, .holeCardsReady(handID: "old"), as: ava, "That hand is over")
+        assertIgnored(&d, .holeCardsReady(handID: "old"), as: ava)
         assertRejects(&d, .call, as: ben, "It's not your turn")
         assertRejects(&d, .check, as: ava, "You can't check — it's 20 to call")
         assertRejects(&d, .raise(to: 30), as: ava, "The minimum raise is to 40")
@@ -398,7 +421,7 @@ final class HoldEmProtocolTests: XCTestCase {
         let size = try GameCoding.encode(deck).count
         print(String(format: "HoldEm perf (1024-bit, 3 players, debug): shuffle+deal %.2fs, through showdown %.2fs, keys published %.2fs, audit %.2fs, final transcript %d bytes",
                      dealt, played, published, audit, size))
-        XCTAssertLessThan(published + audit, 900)
+        XCTAssertLessThan(published + audit, 120, "generous ceiling for a debug build")
         HoldEm.configuration = .fast
     }
 }

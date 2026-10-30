@@ -86,7 +86,9 @@ extension MazeChase {
 
     /// Snapshot interpolation for `SnapshotBuffer.sample`: positions glide from `a` to `b` (the short way through
     /// the tunnel; teleports such as a respawn snap), everything else comes from the newer snapshot `b`.
+    /// Across a phase change (a reset after losing a life, a new level) nothing glides: `b` is shown as is.
     public static func interpolate(_ a: PublicView, _ b: PublicView, _ t: Double) -> PublicView {
+        guard a.phase == b.phase, a.level == b.level else { return b }
         let maze = Maze.classic
         var out = b
         let p = lerpPosition(maze, ax: a.pac.x, ay: a.pac.y, bx: b.pac.x, by: b.pac.y, t)
@@ -101,9 +103,7 @@ extension MazeChase {
                 out.ghosts[i].y = g.y
             }
         }
-        if a.phase == b.phase {
-            out.phaseTime = Easing.lerp(a.phaseTime, b.phaseTime, t)
-        }
+        out.phaseTime = Easing.lerp(a.phaseTime, b.phaseTime, t)
         out.fright = Easing.lerp(a.fright, b.fright, t)
         return out
     }

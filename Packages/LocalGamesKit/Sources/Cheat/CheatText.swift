@@ -99,6 +99,55 @@ enum CheatText {
         return "You have \(have) \(have == 1 ? rank.name : rank.pluralName)"
     }
 
-    /// Badge under each avatar in the player strip.
-    static func badge(cards n: Int) -> String { "\(n) 🃏" }
+    /// The hand's caption for every situation: on my turn how many of the rank I hold (or a nudge to bluff);
+    /// while I may judge someone's play, how many of the claimed rank I hold — with a hint when that proves a
+    /// bluff; when I'm up next, which rank to get ready; otherwise just the card count.
+    static func handTitle(hand: [Card], view: Cheat.PublicView, me: PlayerID, isMyPlay: Bool,
+                          canCall: Bool) -> String {
+        if isMyPlay { return handTitle(hand: hand, rank: view.currentRank, isMyPlay: true) }
+        if canCall, let play = view.lastPlay, play.player != me {
+            return challengeHint(hand: hand, play: play)
+        }
+        if !view.phase.isFinished, nextSeat(after: view.currentPlayer, in: view.seats) == me {
+            return "You're next — get your \(view.currentRank.next.pluralName) ready!"
+        }
+        return handTitle(hand: hand, rank: view.currentRank, isMyPlay: false)
+    }
+
+    /// What my own cards say about someone's claim: "You hold 1 Seven" or, when the claim needs more of a rank
+    /// than are left outside my hand, "You hold 3 Sevens — Ben can't have 2! 🧐".
+    static func challengeHint(hand: [Card], play: Cheat.LastPlay) -> String {
+        let have = hand.count(of: play.rank)
+        let held = have == 0 ? "You hold no \(play.rank.pluralName)" :
+            "You hold \(have) \(have == 1 ? play.rank.name : play.rank.pluralName)"
+        if have + play.count > 4 {
+            return "\(held) — that claim can't be true! 🧐"
+        }
+        return held
+    }
+
+    /// Who plays after `player` among the seated players (seat order, wrapping); nil when unknown.
+    static func nextSeat(after player: PlayerID?, in seats: [Cheat.Seat]) -> PlayerID? {
+        guard let player, let i = seats.firstIndex(where: { $0.id == player }), seats.count > 1 else { return nil }
+        return seats[(i + 1) % seats.count].id
+    }
+
+    /// For the player being judged: "2 of 3 believe you".
+    static func believers(view: Cheat.PublicView) -> String? {
+        guard view.phase.challengeSeconds != nil, let play = view.lastPlay else { return nil }
+        let judges = view.seats.filter { $0.id != play.player }.count
+        guard judges > 0, !view.passed.isEmpty else { return nil }
+        return "\(view.passed.count) of \(judges) believe you"
+    }
+
+    /// Shown under the CHEAT! button once I've said I believe the play.
+    static func believed(_ play: Cheat.LastPlay?, me: PlayerID, names: [PlayerID: String]) -> String {
+        guard let play else { return "You believe it 👍" }
+        return "You believe \(name(play.player, me: me, names: names)) 👍 — you can still call Cheat"
+    }
+
+    /// Badge under each avatar in the player strip: card count, with a thumbs-up for "I believe you".
+    static func badge(cards n: Int, believes: Bool = false) -> String {
+        believes ? "👍 \(n) 🃏" : "\(n) 🃏"
+    }
 }

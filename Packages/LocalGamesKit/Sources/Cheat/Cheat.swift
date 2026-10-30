@@ -6,8 +6,10 @@ import Cards
 /// "Cheat!" when you think someone is bluffing. First to empty their hand — without being caught — wins.
 ///
 /// Flow: `.playing` (the current player must play 1–4 cards) → `.challengeWindow` (6 s for anyone else to
-/// call) → either the window times out (the play stands) or someone calls and we enter `.showdown` (the cards
-/// are revealed for 3 s and the pile goes to the liar or the caller) → next player, next rank.
+/// call) → either the window closes with no call (time ran out, or everyone else said "I believe you") and the
+/// play stands, or someone calls and we enter `.showdown` (the cards are revealed for 3 s and the pile goes to
+/// the liar or the caller) → next player, next rank. A player wins when their last cards survive: at the end of
+/// the window, or at the end of the showdown when the challenge proved them honest.
 public enum Cheat: GameDefinition {
 
     // MARK: Tunables
@@ -103,6 +105,9 @@ public enum Cheat: GameDefinition {
         public var headline: String?
         /// Number of plays so far.
         public var playCount = 0
+        /// Players who said "I believe you" during the open window, in the order they did. When everyone who may
+        /// call has passed, the window closes early.
+        public var passed: [PlayerID] = []
         public var rng: GameRNG
     }
 
@@ -111,6 +116,9 @@ public enum Cheat: GameDefinition {
         case play([Card])
         /// Challenge the last play while its window is open.
         case callCheat
+        /// "I believe you": don't challenge the last play. Once everyone who may call has passed, the window
+        /// closes at once instead of waiting out the timer. You may still change your mind and call until then.
+        case pass
     }
 
     public struct PublicView: Codable, Sendable, Equatable {
@@ -126,6 +134,8 @@ public enum Cheat: GameDefinition {
         public var lastPlay: LastPlay?
         public var lastOutcome: String?
         public var winner: PlayerID?
+        /// During a challenge window: who has said "I believe you" so far (public, like saying it out loud).
+        public var passed: [PlayerID]
     }
 
     public struct PrivateView: Codable, Sendable, Equatable {
@@ -133,6 +143,8 @@ public enum Cheat: GameDefinition {
         public var hand: [Card]
         /// True while I may call Cheat on the last play.
         public var canCall: Bool
+        /// True while I may say "I believe you" (I may call and haven't passed yet).
+        public var canPass: Bool
         /// True when I must play now.
         public var isMyPlay: Bool
     }
@@ -153,7 +165,7 @@ public enum Cheat: GameDefinition {
         Don't have any? Then you'll have to bluff!
 
         After every play, everyone else has 6 seconds to tap the big red CHEAT! button. The first person to tap \
-        makes the challenge.
+        makes the challenge. Not suspicious? Tap "I believe you" — once everybody has, the game moves straight on.
 
         On a challenge the cards are flipped over. If even one of them isn't the rank that was claimed, the \
         bluffer picks up the whole pile. If they were all true, the person who called Cheat picks up the whole \
@@ -208,13 +220,16 @@ public enum Cheat: GameDefinition {
                    pileCount: state.pile.count,
                    lastPlay: state.lastPlay,
                    lastOutcome: state.lastOutcome,
-                   winner: state.winner)
+                   winner: state.winner,
+                   passed: state.passed)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView {
         let hand = state.hands[player] ?? []
+        let canCall = mayCall(player, in: state)
         return PrivateView(hand: hand.sortedByRank,
-                           canCall: mayCall(player, in: state),
+                           canCall: canCall,
+                           canPass: canCall && !state.passed.contains(player),
                            isMyPlay: state.phase == .playing && state.turn == player && state.hands[player] != nil)
     }
 
@@ -286,6 +301,13 @@ public enum Cheat: GameDefinition {
         return state.hands[player] != nil && last.player != player
     }
 
+    /// True when everyone still seated who may call the open window's play has said "I believe you".
+    static func everyonePassed(_ state: State) -> Bool {
+        guard case .challengeWindow = state.phase, let last = state.lastPlay else { return false }
+        let callers = activePlayers(state).filter { $0 != last.player }
+        return !callers.isEmpty && callers.allSatisfy { state.passed.contains($0) }
+    }
+
     static func cardsLeftText(_ n: Int) -> String {
         n == 1 ? "1 card left" : "\(n) cards left"
     }
@@ -295,6 +317,7 @@ public enum Cheat: GameDefinition {
         state.headline = headline
         state.phase = .finished
         state.pendingPlay = []
+        state.passed = []
     }
 }
 
