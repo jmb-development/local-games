@@ -63,6 +63,12 @@ public struct CarPredictor {
         return seq
     }
 
+    /// Makes sure the next `seq` is above `ack`, the newest number the host has seen from this player. A rebuilt
+    /// race screen starts a fresh predictor mid-race; numbering from 1 again would make its inputs look stale.
+    public mutating func continueSequence(after ack: Int) {
+        if ack >= nextSeq && ack < Int.max { nextSeq = ack + 1 }
+    }
+
     /// The host has received input `seq`; seen at `time`. Feeds the RTT estimate.
     public mutating func acknowledge(_ seq: Int, at time: Double) {
         guard let sent = history.last(where: { $0.seq == seq }) else { return }

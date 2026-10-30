@@ -10,8 +10,12 @@ public enum MemoryMatchPresentation {
     /// What the turn banner says.
     public enum Banner: Hashable, Sendable {
         case myTurn(firstCardUp: Bool, solo: Bool)
+        /// I just found a pair and keep the turn.
+        case goAgain(solo: Bool)
         case theirTurn(PlayerID)
         case flippingBack(mine: Bool)
+        /// Someone else's mismatch is showing and the turn comes to me when it flips back.
+        case youreNext
         case allFound
         case waiting
 
@@ -21,8 +25,10 @@ public enum MemoryMatchPresentation {
             case let .myTurn(firstCardUp, solo):
                 if firstCardUp { return "Now find its partner!" }
                 return solo ? "Find a pair!" : "Your turn — find a pair!"
+            case let .goAgain(solo): return solo ? "A pair! Find another!" : "A pair! Go again!"
             case let .theirTurn(player): return "\(name(player))'s turn — watch closely!"
             case let .flippingBack(mine): return mine ? "Not a match! Remember them…" : "Not a match! Flipping back…"
+            case .youreNext: return "Not a match! You're next — get ready!"
             case .allFound: return "All pairs found! 🎉"
             case .waiting: return "Waiting…"
             }
@@ -32,8 +38,10 @@ public enum MemoryMatchPresentation {
         public var systemImage: String {
             switch self {
             case .myTurn: return "hand.tap.fill"
+            case .goAgain: return "sparkles"
             case .theirTurn: return "eye.fill"
             case .flippingBack: return "hourglass"
+            case .youreNext: return "hand.raised.fill"
             case .allFound: return "party.popper.fill"
             case .waiting: return "hourglass"
             }
@@ -41,8 +49,10 @@ public enum MemoryMatchPresentation {
 
         /// True when the banner should be tinted as "your move".
         public var isMyTurn: Bool {
-            if case .myTurn = self { return true }
-            return false
+            switch self {
+            case .myTurn, .goAgain: return true
+            default: return false
+            }
         }
     }
 
@@ -50,9 +60,15 @@ public enum MemoryMatchPresentation {
     public static func banner(_ view: MemoryMatch.PublicView, me: PlayerID, isSolo: Bool) -> Banner {
         if view.isComplete { return .allFound }
         guard let current = view.currentPlayer else { return .waiting }
-        if view.pendingFlipBack { return .flippingBack(mine: current == me) }
-        if current == me { return .myTurn(firstCardUp: view.faceUpCount == 1, solo: isSolo) }
-        return .theirTurn(current)
+        if view.pendingFlipBack {
+            if current != me && view.nextPlayer == me { return .youreNext }
+            return .flippingBack(mine: current == me)
+        }
+        guard current == me else { return .theirTurn(current) }
+        if view.faceUpCount == 0, let event = view.lastEvent, event.kind == .match, event.player == me {
+            return .goAgain(solo: isSolo)
+        }
+        return .myTurn(firstCardUp: view.faceUpCount == 1, solo: isSolo)
     }
 
     /// "What just happened", or `nil` before anything has.
@@ -89,6 +105,20 @@ public enum MemoryMatchPresentation {
         let cell = view.cells[index]
         guard !cell.showsFace, !inFlight.contains(index) else { return false }
         return view.faceUpCount + inFlight.count < 2
+    }
+
+    /// The taps from `inFlight` that are still unanswered once `view` arrives: cards that now show their face
+    /// were confirmed, and nothing stays pending once `me` may not flip any more (turn over, mismatch showing,
+    /// board cleared). Clearing everything on every view instead would let a third card through when the views
+    /// for a quick double tap arrive one at a time.
+    public static func unconfirmed(_ inFlight: [Int], in view: MemoryMatch.PublicView, me: PlayerID) -> [Int] {
+        guard !view.isComplete, !view.pendingFlipBack, view.currentPlayer == me else { return [] }
+        var waiting: [Int] = []
+        for index in inFlight where view.cells.indices.contains(index) && !view.cells[index].showsFace
+            && !waiting.contains(index) {
+            waiting.append(index)
+        }
+        return Array(waiting.prefix(max(0, 2 - view.faceUpCount)))
     }
 
     /// Side of a square card so `columns × rows` cards with `spacing` fit in `width × height` (whole points).

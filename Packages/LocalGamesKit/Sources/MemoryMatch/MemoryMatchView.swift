@@ -15,7 +15,8 @@ import SwiftUI
 
 /// The Memory Match table: players and pair counts on top, the turn banner and "what just happened", the card
 /// grid, and a glass status bar (theme, moves, pairs left, solo best) at the bottom.
-/// Rejected moves are toasted globally by `SessionContainerView`, so this view never shows `lastError`.
+/// Rejected moves are toasted globally by `SessionContainerView`, so this view never shows `lastError`; it only
+/// uses it to release a refused tap.
 struct MemoryMatchView: View {
     @Bindable var context: GameViewContext<MemoryMatch>
     /// Cards tapped but not yet confirmed by the host (stops double taps and third flips).
@@ -26,38 +27,29 @@ struct MemoryMatchView: View {
 
     var body: some View {
         let view = context.publicView
-        let banner = MemoryMatchPresentation.banner(view, me: context.me, isSolo: context.isSolo)
         GameScaffold {
             PlayerStrip(players: context.players, current: view.currentPlayer,
                         badges: MemoryMatchPresentation.badges(view), me: context.me)
         } table: {
-            VStack(spacing: 10) {
-                TurnBanner(text: banner.text(name: { context.name($0) }), isMyTurn: banner.isMyTurn,
-                           tint: myTint, systemImage: banner.systemImage)
-                eventLine(view)
-                MemoryGridView(view: view, players: context.players, me: context.me, inFlight: inFlight) { index in
-                    flip(index)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
+            table(view)
         } hand: {
             MemoryStatusBar(view: view, isSolo: context.isSolo, best: bestMoves, isNewBest: isNewBest)
         }
-        .overlay {
-            if view.isComplete {
-                ConfettiView(count: 160, seed: UInt64(clamping: view.moves))
-                    .ignoresSafeArea()
-            }
-        }
+        .overlay { celebration(view) }
         .sensoryFeedback(.selection, trigger: tapCount)
-        .onChange(of: context.updateCount) { _, _ in inFlight = [] }
+        .onChange(of: context.updateCount) { _, _ in
+            // Drop the taps the host has answered; keep the ones still on their way (no third card).
+            inFlight = MemoryMatchPresentation.unconfirmed(inFlight, in: context.publicView, me: context.me)
+        }
+        .onChange(of: context.lastError) { _, error in
+            // A tap was refused (the session toasts why): let the player tap again at once.
+            if error != nil { inFlight = [] }
+        }
         .onChange(of: view.isComplete) { _, done in
             if done { recordBest() }
         }
         .task(id: inFlight) {
-            // If the host never answers (e.g. a rejected flip), let the player tap again.
+            // If the host never answers, let the player tap again.
             guard !inFlight.isEmpty else { return }
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
@@ -67,6 +59,31 @@ struct MemoryMatchView: View {
     }
 
     // MARK: - Pieces
+
+    /// Turn banner, "what just happened", and the grid.
+    private func table(_ view: MemoryMatch.PublicView) -> some View {
+        let banner = MemoryMatchPresentation.banner(view, me: context.me, isSolo: context.isSolo)
+        return VStack(spacing: 10) {
+            TurnBanner(text: banner.text(name: { context.name($0) }), isMyTurn: banner.isMyTurn,
+                       tint: myTint, systemImage: banner.systemImage)
+            eventLine(view)
+            MemoryGridView(view: view, players: context.players, me: context.me, inFlight: inFlight) { index in
+                flip(index)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+    }
+
+    /// Confetti over the cleared board while the last pair settles, before the results screen.
+    @ViewBuilder
+    private func celebration(_ view: MemoryMatch.PublicView) -> some View {
+        if view.isComplete {
+            ConfettiView(count: 160, seed: UInt64(clamping: view.moves))
+                .ignoresSafeArea()
+        }
+    }
 
     @ViewBuilder
     private func eventLine(_ view: MemoryMatch.PublicView) -> some View {

@@ -236,6 +236,8 @@ public enum MemoryMatch: GameDefinition {
     }
 
     private static func applyTick(_ state: inout State) -> [GameEffect] {
+        // Once the result is out (everyone left, or the celebration already ended) nothing moves any more.
+        guard !state.finished, !everyoneLeft(state) else { return [] }
         if state.pendingFlipBack {
             state.faceUp = []
             state.pendingFlipBack = false
@@ -254,10 +256,10 @@ public enum MemoryMatch: GameDefinition {
         let wasCurrent = currentPlayer(state) == player
         state.departed.insert(player)
         record(&state, .left, player, emoji: nil)
-        guard !everyoneLeft(state), !isComplete(state) else { return [] }
         if wasCurrent {
             // Their face-up cards (a single flip or a pending mismatch) turn back over at once and play moves on.
-            // A flip-back tick that is still scheduled arrives later as a harmless stale tick.
+            // A flip-back tick that is still scheduled arrives later as a harmless stale tick. This also runs when
+            // they were the last one here, so the final board never shows a half-finished turn.
             state.faceUp = []
             state.pendingFlipBack = false
             if let next = nextActiveSeat(after: state.turn, in: state) { state.turn = next }

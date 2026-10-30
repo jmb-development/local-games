@@ -57,6 +57,24 @@ final class CheatSessionTests: XCTestCase {
         XCTAssertTrue(ctxs.allSatisfy { $0.publicView.phase == .playing && $0.publicView.currentRank == .two })
         XCTAssertEqual(ctxs.map(\.privateView.hand.count).reduce(0, +), 52)
 
+        // The next player plays and both others say "I believe you": the window closes without waiting 6 s.
+        let second = try XCTUnwrap(ctxs.first { $0.me == ctxs[0].publicView.currentPlayer })
+        second.send(.play([second.privateView.hand[0]]))
+        let judges = ctxs.filter { $0.me != second.me }
+        XCTAssertTrue(judges.allSatisfy(\.privateView.canPass))
+        judges[0].send(.pass)
+        await host.settle()
+        XCTAssertTrue(ctxs.allSatisfy { $0.publicView.passed == [judges[0].me] })
+        XCTAssertEqual(ctxs[0].publicView.phase, .challengeWindow(seconds: 6))
+        judges[1].send(.pass)
+        await host.settle()
+        XCTAssertTrue(ctxs.allSatisfy { $0.publicView.phase == .playing && $0.publicView.currentRank == .three })
+        // The window's own timer is now stale: firing it changes nothing.
+        let settled = ctxs[0].publicView
+        host.debugFireScheduledTick()
+        await host.settle()
+        XCTAssertEqual(ctxs[0].publicView, settled)
+
         // A client leaves mid-game: the other two carry on.
         clients[1].leave()
         await host.settle()

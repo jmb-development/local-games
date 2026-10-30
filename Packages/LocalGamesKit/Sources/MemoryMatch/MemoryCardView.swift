@@ -32,25 +32,20 @@ struct MemoryCardView: View {
     private var backInk: Color { Color.readableText(onPaletteIndex: backPaletteIndex) }
 
     var body: some View {
-        let showsFace = cell.showsFace
-        Button(action: onTap) {
-            ZStack {
-                back
-                    .opacity(showsFace ? 0 : 1)
-                    .animation(faceSwap, value: showsFace)
-                front
-                    .rotation3DEffect(.degrees(reduceMotion ? 0 : 180), axis: (x: 0, y: 1, z: 0))
-                    .opacity(showsFace ? 1 : 0)
-                    .animation(faceSwap, value: showsFace)
-            }
-            .frame(width: side, height: side)
-            .rotation3DEffect(.degrees(!reduceMotion && showsFace ? 180 : 0), axis: (x: 0, y: 1, z: 0),
-                              perspective: 0.5)
-            .animation(.easeInOut(duration: Self.flipDuration), value: showsFace)
-            .scaleEffect(isMatched ? 0.86 : (isPending ? 0.95 : 1))
-            .opacity(isMatched ? 0.8 : 1)
-            .animation(.spring(response: 0.45, dampingFraction: 0.55).delay(isMatched ? Self.flipDuration : 0),
-                       value: isMatched)
+        Button(action: onTap) { content }
+            .buttonStyle(MemoryCardButtonStyle())
+            .disabled(!isEnabled)
+            .accessibilityLabel(Text(label))
+    }
+
+    /// The flipping card, shrunk while waiting for the host or once its pair is found.
+    private var content: some View {
+        let scale: CGFloat = isMatched ? 0.86 : (isPending ? 0.95 : 1)
+        let fade: Double = isMatched ? 0.8 : 1
+        return flipper(showsFace: cell.showsFace)
+            .scaleEffect(scale)
+            .opacity(fade)
+            .animation(matchAnimation, value: isMatched)
             .animation(.snappy, value: isPending)
             .overlay {
                 if isMatched {
@@ -58,10 +53,30 @@ struct MemoryCardView: View {
                 }
             }
             .contentShape(.rect(cornerRadius: corner))
+    }
+
+    /// Back and front stacked; the stack turns half a revolution (the front is pre-turned, so it reads the
+    /// right way round when it comes into view).
+    private func flipper(showsFace: Bool) -> some View {
+        let turned: Double = !reduceMotion && showsFace ? 180 : 0
+        let preTurned: Double = reduceMotion ? 0 : 180
+        return ZStack {
+            back
+                .opacity(showsFace ? 0 : 1)
+                .animation(faceSwap, value: showsFace)
+            front
+                .rotation3DEffect(.degrees(preTurned), axis: (x: 0, y: 1, z: 0))
+                .opacity(showsFace ? 1 : 0)
+                .animation(faceSwap, value: showsFace)
         }
-        .buttonStyle(MemoryCardButtonStyle())
-        .disabled(!isEnabled)
-        .accessibilityLabel(Text(label))
+        .frame(width: side, height: side)
+        .rotation3DEffect(.degrees(turned), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+        .animation(.easeInOut(duration: Self.flipDuration), value: showsFace)
+    }
+
+    /// A found pair settles (shrinks and fades a little) once the flip has finished.
+    private var matchAnimation: Animation {
+        .spring(response: 0.45, dampingFraction: 0.55).delay(isMatched ? Self.flipDuration : 0)
     }
 
     /// The faces swap at the half-way point of the flip, when the card is edge-on (instantly), or cross-fade
@@ -70,13 +85,16 @@ struct MemoryCardView: View {
         reduceMotion ? .easeInOut(duration: 0.25) : .linear(duration: 0.01).delay(Self.flipDuration / 2)
     }
 
+    /// Dashes of the inner border; solid on a tiny card (an all-zero dash pattern is invalid in Core Graphics).
+    private var backDash: [CGFloat] { side >= 12 ? [side / 12, side / 18] : [] }
+
     private var back: some View {
         RoundedRectangle(cornerRadius: corner, style: .continuous)
             .fill(Color(paletteIndex: backPaletteIndex).gradient)
             .overlay {
                 RoundedRectangle(cornerRadius: corner * 0.7, style: .continuous)
                     .strokeBorder(backInk.opacity(0.35),
-                                  style: StrokeStyle(lineWidth: max(2, side / 30), dash: [side / 12, side / 18]))
+                                  style: StrokeStyle(lineWidth: max(2, side / 30), dash: backDash))
                     .padding(side * 0.08)
             }
             .overlay {
@@ -137,13 +155,7 @@ private struct SparkleBurst: View {
     var body: some View {
         ZStack {
             ForEach(0..<8, id: \.self) { i in
-                Image(systemName: i.isMultiple(of: 2) ? "sparkle" : "star.fill")
-                    .font(.system(size: size * (i.isMultiple(of: 2) ? 0.2 : 0.13), weight: .heavy))
-                    .foregroundStyle(i.isMultiple(of: 2) ? Color.yellow : tint)
-                    .scaleEffect(phase == 1 ? 1 : (phase == 0 ? 0.2 : 0.6))
-                    .offset(y: -size * (phase == 0 ? 0.1 : (phase == 1 ? 0.42 : 0.7)))
-                    .rotationEffect(.degrees(Double(i) * 45))
-                    .opacity(phase == 1 ? 1 : 0)
+                sparkle(i)
             }
         }
         .allowsHitTesting(false)
@@ -155,6 +167,27 @@ private struct SparkleBurst: View {
             try? await Task.sleep(for: .seconds(0.25))
             withAnimation(.easeIn(duration: 0.6)) { phase = 2 }
         }
+    }
+
+    /// Star `i` of 8, spread every 45°: big yellow sparkles alternate with small stars in the finder's colour.
+    private func sparkle(_ i: Int) -> some View {
+        let big = i.isMultiple(of: 2)
+        let glyph: CGFloat = big ? 0.2 : 0.13
+        let color: Color = big ? .yellow : tint
+        let scale: CGFloat
+        let distance: CGFloat
+        switch phase {
+        case 0: scale = 0.2; distance = 0.1
+        case 1: scale = 1; distance = 0.42
+        default: scale = 0.6; distance = 0.7
+        }
+        return Image(systemName: big ? "sparkle" : "star.fill")
+            .font(.system(size: size * glyph, weight: .heavy))
+            .foregroundStyle(color)
+            .scaleEffect(scale)
+            .offset(y: -size * distance)
+            .rotationEffect(.degrees(Double(i) * 45))
+            .opacity(phase == 1 ? 1 : 0)
     }
 }
 #endif

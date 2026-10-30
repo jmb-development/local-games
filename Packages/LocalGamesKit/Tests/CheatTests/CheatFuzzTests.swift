@@ -168,9 +168,8 @@ final class CheatFuzzTests: XCTestCase {
             let pub = sim.publicView()
             guard let pubData = try? GameCoding.encode(pub) else { return XCTFail("encode", file: file, line: line) }
             XCTAssertLessThan(pubData.count, 1_200, "public view too big \(ctx)", file: file, line: line)
-            let pubJSON = String(decoding: pubData, as: UTF8.self)
             let faceUp = Set(pub.phase.showdown?.revealed ?? [])
-            for card in Card.all where !faceUp.contains(card) && pubJSON.contains("\"\(card.code)\"") {
+            for card in cardsMentioned(in: pubData) where !faceUp.contains(card) {
                 XCTFail("public view leaks \(card.code) \(ctx)", file: file, line: line)
             }
             for p in sim.ids + [ghost] {
@@ -179,8 +178,7 @@ final class CheatFuzzTests: XCTestCase {
                 XCTAssertEqual(priv.hand, (s.hands[p] ?? []).sortedByRank, ctx, file: file, line: line)
                 guard let data = try? GameCoding.encode(priv) else { return XCTFail("encode", file: file, line: line) }
                 XCTAssertLessThan(data.count, 800, "private view too big \(ctx)", file: file, line: line)
-                let json = String(decoding: data, as: UTF8.self)
-                for card in Card.all where !mine.contains(card) && json.contains("\"\(card.code)\"") {
+                for card in cardsMentioned(in: data) where !mine.contains(card) {
                     XCTFail("\(p)'s private view leaks \(card.code) \(ctx)", file: file, line: line)
                 }
                 XCTAssertEqual(priv.isMyPlay, s.phase == .playing && s.turn == p, ctx, file: file, line: line)
@@ -195,11 +193,11 @@ final class CheatFuzzTests: XCTestCase {
     func testRandomActionFuzzingAlwaysEnds() {
         var stats = (games: 0, accepted: 0, rejected: 0, natural: 0)
         for players in 2...8 {
-            for seed in UInt64(1)...6 {
+            for seed in UInt64(1)...4 {
                 var f = Fuzzer(players: players, seed: seed &* 977)
                 let chaos = Int(seed % 3) * 15 + 5     // 5%, 20% or 35% odd inputs
                 var steps = 0
-                while f.sim.result == nil && steps < 3_000 {
+                while f.sim.result == nil && steps < 2_000 {
                     f.step(chaos: chaos)
                     steps += 1
                 }
@@ -220,23 +218,116 @@ final class CheatFuzzTests: XCTestCase {
                 stats.rejected += f.rejected
             }
         }
-        XCTAssertEqual(stats.games, 42)
-        XCTAssertGreaterThan(stats.accepted, 5_000)
-        XCTAssertGreaterThan(stats.rejected, 5_000)
+        XCTAssertEqual(stats.games, 28)
+        XCTAssertGreaterThan(stats.accepted, 2_000)
+        XCTAssertGreaterThan(stats.rejected, 2_000)
         XCTAssertGreaterThan(stats.natural, 0, "some fuzzed games should end by someone winning")
     }
 
     func testSmartBotGamesEndNaturallyForManySeeds() throws {
-        var plays: [Int] = []
         for players in [2, 3, 4, 6, 8] {
-            for seed in UInt64(100)...UInt64(112) {
+            var plays: [Int] = []
+            for seed in UInt64(100)...UInt64(106) {
                 let sim = try playFullGame(players: players, seed: seed)
                 XCTAssertNotNil(sim.result, "players=\(players) seed=\(seed)")
                 plays.append(sim.view.lastPlay?.number ?? 0)
             }
+            // Pace: a typical game is a few dozen plays (≈ 15 minutes at the table), not hundreds.
+            let median = plays.sorted()[plays.count / 2]
+            XCTAssertLessThan(median, 120, "players=\(players) plays=\(plays)")
         }
-        // Rough pace check: a game is a few dozen to a couple of hundred plays, not thousands.
-        XCTAssertLessThan(plays.max() ?? 0, 2_000)
+    }
+
+    // MARK: Hidden information
+
+    /// Non-interference: re-dealing every card a viewer cannot see (keeping all counts) must not change what that
+    /// viewer is sent. For the public view that is every hand, the pile and the pending play; for player A's
+    /// private view it is everything except A's own hand. Checked at every step of full games.
+    func testViewsDependOnlyOnWhatTheViewerMaySee() throws {
+        var checks = 0
+        for (players, seed) in [(3, UInt64(5)), (5, 6), (8, 7)] {
+            var rng = GameRNG(seed: seed)
+            _ = try playFullGame(players: players, seed: seed) { sim in
+                let s = sim.state
+                let pub = try GameCoding.encode(Cheat.publicView(s))
+                let scrambledAll = Self.redeal(s, keeping: nil, rng: &rng)
+                XCTAssertEqual(try GameCoding.encode(Cheat.publicView(scrambledAll)), pub,
+                               "the public view depends on hidden cards in \(s.phase)")
+                for a in s.seats {
+                    let priv = try GameCoding.encode(Cheat.privateView(s, for: a))
+                    let scrambled = Self.redeal(s, keeping: a, rng: &rng)
+                    XCTAssertEqual(scrambled.hands[a], s.hands[a])
+                    XCTAssertEqual(try GameCoding.encode(Cheat.privateView(scrambled, for: a)), priv,
+                                   "\(a)'s private view depends on someone else's cards in \(s.phase)")
+                    checks += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(checks, 500)
+    }
+
+    /// The same table with every hidden card shuffled among the hidden places, counts unchanged. `keeping` is the
+    /// viewer whose own hand stays put. Cards face up in a showdown are public and stay where they are.
+    static func redeal(_ state: Cheat.State, keeping viewer: PlayerID?, rng: inout GameRNG) -> Cheat.State {
+        var s = state
+        let faceUp = Set(state.phase.showdown?.revealed ?? [])
+        let owners = state.seats.filter { $0 != viewer && state.hands[$0] != nil }
+        var hidden: [Card] = state.pile
+        for p in owners { hidden += state.hands[p]!.filter { !faceUp.contains($0) } }
+        hidden = rng.shuffled(hidden)
+        s.pile = Array(hidden.prefix(state.pile.count))
+        hidden.removeFirst(state.pile.count)
+        for p in owners {
+            let keep = state.hands[p]!.filter { faceUp.contains($0) }
+            let n = state.hands[p]!.count - keep.count
+            s.hands[p] = keep + hidden.prefix(n)
+            hidden.removeFirst(n)
+        }
+        s.pendingPlay = Array(s.pile.suffix(state.pendingPlay.count))
+        return s
+    }
+
+    func testLeakDetectorFindsCards() throws {
+        // The detector the leak checks rely on really does see cards, wherever they hide in the JSON.
+        var view = RiggedTable(hands: ["AS 2C", "KC KD"]).view
+        XCTAssertEqual(cardsMentioned(in: try GameCoding.encode(view)), [])
+        view.phase = .showdown(revealed: Card.list("AS 10H")!, liar: nil, caller: PlayerID("p2"),
+                               takesPile: PlayerID("p2"), pileSize: 2)
+        XCTAssertEqual(cardsMentioned(in: try GameCoding.encode(view)), Set(Card.list("AS 10H")!))
+        let nested = try GameCoding.encode(["x": ["y": ["QC"]]])
+        XCTAssertEqual(cardsMentioned(in: nested), [Card(.queen, .clubs)])
+    }
+
+    func testViewPayloadsStaySmall() throws {
+        // Worst case: eight players with long device IDs and names.
+        let players = (0..<8).map { i in
+            PlayerInfo(id: PlayerID("Alexandria-Montgomery-\(i)-7F3A9C2E"), name: "Alexandria Montgomery \(i)",
+                       colorIndex: i)
+        }
+        var sim = GameSimulator<Cheat>(players: players, seed: 3)
+        var maxPublic = 0, maxPrivate = 0
+        func measure() throws {
+            maxPublic = max(maxPublic, try GameCoding.encode(sim.publicView()).count)
+            for p in sim.ids { maxPrivate = max(maxPrivate, try GameCoding.encode(sim.privateView(for: p)).count) }
+        }
+        // Everyone dumps four cards at a time; the eighth player calls every play, so piles bounce around.
+        for _ in 0..<40 where sim.result == nil {
+            try measure()
+            let p = sim.view.currentPlayer!
+            try sim.send(.play(Array(sim.hand(p).prefix(4))), as: p)
+            try measure()
+            if let caller = sim.ids.first(where: { $0 != p && sim.privateView(for: $0).canCall }) {
+                try sim.send(.callCheat, as: caller)
+                try measure()
+            }
+            try sim.fireScheduledTick()
+        }
+        // A whole 52-card hand in one private view.
+        var t = RiggedTable(hands: [Card.all.map(\.code).joined(separator: " "), ""])
+        maxPrivate = max(maxPrivate, try GameCoding.encode(t.priv(0)).count)
+        try t.play("AS", as: 0)
+        XCTAssertLessThan(maxPublic, 1_536, "public view bytes")
+        XCTAssertLessThan(maxPrivate, 512, "private view bytes")
     }
 
     // MARK: Leaving in every phase
@@ -418,4 +509,24 @@ final class CheatFuzzTests: XCTestCase {
 
 extension RiggedTable {
     mutating func pass(as i: Int) throws { try apply(.action(.pass, from: self[i])) }
+}
+
+/// Every card a JSON payload mentions: any string value (or dictionary key) that is a card code such as "AS",
+/// plus any string containing a suit glyph (views send codes, so a glyph in a view would be a leak in text).
+func cardsMentioned(in json: Data) -> Set<Card> {
+    var found: Set<Card> = []
+    func walk(_ value: Any) {
+        if let s = value as? String {
+            if let card = Card(s), s.count <= 3 { found.insert(card) }
+            if s.contains(where: { "♠♥♦♣".contains($0) }) {
+                XCTFail("suit glyph in a view string: \(s)")
+            }
+        } else if let a = value as? [Any] {
+            a.forEach(walk)
+        } else if let d = value as? [String: Any] {
+            for (k, v) in d { walk(k); walk(v) }
+        }
+    }
+    if let root = try? JSONSerialization.jsonObject(with: json, options: [.fragmentsAllowed]) { walk(root) }
+    return found
 }

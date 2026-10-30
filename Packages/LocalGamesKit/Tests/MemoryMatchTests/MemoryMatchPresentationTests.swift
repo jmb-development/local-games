@@ -24,9 +24,75 @@ final class MemoryMatchPresentationTests: XCTestCase {
         let partnerless = (1..<sim.state.tiles.count).first { sim.state.tiles[$0].emoji != sim.state.tiles[0].emoji }!
         try sim.send(.flip(partnerless), as: p)
         XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false), .flippingBack(mine: true))
-        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: q, isSolo: false), .flippingBack(mine: false))
+        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: q, isSolo: false), .youreNext, "two players: q is up next")
         XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: p, name: name), "No match this time.")
         XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: q, name: name), "No match for \(name(p)).")
+    }
+
+    func testBannerSaysGoAgainAfterAPairAndWarnsWhoIsNext() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 3, seed: 36)
+        let p = try XCTUnwrap(sim.current)
+        let seats = sim.state.seats
+        let i = try XCTUnwrap(seats.firstIndex(of: p))
+        let next = seats[(i + 1) % 3], last = seats[(i + 2) % 3]
+
+        try sim.matchOne()
+        let again = MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false)
+        XCTAssertEqual(again, .goAgain(solo: false))
+        XCTAssertEqual(again.text(name: name), "A pair! Go again!")
+        XCTAssertTrue(again.isMyTurn)
+        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: next, isSolo: false), .theirTurn(p))
+
+        // Once a card is up the banner goes back to the hunt.
+        let (a, b) = try XCTUnwrap(sim.faceDownMismatch())
+        try sim.send(.flip(a), as: p)
+        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false), .myTurn(firstCardUp: true, solo: false))
+
+        // A mismatch: the next player is told to get ready, everyone else just watches.
+        try sim.send(.flip(b), as: p)
+        XCTAssertEqual(sim.view.nextPlayer, next)
+        let ready = MemoryMatchPresentation.banner(sim.view, me: next, isSolo: false)
+        XCTAssertEqual(ready, .youreNext)
+        XCTAssertEqual(ready.text(name: name), "Not a match! You're next — get ready!")
+        XCTAssertFalse(ready.isMyTurn)
+        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: last, isSolo: false), .flippingBack(mine: false))
+        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false), .flippingBack(mine: true))
+
+        // The next player leaves while it shows: the warning moves on.
+        try sim.playerLeft(next)
+        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: last, isSolo: false), .youreNext)
+
+        // Solo: a pair says "find another", and a miss is always "mine".
+        var solo = GameSimulator<MemoryMatch>(playerCount: 1, seed: 37)
+        try solo.matchOne()
+        XCTAssertEqual(MemoryMatchPresentation.banner(solo.view, me: solo[0], isSolo: true).text(name: name), "A pair! Find another!")
+        try solo.missOne(fireTick: false)
+        XCTAssertEqual(solo.view.nextPlayer, solo[0])
+        XCTAssertEqual(MemoryMatchPresentation.banner(solo.view, me: solo[0], isSolo: true), .flippingBack(mine: true))
+        XCTAssertEqual(MemoryMatchPresentation.Banner.youreNext.systemImage, "hand.raised.fill")
+        XCTAssertEqual(MemoryMatchPresentation.Banner.goAgain(solo: true).systemImage, "sparkles")
+    }
+
+    func testUnconfirmedTapsAreDroppedOnlyWhenAnswered() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 2, seed: 38)
+        let p = try XCTUnwrap(sim.current)
+        let q = try XCTUnwrap(sim.ids.first { $0 != p })
+        let (a, b) = try XCTUnwrap(sim.faceDownMismatch())
+        // A quick double tap: both sent, the view for the first one arrives.
+        try sim.send(.flip(a), as: p)
+        XCTAssertEqual(MemoryMatchPresentation.unconfirmed([a, b], in: sim.view, me: p), [b], "b is still on its way")
+        XCTAssertFalse(MemoryMatchPresentation.canFlip(sim.view, index: 0 == a || 0 == b ? 1 : 0, me: p,
+                                                       inFlight: MemoryMatchPresentation.unconfirmed([a, b], in: sim.view, me: p)),
+                       "no third card while the second is in flight")
+        // Duplicates and out-of-range indices never count.
+        XCTAssertEqual(MemoryMatchPresentation.unconfirmed([b, b, -1, 99], in: sim.view, me: p), [b])
+        // The second view: a mismatch is showing, nothing is pending any more.
+        try sim.send(.flip(b), as: p)
+        XCTAssertEqual(MemoryMatchPresentation.unconfirmed([b], in: sim.view, me: p), [])
+        // Not my turn: nothing is pending.
+        try sim.fireScheduledTick()
+        XCTAssertEqual(MemoryMatchPresentation.unconfirmed([a], in: sim.view, me: p), [])
+        XCTAssertEqual(MemoryMatchPresentation.unconfirmed([a], in: sim.view, me: q), [a])
     }
 
     func testSoloBannerAndAllFound() throws {

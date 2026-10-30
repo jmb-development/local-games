@@ -577,6 +577,9 @@ final class CheatTests: XCTestCase {
         let p = sim.current
         try sim.send(.play([sim.hand(p)[0]]), as: p)
         try check()
+        try sim.send(.pass, as: sim.ids.last { $0 != p }!)
+        XCTAssertEqual(sim.view.passed.count, 1)
+        try check()
         try sim.send(.callCheat, as: sim.ids.first { $0 != p }!)
         try check()
         try sim.fireScheduledTick()
@@ -584,8 +587,9 @@ final class CheatTests: XCTestCase {
         try sim.playerLeft(sim.ids[1])
         XCTAssertNotNil(sim.result)
         try check()
-        let action = try GameCoding.decode(Cheat.Action.self, from: GameCoding.encode(Cheat.Action.play(Card.list("AS 10H")!)))
-        XCTAssertEqual(action, .play(Card.list("AS 10H")!))
+        for action in [Cheat.Action.play(Card.list("AS 10H")!), .callCheat, .pass] {
+            XCTAssertEqual(try GameCoding.decode(Cheat.Action.self, from: GameCoding.encode(action)), action)
+        }
     }
 
     // MARK: Full games
