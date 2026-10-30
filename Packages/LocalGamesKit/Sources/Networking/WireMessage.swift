@@ -63,7 +63,19 @@ public enum WireError: Error, Hashable, Sendable {
 
 /// Encodes and decodes `WireMessage`s.
 public enum WireCodec {
-    private struct VersionProbe: Decodable { var v: Int }
+    /// Reads `v` first and only then the body, in a single JSON parse (this runs for every message, including
+    /// real-time views at the tick rate).
+    private struct CheckedEnvelope: Decodable {
+        let body: WireMessage
+        private enum CodingKeys: String, CodingKey { case v, body }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            let v = try c.decode(Int.self, forKey: .v)
+            guard v == WireEnvelope.currentVersion else { throw WireError.versionMismatch(remote: v) }
+            body = try c.decode(WireMessage.self, forKey: .body)
+        }
+    }
 
     /// Encodes `message` in a current-version envelope.
     public static func encode(_ message: WireMessage) throws -> Data {
@@ -73,9 +85,7 @@ public enum WireCodec {
     /// Decodes an envelope. Throws `WireError.versionMismatch` when the version differs (checked before the body,
     /// so a newer peer's unknown cases still produce a clean mismatch), or `DecodingError` for garbage.
     public static func decode(_ data: Data) throws -> WireMessage {
-        let probe = try GameCoding.decode(VersionProbe.self, from: data)
-        guard probe.v == WireEnvelope.currentVersion else { throw WireError.versionMismatch(remote: probe.v) }
-        return try GameCoding.decode(WireEnvelope.self, from: data).body
+        try GameCoding.decode(CheckedEnvelope.self, from: data).body
     }
 }
 

@@ -167,7 +167,7 @@ enum StubbornDuel: GameDefinition {
     static func result(_ state: State) -> GameResult? { TallyGame.result(state) }
 }
 
-#if canImport(SwiftUI)
+#if os(iOS)
 import SwiftUI
 extension AckGame: GameUI {
     @MainActor static func makeView(_ context: GameViewContext<AckGame>) -> some View { Text("Ack") }

@@ -11,6 +11,25 @@ public enum MultipeerService {
     public static let sessionNameKey = "name"
     /// How long a client waits for a host to accept an invitation.
     public static let inviteTimeout: TimeInterval = 15
+
+    /// Longest session name advertised, in UTF-8 bytes. A Bonjour TXT entry (`name=value`) must fit in 255 bytes,
+    /// and MultipeerConnectivity rejects discovery info that does not.
+    static let maxSessionNameBytes = 200
+
+    /// `string` cut to at most `maxUTF8Bytes` UTF-8 bytes without splitting a character. Limits that MC enforces
+    /// (peer display name 63 bytes, TXT entries 255 bytes) count bytes, not `Character`s: one emoji can be 25 bytes.
+    static func clamp(_ string: String, maxUTF8Bytes: Int) -> String {
+        guard string.utf8.count > maxUTF8Bytes else { return string }
+        var out = ""
+        var bytes = 0
+        for ch in string {
+            let n = String(ch).utf8.count
+            if bytes + n > maxUTF8Bytes { break }
+            out.append(ch)
+            bytes += n
+        }
+        return out
+    }
 }
 
 /// A host seen while browsing.
@@ -102,13 +121,10 @@ public final class MultipeerTransport: Transport {
         session.delegate = proxy
     }
 
-    /// MCPeerID display names must be 1...63 UTF-8 bytes; leave room for the 5-byte `#suffix`.
+    /// MCPeerID display names must be 1...63 UTF-8 bytes (MC throws otherwise); leave room for the 5-byte `#suffix`.
     private static func clampedName(_ name: String) -> String {
-        var out = ""
-        for ch in name.trimmingCharacters(in: .whitespacesAndNewlines) where ch != "#" {
-            if out.utf8.count + String(ch).utf8.count > 58 { break }
-            out.append(ch)
-        }
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines).filter { $0 != "#" }
+        let out = MultipeerService.clamp(cleaned, maxUTF8Bytes: 58)
         return out.isEmpty ? "Player" : out
     }
 
@@ -119,7 +135,9 @@ public final class MultipeerTransport: Transport {
         lastError = nil
         switch role {
         case let .host(sessionName):
-            let info = [MultipeerService.sessionNameKey: String(sessionName.prefix(60))]
+            // Bonjour TXT entries are limited to 255 bytes; count bytes, not Characters (emoji are up to 25+).
+            let info = [MultipeerService.sessionNameKey:
+                            MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
             let adv = MCNearbyServiceAdvertiser(peer: mcPeer, discoveryInfo: info, serviceType: MultipeerService.serviceType)
             adv.delegate = proxy
             adv.startAdvertisingPeer()
@@ -178,6 +196,8 @@ public final class MultipeerTransport: Transport {
             joinState = .connected(host.peer)
             return
         }
+        // A second tap while the first invitation is pending would make MC run two handshakes for one peer.
+        if joinState == .inviting(host.peer) { return }
         joinState = .inviting(host.peer)
         browser.invitePeer(mc, to: session, withContext: nil, timeout: MultipeerService.inviteTimeout)
         inviteTimeoutTask?.cancel()
@@ -222,6 +242,7 @@ public final class MultipeerTransport: Transport {
     }
 
     fileprivate func received(_ data: Data, from mc: MCPeerID) {
+        guard isRunning else { return }   // callbacks queued before `stop()` must not reach the session
         let id = PeerID(mc.displayName)
         if !connectedPeers.contains(id) {
             // Data can race ahead of the state callback; trust the session's own view.

@@ -184,7 +184,12 @@ final class SerialPump {
         jobs.append(job)
         guard !isRunning else { return }
         isRunning = true
-        while !jobs.isEmpty { jobs.removeFirst()() }
+        // Drain in FIFO batches: jobs queued while a batch runs go after it (no O(n) `removeFirst` per job).
+        while !jobs.isEmpty {
+            let batch = jobs
+            jobs.removeAll(keepingCapacity: true)
+            for next in batch { next() }
+        }
         isRunning = false
     }
 }
