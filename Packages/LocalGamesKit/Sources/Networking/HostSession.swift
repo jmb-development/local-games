@@ -51,7 +51,9 @@ public final class HostSession: PlaySession {
 
     /// Creates the session, takes over `transport.onEvent` and starts the transport.
     /// - Parameters:
-    ///   - maxPlayers: session cap including the host (defaults to the palette size, 8).
+    ///   - maxPlayers: session cap including the host (defaults to the palette size, 8). Clamped to
+    ///     `1...PlayerPalette.count` so every player keeps a distinct colour (MultipeerConnectivity also caps a
+    ///     session at 8 devices).
     public init(transport: any Transport, me: PlayerInfo, sessionName: String, games: [AnyGame],
                 maxPlayers: Int = PlayerPalette.count) {
         var host = me
@@ -61,7 +63,7 @@ public final class HostSession: PlaySession {
         self.transport = transport
         self.lobby = LobbyState(sessionName: sessionName, hostID: host.id, players: [host],
                                 selectedGameID: games.count == 1 ? games[0].id : nil,
-                                maxPlayers: max(1, maxPlayers))
+                                maxPlayers: min(max(1, maxPlayers), PlayerPalette.count))
         transport.onEvent = { [weak self] event in self?.handle(event) }
         transport.start()
     }
@@ -69,13 +71,16 @@ public final class HostSession: PlaySession {
     // MARK: - Lobby controls
 
     /// Why `startGame()` would fail right now, phrased for the UI; `nil` when the game can start.
-    public var startBlockedReason: String? {
+    public var startBlockedReason: String? { blockedReason(for: selectedGame) }
+
+    /// Why `game` could not start right now with the current lobby; `nil` when it can.
+    func blockedReason(for game: AnyGame?) -> String? {
         if hasLeft { return "The session has ended" }
         switch phase {
         case .lobby, .gameOver: break
         default: return "A game is already running"
         }
-        guard let game = selectedGame else { return "Pick a game" }
+        guard let game else { return "Pick a game" }
         let n = lobby.players.count, info = game.info
         if n < info.minPlayers {
             return "\(info.title) needs at least \(info.minPlayers) player\(info.minPlayers == 1 ? "" : "s")"
@@ -109,14 +114,14 @@ public final class HostSession: PlaySession {
         return true
     }
 
-    /// From the game-over screen: the same game again with a new seed and the current lobby.
+    /// From the game-over screen: the same game again with a new seed and the current lobby (which may have
+    /// gained or lost players). Returns false, changing nothing, if that game can't start with them.
     @discardableResult
     public func playAgain(seed: UInt64? = nil) -> Bool {
-        guard case let .gameOver(game, _) = phase else { return false }
-        if lobby.selectedGameID != game.id {
-            lobby.selectedGameID = game.id
-        }
-        return startGame(seed: seed)
+        guard case let .gameOver(game, _) = phase, blockedReason(for: game) == nil else { return false }
+        let s = seed ?? UInt64.random(in: .min ... .max)
+        pump.perform { [weak self] in self?.beginMatch(game: game, seed: s) }
+        return true
     }
 
     /// Ends any match and sends everyone back to the lobby.
@@ -287,9 +292,10 @@ public final class HostSession: PlaySession {
         send(.lobby(lobby), to: playerPeers.filter { $0 != excluded })
     }
 
-    /// Encodes and sends to the connected subset of `peers`; failures are logged.
-    func send(_ message: WireMessage, to peers: [PeerID], mode: SendMode = .reliable) {
-        let connected = Set(transport.connectedPeers)
+    /// Encodes and sends to the connected subset of `peers`; failures are logged. Pass `connected` (a snapshot of
+    /// `transport.connectedPeers`) when sending many messages in a row, e.g. one private view per player.
+    func send(_ message: WireMessage, to peers: [PeerID], mode: SendMode = .reliable, connected: Set<PeerID>? = nil) {
+        let connected = connected ?? Set(transport.connectedPeers)
         let targets = peers.filter { connected.contains($0) }
         guard !targets.isEmpty else { return }
         do {

@@ -18,6 +18,8 @@ final class HostMatch {
     var scheduledTickDelay: TimeInterval?
     var scheduledTickGeneration = 0
     var isFinished = false
+    /// Unreliable views only: when unchanged views were last re-sent, so an update lost on the radio heals.
+    var lastUnreliableRefresh = ContinuousClock.now
 
     init(game: AnyGame, runtime: any HostGameRuntime, players: [PlayerInfo]) {
         self.game = game
@@ -43,6 +45,15 @@ enum InputSource {
 }
 
 extension HostSession {
+    /// Unreliable views: every this often, views that did not change are re-sent anyway, so a public or private
+    /// view dropped by the radio is repaired even if the game never changes it again.
+    static let unreliableRefreshInterval: Duration = .milliseconds(250)
+    /// Bounds for `GameInfo.tickRate` (as an interval), so a typo can neither spin the main actor nor overflow
+    /// `Duration` (which traps).
+    static let tickIntervalRange: ClosedRange<TimeInterval> = (1.0 / 120)...3600
+    /// Upper bound for `.scheduleTick(after:)`; longer (or infinite) delays mean "effectively never".
+    static let maxScheduledTickDelay: TimeInterval = 86_400
+
     // MARK: - Test / debug hooks
 
     /// Applies a `.tick(elapsed:)` to the running match immediately (tests).
@@ -67,7 +78,14 @@ extension HostSession {
     // MARK: - Match lifecycle
 
     func beginMatch(game: AnyGame, seed: UInt64) {
+        // Re-check inside the pump: the lobby may have changed since `startGame`/`playAgain` checked
+        // (queued departures, a second queued start).
+        if let reason = blockedReason(for: game) {
+            NetworkLog.log("host: not starting \(game.id): \(reason)")
+            return
+        }
         endMatch()
+        if lobby.selectedGameID != game.id { lobby.selectedGameID = game.id }   // play again after picking another
         let players = lobby.players
         let runtime = game.makeHostRuntime(players: players, seed: seed)
         let m = HostMatch(game: game, runtime: runtime, players: players)
@@ -95,6 +113,7 @@ extension HostSession {
         } catch {
             NetworkLog.log("host: could not start \(game.id): \(error)")
             feedback.toast("Couldn't start \(game.info.title)", style: .error)
+            publishLobby()   // the selection may have changed above
             return
         }
         local.sendAction = { [weak self, weak m] data in
@@ -207,10 +226,25 @@ extension HostSession {
 
     /// Sends each changed private view, then the public view if it changed (private first, so a client never
     /// sees a new public view paired with a stale private one). `force` resends everything reliably.
+    ///
+    /// Unreliable views (real-time games: `sendsViewsUnreliably` with a `tickRate`) may be lost, so every
+    /// `unreliableRefreshInterval` unchanged views are re-sent too. An event-driven game that asks for unreliable
+    /// views gets reliable ones: with no steady tick stream a lost update would never be repaired.
     func broadcastViews(_ m: HostMatch, force: Bool = false) {
         viewSeq += 1
         let seq = viewSeq
-        let mode: SendMode = m.game.info.sendsViewsUnreliably && !force ? .unreliable : .reliable
+        let info = m.game.info
+        let unreliable = info.sendsViewsUnreliably && info.tickRate != nil && !force
+        let mode: SendMode = unreliable ? .unreliable : .reliable
+        var resend = force
+        if unreliable {
+            let now = ContinuousClock.now
+            if now - m.lastUnreliableRefresh >= Self.unreliableRefreshInterval {
+                m.lastUnreliableRefresh = now
+                resend = true
+            }
+        }
+        let connected = Set(transport.connectedPeers)
         var localPriv: Data?, localPub: Data?
         for p in m.players where m.active.contains(p.id) {
             guard let priv = try? m.runtime.privateViewData(for: p.id) else {
@@ -221,15 +255,17 @@ extension HostSession {
             m.lastPrivate[p.id] = priv
             if p.id == me.id {
                 if changed { localPriv = priv }
-            } else if changed || force, let peer = peerOfPlayer[p.id] {
-                send(.privateView(priv, seq: seq), to: [peer], mode: mode)
+            } else if changed || resend, let peer = peerOfPlayer[p.id] {
+                send(.privateView(priv, seq: seq), to: [peer], mode: mode, connected: connected)
             }
         }
         if let pub = try? m.runtime.publicViewData() {
             let changed = pub != m.lastPublic
             m.lastPublic = pub
             if changed { localPub = pub }
-            if changed || force { send(.publicView(pub, seq: seq), to: activePeers(m), mode: mode) }
+            if changed || resend {
+                send(.publicView(pub, seq: seq), to: activePeers(m), mode: mode, connected: connected)
+            }
         } else {
             NetworkLog.log("host: could not encode public view")
         }
@@ -268,7 +304,8 @@ extension HostSession {
         m.scheduledTick?.cancel()
         m.scheduledTickGeneration += 1
         let generation = m.scheduledTickGeneration
-        let delay = max(0, after)
+        // `max` maps NaN to 0; the upper clamp keeps `Duration` from trapping on huge or infinite delays.
+        let delay = min(max(0, after), Self.maxScheduledTickDelay)
         m.scheduledTickDelay = delay
         let start = ContinuousClock.now
         m.scheduledTick = Task { [weak self, weak m] in
@@ -288,8 +325,8 @@ extension HostSession {
 
     /// Real-time games: deliver `.tick` at `tickRate`, with the actually measured elapsed time.
     private func startTickLoop(_ m: HostMatch) {
-        guard let rate = m.game.info.tickRate, rate > 0 else { return }
-        let interval = 1.0 / rate
+        guard let rate = m.game.info.tickRate, rate > 0 else { return }   // also rejects NaN
+        let interval = min(max(1.0 / rate, Self.tickIntervalRange.lowerBound), Self.tickIntervalRange.upperBound)
         m.tickLoop = Task { [weak self, weak m] in
             let clock = ContinuousClock()
             var last = clock.now
