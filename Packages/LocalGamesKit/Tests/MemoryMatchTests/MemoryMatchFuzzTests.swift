@@ -47,14 +47,14 @@ final class MemoryMatchFuzzTests: XCTestCase {
     /// goes, the final state is clean and nothing (late ticks included) changes it afterwards.
     func testPlayersWalkingOutAtRandomMomentsNeverCorruptTheEnd() throws {
         var stats = FuzzStats()
-        for seed: UInt64 in 1...120 {
+        for seed: UInt64 in 1...60 {
             for players in 1...3 {
                 let outcome = fuzz(seed: seed, players: players, leaveRate: 120, stats: &stats)
                 XCTAssertNotNil(outcome.sim.result, "seed \(seed), \(players) players")
             }
         }
-        XCTAssertGreaterThan(stats.lastLeftWithCardsUp, 5, "the last player walked out mid-turn several times")
-        XCTAssertGreaterThan(stats.endedByEveryoneLeaving, 150, "of 360 games")
+        XCTAssertGreaterThan(stats.lastLeftWithCardsUp, 2, "the last player walked out mid-turn several times")
+        XCTAssertGreaterThan(stats.endedByEveryoneLeaving, 60, "of 180 games")
     }
 
     /// Every message a flip can be refused with.

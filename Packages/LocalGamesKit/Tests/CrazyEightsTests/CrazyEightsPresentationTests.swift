@@ -62,7 +62,7 @@ final class CrazyEightsPresentationTests: XCTestCase {
         let s = craftedState(hands: ["2C 3C", "4D"], top: "9H", drawPile: "")
         let ava = s.seats[0]
         XCTAssertEqual(P.hint(view: C8.publicView(s), mine: C8.privateView(s, for: ava), me: ava, name: name),
-                       "Nothing to play or draw. Tap Pass.")
+                       "No match and nothing left to draw. Tap Pass.")
     }
 
     func testTapOutcome() {
@@ -70,10 +70,40 @@ final class CrazyEightsPresentationTests: XCTestCase {
         let ava = s.seats[0], ben = s.seats[1]
         let view = C8.publicView(s)
         let mine = C8.privateView(s, for: ava)
-        XCTAssertEqual(P.tapOutcome(for: card("2H"), view: view, mine: mine, me: ava), .play)
+        XCTAssertEqual(P.tapOutcome(for: card("2H"), view: view, mine: mine, me: ava), .play(declaredSuit: nil))
         XCTAssertEqual(P.tapOutcome(for: card("8C"), view: view, mine: mine, me: ava), .chooseSuit)
         XCTAssertEqual(P.tapOutcome(for: card("3C"), view: view, mine: mine, me: ava), .ignore)
         XCTAssertEqual(P.tapOutcome(for: card("4D"), view: view, mine: C8.privateView(s, for: ben), me: ben), .ignore)
+    }
+
+    func testLastCardEightSkipsTheSuitPicker() throws {
+        // Winning with an 8: the suit no longer matters, so tapping it plays it at once (naming its own suit).
+        var s = craftedState(hands: ["8C", "4D 5D"], top: "9H", drawPile: "KH")
+        let ava = s.seats[0]
+        let outcome = P.tapOutcome(for: card("8C"), view: C8.publicView(s), mine: C8.privateView(s, for: ava), me: ava)
+        XCTAssertEqual(outcome, .play(declaredSuit: .clubs))
+        guard case let .play(suit) = outcome else { return XCTFail() }
+        try act(&s, .play(card("8C"), declaredSuit: suit), as: ava)
+        XCTAssertEqual(C8.publicView(s).winner, ava)
+        XCTAssertEqual(C8.publicView(s).lastEvent, "Ava played 8♣ and chose ♣ and has no cards left!")
+    }
+
+    func testMissedDrawHintTellsOnlyTheDrawerWhichCardItWas() throws {
+        var s = craftedState(hands: ["2C 3C", "4H 5D", "6S"], top: "9H", drawPile: "7S KH")
+        let ava = s.seats[0], ben = s.seats[1], cleo = s.seats[2]
+        try act(&s, .draw, as: ava)                                        // 7♠: no match, turn over
+        let view = C8.publicView(s)
+        XCTAssertEqual(C8.privateView(s, for: ava).missedDraw, card("7S"))
+        XCTAssertEqual(P.hint(view: view, mine: C8.privateView(s, for: ava), me: ava, name: name),
+                       "You drew 7♠. No match, so your turn is over.")
+        XCTAssertNil(C8.privateView(s, for: ben).missedDraw)
+        XCTAssertNil(C8.privateView(s, for: cleo).missedDraw)
+        XCTAssertNil(P.hint(view: view, mine: C8.privateView(s, for: cleo), me: cleo, name: name))
+        XCTAssertFalse(String(decoding: try GameCoding.encode(view), as: UTF8.self).contains("7S"))
+        // The next move clears it.
+        try act(&s, .play(card("4H"), declaredSuit: nil), as: ben)
+        XCTAssertNil(C8.privateView(s, for: ava).missedDraw)
+        XCTAssertNil(s.missedDraw)
     }
 
     func testSuitSuggestion() {

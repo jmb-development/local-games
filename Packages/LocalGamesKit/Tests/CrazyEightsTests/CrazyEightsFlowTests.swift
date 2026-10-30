@@ -164,7 +164,9 @@ final class CrazyEightsFlowTests: XCTestCase {
 
         // The last seat leaving on their turn wraps round to the first seat.
         let more = try C8.reduce(&s, .playerLeft(cleo))
-        XCTAssertTrue(more.isEmpty)
+        XCTAssertEqual(more, [.haptic(.success, players: [ava])], "the last player standing feels the win")
+        XCTAssertEqual(s.turn, 0, "turn stays a valid seat index")
+        XCTAssertEqual(C8.publicView(s).lastActor, cleo, "the event line shows who left")
         XCTAssertEqual(C8.result(s)?.winners, [ava], "one player left: they win")
         XCTAssertEqual(C8.result(s)?.headline, "Ava wins! Everyone else left.")
     }

@@ -40,12 +40,7 @@ struct RaceHUD: View {
             }
             Spacer()
             if let hint {
-                Label(hint.text, systemImage: hint.symbol)
-                    .font(.headline)
-                    .fontDesign(.rounded)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .glassEffect(.regular.tint(Color(paletteIndex: hint == .wrongWay ? 0 : 3).opacity(0.7)), in: .capsule)
+                HintBubble(hint: hint)
                     .padding(.bottom, 170)
                     .transition(.opacity)
                     .id(hint)
@@ -101,6 +96,20 @@ struct RaceHUD: View {
             }
             .transition(.scale(scale: 0.8).combined(with: .opacity))
         }
+    }
+}
+
+/// "Wrong way!" / "Back onto the road!" coaching bubble above the controls.
+private struct HintBubble: View {
+    let hint: RaceHint
+
+    var body: some View {
+        Label(hint.text, systemImage: hint.symbol)
+            .font(.headline)
+            .fontDesign(.rounded)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .glassEffect(.regular.tint(Color(paletteIndex: hint == .wrongWay ? 0 : 3).opacity(0.7)), in: .capsule)
     }
 }
 

@@ -92,8 +92,8 @@ struct CrazyEightsView: View {
         switch CrazyEightsPresentation.tapOutcome(for: card, view: view, mine: mine, me: context.me) {
         case .ignore:
             break
-        case .play:
-            context.send(.play(card, declaredSuit: nil))
+        case let .play(suit):
+            context.send(.play(card, declaredSuit: suit))
         case .chooseSuit:
             pendingEight = card
         }

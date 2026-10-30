@@ -56,7 +56,7 @@ struct RacingView: View {
                     .transition(.opacity)
             }
         }
-        .background(Color(red: 0.36, green: 0.62, blue: 0.32))
+        .background(RaceColors.grass)
         .animation(.smooth, value: canDrive)
         .onChange(of: context.updateCount, initial: true) { _, _ in
             let now = clock.now()
@@ -88,7 +88,8 @@ struct RacingView: View {
 
     /// Steering from the held zones (or tilt), automatic throttle, brake/reverse while the brake is held.
     private var currentInput: CarInput {
-        let steer = tiltOn ? tilt.steer : (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0)
+        let held: Double = (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0)
+        let steer = tiltOn ? tilt.steer : held
         return CarInput(steer: steer, throttle: brakeHeld ? -1 : 1)
     }
 

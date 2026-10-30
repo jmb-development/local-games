@@ -353,6 +353,26 @@ final class CrazyEightsRulesTests: XCTestCase {
         }
     }
 
+    func testNothingToDrawButAPlayableCardMeansYouMustPlay() throws {
+        // Stock and discard are exhausted. Ava holds 2♥, which matches: no pass, she has to play it.
+        var s = craftedState(hands: ["2H 3C", "4D 9S"], top: "9H", drawPile: "")
+        let ava = s.seats[0], ben = s.seats[1]
+        let mine = C8.privateView(s, for: ava)
+        XCTAssertFalse(mine.canDraw)
+        XCTAssertFalse(mine.canPass)
+        XCTAssertEqual(mine.playable, cards("2H"))
+        let before = s
+        XCTAssertThrowsError(try act(&s, .pass, as: ava)) { error in
+            XCTAssertEqual((error as? GameError)?.message,
+                           "There's nothing left to draw, so play one of your glowing cards.")
+        }
+        XCTAssertEqual(s, before)
+        try act(&s, .play(card("2H"), declaredSuit: nil), as: ava)
+        // Now the 9♥ under it can be recycled, so Ben may draw instead of passing.
+        XCTAssertTrue(C8.privateView(s, for: ben).canDraw)
+        XCTAssertFalse(C8.privateView(s, for: ben).canPass)
+    }
+
     func testPassWithoutDrawingIsRejectedEvenWithNoPlayableCard() {
         var s = craftedState(hands: ["2C", "4D"], top: "9H", drawPile: "KH")
         XCTAssertThrowsError(try act(&s, .pass, as: s.seats[0]))

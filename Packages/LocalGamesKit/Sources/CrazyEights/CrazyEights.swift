@@ -41,6 +41,9 @@ public enum CrazyEights: GameDefinition {
         public var hasDrawnThisTurn = false
         /// The card drawn this turn when it is playable (the only card the player may still play).
         public var drawnCard: Card?
+        /// The card `lastActor` just drew when it didn't match and ended their turn. Private to them (it shows in
+        /// their hint, so they can spot it in their sorted hand); cleared by the next move.
+        public var missedDraw: Card?
         /// Short description of the last thing that happened, e.g. "Ava played 8♠ and chose ♥".
         public var lastEvent: String
         /// Who did the last thing (for tinting the event line).
@@ -66,7 +69,7 @@ public enum CrazyEights: GameDefinition {
         case play(Card, declaredSuit: Suit?)
         /// Draw one card from the draw pile (once per turn).
         case draw
-        /// End your turn without playing (only after drawing, or when there is nothing left to draw).
+        /// End your turn without playing: after drawing, or when there is nothing left to draw and nothing you can play.
         case pass
     }
 
@@ -125,6 +128,8 @@ public enum CrazyEights: GameDefinition {
         public var hasDrawnThisTurn: Bool
         /// The playable card I just drew, if any.
         public var drawnCard: Card?
+        /// The card I just drew that didn't match, which ended my turn (until the next move).
+        public var missedDraw: Card?
         /// I may draw right now.
         public var canDraw: Bool
         /// I may pass right now.
@@ -134,7 +139,7 @@ public enum CrazyEights: GameDefinition {
         public var playableSet: Set<Card> { Set(playable) }
 
         static let empty = PrivateView(hand: [], playable: [], hasDrawnThisTurn: false, drawnCard: nil,
-                                       canDraw: false, canPass: false)
+                                       missedDraw: nil, canDraw: false, canPass: false)
     }
 
     // MARK: - Info
@@ -157,7 +162,7 @@ public enum CrazyEights: GameDefinition {
         away or pass. If it doesn't, your turn ends. You can only draw once per turn.
 
         When the draw pile runs out, the discard pile (except the top card) is shuffled to make a new one. If \
-        there is nothing left to draw at all, you pass.
+        there is nothing left to draw and you can't play, you pass.
 
         The first player with no cards left wins! Everyone else is ranked by how few cards they have left. If \
         nobody can move at all, the player with the fewest cards wins.
@@ -243,9 +248,11 @@ public enum CrazyEights: GameDefinition {
 
         case let .action(.pass, from: player):
             try validateTurn(state, player)
-            guard state.hasDrawnThisTurn || !canDraw(state) else {
-                throw GameError("Draw a card first. You can pass after drawing.")
+            guard canPass(state, player) else {
+                if canDraw(state) { throw GameError("Draw a card first. You can pass after drawing.") }
+                throw GameError("There's nothing left to draw, so play one of your glowing cards.")
             }
+            state.missedDraw = nil
             state.moveNumber += 1
             state.lastActor = player
             state.lastEvent = "\(displayName(player, in: state)) passed"
@@ -284,12 +291,14 @@ public enum CrazyEights: GameDefinition {
         let sorted = hand.sortedBySuit
         let myTurn = currentPlayer(state) == player
         let playableNow = Set(playableCards(for: player, in: state))
+        let missed = state.lastActor == player && !isOver(state) ? state.missedDraw : nil
         return PrivateView(hand: sorted,
                            playable: sorted.filter { playableNow.contains($0) },
                            hasDrawnThisTurn: myTurn && state.hasDrawnThisTurn,
                            drawnCard: myTurn ? state.drawnCard : nil,
+                           missedDraw: missed,
                            canDraw: myTurn && !state.hasDrawnThisTurn && canDraw(state),
-                           canPass: myTurn && (state.hasDrawnThisTurn || !canDraw(state)))
+                           canPass: canPass(state, player))
     }
 
     public static func result(_ state: State) -> GameResult? {
