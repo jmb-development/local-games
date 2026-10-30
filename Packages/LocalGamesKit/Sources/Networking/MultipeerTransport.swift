@@ -1,0 +1,348 @@
+import Foundation
+
+/// Constants for the MultipeerConnectivity service. Available on every platform so the app target and tests
+/// can check the Info.plist entries (`NSBonjourServices`, `NSLocalNetworkUsageDescription`).
+public enum MultipeerService {
+    /// Bonjour service type: 1–15 lowercase ASCII letters, digits and hyphens.
+    public static let serviceType = "local-games"
+    /// The exact entries the app's Info.plist must list under `NSBonjourServices`.
+    public static let bonjourServices = ["_\(serviceType)._tcp", "_\(serviceType)._udp"]
+    /// Discovery-info key carrying the host's session name.
+    public static let sessionNameKey = "name"
+    /// How long a client waits for a host to accept an invitation.
+    public static let inviteTimeout: TimeInterval = 15
+
+    /// Longest session name advertised, in UTF-8 bytes. A Bonjour TXT entry (`name=value`) must fit in 255 bytes,
+    /// and MultipeerConnectivity rejects discovery info that does not.
+    static let maxSessionNameBytes = 200
+
+    /// `string` cut to at most `maxUTF8Bytes` UTF-8 bytes without splitting a character. Limits that MC enforces
+    /// (peer display name 63 bytes, TXT entries 255 bytes) count bytes, not `Character`s: one emoji can be 25 bytes.
+    static func clamp(_ string: String, maxUTF8Bytes: Int) -> String {
+        guard string.utf8.count > maxUTF8Bytes else { return string }
+        var out = ""
+        var bytes = 0
+        for ch in string {
+            let n = String(ch).utf8.count
+            if bytes + n > maxUTF8Bytes { break }
+            out.append(ch)
+            bytes += n
+        }
+        return out
+    }
+}
+
+/// A host seen while browsing.
+public struct DiscoveredHost: Identifiable, Hashable, Sendable {
+    /// The host's peer.
+    public let peer: PeerID
+    /// The session name the host advertises.
+    public let sessionName: String
+    /// Identity for lists.
+    public var id: PeerID { peer }
+
+    /// Creates a discovered host.
+    public init(peer: PeerID, sessionName: String) {
+        self.peer = peer
+        self.sessionName = sessionName
+    }
+}
+
+#if canImport(MultipeerConnectivity)
+import MultipeerConnectivity
+import Observation
+
+/// The v1 transport: MultipeerConnectivity over Wi-Fi and Bluetooth with zero setup.
+///
+/// - Host role: advertises `MultipeerService.serviceType` with the session name and auto-accepts invitations.
+/// - Client role: browses, publishes `discoveredHosts`, and joins with `invite(_:)` (15 s timeout).
+///
+/// One `MCSession` per transport (encryption required). The local `MCPeerID` display name is the
+/// `PeerID` itself (`name#suffix`), so both sides derive the same `PeerID` and two phones with the same name
+/// never collide. Delegate callbacks are marshalled onto the main actor in arrival order; duplicate
+/// connection/disconnection reports for the same peer are collapsed. Call `stop()` when done.
+@MainActor
+@Observable
+public final class MultipeerTransport: Transport {
+    /// Which side of the session this device is.
+    public enum Role: Hashable, Sendable {
+        /// Advertise a session with this name.
+        case host(sessionName: String)
+        /// Browse for hosts.
+        case client
+    }
+
+    /// Progress of a client's join attempt.
+    public enum JoinState: Hashable, Sendable {
+        /// Not trying to join.
+        case idle
+        /// Invitation sent, waiting for the host.
+        case inviting(PeerID)
+        /// Connected to this host.
+        case connected(PeerID)
+        /// The attempt failed; the message is suitable for the UI.
+        case failed(String)
+    }
+
+    /// This device's peer.
+    public let localPeer: PeerID
+    /// Host or client.
+    public let role: Role
+    /// Connected peers, in connection order.
+    public private(set) var connectedPeers: [PeerID] = []
+    /// Hosts currently visible (client role).
+    public private(set) var discoveredHosts: [DiscoveredHost] = []
+    /// Join progress (client role).
+    public private(set) var joinState: JoinState = .idle
+    /// Last discovery/connection problem, for the UI (e.g. local network permission denied).
+    public private(set) var lastError: String?
+    /// True between `start()` and `stop()`.
+    public private(set) var isRunning = false
+    /// Event sink, called on the main actor.
+    @ObservationIgnored public var onEvent: ((TransportEvent) -> Void)?
+
+    @ObservationIgnored private let mcPeer: MCPeerID
+    @ObservationIgnored private let session: MCSession
+    @ObservationIgnored private let proxy = MultipeerDelegateProxy()
+    @ObservationIgnored private var advertiser: MCNearbyServiceAdvertiser?
+    @ObservationIgnored private var browser: MCNearbyServiceBrowser?
+    @ObservationIgnored private var knownPeers: [PeerID: MCPeerID] = [:]
+    @ObservationIgnored private var inviteTimeoutTask: Task<Void, Never>?
+
+    /// Creates a transport. `displayName` is what other phones see (trimmed to fit MultipeerConnectivity's limit).
+    public init(displayName: String, role: Role) {
+        let peer = PeerID.make(displayName: Self.clampedName(displayName))
+        self.localPeer = peer
+        self.role = role
+        let mc = MCPeerID(displayName: peer.rawValue)
+        self.mcPeer = mc
+        self.session = MCSession(peer: mc, securityIdentity: nil, encryptionPreference: .required)
+        proxy.owner = self
+        session.delegate = proxy
+    }
+
+    /// MCPeerID display names must be 1...63 UTF-8 bytes (MC throws otherwise); leave room for the 5-byte `#suffix`.
+    private static func clampedName(_ name: String) -> String {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines).filter { $0 != "#" }
+        let out = MultipeerService.clamp(cleaned, maxUTF8Bytes: 58)
+        return out.isEmpty ? "Player" : out
+    }
+
+    /// Starts advertising (host) or browsing (client). Idempotent.
+    public func start() {
+        guard !isRunning else { return }
+        isRunning = true
+        lastError = nil
+        switch role {
+        case let .host(sessionName):
+            // Bonjour TXT entries are limited to 255 bytes; count bytes, not Characters (emoji are up to 25+).
+            let info = [MultipeerService.sessionNameKey:
+                            MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
+            let adv = MCNearbyServiceAdvertiser(peer: mcPeer, discoveryInfo: info, serviceType: MultipeerService.serviceType)
+            adv.delegate = proxy
+            adv.startAdvertisingPeer()
+            advertiser = adv
+        case .client:
+            let b = MCNearbyServiceBrowser(peer: mcPeer, serviceType: MultipeerService.serviceType)
+            b.delegate = proxy
+            b.startBrowsingForPeers()
+            browser = b
+        }
+    }
+
+    /// Stops discovery and disconnects from everyone, reporting each peer as disconnected. Idempotent.
+    public func stop() {
+        guard isRunning else { return }
+        isRunning = false
+        advertiser?.stopAdvertisingPeer()
+        advertiser?.delegate = nil
+        advertiser = nil
+        browser?.stopBrowsingForPeers()
+        browser?.delegate = nil
+        browser = nil
+        inviteTimeoutTask?.cancel()
+        inviteTimeoutTask = nil
+        session.disconnect()
+        let gone = connectedPeers
+        connectedPeers = []
+        discoveredHosts = []
+        joinState = .idle
+        for peer in gone { onEvent?(.peerDisconnected(peer)) }
+    }
+
+    /// Sends to connected peers. `.reliable` maps to `MCSessionSendDataMode.reliable`, `.unreliable` to `.unreliable`.
+    public func send(_ data: Data, to peers: [PeerID], mode: SendMode) throws {
+        guard isRunning else { throw TransportError.notStarted }
+        var targets: [MCPeerID] = []
+        for peer in peers {
+            guard connectedPeers.contains(peer), let mc = knownPeers[peer] else { throw TransportError.notConnected(peer) }
+            targets.append(mc)
+        }
+        guard !targets.isEmpty else { return }
+        do {
+            try session.send(data, toPeers: targets, with: mode == .reliable ? .reliable : .unreliable)
+        } catch {
+            throw TransportError.sendFailed(error.localizedDescription)
+        }
+    }
+
+    /// Client role: asks `host` to let us in. Watch `joinState`; on success `.peerConnected(host.peer)` fires.
+    public func invite(_ host: DiscoveredHost) {
+        guard case .client = role, isRunning, let browser, let mc = knownPeers[host.peer] else {
+            joinState = .failed("\(host.sessionName) is no longer nearby")
+            return
+        }
+        if connectedPeers.contains(host.peer) {
+            joinState = .connected(host.peer)
+            return
+        }
+        // A second tap while the first invitation is pending would make MC run two handshakes for one peer.
+        if joinState == .inviting(host.peer) { return }
+        joinState = .inviting(host.peer)
+        browser.invitePeer(mc, to: session, withContext: nil, timeout: MultipeerService.inviteTimeout)
+        inviteTimeoutTask?.cancel()
+        inviteTimeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(MultipeerService.inviteTimeout + 1))
+            guard !Task.isCancelled, let self, self.joinState == .inviting(host.peer) else { return }
+            self.joinState = .failed("Couldn't join \(host.sessionName). Keep both phones close with Wi-Fi or Bluetooth on.")
+        }
+    }
+
+    // MARK: - Delegate events (already on the main actor)
+
+    fileprivate func peer(_ mc: MCPeerID, didChange state: MCSessionState) {
+        let id = PeerID(mc.displayName)
+        switch state {
+        case .connected:
+            knownPeers[id] = mc
+            guard isRunning, !connectedPeers.contains(id) else { return }   // duplicate report
+            connectedPeers.append(id)
+            if joinState == .inviting(id) {
+                joinState = .connected(id)
+                inviteTimeoutTask?.cancel()
+                browser?.stopBrowsingForPeers()   // joined: save radio and battery
+            }
+            onEvent?(.peerConnected(id))
+        case .notConnected:
+            // A stale MCPeerID (same name, earlier connection) must not tear down the current one.
+            if let current = knownPeers[id], current != mc { return }
+            if joinState == .inviting(id) {
+                joinState = .failed("The host didn't let us in. Try again.")
+                inviteTimeoutTask?.cancel()
+            }
+            guard let index = connectedPeers.firstIndex(of: id) else { return }
+            connectedPeers.remove(at: index)
+            if joinState == .connected(id) { joinState = .idle }
+            onEvent?(.peerDisconnected(id))
+        case .connecting:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    fileprivate func received(_ data: Data, from mc: MCPeerID) {
+        guard isRunning else { return }   // callbacks queued before `stop()` must not reach the session
+        let id = PeerID(mc.displayName)
+        if !connectedPeers.contains(id) {
+            // Data can race ahead of the state callback; trust the session's own view.
+            guard session.connectedPeers.contains(mc) else { return }
+            peer(mc, didChange: .connected)
+        }
+        onEvent?(.message(data, from: id))
+    }
+
+    fileprivate func invitation(from mc: MCPeerID, handler: @escaping (Bool, MCSession?) -> Void) {
+        let id = PeerID(mc.displayName)
+        guard isRunning, case .host = role else { return handler(false, nil) }
+        // Both sides may try to connect; keep the existing connection and ignore the duplicate.
+        if connectedPeers.contains(id) || session.connectedPeers.contains(mc) { return handler(false, nil) }
+        knownPeers[id] = mc
+        handler(true, session)
+    }
+
+    fileprivate func found(_ mc: MCPeerID, info: [String: String]?) {
+        guard case .client = role, isRunning, mc != mcPeer else { return }
+        let id = PeerID(mc.displayName)
+        knownPeers[id] = mc
+        let host = DiscoveredHost(peer: id, sessionName: info?[MultipeerService.sessionNameKey] ?? id.displayName)
+        if let i = discoveredHosts.firstIndex(where: { $0.peer == id }) {
+            discoveredHosts[i] = host
+        } else {
+            discoveredHosts.append(host)
+        }
+    }
+
+    fileprivate func lost(_ mc: MCPeerID) {
+        let id = PeerID(mc.displayName)
+        discoveredHosts.removeAll { $0.peer == id }
+    }
+
+    fileprivate func discoveryFailed(_ error: Error) {
+        NetworkLog.log("multipeer: discovery failed: \(error)")
+        lastError = "Couldn't search for nearby phones. Allow Local Network access for Local Games in Settings."
+    }
+}
+
+/// Lets a value cross to the main queue; only ever touched there.
+private struct MainQueueBox<T>: @unchecked Sendable {
+    let value: T
+}
+
+/// NSObject delegate for MC callbacks, which arrive on arbitrary queues. Hops each one onto the main queue
+/// (FIFO, so ordering is preserved) and forwards it to the transport.
+private final class MultipeerDelegateProxy: NSObject, MCSessionDelegate, MCNearbyServiceAdvertiserDelegate,
+                                            MCNearbyServiceBrowserDelegate, @unchecked Sendable {
+    weak var owner: MultipeerTransport?
+
+    private func onMain(_ work: @escaping @MainActor (MultipeerTransport) -> Void) {
+        let box = MainQueueBox(value: work)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let owner = self?.owner else { return }
+                box.value(owner)
+            }
+        }
+    }
+
+    // MCSessionDelegate
+    func session(_ session: MCSession, peer peerID: MCPeerID, didChange state: MCSessionState) {
+        onMain { $0.peer(peerID, didChange: state) }
+    }
+
+    func session(_ session: MCSession, didReceive data: Data, fromPeer peerID: MCPeerID) {
+        onMain { $0.received(data, from: peerID) }
+    }
+
+    func session(_ session: MCSession, didReceive stream: InputStream, withName streamName: String, fromPeer peerID: MCPeerID) {}
+
+    func session(_ session: MCSession, didStartReceivingResourceWithName resourceName: String,
+                 fromPeer peerID: MCPeerID, with progress: Progress) {}
+
+    func session(_ session: MCSession, didFinishReceivingResourceWithName resourceName: String,
+                 fromPeer peerID: MCPeerID, at localURL: URL?, withError error: Error?) {}
+
+    // MCNearbyServiceAdvertiserDelegate
+    func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didReceiveInvitationFromPeer peerID: MCPeerID,
+                    withContext context: Data?, invitationHandler: @escaping (Bool, MCSession?) -> Void) {
+        onMain { $0.invitation(from: peerID, handler: invitationHandler) }
+    }
+
+    func advertiser(_ advertiser: MCNearbyServiceAdvertiser, didNotStartAdvertisingPeer error: Error) {
+        onMain { $0.discoveryFailed(error) }
+    }
+
+    // MCNearbyServiceBrowserDelegate
+    func browser(_ browser: MCNearbyServiceBrowser, foundPeer peerID: MCPeerID, withDiscoveryInfo info: [String: String]?) {
+        onMain { $0.found(peerID, info: info) }
+    }
+
+    func browser(_ browser: MCNearbyServiceBrowser, lostPeer peerID: MCPeerID) {
+        onMain { $0.lost(peerID) }
+    }
+
+    func browser(_ browser: MCNearbyServiceBrowser, didNotStartBrowsingForPeers error: Error) {
+        onMain { $0.discoveryFailed(error) }
+    }
+}
+#endif

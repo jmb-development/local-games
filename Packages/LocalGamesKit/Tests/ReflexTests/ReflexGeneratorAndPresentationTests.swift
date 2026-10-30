@@ -1,0 +1,173 @@
+import XCTest
+import GameCore
+@testable import Reflex
+
+final class ReflexGeneratorTests: XCTestCase {
+    func testPlanIsFiveDifferentGamesAndCoversAllSix() {
+        var seen = Set<Reflex.MicroGame>()
+        for seed in UInt64(0)..<200 {
+            var rng = GameRNG(seed: seed)
+            let plan = Reflex.makePlan(rng: &rng)
+            XCTAssertEqual(plan.count, Reflex.roundCount)
+            XCTAssertEqual(Set(plan).count, plan.count)
+            seen.formUnion(plan)
+        }
+        XCTAssertEqual(seen, Set(Reflex.MicroGame.allCases))
+    }
+
+    func testOddOneOutHasExactlyOneOddCell() {
+        var rng = GameRNG(seed: 1)
+        for _ in 0..<500 {
+            let grid = Reflex.makeOddOneOut(rng: &rng)
+            XCTAssertNotEqual(grid.odd, grid.common)
+            XCTAssertTrue((0..<Reflex.gridCellCount).contains(grid.oddIndex))
+            let cells = grid.cells
+            XCTAssertEqual(cells.count, 25)
+            XCTAssertEqual(cells.indices.filter { cells[$0] != grid.common }, [grid.oddIndex])
+        }
+        for (a, b) in Reflex.lookAlikes { XCTAssertNotEqual(a, b) }
+    }
+
+    func testQuickMathHasExactlyOneCorrectOption() {
+        var rng = GameRNG(seed: 2)
+        var ops = Set<Reflex.MathOperator>()
+        for _ in 0..<1_000 {
+            let p = Reflex.makeMathProblem(rng: &rng)
+            ops.insert(p.op)
+            XCTAssertEqual(p.options.count, Reflex.optionCount)
+            XCTAssertEqual(Set(p.options).count, p.options.count, "distinct options")
+            XCTAssertEqual(p.options.filter { $0 == p.answer }.count, 1, p.question)
+            XCTAssertNotNil(p.correctIndex)
+            XCTAssertTrue(p.options.allSatisfy { $0 >= 0 }, "no negative answers for kids")
+            XCTAssertGreaterThanOrEqual(p.answer, 1)
+            XCTAssertLessThanOrEqual(p.answer, 81)
+        }
+        XCTAssertEqual(ops, Set(Reflex.MathOperator.allCases))
+        XCTAssertEqual(Reflex.MathProblem(left: 7, op: .plus, right: 5, options: [12, 11, 13, 2]).question, "7 + 5")
+        XCTAssertEqual(Reflex.MathProblem(left: 9, op: .minus, right: 4, options: [5]).answer, 5)
+        XCTAssertEqual(Reflex.MathProblem(left: 3, op: .times, right: 6, options: [18]).question, "3 × 6")
+    }
+
+    func testColourWordInkDiffersFromTheWordAndIsAnOption() {
+        var rng = GameRNG(seed: 3)
+        for _ in 0..<500 {
+            let card = Reflex.makeColourWord(rng: &rng)
+            XCTAssertNotEqual(card.word, card.ink)
+            XCTAssertEqual(card.options.count, Reflex.optionCount)
+            XCTAssertEqual(Set(card.options).count, card.options.count)
+            XCTAssertEqual(card.options.filter { $0 == card.ink }.count, 1)
+            XCTAssertTrue(card.options.contains(card.word), "the word's colour is the trap option")
+            XCTAssertTrue(card.options.allSatisfy(Reflex.colourWordPalette.contains))
+        }
+    }
+
+    func testSimonSequenceLength() {
+        var rng = GameRNG(seed: 4)
+        var lengths = Set<Int>()
+        for _ in 0..<500 {
+            let s = Reflex.makeSimonSequence(rng: &rng)
+            lengths.insert(s.count)
+            XCTAssertTrue(Reflex.simonLength.contains(s.count))
+            XCTAssertTrue(s.allSatisfy { (0..<Reflex.simonPadCount).contains($0) })
+            for i in s.indices.dropFirst(2) {
+                XCTAssertFalse(s[i] == s[i - 1] && s[i] == s[i - 2], "no triple repeats: \(s)")
+            }
+        }
+        XCTAssertEqual(lengths, [4, 5, 6])
+    }
+
+    func testGreenLightWaitRange() {
+        var rng = GameRNG(seed: 5)
+        var seen = Set<Double>()
+        for _ in 0..<1_000 {
+            let w = Reflex.makeGreenLightWait(rng: &rng)
+            XCTAssertTrue(Reflex.greenLightWait.contains(w), "\(w)")
+            seen.insert(w)
+        }
+        XCTAssertTrue(seen.contains(1.5) && seen.contains(5.0))
+    }
+
+    func testSameSeedSameMatch() throws {
+        let a = Reflex.initialState(players: .sample(4), seed: 99)
+        let b = Reflex.initialState(players: .sample(4), seed: 99)
+        XCTAssertEqual(a.plan, b.plan)
+        XCTAssertEqual(a.spec, b.spec)
+        XCTAssertEqual(a.rng, b.rng)
+    }
+}
+
+final class ReflexPresentationTests: XCTestCase {
+    func testTapBatcherSendsAtMostEveryInterval() {
+        var b = TapBatcher()
+        XCTAssertEqual(b.tap(at: 10.0), 1, "the first tap goes straight out")
+        XCTAssertNil(b.tap(at: 10.1))
+        XCTAssertNil(b.tap(at: 10.2))
+        XCTAssertTrue(b.hasUnsent)
+        XCTAssertNil(b.flushIfDue(at: 10.25))
+        XCTAssertEqual(b.flushIfDue(at: 10.3), 3)
+        XCTAssertFalse(b.hasUnsent)
+        XCTAssertNil(b.flushIfDue(at: 11), "nothing new to send")
+        XCTAssertEqual(b.tap(at: 11), 4)
+        XCTAssertEqual(b.count, 4)
+        XCTAssertEqual(b.sentCount, 4)
+    }
+
+    func testSimonScheduleLightsEachStepInTurn() {
+        let seq = [2, 0, 0, 3]
+        XCTAssertNil(SimonSchedule.litPad(at: 0, sequence: seq), "lead-in")
+        for (i, pad) in seq.enumerated() {
+            let start = Reflex.simonLeadIn + Double(i) * Reflex.simonStep
+            XCTAssertEqual(SimonSchedule.litPad(at: start + 0.01, sequence: seq), pad)
+            XCTAssertEqual(SimonSchedule.litStep(at: start + Reflex.simonFlash - 0.01, count: seq.count), i)
+            XCTAssertNil(SimonSchedule.litPad(at: start + Reflex.simonFlash + 0.01, sequence: seq), "gap after step \(i)")
+        }
+        let end = Reflex.simonLeadIn + Double(seq.count) * Reflex.simonStep
+        XCTAssertNil(SimonSchedule.litPad(at: end + 0.01, sequence: seq))
+        XCTAssertGreaterThanOrEqual(Reflex.simonWatchSeconds(count: seq.count), end)
+        XCTAssertNil(SimonSchedule.litPad(at: -1, sequence: seq))
+    }
+
+    func testTimeTextAndPoints() {
+        XCTAssertEqual(Reflex.timeText(0.4), "0.40 s")
+        XCTAssertEqual(Reflex.timeText(0.057), "0.06 s")
+        XCTAssertEqual(Reflex.timeText(12.346), "12.35 s")
+        XCTAssertEqual(Reflex.timeText(-3), "0.00 s")
+        XCTAssertEqual((0...5).map(Reflex.points(forPlace:)), [0, 3, 2, 1, 0, 0])
+        XCTAssertEqual(Reflex.listText(["Ava"]), "Ava")
+        XCTAssertEqual(Reflex.listText(["Ava", "Ben", "Cleo"]), "Ava, Ben and Cleo")
+    }
+
+    func testBannerTellsYouWhatToDo() {
+        var view = Reflex.publicView(Reflex.initialState(players: .sample(2), seed: 1))
+        XCTAssertEqual(ReflexText.banner(view, status: .waiting).canAct, false)
+        XCTAssertTrue(ReflexText.banner(view, status: .waiting).text.contains(view.game.title))
+        view.phase = .play
+        view.game = .greenLight
+        view.isLive = false
+        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Wait for green…")
+        XCTAssertFalse(ReflexText.banner(view, status: .waiting).canAct)
+        view.isLive = true
+        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "GO! Tap now!")
+        XCTAssertTrue(ReflexText.banner(view, status: .waiting).canAct)
+        XCTAssertEqual(ReflexText.banner(view, status: .answered(place: 2)).text, "You were 2nd — nice!")
+        XCTAssertEqual(ReflexText.banner(view, status: .out).text, "Too early! You're out this round")
+        view.phase = .results
+        view.round = 5
+        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Final scores!")
+    }
+
+    func testBadgesRankingAndReveal() {
+        let lines = [Reflex.ScoreLine(player: PlayerID("a"), points: 1, mark: .answered),
+                     Reflex.ScoreLine(player: PlayerID("b"), points: 5, mark: .out),
+                     Reflex.ScoreLine(player: PlayerID("c"), points: 1, mark: nil)]
+        XCTAssertEqual(lines.map(ReflexText.badge), ["✓ 1 pt", "✗ 5 pts", "1 pt"])
+        let ranked = ReflexText.ranked(lines)
+        XCTAssertEqual(ranked.map(\.rank), [1, 2, 2])
+        XCTAssertEqual(ranked.map(\.line.player.rawValue), ["b", "a", "c"])
+        XCTAssertEqual(ReflexText.reveal(.quickMath(question: "7 + 5", options: [11, 12], answerIndex: 1)), "7 + 5 = 12")
+        XCTAssertEqual(ReflexText.reveal(.colourWord(.init(word: 0, ink: 1, options: [0, 1, 2, 3]))), "The ink was Blue")
+        XCTAssertEqual(ReflexText.reveal(.oddOneOut(.init(common: "🐶", odd: "🐺", oddIndex: 3))), "The odd one was 🐺")
+        XCTAssertNil(ReflexText.reveal(nil))
+        XCTAssertEqual(ReflexText.colourName(3), "Yellow")
+    }
+}
