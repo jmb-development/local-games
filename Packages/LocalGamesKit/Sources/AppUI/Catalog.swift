@@ -23,7 +23,8 @@ public struct CatalogFilter: Hashable, Sendable {
             let inCategory = info.categories.contains(category) || (category == .solo && info.supportsSolo)
             if !inCategory { return false }
         }
-        if let n = playerCount, !(info.minPlayers...info.maxPlayers).contains(n) { return false }
+        // Plain comparisons, not a ClosedRange: a GameInfo mutated or decoded with min > max must not trap.
+        if let n = playerCount, n < info.minPlayers || n > info.maxPlayers { return false }
         return true
     }
 

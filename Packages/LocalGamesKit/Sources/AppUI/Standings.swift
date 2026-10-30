@@ -36,7 +36,7 @@ public enum StandingsFormatter {
 
     /// English ordinal: 1st, 2nd, 3rd, 4th, 11th, 12th, 13th, 21st, 102nd.
     public static func ordinal(_ n: Int) -> String {
-        let mod100 = abs(n) % 100, mod10 = abs(n) % 10
+        let mod100 = n.magnitude % 100, mod10 = n.magnitude % 10   // magnitude: abs(Int.min) traps
         let suffix: String
         if (11...13).contains(mod100) {
             suffix = "th"
@@ -64,19 +64,21 @@ public enum StandingsFormatter {
     /// "1 pt", "12 pts", "-3 pts"; `nil` for no score.
     public static func scoreText(_ score: Int?) -> String? {
         guard let score else { return nil }
-        return "\(score) \(abs(score) == 1 ? "pt" : "pts")"
+        return "\(score) \(score.magnitude == 1 ? "pt" : "pts")"   // magnitude: abs(Int.min) traps
     }
 
     /// Display rows in rank order. `players` should include everyone who played (lobby plus anyone remembered
-    /// from the match); unknown IDs get `departedName`. Tied ranks are prefixed with "=".
+    /// from the match); unknown IDs get `departedName`. Tied ranks are prefixed with "=". A player listed more
+    /// than once by the game keeps only their best (first) entry, so row IDs are unique for `ForEach`.
     public static func rows(for result: GameResult, players: [PlayerInfo], me: PlayerID) -> [StandingRow] {
         var byID: [PlayerID: PlayerInfo] = [:]
         for p in players where byID[p.id] == nil { byID[p.id] = p }
-        var rankCounts: [Int: Int] = [:]
-        for s in result.standings { rankCounts[s.rank, default: 0] += 1 }
+        var seen = Set<PlayerID>()
         let sorted = result.standings.enumerated().sorted { a, b in
             a.element.rank == b.element.rank ? a.offset < b.offset : a.element.rank < b.element.rank
-        }.map(\.element)
+        }.map(\.element).filter { seen.insert($0.playerID).inserted }
+        var rankCounts: [Int: Int] = [:]
+        for s in sorted { rankCounts[s.rank, default: 0] += 1 }
         return sorted.enumerated().map { index, s in
             let info = byID[s.playerID]
             let tied = (rankCounts[s.rank] ?? 0) > 1
@@ -123,34 +125,38 @@ public enum StandingsFormatter {
 public enum PlayerNameResolver {
     /// `text` with each whole-token occurrence of a player's raw ID replaced by their name. A token boundary is
     /// any character that is not a letter, digit, "-" or "_", so "p1" never matches inside "p12".
+    /// One left-to-right pass (longest ID first at each position), so a name that happens to look like another
+    /// player's ID is never substituted a second time.
     public static func replacingIDs(in text: String, players: [PlayerInfo]) -> String {
-        let candidates = players.filter { !$0.id.rawValue.isEmpty && $0.id.rawValue != $0.name }
-            .sorted { $0.id.rawValue.count > $1.id.rawValue.count }
-        guard !candidates.isEmpty else { return text }
-        var result = text
-        for p in candidates {
-            result = replaceTokens(p.id.rawValue, with: p.name, in: result)
+        var names: [String: String] = [:]
+        for p in players where !p.id.rawValue.isEmpty && p.id.rawValue != p.name && names[p.id.rawValue] == nil {
+            names[p.id.rawValue] = p.name
         }
-        return result
+        guard !names.isEmpty, !text.isEmpty else { return text }
+        let ids = names.keys.map { Array($0) }.sorted { $0.count > $1.count }
+        let chars = Array(text)
+        var out = ""
+        var i = 0
+        while i < chars.count {
+            if i == 0 || !isTokenChar(chars[i - 1]),
+               let id = ids.first(where: { matches($0, in: chars, at: i) }) {
+                out += names[String(id)]!
+                i += id.count
+            } else {
+                out.append(chars[i])
+                i += 1
+            }
+        }
+        return out
     }
 
     private static func isTokenChar(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "-" || c == "_" }
 
-    private static func replaceTokens(_ token: String, with replacement: String, in text: String) -> String {
-        var out = ""
-        var cursor = text.startIndex
-        var searchStart = text.startIndex
-        while searchStart < text.endIndex, let range = text.range(of: token, range: searchStart..<text.endIndex) {
-            let before = range.lowerBound > text.startIndex ? text[text.index(before: range.lowerBound)] : nil
-            let after = range.upperBound < text.endIndex ? text[range.upperBound] : nil
-            if (before.map { !isTokenChar($0) } ?? true) && (after.map { !isTokenChar($0) } ?? true) {
-                out += text[cursor..<range.lowerBound]
-                out += replacement
-                cursor = range.upperBound
-            }
-            searchStart = range.upperBound
-        }
-        out += text[cursor...]
-        return out
+    /// True when `id` occurs at `i` and is followed by a token boundary.
+    private static func matches(_ id: [Character], in chars: [Character], at i: Int) -> Bool {
+        guard !id.isEmpty, i + id.count <= chars.count else { return false }
+        for k in 0..<id.count where chars[i + k] != id[k] { return false }
+        let after = i + id.count
+        return after == chars.count || !isTokenChar(chars[after])
     }
 }

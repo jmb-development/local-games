@@ -79,7 +79,8 @@ public final class AppModel {
     // MARK: - Profile
 
     /// Updates and saves the profile. Invalid input falls back (empty name keeps the old one, a non-emoji avatar
-    /// keeps the old one). Ignored while a session is running, because the lobby already has our info.
+    /// keeps the old one). A session already running keeps the info it was started with; the change applies to
+    /// the next session hosted or joined.
     public func updateProfile(name: String, avatar: String, favoriteColorIndex: Int? = nil) {
         var updated = profile
         if let clean = PlayerProfile.sanitizedName(name) { updated.name = clean }
@@ -93,10 +94,15 @@ public final class AppModel {
 
     // MARK: - Sessions
 
+    /// Longest session name kept (player names are shorter, so "<name>'s game" always fits).
+    public static let maxSessionNameLength = 40
+
     /// Hosts a session for nearby phones and shows its lobby. Preselects `gameID` if given.
+    /// A blank (or invisible) name falls back to "<name>'s game".
     @discardableResult
     public func host(sessionName: String, gameID: String? = nil) -> HostSession {
-        let name = PlayerProfile.sanitizedName(sessionName).map { String($0.prefix(40)) } ?? profile.defaultSessionName
+        let name = PlayerProfile.sanitizedText(sessionName, maxLength: Self.maxSessionNameLength)
+            ?? profile.defaultSessionName
         let transport = makeHostTransport(profile.name, name)
         let session = HostSession(transport: transport, me: me, sessionName: name, games: games)
         if let gameID { session.selectGame(gameID) }
@@ -128,19 +134,21 @@ public final class AppModel {
 
     /// Leaves the current session (ending it for everyone when hosting) and returns home.
     public func leaveSession() {
-        activeSession?.session.leave()
-        closeSession()
+        closeSession()   // leaves first, then clears
     }
 
-    /// Returns home after the session already ended (e.g. from the "disconnected" screen).
+    /// Returns home after the session already ended (e.g. from the "disconnected" screen). If the session is somehow
+    /// still live it is left first (`leave()` is idempotent), so a closed session never keeps the radio running.
     public func closeSession() {
+        activeSession?.session.leave()
         activeSession = nil
         knownPlayers = [:]
     }
 
     /// Records players so they can still be named after they leave (call on lobby and phase changes).
     public func remember(_ players: [PlayerInfo]) {
-        for p in players { knownPlayers[p.id] = p }
+        // Only write on change: every write notifies observers, and views call this from `onChange`.
+        for p in players where knownPlayers[p.id] != p { knownPlayers[p.id] = p }
     }
 
     /// Everyone to name on the standings screen: the current lobby first, then anyone remembered.
@@ -169,11 +177,15 @@ public final class AppModel {
 
 /// Lobby wording shared by the host and client screens.
 public enum LobbyText {
-    /// "Just you", "2 players", "3 of 4 players" (when the selected game caps it), never more than the cap.
+    /// "Just you", "2 players", "3 of 4 players" (when the selected game caps it), or "5 players (max 4)" when
+    /// more people are in the lobby than the selected game allows.
     public static func playerCount(_ lobby: LobbyState, game: GameInfo? = nil) -> String {
         let n = lobby.players.count
         if n == 1 { return "Just you" }
-        if let game, game.maxPlayers > 1 { return "\(n) of \(game.maxPlayers) players" }
+        if let game, game.maxPlayers > 1 {
+            if n > game.maxPlayers { return "\(n) players (max \(game.maxPlayers))" }
+            return "\(n) of \(game.maxPlayers) players"
+        }
         return "\(n) players"
     }
 
