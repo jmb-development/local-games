@@ -3,7 +3,7 @@ import GameCore
 
 extension MemoryMatch {
     /// A set of pictures for one game. Every theme has at least 15 distinct single-glyph emoji (the biggest grid
-    /// needs 15 pairs).
+    /// needs 15 pairs). The icon is public, so it is never one of the faces (it must not hint at a hidden card).
     public struct Theme: Sendable, Hashable {
         public var name: String
         /// Shown next to the theme name.
@@ -11,20 +11,20 @@ extension MemoryMatch {
         public var faces: [String]
     }
 
-    /// The most pairs any grid needs (6 × 5 cards).
+    /// The most pairs any grid needs (30 cards).
     public static let maxPairs = 15
 
     /// Picked by the game's RNG at the start of each match.
     public static let themes: [Theme] = [
         Theme(name: "Animals", icon: "🐾",
               faces: ["🐶", "🐱", "🐭", "🐹", "🐰", "🦊", "🐻", "🐼", "🐨", "🐯", "🦁", "🐮", "🐷", "🐸", "🐵", "🐔"]),
-        Theme(name: "Yummy Food", icon: "🍕",
+        Theme(name: "Yummy Food", icon: "🍴",
               faces: ["🍎", "🍌", "🍇", "🍓", "🍉", "🍒", "🍍", "🥝", "🍕", "🍔", "🌮", "🍩", "🍪", "🧁", "🍦", "🥕"]),
-        Theme(name: "Outer Space", icon: "🚀",
+        Theme(name: "Outer Space", icon: "✨",
               faces: ["🚀", "🌙", "⭐", "🪐", "🌍", "👽", "🛸", "🌞", "🌟", "💫", "🔭", "🌌", "🌠", "🌕", "🤖", "🌑"]),
         Theme(name: "Under the Sea", icon: "🌊",
               faces: ["🐠", "🐟", "🐡", "🦈", "🐙", "🦑", "🦀", "🦞", "🐳", "🐬", "🦭", "🐢", "🐚", "🪸", "🦐", "🪼"]),
-        Theme(name: "Garden", icon: "🌻",
+        Theme(name: "Garden", icon: "🌱",
               faces: ["🐝", "🐞", "🦋", "🐛", "🐌", "🐜", "🌻", "🌷", "🌹", "🌼", "🍄", "🌵", "🌲", "🍀", "🌸", "🦔"]),
         Theme(name: "Sports", icon: "🏅",
               faces: ["⚽", "🏀", "🏈", "⚾", "🎾", "🏐", "🏉", "🎱", "🏓", "🏸", "🥊", "🛹", "⛳", "🥏", "🏒", "🎳"]),

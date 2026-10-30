@@ -47,7 +47,7 @@ struct MemoryMatchView: View {
         }
         .overlay {
             if view.isComplete {
-                ConfettiView(count: 160, seed: UInt64(view.moves))
+                ConfettiView(count: 160, seed: UInt64(clamping: view.moves))
                     .ignoresSafeArea()
             }
         }
@@ -63,7 +63,7 @@ struct MemoryMatchView: View {
             guard !Task.isCancelled else { return }
             inFlight = []
         }
-        .onAppear(perform: loadBest)
+        .onAppear { loadBest() }
     }
 
     // MARK: - Pieces
