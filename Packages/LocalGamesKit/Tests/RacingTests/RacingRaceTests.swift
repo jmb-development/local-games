@@ -25,7 +25,7 @@ final class RacingRaceTests: XCTestCase {
 
     func testForwardLapsCountThroughAllCheckpoints() {
         for trackID in 0..<RaceTracks.count {
-            var s = makeState(players: 1, trackID: trackID)
+            var s = makeState(players: 1, trackID: .classic(trackID))
             let track = RaceTracks.track(trackID)
             let start = -RaceGrid.firstRow
             _ = drive(&s, from: start, distance: RaceGrid.firstRow + 5, stride: 5)
@@ -86,7 +86,7 @@ final class RacingRaceTests: XCTestCase {
     // MARK: Whole races
 
     func testFullRacesFinishForSeveralSeedsAndPlayerCounts() throws {
-        for (trackID, players) in [(0, 2), (1, 3), (2, 6), (1, 1)] {
+        for (trackID, players) in [(0, 2), (1, 3), (2, 6), (1, 1)] as [(RaceTrackID, Int)] {
             var sim = GameSimulator<Racing>(playerCount: players, seed: seed(forTrack: trackID))
             XCTAssertEqual(sim.publicView().trackID, trackID)
             try sim.skipCountdown()

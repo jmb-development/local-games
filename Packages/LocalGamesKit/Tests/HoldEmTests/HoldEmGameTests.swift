@@ -264,6 +264,18 @@ final class HoldEmGameTests: XCTestCase {
         XCTAssertEqual(sim.state.table.dealer, 1, "the button moved")
     }
 
+    func testAFoldedOutHandMovesOnSoonerThanAShowdown() throws {
+        XCTAssertLessThan(HoldEm.uncontestedCompleteDelay, HoldEm.handCompleteDelay)
+        var sim = makeSim(3, seed: 9)
+        try sim.deal()
+        // Everyone folds to the big blind: nothing is shown, so the result stays up for the shorter time.
+        try sim.playHand(.custom { _, legal in legal.canCheck ? .check : .fold })
+        XCTAssertEqual(sim.phase, .handComplete)
+        XCTAssertTrue(sim.publicView().seats.allSatisfy { $0.revealedHand == nil })
+        XCTAssertEqual(sim.scheduledTick, HoldEm.uncontestedCompleteDelay)
+        XCTAssertEqual(sim.publicView().timer?.seconds, HoldEm.uncontestedCompleteDelay)
+    }
+
     func testBlindsRiseEveryTenHands() throws {
         var sim = makeSim(2, seed: 12)
         try sim.deal()

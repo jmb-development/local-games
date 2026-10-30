@@ -1,8 +1,20 @@
 # Local Games
 
-A native iOS party-game app where nearby iPhones connect **directly to each other** — no server, no internet, no
-accounts. One phone hosts, friends join from the lobby, and every phone shows the shared table plus that player's
-private hand. Built for iOS 26 and designed for iOS 27 with Apple's Liquid Glass design language.
+A native iOS party-game app for playing together while you talk: **hop on a FaceTime call, catch up, and play
+a chill game**, like checkers over Skype with a parent on a business trip. One phone hosts, everyone on the call
+joins with one tap through SharePlay, and every phone shows the shared table plus that player's private hand.
+Phones in the same room can also connect **directly to each other** (no server, no internet, no accounts), and
+every game can be played against the computer to kill some time. Built for iOS 26 and designed for iOS 27 with
+Apple's Liquid Glass design language.
+
+## Play over FaceTime
+
+On a FaceTime call, open Local Games and tap **Play together** (or **Play over FaceTime** when hosting). Everyone
+on the call gets the SharePlay prompt and lands straight in the lobby; there is nothing to browse or type. Not on a
+call yet? **Invite with SharePlay** starts SharePlay with people you pick, over Messages. Every game works the same
+as nearby play (host-authoritative, private hands stay private); messages relay through Apple's servers, so expect
+50-150 ms of lag, which only Racing notices. Everyone needs the app installed (TestFlight for friends and family).
+See "Testing Play over FaceTime" in [App/README.md](App/README.md).
 
 ## The games
 
@@ -12,7 +24,7 @@ private hand. Built for iOS 26 and designed for iOS 27 with Apple's Liquid Glass
 | Cheat | 2–8 | 7+ | Cards, party | Bluff, call CHEAT!, or say "I believe you" to keep it moving. Computer opponents count cards, bluff with their spare ranks and call what can't be true (vs Computer seats at least 3 of them: smaller tables can run for an hour) |
 | Texas Hold'em | 2–6 | 12+ | Cards, party | No-limit tournament dealt with **mental poker**: no phone, not even the host, can see or rig a card; every hand is verified afterwards. Computer opponents estimate equity by simulation, read pot odds and learn each opponent's habits |
 | Werewolf | 4–8 | 8+ | Social deduction, party | The app narrates: nobody moderates, nobody closes their eyes. Computer players can't talk, so they act and vote from the public record (a lone person gets a 15 s day and quicker turns) |
-| Racing | 1–6 | 6+ | Real-time, kids, solo | Arcade racer (3D chase view, or 2D top-down) at 30 Hz with client-side prediction; hold or slide a thumb on the arrows to steer; solo = time trial. Computer drivers follow a racing line and overtake |
+| Racing | 1–6 | 6+ | Real-time, kids, solo | Arcade racer (3D chase view, or 2D top-down) at 30 Hz with client-side prediction; hold or slide a thumb on the arrows to steer; solo = time trial. Three hand-made circuits plus a new procedurally generated one most races. Computer drivers follow a racing line and overtake |
 | Reflex | 2–8 | 6+ | Party, kids | Five rounds drawn at random from six micro-games: Green Light, Odd One Out, Quick Math, Colour Word, Tap Frenzy, Simon. Each phone times its own reactions, so the host has no network advantage. Computer players have human-like reaction times |
 | Memory Match | 1–6 | 4+ | Kids, solo, party | Shared grid of SF Symbol picture pairs, themes change every match. Computer players remember what they see, more reliably at higher levels |
 | Maze Chase | 1 | 5+ | Solo, real-time | Pac-Man-style maze with four ghost personalities |
@@ -35,8 +47,9 @@ also fill empty seats in a nearby game with computer players. Bots see only what
 - **Host-authoritative games.** One phone owns the game state and runs the rules; everyone else receives a public
   view plus their own private view. Every game is a pure state machine (`GameDefinition`) with no networking inside,
   so all rules are unit-tested on Linux without a phone. See [ARCHITECTURE.md](ARCHITECTURE.md).
-- **MultipeerConnectivity** discovers phones over Wi‑Fi and Bluetooth. The transport is an abstraction, so a
-  Network.framework / Wi‑Fi Aware transport can be added later.
+- **SharePlay** (GroupActivities) carries the same sessions over FaceTime and Messages; **MultipeerConnectivity**
+  discovers phones nearby over Wi‑Fi and Bluetooth. Both are implementations of one `Transport` protocol, so the
+  game sessions don't know which one they run on.
 - **Mental poker** (SRA commutative encryption over a 1024-bit safe prime, hash-derived quadratic-residue card
   encodings, commitments, end-of-hand verification) lives in its own dependency-free module, `MentalPoker`.
 - **Real-time** games use `RealtimeKit`: fixed-step simulation, snapshot interpolation, prediction helpers, collision

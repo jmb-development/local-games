@@ -205,17 +205,22 @@ private struct Leaderboard: View {
 /// "3", "2", "1" with the track name and a one-line how-to.
 private struct CountdownBanner: View {
     let seconds: Int
-    let trackID: Int
+    let trackID: RaceTrackID
     let tiltOn: Bool
 
     var body: some View {
         let info = RaceTracks.info(trackID)
         VStack(spacing: 12) {
-            Label(info.name, systemImage: info.symbol)
-                .font(.headline)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .glassEffect(.regular, in: .capsule)
+            VStack(spacing: 2) {
+                Label(info.name, systemImage: info.symbol)
+                    .font(.headline)
+                Text(info.stats.summary)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .glassEffect(.regular, in: .rect(cornerRadius: 18))
             Text("\(max(1, seconds))")
                 .font(.system(size: 120, weight: .black, design: .rounded))
                 .foregroundStyle(.white)

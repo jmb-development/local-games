@@ -113,7 +113,7 @@ final class SessionLobbyTests: XCTestCase {
         fakeHost.start()
         let client = ClientSession(transport: net[1], me: testPlayers(2)[1], games: allTestGames)
         try fakeHost.send(GameCoding.encode(WireEnvelope(.welcome(LobbyState(sessionName: "", hostID: PlayerID("h"), players: [])),
-                                                         version: 2)),
+                                                         version: WireEnvelope.currentVersion + 1)),
                           to: [net[1].localPeer], mode: .reliable)
         XCTAssertEqual(client.phase, .disconnected)
         XCTAssertTrue(client.connectionError?.contains("different versions") == true)

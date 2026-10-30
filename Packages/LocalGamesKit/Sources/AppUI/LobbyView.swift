@@ -24,13 +24,21 @@ struct LobbyView: View {
 
     var body: some View {
         List {
+            if model.isOnSharePlay {
+                Section {
+                    SharePlayBadge()
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
             if let host, let error = host.transport.lastError {
                 Section {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.subheadline.weight(.semibold))
                 }
             }
-            if host != nil, lobby.maxPlayers > 1, humanCount == 1, aloneForAWhile {
+            if host != nil, !model.isOnSharePlay, lobby.maxPlayers > 1, humanCount == 1, aloneForAWhile {
                 Section {
                     LocalNetworkHelpCard(title: "Friends can't find your game?")
                         .listRowBackground(Color.clear)
@@ -77,7 +85,9 @@ struct LobbyView: View {
             } header: {
                 Text(LobbyText.playerCount(lobby, game: session.selectedGame?.info))
             } footer: {
-                if host != nil && lobby.players.count < lobby.maxPlayers {
+                if host != nil && lobby.players.count < lobby.maxPlayers && model.isOnSharePlay {
+                    Text("Everyone on the call can join from the SharePlay prompt, or by tapping SharePlay at the top of FaceTime.")
+                } else if host != nil && lobby.players.count < lobby.maxPlayers {
                     Text(session.selectedGame?.supportsBots == false
                          ? "Friends nearby can tap Join a game and pick “\(lobby.sessionName)”."
                          : "Friends nearby can tap Join a game and pick “\(lobby.sessionName)”, or fill seats with computer players.")

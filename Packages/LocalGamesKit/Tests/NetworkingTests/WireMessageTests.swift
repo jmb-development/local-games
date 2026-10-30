@@ -61,7 +61,7 @@ final class WireMessageTests: XCTestCase {
 
     func testGarbageThrowsDecodingError() {
         XCTAssertThrowsError(try WireCodec.decode(Data("nonsense".utf8))) { XCTAssertTrue($0 is DecodingError) }
-        XCTAssertThrowsError(try WireCodec.decode(Data("{\"v\":1,\"body\":{\"nope\":{}}}".utf8))) {
+        XCTAssertThrowsError(try WireCodec.decode(Data("{\"v\":\(WireEnvelope.currentVersion),\"body\":{\"nope\":{}}}".utf8))) {
             XCTAssertTrue($0 is DecodingError)
         }
     }

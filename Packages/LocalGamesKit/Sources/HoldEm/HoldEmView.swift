@@ -14,11 +14,15 @@ import SwiftUI
 import Cards
 import MentalPoker
 
-/// The poker table: header (hand, blinds, whose turn, what just happened, fairness badge), the oval table with
-/// every seat and the board, and at the bottom this player's hole cards and betting controls.
+/// The poker table: header (hand, blinds, whose turn, what just happened, fairness badge), the felt with every
+/// opponent and the board, and docked at the bottom (a safe-area inset, so the table reflows above it) my hand row
+/// and the betting controls. Nothing is drawn over the table: results, raise sizing and the computer's "thinking"
+/// all live in fixed slots, so community cards and hole cards are always visible.
 /// Rejected actions and announcements are shown as toasts by the session, so this view never shows `lastError`.
 struct HoldEmTableView: View {
     @Bindable var context: GameViewContext<HoldEm>
+    /// Previews only: hole cards to show (a real phone reads them from LocalState once they decrypt).
+    var previewHole: [Card]?
     @State private var showingHistory = false
     @State private var showingHelp = false
     @State private var confirmingEnd = false
@@ -28,7 +32,7 @@ struct HoldEmTableView: View {
     @State private var timerStart = Date()
 
     private var view: HoldEm.PublicView { context.publicView }
-    private var myHole: [Card]? { context.localState.holeCards(for: view.handID) }
+    private var myHole: [Card]? { previewHole ?? context.localState.holeCards(for: view.handID) }
     /// Restarts the local countdown whenever the host starts a new timer (new phase, or a new player to act).
     private var timerKey: String { "\(view.handNumber)-\(view.phase.rawValue)-\(view.actor?.rawValue ?? "")-\(view.timer?.label ?? "")" }
 
@@ -38,24 +42,21 @@ struct HoldEmTableView: View {
                          onHistory: { showingHistory = true }, onHelp: { showingHelp = true },
                          onEndGame: { confirmingEnd = true })
         } table: {
-            ZStack {
-                PokerTableView(view: view, players: context.players, me: context.me)
-                if let record = showdownRecord {
-                    ShowdownOverlay(record: record, players: context.players, me: context.me)
-                        .transition(.scale(scale: 0.9).combined(with: .opacity))
-                }
-            }
-            .padding(.horizontal, 6)
+            PokerTableView(view: view, players: context.players, me: context.me)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 4)
         } hand: {
             VStack(spacing: 8) {
-                MyCardsShelf(context: context, cards: myHole)
+                MyHandRow(context: context, cards: myHole, highlight: winningCards, showsResult: showsResult)
                 HoldEmActionBar(context: context, timerStart: timerStart)
             }
         }
-        .overlay {
+        .overlay(alignment: .top) {
+            // Kept to the header band, so the celebration never covers the board or the gold winning cards.
             if let record = showdownRecord, record.lines.contains(where: { $0.playerID == context.me && $0.won > 0 }) {
-                ConfettiView(count: 90, seed: UInt64(truncatingIfNeeded: record.handNumber))
-                    .ignoresSafeArea()
+                ConfettiView(count: 60, seed: UInt64(truncatingIfNeeded: record.handNumber))
+                    .frame(height: 170)
+                    .ignoresSafeArea(edges: .top)
                     .id(record.handID)
             }
         }
@@ -86,7 +87,14 @@ struct HoldEmTableView: View {
         }
     }
 
-    /// The finished hand to show in the showdown overlay (only while its summary is on screen).
+    /// The hand's result is on the table (winning hand highlighted, winnings moving to the winners).
+    private var showsResult: Bool { view.phase == .handComplete || view.phase == .verifying }
+
+    private var winningCards: Set<Card> {
+        showsResult ? HoldEmPresentation.winningCards(seats: view.seats, board: view.community) : []
+    }
+
+    /// The finished hand whose summary is on screen (for the confetti when I won).
     private var showdownRecord: HoldEm.HandRecord? {
         guard view.phase == .handComplete, let record = view.lastHand, record.handNumber == view.handNumber,
               !record.cancelled else { return nil }

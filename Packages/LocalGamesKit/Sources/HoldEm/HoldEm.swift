@@ -10,10 +10,14 @@ public enum HoldEm: GameDefinition {
     /// Crypto configuration for new games. Tests set `.fast` before building a simulator.
     static var configuration: Configuration = .standard
 
-    static let autoDealDelay: TimeInterval = 4
+    /// Pause between the end of one hand and the next deal (the board stays up meanwhile).
+    static let autoDealDelay: TimeInterval = 2
     /// The first hand deals itself after this long (time to look at the table); the host can deal sooner.
     static let firstDealDelay: TimeInterval = 8
-    static let handCompleteDelay: TimeInterval = 6
+    /// How long a showdown's result (cards face up, winning hand highlighted) stays on the table.
+    static let handCompleteDelay: TimeInterval = 4.5
+    /// How long the result stays up when everyone else folded (there is nothing to look at but the pot moving).
+    static let uncontestedCompleteDelay: TimeInterval = 2.5
     static let protocolStallTimeout: TimeInterval = 60
     static let verificationStallTimeout: TimeInterval = 30
     /// Time the player to act has before they automatically check (or fold, when facing a bet).
@@ -270,7 +274,7 @@ public enum HoldEm: GameDefinition {
         case (.waiting, .autoDeal?):
             timer = state.handNumber == 0 ? TimerView(label: "First hand", seconds: firstDealDelay)
                 : TimerView(label: "Next hand", seconds: autoDealDelay)
-        case (.handComplete, .handComplete?): timer = TimerView(label: "Checking the deal", seconds: handCompleteDelay)
+        case (.handComplete, .handComplete?): timer = TimerView(label: "Checking the deal", seconds: resultDelay(state))
         case (_, .actionClock?) where actorSeat != nil: timer = TimerView(label: "Time to act", seconds: actionClock)
         default: timer = nil
         }

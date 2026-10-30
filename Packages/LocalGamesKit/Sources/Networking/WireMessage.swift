@@ -41,10 +41,12 @@ public enum WireMessage: Codable, Hashable, Sendable {
     case goodbye
 }
 
-/// The versioned envelope every message travels in: `{"v": 1, "body": …}`.
+/// The versioned envelope every message travels in: `{"v": 2, "body": …}`.
 public struct WireEnvelope: Codable, Hashable, Sendable {
-    /// Protocol version spoken by this build. Bump on any incompatible change to `WireMessage`.
-    public static let currentVersion = 1
+    /// Protocol version spoken by this build. Bump on any incompatible change to `WireMessage` or to a game's
+    /// wire state that an older build would misread instead of rejecting. Versions:
+    /// 1: first release. 2: Racing's generated tracks (an older build would quietly draw a classic track).
+    public static let currentVersion = 2
 
     /// Protocol version of the sender.
     public var v: Int

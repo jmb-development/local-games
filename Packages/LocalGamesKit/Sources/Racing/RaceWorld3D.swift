@@ -26,9 +26,14 @@ struct RaceWorld3DView: View {
             scene.setUp()
             content.add(scene.root)
             // Weak: the scene owns the subscription, so a strong capture would keep both alive after the race.
-            scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] _ in
+            // Driven by RealityKit's own render loop (never a SwiftUI timer), and paced by its frame interval so
+            // motion is even at the display's full rate.
+            scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
+                let delta = event.deltaTime
                 MainActor.assumeIsolated {
-                    scene?.update(frame: client.frame(at: clock.now()), me: me)
+                    guard let scene else { return }
+                    scene.displayTime += delta
+                    scene.update(frame: client.frame(wall: clock.now(), displayTime: scene.displayTime), me: me)
                 }
             }
         } update: { _ in
@@ -74,11 +79,13 @@ final class Race3DScene {
     private(set) lazy var root = Entity()
     var players: [PlayerInfo] = []
     var subscription: EventSubscription?
+    /// Sum of RealityKit's frame intervals: the display's own clock, for `RaceClient.frame(wall:displayTime:)`.
+    var displayTime: Double = 0
 
     private lazy var camera = PerspectiveCamera()
     private var isSetUp = false
     private var trackEntity: Entity?
-    private var builtTrackID: Int?
+    private var builtTrackID: RaceTrackID?
     private var cars: [PlayerID: Entity] = [:]
 
     /// Free on purpose (see `RaceWorld3DView.scene`); `setUp()` does the real work.
@@ -117,7 +124,7 @@ final class Race3DScene {
         guard let frame else { return }
         if builtTrackID != frame.trackID {
             trackEntity?.removeFromParent()
-            let entity = Self.makeTrack(RaceTracks.track(frame.trackID), seed: frame.trackID)
+            let entity = Self.makeTrack(RaceTracks.track(frame.trackID), seed: frame.trackID.wireValue)
             root.addChild(entity)
             trackEntity = entity
             builtTrackID = frame.trackID
@@ -305,7 +312,7 @@ final class Race3DScene {
 
     /// Scatters trees beyond the barriers (deterministically per circuit), never on or near any part of the road.
     static func addTrees(to entity: Entity, track: Track, seed: Int) {
-        var rng = SplitMix(seed: UInt64(seed + 1) &* 0x9E37_79B9)
+        var rng = SplitMix(seed: UInt64(bitPattern: Int64(seed) &+ 1) &* 0x9E37_79B9)
         let trunk = MeshResource.generateCylinder(height: 14, radius: 3)
         let crown = MeshResource.generateCone(height: 34, radius: 14)
         let trunkMaterial = SimpleMaterial(color: Palette.trunk, roughness: 0.9, isMetallic: false)

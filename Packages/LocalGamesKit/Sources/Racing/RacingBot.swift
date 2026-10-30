@@ -38,6 +38,8 @@ public struct RacingBot: GameBot {
 
     // Driving memory
     private var segment: Int?
+    /// The circuit and its racing line, looked up once per race instead of every tick.
+    private var course: (id: RaceTrackID, track: Track, line: RaceLine)?
     private var goTime: TimeInterval?
     private let startDelay: TimeInterval
     private var steerHistory: [Double] = []
@@ -96,6 +98,7 @@ public struct RacingBot: GameBot {
         let view = ctx.publicView
         guard view.phase != .finished, let car = view.car(me), car.finishTime == nil else { return .wait }
         let now = ctx.now
+        _ = prepareCourse(view.trackID)   // during the countdown, so a new circuit's line is ready at "GO"
         guard view.phase == .racing else { return send(.none, at: now) }   // hands off during the countdown
         if goTime == nil { goTime = now }
         guard now - (goTime ?? now) >= startDelay else { return send(.none, at: now) }
@@ -106,8 +109,7 @@ public struct RacingBot: GameBot {
     private mutating func drive(_ car: Racing.CarView, view: Racing.PublicView, now: TimeInterval,
                                 dt: TimeInterval) -> CarInput {
         let params = RacePhysics.params
-        let track = RaceTracks.track(view.trackID)
-        let line = RaceLine.line(view.trackID)
+        let (track, line) = prepareCourse(view.trackID)
         let proj = RacePhysics.project(car.position, track: track, segment: segment)
         segment = proj.segmentIndex
         let s = proj.distanceAlong
@@ -184,6 +186,15 @@ public struct RacingBot: GameBot {
             throttle = targetSpeed / params.maxSpeed
         }
         return CarInput(steer: steerOut, throttle: throttle)
+    }
+
+    /// The circuit and its racing line, looked up once per race.
+    private mutating func prepareCourse(_ id: RaceTrackID) -> (track: Track, line: RaceLine) {
+        if let course, course.id == id { return (course.track, course.line) }
+        let fresh = (id: id, track: RaceTracks.track(id), line: RaceLine.line(id))
+        course = fresh
+        segment = nil
+        return (fresh.track, fresh.line)
     }
 
     /// Sends `input` when it changed or the heartbeat is due, numbered like a phone's inputs.

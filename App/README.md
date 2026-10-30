@@ -13,7 +13,7 @@ WindowGroup { RootView(games: GameCatalog.all) }
 | `LocalGames/LocalGamesApp.swift` | `@main` app entry point |
 | `LocalGames/Info.plist` | Display name, Local Network and Bluetooth texts, Bonjour services, portrait only |
 | `LocalGames/Assets.xcassets` | App icon (`AppIcon.png`) and the teal accent color |
-| `LocalGames/LocalGames.entitlements` | Empty: no special entitlements are needed |
+| `LocalGames/LocalGames.entitlements` | `com.apple.developer.group-session` (the Group Activities capability, for SharePlay over FaceTime) |
 | `LocalGames/PrivacyInfo.xcprivacy` | Privacy manifest: no tracking, no data collected, and the reasons for the "required reason" APIs App Store Connect checks for (UserDefaults, system boot time) |
 | `project.yml` | XcodeGen spec for the same project, used to regenerate it if it is ever damaged |
 
@@ -52,8 +52,14 @@ so navigation bars, sheets, alerts and system controls get Liquid Glass automati
 2. **Automatically manage signing** is already on. Choose your **Team** from the menu.
 3. The bundle identifier is `com.jmb.localgames`. If Xcode says it is unavailable or can't register it, change it to
    something unique, such as `com.yourname.localgames`.
-4. You don't need to add any capabilities. MultipeerConnectivity needs only the Info.plist keys that are already
-   there.
+4. The project already has the one capability it needs, **Group Activities** (SharePlay over FaceTime), in
+   `LocalGames.entitlements`. With automatic signing Xcode registers it on your App ID by itself the first time you
+   build for a phone (it shows under Signing & Capabilities; if Xcode reports a provisioning error, click
+   **Try Again**, or enable *Group Activities* for the App ID at developer.apple.com > Certificates, Identifiers &
+   Profiles). A free personal team may not be allowed this capability: if signing fails only because of it, delete
+   the `com.apple.developer.group-session` line from the entitlements file for your own builds. Nearby play and
+   vs Computer don't need it; only Play over FaceTime does. MultipeerConnectivity needs only the Info.plist keys that
+   are already there.
 
 ## 3. Run on a phone
 
@@ -80,6 +86,26 @@ The first time you host or join a game, iOS asks:
 Tap **Allow** on every phone. If someone tapped *Don't Allow*, other players won't see them. To fix it, go to
 Settings > Privacy & Security > Local Network and turn on Local Games. The same switch is also under
 Settings > Apps > Local Games. If iOS asks about Bluetooth, allow that too.
+
+## 4b. Testing Play over FaceTime (SharePlay)
+
+You need two iPhones signed in to **different Apple IDs** (FaceTime can't call yourself), both with this build
+installed. Your own second phone works if it uses another Apple ID; a friend's or a parent's phone needs the app
+from **TestFlight** (step 5), because Xcode can only install on devices registered to your team.
+
+1. Make sure SharePlay is on (Settings > Apps > FaceTime > SharePlay) on both phones.
+2. Start a FaceTime call between them (audio or video). Open Local Games on the first phone.
+3. Home shows **You're on a call** with a **Play together** button (Host a game also offers **Play over FaceTime**).
+   Tap it and confirm the system SharePlay sheet. The lobby opens with an **On FaceTime** badge.
+4. The second phone gets a SharePlay prompt (a banner, or the SharePlay button at the top of the FaceTime controls).
+   Accepting opens Local Games straight into the lobby: no Join screen, no Local Network prompt.
+5. Pick a game and play. People who accept later land in the lobby, or wait for the next match if one is running.
+   Ending the game on the host (Leave) ends SharePlay for everyone; hanging up ends the game too.
+
+Not on a call? **Invite with SharePlay** on Home opens the share sheet: pick people and start SharePlay over
+Messages (or a new FaceTime call) and the same lobby opens. Messages relay through Apple's servers, so expect
+about 50-150 ms of lag: unnoticeable in card and board games; Racing feels a little less tight than over local
+Wi-Fi but stays playable thanks to client-side prediction.
 
 ## 5. TestFlight (to share with friends and family)
 

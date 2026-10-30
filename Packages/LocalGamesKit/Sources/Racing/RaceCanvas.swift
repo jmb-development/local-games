@@ -42,14 +42,20 @@ struct RaceWorldView: View {
 
 /// Stateless drawing routines (no view state, no actor isolation) used by `RaceWorldView`'s `Canvas`.
 enum RaceRenderer {
-    /// The static paths for each circuit, built once per app instead of every frame.
+    /// The static paths for a circuit, built once per circuit instead of every frame.
     private struct TrackPaths: Sendable {
         let road: Path
         let stripes: Path
     }
 
-    private static let trackPaths: [TrackPaths] = (0..<RaceTracks.count).map { id in
-        let track = RaceTracks.track(id)
+    /// Paths of the circuits drawn recently (a match uses one; a few cover rematches and switching views).
+    private static let pathCache = TrackCache<TrackPaths>(capacity: 4)
+
+    private static func paths(_ id: RaceTrackID) -> TrackPaths {
+        pathCache.value(for: id) { makePaths(RaceTracks.track(id)) }
+    }
+
+    private static func makePaths(_ track: Track) -> TrackPaths {
         // Mown stripes in the grass give a sense of speed.
         var stripes = Path()
         if let bounds = track.bounds?.expanded(by: 600) {
@@ -60,12 +66,6 @@ enum RaceRenderer {
             }
         }
         return TrackPaths(road: centerlinePath(track), stripes: stripes)
-    }
-
-    /// Wraps out-of-range ids the same way `RaceTracks.info` does.
-    private static func paths(_ id: Int) -> TrackPaths {
-        let n = trackPaths.count
-        return trackPaths[((id % n) + n) % n]
     }
 
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, scene: RaceFrame, me: PlayerID, players: [PlayerInfo]) {
@@ -85,7 +85,7 @@ enum RaceRenderer {
         }
     }
 
-    static func drawWorld(_ ctx: inout GraphicsContext, size: CGSize, track: Track, trackID: Int, camera: Vec2,
+    static func drawWorld(_ ctx: inout GraphicsContext, size: CGSize, track: Track, trackID: RaceTrackID, camera: Vec2,
                           rotation: Double, scale: Double) {
         ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(RaceColors.grass))
         var world = ctx

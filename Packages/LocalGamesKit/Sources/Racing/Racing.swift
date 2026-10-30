@@ -78,7 +78,8 @@ public enum Racing: GameDefinition {
         public var rng: GameRNG
         /// Display names for announcements and headlines.
         public var names: [PlayerID: String]
-        public var trackID: Int
+        /// The circuit (a classic or a generated one).
+        public var trackID: RaceTrackID
         public var phase: Phase = .countdown
         public var stepper = FixedStep(rate: Racing.stepRate, maxSteps: 5)
         public var countdownSteps: Int = Racing.countdownSteps
@@ -140,7 +141,8 @@ public enum Racing: GameDefinition {
         public var countdown: Double
         /// Seconds since "GO".
         public var raceTime: Double
-        public var trackID: Int
+        /// The circuit; every phone rebuilds it from this id.
+        public var trackID: RaceTrackID
         public var laps: Int
         /// Seconds left for the others once someone has finished.
         public var closing: Double?
@@ -192,7 +194,7 @@ public enum Racing: GameDefinition {
 
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
         var rng = GameRNG(seed: seed)
-        let trackID = rng.int(in: 0...(RaceTracks.count - 1))
+        let trackID = RaceTracks.pick(using: &rng)
         let track = RaceTracks.track(trackID)
         let racers = players.enumerated().map { seat, player -> Racer in
             let pose = RaceGrid.pose(slot: seat, track: track)

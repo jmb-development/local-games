@@ -110,6 +110,7 @@ Game views must handle `context.players.count == 1` gracefully where the game su
   and an event stream (`peerConnected`, `peerDisconnected`, `message(Data, from: PeerID)`). All callbacks hop to the
   main actor.
 - `InMemoryNetwork` creates N linked `InMemoryTransport`s with optional latency/drop for tests.
+- `SharePlayTransport` — play over FaceTime / Messages via GroupActivities; see "Playing over FaceTime (SharePlay)".
 - `MultipeerTransport` (iOS only) — service type `local-games`; host advertises, clients browse and invite.
   MultipeerConnectivity remains the transport for v1 (it discovers over Wi‑Fi and Bluetooth with no setup); the
   `Transport` protocol keeps the door open for a Network.framework / Wi‑Fi Aware transport later.
@@ -123,6 +124,55 @@ Game views must handle `context.players.count == 1` gracefully where the game su
 - `ClientSession`: joins, mirrors lobby, owns the `ClientGameRuntime`, forwards actions, runs `autoActions`.
 - Both expose `@Observable` state for the UI (`lobby`, `phase`, `gameRuntime`, `error`) and are fully testable on
   Linux with `InMemoryNetwork` + `TicTacToe`.
+
+## Playing over FaceTime (SharePlay)
+
+The app's main use is a group call: friends or family on FaceTime, each playing on their own phone.
+`SharePlayTransport` (Networking) is a third `Transport`, so `HostSession`/`ClientSession` and every game run
+unchanged over a GroupActivities group session.
+
+- **Pieces.** `SharePlayTransport.swift` (pure, tested on Linux): framing, per-destination reliable sequencing and
+  reordering (`SharePlayInbox`), chunking, host election, peer mapping, against the `SharePlayChannel` protocol.
+  `SharePlayActivity.swift` (`#if canImport(GroupActivities) && os(iOS)`): `PlayTogetherActivity` (the
+  `GroupActivity`, also `Transferable` for `ShareLink`) and `GroupSessionChannel`, a thin wrapper around
+  `GroupSession` + a reliable and an unreliable `GroupSessionMessenger`. `InMemorySharePlay.swift`: a fake call for
+  tests (`InMemorySharePlayCall`). AppUI `SharePlay.swift` (iOS): `SharePlayController` (call state via
+  `GroupStateObserver`, starts the activity, listens to `PlayTogetherActivity.sessions()` from launch),
+  `SharePlayCard` on Home, the lobby's "On FaceTime" badge. `AppModel.hostOverSharePlay` / `joinOverSharePlay` are
+  the pure entry points.
+- **Host election.** The phone that starts the activity puts a random `hostToken` in it (and remembers it in
+  `UserDefaults`, so a relaunched host is still the host). When the session arrives, a phone whose token it is runs
+  `HostSession`; every other phone runs `ClientSession`. Clients send `hostQuery(token)`; the host answers, and
+  announces itself to every participant that joins, with `hostAnnounce(token, link)`. Only an announcement for the
+  activity's token counts, and a present host can't be displaced. `link` is the epoch the host sends to that phone
+  on: a connected client that hears a new one knows the host saw it drop and come back (when it didn't itself), and
+  relinks so its session says hello again.
+- **Peers.** Participant UUID → `PeerID("<name>#<uuid>")`. The host's name comes from the activity, so its PeerID
+  matches on every phone (the reconnect and "Joining Ava's game" UI use it). A client's transport shows only the
+  host as connected; the host sees every other participant. Joining the group session = `.peerConnected`, leaving
+  it = `.peerDisconnected` (seat held for the reconnect grace, as on the radio). Messages that arrive before the
+  participant update connect the sender first. A drop seen by one side only never stalls the link: a receiver
+  retires a sender's epoch only when a newer one arrives from it, not when it sees that sender leave.
+- **Messages.** A binary frame header (`0xA1`, kind, then epoch/seq/flags for reliable frames) with no JSON or
+  base64 on top of the existing `WireMessage` bytes. Reliable messages are numbered per destination; the receiver
+  reorders, drops duplicates and, if a frame is missing for `gapTimeout` (1.5 s, e.g. sent while someone was still
+  joining), skips to the next message start instead of stalling. Messages over 32 KB (`maxReliableChunk`) are
+  chunked, so any view (Hold'em's encrypted deck, Chess history) fits. `.unreliable` sends (Racing's snapshots and
+  inputs) use the unreliable messenger up to `unreliableLimit` (2 KB; halved when the framework refuses a send, and
+  raised back by a quarter after 300 successful sends in a row, so transient failures don't stick) and go reliably above it. Apple documents no hard messenger limit; these numbers are conservative and live
+  in `SharePlayService`.
+- **Lifecycle.** `stop()` on the host ends the group session for everyone (after the "host ended the session"
+  message has had `flushDelay` to relay); on a client it leaves. If the session ends by itself (call over, SharePlay
+  ended from the system UI) the transport disconnects everyone and fires `onEnded`; `AppModel` closes the session
+  and shows "SharePlay ended" unless the screen already explains why. A backgrounded phone stays in the group
+  session; if it misses messages, gap skipping and the session's reconnect logic recover, and a full resync comes
+  with the next view.
+- **Latency.** Messages relay through Apple's servers: about 50-150 ms round trip instead of a few ms on local Wi-Fi.
+  Turn-based games don't notice; Racing relies on its client-side prediction.
+- **Requirements.** Entitlement `com.apple.developer.group-session` (App/LocalGames/LocalGames.entitlements; no
+  Info.plist key is needed on iOS). Everyone needs the app installed and SharePlay on.
+- **Tests.** `NetworkingTests/SharePlayTransportTests` (frames, ordering, chunking, election, leave/rejoin, end,
+  whole matches over `InMemorySharePlayCall`) and `AppUITests/SharePlayAppModelTests`.
 
 ## Mental poker (Sources/MentalPoker)
 

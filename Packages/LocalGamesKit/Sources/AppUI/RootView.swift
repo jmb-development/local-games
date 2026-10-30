@@ -8,6 +8,7 @@ import GameCore
 ///     WindowGroup { RootView(games: GameCatalog.all) }
 public struct RootView: View {
     @State private var model: AppModel
+    @State private var sharePlay = SharePlayController()
 
     /// Creates the app UI for `games`, with the profile and vs-computer records stored in `UserDefaults`.
     public init(games: [AnyGame]) {
@@ -23,6 +24,9 @@ public struct RootView: View {
     /// The view content.
     public var body: some View {
         RootContent(model: model)
+            .environment(sharePlay)
+            // Listen for SharePlay sessions from launch on, so accepting a friend's invite opens their lobby.
+            .task { sharePlay.attach(model) }
     }
 }
 
@@ -43,6 +47,12 @@ private struct RootContent: View {
         }
         .fullScreenCover(item: $model.activeSession) { active in
             SessionContainerView(model: model, active: active)
+        }
+        .alert("SharePlay", isPresented: Binding(get: { model.sharePlayNotice != nil },
+                                                 set: { if !$0 { model.sharePlayNotice = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.sharePlayNotice ?? "")
         }
         // Keep the screen awake while in a session: an auto-locked phone is suspended and drops off the radio,
         // which on the host ends the game for everyone. Cleared again when the session closes.

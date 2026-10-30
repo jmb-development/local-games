@@ -383,7 +383,7 @@ final class ReviewAdversarialTests: XCTestCase {
     }
 
     func testEnvelopeToleratesUnknownTopLevelFieldsAndRejectsMissingVersion() async throws {
-        let extra = Data("{\"v\":1,\"body\":{\"ping\":{\"_0\":7}},\"trace\":\"x\"}".utf8)
+        let extra = Data("{\"v\":\(WireEnvelope.currentVersion),\"body\":{\"ping\":{\"_0\":7}},\"trace\":\"x\"}".utf8)
         XCTAssertEqual(try WireCodec.decode(extra), .ping(7))
         XCTAssertThrowsError(try WireCodec.decode(Data("{\"body\":{\"ping\":{\"_0\":7}}}".utf8))) {
             XCTAssertTrue($0 is DecodingError)

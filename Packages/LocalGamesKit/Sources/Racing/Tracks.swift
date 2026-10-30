@@ -1,20 +1,31 @@
 import Foundation
 import RealtimeKit
 
-/// One of the hand-authored circuits. Only the `id` ever crosses the wire; every phone rebuilds the `Track`
-/// from this table.
+/// A circuit: one of the hand-authored classics or a generated one. Only the `id` ever crosses the wire; every
+/// phone rebuilds the `Track` from it (from the table below, or by running `TrackGenerator` on the seed).
 public struct RaceTrackInfo: Sendable {
-    /// Index into `RaceTracks.all`, sent in the public view.
-    public let id: Int
+    /// Sent in the public view.
+    public let id: RaceTrackID
     /// Friendly name shown in the HUD.
     public let name: String
     /// SF Symbol shown next to the name.
     public let symbol: String
     /// The circuit. The start/finish line is at `centerline.points[0]`; cars drive in point order.
     public let track: Track
+    /// Corners, straights and difficulty.
+    public let stats: TrackStats
+
+    public init(id: RaceTrackID, name: String, symbol: String, track: Track) {
+        self.id = id
+        self.name = name
+        self.symbol = symbol
+        self.track = track
+        self.stats = TrackStats(track: track)
+    }
 }
 
-/// The three circuits. Coordinates are world units (roughly points at zoom 1), y-down, driven clockwise on screen.
+/// Every circuit: three hand-made classics plus any number generated from a seed. Coordinates are world units
+/// (roughly points at zoom 1), y-down; the classics are driven clockwise on screen.
 public enum RaceTracks {
     /// Half the road width on every circuit (the road is 140 units wide; a car is 26 long).
     public static let halfWidth: Double = 70
@@ -29,17 +40,51 @@ public enum RaceTracks {
                       track: Track(catmullRom(loopValleyControl, samplesPerSegment: 8), halfWidth: halfWidth)),
     ]
 
-    /// Number of circuits.
+    /// Number of classic circuits.
     public static var count: Int { all.count }
 
-    /// The circuit for `id` (wrapping out-of-range ids so a bad id can never crash a client).
+    /// The classic circuit for `id` (wrapping out-of-range ids so a bad id can never crash a client).
     public static func info(_ id: Int) -> RaceTrackInfo {
         let n = all.count
         return all[((id % n) + n) % n]
     }
 
-    /// The `Track` for `id`.
+    /// The `Track` for classic `id`.
     public static func track(_ id: Int) -> Track { info(id).track }
+
+    /// The circuit for any id. A generated one is built on first use (a few milliseconds) and kept in a small
+    /// cache, so the host, the bots and every view share one copy.
+    public static func info(_ id: RaceTrackID) -> RaceTrackInfo {
+        switch id {
+        case let .classic(index): return info(index)
+        case let .generated(seed): return generatedCache.value(for: id) { generatedInfo(seed: seed) }
+        }
+    }
+
+    /// The `Track` for any id.
+    public static func track(_ id: RaceTrackID) -> Track { info(id).track }
+
+    /// Share of matches raced on a classic circuit (the rest get a freshly generated one).
+    public static let classicShare = 4
+
+    /// The circuit for a new match, drawn from the match's random generator: one race in `classicShare` is on a
+    /// classic, the rest on a generated circuit.
+    public static func pick<R: RandomNumberGenerator>(using rng: inout R) -> RaceTrackID {
+        if Int.random(in: 0..<classicShare, using: &rng) == 0 {
+            return .classic(Int.random(in: 0..<count, using: &rng))
+        }
+        return .generated(seed: UInt32.random(in: 0...UInt32.max, using: &rng))
+    }
+
+    private static let generatedCache = TrackCache<RaceTrackInfo>(capacity: 8)
+
+    /// Builds (uncached) the circuit for generated `seed`.
+    static func generatedInfo(seed: UInt32) -> RaceTrackInfo {
+        let track = Track(TrackGenerator.generate(seed: seed).points, halfWidth: halfWidth)
+        let stats = TrackStats(track: track)
+        let (name, symbol) = TrackNames.name(seed: seed, stats: stats)
+        return RaceTrackInfo(id: .generated(seed: seed), name: name, symbol: symbol, track: track)
+    }
 
     // MARK: Authoring
 
@@ -78,6 +123,36 @@ public enum RaceTracks {
             }
         }
         return out
+    }
+}
+
+/// A small, thread-safe, least-recently-used cache of per-circuit data keyed by `RaceTrackID`. Building happens
+/// outside the lock, so a slow build never blocks readers of other circuits.
+final class TrackCache<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [(id: RaceTrackID, value: Value)] = []
+    let capacity: Int
+
+    init(capacity: Int) { self.capacity = max(1, capacity) }
+
+    func value(for id: RaceTrackID, make: () -> Value) -> Value {
+        if let hit = lookup(id) { return hit }
+        let made = make()
+        lock.lock()
+        defer { lock.unlock() }
+        if let i = entries.firstIndex(where: { $0.id == id }) { return entries[i].value }   // built twice: keep one
+        entries.append((id, made))
+        if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
+        return made
+    }
+
+    private func lookup(_ id: RaceTrackID) -> Value? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let i = entries.firstIndex(where: { $0.id == id }) else { return nil }
+        let entry = entries.remove(at: i)
+        entries.append(entry)   // most recently used last
+        return entry.value
     }
 }
 

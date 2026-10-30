@@ -33,11 +33,22 @@ public struct RaceLine: Sendable {
     /// The line for every circuit, indexed like `RaceTracks.all` (computed on first use, thread-safe).
     public static let all: [RaceLine] = RaceTracks.all.map { RaceLine(track: $0.track) }
 
-    /// The line for circuit `id` (wrapping out-of-range ids like `RaceTracks.info`).
+    /// The line for classic circuit `id` (wrapping out-of-range ids like `RaceTracks.info`).
     public static func line(_ id: Int) -> RaceLine {
         let n = all.count
         return all[((id % n) + n) % n]
     }
+
+    /// The line for any circuit. A generated circuit's line is computed on first use (a few milliseconds) and
+    /// cached.
+    public static func line(_ id: RaceTrackID) -> RaceLine {
+        switch id {
+        case let .classic(index): return line(index)
+        case .generated: return generatedCache.value(for: id) { RaceLine(track: RaceTracks.track(id)) }
+        }
+    }
+
+    private static let generatedCache = TrackCache<RaceLine>(capacity: 8)
 
     /// Computes the racing line of `track`: an elastic band pulled tight (mostly minimum curvature, partly
     /// shortest path) inside the road, then a speed profile from its curvature and the car's limits.
