@@ -92,6 +92,7 @@ public struct PlayerSecrets: Codable, Hashable, Sendable {
 
     func fits(_ state: DeckProtocolState) -> Bool {
         cardKeys.count == state.cardCount && permutation.count == state.cardCount && key.p == state.group.p
+            && state.deck.count == state.cardCount
     }
 }
 
@@ -172,6 +173,8 @@ public struct DeckClient: Codable, Hashable, Sendable {
     /// Cards this player can read: deck position → card index (own private cards and public cards).
     public private(set) var knownCards: [Int: Int] = [:]
     private var sent: Set<String> = []
+    /// The cards that were dealt to this player when `.releaseKeys` was last sent (nil: never released).
+    private var releasedFor: [Int]?
 
     /// An empty client; secrets are created on the first `messages` call for a hand.
     public init() {}
@@ -206,6 +209,14 @@ public struct DeckClient: Codable, Hashable, Sendable {
         }
         out = out.filter { !sent.contains($0.dedupKey) }
         for m in out { sent.insert(m.dedupKey) }
+        // A release computed from a stale view (before the host dealt this player another card) is rejected by
+        // the host; once the view shows the new deal and the release is still not recorded, send a corrected one.
+        if let releasedFor, state.phase == .ready, state.releasedKeys[index] == nil,
+           state.cards(dealtTo: index) != releasedFor,
+           let release = MentalPoker.releaseMessage(for: index, state: state, secrets: secrets) {
+            self.releasedFor = state.cards(dealtTo: index)
+            out.append(release)
+        }
         return out
     }
 
@@ -216,6 +227,7 @@ public struct DeckClient: Codable, Hashable, Sendable {
               let message = MentalPoker.releaseMessage(for: index, state: state, secrets: secrets),
               !sent.contains(message.dedupKey) else { return nil }
         sent.insert(message.dedupKey)
+        releasedFor = state.cards(dealtTo: index)
         return message
     }
 
@@ -225,13 +237,24 @@ public struct DeckClient: Codable, Hashable, Sendable {
     private mutating func prepare<R: RandomNumberGenerator>(me: String, state: DeckProtocolState,
                                                            using rng: inout R) -> Int? {
         guard let index = state.index(of: me) else { return nil }
-        if handID != state.handID || playerIndex != index || !(secrets?.fits(state) ?? false) {
+        if handID != state.handID || playerIndex != index {
             handID = state.handID
             playerIndex = index
-            secrets = PlayerSecrets.make(group: state.group, cardCount: state.cardCount, using: &rng)
+            secrets = nil
             knownCards = [:]
             sent = []
+            releasedFor = nil
         }
+        if let secrets { return secrets.fits(state) ? index : nil }   // a view that does not fit is ignored
+        // Secrets can only be created before this seat commits. Keys made later (a client that lost its local
+        // state, or joined mid-hand) could never match the commitment on record: sending rounds or shares with
+        // them would corrupt the deck and get this player blamed as a cheater, so the client stays silent and the
+        // game must void the hand instead.
+        guard state.phase == .commit, state.commitments[index] == nil, !sent.contains("commit") else { return nil }
+        // Key sizes come from the built-in group when the modulus is one of ours, so a tampered `exponentBits`
+        // in the host's view cannot shrink this player's keys to brute-forceable sizes.
+        let group = MentalPokerGroup.builtIn(p: state.group.p) ?? state.group
+        secrets = PlayerSecrets.make(group: group, cardCount: state.cardCount, using: &rng)
         return index
     }
 }

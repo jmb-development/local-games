@@ -148,6 +148,12 @@ extension DeckProtocolState {
         guard newDeck.count == cardCount else { throw DeckProtocolError.malformed("deck has \(newDeck.count) cards") }
         guard newDeck.allSatisfy({ group.isElement($0) }) else { throw DeckProtocolError.malformed("element out of range") }
         guard Set(newDeck).count == cardCount else { throw DeckProtocolError.malformed("duplicate elements") }
+        // Every honest deck element encrypts a residue and so is one. A non-residue survives every later
+        // encryption, so a shuffler could use it to mark a card they know (e.g. negate the aces) and watch where
+        // it lands. Reject it now instead of only catching it at verification.
+        guard newDeck.allSatisfy({ group.isQuadraticResidue($0) }) else {
+            throw DeckProtocolError.malformed("element is not a quadratic residue")
+        }
     }
 
     func isValidKey(_ key: BigUInt) -> Bool { key > 1 && key < group.pMinusOne }

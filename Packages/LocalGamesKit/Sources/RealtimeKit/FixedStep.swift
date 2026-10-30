@@ -52,6 +52,26 @@ public struct FixedStep: Hashable, Codable, Sendable {
         self.init(dt: 1 / rate, maxSteps: maxSteps)
     }
 
+    private enum CodingKeys: String, CodingKey { case dt, maxSteps, accumulator, tick, droppedTime }
+
+    /// Decodes the synthesized shape (`dt`, `maxSteps`, `accumulator`, `tick`, `droppedTime`), enforcing the same
+    /// invariants as `init(dt:maxSteps:)`: a non-positive `dt` throws (it would never step), a cap below 1 becomes 1,
+    /// and a negative accumulator or dropped-time total becomes 0.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let dt = try c.decode(Double.self, forKey: .dt)
+        guard dt > 0, dt.isFinite else {
+            throw DecodingError.dataCorruptedError(forKey: .dt, in: c, debugDescription: "FixedStep.dt must be > 0")
+        }
+        self.dt = dt
+        self.maxSteps = max(1, try c.decode(Int.self, forKey: .maxSteps))
+        let accumulator = try c.decode(Double.self, forKey: .accumulator)
+        self.accumulator = accumulator.isFinite ? max(0, accumulator) : 0
+        self.tick = try c.decode(Int.self, forKey: .tick)
+        let dropped = try c.decode(Double.self, forKey: .droppedTime)
+        self.droppedTime = dropped.isFinite ? max(0, dropped) : 0
+    }
+
     /// Interpolation factor in `[0, 1)`: `accumulator / dt`.
     public var alpha: Double {
         guard dt > 0 else { return 0 }
@@ -77,9 +97,11 @@ public struct FixedStep: Hashable, Codable, Sendable {
         var dropped = 0.0
         if accumulator + epsilon >= dt {
             // Over the cap: discard whole steps, keep the fractional remainder for a meaningful alpha.
-            let whole = ((accumulator + epsilon) / dt).rounded(.down)
-            dropped = whole * dt
-            accumulator -= dropped
+            // `truncatingRemainder` is exact, so even an hour-long (or absurd) backlog leaves a remainder in [0, dt).
+            var remainder = accumulator.truncatingRemainder(dividingBy: dt)
+            if remainder + epsilon >= dt { remainder = 0 }
+            dropped = accumulator - remainder
+            accumulator = remainder
             droppedTime += dropped
         }
         if accumulator < 0 { accumulator = 0 }

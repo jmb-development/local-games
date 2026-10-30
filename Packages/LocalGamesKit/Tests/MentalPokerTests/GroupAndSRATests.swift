@@ -87,9 +87,13 @@ final class CardEncodingTests: XCTestCase {
         XCTAssertNil(CardEncoding.decode(0, in: g))
         XCTAssertNil(CardEncoding.decode(1, in: g))
         XCTAssertNil(CardEncoding.decode(5, in: g))
-        XCTAssertNil(CardEncoding.decode(BigUInt(54 * 54), in: g))           // card 52 does not exist
-        XCTAssertEqual(CardEncoding.decode(BigUInt(54 * 54), in: g, cardCount: 53), 52)
+        XCTAssertNil(CardEncoding.decode(4, in: g))                          // the old (i + 2)² encoding of card 0
+        let card52 = CardEncoding.encode(52, in: g)
+        XCTAssertNil(CardEncoding.decode(card52, in: g))                     // card 52 does not exist in 52 cards
+        XCTAssertEqual(CardEncoding.decode(card52, in: g, cardCount: 53), 52)
+        XCTAssertNil(CardEncoding.decode(card52, in: g, cardCount: 0))
         XCTAssertNil(CardEncoding.decode(g.p - 1, in: g))
+        XCTAssertNil(CardEncoding.decode(CardEncoding.encode(0, in: g) + g.p, in: g))   // not reduced
     }
 
     /// The leak the residue encoding prevents: encryption preserves the Legendre symbol.

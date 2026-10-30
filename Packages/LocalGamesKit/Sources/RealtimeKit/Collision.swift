@@ -23,8 +23,9 @@ public struct Contact: Hashable, Codable, Sendable {
 /// Simple 2D collision queries for top-down games. Pure functions; all shapes are passed as plain values.
 public enum Collision {
     /// Overlap between circle A (`centerA`, `radiusA`) and circle B. `nil` when separated.
-    /// The normal points from A to B (`.unitX` if the centres coincide).
+    /// The normal points from A to B (`.unitX` if the centres coincide). Negative radii count as 0 (a point).
     public static func circleCircle(_ centerA: Vec2, _ radiusA: Double, _ centerB: Vec2, _ radiusB: Double) -> Contact? {
+        let radiusA = Swift.max(0, radiusA), radiusB = Swift.max(0, radiusB)
         let delta = centerB - centerA
         let radii = radiusA + radiusB
         let dsq = delta.lengthSquared
@@ -55,8 +56,10 @@ public enum Collision {
     /// Overlap between a circle and a static segment (e.g. a wall). `nil` when separated.
     /// `normal` points from the nearest point on the segment toward the circle centre — push the circle along it by
     /// `depth`. `point` is that nearest point (an endpoint when the circle is beyond the segment's ends). If the
-    /// centre lies exactly on the segment, the normal is the segment's `perpendicular` direction.
+    /// centre lies exactly on the segment, the normal is the segment's `perpendicular` direction. A negative radius
+    /// counts as 0.
     public static func circleSegment(center: Vec2, radius: Double, _ a: Vec2, _ b: Vec2) -> Contact? {
+        let radius = Swift.max(0, radius)
         let (closest, _) = closestPointOnSegment(center, a, b)
         let delta = center - closest
         let dsq = delta.lengthSquared
@@ -132,6 +135,7 @@ public enum Collision {
 }
 
 /// Axis-aligned bounding box, inclusive on all edges (touching boxes intersect).
+/// Codable as `{"min": [x, y], "max": [x, y]}`; decoding sorts the corners like `init(min:max:)`.
 public struct AABB: Hashable, Codable, Sendable {
     /// Minimum corner (smallest x and y; top-left on a y-down screen).
     public var min: Vec2
@@ -185,9 +189,10 @@ public struct AABB: Hashable, Codable, Sendable {
         min.x <= other.max.x && max.x >= other.min.x && min.y <= other.max.y && max.y >= other.min.y
     }
 
-    /// True when a circle overlaps or touches this box.
+    /// True when a circle overlaps or touches this box (a negative radius counts as 0).
     public func intersects(circleCenter center: Vec2, radius: Double) -> Bool {
-        clamp(center).distanceSquared(to: center) <= radius * radius
+        let r = Swift.max(0, radius)
+        return clamp(center).distanceSquared(to: center) <= r * r
     }
 
     /// The point inside the box nearest to `p` (`p` itself if inside).
@@ -199,6 +204,14 @@ public struct AABB: Hashable, Codable, Sendable {
     public func expanded(by amount: Double) -> AABB {
         let half = Vec2(Swift.max(0, width / 2 + amount), Swift.max(0, height / 2 + amount))
         return AABB(center: center, halfSize: half)
+    }
+
+    private enum CodingKeys: String, CodingKey { case min, max }
+
+    /// Decodes `{"min": [x, y], "max": [x, y]}`, sorting the corners so `min ≤ max` holds on both axes.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(min: try c.decode(Vec2.self, forKey: .min), max: try c.decode(Vec2.self, forKey: .max))
     }
 
     /// The smallest box containing both boxes.

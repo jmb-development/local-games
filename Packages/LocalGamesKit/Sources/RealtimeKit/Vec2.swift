@@ -141,11 +141,19 @@ public struct Vec2: Hashable, Sendable, CustomStringConvertible {
     /// True when both components are finite (not NaN or infinite).
     @inlinable public var isFinite: Bool { x.isFinite && y.isFinite }
 
-    /// Both components rounded to `places` decimal places. Use before putting positions in a `PublicView`
-    /// to shrink the JSON (e.g. `0.30000000000000004` → `0.3`).
+    /// Both components rounded to `places` decimal places (negative counts as 0). Use before putting positions in a
+    /// `PublicView` to shrink the JSON (e.g. `0.30000000000000004` → `0.3`). A component too large to scale (or a
+    /// `places` beyond `Double` precision) is returned unchanged rather than becoming infinite or NaN.
     public func rounded(toPlaces places: Int) -> Vec2 {
-        let scale = pow(10, Double(max(0, places)))
-        return Vec2((x * scale).rounded() / scale, (y * scale).rounded() / scale)
+        // Doubles carry ~17 significant digits; beyond ~330 places pow(10, places) is ∞ and 0 × ∞ is NaN.
+        let scale = pow(10, Double(min(max(0, places), 330)))
+        func round(_ v: Double) -> Double {
+            let scaled = v * scale
+            guard scaled.isFinite, scale.isFinite else { return v }
+            let r = scaled.rounded() / scale
+            return r.isFinite ? r : v
+        }
+        return Vec2(round(x), round(y))
     }
 
     /// True when every component differs from `other`'s by at most `tolerance`.

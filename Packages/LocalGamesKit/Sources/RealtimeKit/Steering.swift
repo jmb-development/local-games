@@ -42,6 +42,14 @@ public struct CarInput: Hashable, Codable, Sendable {
     /// No steering, no throttle.
     public static let none = CarInput()
 
+    private enum CodingKeys: String, CodingKey { case steer, throttle }
+
+    /// Decodes `{"steer": …, "throttle": …}`, clamping like `init` (inputs arrive from other phones as actions).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(steer: try c.decode(Double.self, forKey: .steer), throttle: try c.decode(Double.self, forKey: .throttle))
+    }
+
     /// Clamps to `-1...1`; NaN → 0.
     public static func clampAxis(_ v: Double) -> Double {
         v > -1 ? (v < 1 ? v : 1) : (v <= -1 ? -1 : 0)
@@ -61,7 +69,7 @@ public struct CarParams: Hashable, Codable, Sendable {
     /// Maximum yaw rate at full steer once at or above `fullTurnSpeed`.
     public var turnRate: Double
     /// Speed at which steering reaches full strength; below it, turning scales linearly with speed (a parked car
-    /// cannot spin on the spot). Must be > 0.
+    /// cannot spin on the spot). A value <= 0 means full steering at any non-zero speed.
     public var fullTurnSpeed: Double
     /// Deceleration while coasting or easing off the throttle (rolling resistance).
     public var drag: Double
@@ -76,6 +84,23 @@ public struct CarParams: Hashable, Codable, Sendable {
         self.drag = max(0, drag)
         self.maxReverseSpeed = max(0, maxReverseSpeed ?? maxSpeed / 3)
         self.fullTurnSpeed = max(1e-6, fullTurnSpeed ?? maxSpeed / 4)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case maxSpeed, maxReverseSpeed, acceleration, brake, turnRate, fullTurnSpeed, drag
+    }
+
+    /// Decodes the property names as keys, applying the same clamps as `init` (`maxReverseSpeed` and
+    /// `fullTurnSpeed` may be omitted to get their defaults).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(maxSpeed: try c.decode(Double.self, forKey: .maxSpeed),
+                  acceleration: try c.decode(Double.self, forKey: .acceleration),
+                  brake: try c.decode(Double.self, forKey: .brake),
+                  turnRate: try c.decode(Double.self, forKey: .turnRate),
+                  drag: try c.decode(Double.self, forKey: .drag),
+                  maxReverseSpeed: try c.decodeIfPresent(Double.self, forKey: .maxReverseSpeed),
+                  fullTurnSpeed: try c.decodeIfPresent(Double.self, forKey: .fullTurnSpeed))
     }
 
     /// A lively arcade default for a world measured in points on a phone-sized track:
@@ -99,7 +124,14 @@ public enum CarModel {
         next.speed = newSpeed(car.speed, throttle: CarInput.clampAxis(input.throttle), params: params, dt: dt)
 
         let steer = CarInput.clampAxis(input.steer)
-        let grip = min(max(next.speed / params.fullTurnSpeed, -1), 1)
+        // `fullTurnSpeed` is a public var, so it may have been set to 0 after init: 0 / 0 would be NaN and wrap the
+        // heading to 0. Treat a non-positive value as "full grip at any speed".
+        let grip: Double
+        if params.fullTurnSpeed > 0 {
+            grip = min(max(next.speed / params.fullTurnSpeed, -1), 1)
+        } else {
+            grip = next.speed > 0 ? 1 : (next.speed < 0 ? -1 : 0)
+        }
         next.heading = AngleMath.wrap(car.heading + steer * params.turnRate * grip * dt)
 
         next.position = car.position + Vec2(angle: next.heading) * (next.speed * dt)

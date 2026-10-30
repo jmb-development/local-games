@@ -17,6 +17,16 @@ public struct Track: Hashable, Codable, Sendable {
         self.halfWidth = max(0, halfWidth)
     }
 
+    private enum CodingKeys: String, CodingKey { case centerline, halfWidth }
+
+    /// Decodes `{"centerline": {"points": [...], "closed": …}, "halfWidth": …}` through `init(_:halfWidth:)`, so a
+    /// track is always closed (even if the JSON omits `"closed"`) and its half-width is never negative.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let line = try c.decode(Polyline.self, forKey: .centerline)
+        self.init(line.points, halfWidth: try c.decode(Double.self, forKey: .halfWidth))
+    }
+
     /// An elliptical track around `center`, starting at its rightmost point and running clockwise on screen.
     public static func oval(center: Vec2, radiusX: Double, radiusY: Double, segments: Int = 48,
                             halfWidth: Double) -> Track {
@@ -87,9 +97,24 @@ public struct Track: Hashable, Codable, Sendable {
     }
 
     /// Signed sideways distance of `p` from the centreline (positive = right of the direction of travel).
+    /// Its magnitude is always the distance to the nearest centreline point, so `abs(lateralOffset(of: p)) <=
+    /// halfWidth` exactly when `isInside(p)`. Off a corner, the side is judged against the corner's bisector.
     public func lateralOffset(of p: Vec2) -> Double {
         let proj = closestPoint(to: p)
-        return (p - proj.point).dot(segmentDirection(proj.segmentIndex).perpendicular)
+        guard proj.distance > 0 else { return 0 }
+        let n = centerline.segmentCount
+        var side: Vec2
+        if proj.t > 0 && proj.t < 1 {
+            side = segmentDirection(proj.segmentIndex).perpendicular
+        } else {
+            // Nearest point is a vertex: use the bisector of the segments meeting there.
+            let vertex = proj.t <= 0 ? proj.segmentIndex : proj.segmentIndex + 1
+            let incoming = segmentDirection(near: vertex - 1, step: -1, limit: n).perpendicular
+            let outgoing = segmentDirection(near: vertex, step: 1, limit: n).perpendicular
+            side = incoming + outgoing
+            if side.lengthSquared < 1e-12 { side = incoming }        // a 180° hairpin: no meaningful bisector
+        }
+        return (p - proj.point).dot(side) < 0 ? -proj.distance : proj.distance
     }
 
     /// Unit direction of centreline segment `index` (`.unitX` if degenerate).
@@ -97,6 +122,16 @@ public struct Track: Hashable, Codable, Sendable {
         let (a, b) = centerline.segment(index)
         let dir = (b - a).normalized
         return dir == .zero ? .unitX : dir
+    }
+
+    /// Direction of the first non-degenerate segment at `index`, `index + step`, … (`.unitX` if all are degenerate).
+    private func segmentDirection(near index: Int, step: Int, limit: Int) -> Vec2 {
+        for k in 0..<Swift.max(1, limit) {
+            let (a, b) = centerline.segment(index + k * step)
+            let dir = (b - a).normalized
+            if dir != .zero { return dir }
+        }
+        return .unitX
     }
 
     // MARK: Bounds

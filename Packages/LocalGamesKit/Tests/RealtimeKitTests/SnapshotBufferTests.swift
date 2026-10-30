@@ -186,21 +186,34 @@ final class SnapshotBufferTests: XCTestCase {
     }
 
     func testTimeOffsetTracksLeastDelayedArrivalInWindow() {
+        // Arrival times only ever increase (one monotonic clock); tick interval 0.1 s, delay 0.1 s.
         var buffer = SnapshotBuffer<Snap>(capacity: 3, tickInterval: 0.1)
         buffer.insert(Snap(x: 0), tick: 0, receivedAt: 1.5)          // first packet was slow
-        XCTAssertEqual(buffer.timeOffset!, 1.5, accuracy: 1e-12)
-        buffer.insert(Snap(x: 1), tick: 1, receivedAt: 1.1)          // on time: offset 1.0, adopted at once
-        XCTAssertEqual(buffer.timeOffset!, 1.0, accuracy: 1e-12)
-        buffer.insert(Snap(x: 2), tick: 2, receivedAt: 2.2)          // 1 s late: does not move the estimate
-        XCTAssertEqual(buffer.timeOffset!, 1.0, accuracy: 1e-12)
-        XCTAssertEqual(buffer.playbackTime(of: buffer.latest!), 1.2, accuracy: 1e-12)
-        XCTAssertEqual(buffer.playbackTime(of: buffer.oldest!), 1.0, accuracy: 1e-12)
-        // Latency grows for good: once the on-time entry leaves the window, the new route is adopted.
-        buffer.insert(Snap(x: 3), tick: 3, receivedAt: 1.8)
-        XCTAssertEqual(buffer.timeOffset!, 1.0, accuracy: 1e-12)
+        XCTAssertEqual(buffer.timeOffset!, 1.5, accuracy: 1e-9)
+        buffer.insert(Snap(x: 1), tick: 1, receivedAt: 1.55)         // faster: adopted at once
+        XCTAssertEqual(buffer.timeOffset!, 1.45, accuracy: 1e-9)
+        buffer.insert(Snap(x: 2), tick: 2, receivedAt: 1.62)
+        XCTAssertEqual(buffer.timeOffset!, 1.42, accuracy: 1e-9)
+        buffer.insert(Snap(x: 3), tick: 3, receivedAt: 1.78)         // 60 ms late: does not move the estimate
+        XCTAssertEqual(buffer.timeOffset!, 1.42, accuracy: 1e-9)
+        XCTAssertEqual(buffer.playbackTime(of: buffer.latest!), 1.72, accuracy: 1e-9)
+        XCTAssertEqual(buffer.playbackTime(of: buffer.oldest!), 1.52, accuracy: 1e-9)
+        // Latency grows for good (1.50): once the fast entries leave the window the estimate drifts later at 10 %
+        // of elapsed arrival time, so playback slows slightly instead of jumping back.
         buffer.insert(Snap(x: 4), tick: 4, receivedAt: 1.9)
-        XCTAssertEqual(buffer.entries.map(\.tick), [2, 3, 4])
-        XCTAssertEqual(buffer.timeOffset!, 1.5, accuracy: 1e-12)
+        XCTAssertEqual(buffer.timeOffset!, 1.42, accuracy: 1e-9, "tick 2 (1.42) is still in the window")
+        buffer.insert(Snap(x: 5), tick: 5, receivedAt: 2.0)
+        XCTAssertEqual(buffer.timeOffset!, 1.43, accuracy: 1e-9)
+        buffer.insert(Snap(x: 6), tick: 6, receivedAt: 2.1)
+        XCTAssertEqual(buffer.timeOffset!, 1.44, accuracy: 1e-9)
+        // Host stall: tick 7 arrives 0.4 s behind the timeline, already older than the render point. Re-anchor so
+        // it plays as it arrives (delay seconds behind now) ...
+        buffer.insert(Snap(x: 7), tick: 7, receivedAt: 2.6)
+        XCTAssertEqual(buffer.timeOffset!, 1.8, accuracy: 1e-9)
+        XCTAssertEqual(buffer.playbackTime(of: buffer.latest!), 2.6 - buffer.delay, accuracy: 1e-9)
+        // ... then ease back toward the full delay; the pre-stall entries no longer pull the estimate.
+        buffer.insert(Snap(x: 8), tick: 8, receivedAt: 2.7)
+        XCTAssertEqual(buffer.timeOffset!, 1.81, accuracy: 1e-9)
         buffer.removeAll()
         XCTAssertNil(buffer.timeOffset)
         XCTAssertNil(SnapshotBuffer<Snap>(tickInterval: 0).tickInterval, "non-positive interval means arrival timeline")
