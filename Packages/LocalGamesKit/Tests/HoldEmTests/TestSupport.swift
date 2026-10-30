@@ -50,6 +50,10 @@ extension GameSimulator where G == HoldEm {
         for _ in 0..<maxActions {
             let view = publicView()
             if [.handComplete, .waiting, .verifying, .gameOver].contains(view.phase) || isOver { return }
+            if view.actor == nil, state.runOut, scheduledTick != nil {
+                try fireScheduledTick()   // the pause between run-out streets
+                continue
+            }
             guard let actor = view.actor, let legal = view.legal else {
                 XCTFail("Hand stuck in \(view.phase) (\(view.progressText ?? "-"))")
                 return
@@ -63,6 +67,11 @@ extension GameSimulator where G == HoldEm {
             try send(action, as: actor)
         }
         XCTFail("Hand did not finish")
+    }
+
+    /// Fires the pauses of an all-in run-out until the hand is decided.
+    mutating func runOut() throws {
+        for _ in 0..<8 where state.runOut && phase.isBetting && scheduledTick != nil { try fireScheduledTick() }
     }
 
     /// handComplete → verifying → (keys published) → waiting.

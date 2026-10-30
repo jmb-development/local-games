@@ -1,5 +1,6 @@
 import XCTest
 import GameCore
+import RealtimeKit
 @testable import MazeChase
 
 /// The HUD banner text and icon (pure functions of the public view), so every screen tells the player what is
@@ -90,8 +91,6 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(MC.swipeDirection(dx: 40, dy: -41, threshold: 17.4), .up)
     }
 }
-
-import RealtimeKit
 
 enum SnapshotBufferProbe {
     static func make() -> SnapshotBuffer<MC.PublicView> {
