@@ -105,6 +105,8 @@ public enum GameCoding {
     public static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .secondsSince1970
+        // Deterministic bytes: the host only resends a view when its encoding changed.
+        e.outputFormatting = [.sortedKeys]
         return e
     }()
     public static let decoder: JSONDecoder = {

@@ -1,0 +1,280 @@
+import Foundation
+import GameCore
+import Observation
+
+/// A joining phone. Says hello to the host, mirrors the lobby, and runs the `ClientGameRuntime` for each match:
+/// forwards the player's actions (with an increasing `seq`), applies views (dropping stale ones), runs auto
+/// actions, and surfaces effects as toasts and haptics.
+///
+/// The host is the first connected peer that answers `hello` with `welcome` (or `host`, if given). Messages
+/// from any other peer are ignored, which also makes a MultipeerConnectivity mesh harmless.
+@MainActor
+@Observable
+public final class ClientSession: PlaySession {
+    /// This player (colour updated from the host's lobby).
+    public private(set) var me: PlayerInfo
+    /// Always false.
+    public var isHost: Bool { false }
+    /// Games this phone can run; a match of any other game cannot be joined.
+    public let games: [AnyGame]
+    /// The host's lobby, mirrored. Empty until `hasJoined`.
+    public private(set) var lobby: LobbyState
+    /// Current phase. Starts in `.lobby` with `hasJoined == false` until the host's welcome arrives.
+    public private(set) var phase: SessionPhase = .lobby
+    /// Why the session ended (kicked, host left, version mismatch); `nil` after a normal `leave()`.
+    public private(set) var connectionError: String?
+    /// True once the host accepted us.
+    public private(set) var hasJoined = false
+    /// Last measured round-trip time to the host (seconds), from `pingHost()`.
+    public private(set) var hostRoundTrip: TimeInterval?
+    /// Toasts to show.
+    public var toasts: [Toast] { feedback.toasts }
+    /// Latest haptic addressed to this device.
+    public var lastHaptic: HapticEvent? { feedback.lastHaptic }
+    /// Called for every effect the host sends to this device.
+    @ObservationIgnored public var onEffect: ((GameEffect) -> Void)?
+    /// The transport this session runs on.
+    @ObservationIgnored public let transport: any Transport
+    /// The host's peer, once known.
+    @ObservationIgnored public private(set) var hostPeer: PeerID?
+
+    private var feedback = FeedbackState()
+    @ObservationIgnored private let pump = SerialPump()
+    @ObservationIgnored private var helloSent: Set<PeerID> = []
+    @ObservationIgnored private var actionSeq = 0
+    @ObservationIgnored private var lastPublicSeq = 0
+    @ObservationIgnored private var lastPrivateSeq = 0
+    @ObservationIgnored private var pendingStart: (game: AnyGame, players: [PlayerInfo])?
+    @ObservationIgnored private var runtime: (any ClientGameRuntime)?
+    @ObservationIgnored private var pingsSent: [UInt64: ContinuousClock.Instant] = [:]
+    @ObservationIgnored private var nextPingNonce: UInt64 = 1
+    @ObservationIgnored private var hasLeft = false
+
+    /// Creates the session, takes over `transport.onEvent`, starts the transport and says hello to the host
+    /// as soon as it is connected.
+    /// - Parameter host: the host's peer if already known (e.g. the one invited); otherwise every connected
+    ///   peer is greeted and the first to answer `welcome` becomes the host.
+    public init(transport: any Transport, me: PlayerInfo, games: [AnyGame], host: PeerID? = nil) {
+        self.me = me
+        self.games = games
+        self.transport = transport
+        self.hostPeer = host
+        self.lobby = LobbyState(sessionName: "", hostID: PlayerID(""), players: [])
+        transport.onEvent = { [weak self] event in self?.handle(event) }
+        transport.start()
+        pump.perform { [weak self] in
+            guard let self else { return }
+            for peer in self.transport.connectedPeers { self.sayHello(to: peer) }
+        }
+    }
+
+    /// Leaves the session and stops the transport.
+    public func leave() {
+        guard !hasLeft else { return }
+        end(error: nil)
+    }
+
+    /// Removes a toast.
+    public func dismissToast(_ id: Toast.ID) { feedback.dismiss(id) }
+
+    /// Measures the round trip to the host; the answer lands in `hostRoundTrip`.
+    public func pingHost() {
+        guard let host = hostPeer, !hasLeft else { return }
+        let nonce = nextPingNonce
+        nextPingNonce += 1
+        pingsSent[nonce] = ContinuousClock.now
+        send(.ping(nonce), to: host)
+    }
+
+    /// Lets queued main-actor work run (see `HostSession.settle()`).
+    public func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+    }
+
+    // MARK: - Transport input
+
+    private func handle(_ event: TransportEvent) {
+        guard !hasLeft else { return }
+        pump.perform { [weak self] in
+            guard let self, !self.hasLeft else { return }
+            switch event {
+            case let .peerConnected(peer):
+                self.sayHello(to: peer)
+            case let .peerDisconnected(peer):
+                self.helloSent.remove(peer)
+                if peer == self.hostPeer {
+                    self.end(error: self.hasJoined ? "Lost connection to the host" : "Couldn't join the host")
+                }
+            case let .message(data, from: peer):
+                self.receive(data, from: peer)
+            }
+        }
+    }
+
+    private func sayHello(to peer: PeerID) {
+        guard hostPeer == nil || hostPeer == peer, !helloSent.contains(peer) else { return }
+        helloSent.insert(peer)
+        send(.hello(me), to: peer)
+    }
+
+    private func receive(_ data: Data, from peer: PeerID) {
+        let message: WireMessage
+        do {
+            message = try WireCodec.decode(data)
+        } catch WireError.versionMismatch {
+            if hostPeer == nil || hostPeer == peer {
+                end(error: "This phone and the host run different versions of Local Games. Update both to play together.")
+            }
+            return
+        } catch {
+            NetworkLog.log("client: undecodable message from \(peer): \(error)")
+            return
+        }
+        if let host = hostPeer {
+            guard peer == host else { return }
+        } else {
+            switch message {
+            case .welcome, .kicked: break
+            default: return            // not (yet) our host
+            }
+        }
+        switch message {
+        case let .welcome(state):
+            hostPeer = peer
+            hasJoined = true
+            applyLobby(state)
+        case let .lobby(state):
+            applyLobby(state)
+        case let .kicked(reason):
+            end(error: reason)
+        case let .startGame(gameID, _, players):
+            startMatch(gameID: gameID, players: players)
+        case let .initialViews(pub, priv, seq):
+            beginPlaying(publicView: pub, privateView: priv, seq: seq)
+        case let .publicView(data, seq):
+            guard let rt = runtime else { return }
+            guard seq > lastPublicSeq else { return NetworkLog.log("client: stale public view \(seq) dropped") }
+            lastPublicSeq = seq
+            deliver(rt, publicView: data, privateView: nil)
+        case let .privateView(data, seq):
+            guard let rt = runtime else { return }
+            guard seq > lastPrivateSeq else { return NetworkLog.log("client: stale private view \(seq) dropped") }
+            lastPrivateSeq = seq
+            deliver(rt, publicView: nil, privateView: data)
+        case let .actionRejected(text):
+            guard let rt = runtime else { return }
+            rt.actionRejected(text)
+            feedback.toast(text, style: .error)
+        case let .effect(effect):
+            surface(effect)
+        case let .gameOver(result):
+            guard let game = phase.game else { return }
+            teardownMatch()
+            phase = .gameOver(game: game, result: result)
+        case .returnToLobby:
+            teardownMatch()
+            phase = .lobby
+        case let .ping(nonce):
+            send(.pong(nonce), to: peer)
+        case let .pong(nonce):
+            if let sent = pingsSent.removeValue(forKey: nonce) { hostRoundTrip = (ContinuousClock.now - sent).timeInterval }
+        case .hello, .action:
+            break
+        }
+    }
+
+    // MARK: - Lobby and match
+
+    private func applyLobby(_ state: LobbyState) {
+        if hasJoined, !lobby.players.isEmpty {
+            let remaining = Set(state.players.map(\.id))
+            for p in lobby.players where p.id != me.id && !remaining.contains(p.id) {
+                feedback.toast("\(p.name) left")
+            }
+        }
+        lobby = state
+        if let mine = state.player(me.id), mine != me { me = mine }
+    }
+
+    private func startMatch(gameID: String, players: [PlayerInfo]) {
+        guard players.contains(where: { $0.id == me.id }) else { return }
+        teardownMatch()
+        guard let game = games.first(where: { $0.id == gameID }) else {
+            feedback.toast("This phone doesn't have that game yet. Update Local Games to play it.", style: .error)
+            phase = .lobby
+            return
+        }
+        pendingStart = (game, players)
+        phase = .starting
+    }
+
+    private func beginPlaying(publicView: Data, privateView: Data, seq: Int) {
+        guard let start = pendingStart else { return }
+        pendingStart = nil
+        let rt: any ClientGameRuntime
+        do {
+            rt = try start.game.makeClientRuntime(me: me.id, players: start.players, isHost: false,
+                                                  publicView: publicView, privateView: privateView)
+        } catch {
+            NetworkLog.log("client: could not build runtime: \(error)")
+            feedback.toast("Couldn't start \(start.game.info.title)", style: .error)
+            phase = .lobby
+            return
+        }
+        lastPublicSeq = seq
+        lastPrivateSeq = seq
+        rt.sendAction = { [weak self, weak rt] data in
+            guard let self, let rt, self.runtime === rt else { return }
+            self.sendAction(data)
+        }
+        runtime = rt
+        phase = .playing(game: start.game, runtime: rt)
+        deliver(rt, publicView: nil, privateView: nil)   // first auto actions (protocol games)
+    }
+
+    private func deliver(_ rt: any ClientGameRuntime, publicView: Data?, privateView: Data?) {
+        do {
+            for action in try rt.receive(publicView: publicView, privateView: privateView) { sendAction(action) }
+        } catch {
+            NetworkLog.log("client: bad view from host: \(error)")
+        }
+    }
+
+    private func sendAction(_ data: Data) {
+        guard let host = hostPeer, runtime != nil else { return }
+        actionSeq += 1
+        send(.action(data, seq: actionSeq), to: host)
+    }
+
+    private func teardownMatch() {
+        runtime?.sendAction = { _ in }
+        runtime = nil
+        pendingStart = nil
+    }
+
+    private func surface(_ effect: GameEffect) {
+        switch effect {
+        case let .announce(text): feedback.toast(text)
+        case let .haptic(kind, _): feedback.haptic(kind)
+        case .scheduleTick: return
+        }
+        onEffect?(effect)
+    }
+
+    private func end(error: String?) {
+        teardownMatch()
+        hasLeft = true
+        connectionError = error
+        phase = .disconnected
+        transport.onEvent = nil
+        transport.stop()
+    }
+
+    private func send(_ message: WireMessage, to peer: PeerID) {
+        do {
+            try transport.send(WireCodec.encode(message), to: [peer], mode: .reliable)
+        } catch {
+            NetworkLog.log("client: failed to send \(message.kind): \(error)")
+        }
+    }
+}

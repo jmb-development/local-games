@@ -1,0 +1,75 @@
+import Foundation
+
+/// Which channel a message travels on.
+public enum SendMode: String, Hashable, Codable, Sendable {
+    /// Ordered, guaranteed delivery (lobby, actions, turn-based views).
+    case reliable
+    /// Lower latency, may be dropped or reordered (real-time snapshots). Receivers must tolerate gaps.
+    case unreliable
+}
+
+/// Something that happened on a transport. Always delivered on the main actor.
+public enum TransportEvent: Hashable, Sendable {
+    /// A remote peer finished connecting.
+    case peerConnected(PeerID)
+    /// A remote peer went away (left, crashed, out of range, or was disconnected).
+    case peerDisconnected(PeerID)
+    /// A message arrived from a connected peer.
+    case message(Data, from: PeerID)
+}
+
+/// Errors thrown by `Transport.send`.
+public enum TransportError: Error, Hashable, Sendable, CustomStringConvertible {
+    /// The transport has not been started, or was stopped.
+    case notStarted
+    /// The destination is not (or no longer) connected.
+    case notConnected(PeerID)
+    /// The underlying framework refused the send.
+    case sendFailed(String)
+
+    /// A human-readable description.
+    public var description: String {
+        switch self {
+        case .notStarted: return "The connection is not running"
+        case let .notConnected(p): return "\(p.displayName) is not connected"
+        case let .sendFailed(reason): return "Could not send: \(reason)"
+        }
+    }
+}
+
+/// A peer-to-peer message pipe. The session layer (`HostSession` / `ClientSession`) is written only against
+/// this protocol, so MultipeerConnectivity can later be swapped for a Network.framework / Wi-Fi Aware transport.
+///
+/// Contract:
+/// - Every `onEvent` callback is invoked on the main actor, in the order events happened.
+/// - `.reliable` messages between two peers arrive in send order; `.unreliable` ones may be lost or reordered.
+/// - A transport may deliver events synchronously from inside `send`/`start` (the in-memory transport does),
+///   so receivers must tolerate re-entrancy.
+@MainActor
+public protocol Transport: AnyObject {
+    /// This device's identity on the transport.
+    var localPeer: PeerID { get }
+    /// Peers currently connected to this device.
+    var connectedPeers: [PeerID] { get }
+    /// Event sink. Set it before calling `start()`.
+    var onEvent: ((TransportEvent) -> Void)? { get set }
+    /// Sends `data` to each of `peers`. Throws `TransportError` if a peer is not connected.
+    func send(_ data: Data, to peers: [PeerID], mode: SendMode) throws
+    /// Sends `data` to every connected peer. Failures are logged, not thrown.
+    func broadcast(_ data: Data, mode: SendMode)
+    /// Starts advertising/browsing/accepting connections. Idempotent.
+    func start()
+    /// Disconnects from everyone and stops discovery. Idempotent.
+    func stop()
+}
+
+public extension Transport {
+    /// Default broadcast: `send` to `connectedPeers`, logging failures.
+    func broadcast(_ data: Data, mode: SendMode) {
+        let peers = connectedPeers
+        guard !peers.isEmpty else { return }
+        do { try send(data, to: peers, mode: mode) } catch {
+            NetworkLog.log("broadcast failed: \(error)")
+        }
+    }
+}
