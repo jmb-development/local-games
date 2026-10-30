@@ -51,10 +51,9 @@ final class CheatFuzzTests: XCTestCase {
         }
 
         mutating func leave(_ p: PlayerID) {
-            let finished = sim.state.phase == .finished
-            let lost = sim.state.hands[p]?.count ?? 0
+            // Their cards leave the game with them (nothing changes once the game is over).
+            if sim.state.phase != .finished { removed += sim.state.hands[p]?.count ?? 0 }
             attempt("leave \(p)") { try $0.playerLeft(p) }
-            if !finished { removed += lost }
         }
 
         /// One random input. `chaos` is the percentage of deliberately odd inputs.
