@@ -13,8 +13,8 @@ import Foundation
 ///     let shown = buffer.sample(renderTime: clock.now()) { a, b, t in a.lerp(to: b, t) }  // every frame
 ///
 /// **Timeline.** With `tickInterval` (seconds of host time per tick number, e.g. `1 / tickRate`) snapshots are
-/// placed on the host's *regular* tick timeline, mapped onto the local clock by a jitter-resistant offset estimate,
-/// so uneven packet arrival does not make motion stutter. Without it, snapshots are placed at their `receivedAt`
+/// placed on the host's *regular* tick timeline, mapped onto the local clock by the earliest arrival in the buffer
+/// (see `timeOffset`), so uneven packet arrival does not make motion stutter. Without it, snapshots are placed at their `receivedAt`
 /// times (simple, robust when ticks are not evenly spaced in time).
 ///
 /// **Ordering.** Only snapshots newer than the newest buffered tick are accepted; duplicates and out-of-order
@@ -73,13 +73,11 @@ public struct SnapshotBuffer<S> {
     public let tickInterval: Double?
     /// Buffered snapshots, oldest first, strictly increasing `tick`.
     public private(set) var entries: [Entry] = []
-    /// Tick-timeline mode only: the estimated local time of tick 0 (`receivedAt − tick × tickInterval`, tracked
-    /// near the earliest arrivals). `nil` until the first insert, or without `tickInterval`.
+    /// Tick-timeline mode only: the estimated local time of tick 0 — the minimum of `receivedAt − tick × tickInterval`
+    /// over the buffered entries, i.e. the least-delayed recent arrival. Delayed packets never move it; a faster
+    /// route is adopted at once; a permanently slower one is adopted once the old entries leave the buffer (about
+    /// `capacity` ticks). `nil` when empty or without `tickInterval`.
     public private(set) var timeOffset: Double?
-
-    /// How quickly `timeOffset` follows snapshots that arrive *later* than predicted (fraction per snapshot).
-    /// Earlier-than-predicted arrivals are adopted immediately.
-    public static var lateArrivalAdaptRate: Double { 0.05 }
 
     /// Creates a buffer.
     /// - Parameters:
@@ -115,12 +113,7 @@ public struct SnapshotBuffer<S> {
         entries.append(Entry(tick: tick, receivedAt: receivedAt, snapshot: snapshot))
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
         if let interval = tickInterval {
-            let observed = receivedAt - Double(tick) * interval
-            if let current = timeOffset, observed > current {
-                timeOffset = current + (observed - current) * Self.lateArrivalAdaptRate
-            } else {
-                timeOffset = observed
-            }
+            timeOffset = entries.lazy.map { $0.receivedAt - Double($0.tick) * interval }.min()
         }
         return true
     }
