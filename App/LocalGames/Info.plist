@@ -22,11 +22,10 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<!-- Export compliance: your decision, see docs/TESTFLIGHT.md "Encryption". Uncomment only once you have
-	     confirmed the app qualifies as exempt; until then App Store Connect asks for each build.
+	<!-- Export compliance: answered "None" in App Store Connect (2026-10-30). MentalPoker's crypto only keeps card
+	     dealing fair in a game, so it is exempt; see docs/TESTFLIGHT.md "Encryption". -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
-	-->
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>

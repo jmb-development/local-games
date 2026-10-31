@@ -123,9 +123,9 @@ that function. Confirm this yourself before you rely on it. Read:
    categories.
 3. If you are unsure, the US BIS encryption FAQ (bis.gov, "Encryption") or an export lawyer.
 
-Once you have decided, either answer in App Store Connect for each build, or uncomment the
-`ITSAppUsesNonExemptEncryption` block in `App/LocalGames/Info.plist` (set to `<false/>` only if your answer is
-"exempt / no non-exempt encryption"). Then builds skip the question. Distributing in France can need an extra
+**Decided (2026-10-30): exempt.** Build 1 was answered "None of the algorithms mentioned above" in App Store
+Connect, and `App/LocalGames/Info.plist` now sets `ITSAppUsesNonExemptEncryption` to `<false/>`, so later builds
+skip the question. Revisit this if the app ever adds encryption that protects user data or communications. Distributing in France can need an extra
 declaration. Apple's page explains when.
 
 ## Inviting testers
