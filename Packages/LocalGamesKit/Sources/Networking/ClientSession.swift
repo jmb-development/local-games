@@ -38,7 +38,7 @@ public final class ClientSession: PlaySession {
             case .removed: return "You were removed from the game"
             case .lostConnection: return "Lost connection to the host"
             case .versionMismatch:
-                return "This phone and the host run different versions of Local Games. Update both to play together."
+                return "This phone and the host run different versions of KTG. Update both to play together."
             case .full: return "This game is full"
             case let .other(text): return text
             }
@@ -292,7 +292,7 @@ public final class ClientSession: PlaySession {
         guard players.contains(where: { $0.id == me.id }) else { return }
         teardownMatch()
         guard let game = games.first(where: { $0.id == gameID }) else {
-            feedback.toast("This phone doesn't have that game yet. Update Local Games to play it.", style: .error)
+            feedback.toast("This phone doesn't have that game yet. Update KTG to play it.", style: .error)
             phase = .lobby
             return
         }

@@ -7,7 +7,7 @@ import Observation
 public enum SharePlayService {
     /// `GroupActivity.activityIdentifier` of `PlayTogetherActivity`. Never change it: phones on different builds
     /// would no longer see each other's activity.
-    public static let activityIdentifier = "com.jmb.localgames.play-together"
+    public static let activityIdentifier = "com.jmb.ktg.play-together"
     /// Largest payload carried by one reliable frame. Bigger messages (a Hold'em view with its encrypted deck,
     /// a Chess view with its move history) are split into chunks of this size and joined on arrival.
     /// GroupSessionMessenger does not document a hard limit; Apple's guidance is to keep messages small, and

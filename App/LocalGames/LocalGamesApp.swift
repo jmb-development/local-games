@@ -2,7 +2,7 @@ import SwiftUI
 import AppUI
 import GameCatalog
 
-/// The Local Games iOS app.
+/// The KTG iOS app.
 ///
 /// This target is deliberately thin: every screen, the networking layer and all game logic live in the
 /// `LocalGamesKit` Swift package (`Packages/LocalGamesKit`). The app only hosts the root scene and hands it the

@@ -244,7 +244,7 @@ PRIVACY_REASONS = {
     "NSPrivacyAccessedAPICategoryDiskSpace": {"85F4.1", "E174.1", "7D9E.1", "B728.1"},
     "NSPrivacyAccessedAPICategoryActiveKeyboards": {"3EC4.1", "54BD.1"},
 }
-LOCAL_NETWORK_TEXT = "Local Games connects to nearby phones so you can play together without internet."
+LOCAL_NETWORK_TEXT = "KTG connects to nearby phones so you can play together without internet."
 XCODE_PROVIDED_VARS = {"EXECUTABLE_NAME", "PRODUCT_BUNDLE_PACKAGE_TYPE", "DEVELOPMENT_LANGUAGE", "PRODUCT_NAME",
                        "PRODUCT_MODULE_NAME", "TARGET_NAME"}
 
@@ -693,7 +693,7 @@ class Checker:
             self.check(False, f"Info.plist parses: {e}")
             return
         expect = {
-            "CFBundleDisplayName": "Local Games",
+            "CFBundleDisplayName": "KTG",
             "CFBundleIdentifier": "$(PRODUCT_BUNDLE_IDENTIFIER)",
             "CFBundleExecutable": "$(EXECUTABLE_NAME)",
             "CFBundleName": "$(PRODUCT_NAME)",
@@ -946,7 +946,7 @@ def self_test(xcodeproj):
     # Edits the README tells the user to make in Xcode: the checker must stay green after each one.
     allowed_edits = [
         ("team chosen in Signing & Capabilities", ('DEVELOPMENT_TEAM = "";', "DEVELOPMENT_TEAM = ABCDE12345;")),
-        ("bundle id changed", ("com.jmb.localgames", "com.yourname.localgames")),
+        ("bundle id changed", ("com.jmb.ktg", "com.yourname.ktg")),
         ("build number bumped", ("CURRENT_PROJECT_VERSION = 1;", "CURRENT_PROJECT_VERSION = 2;")),
         ("version bumped", ("MARKETING_VERSION = 1.0;", "MARKETING_VERSION = 1.1;")),
         ("package 'Packages' group deleted in Xcode",

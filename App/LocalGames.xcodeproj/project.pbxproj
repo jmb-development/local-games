@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		4C4700002E8F00000000000A /* LocalGamesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4700002E8F000000000006 /* LocalGamesApp.swift */; };
+		4C4700002E8F0000000000F2 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4C4700002E8F0000000000F1 /* AppIcon.icon */; };
 		4C4700002E8F00000000000B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4C4700002E8F000000000007 /* Assets.xcassets */; };
 		4C4700002E8F00000000000C /* LocalGamesKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4C4700002E8F000000000018 /* LocalGamesKit */; };
 		4C4700002E8F00000000001C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 4C4700002E8F00000000001B /* PrivacyInfo.xcprivacy */; };
@@ -16,6 +17,7 @@
 /* Begin PBXFileReference section */
 		4C4700002E8F000000000005 /* LocalGames.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LocalGames.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C4700002E8F000000000006 /* LocalGamesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalGamesApp.swift; sourceTree = "<group>"; };
+		4C4700002E8F0000000000F1 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		4C4700002E8F000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4C4700002E8F000000000008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		4C4700002E8F000000000009 /* LocalGames.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LocalGames.entitlements; sourceTree = "<group>"; };
@@ -48,6 +50,7 @@
 			isa = PBXGroup;
 			children = (
 				4C4700002E8F000000000006 /* LocalGamesApp.swift */,
+				4C4700002E8F0000000000F1 /* AppIcon.icon */,
 				4C4700002E8F000000000007 /* Assets.xcassets */,
 				4C4700002E8F000000000008 /* Info.plist */,
 				4C4700002E8F000000000009 /* LocalGames.entitlements */,
@@ -136,6 +139,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4C4700002E8F0000000000F2 /* AppIcon.icon in Resources */,
 				4C4700002E8F00000000000B /* Assets.xcassets in Resources */,
 				4C4700002E8F00000000001C /* PrivacyInfo.xcprivacy in Resources */,
 			);
@@ -295,7 +299,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.jmb.localgames;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jmb.ktg;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
@@ -323,7 +327,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.jmb.localgames;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jmb.ktg;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;

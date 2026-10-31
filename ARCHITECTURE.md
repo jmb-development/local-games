@@ -1,4 +1,4 @@
-# Local Games — Architecture
+# KTG — Architecture
 
 A native iOS app where nearby phones connect directly to each other (no server, no internet) and play
 party games together. One phone **hosts** a session; the others **join** over MultipeerConnectivity

@@ -1,4 +1,4 @@
-# Local Games
+# KTG
 
 A native iOS party-game app for playing together while you talk: **hop on a FaceTime call, catch up, and play
 a chill game**. One phone hosts, everyone on the call
@@ -9,9 +9,9 @@ Apple's Liquid Glass design language.
 
 ## Play over FaceTime
 
-On a FaceTime call, open Local Games and tap **Play together** (or **Play over FaceTime** when hosting). Everyone
-on the call gets the SharePlay prompt and lands straight in the lobby; there is nothing to browse or type. Not on a
-call yet? **Invite with SharePlay** starts SharePlay with people you pick, over Messages. Every game works the same
+On a FaceTime call, open KTG and tap **Play together** (or **Play on FaceTime** on any game). Everyone
+on the call gets the SharePlay prompt and lands straight in the lobby; there is nothing to browse or type. Off a call
+the FaceTime controls stay hidden: start the call first. Every game works the same
 as nearby play (host-authoritative, private hands stay private); messages relay through Apple's servers, so expect
 50-150 ms of lag, which only Racing notices. Everyone needs the app installed (TestFlight for friends and family).
 See "Testing Play over FaceTime" in [App/README.md](App/README.md).

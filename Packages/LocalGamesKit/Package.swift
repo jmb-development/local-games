@@ -1,5 +1,5 @@
 // swift-tools-version: 5.9
-// LocalGamesKit — all game logic, networking and UI for the Local Games iOS app.
+// LocalGamesKit — all game logic, networking and UI for the KTG iOS app.
 //
 // Everything that is not SwiftUI/MultipeerConnectivity compiles and tests on Linux
 // (`swift test`). SwiftUI views live in files wrapped in `#if os(iOS)`.

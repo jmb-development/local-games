@@ -4,7 +4,7 @@ import CoreTransferable
 import Foundation
 import GroupActivities
 
-/// The SharePlay activity "play Local Games together". Starting it on a FaceTime call shows every participant
+/// The SharePlay activity "play KTG together". Starting it on a FaceTime call shows every participant
 /// the system prompt to join, which opens the app straight into the host's lobby. It carries the host election
 /// token (see `SharePlayTransport`); everything else happens over the group session's messengers.
 ///
@@ -35,7 +35,7 @@ public struct PlayTogetherActivity: GroupActivity, Transferable {
     public var metadata: GroupActivityMetadata {
         var meta = GroupActivityMetadata()
         meta.title = sessionName
-        meta.subtitle = "Local Games"
+        meta.subtitle = "Kitchen Table Games"
         meta.type = .generic
         return meta
     }

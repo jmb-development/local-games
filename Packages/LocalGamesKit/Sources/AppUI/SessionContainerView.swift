@@ -173,7 +173,7 @@ struct SessionEnding: Equatable {
                         : "Make sure you're both nearby with Wi-Fi or Bluetooth on, then join again.")
         case .versionMismatch:
             self.init(title: "Update needed", symbol: "arrow.down.app",
-                      subtitle: "You and \(host) have different versions of Local Games. Update both phones, then join again.")
+                      subtitle: "You and \(host) have different versions of KTG. Update both phones, then join again.")
         case .full:
             self.init(title: "This game is full", symbol: "person.3.fill",
                       subtitle: "Ask \(host) to make room, then join again.")

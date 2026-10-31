@@ -342,7 +342,7 @@ public final class MultipeerTransport: Transport {
 
     fileprivate func discoveryFailed(_ error: Error) {
         NetworkLog.log("multipeer: discovery failed: \(error)")
-        lastError = "Couldn't search for nearby phones. Allow Local Network access for Local Games in Settings."
+        lastError = "Couldn't search for nearby phones. Allow Local Network access for KTG in Settings."
     }
 }
 

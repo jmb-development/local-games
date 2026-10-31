@@ -1,4 +1,4 @@
-# XcodeGen spec for the Local Games iOS app (https://github.com/yonaskolb/XcodeGen).
+# XcodeGen spec for the KTG iOS app (https://github.com/yonaskolb/XcodeGen).
 #
 # It describes exactly the same project as the hand-written LocalGames.xcodeproj. If that project ever drifts or
 # gets damaged, regenerate it with ../scripts/regen-xcodeproj.sh (runs `xcodegen generate` in this folder).
@@ -124,7 +124,7 @@ targets:
           - "$(inherited)"
           - "@executable_path/Frameworks"
         MARKETING_VERSION: "1.0"
-        PRODUCT_BUNDLE_IDENTIFIER: com.jmb.localgames
+        PRODUCT_BUNDLE_IDENTIFIER: com.jmb.ktg
         PRODUCT_NAME: "$(TARGET_NAME)"
         # Swift 6 with main-actor default isolation (the Xcode 26 defaults for app targets). The package keeps
         # Swift 5 mode through its own manifest; these settings apply to this target only.

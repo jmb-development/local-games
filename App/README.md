@@ -1,4 +1,4 @@
-# Local Games: iOS app
+# KTG: iOS app
 
 This folder holds the thin iOS app target that wraps the `LocalGamesKit` Swift package. All game logic, networking
 and SwiftUI screens live in `../Packages/LocalGamesKit`. The app only starts the root scene:
@@ -50,8 +50,8 @@ so navigation bars, sheets, alerts and system controls get Liquid Glass automati
 1. In the navigator, click the blue **LocalGames** project icon. Select the **LocalGames** target, then the
    **Signing & Capabilities** tab.
 2. **Automatically manage signing** is already on. Choose your **Team** from the menu.
-3. The bundle identifier is `com.jmb.localgames`. If Xcode says it is unavailable or can't register it, change it to
-   something unique, such as `com.yourname.localgames`.
+3. The bundle identifier is `com.jmb.ktg`. If Xcode says it is unavailable or can't register it, change it to
+   something unique, such as `com.yourname.ktg`.
 4. The project already has the one capability it needs, **Group Activities** (SharePlay over FaceTime), in
    `LocalGames.entitlements`. With automatic signing Xcode registers it on your App ID by itself the first time you
    build for a phone (it shows under Signing & Capabilities; if Xcode reports a provisioning error, click
@@ -80,12 +80,12 @@ network, but Wi-Fi and Bluetooth must both be turned on.
 
 The first time you host or join a game, iOS asks:
 
-> "Local Games" would like to find and connect to devices on your local network.
-> *Local Games connects to nearby phones so you can play together without internet.*
+> "KTG" would like to find and connect to devices on your local network.
+> *KTG connects to nearby phones so you can play together without internet.*
 
 Tap **Allow** on every phone. If someone tapped *Don't Allow*, other players won't see them. To fix it, go to
-Settings > Privacy & Security > Local Network and turn on Local Games. The same switch is also under
-Settings > Apps > Local Games. If iOS asks about Bluetooth, allow that too.
+Settings > Privacy & Security > Local Network and turn on KTG. The same switch is also under
+Settings > Apps > KTG. If iOS asks about Bluetooth, allow that too.
 
 ## 4b. Testing Play over FaceTime (SharePlay)
 
@@ -94,18 +94,17 @@ installed. Your own second phone works if it uses another Apple ID; a friend's o
 from **TestFlight** (step 5), because Xcode can only install on devices registered to your team.
 
 1. Make sure SharePlay is on (Settings > Apps > FaceTime > SharePlay) on both phones.
-2. Start a FaceTime call between them (audio or video). Open Local Games on the first phone.
-3. Home shows **You're on a call** with a **Play together** button (Host a game also offers **Play over FaceTime**).
+2. Start a FaceTime call between them (audio or video). Open KTG on the first phone.
+3. Home shows **You're on FaceTime** with a **Play together** button (any game's sheet also offers **Play on FaceTime**).
    Tap it and confirm the system SharePlay sheet. The lobby opens with an **On FaceTime** badge.
 4. The second phone gets a SharePlay prompt (a banner, or the SharePlay button at the top of the FaceTime controls).
-   Accepting opens Local Games straight into the lobby: no Join screen, no Local Network prompt.
+   Accepting opens KTG straight into the lobby: no Join screen, no Local Network prompt.
 5. Pick a game and play. People who accept later land in the lobby, or wait for the next match if one is running.
    Ending the game on the host (Leave) ends SharePlay for everyone; hanging up ends the game too.
 
-Not on a call? **Invite with SharePlay** on Home opens the share sheet: pick people and start SharePlay over
-Messages (or a new FaceTime call) and the same lobby opens. Messages relay through Apple's servers, so expect
-about 50-150 ms of lag: unnoticeable in card and board games; Racing feels a little less tight than over local
-Wi-Fi but stays playable thanks to client-side prediction.
+Off a call, the app shows no FaceTime controls at all: start a FaceTime call first, then open KTG. Messages
+relay through Apple's servers, so expect about 50-150 ms of lag: unnoticeable in card and board games; Racing
+feels a little less tight than over local Wi-Fi but stays playable thanks to client-side prediction.
 
 ## 5. TestFlight (to share with friends and family)
 
@@ -115,7 +114,7 @@ The quickest way is the one-command script: `scripts/testflight.sh` (setup and s
 1. **Check the app icon.** One is already in the asset catalog; App Store Connect rejects uploads without one (see
    *App icon* below).
 2. In [App Store Connect](https://appstoreconnect.apple.com), go to Apps > **+** > New App. Choose platform iOS,
-   enter a name (it must be unique on the App Store), pick the bundle ID `com.jmb.localgames` (or yours), and enter
+   enter a name (it must be unique on the App Store), pick the bundle ID `com.jmb.ktg` (or yours), and enter
    any SKU. Automatic signing has already registered the bundle ID by then. You can also let Xcode create the app
    record during the first upload.
 3. In Xcode, set the run destination to **Any iOS Device (arm64)**, then choose **Product > Archive**.
