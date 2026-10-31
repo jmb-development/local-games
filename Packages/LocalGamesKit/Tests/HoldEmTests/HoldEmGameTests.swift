@@ -41,6 +41,29 @@ final class HoldEmGameTests: XCTestCase {
         XCTAssertEqual(auto.phase, .preflop)
     }
 
+    func testNormalPreflopShowsOnePotAndNoSidePots() throws {
+        var sim = makeSim(3, seed: 7)
+        try sim.deal()
+        let view = sim.publicView()
+        XCTAssertEqual(view.phase, .preflop)
+        XCTAssertEqual(view.pot, 30)
+        XCTAssertEqual(view.pots, [], "the blinds' uncalled difference is not a side pot")
+        XCTAssertGreaterThan(sim.state.table.pots().count, 1, "the engine still splits it internally")
+    }
+
+    func testFirstHandCountdownIsShortWhenEveryoneElseIsABot() {
+        let players = [PlayerInfo(id: PlayerID("me"), name: "Me"),
+                       PlayerInfo(id: PlayerID("b1"), name: "Bot 1", isBot: true),
+                       PlayerInfo(id: PlayerID("b2"), name: "Bot 2", isBot: true)]
+        let state = HoldEm.initialState(players: players, seed: 1)
+        XCTAssertEqual(HoldEm.initialEffects(state), [.scheduleTick(after: HoldEm.firstDealDelayVsBots)])
+        XCTAssertEqual(HoldEm.publicView(state).timer?.seconds, HoldEm.firstDealDelayVsBots)
+        var mixed = players
+        mixed[2].isBot = false
+        XCTAssertEqual(HoldEm.initialEffects(HoldEm.initialState(players: mixed, seed: 1)),
+                       [.scheduleTick(after: HoldEm.firstDealDelay)])
+    }
+
     // MARK: Full hands through the protocol
 
     func checkFullHand(players: Int, seed: UInt64) throws {
@@ -302,7 +325,7 @@ final class HoldEmGameTests: XCTestCase {
             }
         }
         XCTAssertEqual(state.deck?.waitingOn, [2])
-        XCTAssertEqual(HoldEm.publicView(state).progressText, "Shuffling… collecting key commitments (2/3)")
+        XCTAssertEqual(HoldEm.publicView(state).progressText, "Shuffling the cards")
         // The first stall check sees progress since it was scheduled and waits again; the second gives up.
         XCTAssertEqual(try HoldEm.reduce(&state, .tick(elapsed: HoldEm.protocolStallTimeout)),
                        [.scheduleTick(after: HoldEm.protocolStallTimeout)])

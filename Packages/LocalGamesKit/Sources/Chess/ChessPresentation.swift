@@ -89,6 +89,16 @@ public enum ChessPresentation {
         return isComputer(current) ? "\(who) is thinking" : "\(who) to move"
     }
 
+    /// Moves played before the "how to move" hint goes away.
+    public static let hintMoves = 4
+
+    /// A how-to line for new players while it is my move early in the game: "Tap a piece to see where it can
+    /// go", then "Tap a dot to move there" once a piece is picked up. `nil` otherwise.
+    public static func moveHint(movesPlayed: Int, canMove: Bool, hasSelection: Bool) -> String? {
+        guard canMove, movesPlayed < hintMoves else { return nil }
+        return hasSelection ? "Tap a dot to move there" : "Tap a piece to see where it can go"
+    }
+
     /// How the game ended, from `mine`'s point of view (nil for an onlooker).
     public static func outcomeText(_ outcome: Chess.Outcome, view: Chess.PublicView, mine: PieceColor?,
                                    name: (PlayerID) -> String) -> String {

@@ -4,8 +4,9 @@ import GameCore
 import AppUI
 import Cards
 
-/// Top zone: hand number and blinds, the fairness badge, whose turn it is and what just happened. Every line has
-/// a fixed height (one line of text, scaled down rather than wrapped), so the table below never jumps.
+/// Top zone: hand number and blinds, the fairness shield, one menu (history, how the deck stays fair, and the
+/// host's "End game now"), whose turn it is and what just happened. Every line has a fixed height (one line of
+/// text, scaled down rather than wrapped), so the table below never jumps.
 struct HoldEmHeader: View {
     let context: GameViewContext<HoldEm>
     let badge: (text: String, symbol: String, isGood: Bool?)?
@@ -19,59 +20,74 @@ struct HoldEmHeader: View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Text(headerTitle)
-                    .font(.caption.weight(.bold))
+                    .font(.subheadline.weight(.bold))
                     .fontDesign(.rounded)
                     .monospacedDigit()
                     .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .minimumScaleFactor(0.85)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 44)
                     .glassEffect(.regular, in: .capsule)
-                    .accessibilityLabel(Text("\(headerTitle). Blinds rise in \(view.handsUntilBlindsRise) hands"))
-                if let badge {
-                    Button(action: onHistory) {
-                        Label(badge.text, systemImage: badge.symbol)
-                            .font(.caption.weight(.bold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
-                    .buttonStyle(.glass)
-                    .tint(badgeTint(badge.isGood))
-                    .transition(.scale.combined(with: .opacity))
-                }
+                    .accessibilityLabel(Text("\(headerTitle). Blinds go up in \(view.handsUntilBlindsRise) hands"))
+                    .layoutPriority(1)
                 Spacer(minLength: 0)
                 GlassEffectContainer(spacing: 8) {
                     HStack(spacing: 8) {
-                        Button("Hand history", systemImage: "clock.arrow.circlepath", action: onHistory)
-                        Button("How the deck stays fair", systemImage: "lock.shield", action: onHelp)
-                        if context.isHost && !view.isOver {
-                            Menu {
-                                Button("End game now", systemImage: "flag.checkered", role: .destructive, action: onEndGame)
-                            } label: {
-                                Label("Host options", systemImage: "ellipsis")
+                        if let badge {
+                            // Icon only: green shield when the last deal checked out, red when it didn't. The
+                            // words are in the history sheet it opens, and in its VoiceOver label.
+                            Button(action: onHistory) {
+                                Image(systemName: shieldSymbol(badge))
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(badgeTint(badge.isGood) ?? Color.secondary)
+                                    .frame(width: 28, height: 28)
                             }
+                            .buttonStyle(.glass)
+                            .accessibilityLabel(Text(badge.text))
+                            .accessibilityHint(Text("Shows the last hands"))
+                            .transition(.scale.combined(with: .opacity))
                         }
+                        Menu {
+                            Button("Last hands", systemImage: "clock.arrow.circlepath", action: onHistory)
+                            Button("How the deck stays fair", systemImage: "lock.shield", action: onHelp)
+                            if context.isHost && !view.isOver {
+                                Divider()
+                                Button("End game now", systemImage: "flag.checkered", role: .destructive,
+                                       action: onEndGame)
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.title3.weight(.semibold))
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.glass)
+                        .accessibilityLabel(Text("More"))
                     }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.glass)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 16)
             TurnBanner(text: bannerText, isMyTurn: view.actor == context.me,
-                       tint: context.player(context.me).map { Color(player: $0) }, systemImage: bannerSymbol)
+                       tint: context.player(context.me).map { Color(buttonPaletteIndex: $0.colorIndex) },
+                       systemImage: bannerSymbol)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .padding(.horizontal, 12)
-            Text(view.headline)
-                .font(.footnote.weight(.medium))
-                .fontDesign(.rounded)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(height: 18)
-                .padding(.horizontal, 16)
-                .contentTransition(.opacity)
-                .animation(.snappy, value: view.headline)
+            // Swapped by id: the old line goes at once and the new one fades in, never two lines on top of each other.
+            // Left blank when it would only repeat the banner ("Shuffling…" twice).
+            ZStack {
+                Text(view.headline == bannerText ? " " : view.headline)
+                    .font(.footnote.weight(.medium))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .id(view.headline == bannerText ? "" : view.headline)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            }
+            .frame(height: 18)
+            .padding(.horizontal, 16)
+            .animation(.snappy, value: view.headline)
         }
         .padding(.top, 4)
         .padding(.bottom, 4)
@@ -79,10 +95,19 @@ struct HoldEmHeader: View {
 
     /// During a hand: its number and blinds. Between hands: the blinds the next hand is played at.
     private var headerTitle: String {
-        let blinds = "\(view.blinds.small)/\(view.blinds.big)"
-        if view.handNumber == 0 { return "Blinds \(blinds)" }
+        let blinds = "Blinds \(view.blinds.small)/\(view.blinds.big)"
+        if view.handNumber == 0 { return blinds }
         if view.phase == .waiting || view.phase == .gameOver { return "Next hand · \(blinds)" }
         return "Hand \(view.handNumber) · \(blinds)"
+    }
+
+    /// A shield for the fairness check: checked, failed, or (still checking, skipped) the badge's own symbol.
+    private func shieldSymbol(_ badge: (text: String, symbol: String, isGood: Bool?)) -> String {
+        switch badge.isGood {
+        case true?: return "checkmark.shield.fill"
+        case false?: return "exclamationmark.shield.fill"
+        case nil: return badge.symbol
+        }
     }
 
     private func badgeTint(_ isGood: Bool?) -> Color? {
@@ -113,8 +138,8 @@ struct HoldEmHeader: View {
                 return view.phase.title
             }
             return HoldEmPresentation.resultBanner(record, me: context.me, name: { context.name($0) })
-        case .shuffling: return "Shuffling"
-        case .dealing: return "Dealing"
+        case .shuffling: return "Shuffling…"
+        case .dealing: return "Dealing…"
         default:
             return view.phase.title
         }
@@ -147,6 +172,8 @@ struct MyHandRow: View {
     static let cardSize = CardSize.medium
     static let height: CGFloat = CardSize.medium.height + 20
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var view: HoldEm.PublicView { context.publicView }
     private var seat: HoldEm.SeatView? { view.seat(context.me) }
     private var isMyTurn: Bool { view.actor == context.me }
@@ -173,13 +200,16 @@ struct MyHandRow: View {
                     .fontDesign(.rounded)
                     .lineLimit(1)
                 }
-                Text(hint)
-                    .font(.headline)
-                    .fontDesign(.rounded)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.75)
-                    .contentTransition(.opacity)
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                ZStack(alignment: .topLeading) {
+                    Text(hint)
+                        .font(.headline)
+                        .fontDesign(.rounded)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.75)
+                        .id(hint)
+                        .transition(.asymmetric(insertion: .opacity, removal: .identity))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 if let footnote {
                     Text(footnote)
                         .font(.caption.weight(.bold))
@@ -214,11 +244,16 @@ struct MyHandRow: View {
                         .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
                 }
             } else if isBeingDealt {
-                ForEach(0..<2, id: \.self) { _ in CardBackView(size: Self.cardSize) }
-                    .phaseAnimator([false, true]) { content, lifted in
-                        content.offset(y: lifted ? -3 : 0)
-                    } animation: { _ in .easeInOut(duration: 0.8) }
-                    .transition(.opacity)
+                if reduceMotion {
+                    ForEach(0..<2, id: \.self) { _ in CardBackView(size: Self.cardSize) }
+                        .transition(.opacity)
+                } else {
+                    ForEach(0..<2, id: \.self) { _ in CardBackView(size: Self.cardSize) }
+                        .phaseAnimator([false, true]) { content, lifted in
+                            content.offset(y: lifted ? -3 : 0)
+                        } animation: { _ in .easeInOut(duration: 0.8) }
+                        .transition(.opacity)
+                }
             } else {
                 ForEach(0..<2, id: \.self) { _ in CardSlotView(size: Self.cardSize) }
             }
@@ -248,9 +283,12 @@ struct MyHandRow: View {
             let made = HoldEmPresentation.handHint(hole: cards, board: view.community) ?? "Your cards"
             return seat?.status == .folded ? "Folded · \(made)" : made
         }
-        if isBeingDealt { return view.progressText ?? "Shuffling the deck…" }
+        if isBeingDealt { return "Your cards are on the way…" }
         if view.phase == .waiting {
-            return view.handNumber == 0 && view.timer == nil ? "Cards are dealt when the host starts" : "Next hand coming up"
+            if view.handNumber == 0 {
+                return view.timer == nil ? "Cards are dealt when the host starts" : "First hand coming up"
+            }
+            return "Next hand coming up"
         }
         return "Waiting for the next hand"
     }
@@ -297,6 +335,8 @@ struct HoldEmActionBar: View {
 
     /// How long the my-turn buttons ignore taps after the turn arrives.
     static let turnArrivalGuard: Duration = .milliseconds(350)
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var view: HoldEm.PublicView { context.publicView }
     private var isSending: Bool { sent != nil }
@@ -426,7 +466,7 @@ struct HoldEmActionBar: View {
                         Button { raise(amount, legal: legal) } label: {
                             sendingLabel(HoldEmPresentation.raiseTitle(legal, amount: amount), button: "raise")
                         }
-                        .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 5)))
+                        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 5)))
                         .contentTransition(.numericText(value: Double(amount)))
                         .disabled(isSending)
                     } else if let amount = confirmingAllIn {
@@ -436,7 +476,7 @@ struct HoldEmActionBar: View {
                         Button { send(.allIn, button: "raise") } label: {
                             sendingLabel("All-in \(amount)", button: "raise")
                         }
-                        .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 0)))
+                        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 0)))
                         .disabled(isSending)
                     } else {
                         if let timer = view.timer {
@@ -451,7 +491,7 @@ struct HoldEmActionBar: View {
                         Button { send(legal.canCheck ? .check : .call, button: "call") } label: {
                             sendingLabel(callTitle(legal), button: "call")
                         }
-                        .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 2)))
+                        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
                         .disabled(isSending)
                     }
                 }
@@ -546,7 +586,7 @@ struct HoldEmActionBar: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Image(systemName: "ellipsis")
-                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: true)
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
             } else if view.phase == .shuffling || view.phase == .dealing || view.phase == .showdown {
                 ProgressView()
                 Text(view.progressText ?? view.phase.title)

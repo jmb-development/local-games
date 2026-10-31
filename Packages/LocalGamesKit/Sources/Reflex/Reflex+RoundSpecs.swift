@@ -14,7 +14,7 @@ extension Reflex {
             case .greenLight: return "Green Light"
             case .oddOneOut: return "Odd One Out"
             case .quickMath: return "Quick Math"
-            case .colourWord: return "Colour Word"
+            case .colourWord: return "Color Word"
             case .tapFrenzy: return "Tap Frenzy"
             case .simon: return "Simon"
             }
@@ -38,9 +38,9 @@ extension Reflex {
             case .greenLight: return "Wait for GREEN, then tap as fast as you can. Tap on red and you're out!"
             case .oddOneOut: return "One picture is different. Find it and tap it! A wrong tap knocks you out."
             case .quickMath: return "Solve the sum and tap the right answer. One wrong tap and you're out."
-            case .colourWord: return "Tap the colour of the INK — not the colour the word says!"
+            case .colourWord: return "Tap the color of the INK — not the color the word says!"
             case .tapFrenzy: return "Tap the big button as fast as you can for 5 seconds. Most taps wins!"
-            case .simon: return "Watch the colours flash, then tap them back in the same order."
+            case .simon: return "Watch the colors flash, then tap them back in the same order."
             }
         }
 
@@ -103,11 +103,11 @@ extension Reflex {
         public var cells: [String] { (0..<Reflex.gridCellCount).map { $0 == oddIndex ? odd : common } }
     }
 
-    /// Colour Word: the name of colour `word` printed in colour `ink`. Values are `PlayerPalette` indices.
+    /// Color Word: the name of color `word` printed in color `ink`. Values are `PlayerPalette` indices.
     public struct ColourWordCard: Codable, Sendable, Hashable {
         public var word: Int
         public var ink: Int
-        /// Four distinct colours to tap; contains `ink` (the answer) and `word` (the trap).
+        /// Four distinct colors to tap; contains `ink` (the answer) and `word` (the trap).
         public var options: [Int]
 
         public var correctIndex: Int? { options.firstIndex(of: ink) }

@@ -86,4 +86,13 @@ final class ChessPresentationTests: XCTestCase {
         let draw = view(current: nil, outcome: .stalemate)
         XCTAssertEqual(ChessPresentation.status(draw, me: me, name: names), "Stalemate")
     }
+
+    func testMoveHintOnlyEarlyAndOnMyMove() {
+        XCTAssertEqual(ChessPresentation.moveHint(movesPlayed: 0, canMove: true, hasSelection: false),
+                       "Tap a piece to see where it can go")
+        XCTAssertEqual(ChessPresentation.moveHint(movesPlayed: 3, canMove: true, hasSelection: true),
+                       "Tap a dot to move there")
+        XCTAssertNil(ChessPresentation.moveHint(movesPlayed: 4, canMove: true, hasSelection: false))
+        XCTAssertNil(ChessPresentation.moveHint(movesPlayed: 1, canMove: false, hasSelection: false))
+    }
 }

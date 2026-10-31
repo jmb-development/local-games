@@ -18,13 +18,31 @@ public struct Toast: Identifiable, Hashable, Sendable {
     public let message: String
     /// How to style it.
     public let style: Style
+    /// SF Symbol to show with it; `nil` uses the style's default (see `defaultSymbol`).
+    public let symbol: String?
 
     /// Creates a toast.
-    public init(id: Int, message: String, style: Style = .info) {
+    public init(id: Int, message: String, style: Style = .info, symbol: String? = nil) {
         self.id = id
         self.message = message
         self.style = style
+        self.symbol = symbol
     }
+
+    /// The symbol to draw: `symbol`, else a warning triangle for errors and sparkles for announcements.
+    public var resolvedSymbol: String {
+        symbol ?? (style == .error ? "exclamationmark.triangle.fill" : "sparkles")
+    }
+}
+
+/// SF Symbols for the toasts sessions raise about people coming and going.
+public enum ToastSymbol {
+    /// Someone left or was removed.
+    public static let left = "person.fill.xmark"
+    /// Someone came back after losing connection.
+    public static let back = "person.fill.checkmark"
+    /// Someone's phone lost connection.
+    public static let lostConnection = "wifi.exclamationmark"
 }
 
 /// A haptic request addressed to this device. Each event has a fresh `id`, so it can drive
@@ -157,8 +175,8 @@ struct FeedbackState {
     var lastHaptic: HapticEvent?
     private var nextID = 1
 
-    mutating func toast(_ message: String, style: Toast.Style = .info) {
-        toasts.append(Toast(id: nextID, message: message, style: style))
+    mutating func toast(_ message: String, style: Toast.Style = .info, symbol: String? = nil) {
+        toasts.append(Toast(id: nextID, message: message, style: style, symbol: symbol))
         nextID += 1
         if toasts.count > Self.maxToasts { toasts.removeFirst(toasts.count - Self.maxToasts) }
     }

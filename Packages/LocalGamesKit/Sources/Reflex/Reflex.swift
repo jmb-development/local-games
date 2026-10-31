@@ -39,11 +39,11 @@ public enum Reflex: GameDefinition {
     /// Odd One Out grid: 5 × 5.
     public static let gridColumns = 5
     public static let gridCellCount = 25
-    /// Answer buttons in Quick Math and Colour Word.
+    /// Answer buttons in Quick Math and Color Word.
     public static let optionCount = 4
-    /// Colour Word uses these `PlayerPalette` colours: red, blue, green, yellow, purple, orange.
+    /// Color Word uses these `PlayerPalette` colors: red, blue, green, yellow, purple, orange.
     public static let colourWordPalette = [0, 1, 2, 3, 4, 5]
-    /// Simon pads use `PlayerPalette` colours 0..<4: red, blue, green, yellow.
+    /// Simon pads use `PlayerPalette` colors 0..<4: red, blue, green, yellow.
     public static let simonPadCount = 4
     public static let simonLength: ClosedRange<Int> = 4...6
     /// Simon playback, which every client animates from the public sequence: a pause, then one flash per step.
@@ -56,7 +56,7 @@ public enum Reflex: GameDefinition {
     /// A tick this close to its deadline counts as on time (the host measures real elapsed time).
     static let timerTolerance: TimeInterval = 0.05
 
-    /// Seconds Simon spends showing a sequence of `count` colours before players may repeat it.
+    /// Seconds Simon spends showing a sequence of `count` colors before players may repeat it.
     public static func simonWatchSeconds(count: Int) -> TimeInterval {
         let raw = simonLeadIn + Double(max(0, count)) * simonStep + simonTail
         return (raw * 100).rounded() / 100
@@ -84,11 +84,11 @@ public enum Reflex: GameDefinition {
 
         Quick Math — solve the sum and tap the right answer.
 
-        Colour Word — a colour word is printed in a different colour. Tap the colour of the INK, not the word!
+        Color Word — a color word is printed in a different color. Tap the color of the INK, not the word!
 
         Tap Frenzy — tap the big button as fast as you can for 5 seconds. Most taps wins.
 
-        Simon — watch the colours flash, then tap them back in the same order.
+        Simon — watch the colors flash, then tap them back in the same order.
 
         In most games a wrong tap knocks you out for that round, so be quick but careful. The fastest correct player scores 3 points, the second 2 and the third 1.
 
@@ -210,7 +210,7 @@ public enum Reflex: GameDefinition {
         case ready
         /// Green Light.
         case tap
-        /// Odd One Out (cell 0..<25), Quick Math and Colour Word (option 0..<4).
+        /// Odd One Out (cell 0..<25), Quick Math and Color Word (option 0..<4).
         case choose(Int)
         /// Tap Frenzy: my total taps so far (batched, at most every `frenzyBatchInterval`).
         case tapProgress(Int)

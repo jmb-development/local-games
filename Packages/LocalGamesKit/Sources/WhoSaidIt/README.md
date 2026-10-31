@@ -7,7 +7,7 @@ moment to talk: "wait, that was YOU?"
 | | |
 | --- | --- |
 | Game id | `who-said-it` |
-| Players | 3-8 (the palette has 8 colours) |
+| Players | 3-8 (the palette has 8 colors). The lobby won't start it with 2; a match that somehow starts with fewer than 3 ends at once with "Who Said It? needs at least 3 players" |
 | Category | Party |
 | Symbol | `quote.bubble.fill` |
 | Computer players | None: the game is the conversation |

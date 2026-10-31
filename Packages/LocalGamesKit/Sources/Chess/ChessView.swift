@@ -50,6 +50,7 @@ struct ChessView: View {
                     VStack(spacing: 10) {
                         banner
                         playerBar(opponentColor, position: position)
+                        moveHint
                         ChessMoveList(san: view.sanMoves, vertical: true)
                             .frame(maxHeight: .infinity)
                         playerBar(myColor ?? .white, position: position)
@@ -66,11 +67,12 @@ struct ChessView: View {
                     board(position)
                         .layoutPriority(1)
                     playerBar(myColor ?? .white, position: position)
+                    moveHint
                     ChessMoveList(san: view.sanMoves, vertical: false)
-                    Spacer(minLength: 0)
                     controls
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 8)
             }
         }
@@ -145,6 +147,22 @@ struct ChessView: View {
                           tint: view.inCheck && myTurn ? ChessBoardTheme.check : tint, systemImage: symbol)
     }
 
+    /// "Tap a piece to see where it can go" for the first few moves, swapped in place as the step changes.
+    @ViewBuilder
+    private var moveHint: some View {
+        if let hint = ChessPresentation.moveHint(movesPlayed: view.sanMoves.count, canMove: canMove,
+                                                 hasSelection: selected != nil) {
+            Label(hint, systemImage: selected == nil ? "hand.tap.fill" : "circle.fill")
+                .font(.subheadline.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(.secondary)
+                .id(hint)
+                .transition(.opacity)
+                .frame(maxWidth: .infinity)
+                .animation(.snappy, value: hint)
+        }
+    }
+
     private func board(_ position: Position) -> some View {
         let targets = selected.map { position.legalMoves(from: $0) } ?? []
         return ChessBoardView(position: position, flipped: myColor == .black, myColor: myColor,
@@ -152,7 +170,7 @@ struct ChessView: View {
                               lastMove: shownMove ?? view.lastMove,
                               onTap: tap, onDrop: drop, onDragBegan: { selected = $0 })
             .padding(5)
-            .glassEffect(.regular, in: .rect(cornerRadius: 16))
+            .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.small))
     }
 
     private func playerBar(_ color: PieceColor, position: Position) -> some View {
@@ -187,7 +205,7 @@ struct ChessView: View {
             }
             .frame(maxWidth: .infinity)
             .padding(12)
-            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         } else if myColor != nil {
             HStack(spacing: 12) {
                 Button("Resign", systemImage: "flag.fill") { confirmingResign = true }

@@ -12,7 +12,7 @@ final class MinefieldPresentationTests: XCTestCase {
         XCTAssertEqual(MinefieldPresentation.status(sim.view, me: planter, role: .planter, name: name),
                        "Bury 10 mines and the treasure")
         XCTAssertEqual(MinefieldPresentation.status(sim.view, me: sweeper, role: .sweeper, name: name),
-                       "\(name(planter)) is burying mines...")
+                       "\(name(planter)) is burying mines\u{2026}")
         try sim.plant(Array(0..<10), treasure: 48)
         let current = try XCTUnwrap(sim.current)
         XCTAssertEqual(MinefieldPresentation.status(sim.view, me: current, role: .sweeper, name: name), "Your dig")
@@ -72,5 +72,23 @@ final class MinefieldPresentationTests: XCTestCase {
         XCTAssertEqual(MinefieldPresentation.tileSide(width: 288, height: 1000, columns: 8, rows: 8, spacing: 4), 32)
         XCTAssertEqual(MinefieldPresentation.tileSide(width: 1000, height: 248, columns: 6, rows: 6, spacing: 4), 38)
         XCTAssertEqual(MinefieldPresentation.tileSide(width: 0, height: 100, columns: 6, rows: 6, spacing: 4), 0)
+    }
+
+    func testPlanterButtonSaysWhatIsLeft() {
+        XCTAssertEqual(MinefieldPresentation.plantingTodo(mines: 0, of: 7, treasureHidden: false), "Bury 7 more mines")
+        XCTAssertEqual(MinefieldPresentation.plantingTodo(mines: 6, of: 7, treasureHidden: true), "Bury 1 more mine")
+        XCTAssertEqual(MinefieldPresentation.plantingTodo(mines: 7, of: 7, treasureHidden: false), "Now hide the treasure")
+        XCTAssertEqual(MinefieldPresentation.plantingTodo(mines: 7, of: 7, treasureHidden: true), "Lock in")
+    }
+
+    func testWaitingLineNamesWhoIsLeft() throws {
+        var sim = GameSimulator<Minefield>(playerCount: 3, seed: 4)
+        let names = sim.state.names
+        let me = sim.ids[0]
+        XCTAssertEqual(MinefieldPresentation.waitingLine(sim.view, me: me, name: { names[$0] ?? "" }),
+                       "Waiting for \(names[sim.ids[1]]!) and \(names[sim.ids[2]]!)\u{2026}")
+        try sim.playerLeft(sim.ids[2])
+        XCTAssertEqual(MinefieldPresentation.waitingLine(sim.view, me: me, name: { names[$0] ?? "" }),
+                       "Waiting for \(names[sim.ids[1]]!)\u{2026}")
     }
 }

@@ -138,7 +138,6 @@ struct RoleRevealStage: View {
 
     var body: some View {
         let me = context.privateView
-        let view = context.publicView
         VStack(spacing: 18) {
             Text("The app is your narrator tonight.")
                 .font(.title3.weight(.bold))
@@ -160,9 +159,7 @@ struct RoleRevealStage: View {
                     .foregroundStyle(Color(paletteIndex: 2))
                     .transition(.scale.combined(with: .opacity))
             }
-            if let progress = Werewolf.progressText(view) {
-                ProgressPill(text: progress)
-            }
+            // "N of M ready" is in the top bar, next to the clock.
         }
         .animation(.snappy, value: me.hasActed)
     }
@@ -224,6 +221,8 @@ struct SeerResultsList: View {
                     SeerVerdictIcon(isWerewolf: result.isWerewolf)
                     Text(Werewolf.seerLine(result, name: context.name(result.target)))
                         .font(.callout.weight(result.isWerewolf ? Font.Weight.bold : Font.Weight.regular))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 4)
                     Text("Night \(result.night)")
                         .font(.caption)

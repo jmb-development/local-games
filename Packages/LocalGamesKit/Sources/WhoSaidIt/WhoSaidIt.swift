@@ -261,9 +261,9 @@ public enum WhoSaidIt: GameDefinition {
     public static let info = GameInfo(
         id: "who-said-it",
         title: "Who Said It?",
-        tagline: "Made for a group call: answer in secret, then guess who wrote what.",
+        tagline: "For 3 or more on a call: answer in secret, then guess who wrote what.",
         rules: """
-        Best played on a call where everyone can hear each other.
+        For 3 to 8 players, best on a call where everyone can hear each other.
 
         First, vote on a prompt pack: Catch-up, Family, Spicy (a little cheeky, never rude) or Mix.
 
@@ -272,8 +272,6 @@ public enum WhoSaidIt: GameDefinition {
         Then the answers come up one at a time with no names. Tap who you think wrote each one. Wrote it yourself? Tap someone anyway so nobody can tell, and keep a straight face.
 
         A right guess scores 2 points. The writer scores 1 point for every player they fooled.
-
-        Needs at least 3 players.
 
         Then the writer is revealed. That's the moment to talk: ask for the story behind it, and tap Next when you're ready.
 
@@ -285,14 +283,23 @@ public enum WhoSaidIt: GameDefinition {
 
     // MARK: - Setup
 
+    /// With fewer than `minimumActivePlayers` (the lobby normally stops this) the match is over at once and the
+    /// result says why, rather than a guessing game with only one person to guess.
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
         let seats = players.map(\.id)
-        return State(seats: seats,
+        var state = State(seats: seats,
                      names: Dictionary(players.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
                      active: seats,
                      roundCount: roundCount(forPlayers: seats.count),
                      scores: Dictionary(seats.map { ($0, 0) }, uniquingKeysWith: { a, _ in a }),
                      rng: GameRNG(seed: seed))
+        if seats.count < minimumActivePlayers {
+            state.phase = .gameOver
+            state.phaseDuration = 0
+            state.phaseRemaining = 0
+            state.endedEarly = true
+        }
+        return state
     }
 
     /// The pack vote is timed from the start.
@@ -380,6 +387,10 @@ public enum WhoSaidIt: GameDefinition {
                 s.detail = "\(right) right, fooled \(fooled)"
             }
             return s
+        }
+        if state.seats.count < minimumActivePlayers {
+            return GameResult(standings: standings,
+                              headline: "Who Said It? needs at least \(minimumActivePlayers) players. Invite one more and play again.")
         }
         let headline = state.endedEarly ? "Too few players left. \(ranked.headline)" : ranked.headline
         return GameResult(standings: standings, headline: headline)

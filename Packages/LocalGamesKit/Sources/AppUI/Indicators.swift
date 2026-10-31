@@ -9,12 +9,13 @@ import GameCore
 public struct TurnBanner: View {
     /// The text to show.
     public let text: String
-    /// Emphasise (tint, icon bounce, haptic).
+    /// Emphasize (tint, icon bounce, haptic).
     public let isMyTurn: Bool
     /// Tint when `isMyTurn` (defaults to the app accent).
     public let tint: Color?
     /// SF Symbol shown before the text.
     public let systemImage: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Creates a banner.
     public init(text: String, isMyTurn: Bool = false, tint: Color? = nil, systemImage: String? = nil) {
@@ -26,24 +27,65 @@ public struct TurnBanner: View {
 
     /// The view content.
     public var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AppTheme.Spacing.xs) {
             Image(systemName: systemImage)
                 .symbolEffect(.bounce, value: isMyTurn)
                 .contentTransition(.symbolEffect(.replace))
-            Text(text)
-                .lineLimit(2)
-                .contentTransition(.opacity)
+            // Wraps (up to three lines at accessibility sizes) rather than cutting a sentence off.
+            SwapText(text)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.center)
         }
         .font(.headline)
         .fontDesign(.rounded)
-        .foregroundStyle(isMyTurn ? Color.white : Color.primary)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .glassEffect(isMyTurn ? Glass.regular.tint(tint ?? AppTheme.accent) : Glass.regular, in: .capsule)
-        .animation(.snappy, value: text)
+        .foregroundStyle(.readableLabel(on: isMyTurn ? fill : nil))
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.s)
+        .glassEffect(isMyTurn ? Glass.regular.tint(fill) : Glass.regular, in: .capsule)
         .animation(.snappy, value: isMyTurn)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private var fill: Color { tint ?? AppTheme.accent }
+}
+
+/// Text that swaps cleanly when its string changes: the old string fades out, then the new one fades in, so two
+/// strings are never drawn on top of each other, even when the text changes several times in quick succession
+/// (fast computer turns). Use it for any status line that changes during play.
+///
+///     SwapText(view.isMyTurn ? "Your turn!" : "Waiting for \(name)…")
+public struct SwapText: View {
+    /// The string to show.
+    public let text: String
+    /// The string on screen; trails `text` while a swap is fading.
+    @State private var shown: String?
+    @State private var visible = true
+    /// Bumped on every change, so only the latest swap fades the new string back in.
+    @State private var generation = 0
+
+    /// Creates the view.
+    public init(_ text: String) { self.text = text }
+
+    /// The view content.
+    public var body: some View {
+        Text(shown ?? text)
+            .contentTransition(.identity) // never cross-fade the strings themselves
+            .opacity(visible ? 1 : 0)
+            .accessibilityLabel(Text(text))
+            .onChange(of: text) { old, new in
+                if shown == nil { shown = old } // keep the old string up while it fades
+                generation += 1
+                let mine = generation
+                withAnimation(.easeOut(duration: 0.12)) {
+                    visible = false
+                } completion: {
+                    guard mine == generation else { return }
+                    withTransaction(Transaction(animation: nil)) { shown = new }
+                    withAnimation(.snappy(duration: 0.2)) { visible = true }
+                }
+            }
     }
 }
 
@@ -58,8 +100,9 @@ public struct CountdownRing: View {
     public let total: TimeInterval
     /// Diameter in points.
     public let size: CGFloat
-    /// Ring colour while not urgent.
+    /// Ring color while not urgent.
     public let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Creates a ring.
     public init(remaining: TimeInterval, total: TimeInterval, size: CGFloat = 56, tint: Color = AppTheme.accent) {
@@ -86,7 +129,7 @@ public struct CountdownRing: View {
                 .contentTransition(.numericText(countsDown: true))
         }
         .frame(width: size, height: size)
-        .scaleEffect(c.isUrgent && c.displaySeconds % 2 == 1 ? 1.06 : 1)
+        .scaleEffect(!reduceMotion && c.isUrgent && c.displaySeconds % 2 == 1 ? 1.06 : 1)
         .animation(.linear(duration: 0.25), value: c.fraction)
         .animation(.snappy, value: c.displaySeconds)
         .accessibilityElement(children: .ignore)

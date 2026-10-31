@@ -32,17 +32,18 @@ public enum HoldEmPresentation {
         public var amount: Int
     }
 
-    /// Min, ½ pot, pot and all-in, clamped to what is legal and without duplicates.
+    /// The smallest raise, half the pot, the pot and all-in (labelled "small", "half pot", "pot-size", "all-in"),
+    /// clamped to what is legal and without duplicates.
     public static func quickRaises(_ legal: LegalActions, pot: Int) -> [RaiseOption] {
         guard legal.canRaise else { return [] }
         let low = legal.minRaiseTo, high = legal.maxRaiseTo
         func clamp(_ v: Int) -> Int { min(max(v, low), high) }
         let afterCall = pot + legal.callAmount
         let candidates = [
-            RaiseOption(label: "Min", amount: low),
-            RaiseOption(label: "½ Pot", amount: clamp(legal.currentBet + afterCall / 2)),
-            RaiseOption(label: "Pot", amount: clamp(legal.currentBet + afterCall)),
-            RaiseOption(label: "All-in", amount: high),
+            RaiseOption(label: "small", amount: low),
+            RaiseOption(label: "half pot", amount: clamp(legal.currentBet + afterCall / 2)),
+            RaiseOption(label: "pot-size", amount: clamp(legal.currentBet + afterCall)),
+            RaiseOption(label: "all-in", amount: high),
         ]
         var seen = Set<Int>()
         var out: [RaiseOption] = []
@@ -79,9 +80,14 @@ public enum HoldEmPresentation {
         amount >= legal.maxRaiseTo
     }
 
-    /// The second line of a quick-raise chip, e.g. "to 70" (or "70" when it opens the betting).
+    /// The big number on a quick-raise chip: the amount the bet goes to (the row's "Raise to" says the rest).
     public static func quickRaiseCaption(_ option: RaiseOption, legal: LegalActions) -> String {
-        legal.isOpening || option.amount >= legal.maxRaiseTo ? "\(option.amount)" : "to \(option.amount)"
+        "\(option.amount)"
+    }
+
+    /// The word in front of the quick-raise chips.
+    public static func quickRaiseLead(_ legal: LegalActions) -> String {
+        legal.isOpening ? "Bet" : "Raise to"
     }
 
     /// An action chosen ahead of my turn ("Check/Fold", "Check"), played the moment my turn comes.

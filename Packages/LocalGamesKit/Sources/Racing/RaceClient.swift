@@ -219,16 +219,31 @@ public struct RaceInputSender: Sendable {
 public enum RaceHint: String, Sendable, Hashable {
     /// Driving the wrong way round the track.
     case wrongWay
-    /// Out on the grass.
-    case offRoad
+    /// Out on the grass with the road off to the left.
+    case offRoadSteerLeft
+    /// Out on the grass with the road off to the right.
+    case offRoadSteerRight
 
     /// Below this speed a car facing backwards is just turning round, so no hint.
     public static let wrongWaySpeed: Double = 20
 
+    /// Out on the grass (either side).
+    public var isOffRoad: Bool { self != .wrongWay }
+
+    /// Which way the driver should steer: -1 left, +1 right, 0 for "turn around".
+    public var steerSide: Int {
+        switch self {
+        case .wrongWay: return 0
+        case .offRoadSteerLeft: return -1
+        case .offRoadSteerRight: return 1
+        }
+    }
+
     public var text: String {
         switch self {
         case .wrongWay: return "Wrong way! Turn around"
-        case .offRoad: return "Back onto the road!"
+        case .offRoadSteerLeft: return "Steer left to get back on the road"
+        case .offRoadSteerRight: return "Steer right to get back on the road"
         }
     }
 
@@ -236,7 +251,8 @@ public enum RaceHint: String, Sendable, Hashable {
     public var symbol: String {
         switch self {
         case .wrongWay: return "arrow.uturn.left"
-        case .offRoad: return "arrow.uturn.backward"
+        case .offRoadSteerLeft: return "arrow.turn.up.left"
+        case .offRoadSteerRight: return "arrow.turn.up.right"
         }
     }
 }
@@ -350,7 +366,7 @@ public final class RaceClient {
         return steer * SteerRamp.lockScale(speed: predictor.state?.speed ?? 0)
     }
 
-    /// True when my car is on the road (for the "back on the road!" hint); `true` when unknown.
+    /// True when my car is on the road (for the off-road hint); `true` when unknown.
     public func isOnRoad(_ car: Racing.CarView) -> Bool {
         guard let track else { return true }
         return track.closestPoint(to: car.position).distance <= track.halfWidth
@@ -363,7 +379,11 @@ public final class RaceClient {
         let along = track.direction(atDistance: proj.distanceAlong)
         // Facing backwards along the road and actually rolling that way (reversing out of a wall is fine).
         if car.speed > RaceHint.wrongWaySpeed && Vec2(angle: car.heading).dot(along) < -0.5 { return .wrongWay }
-        if proj.distance > track.halfWidth { return .offRoad }
+        if proj.distance > track.halfWidth {
+            // Which side of the car's nose the road is on (y-down, so a positive cross product is to the right).
+            let side = Vec2(angle: car.heading).cross(proj.point - car.position)
+            return side < 0 ? .offRoadSteerLeft : .offRoadSteerRight
+        }
         return nil
     }
 

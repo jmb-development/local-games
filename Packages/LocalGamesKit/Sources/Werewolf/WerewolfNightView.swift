@@ -2,6 +2,9 @@
 import SwiftUI
 import GameCore
 import AppUI
+#if canImport(GroupActivities)
+import GroupActivities
+#endif
 
 /// Night: every living player answers a role-specific prompt on their own phone. Werewolves also see their pack's
 /// votes; the Seer sees what they learned; after submitting, a "waiting for the village" card.
@@ -38,9 +41,7 @@ struct NightStage: View {
                     PackPanel(context: context)
                 }
             }
-            if let progress = Werewolf.progressText(view) {
-                ProgressPill(text: progress)
-            }
+            // "N of M have chosen" lives in the top bar, next to the clock, where the action bar can't cover it.
         }
         .animation(.smooth, value: me.hasActed)
     }
@@ -108,6 +109,13 @@ private struct SubmittedCard: View {
     let result: Werewolf.SeerResult?
     let context: GameViewContext<Werewolf>
     @State private var appeared = false
+    #if canImport(GroupActivities)
+    /// Whether this phone is on a FaceTime call (everyone can see each other's faces).
+    @StateObject private var call = GroupStateObserver()
+    private var isOnCall: Bool { call.isEligibleForGroupSession }
+    #else
+    private var isOnCall: Bool { false }
+    #endif
 
     var body: some View {
         VStack(spacing: 12) {
@@ -123,9 +131,13 @@ private struct SubmittedCard: View {
             if let result, let player = context.player(result.target) {
                 VisionCard(result: result, player: player)
             }
-            Text("Keep your phone low and your face calm.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            if let line = Werewolf.pokerFaceLine(quiet: Werewolf.isQuiet(players: context.players, me: context.me),
+                                                 onCall: isOnCall) {
+                Text(line)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
         }
         .padding(22)
         .frame(maxWidth: .infinity)
@@ -142,7 +154,7 @@ private struct VisionCard: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            PlayerAvatarView(player: player, size: 52)
+            PlayerAvatarView(player: player, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Label("Your vision", systemImage: "eye.fill")
                     .font(.caption.weight(.bold))
@@ -150,12 +162,14 @@ private struct VisionCard: View {
                 Text(Werewolf.seerLine(result, name: player.name))
                     .font(.headline)
                     .fontDesign(.rounded)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             SeerVerdictIcon(isWerewolf: result.isWerewolf).font(.title2)
         }
-        .padding(14)
-        .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 18))
+        .padding(12)
+        .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 12))
         .scaleEffect(shown ? 1 : 0.6)
         .opacity(shown ? 1 : 0)
         .onAppear { withAnimation(.spring(duration: 0.6, bounce: 0.4)) { shown = true } }

@@ -276,5 +276,14 @@ final class RacingRaceTests: XCTestCase {
         XCTAssertEqual(RaceFormat.ordinal(4), "4th")
         XCTAssertEqual(RaceFormat.ordinal(12), "12th")
         XCTAssertEqual(RaceFormat.ordinal(22), "22nd")
+        XCTAssertEqual(RaceFormat.clock(7.9), "0:07")
+        XCTAssertEqual(RaceFormat.clock(62.3), "1:02")
+        XCTAssertEqual(RaceFormat.clock(.nan), "0:00")
+        XCTAssertEqual(RaceFormat.finishTitle(place: 1, isSolo: false), "You win!")
+        XCTAssertEqual(RaceFormat.finishTitle(place: 3, isSolo: false), "3rd place!")
+        XCTAssertEqual(RaceFormat.finishTitle(place: 1, isSolo: true), "Finished!")
+        XCTAssertNil(RaceFormat.finishCheer(place: 1, isSolo: false, gapToCarAhead: nil))
+        XCTAssertEqual(RaceFormat.finishCheer(place: 2, isSolo: false, gapToCarAhead: 1.4), "So close — try again!")
+        XCTAssertEqual(RaceFormat.finishCheer(place: 3, isSolo: false, gapToCarAhead: 5), "Nice drive!")
     }
 }

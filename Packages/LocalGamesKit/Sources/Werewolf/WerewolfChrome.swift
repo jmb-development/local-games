@@ -17,15 +17,17 @@ struct WerewolfTopBar: View {
         let view = context.publicView
         let me = context.privateView
         VStack(spacing: 4) {
-            PlayerStrip(players: context.players, current: nil, badges: badges(view: view), me: context.me)
+            PlayerStrip(players: context.players, current: nil, badges: badges(view: view), me: context.me,
+                        mutedBadges: Set(view.dead.map(\.player)))
             Text(Werewolf.phaseTitle(view).uppercased())
                 .font(.caption.weight(.heavy))
                 .fontDesign(.rounded)
                 .foregroundStyle(.secondary)
                 .contentTransition(.opacity)
             HStack(spacing: 10) {
-                TurnBanner(text: Werewolf.statusLine(view, me), isMyTurn: Werewolf.needsAction(view, me),
-                           tint: Color(paletteIndex: view.phase.accentIndex),
+                TurnBanner(text: Werewolf.statusLine(view, me, quiet: Werewolf.isQuiet(players: context.players, me: context.me)),
+                           isMyTurn: Werewolf.needsAction(view, me),
+                           tint: Color(buttonPaletteIndex: view.phase.accentIndex),
                            systemImage: view.phase.symbolName)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if view.phase.showsClock && view.phaseDuration > 0 {
@@ -46,15 +48,24 @@ struct WerewolfTopBar: View {
                 }
             }
             .padding(.horizontal, 16)
+            // Who has chosen so far sits with the clock, where the action bar never covers it. Voting shows its
+            // own big count in the stage.
+            if view.phase == .night || view.phase == .roleReveal, let progress = Werewolf.progressText(view) {
+                ProgressPill(text: progress)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16)
+                    .transition(.opacity)
+            }
         }
         .padding(.bottom, 8)
+        .animation(.snappy, value: view.phase)
     }
 
     /// Dead players show their revealed role (public information only).
     private func badges(view: Werewolf.PublicView) -> [PlayerID: String] {
         var badges: [PlayerID: String] = [:]
         for death in view.dead {
-            badges[death.player] = (death.cause == .left ? "Left · " : "Dead · ") + death.role.name
+            badges[death.player] = Werewolf.deathBadge(death)
         }
         return badges
     }
@@ -140,13 +151,13 @@ struct WerewolfActionBar: View {
         } label: {
             sendingLabel("Call the vote", systemImage: "hand.raised.fill", for: .endDiscussion)
         }
-        .buttonStyle(.bigPrimary(tint: Color(paletteIndex: Werewolf.Phase.voting.accentIndex)))
+        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: Werewolf.Phase.voting.accentIndex)))
         .disabled(isSending)
     }
 
     @ViewBuilder
     private func controls(view: Werewolf.PublicView, me: Werewolf.PrivateView) -> some View {
-        let tint = Color(paletteIndex: view.phase.accentIndex)
+        let tint = Color(buttonPaletteIndex: view.phase.accentIndex)
         switch view.phase {
         case .roleReveal:
             if me.role != nil && !me.hasActed {

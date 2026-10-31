@@ -161,7 +161,8 @@ public extension Werewolf {
     }
 
     /// The one-line status for the banner: what's happening and what I can do now.
-    static func statusLine(_ view: PublicView, _ me: PrivateView) -> String {
+    /// `quiet` is true when everyone else at the table is a computer player (nobody to talk to).
+    static func statusLine(_ view: PublicView, _ me: PrivateView, quiet: Bool = false) -> String {
         if view.phase == .gameOver, let winner = view.winner { return winner.victoryLine }
         if me.isDead { return "You're dead — enjoy the show" }
         switch view.phase {
@@ -178,7 +179,7 @@ public extension Werewolf {
         case .dawn:
             return view.nightVictim == nil ? "Everyone survived the night!" : "The village wakes to bad news…"
         case .discussion:
-            return "Talk it over — who's the werewolf?"
+            return quiet ? "Study the clues" : "Talk it over — who's the werewolf?"
         case .voting:
             return me.hasActed ? "Vote locked in — waiting for the others" : "Vote someone out, or skip"
         case .verdict:
@@ -200,6 +201,30 @@ public extension Werewolf {
         }
     }
 
+    /// True when every other player is a computer player: nobody at the table can talk.
+    static func isQuiet(players: [PlayerInfo], me: PlayerID) -> Bool {
+        let others = players.filter { $0.id != me }
+        return !others.isEmpty && others.allSatisfy(\.isBot)
+    }
+
+    /// The day's one-line brief under "Day N".
+    static func discussionHint(quiet: Bool) -> String {
+        quiet ? "The computer players can't talk. Look at who was attacked and how everyone voted, then call the vote."
+              : "Accuse, defend, bluff. Who's the werewolf?"
+    }
+
+    /// The reminder under "Submitted": nothing against the computer, a camera warning on a FaceTime call, and the
+    /// table-side one otherwise.
+    static func pokerFaceLine(quiet: Bool, onCall: Bool) -> String? {
+        if quiet { return nil }
+        return onCall ? "Keep a straight face — everyone can see you!" : "Keep your phone low and your face calm."
+    }
+
+    /// The player strip badge for a dead player: their revealed role, or "Left" for someone who left.
+    static func deathBadge(_ death: Death) -> String {
+        death.cause == .left ? "Left" : death.role.name
+    }
+
     /// The revealed role of a dead player, from the public view.
     static func revealedRole(of player: PlayerID, in view: PublicView) -> Role? {
         view.dead.first { $0.player == player }?.role
@@ -217,7 +242,7 @@ public extension Werewolf {
 
     /// The Seer's verdict line for one result, e.g. "Ben is a werewolf!".
     static func seerLine(_ result: SeerResult, name: String) -> String {
-        result.isWerewolf ? "\(name) is a werewolf!" : "\(name) is not a werewolf."
+        result.isWerewolf ? "\(name) IS a werewolf!" : "\(name) is NOT a werewolf"
     }
 
     /// Why nobody was eliminated, or who was: for the verdict screen.

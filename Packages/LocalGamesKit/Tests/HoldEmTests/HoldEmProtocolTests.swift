@@ -209,7 +209,7 @@ final class HoldEmProtocolTests: XCTestCase {
         d.paused = [d[2]]
         try d.send(.deal, as: d[0])
         XCTAssertEqual(d.state.phase, .shuffling)
-        XCTAssertEqual(d.view.progressText, "Shuffling… collecting key commitments (2/3)")
+        XCTAssertEqual(d.view.progressText, "Shuffling the cards")
         XCTAssertEqual(d.view.pot, 30, "blinds are posted")
         try d.leave(d[2])
         XCTAssertTrue(d.effects.contains(.announce("Hand cancelled — Cleo left")))

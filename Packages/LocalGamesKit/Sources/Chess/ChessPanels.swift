@@ -3,7 +3,7 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// A player's capsule above or below the board: avatar (glowing on their move), name, colour, the pieces they
+/// A player's capsule above or below the board: avatar (glowing on their move), name, a king in their colour, the pieces they
 /// have captured and their material lead.
 struct ChessPlayerBar: View {
     let player: PlayerInfo?
@@ -17,6 +17,7 @@ struct ChessPlayerBar: View {
     let captured: [PieceKind]
     /// Material lead in points, if ahead.
     let advantage: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
@@ -28,10 +29,7 @@ struct ChessPlayerBar: View {
                     .font(.subheadline.weight(.bold))
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    Circle()
-                        .fill(color == .white ? Color.white : Color.black)
-                        .overlay { Circle().strokeBorder(Color.secondary, lineWidth: 1) }
-                        .frame(width: 9, height: 9)
+                    ChessPieceView(piece: Piece(color, .king), size: 16)
                     Text(color.name)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -39,7 +37,7 @@ struct ChessPlayerBar: View {
                         Image(systemName: "ellipsis")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.secondary)
-                            .symbolEffect(.variableColor.iterative, options: .repeating)
+                            .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                             .transition(.opacity)
                             .accessibilityHidden(true)
                     }
@@ -144,7 +142,7 @@ struct ChessMoveList: View {
                 }
             }
         }
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Moves"))
         .accessibilityValue(Text(spokenMoves(pairs)))
@@ -199,7 +197,7 @@ struct PromotionPicker: View {
                         Button { onPick(kind) } label: {
                             ChessPieceView(piece: Piece(color, kind), size: 56)
                                 .frame(width: 64, height: 64)
-                                .background(ChessBoardTheme.light, in: .rect(cornerRadius: 14))
+                                .background(ChessBoardTheme.light, in: .rect(cornerRadius: AppTheme.Radius.small))
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(kind.name.capitalized))
@@ -209,7 +207,7 @@ struct PromotionPicker: View {
                     .buttonStyle(.glass)
             }
             .padding(20)
-            .glassEffect(.regular, in: .rect(cornerRadius: 28))
+            .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
         }

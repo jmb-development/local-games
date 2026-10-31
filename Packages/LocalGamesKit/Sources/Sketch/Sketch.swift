@@ -12,8 +12,14 @@ import GameCore
 /// for phones that reconnect, and guess speed is measured on the host.
 ///
 /// Drawing streams as small `.ink` chunks (quantised Int16 points, about every 120 ms while the finger moves). The
-/// host simplifies finished strokes (Ramer-Douglas-Peucker) and caps the page (`SketchLimits`), so the public view
-/// stays far below one 32 KB SharePlay message however long someone scribbles.
+/// host simplifies finished strokes (Ramer-Douglas-Peucker) and caps the page (`SketchLimits`), so the page stays
+/// far below one 32 KB SharePlay message however long someone scribbles.
+///
+/// The page is split across the two views so a chunk never re-sends the whole drawing. The host re-sends a view
+/// only when its bytes change, so the public view carries just the newest strokes (the one in progress and the
+/// last few finished, at most about 200 points) and the older, settled strokes ride in every private view, which
+/// changes only every few strokes. A phone that joins late gets both views and so the whole page. `Sheet` puts
+/// the two back together.
 public enum Sketch: GameDefinition {
     public enum Phase: String, Codable, Sendable, Hashable {
         case choosing, drawing, reveal, gameOver
@@ -207,8 +213,11 @@ public enum Sketch: GameDefinition {
         /// While drawing: the word as blanks with any hint letters, e.g. "_a__ ____".
         public var pattern: String?
         public var tier: SketchTier?
+        /// The newest strokes (see `SketchPage.recentStrokes`); older ones are in `PrivateView.page`.
         public var strokes: [SketchStroke]
+        /// The stroke still being drawn, if any (the last of `strokes`).
         public var liveStrokeID: Int?
+        /// Highest stroke id the host has accepted this match.
         public var lastStrokeID: Int
         /// Percent of the page's ink left.
         public var inkLeft: Int
@@ -229,6 +238,35 @@ public enum Sketch: GameDefinition {
         public var word: String?
         public var hasSolved: Bool
         public var feedback: GuessFeedback?
+        /// The settled strokes on the page (the same for everyone). Kept here, not in the public view, because
+        /// private views are only re-sent when they change: the drawing goes out once every few strokes instead
+        /// of with every chunk of the stroke in progress.
+        public var page: [SketchStroke]
+    }
+
+    /// The page as one phone shows it: the settled strokes from the private view plus the newest ones from the
+    /// public view. The host sends the private view first, so for a moment a stroke that just settled can be in
+    /// both; the settled copy wins.
+    public struct Sheet: Equatable, Sendable {
+        public var strokes: [SketchStroke]
+        /// The stroke still being drawn, if it is on the sheet.
+        public var liveStrokeID: Int?
+        public var lastStrokeID: Int
+
+        public init(strokes: [SketchStroke], liveStrokeID: Int?, lastStrokeID: Int) {
+            self.strokes = strokes
+            self.liveStrokeID = liveStrokeID
+            self.lastStrokeID = lastStrokeID
+        }
+
+        public init(_ publicView: PublicView, _ privateView: PrivateView) {
+            let settled = Set(privateView.page.map(\.id))
+            let strokes = (privateView.page + publicView.strokes.filter { !settled.contains($0.id) })
+                .sorted { $0.id < $1.id }
+            let live = publicView.liveStrokeID.flatMap { settled.contains($0) ? nil : $0 }
+            self.init(strokes: strokes, liveStrokeID: live,
+                      lastStrokeID: max(publicView.lastStrokeID, strokes.last?.id ?? -1))
+        }
     }
 
     public static let info = GameInfo(
@@ -242,7 +280,7 @@ public enum Sketch: GameDefinition {
 
         The faster you get it, the more you score, and harder words are worth a bonus. The drawer scores when people get it. After a while a letter or two of the word appears as a hint.
 
-        Drawers: no letters or numbers in your picture. Pick a colour and a brush, and use undo, the eraser or clear if it goes wrong. If the page runs out of ink, undo or clear to keep going.
+        Drawers: no letters or numbers in your picture. Pick a color and a brush, and use undo, the eraser or clear if it goes wrong. If the page runs out of ink, undo or clear to keep going.
 
         After each round, take a moment to laugh at the drawing; tap Next when you're ready.
 
@@ -288,7 +326,7 @@ public enum Sketch: GameDefinition {
         if drawing, let word = state.word?.word {
             pattern = GuessMatcher.pattern(for: word, revealed: Set(state.hintPlan.prefix(state.hintsShown)))
         }
-        let showsPage = state.phase == .drawing || state.phase == .reveal || state.phase == .gameOver
+        let showsPage = showsPage(state)
         return PublicView(
             phase: state.phase, phaseSerial: state.phaseSerial,
             round: min(state.roundIndex + 1, state.order.count), totalRounds: state.order.count,
@@ -297,7 +335,7 @@ public enum Sketch: GameDefinition {
             secondsLeft: state.isOver ? 0 : Int((state.remaining - 1e-6).rounded(.up)).clamped(0, Int(state.phaseDuration)),
             phaseDuration: Int(state.phaseDuration.rounded()),
             pattern: pattern, tier: drawing ? state.word?.tier : nil,
-            strokes: showsPage ? state.page.strokes : [], liveStrokeID: state.page.liveStrokeID,
+            strokes: showsPage ? state.page.recentStrokes : [], liveStrokeID: state.page.liveStrokeID,
             lastStrokeID: state.page.lastStrokeID, inkLeft: state.page.inkLeft,
             solved: state.solves.map(\.player), feed: drawing ? state.feed : [],
             summary: state.phase == .reveal || state.phase == .gameOver ? state.lastSummary : nil,
@@ -312,7 +350,8 @@ public enum Sketch: GameDefinition {
         return PrivateView(isDrawer: isDrawer,
                            options: isDrawer && state.phase == .choosing ? state.options : [],
                            word: word, hasSolved: solved,
-                           feedback: state.phase == .drawing ? state.feedback[player] : nil)
+                           feedback: state.phase == .drawing ? state.feedback[player] : nil,
+                           page: showsPage(state) ? state.page.settledStrokes : [])
     }
 
     public static func result(_ state: State) -> GameResult? {
@@ -339,6 +378,11 @@ public enum Sketch: GameDefinition {
     static func currentDrawer(_ state: State) -> PlayerID? {
         guard !state.isOver, state.order.indices.contains(state.roundIndex) else { return nil }
         return state.order[state.roundIndex]
+    }
+
+    /// The drawing is on screen while drawing, at the reveal and at the end.
+    static func showsPage(_ state: State) -> Bool {
+        state.phase == .drawing || state.phase == .reveal || state.phase == .gameOver
     }
 
     static func name(_ state: State, _ player: PlayerID) -> String { state.names[player] ?? player.rawValue }

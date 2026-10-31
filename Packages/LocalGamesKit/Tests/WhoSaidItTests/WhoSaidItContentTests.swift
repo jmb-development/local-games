@@ -135,13 +135,16 @@ final class WhoSaidItContentTests: XCTestCase {
         XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[0])), "Vote for a pack")
         XCTAssertTrue(WhoSaidIt.needsAction(sim.publicView(), sim.privateView(for: sim[0])))
         try sim.send(.votePack(.mix), as: sim[0])
-        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[0])), "Waiting for 2 players")
+        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[0])), "Waiting for 2 players\u{2026}")
+        let names = sim.state.names
+        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[0]), name: { names[$0] ?? "" }),
+                       "Waiting for \(names[sim[1]]!) and \(names[sim[2]]!)\u{2026}")
         XCTAssertFalse(WhoSaidIt.needsAction(sim.publicView(), sim.privateView(for: sim[0])))
         try sim.voteAll(.mix)
         XCTAssertEqual(WhoSaidIt.phaseTitle(sim.publicView()), "Round 1 of 4")
         XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[0])), "Write your answer")
         try sim.send(.pass, as: sim[1])
-        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[1])), "Skipped. Waiting for 2 players")
+        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[1])), "Skipped. Waiting for 2 players\u{2026}")
         try sim.answerAll(except: [sim[1]])
         let author = try XCTUnwrap(sim.currentAuthor)
         XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: author)), "This one's yours. Act natural!")

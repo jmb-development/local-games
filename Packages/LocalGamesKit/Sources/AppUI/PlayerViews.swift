@@ -2,7 +2,7 @@
 import SwiftUI
 import GameCore
 
-/// A player's avatar symbol in a circle of their palette colour. `isHighlighted` adds a glowing ring (whose turn it is).
+/// A player's avatar symbol in a circle of their palette color. `isHighlighted` adds a glowing ring (whose turn it is).
 /// Computer players get a small "cpu" badge, so they read as bots everywhere avatars appear.
 public struct PlayerAvatarView: View {
     /// Who to draw.
@@ -115,36 +115,41 @@ public struct PlayerStrip: View {
     public let badges: [PlayerID: String]
     /// This device's player.
     public let me: PlayerID?
+    /// Players whose badge is drawn grey instead of in their color (out of the game, or left).
+    public let mutedBadges: Set<PlayerID>
 
     /// Creates a strip.
-    public init(players: [PlayerInfo], current: PlayerID? = nil, badges: [PlayerID: String] = [:], me: PlayerID? = nil) {
+    public init(players: [PlayerInfo], current: PlayerID? = nil, badges: [PlayerID: String] = [:], me: PlayerID? = nil,
+                mutedBadges: Set<PlayerID> = []) {
         self.players = players
         self.current = current
         self.badges = badges
         self.me = me
+        self.mutedBadges = mutedBadges
     }
 
     /// The view content.
     public var body: some View {
-        // Centred when everyone fits; scrolls horizontally when the table is crowded.
+        // Centered when everyone fits; scrolls horizontally when the table is crowded.
         ViewThatFits(in: .horizontal) {
             row.frame(maxWidth: .infinity)
             ScrollView(.horizontal) { row }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: current)
+        .animation(.snappy, value: current)
     }
 
     private var row: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
             ForEach(players) { player in
                 PlayerStripItem(player: player, isCurrent: player.id == current,
-                                badge: badges[player.id], isMe: player.id == me)
+                                badge: badges[player.id], isMe: player.id == me,
+                                isMuted: mutedBadges.contains(player.id))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, AppTheme.Spacing.gutter)
+        .padding(.vertical, AppTheme.Spacing.s)
     }
 }
 
@@ -153,19 +158,20 @@ private struct PlayerStripItem: View {
     let isCurrent: Bool
     let badge: String?
     let isMe: Bool
+    var isMuted = false
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: AppTheme.Spacing.xs / 2) {
             PlayerAvatarView(player: player, size: 48, isHighlighted: isCurrent)
                 .scaleEffect(isCurrent ? 1.08 : 1)
                 .overlay(alignment: .bottom) {
                     if isMe {
                         Text("YOU")
                             .font(.system(size: 9, weight: .heavy, design: .rounded))
-                            .foregroundStyle(Color.readableText(onPaletteIndex: player.colorIndex))
+                            .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: player.colorIndex))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Color(player: player), in: .capsule)
+                            .background(Color(buttonPaletteIndex: player.colorIndex), in: .capsule)
                             .offset(y: 6)
                     }
                 }
@@ -174,15 +180,16 @@ private struct PlayerStripItem: View {
                 .fontDesign(.rounded)
                 .lineLimit(1)
                 .frame(maxWidth: 76)
-                .padding(.top, isMe ? 4 : 0)
+                .padding(.top, isMe ? AppTheme.Spacing.xs / 2 : 0)
             if let badge {
                 Text(badge)
                     .font(.caption2.weight(.bold))
                     .monospacedDigit()
                     .lineLimit(1)
-                    .padding(.horizontal, 7)
+                    .padding(.horizontal, AppTheme.Spacing.xs)
                     .padding(.vertical, 2)
-                    .background(Color(player: player).opacity(0.2), in: .capsule)
+                    .foregroundStyle(isMuted ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                    .background(isMuted ? Color.secondary.opacity(0.2) : Color(player: player).opacity(0.2), in: .capsule)
                     .contentTransition(.numericText())
             }
         }

@@ -705,13 +705,16 @@ class Checker:
             "LSRequiresIPhoneOS": True,
             "NSLocalNetworkUsageDescription": LOCAL_NETWORK_TEXT,
             "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
-            "UILaunchScreen": {},
+            # A plain launch screen in the LaunchBackground color (light and dark), so dark mode doesn't flash white.
+            "UILaunchScreen": {"UIColorName": "LaunchBackground"},
             "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False},
         }
         for key, want in expect.items():
             self.check(info.get(key) == want, f"Info.plist {key} == {want!r} (found {info.get(key)!r})")
         self.check(isinstance(info.get("NSBluetoothAlwaysUsageDescription"), str)
                    and len(info["NSBluetoothAlwaysUsageDescription"]) > 20, "Info.plist has NSBluetoothAlwaysUsageDescription")
+        self.check(os.path.isfile(os.path.join(self.source_root, "LocalGames/Assets.xcassets/LaunchBackground.colorset/Contents.json")),
+                   "Assets.xcassets has the LaunchBackground color the launch screen names")
         self.check("UIDesignRequiresCompatibility" not in info, "Info.plist has no UIDesignRequiresCompatibility key")
         self.check(not any(k.endswith("~ipad") for k in info), "Info.plist has no iPad-specific keys (iPhone-only app)")
         services = self.expected_bonjour_services()

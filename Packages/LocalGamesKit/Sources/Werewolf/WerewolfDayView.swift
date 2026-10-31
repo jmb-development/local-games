@@ -68,7 +68,7 @@ struct DiscussionStage: View {
             Text("Day \(view.round)")
                 .font(.largeTitle.weight(.heavy))
                 .fontDesign(.rounded)
-            Text("Accuse, defend, bluff. Who's the werewolf?")
+            Text(Werewolf.discussionHint(quiet: Werewolf.isQuiet(players: context.players, me: context.me)))
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

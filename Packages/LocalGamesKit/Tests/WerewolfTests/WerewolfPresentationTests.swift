@@ -41,6 +41,20 @@ final class WerewolfPresentationTests: XCTestCase {
         XCTAssertEqual(Werewolf.verdictLine(sim.publicView().tally!) { _ in "?" }, "The village chose to skip")
     }
 
+    func testQuietModeCopy() {
+        let me = PlayerInfo(id: PlayerID("me"), name: "Me")
+        let bot = PlayerInfo(id: PlayerID("b"), name: "Bot", isBot: true)
+        let friend = PlayerInfo(id: PlayerID("f"), name: "Friend")
+        XCTAssertTrue(Werewolf.isQuiet(players: [me, bot], me: me.id))
+        XCTAssertFalse(Werewolf.isQuiet(players: [me, bot, friend], me: me.id))
+        XCTAssertNil(Werewolf.pokerFaceLine(quiet: true, onCall: true))
+        XCTAssertEqual(Werewolf.pokerFaceLine(quiet: false, onCall: true), "Keep a straight face — everyone can see you!")
+        XCTAssertEqual(Werewolf.pokerFaceLine(quiet: false, onCall: false), "Keep your phone low and your face calm.")
+        XCTAssertTrue(Werewolf.discussionHint(quiet: true).hasPrefix("The computer players can't talk."))
+        XCTAssertEqual(Werewolf.deathBadge(Werewolf.Death(player: me.id, role: .seer, cause: .killed, round: 1)), "Seer")
+        XCTAssertEqual(Werewolf.deathBadge(Werewolf.Death(player: me.id, role: .seer, cause: .left, round: 1)), "Left")
+    }
+
     func testVerdictLines() {
         let p1 = PlayerID("p1"), p2 = PlayerID("p2")
         let name: (PlayerID) -> String = { $0 == p1 ? "Ava" : "Ben" }
@@ -143,9 +157,9 @@ final class WerewolfPresentationTests: XCTestCase {
 
     func testSeerLineAndStarField() {
         let result = Werewolf.SeerResult(night: 1, target: PlayerID("p2"), isWerewolf: true)
-        XCTAssertEqual(Werewolf.seerLine(result, name: "Ben"), "Ben is a werewolf!")
+        XCTAssertEqual(Werewolf.seerLine(result, name: "Ben"), "Ben IS a werewolf!")
         XCTAssertEqual(Werewolf.seerLine(Werewolf.SeerResult(night: 1, target: PlayerID("p2"), isWerewolf: false), name: "Ben"),
-                       "Ben is not a werewolf.")
+                       "Ben is NOT a werewolf")
         let stars = WerewolfStar.field(count: 50, seed: 3)
         XCTAssertEqual(stars, WerewolfStar.field(count: 50, seed: 3))
         XCTAssertEqual(stars.count, 50)

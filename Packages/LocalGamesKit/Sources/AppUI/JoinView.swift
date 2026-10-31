@@ -94,6 +94,7 @@ private struct JoinBrowserContent: View {
     let onJoin: (DiscoveredHost) -> Void
     let onRetry: () -> Void
     let onCancel: () -> Void
+    @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
     /// Nothing found for a while: likely Local Network access was denied, which MultipeerConnectivity reports
     /// as silence rather than an error.
     @State private var searchIsSlow = false
@@ -104,13 +105,14 @@ private struct JoinBrowserContent: View {
     var body: some View {
         let hosts = JoinFlow.sorted(browser.discoveredHosts)
         ScrollView {
-            VStack(spacing: 14) {
+            VStack(spacing: 16) {
+                if isInCall { faceTimeCard }
                 if let error = browser.lastError {
                     Label(error, systemImage: "exclamationmark.triangle.fill")
                         .font(.subheadline.weight(.semibold))
-                        .padding(14)
+                        .padding(AppTheme.Spacing.m)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .glassEffect(.regular.tint(Color(paletteIndex: 5).opacity(0.3)), in: .rect(cornerRadius: 20))
+                        .glassEffect(.regular.tint(Color(paletteIndex: 5).opacity(0.3)), in: .rect(cornerRadius: AppTheme.Radius.card))
                 }
                 if let message = flow.failureMessage {
                     failureCard(message)
@@ -121,13 +123,14 @@ private struct JoinBrowserContent: View {
                         Text("Looking for games nearby…")
                             .font(.title3.weight(.bold))
                             .fontDesign(.rounded)
-                        Text("Ask a friend to tap Host a game. Keep phones close with Wi-Fi or Bluetooth on.")
+                        Text("Ask a friend to tap Host on their phone. Keep phones close with Wi-Fi or Bluetooth on.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     }
                     .padding(.top, 40)
-                    if searchIsSlow {
+                    // On a FaceTime call the card above is the help; Local Network settings are beside the point.
+                    if searchIsSlow, !isInCall {
                         LocalNetworkHelpCard(title: "Can't see anyone?")
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
@@ -141,6 +144,7 @@ private struct JoinBrowserContent: View {
             .padding(16)
             .animation(.snappy, value: hosts)
             .animation(.snappy, value: searchIsSlow)
+            .animation(.snappy, value: isInCall)
         }
         .safeAreaBar(edge: .bottom) { joiningBar }
         .task(id: hosts.isEmpty) {
@@ -149,6 +153,23 @@ private struct JoinBrowserContent: View {
             try? await Task.sleep(for: Self.slowSearchDelay)
             if !Task.isCancelled { searchIsSlow = true }
         }
+    }
+
+    private var isInCall: Bool { sharePlay?.isInCall == true }
+
+    /// On a FaceTime call, joining happens from the call itself, not from this screen.
+    private var faceTimeCard: some View {
+        Label {
+            Text("On a FaceTime call? You don't need this screen. Ask the host to tap Play on FaceTime, then tap Join at the top of your call.")
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "shareplay")
+        }
+        .font(.subheadline.weight(.semibold))
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassEffect(.regular.tint(Color(paletteIndex: 2).opacity(0.18)), in: .rect(cornerRadius: AppTheme.Radius.card))
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 
     @ViewBuilder
@@ -181,9 +202,9 @@ private struct JoinBrowserContent: View {
                     .buttonStyle(.glass)
             }
         }
-        .padding(14)
+        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Color(paletteIndex: 0).opacity(0.2)), in: .rect(cornerRadius: 20))
+        .glassEffect(.regular.tint(Color(paletteIndex: 0).opacity(0.2)), in: .rect(cornerRadius: AppTheme.Radius.card))
     }
 }
 
@@ -206,9 +227,9 @@ struct LocalNetworkHelpCard: View {
             }
             .buttonStyle(.glass)
         }
-        .padding(14)
+        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Color(paletteIndex: 5).opacity(0.2)), in: .rect(cornerRadius: 20))
+        .glassEffect(.regular.tint(Color(paletteIndex: 5).opacity(0.2)), in: .rect(cornerRadius: AppTheme.Radius.card))
     }
 }
 
@@ -220,7 +241,7 @@ private struct HostRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 14) {
+            HStack(spacing: AppTheme.Spacing.m) {
                 Image(systemName: "gamecontroller.fill")
                     .font(.system(size: 24, weight: .semibold))
                     .foregroundStyle(Color(paletteIndex: 1))
@@ -244,12 +265,12 @@ private struct HostRow: View {
                         .foregroundStyle(AppTheme.accent)
                 }
             }
-            .padding(14)
+            .padding(AppTheme.Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect(cornerRadius: 22))
+            .contentShape(.rect(cornerRadius: AppTheme.Radius.card))
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: AppTheme.Radius.card))
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.5 : 1)
         .accessibilityLabel(Text("Join \(host.sessionName), hosted by \(host.peer.displayName)"))

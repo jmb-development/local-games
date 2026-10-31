@@ -13,6 +13,11 @@ final class SketchTests: XCTestCase {
         return v.seats.filter { $0 != v.drawer && !v.departed.contains($0) }
     }
     private func word(_ sim: Sim) -> String { sim.state.word!.word }
+    /// The page as a phone still in the game puts it together from its two views.
+    private func sheet(_ sim: Sim) -> Sketch.Sheet {
+        let viewer = sim.ids.first { !sim.state.departed.contains($0) }!
+        return Sketch.Sheet(sim.publicView(), sim.privateView(for: viewer))
+    }
 
     /// Fires scheduled ticks until `seconds` have passed (or no tick is pending).
     private func advance(_ sim: inout Sim, _ seconds: Double) throws {
@@ -116,7 +121,7 @@ final class SketchTests: XCTestCase {
             XCTAssertEqual(v.summary?.drawer, d)
             XCTAssertEqual(v.summary?.drawerPoints, 35)
             XCTAssertEqual(v.summary?.solves.map(\.saidOutLoud), [true, false])
-            XCTAssertEqual(v.strokes.count, 1, "the drawing stays up for the reveal")
+            XCTAssertEqual(sheet(sim).strokes.count, 1, "the drawing stays up for the reveal")
             try advance(&sim, Sketch.Timing.reveal)
             rounds += 1
         }
@@ -195,8 +200,10 @@ final class SketchTests: XCTestCase {
             do { try sim.send(chunk(stroke, pts, ends: true, ink: SketchInk.colours[stroke % 8]), as: d) } catch {}
         }
         let size = try GameCoding.encode(sim.publicView()).count
-        print("Sketch: public view with the most strokes is \(size) bytes")
-        XCTAssertLessThan(size, 16_000)
+        let largestPrivate = try sim.ids.map { try GameCoding.encode(sim.privateView(for: $0)).count }.max() ?? 0
+        print("Sketch: with the most strokes the public view is \(size) bytes, the largest private view \(largestPrivate)")
+        XCTAssertLessThan(size, 2_000, "finished strokes are not in the public view")
+        XCTAssertLessThan(largestPrivate, 16_000)
     }
 
     // MARK: Timers, hints and scoring
@@ -418,11 +425,11 @@ final class SketchTests: XCTestCase {
         XCTAssertEqual(sim.publicView().liveStrokeID, 2)
         try sim.send(chunk(2, [(80, 30)], ends: true, ink: .red), as: d)
         XCTAssertNil(sim.publicView().liveStrokeID)
-        XCTAssertEqual(sim.publicView().strokes.map(\.id), [1, 2])
+        XCTAssertEqual(sheet(sim).strokes.map(\.id), [1, 2])
         try sim.send(.undo(strokeID: 2), as: d)
-        XCTAssertEqual(sim.publicView().strokes.map(\.id), [1])
+        XCTAssertEqual(sheet(sim).strokes.map(\.id), [1])
         try sim.send(.clear, as: d)
-        XCTAssertTrue(sim.publicView().strokes.isEmpty)
+        XCTAssertTrue(sheet(sim).strokes.isEmpty)
         XCTAssertEqual(sim.publicView().lastStrokeID, 2)
         XCTAssertEqual(sim.publicView().inkLeft, 100)
 
@@ -431,7 +438,7 @@ final class SketchTests: XCTestCase {
         try sim.send(.giveUp, as: d)
         XCTAssertNil(sim.publicView().liveStrokeID, "the live stroke is finished at the reveal")
         try advance(&sim, Sketch.Timing.reveal)
-        XCTAssertTrue(sim.publicView().strokes.isEmpty)
+        XCTAssertTrue(sheet(sim).strokes.isEmpty)
         let d2 = drawer(sim)
         try sim.send(.choose(0), as: d2)
         try assertRejected(&sim, chunk(3, [(1, 1)]), as: d2)
@@ -449,7 +456,7 @@ final class SketchTests: XCTestCase {
         }
         var rng = GameRNG(seed: 7)
         var x = 2000, y = 2000
-        var largest = 0
+        var largest = 0, largestPrivate = 0
         for stroke in 0..<200 {
             let chunks = 1 + stroke % 30
             for c in 0..<chunks {
@@ -461,18 +468,113 @@ final class SketchTests: XCTestCase {
                 }
                 let action = chunk(stroke, pts, ends: c == chunks - 1, ink: SketchInk.colours[stroke % 8])
                 do { try sim.send(action, as: d) } catch { /* a full page refuses new strokes */ }
-                if c == chunks - 1 || c % 4 == 0 { largest = max(largest, try GameCoding.encode(sim.publicView()).count) }
+                if c == chunks - 1 || c % 4 == 0 {
+                    largest = max(largest, try GameCoding.encode(sim.publicView()).count)
+                    largestPrivate = max(largestPrivate, try GameCoding.encode(sim.privateView(for: d)).count)
+                }
             }
         }
-        print("Sketch: largest public view during the scribble was \(largest) bytes")
-        XCTAssertLessThan(largest, 16_000, "largest public view was \(largest) bytes")
+        print("Sketch: largest views during the scribble: public \(largest) bytes, private \(largestPrivate) bytes")
+        XCTAssertLessThan(largest, 4_000, "the public view carries only the stroke in progress (\(largest) bytes)")
+        XCTAssertLessThan(largestPrivate, 16_000, "largest private view was \(largestPrivate) bytes")
         XCTAssertLessThanOrEqual(sim.state.page.pointCount, SketchLimits.pointsPerDrawing)
-        for p in sim.ids {
-            XCTAssertLessThan(try GameCoding.encode(sim.privateView(for: p)).count, 400)
-        }
         // A typical chunk action is tiny.
         let action = chunk(999, Array(repeating: (4095, 4095), count: 8))
         XCTAssertLessThan(try GameCoding.encode(action).count, 120)
+    }
+
+    /// While a stroke is drawn only the public view changes, and it holds just the newest strokes, so the host
+    /// (which re-sends a view only when its bytes change) no longer re-sends the whole drawing with every chunk.
+    func testDrawingSendsOnlyWhatChanged() throws {
+        var sim = Sim(playerCount: 6, seed: 8)
+        let d = drawer(sim)
+        try sim.send(.choose(1), as: d)
+        var rng = GameRNG(seed: 11)
+        var lastPublic = try GameCoding.encode(sim.publicView())
+        var lastPrivate = try Dictionary(uniqueKeysWithValues: sim.ids.map { ($0, try GameCoding.encode(sim.privateView(for: $0))) })
+        var sent = 0, wholePageEveryTime = 0, privateResends = 0
+        // About 1,000 points: a busy drawing that still fits the page without compacting.
+        for stroke in 0..<30 {
+            var x = rng.int(in: 400...3600), y = rng.int(in: 400...3600)
+            for c in 0..<6 {
+                var pts: [(Int, Int)] = []
+                for _ in 0..<6 {
+                    x = min(max(x + rng.int(in: -90...90), 0), 4095)
+                    y = min(max(y + rng.int(in: -90...90), 0), 4095)
+                    pts.append((x, y))
+                }
+                try sim.send(chunk(stroke, pts, ends: c == 5), as: d)
+                // What the host sends: each view whose bytes changed, to everyone else.
+                let pub = try GameCoding.encode(sim.publicView())
+                if pub != lastPublic { sent += pub.count * (sim.ids.count - 1) }
+                lastPublic = pub
+                var privateChanged = false
+                for p in sim.ids where p != sim.ids[0] {
+                    let priv = try GameCoding.encode(sim.privateView(for: p))
+                    if priv != lastPrivate[p] { sent += priv.count; privateChanged = true }
+                    lastPrivate[p] = priv
+                }
+                if privateChanged { privateResends += 1 }
+                // The old way: the whole page in the public view with every chunk.
+                var old = sim.publicView()
+                old.strokes = sim.state.page.strokes
+                wholePageEveryTime += try GameCoding.encode(old).count * (sim.ids.count - 1)
+                if privateChanged { XCTAssertEqual(c, 5, "the private views change only when a stroke ends") }
+                XCTAssertLessThan(pub.count, 3_000, "the public view holds only the newest strokes")
+            }
+        }
+        print("Sketch: drawing sent \(sent) bytes; re-sending the whole page would have sent \(wholePageEveryTime)")
+        XCTAssertGreaterThan(privateResends, 0)
+        XCTAssertLessThan(privateResends, 20, "strokes settle into the private views a few at a time")
+        XCTAssertLessThan(sent * 4, wholePageEveryTime)
+    }
+
+    /// Every phone, including one that joins late with just the latest pair of views, sees the host's page.
+    func testSheetMatchesTheHostsPageAtEveryStep() throws {
+        var sim = Sim(playerCount: 3, seed: 21)
+        let d = drawer(sim)
+        try sim.send(.choose(0), as: d)
+        func check(_ note: String, line: UInt = #line) {
+            for p in sim.ids {
+                let sheet = Sketch.Sheet(sim.publicView(), sim.privateView(for: p))
+                XCTAssertEqual(sheet.strokes, sim.state.page.strokes, note, line: line)
+                XCTAssertEqual(sheet.liveStrokeID, sim.state.page.liveStrokeID, note, line: line)
+                XCTAssertEqual(sheet.lastStrokeID, sim.state.page.lastStrokeID, note, line: line)
+            }
+        }
+        check("blank page")
+        try sim.send(chunk(0, [(10, 10), (900, 400)]), as: d)
+        check("one live stroke")
+        try sim.send(chunk(0, [(1200, 1200)], ends: true), as: d)
+        try sim.send(chunk(1, [(5, 5), (60, 60)], ink: .red), as: d)
+        check("one finished, one live")
+        try sim.send(.undo(strokeID: 1), as: d)
+        check("live stroke undone")
+        try sim.send(chunk(2, [(5, 5), (60, 60)], ends: true), as: d)
+        try sim.send(.giveUp, as: d)
+        check("reveal")
+        XCTAssertEqual(sheet(sim).strokes.map(\.id), [0, 2])
+    }
+
+    /// The host sends the private view before the public one, so strokes that just settled can briefly be in both.
+    func testSheetShowsAStrokeOnceWhileTheViewsCatchUp() throws {
+        var sim = Sim(playerCount: 3, seed: 22)
+        let d = drawer(sim)
+        let g = guessers(sim)[0]
+        try sim.send(.choose(0), as: d)
+        var id = 0
+        while sim.privateView(for: g).page.isEmpty {
+            try sim.send(chunk(id, [(10, 10), (900, 400 + id * 20)]), as: d)
+            let stalePublic = sim.publicView()
+            try sim.send(chunk(id, [(1200, 1200)], ends: true), as: d)
+            let between = Sketch.Sheet(stalePublic, sim.privateView(for: g))
+            XCTAssertEqual(between.strokes.map(\.id), Array(0...id), "each stroke shows once")
+            id += 1
+        }
+        // The settled copies (from the newer private view) win over the stale public view's.
+        XCTAssertEqual(Sketch.Sheet(sim.publicView(), sim.privateView(for: g)).strokes, sim.state.page.strokes)
+        XCTAssertNil(Sketch.Sheet(sim.publicView(), sim.privateView(for: g)).liveStrokeID)
+        XCTAssertTrue(sim.publicView().strokes.isEmpty)
     }
 
     // MARK: Leaving

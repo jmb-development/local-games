@@ -20,12 +20,17 @@ final class SharePlayController {
     private(set) var isStarting = false
     /// A problem to show once.
     var errorMessage: String?
+    /// True while a friend's SharePlay invite waits for this phone's first-launch welcome (name) to be done.
+    private(set) var needsWelcome = false
+
+    /// An invite that arrived before the player picked a name. Joining it is held until the welcome closes, so
+    /// the host's lobby shows the name they typed instead of the random one.
+    @ObservationIgnored private var pendingSession: GroupSession<PlayTogetherActivity>?
 
     @ObservationIgnored private let observer = GroupStateObserver()
     @ObservationIgnored private var eligibility: AnyCancellable?
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private weak var model: AppModel?
-    @ObservationIgnored private var shareActivity: PlayTogetherActivity?
     @ObservationIgnored private let defaults: UserDefaults
 
     private static let tokensKey = "sharePlay.hostTokens"
@@ -39,10 +44,10 @@ final class SharePlayController {
     func attach(_ model: AppModel) {
         guard listener == nil else { return }
         self.model = model
-        isInCall = observer.isEligibleForGroupSession
+        isInCall = observer.isEligibleForGroupSession || Self.forcesCall
         eligibility = observer.$isEligibleForGroupSession
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] eligible in MainActor.assumeIsolated { self?.isInCall = eligible } }
+            .sink { [weak self] eligible in MainActor.assumeIsolated { self?.isInCall = eligible || Self.forcesCall } }
         listener = Task { [weak self] in
             for await session in PlayTogetherActivity.sessions() {
                 self?.accept(session)
@@ -73,17 +78,13 @@ final class SharePlayController {
         }
     }
 
-    /// This player's name (the invite is titled with it); views key the share activity on it.
-    var profileName: String? { model?.profile.name }
-
-    /// The activity a `ShareLink` offers when not on a call (starts SharePlay over Messages or a new FaceTime
-    /// call). Reused until a session starts, so the share sheet always gets the same token.
-    func activityToShare() -> PlayTogetherActivity? {
-        guard let model else { return nil }
-        if let shareActivity, shareActivity.hostName == model.profile.name { return shareActivity }
-        let activity = makeActivity(model, sessionName: nil, gameID: nil)
-        shareActivity = activity
-        return activity
+    /// DEBUG only: launch with `-LGForceFaceTimeCall` to see the on-call UI without a real call.
+    private static var forcesCall: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("-LGForceFaceTimeCall")
+        #else
+        false
+        #endif
     }
 
     private func makeActivity(_ model: AppModel, sessionName: String?, gameID: String?) -> PlayTogetherActivity {
@@ -94,13 +95,26 @@ final class SharePlayController {
         return activity
     }
 
+    /// Joins the invite held back for the welcome sheet, if there is one. Home calls this when the welcome closes.
+    func resumePending() {
+        needsWelcome = false
+        guard let session = pendingSession else { return }
+        pendingSession = nil
+        accept(session)
+    }
+
     private func accept(_ session: GroupSession<PlayTogetherActivity>) {
         guard let model else { return }
+        // First launch straight from a friend's invite: ask for a name first, then join.
+        if !ProfileConfirmation.isConfirmed() {
+            pendingSession = session
+            needsWelcome = true
+            return
+        }
         let activity = session.activity
         // Already playing this very game (e.g. the same session handed over twice): keep going.
         if let current = model.sharePlayTransport, current.isRunning, current.hostToken == activity.hostToken { return }
         let isHost = hostTokens.contains(activity.hostToken.uuidString)
-        if isHost, shareActivity?.hostToken == activity.hostToken { shareActivity = nil }
         if model.activeSession != nil { model.leaveSession() }
         let transport = SharePlayTransport(channel: GroupSessionChannel(session: session), role: isHost ? .host : .client,
                                            displayName: model.profile.name, hostToken: activity.hostToken,
@@ -120,46 +134,38 @@ final class SharePlayController {
     }
 }
 
-/// Home's "play over FaceTime" card: on a call, a big Play together button; otherwise how to start one, plus a
-/// share button that starts SharePlay with chosen contacts (over Messages or a new FaceTime call).
+/// Home's "You're on FaceTime" card, shown only while this phone is on a call: one big Play on FaceTime button
+/// that starts SharePlay for everyone on the call. Off a call there is no card at all; the only way to start
+/// SharePlay is from a live call.
 struct SharePlayCard: View {
     let controller: SharePlayController
-    /// Made outside `body` (making one remembers its host token in UserDefaults).
-    @State private var shareActivity: PlayTogetherActivity?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(controller.isInCall ? "You're on a call" : "Play over FaceTime", systemImage: "shareplay")
+        VStack(alignment: .leading, spacing: 12) {
+            Label("You're on FaceTime", systemImage: "shareplay")
                 .font(.headline)
                 .fontDesign(.rounded)
-            Text(controller.isInCall
-                 ? "Start a game and everyone on the call can jump in. Catch up while you play."
-                 : "Start a FaceTime call with friends or family, then come back and tap Play together. Everyone needs Local Games.")
+            Text("Start a game and everyone on the call can jump in. Catch up while you play.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if controller.isInCall {
-                Button {
-                    Task { await controller.startOnCall() }
-                } label: {
-                    Label("Play together", systemImage: "shareplay")
-                }
-                .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 2)))
-                .disabled(controller.isStarting)
-            } else if let activity = shareActivity {
-                ShareLink(item: activity, preview: SharePreview(activity.sessionName, image: Image(systemName: "shareplay"))) {
-                    Label("Invite with SharePlay", systemImage: "person.2.wave.2.fill")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .buttonStyle(.glass)
+            Button {
+                Task { await controller.startOnCall() }
+            } label: {
+                Label(controller.isStarting ? "Starting\u{2026}" : "Play on FaceTime", systemImage: "shareplay")
             }
+            .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
+            .disabled(controller.isStarting)
+            Text("Or tap any game below to start it for everyone.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .multilineTextAlignment(.center)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Color(paletteIndex: 2).opacity(0.18)), in: .rect(cornerRadius: 22))
+        .glassEffect(.regular.tint(Color(paletteIndex: 2).opacity(0.18)), in: .rect(cornerRadius: AppTheme.Radius.card))
         .padding(.horizontal, 16)
-        .animation(.snappy, value: controller.isInCall)
-        .task(id: controller.profileName) { shareActivity = controller.activityToShare() }
     }
 }
 
@@ -169,10 +175,10 @@ struct SharePlayBadge: View {
         Label("On FaceTime", systemImage: "shareplay")
             .font(.subheadline.weight(.semibold))
             .fontDesign(.rounded)
-            .foregroundStyle(.white)
+            .foregroundStyle(.readableLabel(on: Color(buttonPaletteIndex: 2)))
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(Color(paletteIndex: 2).gradient, in: .capsule)
+            .background(Color(buttonPaletteIndex: 2).gradient, in: .capsule)
             .accessibilityLabel(Text("Playing over FaceTime with SharePlay"))
     }
 }

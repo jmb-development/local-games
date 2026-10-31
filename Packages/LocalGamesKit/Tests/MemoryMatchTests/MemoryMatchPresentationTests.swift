@@ -95,6 +95,12 @@ final class MemoryMatchPresentationTests: XCTestCase {
         XCTAssertEqual(MemoryMatchPresentation.unconfirmed([a], in: sim.view, me: q), [a])
     }
 
+    func testMovesLabelIsSingularForOne() {
+        XCTAssertEqual(MemoryMatchPresentation.movesLabel(1), "Move")
+        XCTAssertEqual(MemoryMatchPresentation.movesLabel(0), "Moves")
+        XCTAssertEqual(MemoryMatchPresentation.movesLabel(12), "Moves")
+    }
+
     func testSoloBannerAndAllFound() throws {
         var sim = GameSimulator<MemoryMatch>(playerCount: 1, seed: 32)
         XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: sim[0], isSolo: true).text(name: name), "Find a pair!")

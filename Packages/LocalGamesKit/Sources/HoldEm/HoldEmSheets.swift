@@ -129,7 +129,8 @@ struct MentalPokerHelpSheet: View {
                         .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
                     Text("There is no dealer. Every phone at the table takes a turn locking the whole deck with its own secret key and shuffling it, then locks each card again with a separate key per card. Because the locks can be removed in any order, a card can only be read once every other phone hands over its key for that card — so your two cards are unlocked by everyone else's keys plus your own, which never leaves your phone. Not even the host's phone can peek at or choose a card.")
-                    Text("Before the shuffle each phone commits to its keys with a fingerprint it cannot change later. When the hand is over every phone publishes all its keys, and every phone replays the whole shuffle and deal to check that nobody swapped, marked or faked a card. That's the \"Verified fair\" badge after each hand — or the name of whoever cheated. (The published keys also let a phone work out the cards that were folded that hand.)")
+                    Text("That's what \"Shuffling…\" means at the start of every hand: each phone in turn shuffles the deck in secret, so no single phone knows the order. It takes a moment longer with more players, or on an older phone.")
+                    Text("Before the shuffle each phone commits to its keys with a fingerprint it cannot change later. When the hand is over every phone publishes all its keys, and every phone replays the whole shuffle and deal to check that nobody swapped, marked or faked a card. That's the green shield at the top after each hand (a red one names whoever cheated; tap it to see the last hands). (The published keys also let a phone work out the cards that were folded that hand.)")
                 }
                 .font(.body)
                 .fontDesign(.rounded)

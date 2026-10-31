@@ -2,9 +2,14 @@
 import SwiftUI
 import GameCore
 
-/// Edit name, avatar and favourite colour. Big avatar symbol grid and colour swatches so kids can do it alone.
+/// Edit name, avatar and favorite color. Big avatar symbol grid and color swatches so kids can do it alone.
+///
+/// With `isWelcome`, it is the first-launch "Welcome!" step: the name field starts empty and focused (the random
+/// name is the placeholder and is kept if nothing is typed), with Done and "Skip for now". Either one marks the
+/// profile as confirmed so the welcome never shows again.
 struct ProfileEditorSheet: View {
     let model: AppModel
+    var isWelcome = false
     @State private var name: String
     @State private var avatar: String
     @State private var colorIndex: Int
@@ -12,15 +17,27 @@ struct ProfileEditorSheet: View {
     @FocusState private var nameFocused: Bool
     @Environment(\.dismiss) private var dismiss
 
-    init(model: AppModel) {
+    init(model: AppModel, isWelcome: Bool = false) {
         self.model = model
-        _name = State(initialValue: model.profile.name)
+        self.isWelcome = isWelcome
+        _name = State(initialValue: isWelcome ? "" : model.profile.name)
         _avatar = State(initialValue: model.profile.avatar)
         _colorIndex = State(initialValue: model.profile.favoriteColorIndex)
     }
 
     private var preview: PlayerInfo {
-        PlayerInfo(id: model.profile.id, name: name, avatar: avatar, colorIndex: colorIndex)
+        PlayerInfo(id: model.profile.id, name: nameToSave, avatar: avatar, colorIndex: colorIndex)
+    }
+
+    /// The name to save: what was typed, or (welcome only) the random name shown as the placeholder.
+    private var nameToSave: String {
+        isWelcome && PlayerProfile.sanitizedName(name) == nil ? model.profile.name : name
+    }
+
+    private func save() {
+        model.updateProfile(name: nameToSave, avatar: avatar, favoriteColorIndex: colorIndex)
+        ProfileConfirmation.markConfirmed()
+        dismiss()
     }
 
     var body: some View {
@@ -30,7 +47,21 @@ struct ProfileEditorSheet: View {
                     PlayerAvatarView(player: preview, size: 112)
                         .padding(.top, 12)
                         .animation(.spring(response: 0.3, dampingFraction: 0.6), value: avatar)
-                    nameField
+                    VStack(spacing: 8) {
+                        if isWelcome {
+                            Text("What should friends call you?")
+                                .font(.title3.weight(.bold))
+                                .fontDesign(.rounded)
+                                .multilineTextAlignment(.center)
+                        }
+                        nameField
+                        if !isWelcome {
+                            Text("Friends see this name when you play together.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
                     colorRow
                     avatarGrid
                 }
@@ -39,27 +70,41 @@ struct ProfileEditorSheet: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background { AppBackground() }
-            .navigationTitle("Your player")
+            .navigationTitle(isWelcome ? "Welcome!" : "Your player")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", systemImage: "checkmark") {
-                        model.updateProfile(name: name, avatar: avatar, favoriteColorIndex: colorIndex)
-                        dismiss()
+                if isWelcome {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Skip for now") {
+                            ProfileConfirmation.markConfirmed()
+                            dismiss()
+                        }
                     }
-                    .disabled(PlayerProfile.sanitizedName(name) == nil)
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done", action: save)
+                            .buttonStyle(.glassProminent)
+                    }
+                } else {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel", systemImage: "xmark") { dismiss() }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save", action: save)
+                            .buttonStyle(.glassProminent)
+                            .disabled(PlayerProfile.sanitizedName(name) == nil)
+                    }
                 }
             }
             .sensoryFeedback(.selection, trigger: picks)
         }
+        // The welcome is closed with Done or Skip for now, so a stray swipe doesn't lose the choice.
+        .interactiveDismissDisabled(isWelcome)
+        .onAppear { if isWelcome { nameFocused = true } }
     }
 
     private var nameField: some View {
         HStack(spacing: 8) {
-            TextField("Your name", text: $name)
+            TextField(isWelcome ? model.profile.name : "Your name", text: $name)
                 .font(.title2.weight(.bold))
                 .fontDesign(.rounded)
                 .multilineTextAlignment(.center)
@@ -89,7 +134,7 @@ struct ProfileEditorSheet: View {
 
     private var colorRow: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Favourite colour").font(.headline).fontDesign(.rounded)
+            Text("Favorite color").font(.headline).fontDesign(.rounded)
             HStack(spacing: 0) {
                 ForEach(0..<PlayerPalette.count, id: \.self) { i in
                     Button {

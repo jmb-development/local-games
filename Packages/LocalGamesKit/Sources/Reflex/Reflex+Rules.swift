@@ -90,7 +90,7 @@ extension Reflex {
                 try requireWaiting(player, state)
                 return index == problem.correctIndex ? recordCorrect(player, &state, reaction: reaction) : recordOut(player, &state)
             case let .colourWord(card):
-                guard card.options.indices.contains(index) else { throw GameError("Tap one of the colours") }
+                guard card.options.indices.contains(index) else { throw GameError("Tap one of the colors") }
                 try requireWaiting(player, state)
                 return index == card.correctIndex ? recordCorrect(player, &state, reaction: reaction) : recordOut(player, &state)
             case .greenLight, .tapFrenzy, .simon:
@@ -107,19 +107,19 @@ extension Reflex {
 
         case let .sequence(entered):
             guard case let .simon(sequence) = state.spec else { throw wrongGame(state) }
-            guard state.isLive else { throw GameError("Watch the colours first!") }
+            guard state.isLive else { throw GameError("Watch the colors first!") }
             guard !entered.isEmpty, entered.count <= sequence.count else {
-                throw GameError("Tap all \(sequence.count) colours, then send")
+                throw GameError("Tap all \(sequence.count) colors, then send")
             }
             guard entered.allSatisfy({ (0..<simonPadCount).contains($0) }) else {
-                throw GameError("That's not one of Simon's colours")
+                throw GameError("That's not one of Simon's colors")
             }
             try requireWaiting(player, state)
             if entered == sequence { return recordCorrect(player, &state, reaction: reaction) }
-            // Like real Simon, the first wrong colour ends your go: clients send as soon as their entry goes
+            // Like real Simon, the first wrong color ends your go: clients send as soon as their entry goes
             // wrong. A correct start that is not finished yet is not an answer.
             guard entered != Array(sequence.prefix(entered.count)) else {
-                throw GameError("Tap all \(sequence.count) colours, then send")
+                throw GameError("Tap all \(sequence.count) colors, then send")
             }
             return recordOut(player, &state)
         }

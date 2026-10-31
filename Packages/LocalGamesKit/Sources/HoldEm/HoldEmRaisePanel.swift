@@ -14,25 +14,46 @@ struct QuickRaiseRow: View {
     let onCustom: () -> Void
 
     var body: some View {
+        HStack(spacing: 8) {
+            Text(HoldEmPresentation.quickRaiseLead(legal))
+                .font(.caption.weight(.bold))
+                .fontDesign(.rounded)
+                .foregroundStyle(.secondary)
+                // One line ("Raise to", never "Raise / to"); the chips give up the width instead.
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityHidden(true)
+            chips
+        }
+    }
+
+    private var chips: some View {
         GlassEffectContainer(spacing: 6) {
             HStack(spacing: 6) {
                 ForEach(HoldEmPresentation.quickRaises(legal, pot: pot), id: \.self) { option in
+                    let isAllIn = option.amount >= legal.maxRaiseTo
                     Button { onRaise(option.amount, legal) } label: {
                         VStack(spacing: 0) {
-                            Text(option.label)
-                                .font(.caption.weight(.bold))
+                            // The amount is what matters, so it is the big line; the kind of raise sits under it.
                             Text(HoldEmPresentation.quickRaiseCaption(option, legal: legal))
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.heavy))
                                 .monospacedDigit()
+                                .foregroundStyle(isAllIn ? AnyShapeStyle(Color(buttonPaletteIndex: 0)) : AnyShapeStyle(.primary))
+                            Text(option.label)
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.85)
                         .fontDesign(.rounded)
-                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        // Plain style with the glass drawn here: the system glass button's padding left too little
+                        // room for "pot-size" on a small phone.
+                        .contentShape(.rect(cornerRadius: 12))
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
                     }
-                    .buttonStyle(.glass)
-                    .tint(option.amount >= legal.maxRaiseTo ? Color(paletteIndex: 0) : Color(paletteIndex: 5))
+                    .buttonStyle(.plain)
                     .disabled(isSending)
                     .accessibilityLabel(Text(HoldEmPresentation.raiseTitle(legal, amount: option.amount)))
                 }

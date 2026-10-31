@@ -3,9 +3,9 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Simon: four colour pads. First the sequence flashes (every device animates it from the public sequence,
+/// Simon: four color pads. First the sequence flashes (every device animates it from the public sequence,
 /// starting when the round appears on screen), then players tap it back. The entry is sent once complete, or
-/// at the first wrong colour (like real Simon, a mistake ends your go at once).
+/// at the first wrong color (like real Simon, a mistake ends your go at once).
 struct ReflexSimonView: View {
     let sequence: [Int]
     /// False while the sequence is playing.
@@ -46,13 +46,13 @@ struct ReflexSimonView: View {
     private var caption: String {
         if !isLive { return "Watch carefully…" }
         switch status {
-        case .waiting: return "Tap the \(sequence.count) colours in order"
+        case .waiting: return "Tap the \(sequence.count) colors in order"
         case .answered: return "Perfect memory!"
         case .out: return "Not quite — wait for the next round"
         }
     }
 
-    /// One dot per step: filled as I enter colours (in the colour I tapped).
+    /// One dot per step: filled as I enter colors (in the color I tapped).
     private var progressDots: some View {
         HStack(spacing: 10) {
             ForEach(sequence.indices, id: \.self) { i in
@@ -67,7 +67,7 @@ struct ReflexSimonView: View {
         .padding(.vertical, 10)
         .glassEffect(.regular, in: .capsule)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(entered.count) of \(sequence.count) colours entered"))
+        .accessibilityLabel(Text("\(entered.count) of \(sequence.count) colors entered"))
     }
 
     private func pads(lit: Int?) -> some View {
@@ -88,7 +88,7 @@ struct ReflexSimonView: View {
                     }
                     .animation(.easeOut(duration: 0.12), value: isLit)
                     .contentShape(.rect(cornerRadius: 30, style: .continuous))
-                    // Pads register on touch-down, so a quick run of colours never waits on finger lifts.
+                    // Pads register on touch-down, so a quick run of colors never waits on finger lifts.
                     .modifier(ReflexTouchDown(isEnabled: isLive && status == .waiting && !submitted,
                                               pressedScale: 0.93) {
                         press(pad)

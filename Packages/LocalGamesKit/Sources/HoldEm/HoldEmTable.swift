@@ -87,6 +87,8 @@ struct PokerSeatView: View {
     /// From the seat to the board: face-down cards fly in from there when they are dealt.
     let dealFrom: CGSize
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var isWinner: Bool { showsResult && (seat.won ?? 0) > 0 }
     private var revealedCardSize: CardSize { CardSize(width: min(31, (width - 10) / 2)) }
 
@@ -135,7 +137,7 @@ struct PokerSeatView: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.85)
                 .contentTransition(.numericText(value: Double(seat.chips)))
                 .frame(height: 14)
         }
@@ -160,8 +162,8 @@ struct PokerSeatView: View {
     @ViewBuilder private var badge: some View {
         if seat.isActor {
             Image(systemName: "ellipsis")
-                .font(.system(size: 12, weight: .heavy))
-                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: true)
+                .font(.caption.weight(.heavy))
+                .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 30, height: 18)
                 .background(Color(player: player).opacity(0.85), in: .capsule)
                 .foregroundStyle(Color.readableText(onPaletteIndex: player.colorIndex))
@@ -169,13 +171,16 @@ struct PokerSeatView: View {
                 .transition(.scale.combined(with: .opacity))
         } else if let text = badgeText {
             Text(text)
-                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .font(.caption2.weight(.bold))
+                .fontDesign(.rounded)
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(0.85)
                 .padding(.horizontal, 6)
-                .frame(height: 18)
+                .frame(minHeight: 18)
+                // The seat is a fixed size on the felt: past this size the badge would only be cut off.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .foregroundStyle(isWinner ? Color.white : Color.primary)
-                .background(isWinner ? AnyShapeStyle(Color(paletteIndex: 2)) : AnyShapeStyle(.regularMaterial), in: .capsule)
+                .background(isWinner ? AnyShapeStyle(Color(buttonPaletteIndex: 2)) : AnyShapeStyle(.regularMaterial), in: .capsule)
                 .transition(.opacity)
         }
     }
@@ -317,7 +322,7 @@ struct BetChip: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 7)
         .padding(.vertical, 3)
-        .background(isWinnings ? Color(paletteIndex: 2) : Color.black.opacity(0.45), in: .capsule)
+        .background(isWinnings ? Color(buttonPaletteIndex: 2) : Color.black.opacity(0.45), in: .capsule)
         .accessibilityLabel(Text(isWinnings ? "Won \(amount)" : "Bet \(amount)"))
     }
 }
@@ -327,12 +332,16 @@ struct BlindTag: View {
     let isBig: Bool
 
     var body: some View {
+        let tint = isBig ? 4 : 1
         Text(isBig ? "BB" : "SB")
-            .font(.system(size: 9, weight: .heavy, design: .rounded))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 4)
+            .font(.caption2.weight(.heavy))
+            .fontDesign(.rounded)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: tint))
+            .padding(.horizontal, 5)
             .padding(.vertical, 1)
-            .background(Color(paletteIndex: isBig ? 4 : 1), in: .capsule)
+            .background(Color(buttonPaletteIndex: tint), in: .capsule)
             .accessibilityLabel(Text(isBig ? "Big blind" : "Small blind"))
     }
 }
@@ -341,9 +350,12 @@ struct BlindTag: View {
 struct DealerButton: View {
     var body: some View {
         Text("D")
-            .font(.system(size: 10, weight: .black, design: .rounded))
+            .font(.caption2.weight(.black))
+            .fontDesign(.rounded)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
             .foregroundStyle(.black)
-            .frame(width: 18, height: 18)
+            .frame(minWidth: 20, minHeight: 20)
             .background(Color.white, in: .circle)
             .overlay { Circle().strokeBorder(Color.black.opacity(0.3), lineWidth: 1) }
             .accessibilityLabel(Text("Dealer"))

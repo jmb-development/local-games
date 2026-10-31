@@ -3,8 +3,9 @@ import SwiftUI
 import GameCore
 import Networking
 
-/// Standings: headline, a podium for the top three, the full list with scores and details, confetti when this
-/// player won, and "Play again" / "Back to lobby" for the host ("Waiting for host…" for everyone else).
+/// Standings: headline ("You win!" when this player won), a podium for the top three when at least three played
+/// with everyone else listed under it (just the rows for two), confetti when this player won, and "Play again" /
+/// "Lobby" for the host ("Waiting for Dad to start the next round…" for everyone else).
 struct GameOverView: View {
     let model: AppModel
     let session: any PlaySession
@@ -31,11 +32,11 @@ struct GameOverView: View {
                     .font(.system(size: 52, weight: .semibold))
                     .foregroundStyle(AppTheme.color(for: game.info).gradient)
                     .accessibilityHidden(true)
-                Text(StandingsFormatter.headline(for: result, players: roster))
+                Text(StandingsFormatter.headline(for: result, players: roster, rows: rows))
                     .font(.largeTitle.weight(.heavy))
                     .fontDesign(.rounded)
                     .multilineTextAlignment(.center)
-                if let summary = StandingsFormatter.personalSummary(rows) {
+                if let summary = StandingsFormatter.subtitle(rows) {
                     Text(summary)
                         .font(.title3.weight(.semibold))
                         .fontDesign(.rounded)
@@ -45,15 +46,21 @@ struct GameOverView: View {
                     ComputerOutcomeCard(outcome: outcome)
                         .frame(maxWidth: 420)
                 }
-                if rows.count > 1 {
-                    PodiumView(rows: StandingsFormatter.podium(rows))
-                        .padding(.top, 8)
-                }
-                VStack(spacing: 8) {
-                    ForEach(rows) { row in StandingRowView(row: row) }
+                if rows.count >= 3 {
+                    let podium = StandingsFormatter.podium(rows)
+                    PodiumView(rows: podium)
+                        .padding(.top, AppTheme.Spacing.xs)
+                    let onPodium = Set(podium.map(\.id))
+                    VStack(spacing: AppTheme.Spacing.xs) {
+                        ForEach(rows.filter { !onPodium.contains($0.id) }) { row in StandingRowView(row: row) }
+                    }
+                } else {
+                    VStack(spacing: AppTheme.Spacing.xs) {
+                        ForEach(rows) { row in StandingRowView(row: row) }
+                    }
                 }
             }
-            .padding(20)
+            .padding(AppTheme.Spacing.l)
         }
         .background { AppBackground() }
         .overlay {
@@ -67,13 +74,26 @@ struct GameOverView: View {
             }
         }
         .safeAreaBar(edge: .bottom) { actionBar }
-        .confirmationDialog(host != nil && !isSolo ? "End the session?" : "Leave?",
-                            isPresented: $confirmingLeave, titleVisibility: .visible) {
+        .confirmationDialog(leaveTitle, isPresented: $confirmingLeave, titleVisibility: .visible) {
             Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { model.leaveSession() }
             Button("Stay", role: .cancel) {}
+        } message: {
+            Text(leaveMessage)
         }
         .sensoryFeedback(iWon ? SensoryFeedback.success : SensoryFeedback.impact(weight: .medium), trigger: appeared)
         .onAppear { appeared = true }
+    }
+
+    /// Same wording as leaving mid-game, so the two dialogs match.
+    private var leaveTitle: String {
+        if isSolo { return "Stop playing?" }
+        return host != nil ? "End the game for everyone?" : "Leave the game?"
+    }
+
+    private var leaveMessage: String {
+        if isSolo { return "You'll go back to the games." }
+        if host != nil { return "You're the host, so everyone goes back home." }
+        return "The others can keep playing without you."
     }
 
     @ViewBuilder
@@ -85,48 +105,59 @@ struct GameOverView: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
-                GlassEffectContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Button {
-                            host.playAgain()
-                        } label: {
-                            Label(host.isVsComputer ? "Rematch" : "Play again", systemImage: "arrow.clockwise")
-                        }
-                        .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 2)))
-                        .disabled(!host.canStart)
-                        if isSolo {
-                            Button {
-                                model.leaveSession()
-                            } label: {
-                                Label("Home", systemImage: "house.fill")
-                            }
-                            .buttonStyle(.bigSecondary)
-                        } else {
-                            Button {
-                                host.returnToLobby()
-                            } label: {
-                                Label("Lobby", systemImage: "person.3.fill")
-                            }
-                            .buttonStyle(.bigSecondary)
-                        }
+                GlassEffectContainer(spacing: AppTheme.Spacing.s) {
+                    // Side by side when both labels fit on one line, stacked otherwise (small phones, big text).
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: AppTheme.Spacing.s) { buttons(host) }
+                        VStack(spacing: AppTheme.Spacing.xs) { buttons(host) }
                     }
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.vertical, AppTheme.Spacing.xs)
         } else {
-            HStack(spacing: 10) {
+            HStack(spacing: AppTheme.Spacing.s) {
                 ProgressView()
-                Text("Waiting for \(session.lobby.host?.name ?? "the host")…")
+                Text("Waiting for \(session.lobby.host?.name ?? "the host") to start the next round\u{2026}")
                     .font(.subheadline.weight(.semibold))
                     .fontDesign(.rounded)
+                    .multilineTextAlignment(.leading)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, AppTheme.Spacing.l)
+            .padding(.vertical, AppTheme.Spacing.s)
+            .frame(maxWidth: .infinity, minHeight: 56)
             .glassEffect(.regular, in: .capsule)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.vertical, AppTheme.Spacing.xs)
+        }
+    }
+
+    @ViewBuilder
+    private func buttons(_ host: HostSession) -> some View {
+        Button {
+            host.playAgain()
+        } label: {
+            Label(host.isVsComputer ? "Rematch" : "Play again", systemImage: "arrow.clockwise")
+                .fixedSize()
+        }
+        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
+        .disabled(!host.canStart)
+        if isSolo {
+            Button {
+                model.leaveSession()
+            } label: {
+                Label("Home", systemImage: "house.fill")
+                    .fixedSize()
+            }
+            .buttonStyle(.bigSecondary)
+        } else {
+            Button {
+                host.returnToLobby()
+            } label: {
+                Label("Change game", systemImage: "square.grid.2x2")
+                    .fixedSize()
+            }
+            .buttonStyle(.bigSecondary)
         }
     }
 }
@@ -157,7 +188,7 @@ private struct PodiumView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: blockHeight(row.rank))
                     .background(Color(paletteIndex: row.colorIndex).gradient.opacity(0.35),
-                                in: .rect(topLeadingRadius: 16, topTrailingRadius: 16))
+                                in: .rect(topLeadingRadius: AppTheme.Radius.small, topTrailingRadius: AppTheme.Radius.small))
                 }
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .combine)
@@ -207,9 +238,16 @@ private struct StandingRowView: View {
                 Text(score).font(.headline).monospacedDigit()
             }
         }
-        .padding(12)
-        .glassEffect(row.isMe ? Glass.regular.tint(Color(paletteIndex: row.colorIndex).opacity(0.3)) : Glass.regular,
-                     in: .rect(cornerRadius: 18))
+        .padding(AppTheme.Spacing.s)
+        // A solid tinted panel (content, not a control), stronger for this player's own row.
+        .background {
+            RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+                .overlay {
+                    RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
+                        .fill(Color(paletteIndex: row.colorIndex).opacity(row.isMe ? 0.25 : 0.08))
+                }
+        }
         .accessibilityElement(children: .combine)
     }
 }

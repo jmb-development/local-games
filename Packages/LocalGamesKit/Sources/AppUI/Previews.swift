@@ -174,6 +174,73 @@ enum PreviewSupport {
     .background { AppBackground() }
 }
 
+/// DEBUG only: every palette color as a primary button, chip-style label and turn banner, plus each game's
+/// accent, so contrast and color identity can be checked at a glance in previews and screenshots.
+public struct StyleGalleryView: View {
+    @State private var bannerTick = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Creates the gallery.
+    public init() {}
+
+    /// The view content.
+    public var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
+                TurnBanner(text: bannerText, isMyTurn: bannerTick % 2 == 0)
+                    .frame(maxWidth: .infinity)
+                    .onTapGesture { bannerTick += 1 }
+                ForEach(0..<PlayerPalette.count, id: \.self) { i in
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(spacing: AppTheme.Spacing.xs) { pair(i) }
+                    } else {
+                        HStack(spacing: AppTheme.Spacing.xs) { pair(i) }
+                    }
+                }
+                Button("Start the game with everyone") {}.buttonStyle(.bigPrimary)
+                Button("Not now") {}.buttonStyle(.bigSecondary)
+                Button("Waiting for Dad…") {}.buttonStyle(.bigPrimary).disabled(true)
+                ForEach(PreviewSupport.galleryGames, id: \.id) { info in
+                    TurnBanner(text: info.id, isMyTurn: true, tint: AppTheme.buttonColor(for: info))
+                }
+            }
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.vertical, AppTheme.Spacing.xl)
+        }
+        .background { AppBackground() }
+        .task {
+            // Swap the banner text quickly, the way fast bot turns do.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(350))
+                bannerTick += 1
+            }
+        }
+    }
+
+    @ViewBuilder private func pair(_ i: Int) -> some View {
+        Button(PlayerTint.name(forIndex: i)) {}
+            .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: i)))
+        Button("Bright") {}
+            .buttonStyle(.bigPrimary(tint: Color(paletteIndex: i)))
+    }
+
+    private var bannerText: String { bannerTick % 2 == 0 ? "Your turn!" : "Waiting for Grandma Jo to play…" }
+}
+
+extension PreviewSupport {
+    /// Stand-ins for every catalog game id (AppUI can't import the games themselves).
+    static var galleryGames: [GameInfo] {
+        GameInfo.accentIndices.keys.sorted().map { id in
+            GameInfo(id: id, title: id, tagline: "", rules: "", symbol: "star", categories: [.party],
+                     minPlayers: 1, maxPlayers: 4, minimumAge: 4, estimatedMinutes: 2)
+        }
+    }
+}
+
+#Preview("Style gallery") {
+    StyleGalleryView()
+}
+
 #Preview("Confetti") {
     ConfettiView()
 }

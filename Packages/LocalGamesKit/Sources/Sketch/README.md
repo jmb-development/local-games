@@ -55,10 +55,11 @@ keeps the banter going.
 `.giveUp` (drawer) and `.guess(String)` (guessers).
 
 `PublicView`: phase and its serial, round / total, drawer, seats, departures, live scores, `secondsLeft` (updated by
-1 s ticks, so a reconnecting phone shows the right time), the blank pattern and tier, the strokes (`liveStrokeID`
-marks the one in progress, `lastStrokeID` the newest id), `inkLeft`, who has solved it, the last 6 feed entries, and
-the round summary during the reveal. `PrivateView`: whether you are drawing, your three choices, the word (drawer, or
-once you have it), and the answer to your last typed guess.
+1 s ticks, so a reconnecting phone shows the right time), the blank pattern and tier, the newest strokes
+(`liveStrokeID` marks the one in progress, `lastStrokeID` the newest id), `inkLeft`, who has solved it, the last 6
+feed entries, and the round summary during the reveal. `PrivateView`: whether you are drawing, your three choices,
+the word (drawer, or once you have it), the answer to your last typed guess, and the settled strokes (`page`).
+`Sketch.Sheet(publicView, privateView)` puts the page back together.
 
 Effects: a heavy haptic for the next drawer, a light one for guessers when drawing starts, success for whoever gets
 it (light for the drawer), warning for a close guess or a revoked award, and announcements for departures.
@@ -74,8 +75,15 @@ it (light for the drawer), warning for a close guess or a revoked award, and ann
   page).
 - The page is capped at 1,800 points and 150 strokes. When it fills, finished strokes are re-simplified with a
   growing tolerance (up to 48 units) before any ink is refused; the toolbar shows the ink running low, and undo or
-  clear frees it. A test scribbles hundreds of long random strokes and checks the public view stays under 16 KB (a second test
-  fills the page with the maximum number of short strokes, eight players and realistic IDs),
-  well inside one 32 KB SharePlay message even after the envelope's base64.
+  clear frees it. A test scribbles hundreds of long random strokes and checks the views stay under 16 KB (a second test
+  fills the page with the maximum number of short strokes, eight players and realistic IDs), well inside one
+  32 KB SharePlay message.
+- Only what changed is re-sent. The host re-sends a view only when its bytes change, so the page is split: the
+  public view carries the newest strokes (the one in progress plus the last few finished, up to about an eighth of
+  the page and at most 200 points or 12 strokes), and the older, settled strokes ride in the private views, which
+  change only when a batch of strokes settles (or on undo, clear or compaction). A chunk's update is about 1 KB
+  instead of the whole drawing (up to about 11 KB) eight times a second; `testDrawingSendsOnlyWhatChanged` measures
+  it. A phone that joins or reconnects gets both views, so it sees the whole page. The private view is sent before
+  the public one, so a stroke that just settled can briefly be in both; `Sheet` shows the settled copy once.
 - `SketchPad` merges the host's page with strokes, undos and clears still in flight, keyed by stroke id (ids rise
   through the whole match), so the drawer's picture never flickers while the host catches up.

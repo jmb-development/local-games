@@ -139,6 +139,25 @@ public enum StandingsFormatter {
         PlayerNameResolver.replacingIDs(in: result.headline, players: players)
     }
 
+    /// The results headline as this device's player sees it: "You win!" when they won outright, otherwise the
+    /// game's own headline (names resolved).
+    public static func headline(for result: GameResult, players: [PlayerInfo], rows: [StandingRow]) -> String {
+        isSoleWinnerMe(rows) ? "You win!" : headline(for: result, players: players)
+    }
+
+    /// The line under `headline(for:players:rows:)`: `personalSummary`, except when this player won outright,
+    /// since the headline already says so.
+    public static func subtitle(_ rows: [StandingRow]) -> String? {
+        isSoleWinnerMe(rows) ? nil : personalSummary(rows)
+    }
+
+    /// True when this device's player is first, nobody shares first place, and there was someone to beat (a solo
+    /// game keeps its own headline, e.g. a time).
+    static func isSoleWinnerMe(_ rows: [StandingRow]) -> Bool {
+        guard rows.count > 1, let mine = rows.first(where: \.isMe), mine.rank == 1 else { return false }
+        return rows.filter { $0.rank == 1 }.count == 1
+    }
+
     /// A short line about this device's player: "You won!", "You tied for 1st!", "You came 3rd", or `nil`
     /// if they are not in the standings.
     public static func personalSummary(_ rows: [StandingRow]) -> String? {

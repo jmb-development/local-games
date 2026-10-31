@@ -7,17 +7,20 @@ import CoreMotion
 #endif
 
 /// Big, simple controls for small hands: hold anywhere on the lower-left or lower-right of the screen to steer
-/// (arrow glyphs show where; a finger can slide across to switch sides), a brake button in the middle (hold
-/// longer to reverse), a tilt-steering toggle and a 2D / 3D view switch.
-/// The car accelerates by itself.
+/// (arrow glyphs show where; a finger can slide across to switch sides) and a brake button in the middle (hold
+/// longer to reverse). The car accelerates by itself. The view and tilt switches live in the HUD by the minimap
+/// (`RaceViewSwitches`), so the bottom of the screen is only for driving.
 struct RaceControls: View {
     @Binding var left: Bool
     @Binding var right: Bool
     @Binding var brake: Bool
-    @Binding var tiltOn: Bool
-    @Binding var is3D: Bool
-    let tiltAvailable: Bool
+    let tiltOn: Bool
     let tint: Color
+    /// Readable text colour on `tint` (black on yellow, white on blue).
+    let onTint: Color
+    /// Arrows to pulse as a nudge (both during the countdown, one while an off-road hint says which way).
+    var pulseLeft = false
+    var pulseRight = false
 
     var body: some View {
         GeometryReader { geo in
@@ -25,39 +28,12 @@ struct RaceControls: View {
                 Spacer(minLength: 0)
                 ZStack(alignment: .bottom) {
                     if !tiltOn {
-                        SteerPad(left: $left, right: $right, tint: tint)
+                        SteerPad(left: $left, right: $right, tint: tint, onTint: onTint,
+                                 pulseLeft: pulseLeft, pulseRight: pulseRight)
                             .transition(.opacity)
                     }
-                    VStack(spacing: 10) {
-                        HStack(spacing: 8) {
-                            Button {
-                                is3D.toggle()
-                            } label: {
-                                Label(is3D ? "3D" : "2D", systemImage: is3D ? "view.3d" : "view.2d")
-                                    .font(.subheadline.weight(.bold))
-                                    .fontDesign(.rounded)
-                                    .padding(.horizontal, 6)
-                            }
-                            .buttonStyle(.glass)
-                            .accessibilityLabel(Text(is3D ? "3D view" : "Top-down view"))
-                            .accessibilityHint(Text("Switch between the 3D chase view and the top-down view"))
-                            if tiltAvailable {
-                                Button {
-                                    tiltOn.toggle()
-                                } label: {
-                                    Label(tiltOn ? "Tilt on" : "Tilt", systemImage: "iphone.radiowaves.left.and.right")
-                                        .font(.subheadline.weight(.bold))
-                                        .fontDesign(.rounded)
-                                        .padding(.horizontal, 6)
-                                }
-                                .buttonStyle(.glass)
-                                .tint(tiltOn ? tint : nil)
-                                .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
-                            }
-                        }
-                        BrakeButton(isPressed: $brake)
-                    }
-                    .padding(.bottom, 20)
+                    BrakeButton(isPressed: $brake)
+                        .padding(.bottom, 20)
                 }
                 .frame(height: max(220, geo.size.height * 0.42))
             }
@@ -66,6 +42,56 @@ struct RaceControls: View {
         .onChange(of: tiltOn) { _, on in
             if on { left = false; right = false }
         }
+    }
+}
+
+/// Two 44 pt glass circles under the minimap: switch between the 3D and top-down views (the icon shows the view a
+/// tap switches *to*), and tilt steering on or off.
+struct RaceViewSwitches: View {
+    @Binding var is3D: Bool
+    @Binding var tiltOn: Bool
+    let tiltAvailable: Bool
+    let tint: Color
+    /// Readable text colour on `tint`.
+    let onTint: Color
+
+    var body: some View {
+        GlassEffectContainer(spacing: 4) {
+            HStack(spacing: 4) {
+                Button {
+                    is3D.toggle()
+                } label: {
+                    Image(systemName: is3D ? "view.2d" : "view.3d")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(.circle)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(Text(is3D ? "Switch to top-down view" : "Switch to 3D view"))
+                if tiltAvailable {
+                    Button {
+                        tiltOn.toggle()
+                    } label: {
+                        Image(systemName: "iphone.gen3.radiowaves.left.and.right")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(tiltOn ? onTint : Color.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(tiltOn ? Glass.regular.tint(tint).interactive() : Glass.regular.interactive(), in: .circle)
+                    .accessibilityLabel(Text("Tilt to steer"))
+                    .accessibilityValue(Text(tiltOn ? "On" : "Off"))
+                    .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
+                    .accessibilityAddTraits(tiltOn ? .isSelected : [])
+                }
+            }
+        }
+        .animation(.snappy, value: is3D)
+        .animation(.snappy, value: tiltOn)
     }
 }
 
@@ -81,6 +107,9 @@ private struct SteerPad: View {
     @Binding var left: Bool
     @Binding var right: Bool
     let tint: Color
+    let onTint: Color
+    let pulseLeft: Bool
+    let pulseRight: Bool
     /// Resets by itself when the touches end *or are cancelled*, so a car can never get stuck steering.
     @GestureState private var touches = SteerTouches()
 
@@ -91,10 +120,12 @@ private struct SteerPad: View {
                 .fill(.clear)
                 .contentShape(.rect)
                 .overlay(alignment: .bottomLeading) {
-                    SteerArrow(systemImage: "arrowshape.left.fill", label: "Steer left", isPressed: $left, tint: tint)
+                    SteerArrow(systemImage: "arrowshape.left.fill", label: "Steer left", isPressed: $left, tint: tint,
+                               onTint: onTint, isPulsing: pulseLeft)
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    SteerArrow(systemImage: "arrowshape.right.fill", label: "Steer right", isPressed: $right, tint: tint)
+                    SteerArrow(systemImage: "arrowshape.right.fill", label: "Steer right", isPressed: $right, tint: tint,
+                               onTint: onTint, isPulsing: pulseRight)
                 }
                 .gesture(
                     SpatialEventGesture()
@@ -112,27 +143,61 @@ private struct SteerPad: View {
     }
 }
 
-/// A glass arrow showing where to steer; lights up while its side is held.
+/// A glass arrow showing where to steer; lights up while its side is held, and pulses a ring when `isPulsing`
+/// (a steady ring with Reduce Motion on).
 private struct SteerArrow: View {
     let systemImage: String
     let label: String
     @Binding var isPressed: Bool
     let tint: Color
+    let onTint: Color
+    let isPulsing: Bool
 
     var body: some View {
         Image(systemName: systemImage)
             .font(.system(size: 36, weight: .bold))
-            .foregroundStyle(isPressed ? Color.white : Color.primary)
+            .foregroundStyle(isPressed ? onTint : Color.primary)
             .frame(width: 88, height: 88)
             .glassEffect(isPressed ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
+            .overlay {
+                if isPulsing && !isPressed {
+                    PulseRing(color: tint)
+                        .transition(.opacity)
+                }
+            }
             .scaleEffect(isPressed ? 0.9 : 1)
             .padding(20)
             .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
+            .animation(.snappy, value: isPulsing)
             .sensoryFeedback(.impact(weight: .light), trigger: isPressed) { _, new in new }
             .accessibilityElement()
             .accessibilityLabel(Text(label))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { isPressed.toggle() }
+    }
+}
+
+/// A ring that swells and fades on repeat, drawing the eye to a control. Holds still with Reduce Motion on.
+private struct PulseRing: View {
+    let color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var expanded = false
+
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(color, lineWidth: 4)
+            if !reduceMotion {
+                Circle()
+                    .strokeBorder(color, lineWidth: 4)
+                    .scaleEffect(expanded ? 1.35 : 1)
+                    .opacity(expanded ? 0 : 0.9)
+            }
+        }
+        .allowsHitTesting(false)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1).repeatForever(autoreverses: false)) { expanded = true }
+        }
     }
 }
 

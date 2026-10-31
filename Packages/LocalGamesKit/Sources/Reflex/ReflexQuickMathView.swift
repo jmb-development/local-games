@@ -12,7 +12,7 @@ struct ReflexQuickMathView: View {
     @State private var picked: Int?
     @State private var appeared = false
 
-    /// Bright, distinct button colours that all carry white text well.
+    /// Bright, distinct button colors that all carry white text well.
     private static let buttonPalette = [1, 4, 6, 7]
 
     var body: some View {

@@ -2,8 +2,8 @@ import Foundation
 import GameCore
 
 /// The drawer's side of the page: strokes drawn on this phone show at once, while their chunks stream to the
-/// host. Merges the host's page (public view) with local strokes the host hasn't confirmed yet, and with undos and
-/// clears still on their way. Pure logic (no SwiftUI), so it is tested on Linux.
+/// host. Merges the host's page (`Sketch.Sheet`, from both views) with local strokes the host hasn't confirmed
+/// yet, and with undos and clears still on their way. Pure logic (no SwiftUI), so it is tested on Linux.
 public struct SketchPad: Sendable {
     /// Chunks go out at most this often while the finger moves.
     public static let sendInterval: TimeInterval = 0.12
@@ -40,8 +40,8 @@ public struct SketchPad: Sendable {
     // MARK: Drawing
 
     /// Starts a stroke at `point` and returns the chunk to send now.
-    public mutating func begin(at point: SketchPoint, view: Sketch.PublicView, now: Date) -> StrokeChunk {
-        let id = max(nextID, view.lastStrokeID + 1)
+    public mutating func begin(at point: SketchPoint, page: Sketch.Sheet, now: Date) -> StrokeChunk {
+        let id = max(nextID, page.lastStrokeID + 1)
         nextID = id + 1
         current = id
         let usedInk: SketchInk = erasing ? .eraser : ink
@@ -91,16 +91,16 @@ public struct SketchPad: Sendable {
     // MARK: Undo / clear
 
     /// The stroke to remove for an undo (the top one shown), marked hidden here. Nil when the page is blank.
-    public mutating func undo(view: Sketch.PublicView) -> Int? {
-        guard current == nil, let top = strokes(view).last else { return nil }
+    public mutating func undo(page: Sketch.Sheet) -> Int? {
+        guard current == nil, let top = strokes(page).last else { return nil }
         hidden.insert(top.id)
         local[top.id] = nil
         return top.id
     }
 
     /// Clears the page here. Returns false when nothing was on it.
-    public mutating func clear(view: Sketch.PublicView) -> Bool {
-        guard current == nil, !strokes(view).isEmpty else { return false }
+    public mutating func clear(page: Sketch.Sheet) -> Bool {
+        guard current == nil, !strokes(page).isEmpty else { return false }
         clearedBelow = nextID
         local = [:]
         hidden = []
@@ -110,33 +110,33 @@ public struct SketchPad: Sendable {
     // MARK: Merging with the host
 
     /// What the canvas shows: the host's strokes, with this phone's newer copies on top, minus pending undos.
-    public func strokes(_ view: Sketch.PublicView) -> [SketchStroke] {
-        var out = view.strokes.filter { $0.id >= clearedBelow && !hidden.contains($0.id) && local[$0.id] == nil }
+    public func strokes(_ page: Sketch.Sheet) -> [SketchStroke] {
+        var out = page.strokes.filter { $0.id >= clearedBelow && !hidden.contains($0.id) && local[$0.id] == nil }
         out += local.values.filter { $0.id >= clearedBelow && !hidden.contains($0.id) }
         out.sort { $0.id < $1.id }
         return out
     }
 
     /// Drops local copies the host has finished (or dropped) and undos it has applied.
-    public mutating func reconcile(with view: Sketch.PublicView) {
-        let onHost = Set(view.strokes.map(\.id))
+    public mutating func reconcile(with page: Sketch.Sheet) {
+        let onHost = Set(page.strokes.map(\.id))
         for id in Array(local.keys) where id != current {
-            let finishedOnHost = onHost.contains(id) && view.liveStrokeID != id
-            let droppedByHost = id <= view.lastStrokeID && !onHost.contains(id)
+            let finishedOnHost = onHost.contains(id) && page.liveStrokeID != id
+            let droppedByHost = id <= page.lastStrokeID && !onHost.contains(id)
             if finishedOnHost || droppedByHost { local[id] = nil }
         }
         // An undone stroke stays hidden while the host still shows it, or hasn't even seen it yet.
-        hidden = hidden.filter { onHost.contains($0) || $0 > view.lastStrokeID }
+        hidden = hidden.filter { onHost.contains($0) || $0 > page.lastStrokeID }
         // The clear has landed once the host has seen every stroke drawn before it and shows none of them.
-        if clearedBelow > 0, view.lastStrokeID >= clearedBelow - 1, view.strokes.allSatisfy({ $0.id >= clearedBelow }) {
+        if clearedBelow > 0, page.lastStrokeID >= clearedBelow - 1, page.strokes.allSatisfy({ $0.id >= clearedBelow }) {
             clearedBelow = 0
         }
-        nextID = max(nextID, view.lastStrokeID + 1)
+        nextID = max(nextID, page.lastStrokeID + 1)
     }
 
     /// The host refused something: forget local strokes it never took, so nothing lingers.
-    public mutating func dropUnconfirmed(view: Sketch.PublicView) {
-        let onHost = Set(view.strokes.map(\.id))
+    public mutating func dropUnconfirmed(page: Sketch.Sheet) {
+        let onHost = Set(page.strokes.map(\.id))
         for id in Array(local.keys) where id != current && !onHost.contains(id) { local[id] = nil }
     }
 }

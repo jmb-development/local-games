@@ -20,17 +20,17 @@ public struct ToastOverlay: View {
     /// The view content.
     public var body: some View {
         let shown = Array(session.toasts.suffix(queue.maxVisible))
-        VStack(spacing: 8) {
+        VStack(spacing: AppTheme.Spacing.xs) {
             ForEach(shown) { toast in
                 ToastBubble(toast: toast, text: PlayerNameResolver.replacingIDs(in: toast.message, players: players))
                     .onTapGesture { session.dismissToast(toast.id) }
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, AppTheme.Spacing.gutter)
         .padding(.top, 4)
         .frame(maxWidth: .infinity)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: shown)
+        .animation(.snappy, value: shown)
         .sensoryFeedback(trigger: latestErrorID) { old, new -> SensoryFeedback? in
             (new ?? 0) > (old ?? 0) ? SensoryFeedback.error : nil
         }
@@ -57,16 +57,16 @@ private struct ToastBubble: View {
 
     var body: some View {
         let isError = toast.style == .error
-        HStack(spacing: 10) {
-            Image(systemName: isError ? "exclamationmark.triangle.fill" : "sparkles")
+        HStack(spacing: AppTheme.Spacing.s) {
+            Image(systemName: toast.resolvedSymbol)
                 .foregroundStyle(isError ? Color(paletteIndex: 0) : AppTheme.accent)
             Text(text)
                 .font(.subheadline.weight(.semibold))
                 .fontDesign(.rounded)
                 .multilineTextAlignment(.leading)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.s)
         .glassEffect(isError ? Glass.regular.tint(Color(paletteIndex: 0).opacity(0.25)) : Glass.regular, in: .capsule)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)

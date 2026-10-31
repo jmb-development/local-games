@@ -15,7 +15,7 @@ extension Reflex: GameUI {
 
 #if os(iOS)
 /// The Reflex screen: player strip, round header with a countdown and a "what now" banner on top; the current
-/// phase (intro card, micro-game, results, final scores) fills the rest on a backdrop in the micro-game's colour.
+/// phase (intro card, micro-game, results, final scores) fills the rest on a backdrop in the micro-game's color.
 /// Rejected actions are toasted globally by `SessionContainerView`, so this view never shows `lastError`.
 struct ReflexView: View {
     let context: GameViewContext<Reflex>
@@ -41,7 +41,8 @@ struct ReflexView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                // Green Light's card runs down to the home indicator (the whole screen is the button).
+                .padding(.bottom, isFullBleed(view) ? 0 : 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background { ReflexBackdrop(game: view.game, phase: view.phase, isLive: view.isLive) }
@@ -57,6 +58,10 @@ struct ReflexView: View {
     private func answer(_ action: Reflex.Action) {
         guard let liveAt else { return context.send(action) }
         context.send(.timed(action, reaction: ProcessInfo.processInfo.systemUptime - liveAt))
+    }
+
+    private func isFullBleed(_ view: Reflex.PublicView) -> Bool {
+        view.phase == .play && view.game == .greenLight
     }
 
     /// Identity of the main content: a new round or phase swaps the whole card with a transition.
@@ -88,7 +93,7 @@ struct ReflexView: View {
         case let .quickMath(question, options, _)?:
             ReflexQuickMathView(question: question, options: options, status: status) { answer(.choose($0)) }
         case let .colourWord(card)?:
-            ReflexColourWordView(card: card, status: status) { answer(.choose($0)) }
+            ReflexColorWordView(card: card, status: status) { answer(.choose($0)) }
         case .tapFrenzy?:
             ReflexTapFrenzyView(isLive: view.isLive,
                                 duration: view.phaseDuration ?? Reflex.MicroGame.tapFrenzy.playSeconds,
@@ -106,7 +111,7 @@ struct ReflexView: View {
     }
 }
 
-/// Full-screen wash in the micro-game's colour (red/green for Green Light), over the app background.
+/// Full-screen wash in the micro-game's color (red/green for Green Light), over the app background.
 struct ReflexBackdrop: View {
     let game: Reflex.MicroGame
     let phase: Reflex.Phase
@@ -128,7 +133,7 @@ struct ReflexBackdrop: View {
     }
 }
 
-/// Big floating chip once I'm done this round: "✓ 1st!" or "✗ Out".
+/// Big floating chip once I'm done this round: "1st!" with a crown or check, or "Out this round" with an xmark.
 struct ReflexOutcomeChip: View {
     let status: Reflex.RoundStatus
     let game: Reflex.MicroGame

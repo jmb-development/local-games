@@ -33,18 +33,20 @@ struct WhoSaidItView: View {
         let me = context.privateView
         GameScaffold {
             WhoSaidItTopBar(context: context, phaseStart: phaseStart, compact: composerFocused)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         } table: {
-            ViewThatFits(in: .vertical) {
+            // Always scrollable: at large text sizes the stage is taller than the space above the answer box,
+            // and nothing may sit under the bottom bar. It only bounces when it actually overflows.
+            ScrollView {
                 paddedStage(view.phase)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                ScrollView {
-                    paddedStage(view.phase)
-                }
-                .scrollIndicators(.hidden)
-                .scrollDismissesKeyboard(.interactively)
             }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            .scrollEdgeEffectStyle(.hard, for: .bottom)
         } hand: {
             actionBar(view: view, me: me)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .background { AppBackground(subtle: true) }
         .animation(.smooth(duration: 0.4), value: view.phase)
@@ -166,21 +168,20 @@ struct WhoSaidItView: View {
     }
 
     private func nextButton(view: WhoSaidIt.PublicView, me: WhoSaidIt.PrivateView) -> some View {
-        let tint = Color(paletteIndex: WhoSaidIt.phaseAccent(view.phase))
         let lastRound = view.phase == .roundEnd && view.round + 1 == view.roundCount
         let title = view.phase == .roundEnd ? (lastRound ? "Final round" : "Next round") : "Next"
         return Button {
             send(.ready)
         } label: {
             if me.isReady {
-                Label(WhoSaidIt.statusLine(view, me), systemImage: "checkmark")
+                Label { SwapText(WhoSaidIt.statusLine(view, me, name: context.name)) } icon: { Image(systemName: "checkmark") }
             } else if isSending {
                 HStack(spacing: 8) { ProgressView(); Text(title) }
             } else {
                 Label(title, systemImage: "arrow.right")
             }
         }
-        .buttonStyle(.bigPrimary(tint: tint))
+        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: WhoSaidIt.phaseAccent(view.phase))))
         .disabled(me.isReady || isSending)
     }
 }
@@ -201,6 +202,25 @@ struct AnswerComposer: View {
         let cleaned = AnswerText.sanitize(draft)
         composerBody(cleaned: cleaned)
             .onChange(of: suggestions) { showsIdeas = false }
+    }
+
+    private var skipButton: some View {
+        Button("Skip", action: onSkip)
+            .buttonStyle(.bigSecondary)
+            .disabled(isSending)
+            .accessibilityHint(Text("Sit this prompt out. You still guess."))
+    }
+
+    private var sendButton: some View {
+        Button(action: onSend) {
+            if isSending {
+                HStack(spacing: AppTheme.Spacing.xs) { ProgressView(); Text("Send") }
+            } else {
+                Label("Send", systemImage: "paperplane.fill")
+            }
+        }
+        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: WhoSaidIt.phaseAccent(.writing))))
+        .disabled(AnswerText.sanitize(draft).isEmpty || isSending)
     }
 
     @ViewBuilder
@@ -258,25 +278,19 @@ struct AnswerComposer: View {
                     .foregroundStyle(draft.count >= WhoSaidIt.maxAnswerLength ? Color(paletteIndex: 0) : .secondary)
                     .accessibilityLabel(Text("\(draft.count) of \(WhoSaidIt.maxAnswerLength) characters"))
             }
-            .padding(.horizontal, 18)
-            .frame(minHeight: 50)
+            .padding(.horizontal, AppTheme.Spacing.l)
+            .frame(minHeight: 56)
             .glassEffect(.regular, in: .capsule)
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 12) {
-                    Button("Skip", action: onSkip)
-                        .buttonStyle(.bigSecondary)
-                        .frame(maxWidth: 120)
-                        .disabled(isSending)
-                        .accessibilityHint(Text("Sit this prompt out. You still guess."))
-                    Button(action: onSend) {
-                        if isSending {
-                            HStack(spacing: 8) { ProgressView(); Text("Send") }
-                        } else {
-                            Label("Send", systemImage: "paperplane.fill")
-                        }
+            GlassEffectContainer(spacing: AppTheme.Spacing.s) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: AppTheme.Spacing.s) {
+                        skipButton.frame(maxWidth: 120)
+                        sendButton
                     }
-                    .buttonStyle(.bigPrimary(tint: Color(paletteIndex: WhoSaidIt.phaseAccent(.writing))))
-                    .disabled(cleaned.isEmpty || isSending)
+                    VStack(spacing: AppTheme.Spacing.xs) {
+                        sendButton
+                        skipButton
+                    }
                 }
             }
         }
@@ -301,15 +315,14 @@ struct WhoSaidItTopBar: View {
             if !compact {
                 PlayerStrip(players: context.players, current: nil, badges: badges(view), me: context.me)
                     .transition(.move(edge: .top).combined(with: .opacity))
-                Text(WhoSaidIt.phaseTitle(view).uppercased())
+                SwapText(WhoSaidIt.phaseTitle(view).uppercased())
                     .font(.caption.weight(.heavy))
                     .fontDesign(.rounded)
                     .foregroundStyle(.secondary)
-                    .contentTransition(.opacity)
             }
             HStack(spacing: 10) {
-                TurnBanner(text: WhoSaidIt.statusLine(view, me), isMyTurn: WhoSaidIt.needsAction(view, me),
-                           tint: Color(paletteIndex: WhoSaidIt.phaseAccent(view.phase)),
+                TurnBanner(text: WhoSaidIt.statusLine(view, me, name: context.name), isMyTurn: WhoSaidIt.needsAction(view, me),
+                           tint: Color(buttonPaletteIndex: WhoSaidIt.phaseAccent(view.phase)),
                            systemImage: WhoSaidIt.phaseSymbol(view.phase))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if view.phase != .gameOver && view.phaseDuration > 0 {
@@ -318,10 +331,10 @@ struct WhoSaidItTopBar: View {
                         .id(view.phaseSerial)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, AppTheme.Spacing.gutter)
         }
-        .padding(.top, compact ? 8 : 0)
-        .padding(.bottom, 8)
+        .padding(.top, compact ? AppTheme.Spacing.xs : 0)
+        .padding(.bottom, AppTheme.Spacing.xs)
     }
 
     private func badges(_ view: WhoSaidIt.PublicView) -> [PlayerID: String] {

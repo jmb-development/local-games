@@ -250,15 +250,17 @@ public enum Minefield: GameDefinition {
         title: "Minefield",
         tagline: "Bury mines and treasure, then keep a straight face while your friends dig. Best on a call.",
         rules: """
-        Each round one player is the Planter. They have 90 seconds to secretly bury the mines (the count is shown) and one treasure. Tap Surprise me to fill the rest at random, then Lock in. Everyone else is a Sweeper.
+        One player hides, everyone else digs. Each round someone new is the Planter.
 
-        The game digs one safe starting tile for free. Each sweeper has 2 lives (3 in a two-player game). Sweepers take turns: tap a tile to point at it (the Planter sees where you point, live, so watch their face and listen), then tap it again or press Dig. A safe tile shows how many mines touch it, including diagonals, and sparkles if the treasure is right next to it.
+        Planter: you have 90 seconds to bury the mines (the count is shown) and one treasure. Tap Surprise me to fill the rest at random, then Lock in. While the others dig, you see where they point. Keep a straight face!
 
-        The sweeper who digs up the treasure scores it. It is worth 12, minus one for every safe tile dug this round, never less than 3, and the Planter scores whatever it lost. Digging a mine costs a life and pays the Planter 2. When every sweeper is out of lives the round ends and the Planter scores 5 for keeping the treasure.
+        Everyone else takes turns digging. Tap a tile to point at it, then tap it again or press Dig. The game digs one safe tile to start you off. A number shows how many mines touch that tile, diagonals too. A sparkle means the treasure is right next to it.
 
-        Each turn lasts 60 seconds. If time runs out, the tile you are pointing at is dug; let it run out twice in a row without pointing and the game digs for you.
+        Find the treasure to score it. It starts at 12 points and drops by 1 for every safe tile dug, never below 3, and the Planter scores what it lost. A mine costs you a life (you have 2, or 3 with two players) and gives the Planter 2. If every digger runs out of lives, the Planter scores 5.
 
-        Use pencil marks to flag tiles you suspect, and talk it over: bluffing is allowed. Everyone plants once (twice each with two players). Most points wins.
+        Each turn lasts 60 seconds. If time runs out, the tile you are pointing at is dug.
+
+        Tap Flag to mark tiles you think hide a mine, and talk it over: bluffing is allowed. Everyone plants once (twice each with two players). Most points wins.
         """,
         symbol: "flag.2.crossed.fill",
         categories: [.party, .board],

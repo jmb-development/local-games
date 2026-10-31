@@ -18,9 +18,9 @@ struct SketchPaper: View {
             for stroke in strokes { Self.draw(stroke, in: &context, side: side) }
         }
         .background(Color.white)
-        .clipShape(.rect(cornerRadius: 20))
+        .clipShape(.rect(cornerRadius: AppTheme.Radius.card))
         .overlay {
-            RoundedRectangle(cornerRadius: 20).strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.card).strokeBorder(Color.black.opacity(0.08), lineWidth: 1)
         }
         .aspectRatio(1, contentMode: .fit)
     }
@@ -38,22 +38,30 @@ struct SketchPaper: View {
                          with: shading)
             return
         }
-        context.stroke(smoothPath(points), with: shading,
+        context.stroke(smoothPath(points, cornerRadius: max(width, side * 0.025)), with: shading,
                        style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
     }
 
-    /// A curve through the midpoints of consecutive points, with the points as control points: smooth corners
-    /// from few points (the host simplifies strokes).
-    static func smoothPath(_ points: [CGPoint]) -> Path {
+    /// Straight runs joined by small rounded corners. Each corner is rounded over at most `cornerRadius` (or half
+    /// the shorter neighbouring segment), so a densely sampled curve stays smooth while a few simplified points
+    /// (the host simplifies strokes) keep their shape: a square stays a square, it doesn't melt into a blob.
+    static func smoothPath(_ points: [CGPoint], cornerRadius: CGFloat = 10) -> Path {
         var path = Path()
         path.move(to: points[0])
         guard points.count > 2 else {
             path.addLine(to: points[points.count - 1])
             return path
         }
+        func toward(_ from: CGPoint, _ to: CGPoint, _ distance: CGFloat) -> CGPoint {
+            let dx = to.x - from.x, dy = to.y - from.y
+            let length = max((dx * dx + dy * dy).squareRoot(), 0.0001)
+            let t = min(distance, length / 2) / length
+            return CGPoint(x: from.x + dx * t, y: from.y + dy * t)
+        }
         for i in 1..<(points.count - 1) {
-            let mid = CGPoint(x: (points[i].x + points[i + 1].x) / 2, y: (points[i].y + points[i + 1].y) / 2)
-            path.addQuadCurve(to: mid, control: points[i])
+            let corner = points[i]
+            path.addLine(to: toward(corner, points[i - 1], cornerRadius))
+            path.addQuadCurve(to: toward(corner, points[i + 1], cornerRadius), control: corner)
         }
         path.addLine(to: points[points.count - 1])
         return path
@@ -164,7 +172,7 @@ struct SketchToolbar: View {
                 .disabled(!canUndo)
                 .accessibilityLabel(Text("Clear the page"))
                 Button(action: onGiveUp) {
-                    Image(systemName: "flag.fill")
+                    Image(systemName: "eye.fill")
                 }
                 .accessibilityLabel(Text("Give up and show the word"))
             }

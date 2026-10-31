@@ -30,16 +30,16 @@ final class SessionLobbyTests: XCTestCase {
 
     func testStartRefusedWithTooFewOrTooManyPlayers() async {
         let alone = Table(clients: 0)
-        XCTAssertEqual(alone.host.startBlockedReason, "Pick a game")
+        XCTAssertEqual(alone.host.startBlockedReason, "Choose a game to start")
         alone.host.selectGame("tic-tac-toe")
         XCTAssertFalse(alone.host.canStart)
-        XCTAssertEqual(alone.host.startBlockedReason, "Tic-Tac-Toe needs at least 2 players")
+        XCTAssertEqual(alone.host.startBlockedReason, "Waiting for 1 more player. Friends can join, or add a computer player.")
         XCTAssertFalse(alone.host.startGame())
         XCTAssertEqual(alone.host.phase, .lobby)
 
         let crowd = Table(clients: 2)
         crowd.host.selectGame("tic-tac-toe")
-        XCTAssertEqual(crowd.host.startBlockedReason, "Tic-Tac-Toe allows at most 2 players")
+        XCTAssertEqual(crowd.host.startBlockedReason, "Tic-Tac-Toe is for up to 2 players. Remove someone or pick another game.")
         XCTAssertFalse(crowd.host.startGame())
         XCTAssertTrue(crowd.clients.allSatisfy { $0.phase == .lobby })
         crowd.clients[1].leave()
@@ -51,7 +51,7 @@ final class SessionLobbyTests: XCTestCase {
         let victim = t.clients[1]
         t.host.kick(victim.me.id)
         XCTAssertEqual(victim.phase, .disconnected)
-        XCTAssertEqual(victim.connectionError, "The host removed you from the session")
+        XCTAssertEqual(victim.connectionError, "You were removed from the game")
         XCTAssertEqual(t.host.lobby.players.count, 2)
         XCTAssertEqual(t.clients[0].lobby.players.count, 2)
         XCTAssertTrue(t.clients[0].toasts.contains { $0.message == "\(victim.me.name) left" })
@@ -127,9 +127,9 @@ final class SessionLobbyTests: XCTestCase {
         let clone = ClientSession(transport: net[2], me: people[1], games: allTestGames)
         XCTAssertTrue(first.hasJoined)
         XCTAssertEqual(clone.phase, .disconnected)
-        XCTAssertEqual(clone.connectionError, "Someone with the same player ID is already in this session")
+        XCTAssertEqual(clone.connectionError, "You're already in this game on another phone.")
         let late = ClientSession(transport: net[3], me: people[2], games: allTestGames)
-        XCTAssertEqual(late.connectionError, "This session is full")
+        XCTAssertEqual(late.connectionError, "This game is full")
         XCTAssertEqual(host.lobby.players.count, 2)
     }
 
@@ -164,7 +164,7 @@ final class SessionLobbyTests: XCTestCase {
         XCTAssertFalse(client.hasJoined)
         net.disconnect(net[0])
         XCTAssertEqual(client.phase, .disconnected)
-        XCTAssertEqual(client.connectionError, "Couldn't join the host")
+        XCTAssertEqual(client.connectionError, "Couldn't join the game")
     }
 
     func testPingMeasuresRoundTrips() async {

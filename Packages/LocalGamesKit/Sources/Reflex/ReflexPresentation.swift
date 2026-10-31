@@ -65,16 +65,16 @@ public enum SimonSchedule {
 
 /// Words for the screens, kept out of SwiftUI so they can be tested.
 public enum ReflexText {
-    /// "Red", "Blue", … for a palette index (shared with AppUI's colour names).
+    /// "Red", "Blue", … for a palette index (shared with AppUI's color names).
     public static func colourName(_ paletteIndex: Int) -> String { PlayerTint.name(forIndex: paletteIndex) }
 
     /// The banner under the header: what is happening and what I can do now.
     public static func banner(_ view: Reflex.PublicView, status: Reflex.RoundStatus) -> (text: String, canAct: Bool) {
         switch view.phase {
         case .intro:
-            return ("Get ready… \(view.game.title) is next", false)
+            return ("Read the rules — starting soon", false)
         case .results:
-            return (view.isFinalRound ? "Final scores!" : "Round \(view.round) results", false)
+            return (view.isFinalRound ? "Final results" : "Round \(view.round) results", false)
         case .finished:
             return ("Game over", false)
         case .play:
@@ -95,9 +95,9 @@ public enum ReflexText {
         case .greenLight: return view.isLive ? "GO! Tap now!" : "Wait for green…"
         case .oddOneOut: return "Find the odd one out!"
         case .quickMath: return "Tap the right answer!"
-        case .colourWord: return "Tap the colour of the INK!"
+        case .colourWord: return "Tap the color of the INK!"
         case .tapFrenzy: return "Tap! Tap! Tap!"
-        case .simon: return view.isLive ? "Your turn — repeat the colours!" : "Watch the colours…"
+        case .simon: return view.isLive ? "Your turn — repeat the colors!" : "Watch the colors…"
         }
     }
 
@@ -116,18 +116,20 @@ public enum ReflexText {
         }
     }
 
-    /// A Simon pad (palette 0–3: red, blue, green, yellow) as a colour name, for the results reveal.
+    /// A Simon pad (palette 0–3: red, blue, green, yellow) as a color name, for the results reveal.
     public static func simonColourName(_ pad: Int) -> String {
         (0..<Reflex.simonPadCount).contains(pad) ? colourName(pad) : "Grey"
     }
 
-    /// Badge on the player strip: points, plus ✓ / ✗ during play.
-    public static func badge(_ line: Reflex.ScoreLine) -> String {
+    /// Badge on the player strip: points, plus a checkmark / xmark symbol during play (drawn as an SF Symbol)
+    /// and the same said out loud for VoiceOver.
+    public static func badge(_ line: Reflex.ScoreLine) -> (text: String, symbol: String?, spoken: String) {
         let points = "\(line.points) pt\(line.points == 1 ? "" : "s")"
+        let said = "\(line.points) point\(line.points == 1 ? "" : "s")"
         switch line.mark {
-        case .answered?: return "✓ \(points)"
-        case .out?: return "✗ \(points)"
-        case nil: return points
+        case .answered?: return (points, "checkmark", "answered, \(said)")
+        case .out?: return (points, "xmark", "out, \(said)")
+        case nil: return (points, nil, said)
         }
     }
 

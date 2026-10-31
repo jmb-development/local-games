@@ -83,8 +83,8 @@ final class ReflexMicroGameTests: ReflexTestCase {
     func testColourWordInkIsTheAnswerNotTheWord() throws {
         var sim = try simInPlay(.colourWord, players: 2)
         guard case let .colourWord(card)? = sim.publicView().challenge else { return XCTFail() }
-        assertThrows("one of the colours") { try sim.send(.choose(4), as: sim[0]) }
-        assertThrows("one of the colours") { try sim.send(.choose(-1), as: sim[0]) }
+        assertThrows("one of the colors") { try sim.send(.choose(4), as: sim[0]) }
+        assertThrows("one of the colors") { try sim.send(.choose(-1), as: sim[0]) }
         let wordIndex = try XCTUnwrap(card.options.firstIndex(of: card.word))
         try sim.send(.choose(wordIndex), as: sim[0])                 // fell for the word
         XCTAssertEqual(sim.privateView(for: sim[0]).status, .out)
@@ -162,13 +162,13 @@ final class ReflexMicroGameTests: ReflexTestCase {
         guard case let .simon(sequence)? = sim.publicView().challenge else { return XCTFail() }
         XCTAssertTrue(Reflex.simonLength.contains(sequence.count))
         XCTAssertEqual(sim.publicView().phaseDuration, Reflex.simonWatchSeconds(count: sequence.count))
-        assertThrows("Watch the colours first") { try sim.send(.sequence(sequence), as: sim[0]) }
+        assertThrows("Watch the colors first") { try sim.send(.sequence(sequence), as: sim[0]) }
 
         try sim.fireScheduledTick()
         XCTAssertTrue(sim.publicView().isLive)
-        assertThrows("Tap all \(sequence.count) colours") { try sim.send(.sequence(Array(sequence.dropLast())), as: sim[0]) }
+        assertThrows("Tap all \(sequence.count) colors") { try sim.send(.sequence(Array(sequence.dropLast())), as: sim[0]) }
         assertThrows("Tap all") { try sim.send(.sequence(sequence + [0]), as: sim[0]) }
-        assertThrows("Simon's colours") { try sim.send(.sequence(sequence.map { _ in 4 }), as: sim[0]) }
+        assertThrows("Simon's colors") { try sim.send(.sequence(sequence.map { _ in 4 }), as: sim[0]) }
         XCTAssertEqual(sim.privateView(for: sim[0]).status, .waiting, "malformed input never knocks you out")
 
         try sim.send(wrongAction(sim)!, as: sim[0])

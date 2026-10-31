@@ -16,6 +16,57 @@ import Observation
 @MainActor
 @Observable
 public final class ClientSession: PlaySession {
+    /// Why a client's session ended, so the UI can say what happened and what to do next.
+    public enum EndReason: Equatable, Sendable {
+        /// The host ended the game for everyone.
+        case hostEnded
+        /// The host removed this player.
+        case removed
+        /// The link to the host dropped and did not come back.
+        case lostConnection
+        /// This phone and the host run different versions of the app.
+        case versionMismatch
+        /// No seat was free.
+        case full
+        /// Anything else, with the text to show.
+        case other(String)
+
+        /// The text for `connectionError`, also sent by the host as the `kicked` reason.
+        public var message: String {
+            switch self {
+            case .hostEnded: return "The host ended the session"   // wording kept: older phones show it as is
+            case .removed: return "You were removed from the game"
+            case .lostConnection: return "Lost connection to the host"
+            case .versionMismatch:
+                return "This phone and the host run different versions of Local Games. Update both to play together."
+            case .full: return "This game is full"
+            case let .other(text): return text
+            }
+        }
+
+        /// Sent when a phone joins with a player ID that is already playing.
+        public static let alreadyJoinedMessage = "You're already in this game on another phone."
+
+        /// Reads a host's `kicked` reason, including the wording older hosts used.
+        public init(kickReason reason: String) {
+            switch reason {
+            case EndReason.hostEnded.message, "The host ended the game": self = .hostEnded
+            case EndReason.removed.message, "The host removed you from the session": self = .removed
+            case EndReason.full.message, "This session is full": self = .full
+            case EndReason.versionMismatch.message: self = .versionMismatch
+            default: self = .other(reason)
+            }
+        }
+    }
+
+    /// Toast text when `name`'s phone drops mid-match.
+    nonisolated public static func lostConnectionToast(_ name: String) -> String {
+        "\(name) lost connection. Waiting for them to come back…"
+    }
+
+    /// Toast text when `name` is back after losing connection.
+    nonisolated public static func backToast(_ name: String) -> String { "\(name) is back" }
+
     /// This player (colour updated from the host's lobby).
     public private(set) var me: PlayerInfo
     /// Always false.
@@ -27,7 +78,9 @@ public final class ClientSession: PlaySession {
     /// Current phase. Starts in `.lobby` with `hasJoined == false` until the host's welcome arrives.
     public private(set) var phase: SessionPhase = .lobby
     /// Why the session ended (kicked, host left, version mismatch); `nil` after a normal `leave()`.
-    public private(set) var connectionError: String?
+    public var connectionError: String? { endReason?.message }
+    /// Why the session ended, as a case the UI can word; `nil` after a normal `leave()`.
+    public private(set) var endReason: EndReason?
     /// True once the host accepted us.
     public private(set) var hasJoined = false
     /// Last measured round-trip time to the host (seconds), from `pingHost()`.
@@ -92,7 +145,7 @@ public final class ClientSession: PlaySession {
     public func leave() {
         guard !hasLeft else { return }
         if let host = hostPeer, hasJoined, !isReconnecting { send(.goodbye, to: host) }
-        end(error: nil, flush: true)
+        end(nil, flush: true)
     }
 
     /// Removes a toast.
@@ -132,7 +185,7 @@ public final class ClientSession: PlaySession {
                 if self.hasJoined, self.reconnectGrace > 0 {
                     self.beginReconnecting(to: peer)
                 } else {
-                    self.end(error: self.hasJoined ? "Lost connection to the host" : "Couldn't join the host")
+                    self.end(self.hasJoined ? .lostConnection : .other("Couldn't join the game"))
                 }
             case let .message(data, from: peer):
                 self.receive(data, from: peer)
@@ -152,7 +205,7 @@ public final class ClientSession: PlaySession {
             message = try WireCodec.decode(data)
         } catch WireError.versionMismatch {
             if hostPeer == nil || hostPeer == peer {
-                end(error: "This phone and the host run different versions of Local Games. Update both to play together.")
+                end(.versionMismatch)
             }
             return
         } catch {
@@ -176,7 +229,7 @@ public final class ClientSession: PlaySession {
         case let .lobby(state):
             applyLobby(state)
         case let .kicked(reason):
-            end(error: reason)
+            end(EndReason(kickReason: reason))
         case let .startGame(gameID, _, players):
             startMatch(gameID: gameID, players: players)
         case let .initialViews(pub, priv, seq):
@@ -218,8 +271,17 @@ public final class ClientSession: PlaySession {
     private func applyLobby(_ state: LobbyState) {
         if hasJoined, !lobby.players.isEmpty {
             let remaining = Set(state.players.map(\.id))
+            let wasAway = Set(lobby.awayPlayerIDs), isAway = Set(state.awayPlayerIDs)
             for p in lobby.players where p.id != me.id && !remaining.contains(p.id) {
-                feedback.toast("\(p.name) left")
+                feedback.toast("\(p.name) left", symbol: ToastSymbol.left)
+            }
+            for p in state.players where p.id != me.id {
+                let id = p.id.rawValue
+                if isAway.contains(id), !wasAway.contains(id) {
+                    feedback.toast(Self.lostConnectionToast(p.name), symbol: ToastSymbol.lostConnection)
+                } else if wasAway.contains(id), !isAway.contains(id) {
+                    feedback.toast(Self.backToast(p.name), symbol: ToastSymbol.back)
+                }
             }
         }
         lobby = state
@@ -290,7 +352,7 @@ public final class ClientSession: PlaySession {
             guard !Task.isCancelled, let self else { return }
             self.pump.perform { [weak self] in
                 guard let self, self.isReconnecting, !self.hasLeft else { return }
-                self.end(error: "Lost connection to the host")
+                self.end(.lostConnection)
             }
         }
     }
@@ -318,13 +380,13 @@ public final class ClientSession: PlaySession {
         onEffect?(effect)
     }
 
-    private func end(error: String?, flush: Bool = false) {
+    private func end(_ reason: EndReason?, flush: Bool = false) {
         teardownMatch()
         hasLeft = true
         isReconnecting = false
         reconnectTimer?.cancel()
         reconnectTimer = nil
-        connectionError = error
+        endReason = reason
         phase = .disconnected
         transport.onEvent = nil
         if flush { transport.stopAfterFlushing() } else { transport.stop() }

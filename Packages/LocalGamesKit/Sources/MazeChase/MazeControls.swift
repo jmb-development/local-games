@@ -7,16 +7,18 @@ import AppUI
 /// that swiping anywhere steers.
 struct MazeControls: View {
     let showsPad: Bool
-    /// The way the chomper faces (highlighted on the pad).
-    let current: MazeChase.Direction
+    /// The way the chomper is heading (highlighted on the pad); `nil` before it starts moving.
+    let current: MazeChase.Direction?
     let tint: Color
+    /// Text colour that reads on `tint`.
+    var onTint: Color = .white
     let isEnabled: Bool
     let onSteer: (MazeChase.Direction) -> Void
 
     var body: some View {
         Group {
             if showsPad {
-                MazeDPad(current: current, tint: tint, isEnabled: isEnabled, onSteer: onSteer)
+                MazeDPad(current: current, tint: tint, onTint: onTint, isEnabled: isEnabled, onSteer: onSteer)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
                 Label("Swipe anywhere to steer", systemImage: "hand.draw.fill")
@@ -38,8 +40,10 @@ struct MazeControls: View {
 /// steers the moment the finger lands, and sliding the thumb onto another key steers again without lifting it.
 /// The gesture's state resets by itself when the touch ends or is cancelled.
 struct MazeDPad: View {
-    let current: MazeChase.Direction
+    let current: MazeChase.Direction?
     let tint: Color
+    /// Text colour that reads on `tint`.
+    var onTint: Color = .white
     let isEnabled: Bool
     let onSteer: (MazeChase.Direction) -> Void
 
@@ -82,7 +86,8 @@ struct MazeDPad: View {
     }
 
     private func key(_ dir: MazeChase.Direction) -> some View {
-        PadKey(direction: dir, isCurrent: dir == current, isPressed: dir == pressed, tint: tint, size: keySize,
+        PadKey(direction: dir, isCurrent: dir == current, isPressed: dir == pressed, tint: tint, onTint: onTint,
+               size: keySize,
                isEnabled: isEnabled) {
             if isEnabled { onSteer(dir) }
         }
@@ -95,6 +100,7 @@ struct PadKey: View {
     let isCurrent: Bool
     let isPressed: Bool
     let tint: Color
+    let onTint: Color
     let size: CGFloat
     let isEnabled: Bool
     let onActivate: () -> Void
@@ -103,7 +109,7 @@ struct PadKey: View {
         let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
         Image(systemName: symbol)
             .font(.system(size: size * 0.36, weight: .black))
-            .foregroundStyle(isCurrent ? Color.white : Color.primary)
+            .foregroundStyle(isCurrent ? onTint : Color.primary)
             .frame(width: size, height: size)
             .glassEffect(isCurrent ? Glass.regular.tint(tint) : Glass.regular, in: shape)
             .scaleEffect(isPressed ? 0.9 : 1)

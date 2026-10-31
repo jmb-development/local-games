@@ -81,15 +81,18 @@ struct CrazyEightsView: View {
         // While a play is on its way only the card being played stays lifted, so the tap shows at once.
         let lifted: Set<Card> = isWaiting ? (sentCard.map { [$0] } ?? []) : playable
         let passAction: (() -> Void)? = mine.canPass ? { send(.pass) } : nil
+        // A short hand gets big, easy-to-hit cards; a long one stays medium so it still fits without scrolling.
         return HandView(cards: mine.hand,
                         selected: lifted,
                         disabled: disabled,
+                        size: mine.hand.count <= 7 ? .large : .medium,
                         title: handTitle(playableCount: playable.count),
                         actionTitle: mine.canPass ? "Pass" : nil,
                         actionEnabled: mine.canPass && !isWaiting,
                         onAction: passAction) { card in
             tap(card)
         }
+        .cardTapPlays()
         .allowsHitTesting(!isWaiting)
         .animation(.snappy, value: mine.hand)
         .animation(.snappy, value: isWaiting)

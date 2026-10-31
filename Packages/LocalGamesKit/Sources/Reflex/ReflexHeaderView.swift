@@ -3,8 +3,9 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Top zone: everyone's avatar with points (✓ / ✗ while a round is on), the round and micro-game, a countdown
-/// ring, and a banner saying what is happening and what I can do now.
+/// Top zone: everyone's avatar with points (a checkmark or xmark while a round is on), the round and micro-game,
+/// a countdown ring, and a banner saying what is happening and what I can do now. During the intro the big card
+/// names the game, so the header just says "Next up".
 struct ReflexHeader: View {
     let view: Reflex.PublicView
     let status: Reflex.RoundStatus
@@ -16,10 +17,12 @@ struct ReflexHeader: View {
         let banner = ReflexText.banner(view, status: status)
         let roundText: String = view.phase == .finished ? "All \(view.totalRounds) rounds played"
                                                         : "Round \(view.round) of \(view.totalRounds)"
-        let titleText: String = view.phase == .finished ? "Final scores" : view.game.title
-        let titleSymbol: String = view.phase == .finished ? "trophy.fill" : view.game.symbol
+        let titleText: String = view.phase == .finished ? "Final scores"
+            : view.phase == .intro ? "Next up" : view.game.title
+        let titleSymbol: String = view.phase == .finished ? "trophy.fill"
+            : view.phase == .intro ? "forward.fill" : view.game.symbol
         VStack(spacing: 8) {
-            PlayerStrip(players: playersInGame, badges: badges, me: me)
+            ReflexPlayerStrip(players: playersInGame, scoreboard: view.scoreboard, me: me)
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(roundText)
@@ -52,10 +55,6 @@ struct ReflexHeader: View {
         return players.filter { ids.contains($0.id) }
     }
 
-    private var badges: [PlayerID: String] {
-        Dictionary(view.scoreboard.map { ($0.player, ReflexText.badge($0)) }, uniquingKeysWith: { first, _ in first })
-    }
-
     private var symbol: String {
         switch view.phase {
         case .intro: return "sparkles"
@@ -70,6 +69,78 @@ struct ReflexHeader: View {
                 return "hand.tap.fill"
             }
         }
+    }
+}
+
+/// Everyone still playing: avatar, name and points, with a checkmark (answered) or xmark (out) symbol while a
+/// round is on. Centered when everyone fits; scrolls sideways when the table is crowded.
+private struct ReflexPlayerStrip: View {
+    let players: [PlayerInfo]
+    let scoreboard: [Reflex.ScoreLine]
+    let me: PlayerID
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row.frame(maxWidth: .infinity)
+            ScrollView(.horizontal) { row }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+        }
+    }
+
+    private var row: some View {
+        HStack(alignment: .top, spacing: 12) {
+            ForEach(players) { player in
+                item(player, badge: scoreboard.first { $0.player == player.id }.map(ReflexText.badge))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func item(_ player: PlayerInfo, badge: (text: String, symbol: String?, spoken: String)?) -> some View {
+        let isMe = player.id == me
+        return VStack(spacing: 4) {
+            PlayerAvatarView(player: player, size: 48)
+                .overlay(alignment: .bottom) {
+                    if isMe {
+                        Text("YOU")
+                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Color.readableText(onPaletteIndex: player.colorIndex))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color(player: player), in: .capsule)
+                            .offset(y: 6)
+                    }
+                }
+            Text(player.name)
+                .font(.caption.weight(.medium))
+                .fontDesign(.rounded)
+                .lineLimit(1)
+                .frame(maxWidth: 76)
+                .padding(.top, isMe ? 4 : 0)
+            if let badge {
+                Group {
+                    if let symbol = badge.symbol {
+                        Label(badge.text, systemImage: symbol)
+                            .labelStyle(.titleAndIcon)
+                    } else {
+                        Text(badge.text)
+                    }
+                }
+                .font(.caption2.weight(.bold))
+                .monospacedDigit()
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Color(player: player).opacity(0.2), in: .capsule)
+                .contentTransition(.numericText())
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(([isMe ? "\(player.name), you" : player.name]
+                                  + (player.isBot ? ["computer player"] : [])
+                                  + (badge.map { [$0.spoken] } ?? [])).joined(separator: ", ")))
     }
 }
 
@@ -110,6 +181,7 @@ struct ReflexCountdown: View {
     let isRedLight: Bool
     @State private var start = Date()
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let duration, duration > 0 {
@@ -123,9 +195,9 @@ struct ReflexCountdown: View {
                 .foregroundStyle(isRedLight ? Color.red : Color.secondary)
                 .frame(width: 50, height: 50)
                 .glassEffect(.regular, in: .circle)
-                .scaleEffect(pulse ? 1.08 : 0.95)
-                .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: pulse)
-                .onAppear { pulse = true }
+                .scaleEffect(reduceMotion ? 1 : (pulse ? 1.08 : 0.95))
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: pulse)
+                .onAppear { if !reduceMotion { pulse = true } }
                 .accessibilityLabel(Text(isRedLight ? "Wait for green" : "Waiting"))
         }
     }

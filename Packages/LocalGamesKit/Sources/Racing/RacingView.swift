@@ -15,7 +15,8 @@ import SwiftUI
 
 /// The race screen: a full-bleed world (interpolated + predicted, redrawn every display frame) drawn either as a
 /// top-down 2D `Canvas` or a 3D chase-cam RealityKit scene, the HUD on top, and big hold-to-steer zones at the
-/// bottom. Both views use a chase camera, so the left button always turns the car left on screen. Toasts (finishes, players leaving, rejected inputs) and the
+/// bottom. The view and tilt switches sit under the minimap. Both views use a chase camera, so the left button
+/// always turns the car left on screen. Toasts (finishes, players leaving, rejected inputs) and the
 /// host's haptics are shown globally by the app shell.
 struct RacingView: View {
     let context: GameViewContext<Racing>
@@ -59,11 +60,16 @@ struct RacingView: View {
             .accessibilityElement()
             .accessibilityLabel(Text(accessibilitySummary(view)))
 
-            RaceHUD(context: context, tiltOn: tiltOn, hint: view.phase == .racing ? myCar.flatMap { client.hint(for: $0) } : nil)
+            let hint = view.phase == .racing ? myCar.flatMap { client.hint(for: $0) } : nil
+            let countingDown = view.phase == .countdown
+            RaceHUD(context: context, tiltOn: $tiltOn, is3D: $is3D, tiltAvailable: tilt.isAvailable, hint: hint,
+                    tint: myTint, onTint: myTintText)
 
             if canDrive {
-                RaceControls(left: $leftHeld, right: $rightHeld, brake: $brakeHeld, tiltOn: $tiltOn, is3D: $is3D,
-                             tiltAvailable: tilt.isAvailable, tint: myTint)
+                RaceControls(left: $leftHeld, right: $rightHeld, brake: $brakeHeld, tiltOn: tiltOn,
+                             tint: myTint, onTint: myTintText,
+                             pulseLeft: countingDown || hint?.steerSide == -1,
+                             pulseRight: countingDown || hint?.steerSide == 1)
                     .transition(.opacity)
             }
         }
@@ -92,7 +98,12 @@ struct RacingView: View {
     }
 
     private var myTint: Color {
-        context.player(context.me).map { Color(player: $0) } ?? AppTheme.accent
+        Color(buttonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)
+    }
+
+    /// Black or white, whichever reads on `myTint`.
+    private var myTintText: Color {
+        Color.readableLabel(onButtonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)
     }
 
     /// Steering from the held zones (eased in, see `SteerRamp`) or tilt, automatic throttle, brake/reverse while

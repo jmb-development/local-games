@@ -26,6 +26,7 @@ struct SketchView: View {
     private var view: Sketch.PublicView { context.publicView }
     private var me: Sketch.PrivateView { context.privateView }
     private var isDrawing: Bool { view.phase == .drawing && me.isDrawer }
+    private var sheet: Sketch.Sheet { Sketch.Sheet(view, me) }
     private var tint: Color { AppTheme.color(for: Sketch.info) }
 
     var body: some View {
@@ -33,8 +34,8 @@ struct SketchView: View {
             SketchTopBar(context: context)
         } table: {
             stage
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.horizontal, AppTheme.Spacing.gutter)
+                .padding(.vertical, AppTheme.Spacing.xs)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } hand: {
@@ -45,14 +46,14 @@ struct SketchView: View {
             pad.reset()
             pendingChoice.clear()
         }
-        .onChange(of: context.updateCount) { _, _ in pad.reconcile(with: context.publicView) }
+        .onChange(of: context.updateCount) { _, _ in pad.reconcile(with: sheet) }
         .onChange(of: context.lastError) { _, error in
-            if error != nil { pad.dropUnconfirmed(view: context.publicView) }
+            if error != nil { pad.dropUnconfirmed(page: sheet) }
         }
         .releasesPending($pendingChoice, error: context.lastError)
         .confirmationDialog("Clear the whole page?", isPresented: $confirmingClear, titleVisibility: .visible) {
             Button("Clear", role: .destructive) {
-                if pad.clear(view: view) { context.send(.clear) }
+                if pad.clear(page: sheet) { context.send(.clear) }
             }
         }
         .confirmationDialog("Give up and show the word?", isPresented: $confirmingGiveUp, titleVisibility: .visible) {
@@ -96,17 +97,17 @@ struct SketchView: View {
         VStack(spacing: 8) {
             SketchWordLine(view: view, me: me)
             if isDrawing {
-                SketchDrawingSurface(strokes: pad.strokes(view), canDraw: view.inkLeft > 0,
+                SketchDrawingSurface(strokes: pad.strokes(sheet), canDraw: view.inkLeft > 0,
                                      onBegin: begin, onMove: move, onEnd: end)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("Your drawing"))
-                    .accessibilityValue(Text("\(pad.strokes(view).count) lines"))
+                    .accessibilityValue(Text("\(pad.strokes(sheet).count) lines"))
                     .accessibilityHint(Text("Draw with one finger. VoiceOver users can describe the word out loud instead."))
             } else {
-                SketchPaper(strokes: view.strokes)
+                SketchPaper(strokes: sheet.strokes)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(view.drawer.map { "\(context.name($0))'s drawing" } ?? "The drawing"))
-                    .accessibilityValue(Text("\(view.strokes.count) lines"))
+                    .accessibilityValue(Text("\(sheet.strokes.count) lines"))
             }
             SketchFeed(entries: view.feed, name: context.name)
         }
@@ -116,16 +117,18 @@ struct SketchView: View {
 
     @ViewBuilder
     private var bottom: some View {
-        if view.phase == .drawing {
+        if view.phase == .reveal {
+            SketchNextBar(context: context)
+        } else if view.phase == .drawing {
             if me.isDrawer {
                 VStack(spacing: 10) {
-                    SketchToolbar(pad: $pad, inkLeft: view.inkLeft, canUndo: !pad.strokes(view).isEmpty,
+                    SketchToolbar(pad: $pad, inkLeft: view.inkLeft, canUndo: !pad.strokes(sheet).isEmpty,
                                   onUndo: undo, onClear: { confirmingClear = true }, onGiveUp: { confirmingGiveUp = true })
                     SketchAwardRow(context: context)
                 }
-                .padding(12)
-                .glassEffect(.regular, in: .rect(cornerRadius: 28))
-                .padding(.horizontal, 8)
+                .padding(AppTheme.Spacing.s)
+                .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+                .padding(.horizontal, AppTheme.Spacing.xs)
                 .padding(.bottom, 4)
             } else if !me.hasSolved {
                 SketchGuessBar(context: context)
@@ -137,7 +140,7 @@ struct SketchView: View {
 
     private func begin(_ point: SketchPoint) {
         guard isDrawing, view.inkLeft > 0 else { return }
-        context.send(.ink(pad.begin(at: point, view: view, now: .now)))
+        context.send(.ink(pad.begin(at: point, page: sheet, now: .now)))
     }
 
     private func move(_ point: SketchPoint) {
@@ -149,7 +152,7 @@ struct SketchView: View {
     }
 
     private func undo() {
-        if let id = pad.undo(view: view) { context.send(.undo(strokeID: id)) }
+        if let id = pad.undo(page: sheet) { context.send(.undo(strokeID: id)) }
     }
 }
 
@@ -168,12 +171,11 @@ struct SketchTopBar: View {
                     Text(SketchPresentation.roundLabel(view))
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.secondary)
-                    Text(SketchPresentation.status(view, me: context.me, isDrawer: me.isDrawer,
-                                                   hasSolved: me.hasSolved, name: context.name))
+                    SwapText(SketchPresentation.status(view, me: context.me, isDrawer: me.isDrawer,
+                                                       hasSolved: me.hasSolved, name: context.name))
                         .font(.headline)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
-                        .contentTransition(.opacity)
                 }
                 .fontDesign(.rounded)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -185,6 +187,7 @@ struct SketchTopBar: View {
             }
             .padding(.horizontal, 16)
             SketchScoreRow(context: context)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
         .padding(.top, 6)
     }
@@ -240,9 +243,9 @@ struct SketchScoreRow: View {
             PlayerAvatarView(player: player, size: 34, isHighlighted: isDrawer && view.phase != .gameOver)
                 .overlay(alignment: .topTrailing) {
                     if isDrawer && view.phase != .gameOver {
-                        badge("pencil", Color(paletteIndex: 5))
+                        badge("pencil", Color(buttonPaletteIndex: 5))
                     } else if solved {
-                        badge("checkmark", Color(paletteIndex: 2))
+                        badge("checkmark", Color(buttonPaletteIndex: 2))
                     }
                 }
             Text(player.id == context.me ? "You" : player.name)
@@ -264,7 +267,7 @@ struct SketchScoreRow: View {
     private func badge(_ symbol: String, _ color: Color) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 9, weight: .heavy))
-            .foregroundStyle(.white)
+            .foregroundStyle(.readableLabel(on: color))
             .frame(width: 16, height: 16)
             .background(color, in: .circle)
             .offset(x: 4, y: -4)
@@ -297,8 +300,9 @@ struct SketchChoiceStage: View {
                 .symbolEffect(.bounce, value: options.first?.word)
                 .padding(.top, 8)
                 .accessibilityHidden(true)
-            Text("Only you can see these")
+            Text("Pick a word to draw. Only you can see these.")
                 .font(.subheadline)
+                .multilineTextAlignment(.center)
                 .fontDesign(.rounded)
                 .foregroundStyle(.secondary)
             ForEach(Array(options.enumerated()), id: \.offset) { index, option in
@@ -307,7 +311,7 @@ struct SketchChoiceStage: View {
                 } label: {
                     VStack(spacing: 2) {
                         Text(option.word.capitalized)
-                        Text(option.tier.bonus > 0 ? "\(option.tier.title), +\(option.tier.bonus) per guess" : option.tier.title)
+                        Text(option.tier.bonus > 0 ? "\(option.tier.title): \(option.tier.bonus) bonus points" : option.tier.title)
                             .font(.caption.weight(.semibold))
                             .opacity(0.85)
                     }
@@ -322,9 +326,9 @@ struct SketchChoiceStage: View {
 
     private func tierColor(_ tier: SketchTier) -> Color {
         switch tier {
-        case .easy: return Color(paletteIndex: 2)
-        case .medium: return Color(paletteIndex: 1)
-        case .hard: return Color(paletteIndex: 4)
+        case .easy: return Color(buttonPaletteIndex: 2)
+        case .medium: return Color(buttonPaletteIndex: 1)
+        case .hard: return Color(buttonPaletteIndex: 4)
         }
     }
 }
@@ -332,6 +336,7 @@ struct SketchChoiceStage: View {
 /// Everyone else while the drawer picks.
 struct SketchWaitingStage: View {
     let drawer: PlayerInfo?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 16) {
@@ -342,22 +347,24 @@ struct SketchWaitingStage: View {
             Image(systemName: "pencil.and.scribble")
                 .font(.system(size: 36))
                 .foregroundStyle(.secondary)
-                .symbolEffect(.wiggle, options: .repeat(.periodic(delay: 1.2)))
+                .symbolEffect(.wiggle, options: .repeat(.periodic(delay: 1.2)), isActive: !reduceMotion)
                 .accessibilityHidden(true)
-            Text("\(drawer?.name ?? "The drawer") is picking a word")
+            Text("Get ready to guess!")
                 .font(.title3.bold())
                 .multilineTextAlignment(.center)
-            Text("Get ready to shout. \(drawer?.name ?? "The drawer") taps whoever says it first, or type your guess.")
+            Text("Get ready to shout it out. \(drawer?.name ?? "The drawer") taps whoever says it first, or you can type a guess.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Spacer(minLength: 12)
         }
         .fontDesign(.rounded)
-        .padding(20)
+        .padding(AppTheme.Spacing.l)
         .frame(maxWidth: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.cornerRadius))
+        .background(tint.opacity(0.10), in: .rect(cornerRadius: AppTheme.Radius.card))
     }
+
+    private var tint: Color { drawer.map { Color(player: $0) } ?? AppTheme.color(for: Sketch.info) }
 }
 
 /// Above the paper: the drawer's word, the word for someone who has got it, or blanks with hints.
@@ -415,7 +422,9 @@ struct SketchFeed: View {
             .padding(.horizontal, 2)
         }
         .scrollIndicators(.hidden)
-        .frame(height: 30)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 30)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .animation(.snappy, value: entries.last?.serial)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(entries.isEmpty ? "No guesses yet" : entries.reversed().map { SketchPresentation.feedLine($0, name: name) }.joined(separator: ". ")))
@@ -431,13 +440,16 @@ struct SketchFeed: View {
     }
 }
 
-/// The word, the drawing and the points of the round that just ended.
+/// The word, the drawing and the points of the round that just ended. The word lands first with a little pop
+/// (the moment everyone reacts on the call), then the drawing, then who scored.
 struct SketchRevealStage: View {
     let context: GameViewContext<Sketch>
+    @State private var step = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let view = context.publicView
-        VStack(spacing: 10) {
+        VStack(spacing: AppTheme.Spacing.s) {
             if let summary = view.summary {
                 VStack(spacing: 2) {
                     Text("\(context.name(summary.drawer)) drew")
@@ -447,6 +459,8 @@ struct SketchRevealStage: View {
                         .font(.largeTitle.weight(.heavy))
                         .minimumScaleFactor(0.5)
                         .lineLimit(1)
+                        .scaleEffect(step >= 1 || reduceMotion ? 1 : 0.6)
+                        .opacity(step >= 1 ? 1 : 0)
                     if let note = summary.note {
                         Text(note)
                             .font(.subheadline.weight(.semibold))
@@ -455,56 +469,79 @@ struct SketchRevealStage: View {
                 }
                 .fontDesign(.rounded)
                 .accessibilityElement(children: .combine)
-                SketchPaper(strokes: view.strokes)
-                    .frame(maxWidth: 300)
+                SketchPaper(strokes: Sketch.Sheet(view, context.privateView).strokes)
+                    .frame(maxWidth: 260)
                     .accessibilityLabel(Text("The finished drawing"))
                 let lines = SketchPresentation.revealLines(summary, name: context.name)
-                if lines.isEmpty {
-                    Text("Nobody got it this time")
-                        .font(.headline)
-                        .fontDesign(.rounded)
-                        .foregroundStyle(.secondary)
-                } else {
-                    VStack(spacing: 6) {
-                        ForEach(lines, id: \.player) { line in
-                            HStack(spacing: 10) {
-                                if let player = context.player(line.player) {
-                                    PlayerAvatarView(player: player, size: 26)
-                                }
-                                Text(context.name(line.player)).fontWeight(.semibold)
-                                Text(line.text).foregroundStyle(.secondary)
-                                Spacer()
-                                Text("+\(line.points)").fontWeight(.heavy).monospacedDigit()
-                            }
-                            .font(.subheadline)
+                Group {
+                    if lines.isEmpty {
+                        Text("Nobody got it this time")
+                            .font(.headline)
                             .fontDesign(.rounded)
-                            .accessibilityElement(children: .combine)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        VStack(spacing: AppTheme.Spacing.xs) {
+                            ForEach(lines, id: \.player) { line in
+                                HStack(spacing: 10) {
+                                    if let player = context.player(line.player) {
+                                        PlayerAvatarView(player: player, size: 26)
+                                    }
+                                    Text(context.name(line.player)).fontWeight(.semibold)
+                                    Text(line.text).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Text("+\(line.points)").fontWeight(.heavy).monospacedDigit()
+                                }
+                                .font(.subheadline)
+                                .fontDesign(.rounded)
+                                .accessibilityElement(children: .combine)
+                            }
                         }
+                        .padding(AppTheme.Spacing.s)
+                        .background(AppTheme.color(for: Sketch.info).opacity(0.10),
+                                    in: .rect(cornerRadius: AppTheme.Radius.card))
                     }
-                    .padding(12)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 20))
                 }
+                .opacity(step >= 2 ? 1 : 0)
+                .offset(y: step >= 2 || reduceMotion ? 0 : 12)
             } else {
                 Text(view.phase == .gameOver ? "Game over" : "Round over")
                     .font(.title2.bold())
                     .fontDesign(.rounded)
             }
-            if view.phase == .reveal {
-                let waiting = view.seats.filter { !view.departed.contains($0) && !view.ready.contains($0) }
-                let done = view.ready.contains(context.me)
-                Button {
-                    context.send(.next)
-                } label: {
-                    Label(done ? "Waiting for \(waiting.count) more" : "Next", systemImage: done ? "hourglass" : "arrow.right")
-                        .frame(maxWidth: 240)
-                }
-                .buttonStyle(.glassProminent)
-                .controlSize(.large)
-                .fontDesign(.rounded)
-                .disabled(done)
-                .accessibilityHint(Text("The next round starts when everyone is ready"))
+        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: step) { _, new in new == 1 }
+        .task(id: view.phaseSerial) {
+            step = 0
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) { step = 1 }
+            if !reduceMotion { try? await Task.sleep(for: .milliseconds(450)) }
+            guard !Task.isCancelled else { return }
+            withAnimation(.snappy) { step = 2 }
+        }
+    }
+}
+
+/// Next, pinned to the bottom during the reveal; once tapped it names who the table is waiting for.
+struct SketchNextBar: View {
+    let context: GameViewContext<Sketch>
+
+    var body: some View {
+        let view = context.publicView
+        let waiting = view.seats.filter { !view.departed.contains($0) && !view.ready.contains($0) }
+        let done = view.ready.contains(context.me)
+        Button {
+            context.send(.next)
+        } label: {
+            if done {
+                SwapText(SketchPresentation.waitingLine(waiting.filter { $0 != context.me }, name: context.name))
+            } else {
+                Label("Next", systemImage: "arrow.right")
             }
         }
+        .buttonStyle(.bigPrimary(tint: AppTheme.buttonColor(for: Sketch.info)))
+        .disabled(done)
+        .accessibilityHint(Text("The next round starts when everyone is ready"))
+        .padding(.horizontal, AppTheme.Spacing.gutter)
+        .padding(.bottom, 4)
     }
 }
 
@@ -519,7 +556,7 @@ struct SketchAwardRow: View {
         let view = context.publicView
         let guessers = view.seats.filter { $0 != view.drawer && !view.departed.contains($0) }
         VStack(alignment: .leading, spacing: 6) {
-            Text("Someone said it? Tap them")
+            Text("Someone said it? Tap their name")
                 .font(.caption.weight(.bold))
                 .fontDesign(.rounded)
                 .foregroundStyle(.secondary)

@@ -140,7 +140,8 @@ final class ReflexPresentationTests: XCTestCase {
     func testBannerTellsYouWhatToDo() {
         var view = Reflex.publicView(Reflex.initialState(players: .sample(2), seed: 1))
         XCTAssertEqual(ReflexText.banner(view, status: .waiting).canAct, false)
-        XCTAssertTrue(ReflexText.banner(view, status: .waiting).text.contains(view.game.title))
+        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Read the rules — starting soon")
+        XCTAssertFalse(ReflexText.banner(view, status: .waiting).text.contains(view.game.title), "the card names the game")
         view.phase = .play
         view.game = .greenLight
         view.isLive = false
@@ -153,14 +154,16 @@ final class ReflexPresentationTests: XCTestCase {
         XCTAssertEqual(ReflexText.banner(view, status: .out).text, "Too early! You're out this round")
         view.phase = .results
         view.round = 5
-        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Final scores!")
+        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Final results")
     }
 
     func testBadgesRankingAndReveal() {
         let lines = [Reflex.ScoreLine(player: PlayerID("a"), points: 1, mark: .answered),
                      Reflex.ScoreLine(player: PlayerID("b"), points: 5, mark: .out),
                      Reflex.ScoreLine(player: PlayerID("c"), points: 1, mark: nil)]
-        XCTAssertEqual(lines.map(ReflexText.badge), ["✓ 1 pt", "✗ 5 pts", "1 pt"])
+        XCTAssertEqual(lines.map { ReflexText.badge($0).text }, ["1 pt", "5 pts", "1 pt"])
+        XCTAssertEqual(lines.map { ReflexText.badge($0).symbol }, ["checkmark", "xmark", nil])
+        XCTAssertEqual(lines.map { ReflexText.badge($0).spoken }, ["answered, 1 point", "out, 5 points", "1 point"])
         let ranked = ReflexText.ranked(lines)
         XCTAssertEqual(ranked.map(\.rank), [1, 2, 2])
         XCTAssertEqual(ranked.map(\.line.player.rawValue), ["b", "a", "c"])

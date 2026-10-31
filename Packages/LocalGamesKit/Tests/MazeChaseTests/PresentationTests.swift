@@ -21,6 +21,8 @@ final class PresentationTests: XCTestCase {
     func testStatusTellsThePlayerWhatToDo() {
         XCTAssertEqual(MC.statusText(view(.ready), best: 0), "Swipe to steer — eat every dot!")
         XCTAssertEqual(MC.statusText(view(.ready), best: 4_560), "Swipe to steer — beat 4,560!")
+        XCTAssertEqual(MC.statusText(view(.ready), best: 0, showsPad: true), "Use the arrows or swipe — eat every dot!")
+        XCTAssertEqual(MC.statusText(view(.ready), best: 4_560, showsPad: true), "Use the arrows or swipe — beat 4,560!")
         XCTAssertEqual(MC.statusText(view(.ready, score: 300, lives: 2), best: 0), "Get ready!")
         XCTAssertEqual(MC.statusText(view(.ready, score: 300, lives: 1), best: 0), "Last life — get ready!")
         XCTAssertEqual(MC.statusText(view(.playing), best: 0), "Eat the dots, dodge the ghosts!")

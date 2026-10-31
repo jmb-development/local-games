@@ -84,7 +84,7 @@ final class BotSessionTests: XCTestCase {
         XCTAssertNotNil(host.addBot())
         XCTAssertTrue(host.canStart)
         XCTAssertNotNil(host.addBot())
-        XCTAssertEqual(host.startBlockedReason, "Tic-Tac-Toe allows at most 2 players")
+        XCTAssertEqual(host.startBlockedReason, "Tic-Tac-Toe is for up to 2 players. Remove someone or pick another game.")
         XCTAssertFalse(host.canAddBot)
         XCTAssertNil(host.addBot(), "the session is full")
     }
@@ -94,7 +94,7 @@ final class BotSessionTests: XCTestCase {
         host.selectGame("tally")
         XCTAssertTrue(host.canStart)
         host.addBot()
-        XCTAssertEqual(host.startBlockedReason, "Tally can't be played with computer players yet")
+        XCTAssertEqual(host.startBlockedReason, "Tally needs real people. Remove the computer players to start.")
         XCTAssertFalse(host.startGame())
     }
 

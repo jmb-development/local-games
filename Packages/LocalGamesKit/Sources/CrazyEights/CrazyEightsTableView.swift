@@ -173,13 +173,23 @@ struct PileCaption: View {
     }
 }
 
-/// "Ava played 8♠ and chose ♥" with the actor's avatar, sliding in on every move.
+/// "Ava played 8♠ and chose ♥" with the actor's avatar, swapped in on every move. The old line goes at once
+/// and the new one fades in over the same spot, so two lines never sit on top of each other.
 struct EventLine: View {
     let text: String
     let actor: PlayerInfo?
     let moveNumber: Int
 
     var body: some View {
+        ZStack {
+            line
+                .id(moveNumber)
+                .transition(.asymmetric(insertion: .opacity, removal: .identity))
+        }
+    }
+
+    @ViewBuilder
+    private var line: some View {
         if !text.isEmpty {
             HStack(spacing: 8) {
                 if let actor {
@@ -194,10 +204,7 @@ struct EventLine: View {
             .padding(.leading, actor == nil ? 14 : 6)
             .padding(.trailing, 14)
             .padding(.vertical, 6)
-            .glassEffect(.regular, in: .rect(cornerRadius: 18))
-            .id(moveNumber)
-            .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                                    removal: .opacity))
+            .glassEffect(.regular, in: .rect(cornerRadius: 24))
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.updatesFrequently)
         }

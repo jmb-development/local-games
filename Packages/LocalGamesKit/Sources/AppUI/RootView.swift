@@ -12,7 +12,9 @@ public struct RootView: View {
 
     /// Creates the app UI for `games`, with the profile and vs-computer records stored in `UserDefaults`.
     public init(games: [AnyGame]) {
-        _model = State(initialValue: AppModel(games: games, store: UserDefaultsProfileStore(),
+        let store = UserDefaultsProfileStore()
+        ProfileConfirmation.adoptExistingProfile(hasStoredProfile: store.load() != nil)
+        _model = State(initialValue: AppModel(games: games, store: store,
                                               computerRecords: UserDefaultsComputerRecordStore()))
     }
 
@@ -32,6 +34,7 @@ public struct RootView: View {
 
 private struct RootContent: View {
     @Bindable var model: AppModel
+    @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
 
     var body: some View {
         NavigationStack(path: $model.path) {
@@ -53,6 +56,13 @@ private struct RootContent: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.sharePlayNotice ?? "")
+        }
+        // Here rather than on Home so it can show over Host setup and the game detail sheet too.
+        .alert("SharePlay", isPresented: Binding(get: { sharePlay?.errorMessage != nil },
+                                                 set: { if !$0 { sharePlay?.errorMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(sharePlay?.errorMessage ?? "")
         }
         // Keep the screen awake while in a session: an auto-locked phone is suspended and drops off the radio,
         // which on the host ends the game for everyone. Cleared again when the session closes.

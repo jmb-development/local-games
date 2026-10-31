@@ -14,6 +14,8 @@ public enum HoldEm: GameDefinition {
     static let autoDealDelay: TimeInterval = 2
     /// The first hand deals itself after this long (time to look at the table); the host can deal sooner.
     static let firstDealDelay: TimeInterval = 8
+    /// The first-hand countdown when everyone else at the table is a computer player (nobody to wait for).
+    static let firstDealDelayVsBots: TimeInterval = 3
     /// How long a showdown's result (cards face up, winning hand highlighted) stays on the table.
     static let handCompleteDelay: TimeInterval = 4.5
     /// How long the result stays up when everyone else folded (there is nothing to look at but the pot moving).
@@ -89,6 +91,8 @@ public enum HoldEm: GameDefinition {
         var protocolProgress = 0
         var isOver = false
         var endedByHost = false
+        /// Every seat but the host's is a computer player, so the first hand needs only a short countdown.
+        var hostOnlyHuman = false
     }
 
     // MARK: Actions and views
@@ -123,14 +127,14 @@ public enum HoldEm: GameDefinition {
         public var community: [Card]
         /// Everything in the middle, including bets in front of players.
         public var pot: Int
-        /// Main and side pots (only when there is more than one).
+        /// Main and side pots (only when there is more than one and someone is all-in).
         public var pots: [PotView]
         public var actor: PlayerID?
         /// What the actor may do.
         public var legal: LegalActions?
         public var blinds: BlindLevel
         public var handsUntilBlindsRise: Int
-        /// e.g. "Shuffling… Ben (2/4)".
+        /// e.g. "Shuffling the cards".
         public var progressText: String?
         public var progress: Double?
         /// What just happened.
@@ -162,8 +166,10 @@ public enum HoldEm: GameDefinition {
     public static let info = GameInfo(
         id: "hold-em",
         title: "Texas Hold'em",
-        tagline: "No-limit poker with a provably fair deck.",
+        tagline: "Poker night: bet, bluff and win everyone's chips.",
         rules: """
+        Goal: win all the chips. Each hand, make the best five-card hand — or make everyone else fold.
+
         Everyone starts with 1,000 chips. Each hand you get two private cards, and five shared cards are dealt face up in the middle: three (the flop), then one (the turn), then one more (the river). Your hand is the best five cards out of your two plus the five on the table.
 
         Before the cards come out, the two players after the dealer button post the small and big blinds (with only two players, the dealer posts the small blind and acts first before the flop). Then, in turn, you can fold (give up the hand), check (pass when there is nothing to call), call (match the current bet), raise (a raise must be at least as big as the last raise), or go all-in. There is a round of betting before the flop and after each new card. You have a minute to act; if time runs out you check, or fold if there is a bet to you.
@@ -172,7 +178,7 @@ public enum HoldEm: GameDefinition {
 
         Blinds start at 10/20 and go up every 10 hands. Run out of chips and you are out. The last player with chips wins the tournament; if the host ends the game early, the biggest stack wins.
 
-        The deck is shuffled by every phone together using "mental poker" cryptography: each phone locks the deck with its own secret keys and shuffles it, so no single phone — not even the host's — can see or choose the cards. After each hand every phone publishes its keys and checks the whole deal; you'll see "Verified fair" (or who cheated). That check also lets a phone work out the cards folded that hand.
+        The deck is shuffled fairly by every phone together, so nobody can cheat — not even the host.
         """,
         symbol: "suit.diamond.fill",
         categories: [.cards, .party],
@@ -190,13 +196,19 @@ public enum HoldEm: GameDefinition {
                           table: BettingTable(players: ids))
         state.timer = .autoDeal
         state.headline = "The first hand is dealt in a moment"
+        state.hostOnlyHuman = players.count > 1 && players.dropFirst().allSatisfy(\.isBot)
         return state
     }
 
     /// Starts the first hand's countdown (the session runs this right after `initialState`).
     public static func initialEffects(_ state: State) -> [GameEffect] {
         state.phase == .waiting && state.handNumber == 0 && state.timer == .autoDeal
-            ? [.scheduleTick(after: firstDealDelay)] : []
+            ? [.scheduleTick(after: firstDealDelay(state))] : []
+    }
+
+    /// How long the first hand waits before dealing itself.
+    static func firstDealDelay(_ state: State) -> TimeInterval {
+        state.hostOnlyHuman ? firstDealDelayVsBots : firstDealDelay
     }
 
     // MARK: Reducer
@@ -272,7 +284,7 @@ public enum HoldEm: GameDefinition {
         let timer: TimerView?
         switch (state.phase, state.timer) {
         case (.waiting, .autoDeal?):
-            timer = state.handNumber == 0 ? TimerView(label: "First hand", seconds: firstDealDelay)
+            timer = state.handNumber == 0 ? TimerView(label: "First hand", seconds: firstDealDelay(state))
                 : TimerView(label: "Next hand", seconds: autoDealDelay)
         case (.handComplete, .handComplete?): timer = TimerView(label: "Checking the deal", seconds: resultDelay(state))
         case (_, .actionClock?) where actorSeat != nil: timer = TimerView(label: "Time to act", seconds: actionClock)
@@ -284,7 +296,9 @@ public enum HoldEm: GameDefinition {
         return PublicView(
             phase: state.phase, handNumber: state.handNumber, handID: state.deck?.handID, hostID: state.hostID,
             seats: seats, community: state.board, pot: table.potTotal,
-            pots: pots.count > 1 ? pots.map { PotView(amount: $0.amount, eligible: $0.eligible.map { table.seats[$0].id }) } : [],
+            // Side pots only matter (and are only shown) once someone is really all-in; before that the split is
+            // just folded players' dead money, which the payout code handles on its own.
+            pots: pots.count > 1 && table.seats.contains(where: { $0.status == .allIn }) ? pots.map { PotView(amount: $0.amount, eligible: $0.eligible.map { table.seats[$0].id }) } : [],
             actor: actorSeat.map { table.seats[$0].id },
             legal: actorSeat.flatMap { table.legalActions(for: $0) },
             blinds: upcoming == state.handNumber ? table.blinds : BlindLevel.forHand(upcoming),

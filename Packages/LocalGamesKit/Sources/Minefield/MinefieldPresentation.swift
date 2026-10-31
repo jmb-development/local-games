@@ -9,7 +9,7 @@ public enum MinefieldPresentation {
         let planter = view.planter.map(name) ?? "The Planter"
         switch view.phase {
         case .planting:
-            return role == .planter ? "Bury \(view.mineCount) mines and the treasure" : "\(planter) is burying mines..."
+            return role == .planter ? "Bury \(view.mineCount) mines and the treasure" : "\(planter) is burying mines\u{2026}"
         case .sweeping:
             guard let current = view.currentSweeper else { return "Digging" }
             if current == me { return "Your dig" }
@@ -122,9 +122,28 @@ public enum MinefieldPresentation {
         "Round \(min(view.round + 1, max(1, view.totalRounds))) of \(max(1, view.totalRounds))"
     }
 
+    /// The Planter's main button while the field isn't ready: what is still left to do.
+    public static func plantingTodo(mines: Int, of total: Int, treasureHidden: Bool) -> String {
+        let left = max(0, total - mines)
+        if left > 0 { return left == 1 ? "Bury 1 more mine" : "Bury \(left) more mines" }
+        if mines > total { return "Too many mines: tap one to dig it up" }
+        return treasureHidden ? "Lock in" : "Now hide the treasure"
+    }
+
     /// The planting progress line sweepers see.
     public static func plantingProgress(_ view: Minefield.PublicView) -> String {
         "\(view.minesPlaced) of \(view.mineCount) mines buried" + (view.treasureHidden ? ", treasure hidden" : "")
+    }
+
+    /// The Next round button after tapping it, naming who the table is waiting for.
+    public static func waitingLine(_ view: Minefield.PublicView, me: PlayerID, name: (PlayerID) -> String) -> String {
+        let waiting = view.seats.filter { !view.departed.contains($0) && !view.ready.contains($0) && $0 != me }
+        switch waiting.count {
+        case 0: return "Starting\u{2026}"
+        case 1: return "Waiting for \(name(waiting[0]))\u{2026}"
+        case 2: return "Waiting for \(name(waiting[0])) and \(name(waiting[1]))\u{2026}"
+        default: return "Waiting for \(waiting.count) more\u{2026}"
+        }
     }
 
     /// The round-over summary: who scored what.

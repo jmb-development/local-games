@@ -83,14 +83,14 @@ public struct HandView: View {
 
     /// The view content.
     public var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: AppTheme.Spacing.xs) {
             if let title {
                 Text(title)
                     .font(.caption.weight(.bold))
                     .fontDesign(.rounded)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, AppTheme.Spacing.gutter)
             }
             if cards.isEmpty {
                 Text("No cards")
@@ -104,13 +104,13 @@ public struct HandView: View {
                 Button(actionTitle, action: onAction)
                     .buttonStyle(.bigPrimary)
                     .disabled(!actionEnabled)
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, AppTheme.Spacing.gutter)
             }
         }
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-        .padding(.horizontal, 8)
-        .padding(.bottom, 4)
+        .padding(.vertical, AppTheme.Spacing.s)
+        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .padding(.horizontal, AppTheme.Spacing.xs)
+        .padding(.bottom, AppTheme.Spacing.xs / 2)
     }
 }
 #endif

@@ -147,7 +147,7 @@ struct MemoryMatchView: View {
     }
 }
 
-/// Bottom bar: theme, moves, pairs left and (solo) the best score on this grid size.
+/// Bottom bar: theme, pairs left and, solo, moves and the best score on this grid size.
 struct MemoryStatusBar: View {
     let view: MemoryMatch.PublicView
     let isSolo: Bool
@@ -167,7 +167,10 @@ struct MemoryStatusBar: View {
                     .minimumScaleFactor(0.75)
             }
             Spacer(minLength: 6)
-            stat("Moves", value: view.moves)
+            // Moves only mean something solo (fewest wins); with others, the race is for pairs.
+            if isSolo {
+                stat(MemoryMatchPresentation.movesLabel(view.moves), value: view.moves)
+            }
             stat("Pairs left", value: view.pairsLeft)
             if isSolo, let best {
                 stat(isNewBest ? "New best!" : "Best", value: best)

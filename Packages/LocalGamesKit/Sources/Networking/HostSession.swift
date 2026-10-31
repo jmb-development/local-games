@@ -39,7 +39,10 @@ public final class HostSession: PlaySession {
     /// Last measured round-trip time per player (seconds), from `pingAll()`.
     public internal(set) var roundTripTimes: [PlayerID: TimeInterval] = [:]
     /// Players whose link dropped mid-match and whose seat is being held for them to reconnect.
-    public internal(set) var awayPlayers: Set<PlayerID> = []
+    /// Mirrored into `lobby.awayPlayerIDs` so every phone can show who the table is waiting for.
+    public internal(set) var awayPlayers: Set<PlayerID> = [] {
+        didSet { lobby.awayPlayerIDs = awayPlayers.map(\.rawValue).sorted() }
+    }
     /// How long a dropped player's seat is held in a running match (0 = drop them at once).
     @ObservationIgnored public var reconnectGrace: TimeInterval
     /// Toasts to show on the host's screen.
@@ -63,8 +66,12 @@ public final class HostSession: PlaySession {
     @ObservationIgnored var viewSeq = 0
     @ObservationIgnored var hasLeft = false
     @ObservationIgnored var awayTimers: [PlayerID: Task<Void, Never>] = [:]
-    /// Strength of each computer player in the lobby.
-    public internal(set) var botSkills: [PlayerID: BotSkill] = [:]
+    /// Strength of each computer player in the lobby. Mirrored into `lobby.botSkills` so every phone can show it.
+    public internal(set) var botSkills: [PlayerID: BotSkill] = [:] {
+        didSet {
+            lobby.botSkills = Dictionary(uniqueKeysWithValues: botSkills.map { ($0.key.rawValue, $0.value) })
+        }
+    }
     /// True for a session made by `vsComputer`: offline, the human against bots.
     public internal(set) var isVsComputer = false
     /// People whose habits computer players learn (games whose bots learn, `HabitLearningGame`), in every match
@@ -110,22 +117,25 @@ public final class HostSession: PlaySession {
 
     /// Why `game` could not start right now with the current lobby; `nil` when it can.
     func blockedReason(for game: AnyGame?) -> String? {
-        if hasLeft { return "The session has ended" }
+        if hasLeft { return "This game has ended. Go back home to start a new one." }
         switch phase {
         case .lobby, .gameOver: break
-        default: return "A game is already running"
+        default: return "A game is already going. Wait for it to finish."
         }
-        guard let game else { return "Pick a game" }
+        guard let game else { return "Choose a game to start" }
         // Players still away from the last match are dropped when the next one starts, so they don't count.
         let n = lobby.players.count - awayPlayers.count, info = game.info
         if n < info.minPlayers {
-            return "\(info.title) needs at least \(info.minPlayers) player\(info.minPlayers == 1 ? "" : "s")"
+            let missing = info.minPlayers - n
+            let waiting = "Waiting for \(missing) more player\(missing == 1 ? "" : "s")."
+            return game.supportsBots ? waiting + " Friends can join, or add a computer player." : waiting + " Friends can join."
         }
         if n > info.maxPlayers {
-            return "\(info.title) allows at most \(info.maxPlayers) player\(info.maxPlayers == 1 ? "" : "s")"
+            let limit = info.maxPlayers == 1 ? "1 player" : "up to \(info.maxPlayers) players"
+            return "\(info.title) is for \(limit). Remove someone or pick another game."
         }
         if !game.supportsBots, lobby.players.contains(where: \.isBot) {
-            return "\(info.title) can't be played with computer players yet"
+            return "\(info.title) needs real people. Remove the computer players to start."
         }
         return nil
     }
@@ -216,13 +226,15 @@ public final class HostSession: PlaySession {
 
     /// Changes a computer player's strength. A bot already playing keeps its strength until the next match.
     public func setBotSkill(_ id: PlayerID, _ skill: BotSkill) {
-        guard lobby.player(id)?.isBot == true else { return }
+        guard lobby.player(id)?.isBot == true, botSkills[id] != skill else { return }
         botSkills[id] = skill
+        if !hasLeft { pump.perform { [weak self] in self?.publishLobby() } }
     }
 
     /// Changes every computer player's strength (next match).
     public func setAllBotSkills(_ skill: BotSkill) {
         for bot in bots { botSkills[bot.id] = skill }
+        if !hasLeft { pump.perform { [weak self] in self?.publishLobby() } }
     }
 
     /// Gives a bot's seat to a human: removes the last computer player who is not in a running match. Returns
@@ -230,7 +242,7 @@ public final class HostSession: PlaySession {
     func makeRoomForHuman() -> Bool {
         let busy = match.map { $0.isFinished ? [] : $0.active } ?? []
         guard let bot = lobby.players.last(where: { $0.isBot && !busy.contains($0.id) }) else { return false }
-        removePlayer(bot.id, toast: "\(bot.name) gave their seat to a friend")
+        removePlayer(bot.id, toast: "\(bot.name) gave their seat to a friend", symbol: ToastSymbol.left)
         return true
     }
 
@@ -246,23 +258,23 @@ public final class HostSession: PlaySession {
             }
             if self.endAway(playerID) {   // nobody to tell: just give the seat up
                 let name = self.lobby.player(playerID)?.name ?? playerID.rawValue
-                self.removePlayer(playerID, toast: "\(name) was removed")
+                self.removePlayer(playerID, toast: "\(name) was removed", symbol: ToastSymbol.left)
                 return
             }
             guard let peer = self.peerOfPlayer[playerID] else { return }
-            self.send(.kicked(reason: "The host removed you from the session"), to: [peer])
+            self.send(.kicked(reason: ClientSession.EndReason.removed.message), to: [peer])
             self.kickedPeers.insert(peer)
             self.forget(peer: peer)
             let name = self.lobby.player(playerID)?.name ?? playerID.rawValue
-            self.removePlayer(playerID, toast: "\(name) was removed")
+            self.removePlayer(playerID, toast: "\(name) was removed", symbol: ToastSymbol.left)
         }
     }
 
     /// Ends the session for everyone and stops the transport. The UI can go home at once; the radio stays up a
-    /// moment longer (`stopAfterFlushing`) so friends get "The host ended the session", not "Lost connection".
+    /// moment longer (`stopAfterFlushing`) so friends see that the host ended the game, not "Lost connection".
     public func leave() {
         guard !hasLeft else { return }
-        send(.kicked(reason: "The host ended the session"), to: playerPeers)
+        send(.kicked(reason: ClientSession.EndReason.hostEnded.message), to: playerPeers)
         for pid in awayPlayers { endAway(pid) }
         endMatch()
         hasLeft = true
@@ -305,7 +317,7 @@ public final class HostSession: PlaySession {
                 self.forget(peer: peer)
                 if self.holdSeat(pid) { return }
                 let name = self.lobby.player(pid)?.name ?? pid.rawValue
-                self.removePlayer(pid, toast: "\(name) left")
+                self.removePlayer(pid, toast: "\(name) left", symbol: ToastSymbol.left)
             case let .message(data, from: peer):
                 self.receive(data, from: peer)
             }
@@ -319,8 +331,7 @@ public final class HostSession: PlaySession {
             message = try WireCodec.decode(data)
         } catch WireError.versionMismatch(let remote) {
             NetworkLog.log("host: \(peer) speaks protocol v\(remote)")
-            send(.kicked(reason: "This phone and the host run different versions of Local Games. Update both to play together."),
-                 to: [peer])
+            send(.kicked(reason: ClientSession.EndReason.versionMismatch.message), to: [peer])
             return
         } catch {
             NetworkLog.log("host: undecodable message from \(peer): \(error)")
@@ -337,7 +348,7 @@ public final class HostSession: PlaySession {
             guard let pid = playerOfPeer[peer] else { return }
             forget(peer: peer)
             let name = lobby.player(pid)?.name ?? pid.rawValue
-            removePlayer(pid, toast: "\(name) left")
+            removePlayer(pid, toast: "\(name) left", symbol: ToastSymbol.left)
         default:
             NetworkLog.log("host: ignoring \(message.kind) from \(peer)")
         }
@@ -361,7 +372,7 @@ public final class HostSession: PlaySession {
             return
         }
         if info.id == me.id || lobby.player(info.id)?.isBot == true {
-            send(.kicked(reason: "Someone with the same player ID is already in this session"), to: [peer])
+            send(.kicked(reason: ClientSession.EndReason.alreadyJoinedMessage), to: [peer])
             return
         }
         if awayPlayers.contains(info.id) {
@@ -370,7 +381,7 @@ public final class HostSession: PlaySession {
         }
         if let old = peerOfPlayer[info.id] {
             if transport.connectedPeers.contains(old) {
-                send(.kicked(reason: "Someone with the same player ID is already in this session"), to: [peer])
+                send(.kicked(reason: ClientSession.EndReason.alreadyJoinedMessage), to: [peer])
                 return
             }
             // The old connection is dead but its disconnect hasn't arrived yet: treat it as gone. Mid-match that
@@ -383,7 +394,7 @@ public final class HostSession: PlaySession {
             removePlayer(info.id, toast: nil)
         }
         guard !lobby.isFull || makeRoomForHuman() else {
-            send(.kicked(reason: "This session is full"), to: [peer])
+            send(.kicked(reason: ClientSession.EndReason.full.message), to: [peer])
             return
         }
         info.colorIndex = lobby.freeColorIndex(preferred: info.colorIndex)
@@ -411,10 +422,10 @@ public final class HostSession: PlaySession {
             guard !Task.isCancelled, let self else { return }
             self.pump.perform { [weak self] in self?.awayExpired(pid) }
         }
+        // Clients raise their own toast from `lobby.awayPlayerIDs` (see `ClientSession.applyLobby`).
+        publishLobby()
         let name = lobby.player(pid)?.name ?? pid.rawValue
-        let text = "\(name) lost connection. Waiting for them to come back…"
-        feedback.toast(text)
-        send(.effect(.announce(text)), to: activePeers(m))
+        feedback.toast(ClientSession.lostConnectionToast(name), symbol: ToastSymbol.lostConnection)
         return true
     }
 
@@ -430,14 +441,14 @@ public final class HostSession: PlaySession {
     func dropAwayPlayers() {
         for pid in awayPlayers.sorted(by: { $0.rawValue < $1.rawValue }) where endAway(pid) {
             let name = lobby.player(pid)?.name ?? pid.rawValue
-            removePlayer(pid, toast: "\(name) left")
+            removePlayer(pid, toast: "\(name) left", symbol: ToastSymbol.left)
         }
     }
 
     private func awayExpired(_ pid: PlayerID) {
         guard !hasLeft, endAway(pid) else { return }
         let name = lobby.player(pid)?.name ?? pid.rawValue
-        removePlayer(pid, toast: "\(name) left")
+        removePlayer(pid, toast: "\(name) left", symbol: ToastSymbol.left)
     }
 
     /// An away player said hello again: bind the new peer to the held seat (colour and match seat kept), then
@@ -457,7 +468,7 @@ public final class HostSession: PlaySession {
         send(.welcome(lobby), to: [peer])
         publishLobby(except: peer)
         let name = lobby.player(pid)?.name ?? pid.rawValue
-        feedback.toast("\(name) is back")
+        feedback.toast(ClientSession.backToast(name), symbol: ToastSymbol.back)
     }
 
     /// Brings a returning player's phone to where the session is: the running match (fresh `startGame` plus full
@@ -499,12 +510,12 @@ public final class HostSession: PlaySession {
     }
 
     /// Removes a player from the lobby and, if they were in the running match, feeds `.playerLeft`.
-    func removePlayer(_ pid: PlayerID, toast: String?) {
+    func removePlayer(_ pid: PlayerID, toast: String?, symbol: String? = nil) {
         lobby.players.removeAll { $0.id == pid }
         roundTripTimes[pid] = nil
         botSkills[pid] = nil
         publishLobby()
-        if let toast { feedback.toast(toast) }
+        if let toast { feedback.toast(toast, symbol: symbol) }
         playerLeftMatch(pid)
     }
 
