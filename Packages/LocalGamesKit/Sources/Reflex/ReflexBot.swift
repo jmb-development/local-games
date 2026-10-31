@@ -6,10 +6,10 @@ import GameCore
 ///
 /// - **Green Light:** taps after a reaction time (about 0.75 s at level 0, 0.24 s at expert); weaker bots sometimes
 ///   jump the gun while the light is still red.
-/// - **Odd One Out, Quick Math, Colour Word:** finds the answer after a "looking" time that shrinks with skill, and
-///   sometimes picks wrong (a neighbouring picture, a near-miss sum, the colour the word *says*).
-/// - **Simon:** waits for the sequence to finish, then enters it at a per-colour pace; weaker bots misremember a
-///   colour more often, especially in long sequences, and are out as soon as their entry goes wrong.
+/// - **Odd One Out, Quick Math, Color Word:** finds the answer after a "looking" time that shrinks with skill, and
+///   sometimes picks wrong (a neighbouring picture, a near-miss sum, the color the word *says*).
+/// - **Simon:** waits for the sequence to finish, then enters it at a per-color pace; weaker bots misremember a
+///   color more often, especially in long sequences, and are out as soon as their entry goes wrong.
 /// - **Tap Frenzy:** taps at a steady rate (about 4 taps a second at level 0, 9.5 at expert) and reports its count
 ///   every `Reflex.frenzyBatchInterval`, like a phone.
 ///
@@ -168,7 +168,7 @@ public struct ReflexBot: GameBot {
             guard view.isLive, let right = card.options.firstIndex(of: card.ink) else { break }
             var pick = right
             if chance(mistakeChance(.colourWord)) {
-                // The classic trap: tapping the colour the word says.
+                // The classic trap: tapping the color the word says.
                 pick = card.options.firstIndex(of: card.word) ?? (right + 1) % card.options.count
             }
             plan = timedPlan(plan, .choose(pick), game: .colourWord, now: now)
@@ -177,7 +177,7 @@ public struct ReflexBot: GameBot {
             guard view.isLive, !sequence.isEmpty else { break }
             var entry = sequence
             if chance(mistakeChance(.simon, simonLength: sequence.count)) {
-                // Misremembers one colour; the phone sends as soon as the entry goes wrong.
+                // Misremembers one color; the phone sends as soon as the entry goes wrong.
                 let slot = rng.int(in: 0...(sequence.count - 1))
                 let wrong = (sequence[slot] + rng.int(in: 1...(Reflex.simonPadCount - 1))) % Reflex.simonPadCount
                 entry = Array(sequence.prefix(slot)) + [wrong]

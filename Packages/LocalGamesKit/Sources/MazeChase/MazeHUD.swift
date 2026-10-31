@@ -13,6 +13,8 @@ struct MazeHUD: View {
     let best: Int
     @Binding var showsPad: Bool
     let onPause: () -> Void
+    /// Room for two lines of banner, so swapping its text never moves the maze.
+    @ScaledMetric(relativeTo: .headline) private var bannerHeight: CGFloat = 76
 
     var body: some View {
         VStack(spacing: 8) {
@@ -38,11 +40,20 @@ struct MazeHUD: View {
                     .accessibilityLabel(Text("Pause"))
                 }
             }
-            HStack(spacing: 10) {
-                TurnBanner(text: MazeChase.statusText(view, best: best),
-                           isMyTurn: view.phase == .playing && !view.paused,
-                           tint: isFrightened ? MazePalette.frightened : tint,
-                           systemImage: MazeChase.statusSymbol(view))
+            HStack(spacing: 12) {
+                let text = MazeChase.statusText(view, best: best, showsPad: showsPad)
+                ZStack {
+                    TurnBanner(text: text,
+                               isMyTurn: view.phase == .playing && !view.paused,
+                               tint: isFrightened ? MazePalette.frightened : tint,
+                               systemImage: MazeChase.statusSymbol(view))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id(text)
+                        .transition(.opacity)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: bannerHeight)
+                .animation(.snappy, value: text)
                 if isFrightened {
                     CountdownRing(remaining: view.fright, total: MazeChase.Tuning.frightDuration(level: view.level),
                                   size: 40, tint: MazePalette.frightened)

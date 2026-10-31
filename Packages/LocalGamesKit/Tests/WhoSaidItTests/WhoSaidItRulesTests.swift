@@ -28,6 +28,21 @@ final class WhoSaidItRulesTests: XCTestCase {
         XCTAssertEqual(sim.publicView().scores.map(\.score), [0, 0, 0, 0])
     }
 
+    /// The lobby needs three players, but if a match ever starts with two it ends at once and says why.
+    func testTwoPlayersEndAtOnceWithAClearReason() throws {
+        var sim = Sim(playerCount: 2, seed: 3)
+        XCTAssertEqual(sim.state.phase, .gameOver)
+        XCTAssertNil(sim.scheduledTick)
+        XCTAssertTrue(WhoSaidIt.initialEffects(sim.state).isEmpty)
+        let result = try XCTUnwrap(sim.result)
+        XCTAssertEqual(result.headline, "Who Said It? needs at least 3 players. Invite one more and play again.")
+        XCTAssertEqual(result.standings.count, 2)
+        XCTAssertThrowsError(try sim.send(.votePack(.family), as: sim[0]))
+        XCTAssertEqual(sim.publicView().phase, .gameOver)
+        _ = try sim.codableRoundTrip()
+        XCTAssertTrue(WhoSaidIt.info.tagline.hasPrefix("For 3 or more"))
+    }
+
     func testRoundCounts() {
         XCTAssertEqual(WhoSaidIt.roundCount(forPlayers: 3), 4)
         XCTAssertEqual(WhoSaidIt.roundCount(forPlayers: 4), 3)

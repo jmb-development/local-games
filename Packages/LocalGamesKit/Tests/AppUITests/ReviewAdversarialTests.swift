@@ -217,7 +217,7 @@ final class ReviewSessionTests: XCTestCase {
         host.kick(ben.me.id)
         await network.settle()
         XCTAssertEqual(ben.phase, .disconnected)
-        XCTAssertEqual(ben.connectionError, "The host removed you from the session")
+        XCTAssertEqual(ben.connectionError, "You were removed from the game")
         XCTAssertTrue(benModel.activeSession?.session === ben, "the cover stays up to show why")
         benModel.closeSession()
         XCTAssertNil(benModel.activeSession)
@@ -238,7 +238,7 @@ final class ReviewSessionTests: XCTestCase {
         let (lateModel, late) = await joined(hostModel, name: "Late")
         XCTAssertFalse(late.hasJoined)
         XCTAssertEqual(late.phase, .disconnected)
-        XCTAssertEqual(late.connectionError, "This session is full")
+        XCTAssertEqual(late.connectionError, "This game is full")
         XCTAssertTrue(lateModel.activeSession?.client === late)
     }
 

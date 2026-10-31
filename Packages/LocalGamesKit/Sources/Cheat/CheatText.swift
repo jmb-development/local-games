@@ -146,9 +146,19 @@ enum CheatText {
         return "You believe \(name(play.player, me: me, names: names)) — you can still call Cheat"
     }
 
-    /// Badge under each avatar in the player strip: card count, with a check mark for "I believe you".
+    /// Badge under each avatar in the player strip: card count, plus "believes" once they said "I believe you".
     static func badge(cards n: Int, believes: Bool = false) -> String {
-        let count = "\(n) \(n == 1 ? "card" : "cards")"
-        return believes ? "✓ \(count)" : count
+        believes ? "\(n) · believes" : "\(n) \(n == 1 ? "card" : "cards")"
+    }
+
+    /// The instruction in the CHEAT! button's spot while it's my turn to play: how many of the rank I hold and
+    /// what to do with them, or how to bluff when I have none.
+    static func playInstruction(hand: [Card], rank: Rank) -> String {
+        let have = hand.count(of: rank)
+        switch have {
+        case 0: return "Pick 1–\(Cheat.maxCardsPerPlay) cards, then tap Play"
+        case 1: return "You have 1 \(rank.name) — play it, or bluff with others"
+        default: return "You have \(have) \(rank.pluralName) — play them, or bluff with others"
+        }
     }
 }

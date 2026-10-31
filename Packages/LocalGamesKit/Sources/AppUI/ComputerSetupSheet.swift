@@ -62,8 +62,6 @@ struct ComputerSetupSheet: View {
                 } footer: {
                     if support?.adaptsLevel == false {
                         Text("Computer players can be on your team here, so the difficulty stays where you set it.")
-                    } else {
-                        Text("Adaptive starts gentle and makes the computer tougher or easier after every game, so matches stay close.")
                     }
                 }
                 Section {
@@ -93,7 +91,7 @@ struct ComputerSetupSheet: View {
                 } label: {
                     Label("Start", systemImage: "play.fill")
                 }
-                .buttonStyle(.bigPrimary(tint: tint))
+                .buttonStyle(.bigPrimary(tint: AppTheme.buttonColor(for: game.info)))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
             }
@@ -132,13 +130,13 @@ struct ComputerSetupSheet: View {
                 .font(.system(size: 30, weight: .semibold))
                 .foregroundStyle(tint.gradient)
                 .frame(width: 60, height: 60)
-                .background(tint.gradient.opacity(0.25), in: .rect(cornerRadius: 16))
+                .background(tint.gradient.opacity(0.25), in: .rect(cornerRadius: AppTheme.Radius.small))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(game.info.title)
                     .font(.title2.weight(.bold))
                     .fontDesign(.rounded)
-                Label("Plays offline, no other phones needed", systemImage: "airplane")
+                Label("Just you and the computer. Works offline.", systemImage: "iphone")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -188,16 +186,13 @@ private struct DifficultyRow: View {
 
     private var subtitle: String {
         switch option {
-        case .adaptive:
-            return "Computer level \(record.displayLevel) (\(BotDifficulty.relativeName(of: record.level))), adapts as you play"
-        case .easy: return "Level \(level), relaxed, makes plenty of mistakes"
-        case .medium: return "Level \(level), a fair game"
-        case .hard: return "Level \(level), rarely slips up"
-        case .expert: return "Level \(level), its very best play"
+        case .adaptive: return "Gets tougher or easier as you play (now level \(record.displayLevel))"
+        case .easy: return "Relaxed, makes plenty of mistakes"
+        case .medium: return "A fair game"
+        case .hard: return "Rarely slips up"
+        case .expert: return "Its very best play"
         }
     }
-
-    private var level: Int { option.displayLevel ?? record.displayLevel }
 }
 
 /// Results-screen card for a vs-computer match: the level change (Adaptive) and the record.
@@ -242,7 +237,7 @@ struct ComputerOutcomeCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
     }
 
     private var arrowSymbol: String {

@@ -10,17 +10,19 @@ struct LobbyView: View {
     let model: AppModel
     let session: any PlaySession
     @State private var pickingGame = false
+    @State private var showingRules = false
     @State private var confirmingLeave = false
     @State private var kickTarget: PlayerInfo?
-    @State private var startTick = 0
     /// The host has been alone for a while: offer Local Network help (a denied permission is silent).
     @State private var aloneForAWhile = false
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// How long a host waits alone before the lobby suggests the Local Network setting.
     static let aloneHelpDelay: Duration = .seconds(20)
 
     private var host: HostSession? { session as? HostSession }
     private var lobby: LobbyState { session.lobby }
+    private var hostName: String { lobby.host?.name ?? "the host" }
 
     var body: some View {
         List {
@@ -38,7 +40,7 @@ struct LobbyView: View {
                         .font(.subheadline.weight(.semibold))
                 }
             }
-            if host != nil, !model.isOnSharePlay, lobby.maxPlayers > 1, humanCount == 1, aloneForAWhile {
+            if waitingForFriends, aloneForAWhile {
                 Section {
                     LocalNetworkHelpCard(title: "Friends can't find your game?")
                         .listRowBackground(Color.clear)
@@ -52,35 +54,13 @@ struct LobbyView: View {
             }
             Section {
                 ForEach(lobby.players) { player in
-                    LobbyPlayerRow(player: player, isHost: player.id == lobby.hostID, isMe: player.id == session.me.id,
-                                   skillLabel: host?.botSkills[player.id].map(BotDifficulty.label(for:)))
-                        .swipeActions(edge: .trailing) {
-                            if host != nil && player.id != session.me.id {
-                                Button("Remove", systemImage: "person.fill.xmark", role: .destructive) { remove(player) }
-                            }
-                        }
-                        .contextMenu {
-                            if let host, player.isBot {
-                                Picker("Difficulty", selection: Binding(
-                                    get: { host.botSkills[player.id] ?? .medium },
-                                    set: { host.setBotSkill(player.id, $0) })) {
-                                    ForEach(difficultyOptions, id: \.option) { row in
-                                        Label(row.option == .adaptive ? "Adaptive (\(BotDifficulty.label(for: row.skill)))" : row.option.title,
-                                              systemImage: row.option.symbol)
-                                            .tag(row.skill)
-                                    }
-                                }
-                            }
-                            if host != nil && player.id != session.me.id {
-                                Button(player.isBot ? "Remove computer player" : "Remove from session",
-                                       systemImage: "person.fill.xmark", role: .destructive) {
-                                    remove(player)
-                                }
-                            }
-                        }
+                    playerRow(player)
                 }
                 if let host, canOfferBots(host) {
                     addBotMenu(host)
+                }
+                if waitingForFriends {
+                    WaitingForFriendsRow()
                 }
             } header: {
                 Text(LobbyText.playerCount(lobby, game: session.selectedGame?.info))
@@ -88,9 +68,7 @@ struct LobbyView: View {
                 if host != nil && lobby.players.count < lobby.maxPlayers && model.isOnSharePlay {
                     Text("Everyone on the call can join from the SharePlay prompt, or by tapping SharePlay at the top of FaceTime.")
                 } else if host != nil && lobby.players.count < lobby.maxPlayers {
-                    Text(session.selectedGame?.supportsBots == false
-                         ? "Friends nearby can tap Join a game and pick “\(lobby.sessionName)”."
-                         : "Friends nearby can tap Join a game and pick “\(lobby.sessionName)”, or fill seats with computer players.")
+                    Text("Friends nearby can tap Join and pick \u{201C}\(lobby.sessionName)\u{201D}.")
                 }
             }
         }
@@ -103,11 +81,6 @@ struct LobbyView: View {
             ToolbarItem(placement: .cancellationAction) {
                 Button("Leave", systemImage: "xmark") { confirmingLeave = true }
             }
-            if host != nil {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Pick game", systemImage: "gamecontroller.fill") { pickingGame = true }
-                }
-            }
         }
         .safeAreaBar(edge: .bottom) { actionBar }
         .sheet(isPresented: $pickingGame) {
@@ -116,12 +89,16 @@ struct LobbyView: View {
                                 playerCount: lobby.players.count) { id in host.selectGame(id) }
             }
         }
-        .confirmationDialog(host != nil ? "End the session?" : "Leave the session?",
-                            isPresented: $confirmingLeave, titleVisibility: .visible) {
-            Button(host != nil ? "End for everyone" : "Leave", role: .destructive) { model.leaveSession() }
+        .sheet(isPresented: $showingRules) {
+            if let game = session.selectedGame { RulesSheet(info: game.info) }
+        }
+        .confirmationDialog(leaveTitle, isPresented: $confirmingLeave, titleVisibility: .visible) {
+            Button(host == nil ? "Leave" : humanCount == 1 ? "Close" : "End for everyone", role: .destructive) {
+                model.leaveSession()
+            }
             Button("Stay", role: .cancel) {}
         } message: {
-            Text(host != nil ? "Everyone in the lobby goes back home." : "You can join again while the host is still here.")
+            Text(leaveMessage)
         }
         .confirmationDialog("Remove \(kickTarget?.name ?? "player")?",
                             isPresented: Binding(get: { kickTarget != nil }, set: { if !$0 { kickTarget = nil } }),
@@ -134,11 +111,52 @@ struct LobbyView: View {
             try? await Task.sleep(for: Self.aloneHelpDelay)
             if !Task.isCancelled { aloneForAWhile = true }
         }
-        .sensoryFeedback(.success, trigger: startTick)
-        .sensoryFeedback(.impact(weight: .light), trigger: lobby.players.count)
+        // A light tap when someone joins (not when someone leaves).
+        .sensoryFeedback(trigger: lobby.players.count) { old, new in
+            new > old ? SensoryFeedback.impact(weight: .light) : nil
+        }
     }
 
     private var humanCount: Int { lobby.players.filter { !$0.isBot }.count }
+
+    /// The host alone has nobody to end it for, so it is just closing.
+    private var leaveTitle: String {
+        guard host != nil else { return "Leave the game?" }
+        return humanCount == 1 ? "Close this game?" : "End the game for everyone?"
+    }
+
+    private var leaveMessage: String {
+        guard host != nil else { return "You can join again while \(hostName) is still playing." }
+        return humanCount == 1 ? "You'll go back to the games." : "Everyone goes back home."
+    }
+
+    /// The host is the only person here, nearby (not on a FaceTime call), in a lobby others can join.
+    private var waitingForFriends: Bool {
+        host != nil && !model.isOnSharePlay && lobby.maxPlayers > 1 && humanCount == 1 && host?.isVsComputer != true
+    }
+
+    @ViewBuilder
+    private func playerRow(_ player: PlayerInfo) -> some View {
+        let canRemove = host != nil && player.id != session.me.id
+        LobbyPlayerRow(player: player, isHost: player.id == lobby.hostID, isMe: player.id == session.me.id,
+                       skill: lobby.botSkill(player.id) ?? host?.botSkills[player.id],
+                       skillOptions: host != nil && player.isBot ? skillOptions : [],
+                       onSkill: { skill in host?.setBotSkill(player.id, skill) },
+                       onRemove: { remove(player) })
+            .swipeActions(edge: .trailing) {
+                if canRemove {
+                    Button("Remove", systemImage: "person.fill.xmark", role: .destructive) { remove(player) }
+                }
+            }
+            .contextMenu {
+                if canRemove {
+                    Button(player.isBot ? "Remove computer player" : "Remove from game",
+                           systemImage: "person.fill.xmark", role: .destructive) {
+                        remove(player)
+                    }
+                }
+            }
+    }
 
     /// Bots are removed at once; people get a confirmation.
     private func remove(_ player: PlayerInfo) {
@@ -167,75 +185,111 @@ struct LobbyView: View {
         return rows.filter { row in kept.contains { $0.option == row.option } }
     }
 
+    /// `difficultyOptions` as menu rows.
+    private var skillOptions: [SkillOption] {
+        difficultyOptions.map { row in
+            SkillOption(title: row.option == .adaptive ? "Adaptive (\(BotDifficulty.label(for: row.skill)))" : row.option.title,
+                        symbol: row.option.symbol, skill: row.skill)
+        }
+    }
+
     private func addBotMenu(_ host: HostSession) -> some View {
         Menu {
-            ForEach(difficultyOptions, id: \.option) { row in
-                Button {
-                    host.addBot(skill: row.skill)
-                } label: {
-                    Label(row.option == .adaptive ? "Adaptive (\(BotDifficulty.label(for: row.skill)))" : row.option.title,
-                          systemImage: row.option.symbol)
-                }
+            ForEach(skillOptions) { row in
+                Button(row.title, systemImage: row.symbol) { host.addBot(skill: row.skill) }
             }
         } label: {
             Label("Add computer player", systemImage: "cpu")
                 .font(.headline)
                 .fontDesign(.rounded)
+                .frame(minHeight: 44)
         }
     }
 
     @ViewBuilder
     private var gameRow: some View {
         if let game = session.selectedGame {
-            HStack(spacing: 14) {
-                Image(systemName: game.info.symbol)
-                    .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(AppTheme.color(for: game.info).gradient)
-                    .frame(width: 60, height: 60)
-                    .background(AppTheme.color(for: game.info).gradient.opacity(0.25), in: .rect(cornerRadius: 16))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(game.info.title).font(.headline).fontDesign(.rounded)
-                    Text(game.info.tagline).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                    InfoPill(text: game.info.playersText, systemImage: "person.2.fill")
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                HStack(spacing: AppTheme.Spacing.s) {
+                    Image(systemName: game.info.symbol)
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(AppTheme.color(for: game.info).gradient)
+                        .frame(width: 60, height: 60)
+                        .background(AppTheme.color(for: game.info).gradient.opacity(0.25),
+                                    in: .rect(cornerRadius: AppTheme.Radius.small))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(game.info.title).font(.headline).fontDesign(.rounded)
+                        Text(game.info.tagline).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        InfoPill(text: game.info.playersText, systemImage: "person.2.fill")
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
-                if host != nil {
-                    Button("Change") { pickingGame = true }
-                        .buttonStyle(.glass)
+                GlassEffectContainer(spacing: AppTheme.Spacing.xs) {
+                    // One line normally; stacked at accessibility text sizes so labels never break.
+                    let layout = dynamicTypeSize.isAccessibilitySize
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xs))
+                        : AnyLayout(HStackLayout(spacing: AppTheme.Spacing.xs))
+                    layout { gameButtons(game) }
+                        .labelStyle(.titleAndIcon)
+                        .controlSize(.large)
+                        .font(.subheadline.weight(.semibold))
+                        .fontDesign(.rounded)
+                        .lineLimit(1)
                 }
             }
             .padding(.vertical, 4)
         } else if host != nil {
-            Button {
-                pickingGame = true
-            } label: {
-                Label("Pick a game", systemImage: "plus.circle.fill")
-                    .font(.headline)
-                    .fontDesign(.rounded)
-            }
+            // The big button at the bottom is the one way to pick; this row just says where things stand.
+            Label("No game yet", systemImage: "square.grid.2x2")
+                .foregroundStyle(.secondary)
         } else {
-            Label("The host hasn't picked a game yet", systemImage: "hourglass")
+            Label("\(hostName) is choosing a game\u{2026}", systemImage: "hourglass")
                 .foregroundStyle(.secondary)
         }
     }
 
     @ViewBuilder
+    private func gameButtons(_ game: AnyGame) -> some View {
+        Button("How to play", systemImage: "questionmark.circle") { showingRules = true }
+            .buttonStyle(.glass)
+            .fixedSize(horizontal: true, vertical: false)
+        if host != nil {
+            Button("Change", systemImage: "arrow.left.arrow.right") { pickingGame = true }
+                .buttonStyle(.glass)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel(Text("Change game"))
+        }
+    }
+
+    @ViewBuilder
     private var actionBar: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: AppTheme.Spacing.xs) {
             if let host {
-                if let reason = host.startBlockedReason {
-                    Text(reason)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                if session.selectedGame == nil {
+                    Button {
+                        pickingGame = true
+                    } label: {
+                        Label("Choose a game", systemImage: "square.grid.2x2")
+                    }
+                    .buttonStyle(.bigPrimary(tint: AppTheme.accent))
+                } else {
+                    if let reason = host.startBlockedReason {
+                        Text(reason)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .id(reason)
+                            .transition(.opacity)
+                    }
+                    Button {
+                        host.startGame()
+                    } label: {
+                        Label("Start", systemImage: "play.fill")
+                    }
+                    .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
+                    .disabled(!host.canStart)
                 }
-                Button {
-                    if host.startGame() { startTick += 1 }
-                } label: {
-                    Label("Start", systemImage: "play.fill")
-                }
-                .buttonStyle(.bigPrimary(tint: Color(paletteIndex: 2)))
-                .disabled(!host.canStart)
             } else {
                 HStack(spacing: 10) {
                     ProgressView()
@@ -244,37 +298,73 @@ struct LobbyView: View {
                         .fontDesign(.rounded)
                         .multilineTextAlignment(.leading)
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, AppTheme.Spacing.l)
+                .padding(.vertical, AppTheme.Spacing.s)
+                .frame(maxWidth: .infinity, minHeight: 56)
                 .glassEffect(.regular, in: .capsule)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .animation(.snappy, value: host?.startBlockedReason)
+        .padding(.horizontal, AppTheme.Spacing.gutter)
+        .padding(.vertical, AppTheme.Spacing.xs)
     }
 }
 
-/// One player in the lobby list. Computer players show "Computer" and, for the host, their difficulty.
+/// One difficulty in a computer player's menu.
+private struct SkillOption: Identifiable {
+    let title: String
+    let symbol: String
+    let skill: BotSkill
+    var id: String { title }
+}
+
+/// Shown while the host waits alone nearby: a small radar and a plain line.
+private struct WaitingForFriendsRow: View {
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.s) {
+            RadarView()
+                .scaleEffect(0.3)
+                .frame(width: 66, height: 66)
+            Text("Waiting for friends to join\u{2026}")
+                .font(.subheadline.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// One player in the lobby list. Computer players show "Computer"; the host gets a difficulty menu, everyone
+/// else sees the difficulty in the caption.
 private struct LobbyPlayerRow: View {
     let player: PlayerInfo
     let isHost: Bool
     let isMe: Bool
-    var skillLabel: String?
+    var skill: BotSkill?
+    /// Non-empty for the host looking at a computer player: shows the difficulty menu.
+    var skillOptions: [SkillOption] = []
+    var onSkill: (BotSkill) -> Void = { _ in }
+    var onRemove: () -> Void = {}
+
+    private var skillLabel: String? { skill.map(BotDifficulty.label(for:)) }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: AppTheme.Spacing.s) {
             PlayerAvatarView(player: player, size: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.name).font(.headline).fontDesign(.rounded)
                 if isMe { Text("You").font(.caption.weight(.semibold)).foregroundStyle(Color(player: player)) }
                 if player.isBot {
-                    Label(skillLabel.map { "Computer, \($0)" } ?? "Computer", systemImage: "cpu")
+                    Text(skillOptions.isEmpty ? (skillLabel.map { "Computer \u{00B7} \($0)" } ?? "Computer") : "Computer")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)
+            if player.isBot, !skillOptions.isEmpty {
+                skillMenu
+            }
             if isHost {
                 Image(systemName: "crown.fill")
                     .foregroundStyle(Color(paletteIndex: 3))
@@ -283,7 +373,35 @@ private struct LobbyPlayerRow: View {
             }
         }
         .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: skillOptions.isEmpty ? .combine : .contain)
+    }
+
+    private var skillMenu: some View {
+        Menu {
+            Picker("Difficulty", selection: Binding(get: { skill ?? .medium }, set: onSkill)) {
+                ForEach(skillOptions) { row in
+                    Label(row.title, systemImage: row.symbol).tag(row.skill)
+                }
+            }
+            .pickerStyle(.inline)
+            Button("Remove", systemImage: "person.fill.xmark", role: .destructive, action: onRemove)
+        } label: {
+            HStack(spacing: 4) {
+                Text(skillLabel ?? "Medium")
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.bold))
+                    .imageScale(.small)
+            }
+            .font(.subheadline.weight(.semibold))
+            .fontDesign(.rounded)
+            .lineLimit(1)
+            .frame(minHeight: 32)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.glass)
+        .controlSize(.regular)
+        .fixedSize()
+        .accessibilityLabel(Text("Difficulty, \(skillLabel ?? "Medium")"))
     }
 }
 

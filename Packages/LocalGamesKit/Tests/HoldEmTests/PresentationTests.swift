@@ -34,11 +34,11 @@ final class PresentationTests: XCTestCase {
     func testQuickRaises() {
         // Pot 30 (blinds), facing 20: ½ pot = 20 + 25 = 45, pot = 20 + 50 = 70.
         let options = HoldEmPresentation.quickRaises(legal(), pot: 30)
-        XCTAssertEqual(options.map(\.label), ["Min", "½ Pot", "Pot", "All-in"])
+        XCTAssertEqual(options.map(\.label), ["small", "half pot", "pot-size", "all-in"])
         XCTAssertEqual(options.map(\.amount), [40, 45, 70, 1000])
         // A short stack: everything collapses into all-in.
         let short = HoldEmPresentation.quickRaises(legal(stack: 30, minTo: 30), pot: 300)
-        XCTAssertEqual(short, [.init(label: "All-in", amount: 30)])
+        XCTAssertEqual(short, [.init(label: "all-in", amount: 30)])
         var closed = legal()
         closed.canRaise = false
         XCTAssertEqual(HoldEmPresentation.quickRaises(closed, pot: 30), [])
@@ -140,13 +140,13 @@ final class PresentationTests: XCTestCase {
     func testOnlyAllInNeedsConfirmation() {
         let l = legal()
         for option in HoldEmPresentation.quickRaises(l, pot: 30) {
-            XCTAssertEqual(HoldEmPresentation.needsConfirmation(option.amount, legal: l), option.label == "All-in",
+            XCTAssertEqual(HoldEmPresentation.needsConfirmation(option.amount, legal: l), option.label == "all-in",
                            "\(option.label) is one tap")
         }
-        XCTAssertEqual(HoldEmPresentation.quickRaiseCaption(.init(label: "Pot", amount: 70), legal: l), "to 70")
-        XCTAssertEqual(HoldEmPresentation.quickRaiseCaption(.init(label: "All-in", amount: 1000), legal: l), "1000")
-        XCTAssertEqual(HoldEmPresentation.quickRaiseCaption(.init(label: "Pot", amount: 60),
-                                                            legal: legal(call: 0, current: 0, minTo: 20)), "60")
+        XCTAssertEqual(HoldEmPresentation.quickRaiseCaption(.init(label: "pot-size", amount: 70), legal: l), "70")
+        XCTAssertEqual(HoldEmPresentation.quickRaiseCaption(.init(label: "all-in", amount: 1000), legal: l), "1000")
+        XCTAssertEqual(HoldEmPresentation.quickRaiseLead(l), "Raise to")
+        XCTAssertEqual(HoldEmPresentation.quickRaiseLead(legal(call: 0, current: 0, minTo: 20)), "Bet")
     }
 
     func testPreActions() {

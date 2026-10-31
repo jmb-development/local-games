@@ -15,17 +15,51 @@ public struct LobbyState: Codable, Hashable, Sendable {
     public var maxPlayers: Int
     /// True while a match is being played. Players who join meanwhile wait in the lobby for the next round.
     public var isGameInProgress: Bool
+    /// Players (`PlayerID.rawValue`) whose phone dropped mid-match and whose seat the host is holding, sorted.
+    public var awayPlayerIDs: [String]
+    /// Strength of each computer player, by `PlayerID.rawValue`, so every phone can show it.
+    public var botSkills: [String: BotSkill]
 
     /// Creates a lobby snapshot.
     public init(sessionName: String, hostID: PlayerID, players: [PlayerInfo], selectedGameID: String? = nil,
-                maxPlayers: Int = PlayerPalette.count, isGameInProgress: Bool = false) {
+                maxPlayers: Int = PlayerPalette.count, isGameInProgress: Bool = false,
+                awayPlayerIDs: [String] = [], botSkills: [String: BotSkill] = [:]) {
         self.sessionName = sessionName
         self.hostID = hostID
         self.players = players
         self.selectedGameID = selectedGameID
         self.maxPlayers = maxPlayers
         self.isGameInProgress = isGameInProgress
+        self.awayPlayerIDs = awayPlayerIDs
+        self.botSkills = botSkills
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionName, hostID, players, selectedGameID, maxPlayers, isGameInProgress, awayPlayerIDs, botSkills
+    }
+
+    /// Decodes a snapshot; fields added later (`awayPlayerIDs`, `botSkills`) default to empty, so an older host's
+    /// lobby still decodes.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        sessionName = try c.decode(String.self, forKey: .sessionName)
+        hostID = try c.decode(PlayerID.self, forKey: .hostID)
+        players = try c.decode([PlayerInfo].self, forKey: .players)
+        selectedGameID = try c.decodeIfPresent(String.self, forKey: .selectedGameID)
+        maxPlayers = try c.decode(Int.self, forKey: .maxPlayers)
+        isGameInProgress = try c.decode(Bool.self, forKey: .isGameInProgress)
+        awayPlayerIDs = try c.decodeIfPresent([String].self, forKey: .awayPlayerIDs) ?? []
+        botSkills = try c.decodeIfPresent([String: BotSkill].self, forKey: .botSkills) ?? [:]
+    }
+
+    /// Players whose seat is being held while they reconnect, in seat order.
+    public var awayPlayers: [PlayerInfo] {
+        let away = Set(awayPlayerIDs)
+        return players.filter { away.contains($0.id.rawValue) }
+    }
+
+    /// A computer player's strength, if known.
+    public func botSkill(_ id: PlayerID) -> BotSkill? { botSkills[id.rawValue] }
 
     /// The player with this ID, if present.
     public func player(_ id: PlayerID) -> PlayerInfo? { players.first { $0.id == id } }

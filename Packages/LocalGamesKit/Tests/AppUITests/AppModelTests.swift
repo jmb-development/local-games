@@ -57,7 +57,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(host.lobby.sessionName, "Friday night")
         XCTAssertEqual(host.lobby.selectedGameID, "duel")
         XCTAssertEqual(host.me.colorIndex, 2, "favourite colour is requested")
-        XCTAssertEqual(host.startBlockedReason, "Duel needs at least 2 players")
+        XCTAssertEqual(host.startBlockedReason, "Waiting for 1 more player. Friends can join.")
         XCTAssertEqual(hostTransports.count, 1)
         XCTAssertTrue(hostTransports[0].isStarted)
     }

@@ -123,7 +123,12 @@ final class CheatTextTests: XCTestCase {
         XCTAssertNil(CheatText.believers(view: view))
         XCTAssertEqual(CheatText.believed(play, me: ben, names: names), "You believe Ava — you can still call Cheat")
         XCTAssertEqual(CheatText.badge(cards: 7), "7 cards")
-        XCTAssertEqual(CheatText.badge(cards: 7, believes: true), "✓ 7 cards")
+        XCTAssertEqual(CheatText.badge(cards: 7, believes: true), "7 · believes")
+        XCTAssertEqual(CheatText.playInstruction(hand: Card.list("4S 4H 9C")!, rank: .four),
+                       "You have 2 Fours — play them, or bluff with others")
+        XCTAssertEqual(CheatText.playInstruction(hand: Card.list("4S 9C")!, rank: .four),
+                       "You have 1 Four — play it, or bluff with others")
+        XCTAssertEqual(CheatText.playInstruction(hand: Card.list("9C")!, rank: .four), "Pick 1–4 cards, then tap Play")
         XCTAssertEqual(CheatText.nextSeat(after: cleo, in: seats), ava)
         XCTAssertNil(CheatText.nextSeat(after: PlayerID("gone"), in: seats))
         XCTAssertNil(CheatText.nextSeat(after: nil, in: seats))

@@ -77,18 +77,19 @@ private struct PickTile: View {
     }
 }
 
-/// "3 of 6 have chosen" as a glass capsule with a rolling number.
+/// "3 of 6 have chosen" as a small glass capsule with a rolling number (it sits in the top bar).
 struct ProgressPill: View {
     let text: String
 
     var body: some View {
         Label(text, systemImage: "person.3.fill")
-            .font(.subheadline.weight(.semibold))
+            .font(.footnote.weight(.semibold))
             .fontDesign(.rounded)
             .monospacedDigit()
+            .lineLimit(1)
             .contentTransition(.numericText())
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
             .glassEffect(.regular, in: .capsule)
             .animation(.snappy, value: text)
     }

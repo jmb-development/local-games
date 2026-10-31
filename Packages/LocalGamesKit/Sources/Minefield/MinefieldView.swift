@@ -49,34 +49,37 @@ struct MinefieldView: View {
         } table: {
             VStack(spacing: 8) {
                 header
+                    // The field is the game: keep the header from squeezing it to nothing at the largest sizes.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 MinefieldGridView(view: view, players: context.players, me: context.me,
                                   plannedMines: Set(context.privateView.plannedMines),
                                   plannedTreasure: context.privateView.plannedTreasure,
                                   isEnabled: canTap, onTap: tap,
                                   onMark: amSweeper ? { context.send(.mark($0)) } : nil)
                     .padding(6)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 18))
+                    .background(tint.opacity(0.10), in: .rect(cornerRadius: AppTheme.Radius.card))
                     .layoutPriority(1)
-                if let line = MinefieldPresentation.eventLine(view, me: context.me, name: context.name) {
-                    Text(line)
+                // At the round's end the banner and the panel already say what happened.
+                if view.phase != .roundOver, let line = MinefieldPresentation.eventLine(view, me: context.me, name: context.name) {
+                    SwapText(line)
                         .font(.footnote.weight(.semibold))
                         .fontDesign(.rounded)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
                         .multilineTextAlignment(.center)
-                        .contentTransition(.opacity)
                         .accessibilityAddTraits(.updatesFrequently)
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.vertical, 6)
         } hand: {
             controls
-                .padding(12)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .padding(AppTheme.Spacing.s)
                 .frame(maxWidth: .infinity)
-                .glassEffect(.regular, in: .rect(cornerRadius: 28))
-                .padding(.horizontal, 8)
+                .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+                .padding(.horizontal, AppTheme.Spacing.xs)
                 .padding(.bottom, 4)
         }
         .overlay {
@@ -87,6 +90,7 @@ struct MinefieldView: View {
             }
         }
         .animation(.snappy, value: view.phase)
+        .sensoryFeedback(.success, trigger: view.history.count) { _, _ in view.history.last?.finder == context.me }
         .onChange(of: view.clock) { _, _ in clockStart = Date() }
         .onChange(of: view.phase) { _, _ in pencil = false }
         .sensoryFeedback(.selection, trigger: taps)
@@ -158,30 +162,51 @@ struct MinefieldView: View {
         let complete = mines == view.mineCount && hasTreasure
         return VStack(spacing: 10) {
             Picker("Tool", selection: $tool) {
-                Label("Mine \(mines)/\(view.mineCount)", systemImage: "burst.fill").tag(PlantTool.mine)
+                Label("Mines \(mines) of \(view.mineCount)", systemImage: "burst.fill").tag(PlantTool.mine)
                 Label(hasTreasure ? "Treasure hidden" : "Treasure", systemImage: "diamond.fill").tag(PlantTool.treasure)
             }
             .pickerStyle(.segmented)
-            HStack(spacing: 8) {
-                Button("Surprise me", systemImage: "dice.fill") { context.send(.fillRandomly) }
-                    .disabled(complete)
-                Button("Clear", systemImage: "arrow.counterclockwise") { context.send(.clearPlan) }
-                    .disabled(mines == 0 && !hasTreasure)
-                Button("Lock in", systemImage: "lock.fill") { context.send(.lockIn) }
-                    .buttonStyle(.glassProminent)
-                    .tint(tint)
-                    .disabled(!complete)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    surpriseButton(complete: complete)
+                    clearButton(empty: mines == 0 && !hasTreasure)
+                }
+                VStack(spacing: AppTheme.Spacing.xs) {
+                    surpriseButton(complete: complete)
+                    clearButton(empty: mines == 0 && !hasTreasure)
+                }
             }
             .buttonStyle(.glass)
-            .controlSize(.regular)
+            .controlSize(.large)
             .fontDesign(.rounded)
             .labelStyle(.titleAndIcon)
             .lineLimit(1)
-            .minimumScaleFactor(0.75)
+            Button {
+                context.send(.lockIn)
+            } label: {
+                Label(complete ? "Lock in" : MinefieldPresentation.plantingTodo(mines: mines, of: view.mineCount,
+                                                                                treasureHidden: hasTreasure),
+                      systemImage: complete ? "lock.fill" : "hand.point.down.fill")
+            }
+            .buttonStyle(.bigPrimary(tint: AppTheme.buttonColor(for: Minefield.info)))
+            .disabled(!complete)
         }
         .onChange(of: hasTreasure) { _, hidden in
             if hidden && tool == .treasure { tool = .mine }
         }
+    }
+
+    private func surpriseButton(complete: Bool) -> some View {
+        Button("Surprise me", systemImage: "dice.fill") { context.send(.fillRandomly) }
+            .frame(maxWidth: .infinity)
+            .disabled(complete)
+            .accessibilityHint(Text("Fills in the rest at random"))
+    }
+
+    private func clearButton(empty: Bool) -> some View {
+        Button("Start over", systemImage: "arrow.counterclockwise") { context.send(.clearPlan) }
+            .frame(maxWidth: .infinity)
+            .disabled(empty)
     }
 
     private var waitingForPlanter: some View {
@@ -189,7 +214,7 @@ struct MinefieldView: View {
             Label(MinefieldPresentation.plantingProgress(view), systemImage: "eye.slash.fill")
                 .font(.subheadline.weight(.semibold))
                 .contentTransition(.numericText())
-            Text("Ask where they're hiding it. Watch their face.")
+            Text("Ask where they're hiding it, and watch their face.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -205,6 +230,7 @@ struct MinefieldView: View {
                 pencil.toggle()
             } label: {
                 Label(pencil ? "Flagging" : "Flag", systemImage: pencil ? "flag.fill" : "flag")
+                    .frame(minHeight: 44)
             }
             .buttonStyle(.glass)
             .tint(pencil ? tint : nil)
@@ -217,11 +243,11 @@ struct MinefieldView: View {
                           systemImage: "hand.point.down.fill")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
-                .tint(tint)
+                .buttonStyle(.bigPrimary(tint: AppTheme.buttonColor(for: Minefield.info)))
                 .disabled(pointed == nil || pencil || pending.isPending(at: view.moves))
             } else {
-                Text(amOut ? "You're out. Point and flag to help the others" : "Point at tiles to talk it over")
+                Text(amOut ? "You're out of lives. Point and flag to help the others."
+                           : "Point at tiles to talk it over. \(view.currentSweeper.map(context.name) ?? "The next player") digs.")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
@@ -249,7 +275,6 @@ struct MinefieldView: View {
     private var roundOverPanel: some View {
         let isLast = view.round + 1 >= view.totalRounds
         let waiting = view.ready.contains(context.me)
-        let activeCount = max(1, view.seats.count - view.departed.count)
         return VStack(spacing: 8) {
             if let summary = MinefieldPresentation.roundSummary(view, name: context.name) {
                 Text(summary)
@@ -257,10 +282,13 @@ struct MinefieldView: View {
                     .fontDesign(.rounded)
                     .multilineTextAlignment(.center)
             }
-            Button(waiting ? "Waiting for others (\(view.ready.count)/\(activeCount))" : isLast ? "See results" : "Next round") {
+            Button {
                 context.send(.ready)
+            } label: {
+                SwapText(waiting ? MinefieldPresentation.waitingLine(view, me: context.me, name: context.name)
+                                 : isLast ? "See results" : "Next round")
             }
-            .buttonStyle(.bigPrimary(tint: tint))
+            .buttonStyle(.bigPrimary(tint: AppTheme.buttonColor(for: Minefield.info)))
             .disabled(waiting)
         }
     }

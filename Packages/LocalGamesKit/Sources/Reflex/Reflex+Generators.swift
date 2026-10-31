@@ -96,7 +96,7 @@ extension Reflex {
         return MathProblem(left: left, op: op, right: right, options: options)
     }
 
-    /// The word names one colour and is printed in another; the options include both, plus two more.
+    /// The word names one color and is printed in another; the options include both, plus two more.
     static func makeColourWord(rng: inout GameRNG) -> ColourWordCard {
         let palette = rng.shuffled(colourWordPalette)
         let word = palette[0], ink = palette[1]

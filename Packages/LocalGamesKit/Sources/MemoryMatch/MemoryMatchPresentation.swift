@@ -149,6 +149,9 @@ public enum MemoryMatchPresentation {
         return "\(position), face down"
     }
 
+    /// The caption under the solo move count: "Move" for exactly one, otherwise "Moves".
+    public static func movesLabel(_ moves: Int) -> String { moves == 1 ? "Move" : "Moves" }
+
     /// Solo footer: "Best: 14 moves", or `nil` when there is no best yet.
     public static func bestText(_ best: Int?) -> String? {
         guard let best, best > 0 else { return nil }

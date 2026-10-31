@@ -23,4 +23,28 @@ public enum RaceFormat {
         default: return "\(n)th"
         }
     }
+
+    /// The race clock in whole seconds, "0:07" or "1:02" (what the HUD shows while racing).
+    public static func clock(_ seconds: Double) -> String {
+        let whole = Int(max(0, seconds.isFinite ? min(seconds, 359_999) : 0))
+        let secs = whole % 60
+        return "\(whole / 60):" + (secs < 10 ? "0" : "") + "\(secs)"
+    }
+
+    /// Finishing within this many seconds of the car ahead counts as "so close".
+    public static let closeFinishGap: Double = 2
+
+    /// The finish card's heading: "You win!", "3rd place!", or "Finished!" in a time trial.
+    public static func finishTitle(place: Int, isSolo: Bool) -> String {
+        if isSolo { return "Finished!" }
+        return place == 1 ? "You win!" : "\(ordinal(place)) place!"
+    }
+
+    /// The line under a 2nd-or-lower finish: "So close — try again!" within `closeFinishGap` seconds of the car
+    /// ahead, otherwise "Nice drive!". `nil` for a win or a time trial.
+    public static func finishCheer(place: Int, isSolo: Bool, gapToCarAhead: Double?) -> String? {
+        guard !isSolo, place > 1 else { return nil }
+        if let gap = gapToCarAhead, gap <= closeFinishGap { return "So close — try again!" }
+        return "Nice drive!"
+    }
 }

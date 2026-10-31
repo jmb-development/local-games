@@ -300,9 +300,15 @@ public enum BotRoster {
     public static func isBotID(_ id: PlayerID) -> Bool { id.rawValue.hasPrefix(idPrefix) }
 
     /// A new bot player whose name, avatar and ID differ from everyone in `existing` (names and avatars are
-    /// reused only when every one is taken). `colorIndex` is left at 0: the lobby assigns colours.
+    /// reused only when every one is taken). A name that matches any word of someone's name is skipped too,
+    /// so "Pixel" never plays "Pixel Dad". `colorIndex` is left at 0: the lobby assigns colours.
     public static func makePlayer<R: RandomNumberGenerator>(avoiding existing: [PlayerInfo], using rng: inout R) -> PlayerInfo {
-        let usedNames = Set(existing.map { $0.name.lowercased() })
+        var usedNames = Set(existing.map { $0.name.lowercased() })
+        for player in existing {
+            for word in player.name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+                usedNames.insert(String(word))
+            }
+        }
         let usedAvatars = Set(existing.map(\.avatar))
         let usedIDs = Set(existing.map(\.id))
         let freeNames = names.filter { !usedNames.contains($0.lowercased()) }

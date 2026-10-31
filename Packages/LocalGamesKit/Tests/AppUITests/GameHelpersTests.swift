@@ -75,6 +75,51 @@ final class GameHelpersTests: XCTestCase {
         XCTAssertTrue((0..<PlayerPalette.count).contains(i))
     }
 
+    func testCatalogAccentsAreExplicitDistinctFromNeighborsAndNeverYellow() {
+        // Home's order (GameCatalog.all). AppUI tests can't import the catalog, so the ids are listed here.
+        let order = ["crazy-eights", "cheat", "hold-em", "werewolf", "sketch", "minefield", "who-said-it",
+                     "racing", "reflex", "memory-match", "maze-chase", "chess", "tic-tac-toe"]
+        func info(_ id: String) -> GameInfo {
+            GameInfo(id: id, title: id, tagline: "", rules: "", symbol: "star", categories: [.party],
+                     minPlayers: 1, maxPlayers: 4, minimumAge: 4, estimatedMinutes: 2)
+        }
+        let colors = order.map { info($0).accentIndex }
+        XCTAssertEqual(Set(order), Set(GameInfo.accentIndices.keys))
+        XCTAssertFalse(colors.contains(3), "no game is yellow")
+        XCTAssertEqual(info("racing").accentIndex, 0)
+        XCTAssertEqual(info("hold-em").accentIndex, 2)
+        for i in order.indices {
+            if i + 1 < order.count { XCTAssertNotEqual(colors[i], colors[i + 1], "\(order[i]) / \(order[i + 1]) in one column") }
+            if i % 2 == 0, i + 1 < order.count {
+                XCTAssertNotEqual(colors[i], colors[i + 1], "\(order[i]) beside \(order[i + 1])")
+            }
+            if i + 2 < order.count { XCTAssertNotEqual(colors[i], colors[i + 2], "\(order[i]) above \(order[i + 2])") }
+        }
+        // Unknown ids fall back to a stable, non-yellow hash.
+        for id in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"] {
+            XCTAssertNotEqual(info(id).accentIndex, 3)
+            XCTAssertEqual(info(id).accentIndex, info(id).accentIndex)
+        }
+    }
+
+    func testControlLabelsAreDarkOnlyOnLightTints() {
+        // Bright palette: black text on yellow, green and teal; white on the rest.
+        let dark = Set((0..<PlayerPalette.count).filter { PlayerTint(index: $0).prefersDarkLabel })
+        XCTAssertEqual(dark, [2, 3, 6])
+        // The deeper control fills for green, teal and orange take white text; yellow stays dark.
+        XCTAssertFalse(PlayerTint(buttonIndex: 2).prefersDarkLabel)
+        XCTAssertFalse(PlayerTint(buttonIndex: 6).prefersDarkLabel)
+        XCTAssertFalse(PlayerTint(buttonIndex: 5).prefersDarkLabel)
+        XCTAssertTrue(PlayerTint(buttonIndex: 3).prefersDarkLabel)
+        XCTAssertEqual(PlayerTint(buttonIndex: 1), PlayerTint(index: 1), "blue is unchanged")
+        // Every control fill reaches at least 3:1 with its label (WCAG large text).
+        for i in 0..<PlayerPalette.count {
+            let t = PlayerTint(buttonIndex: i)
+            let contrast = t.prefersDarkLabel ? (t.luminance + 0.05) / 0.05 : 1.05 / (t.luminance + 0.05)
+            XCTAssertGreaterThanOrEqual(contrast, 3, "palette \(i)")
+        }
+    }
+
     func testStandingRowPlayerInfo() {
         let p = PlayerInfo(id: PlayerID("x"), name: "Xi", avatar: "dog.fill", colorIndex: 5)
         let rows = StandingsFormatter.rows(for: GameResult(standings: [PlayerStanding(playerID: p.id, rank: 1)], headline: ""),

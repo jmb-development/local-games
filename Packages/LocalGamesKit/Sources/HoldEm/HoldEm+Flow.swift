@@ -42,7 +42,7 @@ extension HoldEm {
         state.runOut = false
         refreshWorkDeck(&state)
         state.phase = .shuffling
-        state.headline = "Hand \(next): every phone is shuffling the deck"
+        state.headline = "Shuffling…"
         effects.append(scheduleStall(&state))
         return effects
     }
@@ -152,7 +152,7 @@ extension HoldEm {
         refreshWorkDeck(&state)
         state.holePositions = positions
         state.phase = .dealing
-        state.headline = "Dealing hole cards…"
+        state.headline = "Dealing…"
         return [scheduleStall(&state)]
     }
 
@@ -407,7 +407,7 @@ extension HoldEm {
         state.deck = deck
         refreshWorkDeck(&state)
         state.phase = .verifying
-        state.headline = "Every phone is publishing its keys…"
+        state.headline = "Checking the deal was fair…"
         return [scheduleStall(&state, after: verificationStallTimeout)] + advance(&state)
     }
 
@@ -732,24 +732,24 @@ extension HoldEm {
     static func progress(_ state: State) -> (String?, Double?) {
         guard let deck = state.deck else { return (nil, nil) }
         let n = deck.players.count
-        func who(_ i: Int) -> String { name(state, PlayerID(deck.players[i])) }
         switch state.phase {
+        // Plain words with no names or counters: how the phones share the shuffle is explained in the
+        // "How the deck stays fair" sheet, and the fraction still drives the progress bar.
         case .shuffling:
             let total = Double(1 + 2 * n)
             switch deck.phase {
             case .commit:
-                return ("Shuffling… collecting key commitments (\(deck.commitments.count)/\(n))",
-                        Double(deck.commitments.count) / Double(n) / total)
+                return ("Shuffling the cards", Double(deck.commitments.count) / Double(n) / total)
             case let .shuffle(turn):
-                return ("Shuffling… \(who(turn)) (\(turn + 1)/\(n))", Double(1 + turn) / total)
+                return ("Shuffling the cards", Double(1 + turn) / total)
             case let .lock(turn):
-                return ("Locking the deck… \(who(turn)) (\(turn + 1)/\(n))", Double(1 + n + turn) / total)
+                return ("Shuffling the cards", Double(1 + n + turn) / total)
             default:
-                return ("Dealing…", 1)
+                return ("Dealing the cards", 1)
             }
         case .dealing:
             let done = state.handPlayers.filter { state.acked.contains($0) }.count
-            return ("Dealing hole cards… (\(done)/\(n))", Double(done) / Double(max(1, n)))
+            return ("Dealing the cards", Double(done) / Double(max(1, n)))
         case .flop, .turn, .river:
             guard state.boardPositions.count > state.board.count else {
                 return state.runOut ? ("All in — running out the board", nil) : (nil, nil)
@@ -759,7 +759,7 @@ extension HoldEm {
             return ("Revealing hands…", nil)
         case .verifying:
             let done = deck.publishedKeys.count
-            return ("Checking the deal… keys \(done)/\(n)", Double(done) / Double(max(1, n)))
+            return ("Checking the deal…", Double(done) / Double(max(1, n)))
         default:
             return (nil, nil)
         }

@@ -198,7 +198,9 @@ final class WerewolfRulesTests: XCTestCase {
         XCTAssertEqual(sim.scheduledTick, Werewolf.Timing.dawn)
         XCTAssertTrue(sim.effects.contains(.haptic(.heavy, players: [])))
         let name = sim.players.first { $0.id == victim }!.name
-        XCTAssertTrue(sim.effects.contains { if case let .announce(t) = $0 { return t.contains(name) && t.contains("killed") }; return false })
+        XCTAssertFalse(sim.effects.contains { if case let .announce(t) = $0 { return t.contains(name) && t.contains("killed") }; return false },
+                       "the dawn screen says it; no toast on top")
+        XCTAssertTrue(sim.publicView().announcements.last!.contains(name), "but it is in the narrator's log")
         XCTAssertTrue(sim.privateView(for: victim).isDead)
         try sim.fireScheduledTick()
         XCTAssertEqual(sim.phase, .discussion)

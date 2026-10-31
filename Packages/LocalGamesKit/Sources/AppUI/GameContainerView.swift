@@ -22,6 +22,15 @@ struct GameContainerView: View {
         game.makeView(for: runtime)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { AppBackground(subtle: true) }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let text = awayText {
+                    AwayPill(text: text)
+                        .padding(.horizontal, AppTheme.Spacing.gutter)
+                        .padding(.vertical, AppTheme.Spacing.xs)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(.snappy, value: awayText)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -45,7 +54,7 @@ struct GameContainerView: View {
                     ToolbarSpacer(.fixed, placement: .primaryAction)
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
-                            Button("End round, back to lobby", systemImage: "arrow.uturn.backward") {
+                            Button("End this round", systemImage: "arrow.uturn.backward") {
                                 confirmingEndRound = true
                             }
                         } label: {
@@ -62,16 +71,29 @@ struct GameContainerView: View {
                 Text(leaveMessage)
             }
             .confirmationDialog("End this round?", isPresented: $confirmingEndRound, titleVisibility: .visible) {
-                Button("Back to lobby", role: .destructive) { host?.returnToLobby() }
+                Button("End round", role: .destructive) { host?.returnToLobby() }
                 Button("Keep playing", role: .cancel) {}
             } message: {
-                Text("Everyone goes back to the lobby. Nobody wins this round.")
+                Text("Everyone goes back to pick a game. Nobody wins this round.")
             }
     }
 
     private var leaveTitle: String {
         if isSolo { return "Stop playing?" }
-        return host != nil ? "End the session?" : "Leave the game?"
+        return host != nil ? "End the game for everyone?" : "Leave the game?"
+    }
+
+    /// "Waiting for Dad to reconnect…" while someone's seat is held for them; `nil` when nobody is away.
+    private var awayText: String? {
+        let names = session.lobby.awayPlayers.filter { $0.id != session.me.id }.map(\.name)
+        guard !names.isEmpty else { return nil }
+        return "Waiting for \(Self.list(names)) to reconnect\u{2026}"
+    }
+
+    /// "Dad", "Dad and Ava", "Dad, Ava and Ben".
+    static func list(_ names: [String]) -> String {
+        guard names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
     }
 
     private var leaveMessage: String {
@@ -81,6 +103,28 @@ struct GameContainerView: View {
         // A match needs two players, so leaving a two-player game ends it for the one left behind.
         if session.lobby.players.count <= 2 { return "This ends the game for the other player." }
         return "The others can keep playing without you."
+    }
+}
+
+/// A glass pill under the toolbar while the table waits for someone to come back.
+private struct AwayPill: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text)
+                .id(text)
+                .transition(.opacity)
+        } icon: {
+            Image(systemName: "wifi.exclamationmark")
+        }
+        .font(.subheadline.weight(.semibold))
+        .fontDesign(.rounded)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.xs)
+        .frame(minHeight: 44)
+        .glassEffect(.regular, in: .capsule)
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

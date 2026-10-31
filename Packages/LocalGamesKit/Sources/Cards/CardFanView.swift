@@ -24,15 +24,21 @@ public struct CardFanView: View {
     public let faceUp: Bool
     /// Called when an enabled card is tapped.
     public let onTap: (Card) -> Void
+    /// A tap plays the card straight away (rather than selecting it), so VoiceOver says "Double-tap to play".
+    /// Also settable from outside a wrapping view with `.cardTapPlays()`.
+    public let tapPlays: Bool
+
+    @Environment(\.cardTapPlays) private var environmentTapPlays
 
     /// Creates a fanned hand. Defaults: nothing selected or disabled, `.medium`, face up, taps ignored.
     public init(cards: [Card], selected: Set<Card> = [], disabled: Set<Card> = [], size: CardSize = .medium,
-                faceUp: Bool = true, onTap: @escaping (Card) -> Void = { _ in }) {
+                faceUp: Bool = true, tapPlays: Bool = false, onTap: @escaping (Card) -> Void = { _ in }) {
         self.cards = cards
         self.selected = selected
         self.disabled = disabled
         self.size = size
         self.faceUp = faceUp
+        self.tapPlays = tapPlays
         self.onTap = onTap
     }
 
@@ -91,6 +97,7 @@ public struct CardFanView: View {
         let isDisabled = disabled.contains(card)
         let shape = RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous)
         return Button {
+            guard !isDisabled else { return }
             onTap(card)
         } label: {
             CardView(card: card, faceUp: faceUp, size: size)
@@ -103,12 +110,34 @@ public struct CardFanView: View {
                 }
         }
         .buttonStyle(.plain)
-        .disabled(isDisabled)
+        // Not `.disabled`: that also fades the button, so the table showed through dimmed cards. They stay solid
+        // under the dark overlay and simply ignore touches.
+        .allowsHitTesting(!isDisabled)
         .offset(y: isSelected ? -lift : 0)
         .zIndex(Double(index))
         .transition(.move(edge: .bottom).combined(with: .opacity))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityHint(isDisabled ? Text("Can't be played now") : Text("Double-tap to select"))
+        .accessibilityHint(isDisabled ? Text("Can't be played now")
+                           : (tapPlays || environmentTapPlays) ? Text("Double-tap to play") : Text("Double-tap to select"))
+    }
+}
+
+private struct CardTapPlaysKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Card fans inside this view play a card on tap (affects their VoiceOver hint only).
+    public var cardTapPlays: Bool {
+        get { self[CardTapPlaysKey.self] }
+        set { self[CardTapPlaysKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Tells any `CardFanView` inside (for example one wrapped in `HandView`) that a tap plays the card.
+    public func cardTapPlays(_ plays: Bool = true) -> some View {
+        environment(\.cardTapPlays, plays)
     }
 }
 

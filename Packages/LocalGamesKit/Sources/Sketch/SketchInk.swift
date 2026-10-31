@@ -186,7 +186,7 @@ public struct StrokeChunk: Hashable, Sendable, Codable {
     private enum CodingKeys: String, CodingKey { case strokeID = "i", ink = "c", brush = "b", points = "p", ends = "e" }
 }
 
-/// Limits that keep every public view small enough for SharePlay (well under one 32 KB message).
+/// Limits that keep every view small enough for SharePlay (well under one 32 KB message).
 public enum SketchLimits {
     /// Most points one chunk may carry.
     public static let pointsPerChunk = 96
@@ -194,6 +194,12 @@ public enum SketchLimits {
     public static let pointsPerDrawing = 1800
     /// Most strokes on one page.
     public static let strokesPerDrawing = 150
+    /// Finished strokes stay "recent" (sent in the public view with every chunk) until they hold an eighth of the
+    /// settled points (between `recentPointsFloor` and this) or number `recentStrokes`; then they settle into the
+    /// private views. Keeps a chunk's update near 1 KB.
+    public static let recentPoints = 200
+    public static let recentPointsFloor = 24
+    public static let recentStrokes = 12
     /// The stroke in progress is simplified whenever it has gained this many raw points since the last time.
     public static let liveSimplifyThreshold = 200
     /// Ramer-Douglas-Peucker tolerance in canvas units (4095 per side): about 0.15 % of the side.
@@ -251,15 +257,41 @@ public struct SketchPage: Hashable, Sendable, Codable {
     public private(set) var liveStrokeID: Int?
     /// Highest stroke id ever accepted (through the whole match), so stale chunks are recognised.
     public private(set) var lastStrokeID: Int
+    /// Strokes with a lower id are settled (see `settledStrokes`).
+    public private(set) var settledBelow = 0
     /// The tolerance finished strokes are currently simplified with (grows when the page fills up).
     public private(set) var tolerance: Double = SketchLimits.baseTolerance
     /// Points of the live stroke already simplified; only the tail after them is simplified again, so a long
     /// jagged stroke never costs more than one threshold's worth of work per chunk.
     var liveSimplified = 0
 
-    public init(lastStrokeID: Int = -1) { self.lastStrokeID = lastStrokeID }
+    public init(lastStrokeID: Int = -1) {
+        self.lastStrokeID = lastStrokeID
+        settledBelow = lastStrokeID + 1
+    }
 
     public var pointCount: Int { strokes.reduce(0) { $0 + $1.points.count } }
+
+    /// Settled strokes: finished, and older than the newest few. They change only every few strokes (or on an
+    /// undo, a clear or a compaction), so they travel in the private views, which are only re-sent on change.
+    public var settledStrokes: [SketchStroke] { strokes.filter { $0.id < settledBelow } }
+
+    /// The newest strokes, the last of them possibly still being drawn. Small (`SketchLimits.recentPoints`), so
+    /// the public view can carry them with every chunk.
+    public var recentStrokes: [SketchStroke] { strokes.filter { $0.id >= settledBelow } }
+
+    /// Moves the finished recent strokes to the settled ones once they are worth re-sending the settled part
+    /// for: a small page settles almost every stroke (cheap), a big one lets about an eighth of its points pile
+    /// up first (at most `SketchLimits.recentPoints` or `SketchLimits.recentStrokes` strokes).
+    mutating func settleIfNeeded() {
+        let finished = strokes.filter { $0.id >= settledBelow && $0.id != liveStrokeID }
+        guard let newest = finished.last else { return }
+        let settledPoints = strokes.reduce(0) { $0 + ($1.id < settledBelow ? $1.points.count : 0) }
+        let budget = min(max(settledPoints / 8, SketchLimits.recentPointsFloor), SketchLimits.recentPoints)
+        guard finished.count >= SketchLimits.recentStrokes
+                || finished.reduce(0, { $0 + $1.points.count }) >= budget else { return }
+        settledBelow = newest.id + 1
+    }
 
     /// Ink left on the page, 0...100 (percent of `SketchLimits.pointsPerDrawing`).
     public var inkLeft: Int {
@@ -316,6 +348,7 @@ public struct SketchPage: Hashable, Sendable, Codable {
             simplifyLiveTail(at: i)
         }
         liveSimplified = 0
+        settleIfNeeded()
     }
 
     /// Simplifies the live stroke from its last simplified point on (that point stays as the joint).

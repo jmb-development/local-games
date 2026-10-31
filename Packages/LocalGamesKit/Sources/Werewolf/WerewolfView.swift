@@ -31,15 +31,25 @@ struct WerewolfView: View {
         GameScaffold {
             WerewolfTopBar(context: context, phaseStart: phaseStart, showingRole: $showingRole)
         } table: {
-            // Scroll only when the stage really overflows: a scroll view holds back touches ~150 ms, so the
-            // pick tiles would only look pressed on a long press.
-            ViewThatFits(in: .vertical) {
-                paddedStage(view.phase)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                ScrollView {
-                    paddedStage(view.phase)
+            Group {
+                if needsScroll(view) {
+                    // Five or more pick tiles: always scroll, so the grid never squeezes under the action bar.
+                    ScrollView {
+                        paddedStage(view.phase)
+                    }
+                    .scrollIndicators(.hidden)
+                } else {
+                    // Scroll only when the stage really overflows: a scroll view holds back touches ~150 ms, so
+                    // the pick tiles would only look pressed on a long press.
+                    ViewThatFits(in: .vertical) {
+                        paddedStage(view.phase)
+                            .frame(maxHeight: .infinity, alignment: .top)
+                        ScrollView {
+                            paddedStage(view.phase)
+                        }
+                        .scrollIndicators(.hidden)
+                    }
                 }
-                .scrollIndicators(.hidden)
             }
             .saturation(me.isDead && view.phase != .gameOver ? 0.55 : 1)
         } hand: {
@@ -64,6 +74,11 @@ struct WerewolfView: View {
         }
         .sensoryFeedback(.success, trigger: me.hasActed) { old, new in !old && new }
         .sheet(isPresented: $showingRole) { RoleSheet(context: context) }
+    }
+
+    /// The night and vote grids show one tile per living player; more than four always gets a scrolling stage.
+    private func needsScroll(_ view: Werewolf.PublicView) -> Bool {
+        (view.phase == .night || view.phase == .voting) && view.living.count > 4
     }
 
     private func paddedStage(_ phase: Werewolf.Phase) -> some View {

@@ -4,12 +4,12 @@ import CoreTransferable
 import Foundation
 import GroupActivities
 
-/// The SharePlay activity "play Local Games together". Starting it on a FaceTime call (or from the share sheet,
-/// which can start SharePlay over Messages) offers everyone on the call to open the app straight into the
-/// host's lobby. It carries the host election token (see `SharePlayTransport`); everything else happens over
-/// the group session's messengers.
+/// The SharePlay activity "play Local Games together". Starting it on a FaceTime call shows every participant
+/// the system prompt to join, which opens the app straight into the host's lobby. It carries the host election
+/// token (see `SharePlayTransport`); everything else happens over the group session's messengers.
 ///
-/// `Transferable` so a `ShareLink` can start it outside a call (GroupActivities supplies the representation).
+/// The app starts it only from a live call (`activate()`); the `Transferable` conformance GroupActivities
+/// supplies is kept but unused.
 public struct PlayTogetherActivity: GroupActivity, Transferable {
     /// Fixed identifier; see `SharePlayService.activityIdentifier`.
     public static var activityIdentifier: String { SharePlayService.activityIdentifier }

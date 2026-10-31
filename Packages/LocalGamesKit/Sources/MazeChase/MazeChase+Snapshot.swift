@@ -170,13 +170,15 @@ extension MazeChase {
 
     /// The HUD banner: what is happening and what to do now. `best` is the best score saved on this phone before
     /// this game started (0 when there is none).
-    public static func statusText(_ view: PublicView, best: Int) -> String {
+    /// `showsPad`: the arrow pad is on screen, so the first READY line mentions it as well as swiping.
+    public static func statusText(_ view: PublicView, best: Int, showsPad: Bool = false) -> String {
         if view.paused { return "Paused" }
         let beatBest = best > 0 && view.score > best
         switch view.phase {
         case .ready:
             if view.level == 1 && view.score == 0 {
-                return best > 0 ? "Swipe to steer — beat \(formatted(best))!" : "Swipe to steer — eat every dot!"
+                let how = showsPad ? "Use the arrows or swipe" : "Swipe to steer"
+                return best > 0 ? "\(how) — beat \(formatted(best))!" : "\(how) — eat every dot!"
             }
             return view.lives == 1 ? "Last life — get ready!" : "Get ready!"
         case .playing:

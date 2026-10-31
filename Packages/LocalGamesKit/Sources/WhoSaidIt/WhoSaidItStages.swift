@@ -75,15 +75,15 @@ private struct PackTile: View {
         .padding(.vertical, 12)
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: 150)
-        .background(isSelected ? tint.opacity(0.25) : Color.primary.opacity(0.06), in: .rect(cornerRadius: 22))
+        .background(isSelected ? tint.opacity(0.25) : Color.primary.opacity(0.06), in: .rect(cornerRadius: AppTheme.Radius.card))
         .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
                 .strokeBorder(isSelected ? tint : Color.primary.opacity(0.08), lineWidth: isSelected ? 3 : 1)
         }
         .scaleEffect(isSelected ? 1.03 : 1)
         .animation(.snappy, value: isSelected)
         .animation(.snappy, value: voters.map(\.id))
-        .contentShape(.rect(cornerRadius: 22))
+        .contentShape(.rect(cornerRadius: AppTheme.Radius.card))
     }
 
     private var tintIndex: Int {
@@ -146,9 +146,10 @@ struct PromptCard: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .minimumScaleFactor(0.8)
         }
-        .padding(compact ? 12 : 20)
+        .padding(compact ? AppTheme.Spacing.s : AppTheme.Spacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.cornerRadius))
+        .background(Color(paletteIndex: WhoSaidIt.phaseAccent(.writing)).opacity(0.12),
+                    in: .rect(cornerRadius: AppTheme.Radius.card))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("Prompt: \(prompt)"))
     }
@@ -177,9 +178,9 @@ struct QuoteCard: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(18)
+        .padding(AppTheme.Spacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.opacity(0.12), in: .rect(cornerRadius: AppTheme.cornerRadius))
+        .background(tint.opacity(0.12), in: .rect(cornerRadius: AppTheme.Radius.card))
         .overlay {
             RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
                 .strokeBorder(tint.opacity(0.35), lineWidth: 1.5)
@@ -217,12 +218,12 @@ struct GuessingStage: View {
                 Label("This one's yours. Tap someone anyway so nobody can tell.", systemImage: "theatermasks.fill")
                     .font(.subheadline.weight(.semibold))
                     .fontDesign(.rounded)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, AppTheme.Spacing.m)
+                    .padding(.vertical, AppTheme.Spacing.s)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .glassEffect(.regular.tint(Color(paletteIndex: 4).opacity(0.5)), in: .rect(cornerRadius: 18))
+                    .background(Color(paletteIndex: 4).opacity(0.16), in: .rect(cornerRadius: AppTheme.Radius.card))
             }
-            Text(me.isMyAnswer ? "Pick a decoy" : "Who wrote it?")
+            Text(me.isMyAnswer ? "Pick a decoy" : "Tap who you think wrote it")
                 .font(.headline)
                 .fontDesign(.rounded)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -260,13 +261,13 @@ struct GuessGrid: View {
                     .padding(.vertical, 12)
                     .padding(.horizontal, 6)
                     .frame(maxWidth: .infinity, minHeight: 104)
-                    .background(isSelected ? tint.opacity(0.28) : Color.primary.opacity(0.07), in: .rect(cornerRadius: 20))
+                    .background(isSelected ? tint.opacity(0.28) : Color.primary.opacity(0.07), in: .rect(cornerRadius: AppTheme.Radius.card))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
                             .strokeBorder(isSelected ? tint : Color.primary.opacity(0.08), lineWidth: isSelected ? 3 : 1)
                     }
                     .scaleEffect(isSelected ? 1.04 : 1)
-                    .contentShape(.rect(cornerRadius: 20))
+                    .contentShape(.rect(cornerRadius: AppTheme.Radius.card))
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled)
@@ -300,10 +301,10 @@ struct RevealStage: View {
                     Label(WhoSaidIt.talkingPoint(reveal, name: context.name), systemImage: "bubble.left.and.bubble.right.fill")
                         .font(.subheadline.weight(.semibold))
                         .fontDesign(.rounded)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                        .padding(.horizontal, AppTheme.Spacing.m)
+                        .padding(.vertical, AppTheme.Spacing.s)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+                        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: AppTheme.Radius.card))
                         .transition(.opacity)
                 }
             }
@@ -327,10 +328,9 @@ struct RevealStage: View {
     private func writerCard(_ reveal: WhoSaidIt.Reveal) -> some View {
         let author = context.player(reveal.author)
         VStack(spacing: 8) {
-            Text(shown ? WhoSaidIt.revealHeadline(reveal) : "And it was written by...")
+            SwapText(shown ? WhoSaidIt.revealHeadline(reveal) : "And it was written by\u{2026}")
                 .font(.title3.weight(.heavy))
                 .fontDesign(.rounded)
-                .contentTransition(.opacity)
                 .multilineTextAlignment(.center)
             ZStack {
                 Circle()
@@ -369,10 +369,10 @@ struct RevealStage: View {
                     .transition(.opacity)
             }
         }
-        .padding(16)
+        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity)
-        .glassEffect(.regular.tint(author.map { Color(player: $0).opacity(shown ? 0.35 : 0) } ?? .clear),
-                     in: .rect(cornerRadius: AppTheme.cornerRadius))
+        .background((author.map { Color(player: $0) } ?? Color.primary).opacity(shown ? 0.22 : 0.06),
+                    in: .rect(cornerRadius: AppTheme.Radius.card))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(shown ? "\(WhoSaidIt.revealHeadline(reveal)) \(WhoSaidIt.authorLine(reveal, name: context.name))"
                                        : "Revealing who wrote it"))
@@ -417,9 +417,9 @@ private struct GuessList: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(14)
+        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.thinMaterial, in: .rect(cornerRadius: AppTheme.cornerRadius))
+        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: AppTheme.Radius.card))
     }
 }
 
@@ -459,7 +459,7 @@ struct ScoresStage: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(rank == 1 ? Color(paletteIndex: 3).opacity(0.2) : Color.primary.opacity(0.05),
-                                in: .rect(cornerRadius: 16))
+                                in: .rect(cornerRadius: AppTheme.Radius.small))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("Place \(rank), \(context.name(line.player)), \(line.score) points"))
                 }

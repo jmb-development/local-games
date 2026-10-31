@@ -224,6 +224,20 @@ final class BotPlayerInfoTests: XCTestCase {
         for _ in 0..<40 { players.append(BotRoster.makePlayer(avoiding: players, using: &rng)) }
         XCTAssertEqual(Set(players.map(\.id)).count, players.count)
     }
+
+    func testRosterSkipsNamesSharingAWordWithAPlayer() {
+        // Every roster name but one appears as a word in someone's name, in any case.
+        let keep = "Rivet"
+        let taken = BotRoster.names.filter { $0 != keep }
+        let people = taken.enumerated().map { i, name in
+            PlayerInfo(id: PlayerID("p\(i)"), name: i.isMultiple(of: 2) ? "\(name.uppercased()) Dad" : "Mom-\(name)",
+                       avatar: "cat.fill")
+        }
+        for seed in 0..<20 {
+            var rng = GameRNG(seed: UInt64(seed))
+            XCTAssertEqual(BotRoster.makePlayer(avoiding: people, using: &rng).name, keep)
+        }
+    }
 }
 
 final class AnyGameBotTests: XCTestCase {

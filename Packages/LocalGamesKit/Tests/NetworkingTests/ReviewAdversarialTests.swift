@@ -207,7 +207,7 @@ final class ReviewAdversarialTests: XCTestCase {
         let clients = (1..<n).map { ClientSession(transport: net[$0], me: people[$0], games: allTestGames) }
         XCTAssertLessThanOrEqual(host.lobby.players.count, PlayerPalette.count)
         XCTAssertEqual(Set(host.lobby.players.map(\.colorIndex)).count, host.lobby.players.count, "colours are unique")
-        XCTAssertTrue(clients.contains { $0.connectionError == "This session is full" })
+        XCTAssertTrue(clients.contains { $0.connectionError == "This game is full" })
     }
 
     // MARK: Leaving / removal in every phase
@@ -226,7 +226,7 @@ final class ReviewAdversarialTests: XCTestCase {
         XCTAssertEqual(t.host.phase.kind, .gameOver, "the results stay up")
         XCTAssertEqual(t.host.lobby.players.count, 1)
         XCTAssertFalse(t.host.playAgain())
-        XCTAssertEqual(t.host.startBlockedReason, "Tic-Tac-Toe needs at least 2 players")
+        XCTAssertEqual(t.host.startBlockedReason, "Waiting for 1 more player. Friends can join, or add a computer player.")
         t.host.returnToLobby()
         XCTAssertEqual(t.host.phase, .lobby)
     }
@@ -237,7 +237,7 @@ final class ReviewAdversarialTests: XCTestCase {
         t.host.startGame(seed: 2)
         t.host.kick(t.clients[0].me.id)
         XCTAssertEqual(t.clients[0].phase, .disconnected)
-        XCTAssertEqual(t.clients[0].connectionError, "The host removed you from the session")
+        XCTAssertEqual(t.clients[0].connectionError, "You were removed from the game")
         XCTAssertEqual(t.host.phase.result?.winners, [t.host.me.id])
         XCTAssertFalse(t.host.lobby.isGameInProgress)
     }

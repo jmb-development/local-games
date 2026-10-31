@@ -31,8 +31,9 @@ struct CheatTableView: View {
             .scrollIndicators(.hidden)
         }
         // Outside the scroll view: a scroll view holds back a touch ~150 ms before a button inside it sees it,
-        // so CHEAT! would only look pressed on a long press.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        // so CHEAT! would only look pressed on a long press. A safe-area bar (not a plain inset) so that at large
+        // text sizes the table scrolls under it behind the system edge effect instead of showing through the text.
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             challengeRow
                 .padding(.horizontal, 16)
                 .padding(.bottom, 8)
@@ -100,10 +101,12 @@ struct CheatTableView: View {
     }
 
     /// Countdown while the window is open, and the CHEAT! button (plus "I believe you") for everyone but the
-    /// player being judged, who sees how many believe them instead.
+    /// player being judged, who sees how many believe them instead. Outside the window the buttons are gone but
+    /// their space is kept (so the table doesn't jump); on my turn that space tells me what to do.
     private var challengeRow: some View {
         let seconds = view.phase.challengeSeconds
         let isMyPlayBeingJudged = seconds != nil && view.lastPlay?.player == context.me
+        let showsChallenge = seconds != nil && !isMyPlayBeingJudged
         return VStack(spacing: 10) {
             HStack(spacing: 14) {
                 if let seconds, let last = view.lastPlay {
@@ -114,15 +117,39 @@ struct CheatTableView: View {
                 if isMyPlayBeingJudged {
                     judgedLabel
                 } else {
-                    cheatButton
+                    // A ZStack, so the slot keeps the button's size and still grows for a long instruction at
+                    // large text sizes.
+                    ZStack {
+                        cheatButton
+                            .opacity(showsChallenge ? 1 : 0)
+                            .accessibilityHidden(!showsChallenge)
+                            .allowsHitTesting(showsChallenge)
+                        if mine.isMyPlay && !showsChallenge {
+                            playInstruction
+                        }
+                    }
                 }
             }
-            if !isMyPlayBeingJudged {
+            if showsChallenge {
                 believeRow
             }
         }
         .frame(maxWidth: 420)
         .animation(.snappy, value: mine.canPass)
+        .animation(.snappy, value: showsChallenge)
+    }
+
+    /// "You have 2 Fours — play them, or bluff with others", in the CHEAT! button's spot on my turn.
+    private var playInstruction: some View {
+        let text = CheatText.playInstruction(hand: mine.hand, rank: view.currentRank)
+        return Text(text)
+            .font(.title3.weight(.bold))
+            .fontDesign(.rounded)
+            .multilineTextAlignment(.center)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity)
+            .id(text)
+            .transition(.opacity)
     }
 
     /// What the player being judged sees instead of the CHEAT! button.

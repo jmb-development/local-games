@@ -3,8 +3,8 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Colour Word: a colour's name printed in a different colour's ink. Tap the INK colour among four big swatches.
-struct ReflexColourWordView: View {
+/// Color Word: a color's name printed in a different color's ink. Tap the INK color among four big swatches.
+struct ReflexColorWordView: View {
     let card: Reflex.ColourWordCard
     let status: Reflex.RoundStatus
     let onChoose: (Int) -> Void
@@ -15,7 +15,7 @@ struct ReflexColourWordView: View {
         let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
         VStack(spacing: 22) {
             VStack(spacing: 6) {
-                Text("Tap the colour of the INK")
+                Text("Tap the color of the INK")
                     .font(.headline.weight(.bold))
                     .foregroundStyle(.white.opacity(0.75))
                 Text(ReflexText.colourName(card.word).uppercased())
@@ -30,7 +30,7 @@ struct ReflexColourWordView: View {
             .padding(.vertical, 26)
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
-            // A dark card in both modes so every ink colour (yellow included) reads clearly.
+            // A dark card in both modes so every ink color (yellow included) reads clearly.
             .background(Color.black.opacity(0.85), in: .rect(cornerRadius: 32, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 32, style: .continuous)
@@ -39,7 +39,7 @@ struct ReflexColourWordView: View {
 
             LazyVGrid(columns: columns, spacing: 14) {
                 ForEach(card.options.indices, id: \.self) { index in
-                    swatch(index: index, colour: card.options[index])
+                    swatch(index: index, color: card.options[index])
                 }
             }
         }
@@ -49,16 +49,16 @@ struct ReflexColourWordView: View {
         }
     }
 
-    private func swatch(index: Int, colour: Int) -> some View {
+    private func swatch(index: Int, color: Int) -> some View {
         RoundedRectangle(cornerRadius: 28, style: .continuous)
-            .fill(Color(paletteIndex: colour).gradient)
+            .fill(Color(paletteIndex: color).gradient)
             .frame(height: 96)
             .overlay(alignment: .bottomLeading) {
-                // Small label for colour-blind players; the swatch itself is the answer.
-                Text(ReflexText.colourName(colour))
+                // Small label for color-blind players; the swatch itself is the answer.
+                Text(ReflexText.colourName(color))
                     .font(.subheadline.weight(.bold))
                     .fontDesign(.rounded)
-                    .foregroundStyle(Color.readableText(onPaletteIndex: colour).opacity(0.85))
+                    .foregroundStyle(Color.readableText(onPaletteIndex: color).opacity(0.85))
                     .padding(12)
             }
             .overlay {
@@ -70,7 +70,7 @@ struct ReflexColourWordView: View {
                         .foregroundStyle(.white)
                 }
             }
-            .shadow(color: Color(paletteIndex: colour).opacity(0.4), radius: 10, y: 5)
+            .shadow(color: Color(paletteIndex: color).opacity(0.4), radius: 10, y: 5)
             .contentShape(.rect(cornerRadius: 28, style: .continuous))
             .accessibilityElement(children: .ignore)
             // Answers on touch-down. One per round: a second quick tap would only earn a
@@ -79,7 +79,7 @@ struct ReflexColourWordView: View {
                 picked = index
                 onChoose(index)
             })
-            .accessibilityLabel(Text(ReflexText.colourName(colour)))
+            .accessibilityLabel(Text(ReflexText.colourName(color)))
     }
 }
 #endif

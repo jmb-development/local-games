@@ -25,11 +25,11 @@ public extension WhoSaidIt {
         }
     }
 
-    /// The banner line: what to do now, or what everyone is waiting for.
-    static func statusLine(_ view: PublicView, _ me: PrivateView) -> String {
+    /// The banner line: what to do now, or what everyone is waiting for. With `name`, the people still to go are
+    /// named ("Waiting for Ben and Cleo…").
+    static func statusLine(_ view: PublicView, _ me: PrivateView, name: ((PlayerID) -> String)? = nil) -> String {
         guard me.isPlaying else { return view.phase == .gameOver ? "Game over" : "You left this game" }
-        let waiting = view.active.count - view.done.count
-        let waitingText = waiting == 1 ? "Waiting for 1 player" : "Waiting for \(waiting) players"
+        let waitingText = waitingLine(view.active.filter { !view.done.contains($0) }, name: name)
         switch view.phase {
         case .packVote:
             return me.packVote == nil ? "Vote for a pack" : waitingText
@@ -46,6 +46,13 @@ public extension WhoSaidIt {
         case .gameOver:
             return "Game over"
         }
+    }
+
+    /// "Waiting for Ben…", "Waiting for Ben and Cleo…", or a count for three or more (or without names).
+    static func waitingLine(_ waiting: [PlayerID], name: ((PlayerID) -> String)?) -> String {
+        if let name, waiting.count == 1 { return "Waiting for \(name(waiting[0]))\u{2026}" }
+        if let name, waiting.count == 2 { return "Waiting for \(name(waiting[0])) and \(name(waiting[1]))\u{2026}" }
+        return waiting.count == 1 ? "Waiting for 1 player\u{2026}" : "Waiting for \(waiting.count) players\u{2026}"
     }
 
     /// The SF Symbol for the banner in each phase.

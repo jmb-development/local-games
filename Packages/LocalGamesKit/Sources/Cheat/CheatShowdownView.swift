@@ -84,7 +84,7 @@ struct ShowdownOverlay: View {
     private var revealDelay: Double { Double(showdown.revealed.count) * 0.18 + 0.2 }
 }
 
-/// A card that turns from its back to its face around the vertical axis, with a ✓ / ✗ badge once face up.
+/// A card that turns from its back to its face around the vertical axis, with a check or cross symbol once face up.
 struct FlipCardView: View {
     let card: Card
     let isFaceUp: Bool

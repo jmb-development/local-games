@@ -21,16 +21,25 @@ public enum SketchPresentation {
         let drawerName = view.drawer.map(name) ?? "Someone"
         switch view.phase {
         case .choosing:
-            return isDrawer ? "Pick something to draw" : "\(drawerName) is picking a word"
+            return isDrawer ? "Your turn to draw!" : "\(drawerName) is picking a word\u{2026}"
         case .drawing:
             if isDrawer { return "Draw it! No letters." }
             if hasSolved { return "You got it! Keep it quiet." }
             return "\(drawerName) is drawing. Shout it out!"
         case .reveal:
-            if let s = view.summary { return "It was \u{201C}\(s.word)\u{201D}" }
-            return "Round over"
+            return "Talk about it, then tap Next"
         case .gameOver:
             return "Game over"
+        }
+    }
+
+    /// The Next button after tapping it: "Waiting for Ben…", "Waiting for Ben and Cleo…", "Waiting for 3 more…".
+    public static func waitingLine(_ waiting: [PlayerID], name: (PlayerID) -> String) -> String {
+        switch waiting.count {
+        case 0: return "Starting\u{2026}"
+        case 1: return "Waiting for \(name(waiting[0]))\u{2026}"
+        case 2: return "Waiting for \(name(waiting[0])) and \(name(waiting[1]))\u{2026}"
+        default: return "Waiting for \(waiting.count) more\u{2026}"
         }
     }
 

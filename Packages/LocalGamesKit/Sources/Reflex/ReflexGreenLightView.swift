@@ -19,9 +19,9 @@ struct ReflexGreenLightView: View {
         let canTap = status == .waiting
         let colorIndex = isLive ? 2 : 0
         ZStack {
-            RoundedRectangle(cornerRadius: 44, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
                 .fill(Color(paletteIndex: colorIndex).gradient)
-            RoundedRectangle(cornerRadius: 44, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
                 .strokeBorder(.white.opacity(0.5), lineWidth: 3)
             VStack(spacing: 18) {
                 trafficLight
@@ -33,12 +33,15 @@ struct ReflexGreenLightView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
             }
+            .padding(.vertical, 28)
             .fontDesign(.rounded)
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.2), radius: 6, y: 3)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: .bottom)
         .saturation(canTap ? 1 : 0.35)
-        .contentShape(.rect(cornerRadius: 44))
+        .contentShape(.rect)
         // Collapse to one element first, so the touch-down modifier's button trait and action land on it.
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(isLive ? "Green light. Tap now!" : "Red light. Wait for green."))

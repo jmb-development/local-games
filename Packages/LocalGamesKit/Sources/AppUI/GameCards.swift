@@ -41,21 +41,21 @@ struct GameCardView: View {
                 VStack(alignment: .leading, spacing: 4) { badges }
             }
         }
-        .padding(14)
+        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
         .background {
-            RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
                 .fill(tint.gradient.opacity(0.22))
         }
         .background {
-            RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
                 .fill(.background)
         }
         .overlay {
-            RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
+            RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
                 .strokeBorder(tint.opacity(0.45), lineWidth: 1.5)
         }
-        .contentShape(.rect(cornerRadius: AppTheme.cornerRadius))
+        .contentShape(.rect(cornerRadius: AppTheme.Radius.card))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(info.title). \(info.tagline). \(info.playersText), \(info.minutesText), ages \(info.ageText)"
                                  + (info.supportsBots ? ". Play against the computer" : "")))
@@ -117,17 +117,22 @@ struct RulesSheet: View {
     }
 }
 
-/// Game details from the catalog with "Host this game", "vs Computer" and/or "Play solo".
+/// Game details from the catalog. On a FaceTime call the main button is "Play on FaceTime" (starts SharePlay
+/// for everyone on the call straight away) with "Host for phones nearby" under it; otherwise "Host this game".
+/// "Computer" and/or "Play solo" sit below.
 struct GameDetailSheet: View {
     let game: AnyGame
     let onHost: () -> Void
     let onSolo: () -> Void
     let onComputer: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
 
     var body: some View {
         let info = game.info
         let tint = AppTheme.color(for: info)
+        // Deeper fill for buttons so their labels stay readable; the bright accent is for the icon.
+        let buttonTint = AppTheme.buttonColor(for: info)
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
@@ -152,29 +157,34 @@ struct GameDetailSheet: View {
             }
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .safeAreaBar(edge: .bottom) {
-                GlassEffectContainer(spacing: 10) {
-                    VStack(spacing: 10) {
+                GlassEffectContainer(spacing: 12) {
+                    VStack(spacing: 12) {
                         if info.supportsMultiplayer {
-                            Button(action: onHost) {
-                                Label("Host this game", systemImage: "antenna.radiowaves.left.and.right")
+                            if let sharePlay, sharePlay.isInCall {
+                                Button {
+                                    // Close first, so the lobby can open full screen when SharePlay starts.
+                                    dismiss()
+                                    Task { await sharePlay.startOnCall(gameID: game.id) }
+                                } label: {
+                                    Label("Play on FaceTime", systemImage: "shareplay")
+                                }
+                                .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
+                                .disabled(sharePlay.isStarting)
+                                Button(action: onHost) {
+                                    Label("Host for phones nearby", systemImage: "antenna.radiowaves.left.and.right")
+                                }
+                                .buttonStyle(.bigSecondary)
+                            } else {
+                                Button(action: onHost) {
+                                    Label("Host this game", systemImage: "antenna.radiowaves.left.and.right")
+                                }
+                                .buttonStyle(.bigPrimary(tint: buttonTint))
                             }
-                            .buttonStyle(.bigPrimary(tint: tint))
                         }
                         if info.supportsBots || info.supportsSolo {
-                            HStack(spacing: 10) {
-                                if info.supportsBots {
-                                    Button(action: onComputer) {
-                                        Label("vs Computer", systemImage: "cpu")
-                                    }
-                                    .buttonStyle(PrimaryButtonStyle(tint: Color(paletteIndex: 4)))
-                                }
-                                if info.supportsSolo {
-                                    Button(action: onSolo) {
-                                        Label("Play solo", systemImage: "person.fill")
-                                    }
-                                    .buttonStyle(info.supportsMultiplayer ? PrimaryButtonStyle(tint: Color(paletteIndex: 2))
-                                                                          : PrimaryButtonStyle(tint: tint))
-                                }
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 12) { offlineButtons(info: info, tint: buttonTint) }
+                                VStack(spacing: 12) { offlineButtons(info: info, tint: buttonTint) }
                             }
                         }
                     }
@@ -190,6 +200,41 @@ struct GameDetailSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+
+    /// On a call the FaceTime button leads, so the offline choices step back to secondary buttons.
+    private var offlineIsSecondary: Bool { sharePlay?.isInCall == true && game.info.supportsMultiplayer }
+
+    @ViewBuilder
+    private func offlineButtons(info: GameInfo, tint: Color) -> some View {
+        if info.supportsBots {
+            Button(action: onComputer) {
+                Label("Computer", systemImage: "cpu")
+            }
+            .modifier(OfflineButtonStyle(secondary: offlineIsSecondary, tint: Color(buttonPaletteIndex: 4)))
+            .accessibilityLabel(Text("Play against the computer"))
+        }
+        if info.supportsSolo {
+            Button(action: onSolo) {
+                Label("Play solo", systemImage: "person.fill")
+            }
+            .modifier(OfflineButtonStyle(secondary: offlineIsSecondary,
+                                         tint: info.supportsMultiplayer ? Color(buttonPaletteIndex: 2) : tint))
+        }
+    }
+}
+
+/// The detail sheet's Computer / Play solo style: filled with `tint`, or the secondary style while on a call.
+private struct OfflineButtonStyle: ViewModifier {
+    let secondary: Bool
+    let tint: Color
+
+    func body(content: Content) -> some View {
+        if secondary {
+            content.buttonStyle(.bigSecondary)
+        } else {
+            content.buttonStyle(PrimaryButtonStyle(tint: tint))
+        }
     }
 }
 #endif

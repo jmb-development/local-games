@@ -2,7 +2,7 @@ import Foundation
 import GameCore
 
 /// The local player's identity, kept on this device: a stable `PlayerID` generated once, a display name,
-/// an SF Symbol avatar and a favourite palette colour (the host honours it when nobody else has it).
+/// an SF Symbol avatar and a favorite palette color (the host honors it when nobody else has it).
 public struct PlayerProfile: Codable, Hashable, Sendable {
     /// Stable identity, generated on first launch and never changed.
     public var id: PlayerID
@@ -141,6 +141,31 @@ public enum AvatarCatalog {
         "Bubble Whale", "Dizzy Dino", "Chill Penguin", "Brave Badger", "Tiny Titan",
         "Waffle Wizard", "Mango Moose", "Cheeky Chick", "Jazzy Jay", "Sleepy Koala",
     ]
+}
+
+/// Whether the player has confirmed their name on first launch (by saving it or choosing "Skip for now").
+/// Until they have, Home opens the welcome sheet once.
+public enum ProfileConfirmation {
+    /// The `UserDefaults` key.
+    public static let key = "LocalGames.profileConfirmed"
+
+    /// True once the player has seen and closed the welcome sheet.
+    public static func isConfirmed(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: key)
+    }
+
+    /// Records that the welcome sheet is done, so it never shows again.
+    public static func markConfirmed(in defaults: UserDefaults = .standard) {
+        defaults.set(true, forKey: key)
+    }
+
+    /// Call once at launch, before the profile is first saved. The first time it runs on a phone it records
+    /// whether a profile was already stored: a player upgrading from a build without the welcome sheet already
+    /// has a name, so they never see it; a fresh install still does.
+    public static func adoptExistingProfile(hasStoredProfile: Bool, in defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: key) == nil else { return }
+        defaults.set(hasStoredProfile, forKey: key)
+    }
 }
 
 /// Persists the local player's profile.

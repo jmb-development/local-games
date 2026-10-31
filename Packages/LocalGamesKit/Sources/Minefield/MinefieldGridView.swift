@@ -54,7 +54,8 @@ struct MinefieldGridView: View {
                               currentSweeper: view.currentSweeper)
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
+        // Not `.disabled`: that would dim the numbers on dug tiles, the very thing everyone is reading.
+        .allowsHitTesting(enabled)
         .accessibilityLabel(Text(MinefieldPresentation.tileLabel(view, tile: index, me: me, plannedMines: plannedMines,
                                                                  plannedTreasure: plannedTreasure, name: name)))
         .accessibilityAddTraits(enabled ? [] : .isStaticText)
@@ -77,6 +78,7 @@ struct MinefieldTileView: View {
     let flags: [PlayerInfo]
     let hitter: PlayerInfo?
     let currentSweeper: PlayerID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var radius: CGFloat { max(4, side * 0.2) }
     static let gold = Color(red: 0.98, green: 0.76, blue: 0.18)
@@ -149,7 +151,7 @@ struct MinefieldTileView: View {
                         .foregroundStyle(Self.gold)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                         .padding(max(2, side * 0.06))
-                        .symbolEffect(.pulse, options: .repeating)
+                        .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 }
                 if isLanding && count == 0 && !sparkle {
                     Image(systemName: "figure.stand").font(.system(size: side * 0.32)).foregroundStyle(.tertiary)

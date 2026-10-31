@@ -13,11 +13,16 @@ final class SketchPadTests: XCTestCase {
         return (sim, d)
     }
 
+    /// The drawer's page as their phone puts it together from both views.
+    private func sheet(_ sim: GameSimulator<Sketch>, _ d: PlayerID) -> Sketch.Sheet {
+        Sketch.Sheet(sim.publicView(), sim.privateView(for: d))
+    }
+
     func testBatchesPointsAndEndsStrokes() throws {
         var (sim, d) = try drawingSim()
         var pad = SketchPad()
         let t0 = Date(timeIntervalSince1970: 1000)
-        let first = pad.begin(at: p(10, 10), view: sim.publicView(), now: t0)
+        let first = pad.begin(at: p(10, 10), page: sheet(sim, d), now: t0)
         XCTAssertEqual(first.strokeID, 0)
         try sim.send(.ink(first), as: d)
         // Points within the interval are held back; tiny moves are skipped.
@@ -27,22 +32,22 @@ final class SketchPadTests: XCTestCase {
         XCTAssertEqual(batch.count, 1)
         XCTAssertEqual(batch[0].points.points, [p(40, 40), p(80, 80)])
         for c in batch { try sim.send(.ink(c), as: d) }
-        XCTAssertEqual(pad.strokes(sim.publicView()).count, 1)
+        XCTAssertEqual(pad.strokes(sheet(sim, d)).count, 1)
         _ = pad.move(to: p(200, 90), now: t0.addingTimeInterval(SketchPad.sendInterval + 0.03))
         let last = pad.end(now: t0.addingTimeInterval(SketchPad.sendInterval + 0.04))
         XCTAssertEqual(last.last?.ends, true)
         XCTAssertNil(pad.current)
         for c in last { try sim.send(.ink(c), as: d) }
-        pad.reconcile(with: sim.publicView())
+        pad.reconcile(with: sheet(sim, d))
         XCTAssertTrue(pad.local.isEmpty, "the host finished the stroke, so the local copy goes")
-        XCTAssertEqual(pad.strokes(sim.publicView()).map(\.id), [0])
+        XCTAssertEqual(pad.strokes(sheet(sim, d)).map(\.id), [0])
     }
 
     func testLongMovesSplitIntoChunksTheHostAccepts() throws {
         var (sim, d) = try drawingSim()
         var pad = SketchPad()
         let t0 = Date(timeIntervalSince1970: 0)
-        try sim.send(.ink(pad.begin(at: p(0, 0), view: sim.publicView(), now: t0)), as: d)
+        try sim.send(.ink(pad.begin(at: p(0, 0), page: sheet(sim, d), now: t0)), as: d)
         var sent: [StrokeChunk] = []
         for i in 1...300 { sent += pad.move(to: p(i * 10, (i * 7) % 4000), now: t0) }   // no time passes
         sent += pad.end(now: t0)
@@ -57,30 +62,30 @@ final class SketchPadTests: XCTestCase {
         let t = Date()
         var queue: [Sketch.Action] = []
         for k in 0..<3 {
-            queue.append(.ink(pad.begin(at: p(k * 100, 0), view: sim.publicView(), now: t)))
+            queue.append(.ink(pad.begin(at: p(k * 100, 0), page: sheet(sim, d), now: t)))
             queue += pad.end(now: t).map { .ink($0) }
         }
         // Nothing has reached the host yet, but the drawer sees three strokes.
-        XCTAssertEqual(pad.strokes(sim.publicView()).map(\.id), [0, 1, 2])
-        let undone = try XCTUnwrap(pad.undo(view: sim.publicView()))
+        XCTAssertEqual(pad.strokes(sheet(sim, d)).map(\.id), [0, 1, 2])
+        let undone = try XCTUnwrap(pad.undo(page: sheet(sim, d)))
         XCTAssertEqual(undone, 2)
         queue.append(.undo(strokeID: undone))
-        XCTAssertEqual(pad.strokes(sim.publicView()).map(\.id), [0, 1])
+        XCTAssertEqual(pad.strokes(sheet(sim, d)).map(\.id), [0, 1])
         // The host catches up one action at a time; the drawer's picture never flickers.
         for action in queue {
             try sim.send(action, as: d)
-            pad.reconcile(with: sim.publicView())
-            XCTAssertEqual(pad.strokes(sim.publicView()).map(\.id), [0, 1])
+            pad.reconcile(with: sheet(sim, d))
+            XCTAssertEqual(pad.strokes(sheet(sim, d)).map(\.id), [0, 1])
         }
-        XCTAssertTrue(pad.clear(view: sim.publicView()))
-        XCTAssertTrue(pad.strokes(sim.publicView()).isEmpty)
+        XCTAssertTrue(pad.clear(page: sheet(sim, d)))
+        XCTAssertTrue(pad.strokes(sheet(sim, d)).isEmpty)
         try sim.send(.clear, as: d)
-        pad.reconcile(with: sim.publicView())
+        pad.reconcile(with: sheet(sim, d))
         XCTAssertEqual(pad.clearedBelow, 0)
-        XCTAssertFalse(pad.clear(view: sim.publicView()), "nothing left to clear")
-        XCTAssertNil(pad.undo(view: sim.publicView()))
+        XCTAssertFalse(pad.clear(page: sheet(sim, d)), "nothing left to clear")
+        XCTAssertNil(pad.undo(page: sheet(sim, d)))
         // New strokes keep counting up.
-        let next = pad.begin(at: p(5, 5), view: sim.publicView(), now: t)
+        let next = pad.begin(at: p(5, 5), page: sheet(sim, d), now: t)
         XCTAssertEqual(next.strokeID, 3)
     }
 
@@ -90,7 +95,7 @@ final class SketchPadTests: XCTestCase {
         var pad = SketchPad()
         pad.erasing = true
         pad.brush = .thick
-        let c = pad.begin(at: p(9, 9), view: sim.publicView(), now: Date())
+        let c = pad.begin(at: p(9, 9), page: sheet(sim, d), now: Date())
         XCTAssertEqual(c.strokeID, 42)
         XCTAssertEqual(c.ink, .eraser)
         XCTAssertEqual(c.brush, .thick)
@@ -100,12 +105,12 @@ final class SketchPadTests: XCTestCase {
     }
 
     func testRefusedStrokesAreDropped() throws {
-        let (sim, _) = try drawingSim()
+        let (sim, d) = try drawingSim()
         var pad = SketchPad()
-        _ = pad.begin(at: p(1, 1), view: sim.publicView(), now: Date())
+        _ = pad.begin(at: p(1, 1), page: sheet(sim, d), now: Date())
         _ = pad.end(now: Date())
         XCTAssertEqual(pad.local.count, 1)
-        pad.dropUnconfirmed(view: sim.publicView())
+        pad.dropUnconfirmed(page: sheet(sim, d))
         XCTAssertTrue(pad.local.isEmpty)
     }
 }

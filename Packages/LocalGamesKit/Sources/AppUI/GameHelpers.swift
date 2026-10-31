@@ -71,7 +71,7 @@ public struct ConfettiParticle: Hashable, Sendable {
     public let spin: Double
     /// Size in points.
     public let size: Double
-    /// Palette colour.
+    /// Palette color.
     public let colorIndex: Int
 
     /// Where the piece is `t` seconds after the burst started: `nil` before it starts or once it has fallen out.
@@ -102,8 +102,33 @@ public struct ConfettiParticle: Hashable, Sendable {
 }
 
 public extension GameInfo {
-    /// A stable palette index for this game's card and detail sheet colours (derived from `id`).
-    var accentIndex: Int { PlayerProfile.stableIndex(id, PlayerPalette.count) }
+    /// Each game's palette index, chosen by hand so neighbors on Home's grid never share a color (in two columns, or
+    /// in one at accessibility text sizes) and
+    /// no game is yellow (yellow cards and buttons are hard to read). Palette: 0 red, 1 blue, 2 green,
+    /// 3 yellow, 4 purple, 5 orange, 6 teal, 7 pink.
+    static let accentIndices: [String: Int] = [
+        "crazy-eights": 5, // orange
+        "cheat": 4,        // purple
+        "hold-em": 2,      // green
+        "werewolf": 7,     // pink
+        "sketch": 1,       // blue
+        "minefield": 6,    // teal
+        "who-said-it": 4,  // purple
+        "racing": 0,       // red
+        "reflex": 6,       // teal
+        "memory-match": 2, // green
+        "maze-chase": 5,   // orange
+        "chess": 1,        // blue
+        "tic-tac-toe": 0,  // red (not blue: it sits right under Chess when the grid is one column)
+    ]
+
+    /// This game's palette index for its card, detail sheet and buttons: from `accentIndices`, or for a game not
+    /// in that map, a stable index derived from `id` (skipping yellow).
+    var accentIndex: Int {
+        if let index = Self.accentIndices[id] { return index }
+        let hashed = PlayerProfile.stableIndex(id, PlayerPalette.count)
+        return hashed == 3 ? 1 : hashed
+    }
 }
 
 public extension StandingRow {

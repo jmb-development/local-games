@@ -49,7 +49,10 @@ struct MazeChaseView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
         } hand: {
-            MazeControls(showsPad: showsPad, current: view.pac.dir, tint: tint,
+            // Nothing lit during READY: the chomper is not going anywhere yet.
+            MazeControls(showsPad: showsPad, current: view.phase == .ready ? nil : view.pac.dir,
+                         tint: Color(buttonPaletteIndex: context.player(context.me)?.colorIndex ?? 1),
+                         onTint: Color.readableLabel(onButtonPaletteIndex: context.player(context.me)?.colorIndex ?? 1),
                          isEnabled: !view.paused && view.phase != .gameOver) { dir in
                 steer(dir, swipe: false)   // the pad's key stays down while the player waits for the opening
             }

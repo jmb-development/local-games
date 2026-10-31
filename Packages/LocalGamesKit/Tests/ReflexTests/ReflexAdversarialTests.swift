@@ -242,7 +242,7 @@ final class ReflexAdversarialTests: ReflexTestCase {
         let wrongLast = sequence.dropLast() + [(sequence[sequence.count - 1] + 2) % Reflex.simonPadCount]
         try sim.send(.sequence(Array(wrongLast)), as: sim[1])            // wrong at the last colour
         XCTAssertEqual(sim.privateView(for: sim[1]).status, .out)
-        assertThrows("Tap all \(sequence.count) colours") { try sim.send(.sequence(Array(sequence.prefix(2))), as: sim[2]) }
+        assertThrows("Tap all \(sequence.count) colors") { try sim.send(.sequence(Array(sequence.prefix(2))), as: sim[2]) }
         assertThrows("Tap all") { try sim.send(.sequence([]), as: sim[2]) }
         XCTAssertEqual(sim.privateView(for: sim[2]).status, .waiting, "a correct start is not an answer")
         try sim.send(.sequence(sequence), as: sim[2])
@@ -327,7 +327,7 @@ final class ReflexAdversarialTests: ReflexTestCase {
     func testSimonResultsShowTheSequence() {
         XCTAssertEqual(ReflexText.reveal(.simon(sequence: [0, 3, 1, 2])), "It was Red, Yellow, Blue, Green")
         XCTAssertEqual((0..<Reflex.simonPadCount).map { ReflexText.colourName($0) }, ["Red", "Blue", "Green", "Yellow"],
-                       "the dots match the pad colours")
+                       "the dots match the pad colors")
         XCTAssertEqual(ReflexText.simonColourName(9), "Grey")
     }
 

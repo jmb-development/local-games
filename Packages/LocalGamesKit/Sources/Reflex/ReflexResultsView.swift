@@ -11,7 +11,7 @@ struct ReflexResultsView: View {
     let me: PlayerID
 
     var body: some View {
-        let heading: String = view.isFinalRound ? "Final round!" : "Round \(view.round) results"
+        let heading: String = view.isFinalRound ? "Final results" : "Round \(view.round) results"
         ScrollView {
             VStack(spacing: 16) {
                 VStack(spacing: 4) {
@@ -89,7 +89,7 @@ private struct ReflexResultRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .glassEffect(isMe ? Glass.regular.tint(Color(player: player).opacity(0.35)) : Glass.regular,
-                     in: .rect(cornerRadius: 20))
+                     in: .rect(cornerRadius: AppTheme.Radius.card))
         .opacity(shown ? 1 : 0)
         .offset(x: shown ? 0 : 40)
         .onAppear {
@@ -141,7 +141,7 @@ struct ReflexLeaderboard: View {
             }
         }
         .padding(16)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         .animation(.spring(response: 0.5, dampingFraction: 0.8), value: scoreboard)
     }
 }

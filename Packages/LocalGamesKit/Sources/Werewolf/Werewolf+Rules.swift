@@ -286,7 +286,8 @@ extension Werewolf {
         } else {
             line = "Morning! Nobody died last night."
         }
-        var effects = enter(.dawn, duration: Timing.dawn, state: &state, line: line, announce: true)
+        // Logged, not toasted: the dawn screen already shows who died in big type.
+        var effects = enter(.dawn, duration: Timing.dawn, state: &state, line: line, announce: false)
         effects.insert(.haptic(.heavy, players: []), at: 0)
         return effects
     }
@@ -330,6 +331,7 @@ extension Werewolf {
         } else {
             line = "The vote was tied — nobody was eliminated."
         }
-        return enter(.verdict, duration: Timing.verdict, state: &state, line: line, announce: true)
+        // Logged, not toasted: the verdict screen already says it.
+        return enter(.verdict, duration: Timing.verdict, state: &state, line: line, announce: false)
     }
 }
