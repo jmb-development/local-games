@@ -71,11 +71,11 @@ struct ReflexSimonView: View {
     }
 
     private func pads(lit: Int?) -> some View {
-        let columns = [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-        return LazyVGrid(columns: columns, spacing: 14) {
+        let columns = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
+        return LazyVGrid(columns: columns, spacing: 16) {
             ForEach(0..<Reflex.simonPadCount, id: \.self) { pad in
                 let isLit = lit == pad
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                RoundedRectangle(cornerRadius: 36, style: .continuous)
                     .fill(Color(paletteIndex: pad).gradient)
                     .aspectRatio(1, contentMode: .fit)
                     .brightness(isLit ? 0.25 : 0)
@@ -83,11 +83,11 @@ struct ReflexSimonView: View {
                     .scaleEffect(isLit && !reduceMotion ? 1.06 : 1)
                     .shadow(color: isLit ? Color(paletteIndex: pad) : .clear, radius: isLit ? 22 : 0)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        RoundedRectangle(cornerRadius: 36, style: .continuous)
                             .strokeBorder(.white.opacity(isLit ? 0.9 : 0.3), lineWidth: isLit ? 5 : 2)
                     }
                     .animation(.easeOut(duration: 0.12), value: isLit)
-                    .contentShape(.rect(cornerRadius: 30, style: .continuous))
+                    .contentShape(.rect(cornerRadius: 36, style: .continuous))
                     // Pads register on touch-down, so a quick run of colors never waits on finger lifts.
                     .modifier(ReflexTouchDown(isEnabled: isLive && status == .waiting && !submitted,
                                               pressedScale: 0.93) {
@@ -96,8 +96,9 @@ struct ReflexSimonView: View {
                     .accessibilityLabel(Text(ReflexText.colourName(pad)))
             }
         }
+        // As big a square as the screen allows (capped for iPad), so the pads are easy to see and hit.
         .aspectRatio(1, contentMode: .fit)
-        .frame(maxWidth: 360)
+        .frame(maxWidth: 600, maxHeight: .infinity)
     }
 
     private func press(_ pad: Int) {
