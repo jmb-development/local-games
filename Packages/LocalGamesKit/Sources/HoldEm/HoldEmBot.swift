@@ -22,13 +22,19 @@ import MentalPoker
 //   wet boards). Flush and open-ended straight draws semi-bluff; missed hands sometimes bluff, mostly heads-up.
 //   When a bet would leave less than a third of the pot behind it moves all in instead.
 // - Personality: each bot draws a tightness and an aggression from its seed, so a table of bots plays differently.
+// - Learning: a `HoldEmHabitTracker` counts every opponent's habits from the public views (VPIP, PFR, aggression,
+//   folds to bets, c-bets and raises, bluffs shown at showdowns, by bet size), on top of what earlier matches taught
+//   it about the people at the table (`known`, persisted by the app). Skilled bots exploit it: they bluff more into
+//   players who fold a lot, value-bet thinner and bigger against players who don't, call down players who bluff
+//   (especially at the bet sizes they bluff with) and give up more against raises from players who rarely raise.
 //
 // HOW SKILL SCALES (BotSkill.level, continuous)
 // - equity accuracy: 120 to 700 Monte Carlo deals, plus estimation noise that fades to zero at expert;
 // - range discipline: weak bots treat every opponent as holding random cards and play far too many hands;
 // - calling: weak bots are calling stations (they call with much less than the pot odds ask for);
 // - sizing: weak bots often bet a random amount; strong bots size by strength and texture;
-// - mistakes: weak bots sometimes make a random (legal) move; bluffing becomes more frequent and better timed.
+// - mistakes: weak bots sometimes make a random (legal) move; bluffing becomes more frequent and better timed;
+// - exploiting what it learned: none up to about medium, fully at expert (`BotSkill.exploitation`).
 
 /// The computer player for Texas Hold'em. See the top of this file for its strategy.
 public struct HoldEmBot: GameBot {
@@ -55,13 +61,20 @@ public struct HoldEmBot: GameBot {
     public let personality: Personality
     private var rng: GameRNG
     private var memory = HandMemory()
-    private var stats: [PlayerID: OpponentStats] = [:]
+    /// What this match showed about everyone at the table.
+    private var tracker = HoldEmHabitTracker()
+    /// What earlier matches taught it about people at the table (the app's stored habits).
+    public let known: [PlayerID: HoldEmHabits]
+    /// False: a bot that ignores `known` and exploits nothing (what every bot was before learning; tests compare).
+    public let learns: Bool
     /// The last equity estimate (tests and tuning).
     private(set) var lastEquity: Double?
 
-    public init(me: PlayerID, skill: BotSkill, seed: UInt64) {
+    public init(me: PlayerID, skill: BotSkill, seed: UInt64, known: [PlayerID: HoldEmHabits] = [:], learns: Bool = true) {
         self.me = me
         self.skill = skill
+        self.known = learns ? known : [:]
+        self.learns = learns
         var rng = GameRNG(seed: seed)
         personality = Personality(tightness: Double.random(in: -1...1, using: &rng),
                                   aggression: Double.random(in: -1...1, using: &rng))
@@ -115,19 +128,8 @@ public struct HoldEmBot: GameBot {
         var preflopRaises: [PlayerID: Int] = [:]
         var postflopBets: [PlayerID: Int] = [:]
         var seen: [PlayerID: Set<String>] = [:]
-        /// Opponents whose shown hand was already judged.
-        var judged: Set<PlayerID> = []
         /// Raises this bot made before the flop.
         var myPreflopRaises = 0
-    }
-
-    /// How an opponent has played so far this match (the usual poker-tracker numbers).
-    struct OpponentStats: Sendable {
-        var hands = 0, vpip = 0, pfr = 0
-        /// After the flop.
-        var bets = 0, calls = 0, folds = 0
-        /// Showdowns after betting or raising after the flop, and how many of those were with a hand that missed.
-        var aggressiveShowdowns = 0, bluffs = 0
     }
 
     /// An opponent's tendencies as this bot believes them: weak bots stick to the defaults and never adapt.
@@ -141,15 +143,10 @@ public struct HoldEmBot: GameBot {
     }
 
     private mutating func observe(_ view: HoldEm.PublicView) {
+        tracker.observe(view)
         if memory.hand != view.handNumber {
-            for id in memory.dealt {
-                stats[id, default: OpponentStats()].hands += 1
-                if memory.voluntary.contains(id) { stats[id, default: OpponentStats()].vpip += 1 }
-                if (memory.preflopRaises[id] ?? 0) > 0 { stats[id, default: OpponentStats()].pfr += 1 }
-            }
             memory = HandMemory(hand: view.handNumber)
         }
-        judgeShownHands(view)
         guard view.phase.isBetting else { return }
         let street = view.community.count
         for seat in view.seats where seat.playerID != me {
@@ -165,31 +162,7 @@ public struct HoldEmBot: GameBot {
                 if aggressive || action.hasPrefix("Call") { memory.voluntary.insert(id) }
                 continue
             }
-            if aggressive {
-                memory.postflopBets[id, default: 0] += 1
-                stats[id, default: OpponentStats()].bets += 1
-            } else if action.hasPrefix("Call") {
-                stats[id, default: OpponentStats()].calls += 1
-            } else if action.hasPrefix("Fold") {
-                stats[id, default: OpponentStats()].folds += 1
-            }
-        }
-    }
-
-    /// At a showdown: did an opponent who bet after the flop have anything? That is how often they bluff.
-    private mutating func judgeShownHands(_ view: HoldEm.PublicView) {
-        guard view.community.count == 5 else { return }
-        let board = view.community.map(\.index)
-        let boardHand = HoldEmOdds.Hand(board)
-        for seat in view.seats where seat.playerID != me {
-            let id = seat.playerID
-            guard let cards = seat.revealedHand, cards.count == 2, (memory.postflopBets[id] ?? 0) > 0,
-                  memory.judged.insert(id).inserted else { continue }
-            let level = HoldEmOdds.madeLevel(cards[0].index, cards[1].index, boardHand: boardHand,
-                                             boardRanks: boardHand.ranks, boardScore: HoldEmOdds.score(boardHand),
-                                             board: board)
-            stats[id, default: OpponentStats()].aggressiveShowdowns += 1
-            if level == 0 { stats[id, default: OpponentStats()].bluffs += 1 }
+            if aggressive { memory.postflopBets[id, default: 0] += 1 }
         }
     }
 
@@ -197,19 +170,26 @@ public struct HoldEmBot: GameBot {
         lastAction.hasPrefix("Raise") || lastAction.hasPrefix("Bet") || lastAction.hasPrefix("All-in")
     }
 
+    /// Everything known about `id`: earlier matches (faded like a finished match) plus this one.
+    func habits(_ id: PlayerID) -> HoldEmHabits {
+        let live = tracker.habits[id] ?? HoldEmHabits()
+        guard let earlier = known[id] else { return live }
+        return HabitLearning.merged(earlier, match: live)
+    }
+
     /// What this bot believes about `id`: a default player at first, then (for disciplined bots) what it observed.
     func tendencies(_ id: PlayerID) -> Tendencies {
-        let s = stats[id] ?? OpponentStats()
+        let h = habits(id)
         let d = discipline
-        func blend(_ count: Int, of total: Int, prior: Double, weight: Double) -> Double {
-            let observed = (Double(count) + prior * weight) / (Double(total) + weight)
-            return prior + (observed - prior) * d
-        }
-        return Tendencies(vpip: blend(s.vpip, of: s.hands, prior: 0.4, weight: 6),
-                          pfr: blend(s.pfr, of: s.hands, prior: 0.2, weight: 6),
-                          bluffiness: blend(s.bluffs, of: s.aggressiveShowdowns, prior: 0.3, weight: 4),
-                          foldRate: blend(s.folds, of: s.folds + s.calls, prior: 0.4, weight: 5))
+        func blend(_ estimate: Double, prior: Double) -> Double { prior + (estimate - prior) * d }
+        return Tendencies(vpip: blend(h.playsHands, prior: HoldEmHabits.Prior.vpip),
+                          pfr: blend(h.raisesHands, prior: HoldEmHabits.Prior.pfr),
+                          bluffiness: blend(h.bluffiness, prior: HoldEmHabits.Prior.bluffs),
+                          foldRate: blend(h.foldsToBets, prior: HoldEmHabits.Prior.foldToBet))
     }
+
+    /// How much this bot bends its play to exploit what it learned (0 for weak bots and non-learning ones).
+    var exploitation: Double { learns ? skill.exploitation : 0 }
 
     /// How carefully the bot reads ranges and tendencies (0 = treats every hand as random).
     private var discipline: Double { skill.scaled(weakest: 0.0, strongest: 1.0) }
@@ -428,20 +408,23 @@ public struct HoldEmBot: GameBot {
         }
         let equity = estimate(s, ranges: ranges, iterations: skill.scaled(weakest: 120, strongest: 700))
         let k = Double(max(1, s.opponents.count))
+        let read = exploitRead(s)
         // Bet thinner against players who rarely fold, and bluff them less.
         let stubborn = min(1, max(0, (0.4 - foldRate) / 0.4))
         // Weak bots only bet what they think is a strong hand (and then call a lot).
         let value = 0.5 / k.squareRoot() + 0.12 - 0.06 * stubborn + skill.scaled(weakest: 0.1, strongest: 0.0)
+            - 0.08 * read.station
         let strong = value + 0.18
         let wet = HoldEmOdds.wetness(s.board)
         let draw = s.street < 5 && (HoldEmOdds.hasFlushDraw(hole: s.hole, board: s.board)
                                     || HoldEmOdds.hasStraightDraw(hole: s.hole, board: s.board))
         let bluffRate = skill.scaled(weakest: 0.04, strongest: 0.14) * aggression * min(1.6, max(0.3, foldRate / 0.4))
+            * (1 + 3 * read.folder)
         let headsUp = s.opponents.count == 1
         let pot = Double(s.pot)
         // Bluffs and semi-bluffs only while they don't put the whole stack at risk.
         let roomToBluff = Double(legal.stack) >= pot * 1.2
-        let valueSize = 1 + 0.25 * stubborn
+        let valueSize = 1 + 0.25 * stubborn + 0.3 * read.station
 
         if legal.canCheck {
             if legal.canRaise, equity >= strong {
@@ -457,16 +440,23 @@ public struct HoldEmBot: GameBot {
             if legal.canRaise, draw, roomToBluff, Double.random(in: 0..<1, using: &rng) < 0.35 * aggression * (headsUp ? 1 : 0.5) {
                 return Choice(action: bet(pot * 0.55, s), difficulty: 0.5)
             }
+            // A continuation bet as the pre-flop raiser, more often into players who give up on the flop.
+            if legal.canRaise, roomToBluff, headsUp, s.street == 3, memory.myPreflopRaises > 0, read.cbetFolder > 0,
+               Double.random(in: 0..<1, using: &rng) < 0.7 * read.cbetFolder {
+                return Choice(action: bet(pot * 0.5, s), difficulty: 0.5)
+            }
             let lastToAct = s.behind == 0
-            if legal.canRaise, roomToBluff, equity < 0.3,
+            // Against players who fold to bets a lot, middling hands bet too (they'd only win by checking down).
+            if legal.canRaise, roomToBluff, equity < 0.3 + 0.3 * read.folder,
                Double.random(in: 0..<1, using: &rng) < bluffRate * (headsUp ? 1 : 0.35) * (lastToAct ? 1.5 : 1) {
                 return Choice(action: bet(pot * 0.6, s), difficulty: 0.6)
             }
             return Choice(action: .check, difficulty: equity < 0.2 ? 0 : 0.3)
         }
 
-        // Facing a bet.
+        // Facing a bet: call down players who bluff at this size, give more credit to those who rarely bet.
         let needed = requiredEquity(s) - (draw && s.effectiveStack > 4 * legal.callAmount ? 0.06 : 0)
+            - read.callDown
         if legal.canRaise, equity >= max(strong + 0.05, needed + 0.25) {
             let raiseBy = max(Double(legal.minRaiseTo - legal.currentBet), (pot + Double(legal.callAmount)) * (0.65 + 0.35 * wet))
             return Choice(action: raise(to: sized(Double(legal.currentBet) + raiseBy, s), s), difficulty: 0.5,
@@ -477,11 +467,65 @@ public struct HoldEmBot: GameBot {
             let target = Double(legal.currentBet) * 2.8
             return Choice(action: raise(to: sized(target, s), s), difficulty: 0.6)
         }
+        // A bluff raise against a bettor who gives up when raised.
+        if legal.canRaise, headsUp, roomToBluff, read.raiseFolder > 0,
+           Double.random(in: 0..<1, using: &rng) < 0.6 * read.raiseFolder {
+            let target = Double(legal.currentBet) * 2.8
+            return Choice(action: raise(to: sized(target, s), s), difficulty: 0.6)
+        }
         let big = legal.callIsAllIn || Double(legal.callAmount) >= 0.4 * Double(legal.stack)
         if equity >= needed {
             return Choice(action: .call, difficulty: closeness(equity, needed), bigDecision: big)
         }
         return Choice(action: .fold, difficulty: closeness(equity, needed), bigDecision: big)
+    }
+
+    // MARK: Exploiting what it learned
+
+    /// How the bot bends its after-flop play to the opponents' habits, already scaled by `exploitation` and by how
+    /// sure the read is (0 = play its normal game).
+    struct ExploitRead {
+        /// 0...1: the opponents fold to bets far more than usual (bluff them more).
+        var folder = 0.0
+        /// 0...1: they fold to flop continuation bets a lot.
+        var cbetFolder = 0.0
+        /// 0...1: they bet, then fold when raised, a lot (heads-up bluff raises).
+        var raiseFolder = 0.0
+        /// 0...1: they rarely fold (value-bet thinner and bigger).
+        var station = 0.0
+        /// Equity to knock off (or, negative, add to) the price of a call against the player who bet.
+        var callDown = 0.0
+    }
+
+    func exploitRead(_ s: Spot) -> ExploitRead {
+        let e = exploitation
+        guard e > 0, !s.opponents.isEmpty else { return ExploitRead() }
+        var read = ExploitRead()
+        let n = Double(s.opponents.count)
+        for seat in s.opponents {
+            let h = habits(seat.playerID)
+            let sure = HabitLearning.confidence(h.foldToBet.trials, halfAt: 8)
+            read.folder += e * sure * min(1, max(0, (h.foldsToBets - 0.45) / 0.35)) / n
+            read.station += e * sure * min(1, max(0, (0.35 - h.foldsToBets) / 0.3)) / n
+            let cbetSure = HabitLearning.confidence(h.foldToCBet.trials, halfAt: 5)
+            read.cbetFolder += e * cbetSure * min(1, max(0, (h.foldsToCBets - 0.45) / 0.4)) / n
+            let raiseSure = HabitLearning.confidence(h.foldToRaise.trials, halfAt: 5)
+            read.raiseFolder += e * raiseSure * min(1, max(0, (h.foldsToRaises - 0.55) / 0.35)) / n
+        }
+        // Several opponents: everyone has to fold for a bluff to work.
+        if s.opponents.count > 1 { read.folder *= 0.5; read.cbetFolder = 0; read.raiseFolder = 0 }
+        if s.toCall > 0, let bettor = s.opponents.max(by: { $0.betThisRound < $1.betThisRound }), bettor.betThisRound > 0 {
+            let h = habits(bettor.playerID)
+            let before = Double(max(1, s.pot - bettor.betThisRound))
+            let bluff = h.bluffiness(forBet: Double(bettor.betThisRound) / before)
+            let sure = HabitLearning.confidence(h.bluffs.trials, halfAt: 4)
+            var shift = sure * 0.45 * (bluff - HoldEmHabits.Prior.bluffs)
+            // A player who almost never bets or raises without being made to has it when they do.
+            let aggressionSure = HabitLearning.confidence(h.aggression.trials, halfAt: 8)
+            shift -= aggressionSure * 0.3 * max(0, 0.35 - h.aggressiveShare)
+            read.callDown = e * min(0.15, max(-0.08, shift))
+        }
+        return read
     }
 
     // MARK: Helpers
@@ -550,7 +594,7 @@ public struct HoldEmBot: GameBot {
 
 extension HoldEm: BotPlayable {
     public static func makeBot(me: PlayerID, players: [PlayerInfo], skill: BotSkill, seed: UInt64) -> HoldEmBot {
-        HoldEmBot(me: me, skill: skill, seed: seed)
+        makeBot(me: me, players: players, skill: skill, seed: seed, habits: [:])
     }
 
     /// Short freeze-outs are often decided by a few all-in pots, so one result says little about the player:

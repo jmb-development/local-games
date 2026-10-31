@@ -67,6 +67,11 @@ public final class HostSession: PlaySession {
     public internal(set) var botSkills: [PlayerID: BotSkill] = [:]
     /// True for a session made by `vsComputer`: offline, the human against bots.
     public internal(set) var isVsComputer = false
+    /// People whose habits computer players learn (games whose bots learn, `HabitLearningGame`), in every match
+    /// with at least one computer player. Usually just this phone's player. See `learnedHabits(for:)`.
+    @ObservationIgnored public var learnsHabitsOf: Set<PlayerID> = []
+    /// What was learned before about a person in a game (`gameID`), handed to the bots when a match starts.
+    @ObservationIgnored public var knownHabits: ((_ gameID: String, _ player: PlayerID) -> LearnedHabits?)?
     /// Makes the clock bots think on, once per match. Tests swap in a `ManualBotClock` to skip think delays.
     @ObservationIgnored public var makeBotClock: @MainActor () -> any BotClock = { LiveBotClock() }
     /// Called on the main actor whenever a match finishes with a result (before the game-over phase is

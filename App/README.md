@@ -109,6 +109,9 @@ Wi-Fi but stays playable thanks to client-side prediction.
 
 ## 5. TestFlight (to share with friends and family)
 
+The quickest way is the one-command script: `scripts/testflight.sh` (setup and steps in
+[docs/TESTFLIGHT.md](../docs/TESTFLIGHT.md)). The manual Xcode route below still works.
+
 1. **Check the app icon.** One is already in the asset catalog; App Store Connect rejects uploads without one (see
    *App icon* below).
 2. In [App Store Connect](https://appstoreconnect.apple.com), go to Apps > **+** > New App. Choose platform iOS,

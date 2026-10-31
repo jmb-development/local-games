@@ -145,6 +145,8 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
         public var players: [PlayerInfo]
         public var skill: BotSkill
         public var seed: UInt64
+        /// What was learned before about people at the table (games that learn, `HabitLearningGame`); by player.
+        public var habits: [PlayerID: LearnedHabits] = [:]
 
         public init(me: PlayerID, players: [PlayerInfo], skill: BotSkill, seed: UInt64) {
             self.me = me
@@ -159,6 +161,8 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
     private let _makeHost: @MainActor ([PlayerInfo], UInt64) -> any HostGameRuntime
     private let _makeClient: @MainActor (PlayerID, [PlayerInfo], Bool, Data, Data) throws -> any ClientGameRuntime
     private let _makeBot: BotFactory?
+    /// The game's habit learning (`HabitLearningGame`), `nil` when its bots don't learn people's habits.
+    public let habitLearner: HabitLearner?
     #if os(iOS)
     private let _makeView: @MainActor (any ClientGameRuntime) -> AnyView
     #endif
@@ -175,6 +179,7 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
             info.botSupport = nil
         }
         self.info = info
+        habitLearner = HabitLearner.make(for: G.self)
         _makeHost = { players, seed in HostRuntime<G>(players: players, seed: seed) }
         _makeClient = { me, players, isHost, pub, priv in
             GameViewContext<G>(me: me, players: players, isHost: isHost,
@@ -214,6 +219,10 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
     @MainActor public func makeBotRuntime(_ seat: BotSeat, clock: any BotClock, background: Bool = true,
                                           publicView: Data, privateView: Data) throws -> (any BotRuntime)? {
         guard let make = _makeBot else { return nil }
+        if let habitLearner {
+            return try habitLearner.makeBotRuntime(seat, clock: clock, background: background,
+                                                   publicView: publicView, privateView: privateView)
+        }
         return try make(seat, clock, background, publicView, privateView)
     }
 

@@ -12,6 +12,7 @@ struct ComputerSetupSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var opponents: Int
     @State private var difficulty: BotDifficulty
+    @State private var confirmingReset = false
 
     init(model: AppModel, game: AnyGame, onStart: @escaping (_ opponents: Int, _ difficulty: BotDifficulty) -> Void) {
         self.model = model
@@ -73,6 +74,9 @@ struct ComputerSetupSheet: View {
                 } header: {
                     Text("You vs the computer")
                 }
+                if game.habitLearner != nil {
+                    learningSection
+                }
             }
             .scrollContentBackground(.hidden)
             .background { AppBackground() }
@@ -99,6 +103,27 @@ struct ComputerSetupSheet: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+
+    /// How many games the computer has learned the player's style from, and the reset.
+    private var learningSection: some View {
+        let matches = model.learnedMatches(gameID: game.id)
+        return Section {
+            LabeledContent("Learned from", value: matches == 0 ? "No games yet" : "\(matches) game\(matches == 1 ? "" : "s")")
+            Button("Reset what the computer has learned about you", systemImage: "arrow.counterclockwise", role: .destructive) {
+                confirmingReset = true
+            }
+            .disabled(matches == 0)
+            .confirmationDialog("Forget your playing style?", isPresented: $confirmingReset, titleVisibility: .visible) {
+                Button("Reset", role: .destructive) { model.resetLearnedHabits(gameID: game.id) }
+            } message: {
+                Text("The computer starts over learning how you play \(game.info.title).")
+            }
+        } header: {
+            Text("Your style")
+        } footer: {
+            Text("The computer picks up on how you play from what anyone at the table could see, and stronger computer players use it against you. It stays on this phone.")
+        }
     }
 
     private var header: some View {
@@ -208,6 +233,12 @@ struct ComputerOutcomeCard: View {
             Label(outcome.after.summary, systemImage: "chart.bar.fill")
                 .font(.subheadline.weight(.semibold))
                 .fontDesign(.rounded)
+            if let insight = outcome.learningInsight {
+                Label(insight, systemImage: "brain")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
         }
         .padding(16)
         .frame(maxWidth: .infinity)

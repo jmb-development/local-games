@@ -18,6 +18,9 @@ import RealtimeKit
 ///   turning toward the road, then drive on.
 /// - **Racing a human.** When a human is in the race, the bot eases off a little if it is far ahead of the best
 ///   human and pushes a little if far behind (at most 7%, so `.expert` still wins on merit and `.easy` still loses).
+/// - **Knowing the human's pace.** With laps learned in earlier races (`known`, `RacingHabits`), the bot also aims
+///   its own pace at the person's expected pace on a circuit this twisty: a little slower than them at low skill, a
+///   little faster at high skill, by at most 10% either way, and only as much as the laps seen make it sure.
 ///
 /// Skill (continuous 0...1) scales: top speed (50% to 100% of the car's maximum), how close to the corner limit it
 /// drives (62% to 97%), how much of the racing line it uses (20% to 100%, the rest is the centreline), sideways
@@ -30,6 +33,10 @@ public struct RacingBot: GameBot {
     public let skill: BotSkill
     /// Seats driven by people (rubber-banding is measured against them).
     public let humans: Set<PlayerID>
+    /// Lap paces learned about those people in earlier races.
+    public let known: [PlayerID: RacingHabits]
+    /// Pace multiplier aimed at the people's expected pace on this circuit (1 when nothing is known).
+    private var paceScale = 1.0
     private var rng: GameRNG
 
     // Inputs
@@ -68,10 +75,12 @@ public struct RacingBot: GameBot {
         }
     }
 
-    public init(me: PlayerID, skill: BotSkill, humans: Set<PlayerID> = [], seed: UInt64) {
+    public init(me: PlayerID, skill: BotSkill, humans: Set<PlayerID> = [], seed: UInt64,
+                known: [PlayerID: RacingHabits] = [:]) {
         self.me = me
         self.skill = skill
         self.humans = humans
+        self.known = known
         var rng = GameRNG(seed: seed)
         self.startDelay = skill.scaled(weakest: 0.65, strongest: 0.06) + Double.random(in: 0...0.12, using: &rng)
         self.rng = rng
@@ -171,7 +180,7 @@ public struct RacingBot: GameBot {
         }
 
         // Throttle toward the target speed.
-        let band = rubberBand(car, view: view, lapLength: line.length)
+        let band = rubberBand(car, view: view, lapLength: line.length) * paceScale
         var corner = min(1, cornerFraction * band)
         if case .lateBrake = mistake { corner *= 1.3 }
         let anticipate = s + forwardSpeed * dt * 3
@@ -194,6 +203,7 @@ public struct RacingBot: GameBot {
         let fresh = (id: id, track: RaceTracks.track(id), line: RaceLine.line(id))
         course = fresh
         segment = nil
+        paceScale = Self.paceScale(skill: skill, known: known, bucket: RaceDifficultyBucket(RaceTracks.info(id).stats))
         return (fresh.track, fresh.line)
     }
 
@@ -258,6 +268,47 @@ public struct RacingBot: GameBot {
         return 1
     }
 
+    // MARK: Pace
+
+    /// Typical lap pace (ideal lap time / lap time) of a bot at each skill level 0, 0.25, 0.5, 0.75 and 1, measured
+    /// on the classic circuits in solo races (`RacingLearningTests` re-measures it).
+    static let paceBySkill: [Double] = [0.47, 0.6, 0.73, 0.85, 0.99]
+
+    /// A bot's typical pace at `level`, interpolated from `paceBySkill`.
+    public static func typicalPace(level: Double) -> Double {
+        let t = min(1, max(0, level.isFinite ? level : 0)) * Double(paceBySkill.count - 1)
+        let i = min(paceBySkill.count - 2, Int(t))
+        return paceBySkill[i] + (paceBySkill[i + 1] - paceBySkill[i]) * (t - Double(i))
+    }
+
+    /// The level whose typical pace is `pace` (clamped to 0...1).
+    public static func level(forPace pace: Double) -> Double {
+        guard pace.isFinite else { return 0.5 }
+        if pace <= paceBySkill[0] { return 0 }
+        for i in 0..<(paceBySkill.count - 1) where pace <= paceBySkill[i + 1] {
+            let f = (pace - paceBySkill[i]) / (paceBySkill[i + 1] - paceBySkill[i])
+            return (Double(i) + f) / Double(paceBySkill.count - 1)
+        }
+        return 1
+    }
+
+    /// The multiplier that aims a bot's pace at the fastest known person's expected pace on this kind of circuit:
+    /// 7% slower than them at skill 0, 4% faster at skill 1, within 0.9...1.1, scaled by how sure the estimate is.
+    static func paceScale(skill: BotSkill, known: [PlayerID: RacingHabits], bucket: RaceDifficultyBucket) -> Double {
+        var best: (pace: Double, sure: Double)?
+        for habits in known.values where habits.evidence > 0 {
+            let pace = habits.expectedPace(bucket)
+            if pace > best?.pace ?? 0 {
+                let laps = habits.pace(bucket).weight + 0.5 * habits.overall.weight
+                best = (pace, HabitLearning.confidence(laps, halfAt: 3))
+            }
+        }
+        guard let best else { return 1 }
+        let aim = best.pace * skill.scaled(weakest: 0.93, strongest: 1.04)
+        let wanted = min(1.1, max(0.9, aim / typicalPace(level: skill.level)))
+        return 1 + (wanted - 1) * best.sure
+    }
+
     /// Laps driven, counting a grid slot just behind the start line as slightly negative.
     static func raceDistance(_ car: Racing.CarView) -> Double {
         Double(car.lap) + (car.lap == 0 && car.progress > 0.5 ? car.progress - 1 : car.progress)
@@ -270,6 +321,6 @@ private extension Racing.CarView {
 
 extension Racing: BotPlayable {
     public static func makeBot(me: PlayerID, players: [PlayerInfo], skill: BotSkill, seed: UInt64) -> RacingBot {
-        RacingBot(me: me, skill: skill, humans: Set(players.filter { !$0.isBot }.map(\.id)), seed: seed)
+        makeBot(me: me, players: players, skill: skill, seed: seed, habits: [:])
     }
 }

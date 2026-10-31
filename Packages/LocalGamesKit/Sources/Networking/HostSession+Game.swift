@@ -17,6 +17,10 @@ final class HostMatch {
     var localRuntime: (any ClientGameRuntime)?
     /// Computer players' runtimes, by seat.
     var bots: [PlayerID: any BotRuntime] = [:]
+    /// What the bots were told about people at the start (`HostSession.knownHabits`), and the watchers learning
+    /// about them this match (`HostSession.learnsHabitsOf`).
+    var knownHabits: [PlayerID: LearnedHabits] = [:]
+    var habitWatchers: [PlayerID: AnyHabitWatcher] = [:]
     var tickLoop: Task<Void, Never>?
     var scheduledTick: Task<Void, Never>?
     var scheduledTickDelay: TimeInterval?
@@ -139,6 +143,7 @@ extension HostSession {
         match = m
         phase = .playing(game: game, runtime: local)
         seatBots(m, seed: seed)
+        startHabitWatchers(m)
         deliverLocal(m, publicView: nil, privateView: nil)   // lets protocol games emit their first auto actions
         for p in players { m.bots[p.id]?.start() }
         if let result = runtime.result {
@@ -178,12 +183,18 @@ extension HostSession {
     private func seatBots(_ m: HostMatch, seed: UInt64) {
         guard let pub = m.lastPublic else { return }
         let clock = makeBotClock()
+        if m.game.habitLearner != nil, let knownHabits, m.players.contains(where: \.isBot) {
+            for p in m.players where !p.isBot && learnsHabitsOf.contains(p.id) {
+                if let known = knownHabits(m.game.id, p.id) { m.knownHabits[p.id] = known }
+            }
+        }
         for (index, p) in m.players.enumerated() where p.isBot {
             let skill = botSkills[p.id] ?? .medium
             let botSeed = seed &+ UInt64(index + 1) &* 0x9E37_79B9_7F4A_7C15
             do {
-                guard let bot = try m.game.makeBotRuntime(.init(me: p.id, players: m.players, skill: skill, seed: botSeed),
-                                                          clock: clock, publicView: pub,
+                var seat = AnyGame.BotSeat(me: p.id, players: m.players, skill: skill, seed: botSeed)
+                seat.habits = m.knownHabits
+                guard let bot = try m.game.makeBotRuntime(seat, clock: clock, publicView: pub,
                                                           privateView: m.lastPrivate[p.id] ?? Data()) else { continue }
                 let id = p.id
                 bot.sendAction = { [weak self, weak m] data in
@@ -334,7 +345,10 @@ extension HostSession {
         if let pub = try? m.runtime.publicViewData() {
             let changed = pub != m.lastPublic
             m.lastPublic = pub
-            if changed { localPub = pub }
+            if changed {
+                localPub = pub
+                for watcher in m.habitWatchers.values { watcher.observe(publicView: pub) }
+            }
             if changed || resend {
                 send(.publicView(pub, seq: seq), to: activePeers(m), mode: mode, connected: connected)
             }

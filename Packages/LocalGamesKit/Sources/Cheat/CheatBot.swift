@@ -17,6 +17,11 @@ import Cards
 /// drops when the claimant is about to go out (calling someone's last cards costs nothing: if they were honest they
 /// win anyway).
 ///
+/// Learning: a `CheatHabitTracker` counts each opponent's called bluffs (by claim size) and how often they call,
+/// on top of what earlier matches taught it about the people at the table (`known`, stored by the app). Skilled bots
+/// (`BotSkill.exploitation`) lean their lie estimate toward a person's record at that claim size, and bluff more
+/// boldly against tables that rarely call (less against ones that call a lot).
+///
 /// Strength (`BotSkill.level`, continuous): memory reliability (25% to 100% of facts remembered), how noisy the
 /// suspicion estimate is, how often obviously impossible claims are noticed, how often it plays a clueless random
 /// move instead of a considered one, and how quickly it reacts in the challenge window.
@@ -46,6 +51,12 @@ public struct CheatBot: GameBot {
     private(set) var provedHonest: [PlayerID: Int] = [:]
     /// The bot's call-or-believe decision for the open window (kept so later view changes don't re-roll it).
     private var plan: (play: Int, call: Bool, delay: TimeInterval)?
+    /// What this match showed about everyone's bluffing and calling.
+    private var tracker = CheatHabitTracker()
+    /// What earlier matches taught it about people at the table.
+    public let known: [PlayerID: CheatHabits]
+    /// False: ignores `known` and exploits nothing (the bot before learning; tests compare).
+    public let learns: Bool
 
     /// Chance of remembering any one fact. Even the expert forgets one in ten: with perfect memory two experts catch
     /// every bluff and a two-player game never ends.
@@ -53,9 +64,11 @@ public struct CheatBot: GameBot {
     /// Chance of a clueless move (random cards; random call or belief).
     var cluelessChance: Double { skill.scaled(weakest: 0.55, strongest: 0) }
 
-    public init(me: PlayerID, skill: BotSkill, seed: UInt64) {
+    public init(me: PlayerID, skill: BotSkill, seed: UInt64, known: [PlayerID: CheatHabits] = [:], learns: Bool = true) {
         self.me = me
         self.skill = skill
+        self.known = learns ? known : [:]
+        self.learns = learns
         var rng = GameRNG(seed: seed)
         self.bluffiness = 0.6 + 0.8 * Double.random(in: 0..<1, using: &rng)
         self.rng = rng
@@ -102,10 +115,11 @@ public struct CheatBot: GameBot {
 
         let spare = sparest(others, view: view)
         let pile = view.pileCount
+        let bold = boldness(view)
         if !truthful.isEmpty {
             // Slip one extra card in now and then, when it is cheap to be caught and wouldn't be our last card.
             var play = Array(truthful.prefix(Cheat.maxCardsPerPlay))
-            let slip = 0.22 * bluffiness * skill.level * (pile <= 6 ? 1 : 0.4)
+            let slip = 0.22 * bluffiness * skill.level * (pile <= 6 ? 1 : 0.4) * bold
             if play.count < 3, hand.count - play.count >= 2, Double.random(in: 0..<1, using: &rng) < slip,
                let extra = spare.first {
                 play.append(extra)
@@ -114,7 +128,7 @@ public struct CheatBot: GameBot {
         }
         // No card of the rank: bluff with the cards we'll be asked for last.
         var count = 1
-        if hand.count >= 9, pile <= 5, Double.random(in: 0..<1, using: &rng) < 0.18 * bluffiness * skill.level { count = 2 }
+        if hand.count >= 9, pile <= 5, Double.random(in: 0..<1, using: &rng) < 0.18 * bluffiness * skill.level * bold { count = 2 }
         return Array(spare.prefix(count))
     }
 
@@ -220,7 +234,42 @@ public struct CheatBot: GameBot {
         let model = honest + lie > 0 ? lie / (honest + lie) : 0.5
 
         let blend = skill.level
-        return blend * model + (1 - blend) * naive
+        let estimate = blend * model + (1 - blend) * naive
+
+        // What this player's called claims of this size turned out to be, in earlier matches and this one.
+        let e = exploitation
+        guard e > 0 else { return estimate }
+        let h = habits(claimant)
+        let sure = HabitLearning.confidence(h.lies(claiming: n).trials + 0.5 * h.liesAll.trials, halfAt: 5)
+        let weight = 0.75 * e * sure
+        return (1 - weight) * estimate + weight * h.lieRate(claiming: n)
+    }
+
+    // MARK: - What it learned
+
+    /// How much this bot bends its play to what it learned (0 for weak bots and non-learning ones).
+    var exploitation: Double { learns ? skill.exploitation : 0 }
+
+    /// Everything known about `id`: earlier matches (faded like a finished match) plus this one.
+    func habits(_ id: PlayerID) -> CheatHabits {
+        let live = tracker.habits[id] ?? CheatHabits()
+        guard let earlier = known[id] else { return live }
+        return HabitLearning.merged(earlier, match: live)
+    }
+
+    /// Multiplier for its optional bluffs: above 1 when the most suspicious opponent still rarely calls, below 1
+    /// when someone calls a lot. Exactly 1 for bots that don't exploit.
+    func boldness(_ view: Cheat.PublicView) -> Double {
+        let e = exploitation
+        guard e > 0 else { return 1 }
+        let prior = CheatHabits.Prior.calls
+        var highest = 0.0
+        for seat in view.seats where seat.id != me {
+            let h = habits(seat.id)
+            let sure = HabitLearning.confidence(h.calls.trials, halfAt: 8)
+            highest = max(highest, prior + sure * (h.callRate - prior))
+        }
+        return 1 + e * min(0.9, max(-0.6, (prior - highest) * 3))
     }
 
     /// P(X = x) for X ~ Hypergeometric(population, successes, draws).
@@ -270,6 +319,7 @@ public struct CheatBot: GameBot {
     mutating func observe(_ view: Cheat.PublicView, _ mine: Cheat.PrivateView) {
         let hand = Set(mine.hand)
         defer { lastHand = hand }
+        tracker.observe(view)
 
         // Cards that left my hand went face down onto the pile.
         if let before = lastHand {
@@ -322,7 +372,7 @@ public struct CheatBot: GameBot {
 
 extension Cheat: BotPlayable {
     public static func makeBot(me: PlayerID, players: [PlayerInfo], skill: BotSkill, seed: UInt64) -> CheatBot {
-        CheatBot(me: me, skill: skill, seed: seed)
+        makeBot(me: me, players: players, skill: skill, seed: seed, habits: [:])
     }
 
     /// At least three computer opponents. With two or three players nearly every forced bluff can be deduced and

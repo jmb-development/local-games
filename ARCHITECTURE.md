@@ -19,6 +19,7 @@ Packages/LocalGamesKit/        Swift package — ALL logic, networking and Swift
     AppUI/                     app shell: home, lobby, join, game container, game-over; shared screen template components
     TicTacToe/                 reference game (copy its shape)
     CrazyEights/ Cheat/ HoldEm/ Werewolf/ Racing/ MemoryMatch/ Reflex/ MazeChase/   one module per game
+    Chess/ WhoSaidIt/ Sketch/ Minefield/              (call games: Who Said It?, Sketch, Minefield)
     GameCatalog/               `GameCatalog.all: [AnyGame]` — the list the app shows
   Tests/<Target>Tests/         XCTest per module; runs on Linux
 App/                           thin iOS app target (Xcode project) that links LocalGamesKit
@@ -292,3 +293,38 @@ one shared level would weaken your own side after a loss), which then offer pres
 (`BotDifficulty.choices(for:)`); `adaptiveGain` (0...1) slows the level for luck-heavy games (Crazy Eights and
 Hold'em use 0.5); `defaultOpponents` and `opponents` set the setup sheet's stepper (Cheat requires 3+ opponents
 because smaller tables can run for an hour).
+
+### Learning the person's habits (GameCore `BotLearning.swift`)
+
+Bots in Hold'em, Cheat and Racing learn how the *person* plays and remember it across matches, on top of the skill
+dial. A game opts in with `HabitLearningGame` (on top of `BotPlayable`): a small Codable `Habits` value built from
+decayable counters (`HabitRate` hits/trials, `HabitMean`), a `Watcher` that turns the stream of **public** views
+into one match's `Habits` for one player (it sees only what anyone at the table sees: public actions, hands shown
+at a showdown, called claims), `makeBot(..., habits:)`, and a one-line `habitInsight(before:after:)` for the results
+card. `AnyGame.habitLearner` erases it.
+
+- **Estimates** are Bayesian-smoothed (`HabitRate.estimate(prior:strength:)`), so a handful of samples only nudges
+  the population default. **Recency**: after each match the stored habits are multiplied by
+  `HabitLearning.matchDecay` (0.8) before the match is added (`HabitLearning.merged`).
+- **Skill scaling**: `BotSkill.exploitation` is 0 up to about Easy/Medium and 1 at Expert, and each read is also
+  weighted by its own confidence (`HabitLearning.confidence`). Bots also run the game's tracker on their own views,
+  so they learn during the match too.
+- **Session**: `HostSession.learnsHabitsOf` (the local player) and `knownHabits` (a provider) make the host run a
+  watcher per watched person in every match **with computer players**, feed it every changed public view, and seat
+  bots with `AnyGame.BotSeat.habits`. `learnedHabits(for:)` returns the stored habits merged with this match. Nothing
+  learned ever crosses the network.
+- **App**: `AppModel` wires vs-computer, LAN and SharePlay host sessions, stores `LearnedHabits` (versioned by
+  `habitsVersion`, payload capped at 8 KB) per game and profile in a `PlayerHabitStore`
+  (`UserDefaultsPlayerHabitStore`, next to the computer records), shows `ComputerMatchOutcome.learningInsight`, and
+  offers "Reset what the computer has learned about you" in the setup sheet. A quit mid-match still keeps what was
+  seen. A game may suggest a level matching the person's measured ability (`suggestedLevel`, Racing's pace);
+  adaptive difficulty moves `AdaptiveDifficulty.suggestedLevelPull` (25%) of the way toward it after each match.
+- **Per game**: Hold'em (`HoldEmHabits`: VPIP, PFR, aggression, folds to bets / c-bets / raises, showdown bluffs by
+  bet size; bots bluff and c-bet more into folders, value-bet thinner and bigger against stations, call down
+  bluffers, give credit to passive bettors, bluff-raise bettors who fold to raises), Cheat (`CheatHabits`: called
+  lies by claim size and on last cards, call rate and accuracy; bots lean their lie estimate on the person's record
+  and bluff more boldly against tables that rarely call), Racing (`RacingHabits`: lap pace vs the racing line's
+  ideal lap, per track difficulty; bots aim their pace at the person's, calibrated by `RacingBot.paceBySkill`).
+- **Tests**: `GameCoreTests/BotLearningTests` (math), `AppUITests/LearnedHabitsTests` (store, versioning, reset,
+  session flow), and per game `*LearningTests` with scripted people: learning bots beat an always-bluffing person
+  clearly more than non-learning bots (`learns: false`) in Hold'em and Cheat.

@@ -23,6 +23,9 @@ See "Testing Play over FaceTime" in [App/README.md](App/README.md).
 | Crazy Eights | 2–6 | 6+ | Cards, kids | Classic match-the-suit; 8s are wild. Computer opponents count the discards, track missing suits and save their 8s |
 | Cheat | 2–8 | 7+ | Cards, party | Bluff, call CHEAT!, or say "I believe you" to keep it moving. Computer opponents count cards, bluff with their spare ranks and call what can't be true (vs Computer seats at least 3 of them: smaller tables can run for an hour) |
 | Texas Hold'em | 2–6 | 12+ | Cards, party | No-limit tournament dealt with **mental poker**: no phone, not even the host, can see or rig a card; every hand is verified afterwards. Computer opponents estimate equity by simulation, read pot odds and learn each opponent's habits |
+| Who Said It? | 3–8 | 8+ | Party | Made for a call: everyone answers the same prompt in secret (Catch-up, Family or a mildly Spicy pack, about 300 prompts with quick picks), then guesses who wrote each anonymous answer. The writer taps a decoy too, so nobody can tell; identical answers become a "Jinx!" card; the reveal waits for everyone to tap Next, so stories never get cut off. No computer players |
+| Sketch | 2–8 | 6+ | Party, kids | Made for a call: one player draws a secret word (pick from three, about 400 words), everyone else shouts guesses and the drawer taps whoever said it. Typed guesses work too, with a private "So close!" for near misses and a feed of wrong ones to laugh at. Faster guesses score more; 2 players team up and earn up to 5 stars. Strokes stream live, simplified and capped so they fit SharePlay. No computer players |
+| Minefield | 2–6 | 7+ | Party, board | Made for a call: one player secretly buries mines and a treasure, the others take turns digging. The Planter sees where sweepers point, live, so keep a straight face. Dug tiles count the mines around them and sparkle next to the treasure, which shrinks in value with every dig. Everyone plants once. Computer planters guard the treasure and build decoys; computer sweepers deduce from the numbers |
 | Werewolf | 4–8 | 8+ | Social deduction, party | The app narrates: nobody moderates, nobody closes their eyes. Computer players can't talk, so they act and vote from the public record (a lone person gets a 15 s day and quicker turns) |
 | Racing | 1–6 | 6+ | Real-time, kids, solo | Arcade racer (3D chase view, or 2D top-down) at 30 Hz with client-side prediction; hold or slide a thumb on the arrows to steer; solo = time trial. Three hand-made circuits plus a new procedurally generated one most races. Computer drivers follow a racing line and overtake |
 | Reflex | 2–8 | 6+ | Party, kids | Five rounds drawn at random from six micro-games: Green Light, Odd One Out, Quick Math, Colour Word, Tap Frenzy, Simon. Each phone times its own reactions, so the host has no network advantage. Computer players have human-like reaction times |
@@ -60,10 +63,12 @@ also fill empty seats in a nearby game with computer players. Bots see only what
 Packages/LocalGamesKit/Sources/
   GameCore  Cards  MentalPoker  RealtimeKit  Networking  AppUI
   TicTacToe CrazyEights Cheat HoldEm Werewolf Racing MemoryMatch Reflex MazeChase Chess
+  WhoSaidIt Sketch Minefield
   GameCatalog
 App/                      Xcode project, Info.plist, assets, setup guide (App/README.md)
 scripts/test.sh           runs the whole suite on Linux or macOS
 scripts/check_pbxproj.py  validates the hand-written Xcode project
+scripts/testflight.sh     one-command TestFlight upload (docs/TESTFLIGHT.md)
 ```
 
 ## Running it
@@ -72,7 +77,8 @@ scripts/check_pbxproj.py  validates the hand-written Xcode project
 `App/LocalGames.xcodeproj` in Xcode 26 or later, pick your team under Signing & Capabilities, run on devices
 running iOS 26 or 27. MultipeerConnectivity needs real devices (the simulator can't do Bluetooth). Allow the
 Local Network prompt on first launch (if friends can't see each other, the Join screen and lobby point to the
-setting). For TestFlight: Archive → Distribute.
+setting). For TestFlight (friends and family over FaceTime): `scripts/testflight.sh`, set up once with
+[docs/TESTFLIGHT.md](docs/TESTFLIGHT.md).
 
 **Tests (Linux or macOS, no Xcode needed):**
 
