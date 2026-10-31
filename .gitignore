@@ -5,3 +5,8 @@ xcuserdata/
 DerivedData/
 .DS_Store
 *.swp
+# TestFlight upload (scripts/testflight.sh): build output and App Store Connect API keys. Never commit keys.
+/build/
+.testflight.env
+*.p8
+private_keys/

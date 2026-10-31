@@ -53,6 +53,7 @@ public final class AppModel {
 
     @ObservationIgnored private let store: any ProfileStore
     @ObservationIgnored private let computerRecords: any ComputerRecordStore
+    @ObservationIgnored private let habitStore: any PlayerHabitStore
     /// The running vs-computer session's difficulty and adaptive gain (to count a quit as a loss).
     @ObservationIgnored private var computerMatch: (session: HostSession, difficulty: BotDifficulty, gain: Double)?
     @ObservationIgnored private let makeHostTransport: HostTransportFactory
@@ -63,11 +64,20 @@ public final class AppModel {
     ///   MultipeerConnectivity exists, otherwise a private in-memory transport.
     /// - Parameter computerRecords: where vs-computer levels and records live; in memory unless given (the app
     ///   passes a `UserDefaultsComputerRecordStore`).
+    /// - Parameter learnedHabits: where what computer players learned about the player lives; by default next to
+    ///   `computerRecords` (the same `UserDefaults` when that is a `UserDefaultsComputerRecordStore`, else memory).
     public init(games: [AnyGame], store: any ProfileStore, computerRecords: (any ComputerRecordStore)? = nil,
-                hostTransport: HostTransportFactory? = nil) {
+                learnedHabits: (any PlayerHabitStore)? = nil, hostTransport: HostTransportFactory? = nil) {
         self.games = games
         self.store = store
         self.computerRecords = computerRecords ?? InMemoryComputerRecordStore()
+        if let learnedHabits {
+            habitStore = learnedHabits
+        } else if let defaults = (computerRecords as? UserDefaultsComputerRecordStore)?.defaults {
+            habitStore = UserDefaultsPlayerHabitStore(defaults: defaults)
+        } else {
+            habitStore = InMemoryPlayerHabitStore()
+        }
         self.profile = store.loadOrCreate()
         self.makeHostTransport = hostTransport ?? AppModel.defaultHostTransport
     }
@@ -117,6 +127,7 @@ public final class AppModel {
         let transport = makeHostTransport(profile.name, name)
         let session = HostSession(transport: transport, me: me, sessionName: name, games: games)
         if let gameID { session.selectGame(gameID) }
+        learnHabits(in: session)
         present(session)
         return session
     }
@@ -187,15 +198,19 @@ public final class AppModel {
         guard let session = HostSession.vsComputer(me: me, game: game, opponents: count,
                                                    skill: difficulty.skill(adaptiveLevel: record.level)) else { return nil }
         let player = profile.id
+        learnHabits(in: session)
         session.onMatchFinished = { [weak self, weak session] finished, result in
             guard let self else { return }
+            let insight = session.flatMap { self.saveLearnedHabits(from: $0, game: finished) }
+            let suggested = self.learnedHabits(gameID: finished.id).flatMap { finished.habitLearner?.suggestedLevel($0) }
             let before = self.computerRecords.record(gameID: finished.id, player: player) ?? ComputerRecord()
             let after = AdaptiveDifficulty.record(before, after: result, for: player, difficulty: difficulty,
-                                                  gainScale: support.adaptiveGain)
+                                                  gainScale: support.adaptiveGain, suggestedLevel: suggested)
             self.saveComputerRecord(after, gameID: finished.id)
             self.lastComputerOutcome = ComputerMatchOutcome(
                 gameID: finished.id, difficulty: difficulty,
-                performance: AdaptiveDifficulty.performance(of: player, in: result), before: before, after: after)
+                performance: AdaptiveDifficulty.performance(of: player, in: result), before: before, after: after,
+                learningInsight: insight)
             if difficulty == .adaptive { session?.setAllBotSkills(BotSkill(level: after.level)) }
         }
         guard session.startGame() else {
@@ -221,6 +236,53 @@ public final class AppModel {
         let before = computerRecord(gameID: game.id)
         let after = AdaptiveDifficulty.recordQuit(before, difficulty: match.difficulty, gainScale: match.gain)
         saveComputerRecord(after, gameID: game.id)
+        _ = saveLearnedHabits(from: match.session, game: game)
+    }
+
+    // MARK: - What the computer learned
+
+    /// What computer players have learned about this player's habits in `gameID` (`nil`: nothing, or the game's
+    /// bots don't learn, or it was stored by an older version of the game).
+    public func learnedHabits(gameID: String) -> LearnedHabits? {
+        _ = computerRecordsVersion
+        guard let learner = game(id: gameID)?.habitLearner,
+              let stored = habitStore.habits(gameID: gameID, player: profile.id), learner.isCurrent(stored) else { return nil }
+        return stored
+    }
+
+    /// How many matches the computer has learned this player's habits from in `gameID`.
+    public func learnedMatches(gameID: String) -> Int { learnedHabits(gameID: gameID)?.matches ?? 0 }
+
+    /// Forgets everything the computer learned about this player in `gameID`.
+    public func resetLearnedHabits(gameID: String) {
+        habitStore.removeHabits(gameID: gameID, player: profile.id)
+        computerRecordsVersion += 1
+    }
+
+    /// Lets the session's computer players learn this player's habits (and know what was learned before).
+    private func learnHabits(in session: HostSession) {
+        let player = profile.id
+        session.learnsHabitsOf = [player]
+        session.knownHabits = { [weak self] gameID, id in
+            guard let self, id == player else { return nil }
+            return self.learnedHabits(gameID: gameID)
+        }
+        if session.onMatchFinished == nil {
+            // A hosted session: keep what was learned in matches that had computer players.
+            session.onMatchFinished = { [weak self, weak session] finished, _ in
+                guard let self, let session else { return }
+                _ = self.saveLearnedHabits(from: session, game: finished)
+            }
+        }
+    }
+
+    /// Saves what the session's bots learned this match; returns the results-card line, if any.
+    private func saveLearnedHabits(from session: HostSession, game: AnyGame) -> String? {
+        guard let learner = game.habitLearner, let learned = session.learnedHabits(for: profile.id) else { return nil }
+        let before = learnedHabits(gameID: game.id)
+        habitStore.save(learned, gameID: game.id, player: profile.id)
+        computerRecordsVersion += 1
+        return learner.insight(before: before, after: learned)
     }
 
     private func saveComputerRecord(_ record: ComputerRecord, gameID: String) {
@@ -259,6 +321,7 @@ public final class AppModel {
         watchSharePlayEnd(transport)
         let session = HostSession(transport: transport, me: me, sessionName: name, games: games)
         if let gameID, game(id: gameID)?.info.supportsMultiplayer == true { session.selectGame(gameID) }
+        learnHabits(in: session)
         present(session)
         return session
     }
@@ -288,7 +351,16 @@ public final class AppModel {
     /// Leaves the current session (ending it for everyone when hosting) and returns home.
     public func leaveSession() {
         recordComputerForfeit()
+        saveHostedHabitsOnLeave()
         closeSession()   // leaves first, then clears
+    }
+
+    /// A LAN or SharePlay host leaving mid-match with computer players at the table still keeps what the bots
+    /// learned so far (vs Computer is handled by `recordComputerForfeit`).
+    private func saveHostedHabitsOnLeave() {
+        guard let host = activeSession?.session as? HostSession, !host.isVsComputer,
+              case let .playing(game, _) = host.phase else { return }
+        _ = saveLearnedHabits(from: host, game: game)
     }
 
     /// Returns home after the session already ended (e.g. from the "disconnected" screen). If the session is somehow

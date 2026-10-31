@@ -148,6 +148,9 @@ public struct ComputerMatchOutcome: Hashable, Sendable {
     public var performance: Double?
     public var before: ComputerRecord
     public var after: ComputerRecord
+    /// One line about what the computer learned about the player's style this match, when it changed in a way
+    /// worth mentioning ("The computer noticed you bluff a lot.").
+    public var learningInsight: String? = nil
 
     /// True when the adaptive level moved.
     public var levelChanged: Bool { before.displayLevel != after.displayLevel }
@@ -180,6 +183,9 @@ public enum AdaptiveDifficulty {
     public static let minimumGain = 0.04
     /// How quickly the step shrinks (games).
     public static let calibrationGames = 4.0
+    /// Share of the way an adaptive level moves toward a level suggested by the player's measured ability (e.g.
+    /// their racing pace, `HabitLearner.suggestedLevel`) after each match, on top of the placement step.
+    public static let suggestedLevelPull = 0.25
 
     /// Clamps (and repairs NaN) into `levelRange`.
     public static func clamp(_ level: Double) -> Double {
@@ -228,8 +234,13 @@ public enum AdaptiveDifficulty {
     ///
     /// First place counts as a win when someone placed below the player, including a team win (Werewolf ranks
     /// the whole winning side first); it is a draw only when everyone shares first place.
+    ///
+    /// `suggestedLevel` (a level matching the player's measured ability, when the game can tell) pulls an adaptive
+    /// level `suggestedLevelPull` of the way toward it, so the level follows how well they really play, not only
+    /// where they placed.
     public static func record(_ record: ComputerRecord, after result: GameResult, for player: PlayerID,
-                              difficulty: BotDifficulty, gainScale: Double = 1) -> ComputerRecord {
+                              difficulty: BotDifficulty, gainScale: Double = 1,
+                              suggestedLevel: Double? = nil) -> ComputerRecord {
         var r = record
         r.games += 1
         r.lastDifficulty = difficulty
@@ -242,6 +253,9 @@ public enum AdaptiveDifficulty {
         if difficulty == .adaptive, let p = performance(of: player, in: result) {
             r.level = nextLevel(from: r.level, performance: p, gamesPlayed: r.adaptiveGames, gainScale: gainScale)
             r.adaptiveGames += 1
+            if let s = suggestedLevel, s.isFinite {
+                r.level = clamp(r.level + suggestedLevelPull * (clamp(s) - r.level))
+            }
         }
         return r
     }
@@ -316,6 +330,102 @@ public final class UserDefaultsComputerRecordStore: ComputerRecordStore {
     private func all() -> [String: ComputerRecord] {
         if let cache { return cache }
         let loaded = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([String: ComputerRecord].self, from: $0) } ?? [:]
+        cache = loaded
+        return loaded
+    }
+}
+
+// MARK: - What the computer learned about the player
+
+/// Persists what computer players learned about each player's habits, per game (`LearnedHabits`, written by
+/// `HostSession.learnedHabits(for:)`).
+@MainActor
+public protocol PlayerHabitStore: AnyObject {
+    /// The stored habits, `nil` if nothing was learned (or it was reset).
+    func habits(gameID: String, player: PlayerID) -> LearnedHabits?
+    /// Saves (replaces) them.
+    func save(_ habits: LearnedHabits, gameID: String, player: PlayerID)
+    /// Forgets them: "Reset what the computer has learned about you".
+    func removeHabits(gameID: String, player: PlayerID)
+}
+
+/// Keeps learned habits in memory only. For tests and SwiftUI previews.
+@MainActor
+public final class InMemoryPlayerHabitStore: PlayerHabitStore {
+    public private(set) var entries: [String: LearnedHabits] = [:]
+
+    public init() {}
+
+    public func habits(gameID: String, player: PlayerID) -> LearnedHabits? { entries[InMemoryComputerRecordStore.key(gameID, player)] }
+
+    public func save(_ habits: LearnedHabits, gameID: String, player: PlayerID) {
+        guard habits.payload.count <= HabitLearning.maxPayloadBytes else { return }
+        entries[InMemoryComputerRecordStore.key(gameID, player)] = habits
+    }
+
+    public func removeHabits(gameID: String, player: PlayerID) {
+        entries[InMemoryComputerRecordStore.key(gameID, player)] = nil
+    }
+}
+
+/// Stores learned habits as one versioned JSON document in `UserDefaults`, capped in size: a blob over
+/// `HabitLearning.maxPayloadBytes` is never stored, and past `maxEntries` the entries of other profiles go first.
+@MainActor
+public final class UserDefaultsPlayerHabitStore: PlayerHabitStore {
+    /// The document's format; a stored document of another format is ignored (and replaced on the next save).
+    public static let formatVersion = 1
+    /// Most (game, player) entries kept.
+    public static let maxEntries = 48
+
+    private struct Document: Codable {
+        var format: Int
+        var entries: [String: LearnedHabits]
+    }
+
+    public let defaults: UserDefaults
+    public let key: String
+    private var cache: [String: LearnedHabits]?
+
+    public init(defaults: UserDefaults = .standard, key: String = "LocalGames.learnedHabits") {
+        self.defaults = defaults
+        self.key = key
+    }
+
+    public func habits(gameID: String, player: PlayerID) -> LearnedHabits? {
+        all()[InMemoryComputerRecordStore.key(gameID, player)]
+    }
+
+    public func save(_ habits: LearnedHabits, gameID: String, player: PlayerID) {
+        guard habits.payload.count <= HabitLearning.maxPayloadBytes else { return }
+        var everything = all()
+        let key = InMemoryComputerRecordStore.key(gameID, player)
+        everything[key] = habits
+        if everything.count > Self.maxEntries {
+            let mine = "\(player.rawValue)|"
+            let spare = everything.keys.filter { $0 != key }.sorted { a, b in
+                (a.hasPrefix(mine) ? 1 : 0, a) < (b.hasPrefix(mine) ? 1 : 0, b)
+            }
+            for k in spare.prefix(everything.count - Self.maxEntries) { everything[k] = nil }
+        }
+        write(everything)
+    }
+
+    public func removeHabits(gameID: String, player: PlayerID) {
+        var everything = all()
+        guard everything.removeValue(forKey: InMemoryComputerRecordStore.key(gameID, player)) != nil else { return }
+        write(everything)
+    }
+
+    private func write(_ everything: [String: LearnedHabits]) {
+        cache = everything
+        guard let data = try? JSONEncoder().encode(Document(format: Self.formatVersion, entries: everything)) else { return }
+        defaults.set(data, forKey: key)
+    }
+
+    private func all() -> [String: LearnedHabits] {
+        if let cache { return cache }
+        let document = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Document.self, from: $0) }
+        let loaded = document?.format == Self.formatVersion ? document?.entries ?? [:] : [:]
         cache = loaded
         return loaded
     }

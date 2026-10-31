@@ -1,0 +1,283 @@
+import Foundation
+import GameCore
+
+extension WhoSaidIt {
+    // MARK: - Reducer
+
+    public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
+        switch input {
+        case let .action(action, from: player):
+            try validate(action, from: player, in: state)
+            return apply(action, from: player, state: &state)
+        case let .tick(elapsed):
+            return tick(&state, elapsed: elapsed)
+        case let .playerLeft(player):
+            return playerLeft(player, state: &state)
+        }
+    }
+
+    /// Throws for anything illegal. Never mutates.
+    static func validate(_ action: Action, from player: PlayerID, in state: State) throws {
+        guard state.phase != .gameOver else { throw GameError.gameOver }
+        guard state.seats.contains(player) else { throw GameError.unknownPlayer }
+        guard state.active.contains(player) else { throw GameError("You've left this game") }
+        switch action {
+        case .votePack:
+            guard state.phase == .packVote else { throw GameError("The pack is already chosen") }
+        case let .submit(text):
+            guard state.phase == .writing else { throw GameError("Answers are closed") }
+            guard !AnswerText.sanitize(text).isEmpty else { throw GameError("Write something first") }
+        case .pass:
+            guard state.phase == .writing else { throw GameError("Answers are closed") }
+        case let .guess(target):
+            guard state.phase == .guessing else { throw GameError("It's not time to guess") }
+            guard target != player else { throw GameError("Pick someone other than yourself") }
+            guard state.active.contains(target) else { throw GameError("Pick someone who's still playing") }
+        case .ready:
+            guard state.phase == .reveal || state.phase == .roundEnd else { throw GameError("Nothing to wait for") }
+        }
+    }
+
+    private static func apply(_ action: Action, from player: PlayerID, state: inout State) -> [GameEffect] {
+        state.actionCounts[player, default: 0] += 1
+        switch action {
+        case let .votePack(pack):
+            state.packVotes[player] = pack
+        case let .submit(text):
+            state.written[player] = AnswerText.sanitize(text)
+            state.passed.remove(player)
+        case .pass:
+            state.written[player] = nil
+            state.passed.insert(player)
+        case let .guess(target):
+            state.guesses[player] = target
+        case .ready:
+            state.ready.insert(player)
+        }
+        return advanceIfEveryoneActed(&state)
+    }
+
+    /// Ends the phase once every player still in the game has acted in it.
+    private static func advanceIfEveryoneActed(_ state: inout State) -> [GameEffect] {
+        guard state.phase != .gameOver else { return [] }
+        let done = doneSet(state)
+        guard state.active.allSatisfy({ done.contains($0) }) else { return [] }
+        return advance(&state)
+    }
+
+    // MARK: - Time
+
+    private static func tick(_ state: inout State, elapsed: TimeInterval) -> [GameEffect] {
+        guard state.phase != .gameOver else { return [] }
+        // NaN and negative ticks are no time at all; anything longer than what is left (including +infinity) ends
+        // the phase. Clamping keeps `phaseRemaining` finite, so the state always encodes.
+        let step = elapsed.isNaN ? 0 : min(max(0, elapsed), max(0, state.phaseRemaining))
+        state.phaseRemaining -= step
+        if state.phaseRemaining > Timing.tolerance {
+            // An early or stray tick: keep waiting for the real deadline.
+            return [.scheduleTick(after: state.phaseRemaining)]
+        }
+        return advance(&state)
+    }
+
+    // MARK: - Phase changes
+
+    /// Moves on from the current phase, whether everyone acted or time ran out.
+    private static func advance(_ state: inout State) -> [GameEffect] {
+        switch state.phase {
+        case .packVote:
+            return choosePack(&state) + startRound(1, state: &state)
+        case .writing:
+            return finishWriting(&state)
+        case .guessing:
+            return revealAnswer(&state)
+        case .reveal:
+            return nextAnswer(after: state.answerIndex, state: &state)
+        case .roundEnd:
+            return startRound(state.round + 1, state: &state)
+        case .gameOver:
+            return []
+        }
+    }
+
+    private static func enter(_ phase: Phase, state: inout State) -> [GameEffect] {
+        state.phase = phase
+        state.phaseSerial += 1
+        state.ready = []
+        let duration = Timing.duration(of: phase)
+        state.phaseDuration = duration
+        state.phaseRemaining = duration
+        return phase == .gameOver ? [] : [.scheduleTick(after: duration)]
+    }
+
+    /// Packs from mildest to cheekiest: ties go to the milder one.
+    static let mildness: [Pack] = [.family, .mix, .catchUp, .spicy]
+
+    /// Most votes wins and ties go to the milder pack. Spicy needs more than half of the players at the table and
+    /// no Family vote against it (so the kids can't outvote a parent into it). No votes at all means Mix.
+    static func choosePack(votes: [Pack], players: Int) -> Pack {
+        var counts: [Pack: Int] = [:]
+        for pack in votes { counts[pack, default: 0] += 1 }
+        if let spicy = counts[.spicy], spicy * 2 <= players || (counts[.family] ?? 0) > 0 { counts[.spicy] = nil }
+        guard let top = counts.values.max() else { return .mix }
+        return mildness.first { counts[$0] == top } ?? .mix
+    }
+
+    private static func choosePack(_ state: inout State) -> [GameEffect] {
+        let pack = choosePack(votes: state.active.compactMap { state.packVotes[$0] }, players: state.active.count)
+        state.pack = pack
+        state.packVotes = [:]
+        state.deck = state.rng.shuffled(Array(WhoSaidItPrompts.pool(for: pack).indices))
+        return [.announce("\(pack.title) prompts it is")]
+    }
+
+    private static func startRound(_ round: Int, state: inout State) -> [GameEffect] {
+        guard round <= state.roundCount else { return finish(&state) }
+        state.round = round
+        if state.deck.isEmpty, let pack = state.pack {
+            state.deck = state.rng.shuffled(Array(WhoSaidItPrompts.pool(for: pack).indices))
+        }
+        state.promptIndex = state.deck.popLast()
+        state.written = [:]
+        state.passed = []
+        state.answers = []
+        state.answerIndex = 0
+        state.guesses = [:]
+        state.reveal = nil
+        return enter(.writing, state: &state) + [.haptic(.light, players: state.active)]
+    }
+
+    /// Shuffles the answers into reveal order, or skips the round when there are too few to guess between.
+    private static func finishWriting(_ state: inout State) -> [GameEffect] {
+        let authors = state.active.filter { state.written[$0] != nil }
+        guard authors.count >= minimumAnswers else {
+            return [.announce("Not enough answers for that one. Next prompt!")] + startRound(state.round + 1, state: &state)
+        }
+        // Identical answers become one card with several writers (a jinx).
+        var cards: [Answer] = []
+        var cardForKey: [String: Int] = [:]
+        for author in authors {
+            let text = state.written[author] ?? ""
+            let key = AnswerText.matchKey(text)
+            if let i = cardForKey[key], !key.isEmpty {
+                cards[i].coAuthors.append(author)
+            } else {
+                cardForKey[key] = cards.count
+                cards.append(Answer(author: author, text: text))
+            }
+        }
+        guard cards.count >= minimumAnswers || cards.contains(where: { !$0.coAuthors.isEmpty }) else {
+            return [.announce("Not enough answers for that one. Next prompt!")] + startRound(state.round + 1, state: &state)
+        }
+        state.answers = state.rng.shuffled(cards)
+        return startGuessing(at: 0, state: &state)
+    }
+
+    private static func startGuessing(at index: Int, state: inout State) -> [GameEffect] {
+        state.answerIndex = index
+        state.guesses = [:]
+        state.reveal = nil
+        return enter(.guessing, state: &state) + [.haptic(.light, players: state.active)]
+    }
+
+    /// Scores the current answer and shows who wrote it.
+    private static func revealAnswer(_ state: inout State) -> [GameEffect] {
+        guard let answer = currentAnswer(state) else { return nextAnswer(after: state.answerIndex, state: &state) }
+        var lines: [GuessLine] = []
+        var missed: [PlayerID] = []
+        var authorPoints = 0
+        let writers = answer.authors.filter { state.active.contains($0) }
+        for player in state.active where !answer.authors.contains(player) {
+            guard let pick = state.guesses[player] else { missed.append(player); continue }
+            let correct = answer.authors.contains(pick)
+            lines.append(GuessLine(guesser: player, picked: pick, isCorrect: correct))
+            if correct {
+                state.scores[player, default: 0] += Points.correctGuess
+                state.correctGuesses[player, default: 0] += 1
+            } else {
+                authorPoints += Points.perPlayerFooled
+                for writer in writers { state.playersFooled[writer, default: 0] += 1 }
+            }
+        }
+        for writer in writers { state.scores[writer, default: 0] += authorPoints }
+        let reveal = Reveal(author: answer.author, text: answer.text, guesses: lines,
+                            authorPoints: authorPoints, missed: missed,
+                            coAuthors: answer.coAuthors.filter { state.active.contains($0) })
+        state.reveal = reveal
+        var effects = enter(.reveal, state: &state)
+        let winners = reveal.correctGuessers + (authorPoints > 0 ? writers : [])
+        if !winners.isEmpty { effects.append(.haptic(.success, players: winners)) }
+        let others = state.active.filter { !winners.contains($0) }
+        if !others.isEmpty { effects.append(.haptic(.medium, players: others)) }
+        return effects
+    }
+
+    /// The next answer to guess, or the end of the round.
+    private static func nextAnswer(after index: Int, state: inout State) -> [GameEffect] {
+        if index + 1 < state.answers.count {
+            return startGuessing(at: index + 1, state: &state)
+        }
+        guard state.round < state.roundCount else { return finish(&state) }
+        state.reveal = nil
+        state.guesses = [:]
+        return enter(.roundEnd, state: &state)
+    }
+
+    private static func finish(_ state: inout State) -> [GameEffect] {
+        state.reveal = nil
+        state.guesses = [:]
+        state.written = [:]
+        state.passed = []
+        state.answers = []
+        state.answerIndex = 0
+        state.packVotes = [:]
+        return enter(.gameOver, state: &state)
+    }
+
+    // MARK: - Departures
+
+    private static func playerLeft(_ player: PlayerID, state: inout State) -> [GameEffect] {
+        guard state.seats.contains(player), !state.departed.contains(player) else { return [] }
+        state.departed.insert(player)
+        state.active.removeAll { $0 == player }
+        guard state.phase != .gameOver else { return [] }
+        var effects: [GameEffect] = [.announce("\(name(state, player)) left the game")]
+
+        if state.active.count < minimumActivePlayers {
+            state.endedEarly = true
+            return effects + finish(&state)
+        }
+
+        state.packVotes[player] = nil
+        state.written[player] = nil
+        state.passed.remove(player)
+        state.ready.remove(player)
+        state.guesses[player] = nil
+        // Guesses for someone who is gone are handed back, so those players can pick again.
+        state.guesses = state.guesses.filter { $0.value != player }
+
+        if state.phase == .guessing || state.phase == .reveal {
+            // A shared (jinx) answer stays: the other writers can still tell the story.
+            for i in state.answers.indices where state.answers[i].authors.contains(player) && state.answers[i].authors.count > 1 {
+                if state.answers[i].author == player {
+                    state.answers[i].author = state.answers[i].coAuthors.removeFirst()
+                } else {
+                    state.answers[i].coAuthors.removeAll { $0 == player }
+                }
+            }
+            // Their answers still to come are dropped: nobody could ask them about it.
+            let current = state.answerIndex
+            let kept = state.answers.enumerated().filter { $0.offset <= current || $0.element.author != player }
+            state.answers = kept.map(\.element)
+            if state.phase == .guessing, state.answers.indices.contains(current), state.answers[current].author == player {
+                state.answers.remove(at: current)
+                if current < state.answers.count {
+                    return effects + startGuessing(at: current, state: &state)
+                }
+                return effects + nextAnswer(after: current - 1, state: &state)
+            }
+        }
+        effects += advanceIfEveryoneActed(&state)
+        return effects
+    }
+}

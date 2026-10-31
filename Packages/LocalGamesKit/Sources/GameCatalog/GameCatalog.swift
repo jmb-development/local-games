@@ -9,6 +9,9 @@ import MemoryMatch
 import Reflex
 import MazeChase
 import Chess
+import Sketch
+import Minefield
+import WhoSaidIt
 
 /// Every game the app offers, in the order the home screen shows them.
 public enum GameCatalog {
@@ -17,6 +20,9 @@ public enum GameCatalog {
         AnyGame(Cheat.self),
         AnyGame(HoldEm.self),
         AnyGame(Werewolf.self),
+        AnyGame(Sketch.self),
+        AnyGame(Minefield.self),
+        AnyGame(WhoSaidIt.self),
         AnyGame(Racing.self),
         AnyGame(Reflex.self),
         AnyGame(MemoryMatch.self),
