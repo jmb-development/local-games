@@ -218,7 +218,7 @@ struct LocalNetworkHelpCard: View {
         VStack(alignment: .leading, spacing: 10) {
             Label(title, systemImage: "wifi.exclamationmark")
                 .font(.subheadline.weight(.semibold))
-            Text("Turn on Settings > Privacy & Security > Local Network > Local Games, and keep Wi-Fi and Bluetooth on. Phones should be close together.")
+            Text("Turn on Settings > Privacy & Security > Local Network > KTG, and keep Wi-Fi and Bluetooth on. Phones should be close together.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -15,7 +15,7 @@ assume a paid Apple Developer Program membership (team `Z8JWKBNWSF`).
 ### 1. Settle the name and bundle id first
 
 The script reads the bundle id and team from the Xcode project (`PRODUCT_BUNDLE_IDENTIFIER`, `DEVELOPMENT_TEAM`).
-It never hardcodes them. The bundle id is currently `com.jmb.localgames`.
+It never hardcodes them. The bundle id is currently `com.jmb.ktg`.
 
 - An App Store Connect app record is tied to one bundle id for good. If the pending rename changes the bundle id,
   do the rename **before** step 2. Otherwise you need a second app record later, and testers must be invited again.
@@ -141,8 +141,8 @@ declaration. Apple's page explains when.
 
 1. TestFlight tab > **External Testing** > **+** > name it, for example `Family`.
 2. Fill in **Test Information** once: a short beta description, a feedback email, and contact details. No sign-in
-   is needed. Tell the reviewer it is a multiplayer party game: "Play with nearby phones, or start a FaceTime call
-   and tap Invite with SharePlay in a game's lobby. A single device can try any game with a vs Computer option."
+   is needed. Tell the reviewer it is a multiplayer party game: "Play with nearby phones, or start a FaceTime call,
+   open the app and tap Play on FaceTime. A single device can try any game with a vs Computer option."
 3. Add the build to the group and submit it for review.
 4. After approval, enable **Public Link** in the group and send the link. You can also invite people by email.
    Later builds of the same version usually go out without another full review.
@@ -154,7 +154,7 @@ declaration. Apple's page explains when.
 2. Open the link you sent on that iPhone (or the email invite), tap **Accept**, then **Install**.
 3. Updates show up in TestFlight. Turning on Automatic Updates there keeps him current. Each build expires after
    90 days, so upload a new one before that.
-4. To play: start a FaceTime call, open the app, pick a game and tap **Invite with SharePlay** in its lobby. Allow the **Local Network**
+4. To play: start a FaceTime call, open the app, tap a game and choose **Play on FaceTime**. Allow the **Local Network**
    prompt the first time. On the same Wi-Fi, nearby play works too.
 
 ## Troubleshooting

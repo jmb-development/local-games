@@ -41,9 +41,9 @@ struct HomeView: View {
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .background { AppBackground() }
-        // Titled so the back button on Host and Join reads "Local Games", but the title itself stays hidden:
+        // Titled so the back button on Host and Join reads "KTG", but the title itself stays hidden:
         // the header already says where you are.
-        .navigationTitle("Local Games")
+        .navigationTitle("KTG")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(removing: .title)
         .toolbar { toolbarContent }

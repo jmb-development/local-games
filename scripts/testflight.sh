@@ -1,5 +1,5 @@
 #!/bin/bash
-# One-command TestFlight upload for the Local Games iOS app. See docs/TESTFLIGHT.md for the one-time setup.
+# One-command TestFlight upload for the KTG iOS app. See docs/TESTFLIGHT.md for the one-time setup.
 #
 #   scripts/testflight.sh                 # bump the build number, archive (Release), sign, upload to App Store Connect
 #   scripts/testflight.sh --dry-run       # archive + export a signed .ipa locally; no upload, project file untouched

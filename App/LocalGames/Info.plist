@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Local Games</string>
+	<string>KTG</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -30,14 +30,14 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Local Games uses Bluetooth to find nearby phones so you can play together without internet.</string>
+	<string>KTG uses Bluetooth to find nearby phones so you can play together without internet.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_local-games._tcp</string>
 		<string>_local-games._udp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Local Games connects to nearby phones so you can play together without internet.</string>
+	<string>KTG connects to nearby phones so you can play together without internet.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
