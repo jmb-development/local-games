@@ -2,7 +2,8 @@
 import SwiftUI
 import GameCore
 
-/// A player's avatar symbol in a circle of their palette color. `isHighlighted` adds a glowing ring (whose turn it is).
+/// A player's character (`AvatarPortrait` of `displayLook`) on a disc of their palette color. `isHighlighted` adds
+/// a glowing ring (whose turn it is).
 /// Computer players get a small "cpu" badge, so they read as bots everywhere avatars appear.
 public struct PlayerAvatarView: View {
     /// Who to draw.
@@ -24,15 +25,8 @@ public struct PlayerAvatarView: View {
     /// The view content.
     public var body: some View {
         let color = Color(player: player)
-        Image(systemName: PlayerAvatar.sanitized(player.avatar))
-            .font(.system(size: size * 0.46, weight: .semibold))
-            .symbolRenderingMode(.monochrome)
-            .foregroundStyle(Color.readableText(onPaletteIndex: player.colorIndex))
+        AvatarPortrait(look: player.displayLook, colorIndex: player.colorIndex)
             .frame(width: size, height: size)
-            .background(color.gradient, in: .circle)
-            .overlay {
-                Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: max(1, size / 22))
-            }
             .overlay {
                 if isHighlighted {
                     Circle()

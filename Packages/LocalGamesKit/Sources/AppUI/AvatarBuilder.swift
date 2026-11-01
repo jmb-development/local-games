@@ -1,0 +1,118 @@
+#if os(iOS)
+import SwiftUI
+import GameCore
+
+/// The character builder in the profile sheet: a tab per part group, then big live thumbnails of *your*
+/// character with each option applied (or color swatches), so picking is just tapping the one you like.
+struct AvatarBuilder: View {
+    @Binding var look: AvatarLook
+    /// The player's palette color, behind every thumbnail.
+    let colorIndex: Int
+    /// Called on every pick (the sheet plays a selection haptic).
+    var onPick: () -> Void = {}
+
+    enum Tab: String, CaseIterable, Identifiable {
+        case face = "Face", hair = "Hair", eyes = "Eyes", mouth = "Mouth", extras = "Extras", shirt = "Shirt"
+        var id: Self { self }
+    }
+
+    @State private var tab: Tab = .face
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Your character").font(.headline).fontDesign(.rounded)
+            Picker("Part", selection: $tab) {
+                ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            switch tab {
+            case .face:
+                options(.head, names: AvatarLook.headNames)
+                swatches(.skin, colors: AvatarPalettes.skins, label: "Skin tone")
+            case .hair:
+                options(.hair, names: AvatarLook.hairNames)
+                swatches(.hairColor, colors: AvatarPalettes.hairColors, label: "Hair color")
+            case .eyes:
+                options(.eyes, names: AvatarLook.eyesNames)
+            case .mouth:
+                options(.mouth, names: AvatarLook.mouthNames)
+            case .extras:
+                options(.extra, names: AvatarLook.extraNames)
+            case .shirt:
+                swatches(.shirt, colors: AvatarPalettes.shirts, label: "Shirt color", big: true)
+            }
+        }
+        .animation(.snappy, value: tab)
+    }
+
+    /// A grid of thumbnails: my character with each option of `part`.
+    private func options(_ part: AvatarLook.Part, names: [String]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 12)], spacing: 12) {
+            ForEach(0..<part.count, id: \.self) { value in
+                let selected = look[part] == value
+                Button {
+                    look[part] = value
+                    onPick()
+                } label: {
+                    VStack(spacing: 4) {
+                        AvatarPortrait(look: with(part, value), colorIndex: colorIndex)
+                            .frame(width: 68, height: 68)
+                            .overlay {
+                                Circle().strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3)
+                                    .padding(-4)
+                            }
+                        Text(names[value])
+                            .font(.caption.weight(selected ? .bold : .regular))
+                            .foregroundStyle(selected ? .primary : .secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 96)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(names[value]))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    /// A row of color dots for `part`.
+    private func swatches(_ part: AvatarLook.Part, colors: [Color], label: String, big: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            // Even rows: 8 skin or hair colors on one line, 10 shirt colors as two rows of 5.
+            let perRow = colors.count > 8 ? (colors.count + 1) / 2 : colors.count
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: perRow), spacing: 8) {
+                ForEach(colors.indices, id: \.self) { value in
+                    let selected = look[part] == value
+                    Button {
+                        look[part] = value
+                        onPick()
+                    } label: {
+                        Circle()
+                            .fill(colors[value].gradient)
+                            .frame(width: big ? 44 : 32, height: big ? 44 : 32)
+                            .overlay { Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1) }
+                            .overlay {
+                                Circle().strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3).padding(-4)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("\(label) \(value + 1)"))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func with(_ part: AvatarLook.Part, _ value: Int) -> AvatarLook {
+        var copy = look
+        copy[part] = value
+        return copy
+    }
+}
+#endif

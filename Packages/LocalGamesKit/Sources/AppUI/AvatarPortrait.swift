@@ -31,6 +31,30 @@ public struct AvatarPortrait: View {
     }
 }
 
+/// The avatar's skin, hair and shirt colors as (red, green, blue) in 0...1, shared by the painter and the
+/// builder's swatches. Counts match `AvatarLook.skinCount`, `hairColorCount` and `shirtColorCount`.
+enum AvatarPalettes {
+    typealias RGB = (r: Double, g: Double, b: Double)
+
+
+    static let skinRGB: [RGB] = [
+        (1.00, 0.87, 0.77), (0.98, 0.80, 0.66), (0.93, 0.72, 0.55), (0.84, 0.62, 0.45),
+        (0.72, 0.50, 0.34), (0.58, 0.39, 0.26), (0.45, 0.29, 0.19), (0.33, 0.21, 0.14),
+    ]
+    static let hairRGB: [RGB] = [
+        (0.13, 0.11, 0.11), (0.30, 0.19, 0.12), (0.52, 0.33, 0.18), (0.62, 0.22, 0.14),
+        (0.93, 0.76, 0.40), (0.86, 0.86, 0.84), (0.95, 0.50, 0.68), (0.20, 0.66, 0.70),
+    ]
+    static let shirtRGB: [RGB] = [
+        (0.92, 0.33, 0.30), (0.98, 0.58, 0.20), (0.97, 0.80, 0.25), (0.35, 0.78, 0.42), (0.18, 0.68, 0.64),
+        (0.27, 0.56, 0.92), (0.45, 0.38, 0.85), (0.92, 0.45, 0.70), (0.95, 0.95, 0.95), (0.22, 0.24, 0.30),
+    ]
+
+    static var skins: [Color] { skinRGB.map { Color(red: $0.r, green: $0.g, blue: $0.b) } }
+    static var hairColors: [Color] { hairRGB.map { Color(red: $0.r, green: $0.g, blue: $0.b) } }
+    static var shirts: [Color] { shirtRGB.map { Color(red: $0.r, green: $0.g, blue: $0.b) } }
+}
+
 /// The drawing, in unit coordinates (0...1 across the square) scaled by `side`.
 private struct AvatarPainter {
     typealias RGB = (r: Double, g: Double, b: Double)
@@ -41,20 +65,6 @@ private struct AvatarPainter {
     let side: CGFloat
     let origin: CGPoint
 
-    // MARK: Palettes
-
-    static let skins: [RGB] = [
-        (1.00, 0.87, 0.77), (0.98, 0.80, 0.66), (0.93, 0.72, 0.55), (0.84, 0.62, 0.45),
-        (0.72, 0.50, 0.34), (0.58, 0.39, 0.26), (0.45, 0.29, 0.19), (0.33, 0.21, 0.14),
-    ]
-    static let hairColors: [RGB] = [
-        (0.13, 0.11, 0.11), (0.30, 0.19, 0.12), (0.52, 0.33, 0.18), (0.62, 0.22, 0.14),
-        (0.93, 0.76, 0.40), (0.86, 0.86, 0.84), (0.95, 0.50, 0.68), (0.20, 0.66, 0.70),
-    ]
-    static let shirts: [RGB] = [
-        (0.92, 0.33, 0.30), (0.98, 0.58, 0.20), (0.97, 0.80, 0.25), (0.35, 0.78, 0.42), (0.18, 0.68, 0.64),
-        (0.27, 0.56, 0.92), (0.45, 0.38, 0.85), (0.92, 0.45, 0.70), (0.95, 0.95, 0.95), (0.22, 0.24, 0.30),
-    ]
     static let ink: RGB = (0.17, 0.12, 0.12)
 
     // MARK: Geometry (unit space)
@@ -85,10 +95,16 @@ private struct AvatarPainter {
         }
         var inner = ctx
         if showsDisc { inner.clip(to: disc) }
+        // Frame the character a little tighter than its drawing space so the face stays readable at the 24 pt
+        // badge size: scale up around a point just below the chin.
+        let pivot = up(0.5, 0.66)
+        inner.translateBy(x: pivot.x, y: pivot.y)
+        inner.scaleBy(x: 1.15, y: 1.15)
+        inner.translateBy(x: -pivot.x, y: -pivot.y)
 
         let head = headRect
-        let hair = Self.hairColors[look.hairColor]
-        let skin = Self.skins[look.skin]
+        let hair = AvatarPalettes.hairRGB[look.hairColor]
+        let skin = AvatarPalettes.skinRGB[look.skin]
 
         if look.hair == 3 { longHairBack(&inner, head, hair) }
         shoulders(&inner, head)
@@ -113,7 +129,7 @@ private struct AvatarPainter {
         p.addCurve(to: up(0.5, top), control1: up(0.08, top + 0.02), control2: up(0.26, top))
         p.addCurve(to: up(0.94, 1.05), control1: up(0.74, top), control2: up(0.92, top + 0.02))
         p.closeSubpath()
-        let shirt = Self.shirts[look.shirt]
+        let shirt = AvatarPalettes.shirtRGB[look.shirt]
         ctx.fill(p, with: shaded(shirt, in: CGRect(x: 0.06, y: top, width: 0.88, height: 1.05 - top), light: 0.22, dark: 0.22))
         // Collar: a soft V in a darker shade of the shirt.
         var collar = Path()
@@ -302,7 +318,7 @@ private struct AvatarPainter {
             }
             ctx.fill(spikes, with: fill)
         case 7: // cap: crown in the shirt color, brim pointing forward
-            let shirt = Self.shirts[(look.shirt + 5) % Self.shirts.count]
+            let shirt = AvatarPalettes.shirtRGB[(look.shirt + 5) % AvatarPalettes.shirtRGB.count]
             let c = topClip(0.34)
             c.fill(headPathScaled(cap), with: shaded(shirt, in: cap, light: 0.25, dark: 0.2))
             let brim = CGRect(x: h.minX + h.width * 0.05, y: h.minY + h.height * 0.27, width: h.width * 0.9, height: h.height * 0.1)
@@ -311,7 +327,7 @@ private struct AvatarPainter {
             let button = CGRect(x: h.midX - h.width * 0.04, y: cap.minY - h.width * 0.02, width: h.width * 0.08, height: h.width * 0.06)
             ctx.fill(Path(ellipseIn: u(button)), with: .color(color(shirt)))
         case 8: // beanie with a rib band and a pom
-            let shirt = Self.shirts[(look.shirt + 3) % Self.shirts.count]
+            let shirt = AvatarPalettes.shirtRGB[(look.shirt + 3) % AvatarPalettes.shirtRGB.count]
             let c = topClip(0.4)
             c.fill(headPathScaled(cap), with: shaded(shirt, in: cap, light: 0.25, dark: 0.2))
             let band = CGRect(x: cap.minX, y: h.minY + h.height * 0.29, width: cap.width, height: h.height * 0.12)
