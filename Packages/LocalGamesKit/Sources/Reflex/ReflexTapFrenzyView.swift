@@ -31,7 +31,7 @@ struct ReflexTapFrenzyView: View {
         VStack(spacing: 22) {
             VStack(spacing: 0) {
                 Text("\(max(batcher.count, confirmed))")
-                    .font(.system(size: 96, weight: .black))
+                    .font(.system(size: 112, weight: .black))
                     .monospacedDigit()
                     .contentTransition(.numericText(value: Double(batcher.count)))
                     .animation(.snappy(duration: 0.12), value: batcher.count)
@@ -42,50 +42,58 @@ struct ReflexTapFrenzyView: View {
             .fontDesign(.rounded)
             .accessibilityElement(children: .combine)
 
-            ZStack {
-                Circle()
-                    .fill(tint.gradient)
-                    .shadow(color: tint.opacity(0.6), radius: 24, y: 10)
-                Circle()
-                    .strokeBorder(.white.opacity(0.5), lineWidth: 6)
-                VStack(spacing: 6) {
-                    Image(systemName: "hand.tap.fill")
-                        .font(.system(size: 64, weight: .bold))
-                        .symbolEffect(.bounce, value: ripple)
-                    Text(isOpen ? "TAP!" : "STOP")
-                        .font(.system(size: 40, weight: .black))
-                        .fontDesign(.rounded)
-                }
-                .foregroundStyle(.white)
+            // As big a circle as the space under the counter allows (capped for iPad): the whole thing is the target.
+            GeometryReader { geo in
+                let side = max(0, min(geo.size.width, geo.size.height, 520))
+                button(tint: tint, isOpen: isOpen, pressed: pressed, side: side)
+                    .frame(width: geo.size.width, height: geo.size.height)
             }
-            .frame(maxWidth: 300, maxHeight: 300)
-            .aspectRatio(1, contentMode: .fit)
-            .saturation(isOpen ? 1 : 0.3)
-            .scaleEffect(pressed ? 0.93 : 1)
-            .brightness(pressed ? 0.06 : 0)
-            .animation(.spring(response: 0.15, dampingFraction: 0.6), value: pressed)
-            .contentShape(.circle)
-            .gesture(
-                SpatialEventGesture()
-                    .updating($touches) { events, touches, _ in
-                        for event in events {
-                            if event.phase == .active {
-                                // A finger we have not seen yet: its touch-down is one tap.
-                                if touches.insert(event.id).inserted { tap() }
-                            } else {
-                                touches.remove(event.id)
-                            }
-                        }
-                    }
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityLabel(Text("Tap"))
-            .accessibilityAction { tap() }
         }
         .frame(maxHeight: .infinity)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: ripple)
         .task { await flushLoop() }
+    }
+
+    private func button(tint: Color, isOpen: Bool, pressed: Bool, side: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .fill(tint.gradient)
+                .shadow(color: tint.opacity(0.6), radius: 24, y: 10)
+            Circle()
+                .strokeBorder(.white.opacity(0.5), lineWidth: 6)
+            VStack(spacing: 6) {
+                Image(systemName: "hand.tap.fill")
+                    .font(.system(size: side * 0.24, weight: .bold))
+                    .symbolEffect(.bounce, value: ripple)
+                Text(isOpen ? "TAP!" : "STOP")
+                    .font(.system(size: side * 0.15, weight: .black))
+                    .fontDesign(.rounded)
+            }
+            .foregroundStyle(.white)
+        }
+        .frame(width: side, height: side)
+        .saturation(isOpen ? 1 : 0.3)
+        .scaleEffect(pressed ? 0.93 : 1)
+        .brightness(pressed ? 0.06 : 0)
+        .animation(.spring(response: 0.15, dampingFraction: 0.6), value: pressed)
+        .contentShape(.circle)
+        .gesture(
+            SpatialEventGesture()
+                .updating($touches) { events, touches, _ in
+                    for event in events {
+                        if event.phase == .active {
+                            // A finger we have not seen yet: its touch-down is one tap.
+                            if touches.insert(event.id).inserted { tap() }
+                        } else {
+                            touches.remove(event.id)
+                        }
+                    }
+                }
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text("Tap"))
+        .accessibilityAction { tap() }
     }
 
     private func tap() {

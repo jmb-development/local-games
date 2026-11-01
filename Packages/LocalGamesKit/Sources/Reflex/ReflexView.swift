@@ -33,8 +33,11 @@ struct ReflexView: View {
                 .id(contentKey(view))
                 .transition(.asymmetric(insertion: .scale(scale: 0.85).combined(with: .opacity),
                                         removal: .opacity))
+                // Once I've answered, the round's (now disabled) tiles step up to make room for the outcome chip,
+                // so it never sits on top of an answer. Green Light's full-screen button keeps its size.
+                .padding(.bottom, showsOutcomeChip(view, status) && !isFullBleed(view) ? 64 : 0)
                 .overlay(alignment: .bottom) {
-                    if view.phase == .play && status != .waiting {
+                    if showsOutcomeChip(view, status) {
                         ReflexOutcomeChip(status: status, game: view.game)
                             .padding(.bottom, 24)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -58,6 +61,10 @@ struct ReflexView: View {
     private func answer(_ action: Reflex.Action) {
         guard let liveAt else { return context.send(action) }
         context.send(.timed(action, reaction: ProcessInfo.processInfo.systemUptime - liveAt))
+    }
+
+    private func showsOutcomeChip(_ view: Reflex.PublicView, _ status: Reflex.RoundStatus) -> Bool {
+        view.phase == .play && status != .waiting
     }
 
     private func isFullBleed(_ view: Reflex.PublicView) -> Bool {

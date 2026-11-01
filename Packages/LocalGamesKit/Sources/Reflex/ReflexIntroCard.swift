@@ -16,7 +16,7 @@ struct ReflexIntroCard: View {
     var body: some View {
         let tint = Color(paletteIndex: game.paletteIndex)
         let ink = Color.readableText(onPaletteIndex: game.paletteIndex)
-        VStack(spacing: 16) {
+        VStack(spacing: 20) {
             if round >= totalRounds {
                 Text("FINAL ROUND")
                     .font(.headline.weight(.heavy))
@@ -27,27 +27,27 @@ struct ReflexIntroCard: View {
                     .background(ink.opacity(0.15), in: .capsule)
             }
             Image(systemName: game.symbol)
-                .font(.system(size: 88, weight: .bold))
+                .font(.system(size: 112, weight: .bold))
                 .foregroundStyle(ink)
                 .scaleEffect(appeared ? 1 : 0.3)
                 .rotationEffect(.degrees(wiggle ? 8 : -8))
                 .accessibilityHidden(true)
             Text(game.title)
-                .font(.system(size: 42, weight: .black))
+                .font(.system(size: 48, weight: .black))
                 .foregroundStyle(ink)
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
             Text(game.howTo)
-                .font(.title3.weight(.semibold))
+                .font(.title2.weight(.semibold))
                 .foregroundStyle(ink.opacity(0.92))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .fontDesign(.rounded)
         .padding(.horizontal, 24)
-        .padding(.vertical, 32)
-        .frame(maxWidth: .infinity)
+        .padding(.vertical, 48)
+        .frame(maxWidth: 640)
         .background {
             RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
                 .fill(tint.gradient)
