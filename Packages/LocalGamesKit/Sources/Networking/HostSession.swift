@@ -362,10 +362,11 @@ public final class HostSession: PlaySession {
         info.isBot = false   // only the host seats computer players
 
         if let existing = playerOfPeer[peer] {
-            // Re-hello from a known peer: refresh name/avatar, keep identity and colour.
+            // Re-hello from a known peer: refresh name/avatar/look, keep identity and colour.
             if let i = lobby.players.firstIndex(where: { $0.id == existing }) {
                 lobby.players[i].name = info.name
                 lobby.players[i].avatar = info.avatar
+                lobby.players[i].look = info.look
             }
             send(.welcome(lobby), to: [peer])
             publishLobby(except: peer)
@@ -463,6 +464,7 @@ public final class HostSession: PlaySession {
         if let i = lobby.players.firstIndex(where: { $0.id == pid }) {
             lobby.players[i].name = info.name
             lobby.players[i].avatar = info.avatar
+            lobby.players[i].look = info.look
         }
         resync(pid, peer: peer)
         send(.welcome(lobby), to: [peer])
