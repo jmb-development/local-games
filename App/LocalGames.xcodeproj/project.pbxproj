@@ -3,26 +3,26 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 60;
 	objects = {
 
 /* Begin PBXBuildFile section */
 		4C4700002E8F00000000000A /* LocalGamesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C4700002E8F000000000006 /* LocalGamesApp.swift */; };
-		4C4700002E8F0000000000F2 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4C4700002E8F0000000000F1 /* AppIcon.icon */; };
 		4C4700002E8F00000000000B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 4C4700002E8F000000000007 /* Assets.xcassets */; };
 		4C4700002E8F00000000000C /* LocalGamesKit in Frameworks */ = {isa = PBXBuildFile; productRef = 4C4700002E8F000000000018 /* LocalGamesKit */; };
 		4C4700002E8F00000000001C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 4C4700002E8F00000000001B /* PrivacyInfo.xcprivacy */; };
+		4C4700002E8F0000000000F2 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 4C4700002E8F0000000000F1 /* AppIcon.icon */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		4C4700002E8F000000000005 /* LocalGames.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LocalGames.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C4700002E8F000000000006 /* LocalGamesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalGamesApp.swift; sourceTree = "<group>"; };
-		4C4700002E8F0000000000F1 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		4C4700002E8F000000000007 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4C4700002E8F000000000008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		4C4700002E8F000000000009 /* LocalGames.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LocalGames.entitlements; sourceTree = "<group>"; };
 		4C4700002E8F00000000001A /* LocalGamesKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LocalGamesKit; path = ../Packages/LocalGamesKit; sourceTree = SOURCE_ROOT; };
 		4C4700002E8F00000000001B /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		4C4700002E8F0000000000F1 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -106,7 +106,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
 				LastSwiftUpdateCheck = 2600;
-				LastUpgradeCheck = 2600;
+				LastUpgradeCheck = 2700;
 				TargetAttributes = {
 					4C4700002E8F000000000010 = {
 						CreatedOnToolsVersion = 26.0;
@@ -194,6 +194,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = Z8JWKBNWSF;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -217,6 +218,7 @@
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
@@ -258,6 +260,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = Z8JWKBNWSF;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -274,6 +277,7 @@
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -289,7 +293,6 @@
 				CODE_SIGN_ENTITLEMENTS = LocalGames/LocalGames.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = Z8JWKBNWSF;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LocalGames/Info.plist;
@@ -317,7 +320,6 @@
 				CODE_SIGN_ENTITLEMENTS = LocalGames/LocalGames.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 2;
-				DEVELOPMENT_TEAM = Z8JWKBNWSF;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = LocalGames/Info.plist;

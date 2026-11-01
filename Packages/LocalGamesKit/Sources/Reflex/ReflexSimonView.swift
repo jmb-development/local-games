@@ -23,11 +23,17 @@ struct ReflexSimonView: View {
     var body: some View {
         VStack(spacing: 20) {
             progressDots
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: isLive)) { timeline in
-                let shown = isLive ? pressed : SimonSchedule.litPad(at: timeline.date.timeIntervalSince(shownAt),
-                                                                    sequence: sequence)
-                pads(lit: shown)
+            // The pads take every point between the dots and the caption. Measured outside the TimelineView,
+            // which hands its content no height of its own.
+            GeometryReader { geo in
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: isLive)) { timeline in
+                    let shown = isLive ? pressed : SimonSchedule.litPad(at: timeline.date.timeIntervalSince(shownAt),
+                                                                        sequence: sequence)
+                    pads(lit: shown, in: geo.size)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .layoutPriority(1)
             Text(caption)
                 .font(.headline)
                 .fontDesign(.rounded)
@@ -71,25 +77,22 @@ struct ReflexSimonView: View {
     }
 
     /// The 2x2 pads, sized explicitly from the space left under the dots and above the caption (as big a square
-    /// as fits, capped for iPad). Proportional layout (`aspectRatio` on a grid) collapsed the pads to dots here.
-    private func pads(lit: Int?) -> some View {
-        GeometryReader { geo in
-            let spacing: CGFloat = 16
-            let side = max(0, min(geo.size.width, geo.size.height, 600))
-            let padSide = max(0, (side - spacing) / 2)
-            VStack(spacing: spacing) {
-                ForEach(0..<2, id: \.self) { row in
-                    HStack(spacing: spacing) {
-                        ForEach(0..<2, id: \.self) { column in
-                            pad(row * 2 + column, isLit: lit == row * 2 + column)
-                                .frame(width: padSide, height: padSide)
-                        }
+    /// as fits, capped for iPad).
+    private func pads(lit: Int?, in size: CGSize) -> some View {
+        let spacing: CGFloat = 16
+        let side = max(0, min(size.width, size.height, 600))
+        let padSide = max(0, (side - spacing) / 2)
+        return VStack(spacing: spacing) {
+            ForEach(0..<2, id: \.self) { row in
+                HStack(spacing: spacing) {
+                    ForEach(0..<2, id: \.self) { column in
+                        pad(row * 2 + column, isLit: lit == row * 2 + column)
+                            .frame(width: padSide, height: padSide)
                     }
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: size.width, height: size.height)
     }
 
     private func pad(_ pad: Int, isLit: Bool) -> some View {

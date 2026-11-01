@@ -22,8 +22,6 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<!-- Export compliance: answered "None" in App Store Connect (2026-10-30). MentalPoker's crypto only keeps card
-	     dealing fair in a game, so it is exempt; see docs/TESTFLIGHT.md "Encryption". -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
