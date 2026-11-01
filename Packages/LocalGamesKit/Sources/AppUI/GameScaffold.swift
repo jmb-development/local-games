@@ -26,11 +26,19 @@ public struct GameScaffold<Top: View, Table: View, Hand: View>: View {
     }
 
     /// The view content.
-    public var body: some View {
-        table
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .top, spacing: 0) { top }
-            .safeAreaInset(edge: .bottom, spacing: 0) { hand.frame(maxWidth: .infinity) }
+    @ViewBuilder public var body: some View {
+        if Hand.self == EmptyView.self {
+            // No hand zone at all. An empty bottom inset is not harmless: `EmptyView().frame(maxWidth:)` took the
+            // whole height as safe-area inset, leaving the table 0 points tall (Reflex's Simon pads vanished).
+            table
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .top, spacing: 0) { top }
+        } else {
+            table
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaInset(edge: .top, spacing: 0) { top }
+                .safeAreaInset(edge: .bottom, spacing: 0) { hand.frame(maxWidth: .infinity) }
+        }
     }
 }
 
