@@ -59,12 +59,11 @@ extension Reflex {
         guard state.phase != .finished else { throw GameError.gameOver }
         guard state.active.contains(player) else { throw GameError("You've left this game") }
 
-        // Tap Frenzy counts batched just before the buzzer can land a moment after it: drop them quietly.
-        if case .tapProgress = action, state.phase == .results, state.game == .tapFrenzy { return [] }
-
         switch state.phase {
         case .intro: throw GameError("Get ready — the round hasn't started yet!")
-        case .results: throw GameError("Too late — this round is over")
+        // A tap that lands just after the buzzer (or a Tap Frenzy batch sent right before it) is normal in a
+        // reaction game, not a mistake: drop it quietly instead of toasting an error over the scores.
+        case .results: return []
         case .finished: throw GameError.gameOver
         case .play: break
         }
