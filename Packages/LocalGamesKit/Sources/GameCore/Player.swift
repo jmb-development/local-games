@@ -20,7 +20,8 @@ public struct PlayerID: Hashable, Codable, Sendable, Comparable, CustomStringCon
     public static func < (a: PlayerID, b: PlayerID) -> Bool { a.rawValue < b.rawValue }
 }
 
-/// Everything the UI needs to show a player: name, SF Symbol avatar and a palette index.
+/// Everything the UI needs to show a player: name, drawn avatar (`look`), a palette index, and the older
+/// SF Symbol avatar that builds before avatars still send and show.
 public struct PlayerInfo: Hashable, Codable, Sendable, Identifiable {
     public var id: PlayerID
     public var name: String
@@ -31,17 +32,27 @@ public struct PlayerInfo: Hashable, Codable, Sendable, Identifiable {
     /// True for a computer player (`GameBot`) seated by the host. Bots have no phone: they never go "away",
     /// never reconnect, and are removed by the host only. Only the host sets this; joiners can't claim it.
     public var isBot: Bool
+    /// The player's chosen character, or nil when they haven't made one (older builds, bots).
+    /// Use `displayLook` to draw: it falls back to a stable generated character.
+    public var look: AvatarLook?
 
     public init(id: PlayerID, name: String, avatar: String = PlayerAvatar.fallback, colorIndex: Int = 0,
-                isBot: Bool = false) {
+                isBot: Bool = false, look: AvatarLook? = nil) {
         self.id = id
         self.name = name
         self.avatar = avatar
         self.colorIndex = colorIndex
         self.isBot = isBot
+        self.look = look
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, avatar, colorIndex, isBot }
+    /// The character to draw: the chosen look, or one generated from the bot's name (so "Gizmo" always looks
+    /// the same) or the player's id.
+    public var displayLook: AvatarLook {
+        look ?? AvatarLook.seeded(isBot ? "bot:" + name : id.rawValue)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, avatar, colorIndex, isBot, look }
 
     /// `isBot` is optional in JSON (older builds never send it) and is only written when true, so a human
     /// player's encoding is unchanged.
@@ -52,6 +63,8 @@ public struct PlayerInfo: Hashable, Codable, Sendable, Identifiable {
         avatar = try c.decode(String.self, forKey: .avatar)
         colorIndex = try c.decode(Int.self, forKey: .colorIndex)
         isBot = try c.decodeIfPresent(Bool.self, forKey: .isBot) ?? false
+        // Optional and forgiving: older builds never send it, and a malformed look must not drop the player.
+        look = (try? c.decodeIfPresent(AvatarLook.self, forKey: .look)) ?? nil
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -61,6 +74,7 @@ public struct PlayerInfo: Hashable, Codable, Sendable, Identifiable {
         try c.encode(avatar, forKey: .avatar)
         try c.encode(colorIndex, forKey: .colorIndex)
         if isBot { try c.encode(true, forKey: .isBot) }
+        if let look { try c.encode(look, forKey: .look) }
     }
 }
 

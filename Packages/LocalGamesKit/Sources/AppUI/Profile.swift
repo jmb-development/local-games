@@ -12,11 +12,14 @@ public struct PlayerProfile: Codable, Hashable, Sendable {
     public var avatar: String
     /// Preferred index into `PlayerPalette`; the host may assign another if it is taken.
     public var favoriteColorIndex: Int
+    /// The player's character. `sanitized()` fills a missing one with the look other players already see for
+    /// this id (`AvatarLook.seeded`), so nothing changes on screen until the player edits it.
+    public var look: AvatarLook?
 
     /// Longest name kept. The host trims names to 24 characters, so this leaves headroom.
     public static let maxNameLength = 20
 
-    private enum CodingKeys: String, CodingKey { case id, name, avatar, favoriteColorIndex }
+    private enum CodingKeys: String, CodingKey { case id, name, avatar, favoriteColorIndex, look }
 
     /// Decodes a stored profile. Only `id` is required: a profile saved by an older or newer build with a
     /// missing or mistyped field still loads (and `sanitized()` repairs it), so the player keeps their identity.
@@ -26,19 +29,21 @@ public struct PlayerProfile: Codable, Hashable, Sendable {
         name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? ""
         avatar = (try? c.decodeIfPresent(String.self, forKey: .avatar)) ?? ""
         favoriteColorIndex = (try? c.decodeIfPresent(Int.self, forKey: .favoriteColorIndex)) ?? 0
+        look = (try? c.decodeIfPresent(AvatarLook.self, forKey: .look)) ?? nil
     }
 
     /// Creates a profile. Use `sanitized()` before saving user input.
-    public init(id: PlayerID, name: String, avatar: String, favoriteColorIndex: Int = 0) {
+    public init(id: PlayerID, name: String, avatar: String, favoriteColorIndex: Int = 0, look: AvatarLook? = nil) {
         self.id = id
         self.name = name
         self.avatar = avatar
         self.favoriteColorIndex = favoriteColorIndex
+        self.look = look
     }
 
     /// The `PlayerInfo` this device announces when hosting or joining.
     public var playerInfo: PlayerInfo {
-        PlayerInfo(id: id, name: name, avatar: avatar, colorIndex: favoriteColorIndex)
+        PlayerInfo(id: id, name: name, avatar: avatar, colorIndex: favoriteColorIndex, look: look)
     }
 
     /// Suggested session name when hosting, e.g. "Ava's game".
@@ -51,6 +56,7 @@ public struct PlayerProfile: Codable, Hashable, Sendable {
         if !Self.isValidAvatar(avatar) {
             copy.avatar = AvatarCatalog.symbols[Self.stableIndex(id.rawValue, AvatarCatalog.symbols.count)]
         }
+        if copy.look == nil { copy.look = AvatarLook.seeded(id.rawValue) }
         if !(0..<PlayerPalette.count).contains(favoriteColorIndex) {
             copy.favoriteColorIndex = PlayerTint.wrappedIndex(favoriteColorIndex)
         }
@@ -98,12 +104,15 @@ public struct PlayerProfile: Codable, Hashable, Sendable {
         PlayerAvatar.isValid(avatar)
     }
 
-    /// A brand-new profile with a fresh ID, a fun default name, a random avatar and colour.
+    /// A brand-new profile with a fresh ID, a fun default name, a random avatar and colour, and the character
+    /// generated for that ID (the same one other players would draw for it).
     public static func makeDefault<R: RandomNumberGenerator>(using rng: inout R) -> PlayerProfile {
-        PlayerProfile(id: newPlayerID(using: &rng),
-                      name: AvatarCatalog.defaultNames.randomElement(using: &rng)!,
-                      avatar: AvatarCatalog.symbols.randomElement(using: &rng)!,
-                      favoriteColorIndex: Int.random(in: 0..<PlayerPalette.count, using: &rng))
+        let id = newPlayerID(using: &rng)
+        return PlayerProfile(id: id,
+                             name: AvatarCatalog.defaultNames.randomElement(using: &rng)!,
+                             avatar: AvatarCatalog.symbols.randomElement(using: &rng)!,
+                             favoriteColorIndex: Int.random(in: 0..<PlayerPalette.count, using: &rng),
+                             look: AvatarLook.seeded(id.rawValue))
     }
 
     /// A brand-new profile using the system random generator.
