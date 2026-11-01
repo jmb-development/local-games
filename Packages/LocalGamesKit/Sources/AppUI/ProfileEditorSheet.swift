@@ -2,7 +2,8 @@
 import SwiftUI
 import GameCore
 
-/// Edit name, avatar and favorite color. Big avatar symbol grid and color swatches so kids can do it alone.
+/// Edit name, character and favorite color. The character is built from parts (`AvatarBuilder`): big live
+/// thumbnails and a Shuffle button so kids can do it alone.
 ///
 /// With `isWelcome`, it is the first-launch "Welcome!" step: the name field starts empty and focused (the random
 /// name is the placeholder and is kept if nothing is typed), with Done and "Skip for now". Either one marks the
@@ -12,6 +13,7 @@ struct ProfileEditorSheet: View {
     var isWelcome = false
     @State private var name: String
     @State private var avatar: String
+    @State private var look: AvatarLook
     @State private var colorIndex: Int
     @State private var picks = 0
     @FocusState private var nameFocused: Bool
@@ -22,11 +24,12 @@ struct ProfileEditorSheet: View {
         self.isWelcome = isWelcome
         _name = State(initialValue: isWelcome ? "" : model.profile.name)
         _avatar = State(initialValue: model.profile.avatar)
+        _look = State(initialValue: model.profile.look ?? AvatarLook.seeded(model.profile.id.rawValue))
         _colorIndex = State(initialValue: model.profile.favoriteColorIndex)
     }
 
     private var preview: PlayerInfo {
-        PlayerInfo(id: model.profile.id, name: nameToSave, avatar: avatar, colorIndex: colorIndex)
+        PlayerInfo(id: model.profile.id, name: nameToSave, avatar: avatar, colorIndex: colorIndex, look: look)
     }
 
     /// The name to save: what was typed, or (welcome only) the random name shown as the placeholder.
@@ -35,7 +38,7 @@ struct ProfileEditorSheet: View {
     }
 
     private func save() {
-        model.updateProfile(name: nameToSave, avatar: avatar, favoriteColorIndex: colorIndex)
+        model.updateProfile(name: nameToSave, avatar: avatar, favoriteColorIndex: colorIndex, look: look)
         ProfileConfirmation.markConfirmed()
         dismiss()
     }
@@ -44,9 +47,23 @@ struct ProfileEditorSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 24) {
-                    PlayerAvatarView(player: preview, size: 112)
+                    PlayerAvatarView(player: preview, size: 148)
                         .padding(.top, 12)
-                        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: avatar)
+                        .overlay(alignment: .bottomTrailing) {
+                            Button {
+                                look = AvatarLook.random()
+                                picks += 1
+                            } label: {
+                                Image(systemName: "shuffle")
+                                    .font(.title3.weight(.bold))
+                                    .frame(width: 30, height: 30)
+                            }
+                            .buttonStyle(.glass)
+                            .buttonBorderShape(.circle)
+                            .offset(x: 18, y: 4)
+                            .accessibilityLabel(Text("Shuffle character"))
+                        }
+                        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: look)
                     VStack(spacing: 8) {
                         if isWelcome {
                             Text("What should friends call you?")
@@ -62,8 +79,8 @@ struct ProfileEditorSheet: View {
                                 .multilineTextAlignment(.center)
                         }
                     }
+                    AvatarBuilder(look: $look, colorIndex: colorIndex) { picks += 1 }
                     colorRow
-                    avatarGrid
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 24)
@@ -162,34 +179,6 @@ struct ProfileEditorSheet: View {
             Text("If someone else already has it, the host picks another for you.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-        }
-    }
-
-    private var avatarGrid: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Pick your avatar").font(.headline).fontDesign(.rounded)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 10)], spacing: 10) {
-                ForEach(AvatarCatalog.symbols, id: \.self) { symbol in
-                    Button {
-                        avatar = symbol
-                        picks += 1
-                    } label: {
-                        Image(systemName: symbol)
-                            .font(.system(size: 24, weight: .semibold))
-                            .foregroundStyle(symbol == avatar ? Color.readableText(onPaletteIndex: colorIndex) : Color.primary)
-                            .frame(width: 56, height: 56)
-                            .background {
-                                Circle().fill(symbol == avatar ? Color(paletteIndex: colorIndex) : Color.secondary.opacity(0.12))
-                            }
-                            .overlay {
-                                Circle().strokeBorder(symbol == avatar ? Color(paletteIndex: colorIndex) : Color.clear, lineWidth: 3)
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(PlayerAvatar.spokenName(symbol)))
-                    .accessibilityAddTraits(symbol == avatar ? .isSelected : [])
-                }
-            }
         }
     }
 }

@@ -102,11 +102,12 @@ public final class AppModel {
     /// Updates and saves the profile. Invalid input falls back (empty name keeps the old one, an unknown avatar
     /// keeps the old one). A session already running keeps the info it was started with; the change applies to
     /// the next session hosted or joined.
-    public func updateProfile(name: String, avatar: String, favoriteColorIndex: Int? = nil) {
+    public func updateProfile(name: String, avatar: String, favoriteColorIndex: Int? = nil, look: AvatarLook? = nil) {
         var updated = profile
         if let clean = PlayerProfile.sanitizedName(name) { updated.name = clean }
         if PlayerProfile.isValidAvatar(avatar) { updated.avatar = avatar }
         if let c = favoriteColorIndex { updated.favoriteColorIndex = PlayerTint.wrappedIndex(c) }
+        if let look { updated.look = look }
         updated = updated.sanitized()
         guard updated != profile else { return }
         profile = updated
