@@ -6,7 +6,7 @@ import Cards
 
 /// A context frozen at the start of a seeded game, seen by whoever plays first.
 @MainActor
-private func previewContext(players count: Int, seed: UInt64) -> GameViewContext<CrazyEights> {
+private func sampleContext(players count: Int, seed: UInt64) -> GameViewContext<CrazyEights> {
     let players = [PlayerInfo].sample(count)
     let state = CrazyEights.initialState(players: players, seed: seed)
     let me = state.seats.indices.contains(state.turn) ? state.seats[state.turn] : players[0].id
@@ -17,14 +17,14 @@ private func previewContext(players count: Int, seed: UInt64) -> GameViewContext
 
 #Preview("My turn, 4 players") {
     NavigationStack {
-        CrazyEightsView(context: previewContext(players: 4, seed: 3))
+        CrazyEightsView(context: sampleContext(players: 4, seed: 3))
             .background { AppBackground(subtle: true) }
     }
 }
 
 #Preview("2 players") {
     NavigationStack {
-        CrazyEightsView(context: previewContext(players: 2, seed: 11))
+        CrazyEightsView(context: sampleContext(players: 2, seed: 11))
             .background { AppBackground(subtle: true) }
     }
 }
