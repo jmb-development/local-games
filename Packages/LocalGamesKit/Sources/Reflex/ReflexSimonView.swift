@@ -70,35 +70,46 @@ struct ReflexSimonView: View {
         .accessibilityLabel(Text("\(entered.count) of \(sequence.count) colors entered"))
     }
 
+    /// The 2x2 pads, sized explicitly from the space left under the dots and above the caption (as big a square
+    /// as fits, capped for iPad). Proportional layout (`aspectRatio` on a grid) collapsed the pads to dots here.
     private func pads(lit: Int?) -> some View {
-        let columns = [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)]
-        return LazyVGrid(columns: columns, spacing: 16) {
-            ForEach(0..<Reflex.simonPadCount, id: \.self) { pad in
-                let isLit = lit == pad
-                RoundedRectangle(cornerRadius: 36, style: .continuous)
-                    .fill(Color(paletteIndex: pad).gradient)
-                    .aspectRatio(1, contentMode: .fit)
-                    .brightness(isLit ? 0.25 : 0)
-                    .opacity(isLit ? 1 : 0.45)
-                    .scaleEffect(isLit && !reduceMotion ? 1.06 : 1)
-                    .shadow(color: isLit ? Color(paletteIndex: pad) : .clear, radius: isLit ? 22 : 0)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 36, style: .continuous)
-                            .strokeBorder(.white.opacity(isLit ? 0.9 : 0.3), lineWidth: isLit ? 5 : 2)
+        GeometryReader { geo in
+            let spacing: CGFloat = 16
+            let side = max(0, min(geo.size.width, geo.size.height, 600))
+            let padSide = max(0, (side - spacing) / 2)
+            VStack(spacing: spacing) {
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: spacing) {
+                        ForEach(0..<2, id: \.self) { column in
+                            pad(row * 2 + column, isLit: lit == row * 2 + column)
+                                .frame(width: padSide, height: padSide)
+                        }
                     }
-                    .animation(.easeOut(duration: 0.12), value: isLit)
-                    .contentShape(.rect(cornerRadius: 36, style: .continuous))
-                    // Pads register on touch-down, so a quick run of colors never waits on finger lifts.
-                    .modifier(ReflexTouchDown(isEnabled: isLive && status == .waiting && !submitted,
-                                              pressedScale: 0.93) {
-                        press(pad)
-                    })
-                    .accessibilityLabel(Text(ReflexText.colourName(pad)))
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        // As big a square as the screen allows (capped for iPad), so the pads are easy to see and hit.
-        .aspectRatio(1, contentMode: .fit)
-        .frame(maxWidth: 600, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func pad(_ pad: Int, isLit: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 36, style: .continuous)
+            .fill(Color(paletteIndex: pad).gradient)
+            .brightness(isLit ? 0.25 : 0)
+            .opacity(isLit ? 1 : 0.45)
+            .scaleEffect(isLit && !reduceMotion ? 1.06 : 1)
+            .shadow(color: isLit ? Color(paletteIndex: pad) : .clear, radius: isLit ? 22 : 0)
+            .overlay {
+                RoundedRectangle(cornerRadius: 36, style: .continuous)
+                    .strokeBorder(.white.opacity(isLit ? 0.9 : 0.3), lineWidth: isLit ? 5 : 2)
+            }
+            .animation(.easeOut(duration: 0.12), value: isLit)
+            .contentShape(.rect(cornerRadius: 36, style: .continuous))
+            // Pads register on touch-down, so a quick run of colors never waits on finger lifts.
+            .modifier(ReflexTouchDown(isEnabled: isLive && status == .waiting && !submitted, pressedScale: 0.93) {
+                press(pad)
+            })
+            .accessibilityLabel(Text(ReflexText.colourName(pad)))
     }
 
     private func press(_ pad: Int) {

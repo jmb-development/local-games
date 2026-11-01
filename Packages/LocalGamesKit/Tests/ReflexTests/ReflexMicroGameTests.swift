@@ -208,8 +208,12 @@ final class ReflexMicroGameTests: ReflexTestCase {
         try sim.send(correctAction(sim)!, as: sim[0])
         try sim.send(correctAction(sim)!, as: sim[1])
         XCTAssertEqual(sim.state.phase, .results)
-        assertThrows("Too late") { try sim.send(.choose(0), as: sim[0]) }
-        assertThrows("Too late") { try sim.send(.tapProgress(3), as: sim[0]) }
+        // Late answers after the buzzer are dropped quietly: no error, no change to the round.
+        let before = (sim.publicView(), sim.privateView(for: sim[0]))
+        try sim.send(.choose(0), as: sim[0])
+        try sim.send(.tapProgress(3), as: sim[0])
+        XCTAssertEqual(sim.publicView(), before.0)
+        XCTAssertEqual(sim.privateView(for: sim[0]), before.1)
         while sim.result == nil { try sim.fireScheduledTick() }
         assertThrows("The game is over") { try sim.send(.tap, as: sim[0]) }
         assertThrows("Unknown player") { try sim.send(.tap, as: PlayerID("nobody")) }
