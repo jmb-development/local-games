@@ -293,15 +293,15 @@ struct SketchChoiceStage: View {
     let choose: (Int) -> Void
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 16) {
             Image(systemName: "hand.draw.fill")
-                .font(.system(size: 44))
+                .font(.system(size: 56))
                 .foregroundStyle(tint)
                 .symbolEffect(.bounce, value: options.first?.word)
                 .padding(.top, 8)
                 .accessibilityHidden(true)
             Text("Pick a word to draw. Only you can see these.")
-                .font(.subheadline)
+                .font(.body.weight(.medium))
                 .multilineTextAlignment(.center)
                 .fontDesign(.rounded)
                 .foregroundStyle(.secondary)
@@ -309,12 +309,14 @@ struct SketchChoiceStage: View {
                 Button {
                     choose(index)
                 } label: {
-                    VStack(spacing: 2) {
+                    VStack(spacing: 4) {
                         Text(option.word.capitalized)
+                            .font(.title.weight(.heavy))
                         Text(option.tier.bonus > 0 ? "\(option.tier.title): \(option.tier.bonus) bonus points" : option.tier.title)
-                            .font(.caption.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
                             .opacity(0.85)
                     }
+                    .padding(.vertical, 10)
                 }
                 .buttonStyle(.bigPrimary(tint: tierColor(option.tier)))
                 .disabled(disabled)
@@ -322,6 +324,9 @@ struct SketchChoiceStage: View {
             }
         }
         .frame(maxWidth: 420)
+        // Centered in the table (which is top-aligned for the canvas) rather than huddled under the header.
+        .frame(maxHeight: .infinity)
+        .padding(.bottom, 24)
     }
 
     private func tierColor(_ tier: SketchTier) -> Color {

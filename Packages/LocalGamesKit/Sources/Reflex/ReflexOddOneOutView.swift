@@ -11,42 +11,63 @@ struct ReflexOddOneOutView: View {
     @State private var picked: Int?
 
     var body: some View {
-        let cells = grid.cells
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: Reflex.gridColumns)
         VStack(spacing: 14) {
             Text("Which one is different?")
-                .font(.title3.weight(.heavy))
+                .font(.title2.weight(.heavy))
                 .fontDesign(.rounded)
-            LazyVGrid(columns: columns, spacing: 6) {
-                ForEach(cells.indices, id: \.self) { index in
-                    Image(systemName: cells[index])
-                        .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(Color(paletteIndex: Reflex.MicroGame.oddOneOut.paletteIndex))
-                        .frame(maxWidth: .infinity)
-                        .aspectRatio(1, contentMode: .fit)
-                        .background(.regularMaterial, in: .rect(cornerRadius: 14))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 14)
-                                .strokeBorder(highlight(index), lineWidth: 3)
-                        }
-                        .contentShape(.rect(cornerRadius: 14))
-                        // Answers on touch-down. One per round: a second quick tap would only earn a
-                        // "you already answered" toast.
-                        .modifier(ReflexTouchDown(isEnabled: status == .waiting && picked == nil, pressedScale: 0.9) {
-                            picked = index
-                            onChoose(index)
-                        })
-                        .accessibilityLabel(Text("Picture \(index + 1)"))
-                }
+            // The grid is as big a square as the space under the prompt allows (capped for iPad), sized
+            // explicitly: a LazyVGrid of aspect-fit cells inside an aspect-fit frame collapsed to a thumbnail.
+            GeometryReader { geo in
+                grid(side: min(geo.size.width, geo.size.height, 620))
+                    .frame(width: geo.size.width, height: geo.size.height)
             }
-            .padding(10)
-            .glassEffect(.regular.tint(Color(paletteIndex: Reflex.MicroGame.oddOneOut.paletteIndex).opacity(0.2)),
-                         in: .rect(cornerRadius: 24))
-            // Square and no bigger than the space left, so all five rows fit on smaller phones too.
-            .aspectRatio(1, contentMode: .fit)
-            .frame(maxWidth: 440)
         }
         .frame(maxHeight: .infinity)
+    }
+
+    private func grid(side: CGFloat) -> some View {
+        let cells = grid.cells
+        let columns = Reflex.gridColumns
+        let rows = (cells.count + columns - 1) / columns
+        let padding: CGFloat = 10
+        let spacing: CGFloat = side > 400 ? 8 : 6
+        let cell = max(0, (side - padding * 2 - spacing * CGFloat(columns - 1)) / CGFloat(columns))
+        let radius = min(18, cell * 0.24)
+        return VStack(spacing: spacing) {
+            ForEach(0..<rows, id: \.self) { row in
+                HStack(spacing: spacing) {
+                    ForEach(0..<columns, id: \.self) { column in
+                        let index = row * columns + column
+                        if index < cells.count {
+                            cellView(index, symbol: cells[index], side: cell, radius: radius)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(padding)
+        .glassEffect(.regular.tint(Color(paletteIndex: Reflex.MicroGame.oddOneOut.paletteIndex).opacity(0.2)),
+                     in: .rect(cornerRadius: radius + padding))
+    }
+
+    private func cellView(_ index: Int, symbol: String, side: CGFloat, radius: CGFloat) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: side * 0.5, weight: .semibold))
+            .foregroundStyle(Color(paletteIndex: Reflex.MicroGame.oddOneOut.paletteIndex))
+            .frame(width: side, height: side)
+            .background(.regularMaterial, in: .rect(cornerRadius: radius))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius)
+                    .strokeBorder(highlight(index), lineWidth: 3)
+            }
+            .contentShape(.rect(cornerRadius: radius))
+            // Answers on touch-down. One per round: a second quick tap would only earn a
+            // "you already answered" toast.
+            .modifier(ReflexTouchDown(isEnabled: status == .waiting && picked == nil, pressedScale: 0.9) {
+                picked = index
+                onChoose(index)
+            })
+            .accessibilityLabel(Text("Picture \(index + 1)"))
     }
 
     private func highlight(_ index: Int) -> Color {

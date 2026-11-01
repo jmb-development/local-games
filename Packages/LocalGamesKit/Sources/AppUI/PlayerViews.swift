@@ -130,25 +130,27 @@ public struct PlayerStrip: View {
 
     /// The view content.
     public var body: some View {
-        // Centered when everyone fits; scrolls horizontally when the table is crowded.
+        // Centered when everyone fits; then a tighter row (six players with "4 cards" badges overflowed a
+        // 402 pt phone by a few points and scrolled the last seat away); scrolls only when even that is too wide.
         ViewThatFits(in: .horizontal) {
-            row.frame(maxWidth: .infinity)
-            ScrollView(.horizontal) { row }
+            row(compact: false).frame(maxWidth: .infinity)
+            row(compact: true).frame(maxWidth: .infinity)
+            ScrollView(.horizontal) { row(compact: true) }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
         }
         .animation(.snappy, value: current)
     }
 
-    private var row: some View {
-        HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
+    private func row(compact: Bool) -> some View {
+        HStack(alignment: .top, spacing: compact ? AppTheme.Spacing.xs : AppTheme.Spacing.s) {
             ForEach(players) { player in
                 PlayerStripItem(player: player, isCurrent: player.id == current,
                                 badge: badges[player.id], isMe: player.id == me,
-                                isMuted: mutedBadges.contains(player.id))
+                                isMuted: mutedBadges.contains(player.id), avatarSize: compact ? 42 : 48)
             }
         }
-        .padding(.horizontal, AppTheme.Spacing.gutter)
+        .padding(.horizontal, compact ? AppTheme.Spacing.s : AppTheme.Spacing.gutter)
         .padding(.vertical, AppTheme.Spacing.s)
     }
 }
@@ -159,10 +161,11 @@ private struct PlayerStripItem: View {
     let badge: String?
     let isMe: Bool
     var isMuted = false
+    var avatarSize: CGFloat = 48
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.xs / 2) {
-            PlayerAvatarView(player: player, size: 48, isHighlighted: isCurrent)
+            PlayerAvatarView(player: player, size: avatarSize, isHighlighted: isCurrent)
                 .scaleEffect(isCurrent ? 1.08 : 1)
                 .overlay(alignment: .bottom) {
                     if isMe {
