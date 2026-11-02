@@ -17,8 +17,11 @@ public struct SprinkleCount: Minigame {
     /// Which colour is asked (index into `colors`).
     public var asked: Int
     public var options: [Int]
-    /// Seeds the sprinkle layout every phone draws (`layout(seed:counts:)`).
+    /// Seeds the sprinkle layout (`layout(seed:counts:)`), worked out once here on the host.
     public var layoutSeed: UInt64
+    /// Every sprinkle, as the host laid them out. Sent to the phones as-is, so what they draw never depends on
+    /// their own build's layout code.
+    public var sprinkles: [Sprinkle] = []
     public var order: [PlayerID]
     public var answers: [PlayerID: Answer] = [:]
 
@@ -36,6 +39,7 @@ public struct SprinkleCount: Minigame {
         rng.shuffle(&near)
         options = rng.shuffled([correct] + Array(near.prefix(Self.optionCount - 1)))
         layoutSeed = rng.next()
+        sprinkles = Self.layout(seed: layoutSeed, counts: counts)
     }
 
     var duration: TimeInterval { Self.showFor + Self.answerWindow }
@@ -81,12 +85,20 @@ public struct SprinkleCount: Minigame {
         public var options: [Int]
         public var seed: UInt64
         public var answered: [PlayerID]
-        enum CodingKeys: String, CodingKey { case counts = "c", asked = "a", options = "o", seed = "s", answered = "d" }
+        /// The host's sprinkles (nil from a host that only sent the seed).
+        public var sprinkles: [Sprinkle]? = nil
+        enum CodingKeys: String, CodingKey {
+            case counts = "c", asked = "a", options = "o", seed = "s", answered = "d", sprinkles = "sp"
+        }
+
+        /// What to draw: the host's sprinkles, or (from an older host) a layout worked out from the seed.
+        public var drawnSprinkles: [Sprinkle] { sprinkles ?? SprinkleCount.layout(seed: seed, counts: counts) }
     }
 
     func view(elapsed: TimeInterval, final: Bool) -> MiniView {
         .sprinkleCount(View(counts: counts, asked: asked, options: options, seed: layoutSeed,
-                            answered: order.filter { answers[$0] != nil }))
+                            answered: order.filter { answers[$0] != nil },
+                            sprinkles: sprinkles.isEmpty ? nil : sprinkles))
     }
 
     func privateView(for player: PlayerID) -> MiniPrivate? {
@@ -94,12 +106,36 @@ public struct SprinkleCount: Minigame {
         return MiniPrivate(picks: [a.option], value: a.t, done: true)
     }
 
-    /// One drawn sprinkle: position in a unit circle, angle (radians) and colour index into `colors`.
-    public struct Sprinkle: Sendable, Hashable {
+    /// One drawn sprinkle: position in a unit circle, angle (radians) and colour index into `colors`. Kept to
+    /// hundredths and sent as `[x, y, angle, color]` in hundredths, so a cupcake of 44 costs about 700 bytes.
+    public struct Sprinkle: Sendable, Hashable, Codable {
         public var x: Double
         public var y: Double
         public var angle: Double
         public var color: Int
+
+        public init(x: Double, y: Double, angle: Double, color: Int) {
+            self.x = MiniMath.hundredths(x)
+            self.y = MiniMath.hundredths(y)
+            self.angle = MiniMath.hundredths(angle)
+            self.color = color
+        }
+
+        public init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            let x = try c.decode(Int.self), y = try c.decode(Int.self), a = try c.decode(Int.self)
+            let color = try c.decode(Int.self)
+            self.init(x: Double(x) / 100, y: Double(y) / 100, angle: Double(a) / 100,
+                      color: min(max(color, 0), SprinkleCount.colors.count - 1))
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.unkeyedContainer()
+            try c.encode(Int((x * 100).rounded()))
+            try c.encode(Int((y * 100).rounded()))
+            try c.encode(Int((angle * 100).rounded()))
+            try c.encode(color)
+        }
     }
 
     /// Where every sprinkle sits on the cupcake: deterministic from the seed, the same on every phone.

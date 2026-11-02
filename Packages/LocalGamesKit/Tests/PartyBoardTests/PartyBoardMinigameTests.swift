@@ -283,6 +283,39 @@ final class PartyBoardMinigameTests: XCTestCase {
         XCTAssertTrue(a.allSatisfy { hypot($0.x, $0.y) <= 0.9 })
     }
 
+    func testSprinkleViewCarriesTheHostsLayout() throws {
+        var t = Table(players: 2)
+        t.forceMinigame(.sprinkleCount)
+        let g = try XCTUnwrap(t.game(SprinkleCount.self))
+        guard case let .sprinkleCount(sent) = g.view(elapsed: 0, final: false) else { return XCTFail("wrong view") }
+        // Round trip through the wire: the phone draws exactly the host's sprinkles, whatever its own seed layout.
+        var got = try GameCoding.decode(SprinkleCount.View.self, from: GameCoding.encode(sent))
+        XCTAssertEqual(got.drawnSprinkles, g.sprinkles)
+        got.seed &+= 1
+        XCTAssertEqual(got.drawnSprinkles, g.sprinkles, "the seed is only a fallback")
+        XCTAssertEqual(g.sprinkles.count, g.counts.reduce(0, +))
+        // A host that only sends the seed still works.
+        got.sprinkles = nil
+        XCTAssertEqual(got.drawnSprinkles.count, g.counts.reduce(0, +))
+        XCTAssertLessThan(try GameCoding.encode(sent).count, 1000, "a full cupcake stays small")
+    }
+
+    func testShoppingListViewCarriesTheHostsLabels() throws {
+        var t = Table(players: 2)
+        t.forceMinigame(.shoppingList)
+        let g = try XCTUnwrap(t.game(ShoppingList.self))
+        guard case let .shoppingList(sent) = g.view(elapsed: 0, final: false) else { return XCTFail("wrong view") }
+        var got = try GameCoding.decode(ShoppingList.View.self, from: GameCoding.encode(sent))
+        for item in g.grid { XCTAssertEqual(got.label(item).name, ShoppingList.items[item].name) }
+        // A phone whose own table differs still shows what the host meant.
+        got.labels = got.labels?.map { ShoppingList.Label(name: "Host " + $0.name, symbol: $0.symbol) }
+        for item in g.list { XCTAssertTrue(got.label(item).name.hasPrefix("Host ")) }
+        // Without labels (older host) it falls back to this build's table, and never crashes on a strange id.
+        got.labels = nil
+        XCTAssertEqual(got.label(g.list[0]).name, ShoppingList.items[g.list[0]].name)
+        XCTAssertEqual(got.label(999).name, "Item")
+    }
+
     // MARK: Shopping List
 
     func testShoppingListScoring() throws {

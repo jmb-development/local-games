@@ -78,7 +78,7 @@ struct CupcakeTop: View {
     let view: SprinkleCount.View
 
     var body: some View {
-        let sprinkles = SprinkleCount.layout(seed: view.seed, counts: view.counts)
+        let sprinkles = view.drawnSprinkles
         Canvas { ctx, size in
             let r = min(size.width, size.height) / 2
             let c = CGPoint(x: size.width / 2, y: size.height / 2)

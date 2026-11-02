@@ -95,12 +95,50 @@ public struct ShoppingList: Minigame {
         public var found: [Int]
         /// Players who are finished (whole list found, or out of tries).
         public var done: [PlayerID]?
-        enum CodingKeys: String, CodingKey { case list = "l", grid = "g", players = "p", found = "f", done = "d" }
+        /// The name and symbol of the item in each shelf cell, as the host has them (nil from an older host).
+        public var labels: [Label]? = nil
+        enum CodingKeys: String, CodingKey {
+            case list = "l", grid = "g", players = "p", found = "f", done = "d", labels = "it"
+        }
+
+        /// Name and symbol for item `item` (an entry of `list` or `grid`): from the host's labels when sent, so
+        /// a phone with a different item table still shows the right thing; otherwise from this build's table.
+        public func label(_ item: Int) -> Label {
+            if let labels, let cell = grid.firstIndex(of: item), labels.indices.contains(cell) { return labels[cell] }
+            if ShoppingList.items.indices.contains(item) {
+                return Label(name: ShoppingList.items[item].name, symbol: ShoppingList.items[item].symbol)
+            }
+            return Label(name: "Item", symbol: "questionmark.square")
+        }
+    }
+
+    /// A shelf item as shown: name and SF Symbol, sent as `[name, symbol]`.
+    public struct Label: Sendable, Hashable, Codable {
+        public var name: String
+        public var symbol: String
+
+        public init(name: String, symbol: String) {
+            self.name = name
+            self.symbol = symbol
+        }
+
+        public init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            name = try c.decode(String.self)
+            symbol = try c.decode(String.self)
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.unkeyedContainer()
+            try c.encode(name)
+            try c.encode(symbol)
+        }
     }
 
     func view(elapsed: TimeInterval, final: Bool) -> MiniView {
         .shoppingList(View(list: list, grid: grid, players: order, found: order.map { found[$0] ?? 0 },
-                           done: order.filter { isDone($0) }))
+                           done: order.filter { isDone($0) },
+                           labels: grid.map { Label(name: Self.items[$0].name, symbol: Self.items[$0].symbol) }))
     }
 
     func privateView(for player: PlayerID) -> MiniPrivate? {
