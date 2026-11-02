@@ -69,11 +69,13 @@ struct RacingView: View {
                 RaceControls(left: $leftHeld, right: $rightHeld, brake: $brakeHeld, tiltOn: tiltOn,
                              tint: myTint, onTint: myTintText,
                              pulseLeft: countingDown || hint?.steerSide == -1,
-                             pulseRight: countingDown || hint?.steerSide == 1)
+                             pulseRight: countingDown || hint?.steerSide == 1,
+                             itemsOn: view.noItems != true, item: myCar?.item,
+                             onUseItem: useItem)
                     .transition(.opacity)
             }
         }
-        .background(RaceColors.grass)
+        .background(Color(race: RaceTracks.info(view.trackID).theme.ground))
         .animation(.smooth, value: canDrive)
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, context.privateView, at: clock.now())
@@ -112,6 +114,12 @@ struct RacingView: View {
         let held: Double = (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0)
         let ramped = client.rampedSteer(target: tiltOn ? 0 : held, at: now)
         return CarInput(steer: tiltOn ? tilt.steer : ramped, throttle: brakeHeld ? -1 : 1)
+    }
+
+    /// The item button: count the tap (it rides on every input from now on, so it can't get lost) and send at once.
+    private func useItem() {
+        client.useItem()
+        pushInput()
     }
 
     private func pushInput() {

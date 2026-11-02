@@ -1,0 +1,269 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+/// A flying item (host only): a Cork Shot bouncing along the road, or a Syrup Storm falling on its target.
+public struct RaceShot: Codable, Hashable, Sendable {
+    public enum Kind: Int, Codable, Sendable, Hashable {
+        case cork = 0, syrup = 1
+    }
+
+    public var kind: Kind
+    /// Seat of the kart that fired it.
+    public var owner: Int
+    /// Steps since it was fired.
+    public var age: Int = 0
+    /// Cork: centreline distance, sideways offset and speed along the road.
+    public var distance: Double = 0
+    public var lateral: Double = 0
+    public var speed: Double = 0
+    /// Syrup: the seat it is falling on.
+    public var target: Int?
+    public var position: Vec2
+    public var heading: Double = 0
+}
+
+/// A marble lying on the road (host only).
+public struct RaceTrap: Codable, Hashable, Sendable {
+    public var position: Vec2
+    /// Seat of the kart that dropped it.
+    public var owner: Int
+    public var age: Int = 0
+}
+
+/// The host's item rules: boxes, picking up, using, and everything that flies or lies on the road. All of it runs
+/// inside `RaceSimulation.step`, iterating arrays in seat order, so it is as deterministic as the driving.
+enum RaceItems {
+    /// Jelly Shield length (8 s).
+    static let shieldSteps = 240
+    /// Cork: speed on top of the firing kart's, how fast it curves toward its target, how far it looks ahead for
+    /// one, and how long it flies.
+    static let corkSpeed: Double = 300
+    static let corkHoming: Double = 170
+    static let corkSight: Double = 520
+    static let corkLife = 75
+    /// The firing kart can't be hit by its own cork for this long (it is behind it anyway).
+    static let corkOwnerGrace = 20
+    /// Syrup takes this long to fall (the target sees it coming and can shield).
+    static let syrupFallSteps = 36
+    /// Marbles last this long, and the kart that dropped one is safe from it for a second.
+    static let trapLife = 900
+    static let trapOwnerGrace = 30
+    /// At most this many marbles on the road at once (the oldest rolls away).
+    static let maxTraps = 8
+    /// Hit reach of corks and marbles (from a kart's centre).
+    static let hitReach: Double = RacePhysics.carRadius + 8
+
+    static func step(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
+        for i in s.racers.indices where s.racers[i].shield > 0 { s.racers[i].shield -= 1 }
+        guard s.itemsOn else {
+            for i in s.racers.indices { s.racers[i].wantsItem = false }
+            return
+        }
+        pickUp(&s, course: course, effects: &effects)
+        use(&s, course: course, effects: &effects)
+        moveShots(&s, track: course.track, effects: &effects)
+        checkTraps(&s, effects: &effects)
+    }
+
+    // MARK: Boxes
+
+    static func pickUp(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
+        if s.boxes.count != course.boxes.count { s.boxes = Array(repeating: 0, count: course.boxes.count) }
+        for b in s.boxes.indices where s.boxes[b] > 0 { s.boxes[b] -= 1 }
+        for i in s.racers.indices where s.racers[i].collides {
+            let p = s.racers[i].car.position
+            for b in course.boxes.indices where s.boxes[b] == 0 {
+                guard course.boxes[b].center.distanceSquared(to: p) < ItemBoxSpot.reach * ItemBoxSpot.reach else {
+                    continue
+                }
+                s.boxes[b] = RaceCourse.boxRespawnSteps
+                guard s.racers[i].item == nil else { continue }
+                let (place, cars) = racingPlace(of: i, in: s)
+                s.racers[i].item = roll(place: place, cars: cars, rng: &s.rng)
+                effects.append(.haptic(.light, players: [s.racers[i].id]))
+            }
+        }
+    }
+
+    /// Place among the karts still racing (finished karts don't count) and how many there are.
+    static func racingPlace(of i: Int, in s: Racing.State) -> (place: Int, cars: Int) {
+        let me = s.racers[i]
+        var ahead = 0, cars = 0
+        for r in s.racers where r.collides {
+            cars += 1
+            if r.id != me.id && Racing.raceOrder(r, me) { ahead += 1 }
+        }
+        return (ahead + 1, max(cars, 1))
+    }
+
+    /// A random item for a kart in `place` of `cars`, weighted by `RaceItem.odds`.
+    static func roll(place: Int, cars: Int, rng: inout GameRNG) -> RaceItem {
+        let odds = RaceItem.odds(place: place, of: cars)
+        let total = odds.reduce(0) { $0 + $1.weight }
+        var x = Int.random(in: 0..<max(total, 1), using: &rng)
+        for (item, weight) in odds {
+            if x < weight { return item }
+            x -= weight
+        }
+        return .pepperPuff
+    }
+
+    // MARK: Using items
+
+    static func use(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
+        for i in s.racers.indices where s.racers[i].wantsItem {
+            s.racers[i].wantsItem = false
+            guard s.racers[i].collides, let item = s.racers[i].item else { continue }
+            s.racers[i].item = nil
+            var r = s.racers[i]
+            switch item {
+            case .pepperPuff:
+                r.kart.boost = max(r.kart.boost, RaceKart.pepperBoostSteps)
+            case .jellyShield:
+                r.shield = shieldSteps
+            case .toasterRocket:
+                r.kart.rocket = RaceKart.rocketSteps
+                r.kart.spin = 0
+                r.kart.sticky = 0
+            case .marbleDrop:
+                let spot = r.car.position - r.car.forward * (RacePhysics.carRadius + 16)
+                s.traps.append(RaceTrap(position: spot, owner: r.seat))
+                if s.traps.count > maxTraps { s.traps.removeFirst(s.traps.count - maxTraps) }
+            case .corkShot:
+                let track = course.track
+                let proj = RacePhysics.project(r.car.position, track: track, segment: r.segment)
+                let lateral = signedLateral(r.car.position, proj: proj, track: track)
+                let distance = proj.distanceAlong + 24
+                let pose = track.pose(atDistance: distance, lateralOffset: lateral)
+                s.shots.append(RaceShot(kind: .cork, owner: r.seat, distance: distance, lateral: lateral,
+                                        speed: max(r.car.speed, 0) + corkSpeed, position: pose.position,
+                                        heading: pose.heading))
+            case .syrupStorm:
+                if let t = leaderTarget(for: i, in: s) {
+                    s.shots.append(RaceShot(kind: .syrup, owner: r.seat, target: s.racers[t].seat,
+                                            position: s.racers[t].car.position))
+                    effects.append(.haptic(.warning, players: [s.racers[t].id]))
+                }
+            }
+            s.racers[i] = r
+            effects.append(.haptic(.light, players: [r.id]))
+        }
+    }
+
+    /// The kart a Syrup Storm from kart `i` falls on: the leader among karts still racing, or second place when
+    /// `i` is leading.
+    static func leaderTarget(for i: Int, in s: Racing.State) -> Int? {
+        var order = s.racers.indices.filter { s.racers[$0].collides }
+        order.sort { Racing.raceOrder(s.racers[$0], s.racers[$1]) }
+        return order.first { $0 != i }
+    }
+
+    /// Signed distance of `p` from the centreline (positive = right of travel).
+    static func signedLateral(_ p: Vec2, proj: PathProjection, track: Track) -> Double {
+        let dir = track.direction(atDistance: proj.distanceAlong)
+        return dir.cross(p - proj.point) >= 0 ? proj.distance : -proj.distance
+    }
+
+    // MARK: Flying and lying
+
+    static func moveShots(_ s: inout Racing.State, track: Track, effects: inout [GameEffect]) {
+        guard !s.shots.isEmpty else { return }
+        let length = track.length
+        var kept: [RaceShot] = []
+        kept.reserveCapacity(s.shots.count)
+        shots: for var shot in s.shots {
+            shot.age += 1
+            switch shot.kind {
+            case .syrup:
+                guard let t = s.racers.firstIndex(where: { $0.seat == shot.target }), s.racers[t].collides else {
+                    continue shots
+                }
+                shot.position = s.racers[t].car.position
+                if shot.age >= syrupFallSteps {
+                    hit(t, in: &s, sticky: true, effects: &effects)
+                    continue shots
+                }
+            case .cork:
+                guard shot.age <= corkLife else { continue shots }
+                shot.distance += shot.speed * Racing.dt
+                // Curve toward the nearest kart ahead within sight.
+                var best: (gap: Double, lateral: Double)?
+                for r in s.racers where r.collides && r.seat != shot.owner {
+                    var gap = (r.progress * length - shot.distance).truncatingRemainder(dividingBy: length)
+                    if gap < 0 { gap += length }
+                    guard gap < corkSight, gap < best?.gap ?? .infinity else { continue }
+                    let proj = RacePhysics.project(r.car.position, track: track, segment: r.segment)
+                    best = (gap, signedLateral(r.car.position, proj: proj, track: track))
+                }
+                if let best {
+                    let turn = corkHoming * Racing.dt
+                    shot.lateral += min(max(best.lateral - shot.lateral, -turn), turn)
+                }
+                let edge = track.halfWidth - 8
+                shot.lateral = min(max(shot.lateral, -edge), edge)
+                let pose = track.pose(atDistance: shot.distance, lateralOffset: shot.lateral)
+                shot.position = pose.position
+                shot.heading = pose.heading
+                // A cork knocks a marble off the road (both are gone).
+                if let t = s.traps.firstIndex(where: { $0.position.distanceSquared(to: shot.position) < 16 * 16 }) {
+                    s.traps.remove(at: t)
+                    continue shots
+                }
+                for i in s.racers.indices where s.racers[i].collides {
+                    guard s.racers[i].seat != shot.owner || shot.age > corkOwnerGrace,
+                          s.racers[i].car.position.distanceSquared(to: shot.position) < hitReach * hitReach else {
+                        continue
+                    }
+                    hit(i, in: &s, effects: &effects)
+                    continue shots
+                }
+            }
+            kept.append(shot)
+        }
+        s.shots = kept
+    }
+
+    static func checkTraps(_ s: inout Racing.State, effects: inout [GameEffect]) {
+        guard !s.traps.isEmpty else { return }
+        var kept: [RaceTrap] = []
+        traps: for var trap in s.traps {
+            trap.age += 1
+            guard trap.age <= trapLife else { continue }
+            for i in s.racers.indices where s.racers[i].collides {
+                guard s.racers[i].seat != trap.owner || trap.age > trapOwnerGrace,
+                      s.racers[i].car.position.distanceSquared(to: trap.position) < hitReach * hitReach else { continue }
+                hit(i, in: &s, effects: &effects)
+                continue traps
+            }
+            kept.append(trap)
+        }
+        s.traps = kept
+    }
+
+    /// Kart `i` is hit: a shield pops instead, a Toaster Rocket shrugs it off; otherwise it spins out (or, for
+    /// syrup, slows right down for a moment). Returns true when the kart was actually slowed.
+    @discardableResult
+    static func hit(_ i: Int, in s: inout Racing.State, sticky: Bool = false, effects: inout [GameEffect]) -> Bool {
+        guard s.racers.indices.contains(i), s.racers[i].collides, s.racers[i].kart.rocket == 0 else { return false }
+        if s.racers[i].shield > 0 {
+            s.racers[i].shield = 0
+            effects.append(.haptic(.light, players: [s.racers[i].id]))
+            return false
+        }
+        var k = s.racers[i].kart
+        k.boost = 0
+        k.launch = 0
+        if sticky {
+            k.sticky = RaceKart.stickySteps
+            k.wobble = RaceKart.wobbleSteps
+        } else {
+            k.spin = RaceKart.spinSteps
+            k.drift = 0
+            k.driftSide = 0
+        }
+        s.racers[i].kart = k
+        effects.append(.haptic(.heavy, players: [s.racers[i].id]))
+        return true
+    }
+}
