@@ -20,6 +20,7 @@ Packages/LocalGamesKit/        Swift package — ALL logic, networking and Swift
     TicTacToe/                 reference game (copy its shape)
     CrazyEights/ Cheat/ HoldEm/ Werewolf/ Racing/ MemoryMatch/ Reflex/ MazeChase/   one module per game
     Chess/ WhoSaidIt/ Sketch/ Minefield/              (call games: Who Said It?, Sketch, Minefield)
+    PartyBoard/ Bumper/ PerkDuel/                     (Placemat Party board game + minigames, Bumper Pan, Splat Pack)
     GameCatalog/               `GameCatalog.all: [AnyGame]` — the list the app shows
   Tests/<Target>Tests/         XCTest per module; runs on Linux
 App/                           thin iOS app target (Xcode project) that links LocalGamesKit
