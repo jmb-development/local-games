@@ -48,10 +48,10 @@ struct ShoppingListView: View {
                 .font(.title2.weight(.black))
             ForEach(view.list, id: \.self) { item in
                 HStack(spacing: 12) {
-                    Image(systemName: ShoppingList.items[item].symbol)
+                    Image(systemName: view.label(item).symbol)
                         .font(.title2.weight(.bold))
                         .frame(width: 40)
-                    Text(ShoppingList.items[item].name)
+                    Text(view.label(item).name)
                         .font(.title2.weight(.semibold))
                 }
             }
@@ -82,9 +82,9 @@ struct ShoppingListView: View {
                         send(.answer(cell, t: clock.elapsed()))
                     } label: {
                         VStack(spacing: 6) {
-                            Image(systemName: ShoppingList.items[item].symbol)
+                            Image(systemName: view.label(item).symbol)
                                 .font(.system(size: 34, weight: .bold))
-                            Text(ShoppingList.items[item].name)
+                            Text(view.label(item).name)
                                 .font(.caption.weight(.bold))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
@@ -102,7 +102,7 @@ struct ShoppingListView: View {
                     }
                     .buttonStyle(.glass)
                     .disabled(isPicked || done)
-                    .accessibilityLabel(Text(ShoppingList.items[item].name))
+                    .accessibilityLabel(Text(view.label(item).name))
                 }
             }
         }
