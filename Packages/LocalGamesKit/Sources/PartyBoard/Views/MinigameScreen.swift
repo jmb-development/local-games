@@ -1,0 +1,207 @@
+#if os(iOS)
+import SwiftUI
+import GameCore
+import AppUI
+
+/// The minigame phases: the intro card (name, how to play, symbol, a 3-2-1), the game itself, and the results
+/// (placement and crumbs won). The play clock starts on this phone the moment play goes live here, so taps
+/// carry the time this phone measured (`Action.mark` / `.answer`).
+struct MinigameScreen: View {
+    let context: GameViewContext<PartyBoard>
+    @State private var clock = MiniClock(start: MiniClock.uptime())
+
+    var body: some View {
+        let view = context.publicView
+        Group {
+            if let panel = view.mini {
+                switch view.phase {
+                case .miniIntro:
+                    MinigameIntroCard(kind: panel.kind, number: panel.seq, secs: view.secs ?? 0)
+                        .padding(16)
+                case .miniPlay:
+                    play(panel)
+                case .miniResults:
+                    MinigameResults(panel: panel, players: context.players, me: context.me)
+                        .padding(.horizontal, 16)
+                default:
+                    EmptyView()
+                }
+            }
+        }
+        .onChange(of: liveKey(view), initial: true) { _, _ in
+            if context.publicView.phase == .miniPlay { clock = MiniClock(start: MiniClock.uptime()) }
+        }
+    }
+
+    private func liveKey(_ view: PartyBoard.PublicView) -> String {
+        "\(view.mini?.seq ?? 0)-\(view.phase.rawValue)"
+    }
+
+    @ViewBuilder
+    private func play(_ panel: PartyBoard.MiniPanel) -> some View {
+        let mine = context.privateView.mini
+        let send: (PartyBoard.Action) -> Void = { context.send($0) }
+        switch panel.view {
+        case let .crumbGrab(v)?:
+            CrumbGrabView(view: v, players: context.players, me: context.me, send: send)
+        case let .plateShove(v)?:
+            PlateShoveView(view: v, players: context.players, me: context.me, send: send)
+        case let .peaDodge(v)?:
+            PeaDodgeView(view: v, players: context.players, me: context.me, send: send)
+        case let .pancakeFlip(v)?:
+            PancakeFlipView(view: v, mine: mine, clock: clock, send: send)
+        case let .eggTimer(v)?:
+            EggTimerView(view: v, mine: mine, clock: clock, send: send)
+        case let .iceCubeCurl(v)?:
+            IceCubeCurlView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
+        case let .sprinkleCount(v)?:
+            SprinkleCountView(view: v, mine: mine, clock: clock, send: send)
+        case let .shoppingList(v)?:
+            ShoppingListView(view: v, mine: mine, clock: clock, send: send)
+        case let .whiskRace(v)?:
+            WhiskRaceView(view: v, players: context.players, me: context.me, clock: clock, send: send)
+        case let .bubbleGum(v)?:
+            BubbleGumView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
+        case nil:
+            ProgressView().controlSize(.large)
+        }
+    }
+}
+
+/// "Next up": symbol, name, how to play and the seconds until GO.
+struct MinigameIntroCard: View {
+    let kind: MinigameKind
+    let number: Int
+    let secs: Int
+    @State private var appeared = false
+    @State private var wiggle = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let tint = Color(paletteIndex: kind.paletteIndex)
+        let ink = Color.readableText(onPaletteIndex: kind.paletteIndex)
+        VStack(spacing: 18) {
+            Text("MINIGAME \(number)")
+                .font(.headline.weight(.heavy))
+                .tracking(3)
+                .foregroundStyle(ink.opacity(0.85))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(ink.opacity(0.15), in: .capsule)
+            Image(systemName: kind.symbol)
+                .font(.system(size: 104, weight: .bold))
+                .foregroundStyle(ink)
+                .scaleEffect(appeared ? 1 : 0.3)
+                .rotationEffect(.degrees(wiggle ? 7 : -7))
+                .accessibilityHidden(true)
+            Text(kind.title)
+                .font(.system(size: 44, weight: .black))
+                .foregroundStyle(ink)
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+            Text(kind.howTo)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(ink.opacity(0.92))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if secs > 0 && secs <= 3 {
+                Text("\(secs)")
+                    .font(.system(size: 64, weight: .black))
+                    .foregroundStyle(ink)
+                    .contentTransition(.numericText(countsDown: true))
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .fontDesign(.rounded)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 36)
+        .frame(maxWidth: 640)
+        .background {
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
+                .fill(tint.gradient)
+                .shadow(color: tint.opacity(0.45), radius: 24, y: 10)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
+                .strokeBorder(.white.opacity(0.35), lineWidth: 2)
+        }
+        .scaleEffect(appeared ? 1 : 0.9)
+        .frame(maxHeight: .infinity)
+        .animation(.snappy, value: secs)
+        .accessibilityElement(children: .combine)
+        .onAppear {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { appeared = true }
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { wiggle = true }
+        }
+    }
+}
+
+/// Places, details and crumbs won.
+struct MinigameResults: View {
+    let panel: PartyBoard.MiniPanel
+    let players: [PlayerInfo]
+    let me: PlayerID
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                Label(panel.kind.title, systemImage: panel.kind.symbol)
+                    .font(.title.weight(.black))
+                    .padding(.top, 8)
+                GlassEffectContainer(spacing: 8) {
+                    VStack(spacing: 8) {
+                        ForEach(Array(panel.results.enumerated()), id: \.element.id) { index, line in
+                            ResultRow(line: line, player: partyPlayer(line.player, in: players), isMe: line.player == me,
+                                      delay: Double(index) * 0.1)
+                        }
+                    }
+                }
+            }
+            .fontDesign(.rounded)
+            .padding(.vertical, 8)
+        }
+        .scrollIndicators(.hidden)
+    }
+}
+
+private struct ResultRow: View {
+    let line: PartyBoard.MiniResultLine
+    let player: PlayerInfo
+    let isMe: Bool
+    let delay: Double
+    @State private var shown = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if let medal = StandingsFormatter.medal(forRank: line.place) {
+                MedalView(medal, size: 26)
+            } else {
+                Text(StandingsFormatter.ordinal(line.place))
+                    .font(.headline.weight(.heavy))
+                    .frame(width: 30)
+            }
+            PlayerAvatarView(player: player, size: 40)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(isMe ? "You" : player.name).font(.headline)
+                Text(line.detail).font(.subheadline).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 3) {
+                Text("+\(line.crumbs)").font(.title3.weight(.heavy)).monospacedDigit()
+                Image(systemName: "circle.grid.2x2.fill").foregroundStyle(PartyColors.crumb)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassEffect(isMe ? Glass.regular.tint(Color(player: player).opacity(0.35)) : Glass.regular,
+                     in: .rect(cornerRadius: AppTheme.Radius.card))
+        .opacity(shown ? 1 : 0)
+        .offset(x: shown ? 0 : 40)
+        .onAppear {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.75).delay(delay)) { shown = true }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+#endif
