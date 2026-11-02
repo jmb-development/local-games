@@ -18,7 +18,7 @@ final class RacingGameTests: XCTestCase {
 
     func testInitialGridAndTrackChoice() {
         let tracks = Set((1...200).map { Racing.initialState(players: .sample(2), seed: UInt64($0)).trackID })
-        XCTAssertTrue(tracks.isSuperset(of: [0, 1, 2]), "every classic gets picked by some seed")
+        XCTAssertTrue(tracks.isSuperset(of: RaceTracks.all.map(\.id)), "every classic gets picked by some seed")
         XCTAssertTrue(tracks.contains(where: \.isGenerated), "and so do generated circuits")
         let sim = GameSimulator<Racing>(playerCount: 6, seed: 5)
         let view = sim.publicView()
@@ -80,7 +80,7 @@ final class RacingGameTests: XCTestCase {
             try sim.send(.input(steer: 0.3, throttle: 1), as: a)
             try sim.step()
             let r = sim.racer(a)
-            XCTAssertLessThanOrEqual(abs(r.car.speed), RacePhysics.params.maxSpeed + 1e-9)
+            XCTAssertLessThanOrEqual(abs(r.car.speed), RaceKart.boostSpeed + 1e-9)
             let track = RaceTracks.track(sim.state.trackID)
             XCTAssertLessThanOrEqual(track.closestPoint(to: r.car.position).distance,
                                      track.halfWidth + RacePhysics.grassWidth + 1)
@@ -142,27 +142,106 @@ final class RacingGameTests: XCTestCase {
         XCTAssertEqual(out.car.speed, 0)
     }
 
-    func testCollisionsSeparateCarsAndSlowTheRammer() {
+    /// Two karts `gap` apart along x, A behind B, both facing +x.
+    private func bumpState(speedA: Double, speedB: Double, gap: Double = 12, sideways: Double = 0) -> Racing.State {
         var s = makeState(players: 2)
-        s.racers[0].car.position = Vec2(0, -520)
-        s.racers[0].car.heading = 0
-        s.racers[0].car.speed = 200
-        s.racers[1].car.position = Vec2(12, -520)
-        s.racers[1].car.heading = 0
-        s.racers[1].car.speed = 100
-        RaceSimulation.collide(&s)
-        let a = s.racers[0].car, b = s.racers[1].car
-        XCTAssertGreaterThanOrEqual(a.position.distance(to: b.position), RacePhysics.carRadius * 2 - 1e-9)
-        XCTAssertEqual(a.position.x, -5, accuracy: 1e-9, "equal mass: both move half the overlap")
-        XCTAssertEqual(b.position.x, 17, accuracy: 1e-9)
-        XCTAssertEqual(a.speed, 170, accuracy: 1e-9, "the car behind loses speed")
-        XCTAssertEqual(b.speed, 100, accuracy: 1e-9, "the car in front driving away keeps its speed")
-        // Finished cars are ghosts.
-        s.racers[1].car.position = Vec2(1, -520)
+        s.racers[0].car = CarState(position: Vec2(0, -520), heading: 0, speed: speedA)
+        s.racers[1].car = CarState(position: Vec2(gap, -520 + sideways), heading: 0, speed: speedB)
+        return s
+    }
+
+    /// Bumper karts (behaviour changed on purpose: before, the rammer just lost 15% and the kart in front was
+    /// untouched). A rear-end shunt passes momentum forward, separates the karts, wobbles both and buzzes both.
+    func testRearEndBumpPassesMomentumForward() {
+        var s = bumpState(speedA: 200, speedB: 100)
+        var effects: [GameEffect] = []
+        RaceSimulation.collide(&s, effects: &effects)
+        let a = s.racers[0], b = s.racers[1]
+        XCTAssertGreaterThanOrEqual(a.car.position.distance(to: b.car.position), RacePhysics.carRadius * 2 - 1e-9)
+        XCTAssertEqual(a.car.position.x, -5, accuracy: 1e-9, "equal mass: both move half the overlap")
+        XCTAssertEqual(b.car.position.x, 17, accuracy: 1e-9)
+        XCTAssertLessThan(a.car.speed, 170, "the kart behind loses speed")
+        XCTAssertGreaterThan(b.car.speed, 130, "the kart in front is shunted forward")
+        // Momentum (speed plus knockback along x) is shared, not created: elastic-ish, never more than before.
+        let total = a.car.speed + a.kart.push.x + b.car.speed + b.kart.push.x
+        XCTAssertEqual(total, 300, accuracy: 1, "equal masses keep the total momentum")
+        XCTAssertLessThan(a.kart.push.x, 0, "knocked back")
+        XCTAssertEqual(a.kart.wobble, RaceKart.wobbleSteps)
+        XCTAssertEqual(b.kart.wobble, RaceKart.wobbleSteps)
+        XCTAssertEqual(effects, [.haptic(.medium, players: [a.id, b.id])], "both drivers feel it")
+        // Straight after, a second touch doesn't buzz again.
+        s.racers[1].car.position = Vec2(a.car.position.x + 15, -520)
+        effects = []
+        RaceSimulation.collide(&s, effects: &effects)
+        XCTAssertEqual(effects, [])
+        // Finished karts are ghosts.
+        s.racers[1].car.position = Vec2(a.car.position.x + 1, -520)
         s.racers[1].finishTime = 50
-        let before = s.racers[0].car.position
-        RaceSimulation.collide(&s)
-        XCTAssertEqual(s.racers[0].car.position, before)
+        let before = s.racers[0]
+        RaceSimulation.collide(&s, effects: &effects)
+        XCTAssertEqual(s.racers[0], before)
+    }
+
+    /// The heavier (boosting, shielded, rocketing) kart wins the bump; a side-by-side rub shoves both apart
+    /// sideways; a Toaster Rocket spins out whatever it hits.
+    func testBoostedAndShieldedKartsWinBumpsAndRubsShoveSideways() {
+        func changes(_ setUp: (inout Racing.State) -> Void) -> (a: Double, b: Double) {
+            var s = bumpState(speedA: 180, speedB: 180, gap: 2, sideways: 0)
+            s.racers[1].car.heading = .pi   // head-on
+            setUp(&s)
+            var effects: [GameEffect] = []
+            RaceSimulation.collide(&s, effects: &effects)
+            return ((s.racers[0].car.velocity + s.racers[0].kart.push - Vec2(180, 0)).length,
+                    (s.racers[1].car.velocity + s.racers[1].kart.push - Vec2(-180, 0)).length)
+        }
+        let even = changes { _ in }
+        XCTAssertEqual(even.a, even.b, accuracy: 1e-6, "equal karts share the knock")
+        let boosted = changes { $0.racers[0].kart.boost = 10 }
+        XCTAssertLessThan(boosted.a, boosted.b * 0.7, "the boosting kart is knocked less")
+        let shielded = changes { $0.racers[1].shield = 100 }
+        XCTAssertLessThan(shielded.b, shielded.a * 0.6, "the shielded kart is knocked less")
+
+        var s = bumpState(speedA: 200, speedB: 200, gap: 0, sideways: 18)
+        var effects: [GameEffect] = []
+        RaceSimulation.collide(&s, effects: &effects)
+        XCTAssertLessThan(s.racers[0].kart.push.y, -10, "shoved to the left")
+        XCTAssertGreaterThan(s.racers[1].kart.push.y, 10, "shoved to the right")
+        XCTAssertEqual(s.racers[0].car.speed, 200, accuracy: 1e-9, "a rub doesn't stop anyone")
+
+        s = bumpState(speedA: 300, speedB: 150)
+        s.racers[0].kart.rocket = 30
+        RaceSimulation.collide(&s, effects: &effects)
+        XCTAssertEqual(s.racers[1].kart.spin, RaceKart.spinSteps, "the rocket spins out the kart it hits")
+        XCTAssertEqual(s.racers[0].kart.spin, 0)
+        XCTAssertGreaterThan(s.racers[0].car.speed, 250, "and barely slows")
+    }
+
+    /// Knockback is part of the shared physics: it carries the kart sideways, fades within half a second and
+    /// bounces off the outer wall.
+    func testKnockbackFadesAndBouncesOffTheWall() {
+        let course = RaceCourse.course(0)
+        let pose = course.track.pose(atDistance: 600)
+        var car = CarState(position: pose.position, heading: pose.heading, speed: 150)
+        var kart = KartState()
+        kart.push = Vec2(angle: pose.heading).perpendicular * 200
+        var seg: Int? = nil
+        var moved = 0.0
+        for _ in 0..<35 {
+            let before = car.position
+            let out = RacePhysics.step(car, kart: kart, input: CarInput(steer: 0, throttle: 1), course: course,
+                                       segment: seg, dt: Racing.dt)
+            moved += (out.car.position - before).dot(Vec2(angle: pose.heading).perpendicular)
+            car = out.car; kart = out.kart; seg = out.segment
+        }
+        XCTAssertGreaterThan(moved, 30, "shoved sideways")
+        XCTAssertEqual(kart.push, .zero, "and the knock has faded")
+        // Pushed hard at the wall: it bounces back instead of sticking.
+        let edge = course.track.pose(atDistance: 900, lateralOffset: course.track.halfWidth + RacePhysics.grassWidth - 15)
+        car = CarState(position: edge.position, heading: edge.heading, speed: 100)
+        kart = KartState()
+        kart.push = Vec2(angle: edge.heading).perpendicular * 250
+        let out = RacePhysics.step(car, kart: kart, input: .none, course: course, segment: nil, dt: Racing.dt)
+        XCTAssertLessThan(out.kart.push.dot(Vec2(angle: edge.heading).perpendicular), 0, "bounced back inward")
     }
 
     func testCarsOnTheGridNeverOverlap() throws {

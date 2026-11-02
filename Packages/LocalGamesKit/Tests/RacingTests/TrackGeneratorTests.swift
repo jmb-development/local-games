@@ -145,9 +145,9 @@ final class TrackGeneratorTests: XCTestCase {
         }
         XCTAssertEqual(RaceTrackID.classic(1).wireValue, 1)
         XCTAssertEqual(RaceTrackID.generated(seed: 0).wireValue, -1)
-        XCTAssertEqual(RaceTrackID.classic(4).wireValue, 1, "out-of-range classics wrap")
+        XCTAssertEqual(RaceTrackID.classic(13).wireValue, 1, "out-of-range classics wrap")
         XCTAssertEqual(RaceTrackID(wireValue: Int.min), .generated(seed: .max), "any integer decodes")
-        XCTAssertEqual(RaceTracks.info(RaceTrackID.classic(5)).id, 2)
+        XCTAssertEqual(RaceTracks.info(RaceTrackID.classic(14)).id, 2)
     }
 
     func testStateAndViewRoundTripWithAGeneratedTrack() throws {
@@ -167,8 +167,8 @@ final class TrackGeneratorTests: XCTestCase {
     func testMatchesMixClassicAndGeneratedTracks() {
         let picks = (1...400).map { Racing.initialState(players: .sample(2), seed: UInt64($0)).trackID }
         let classics = picks.filter { !$0.isGenerated }
-        XCTAssertEqual(Set(classics), [0, 1, 2])
-        XCTAssertTrue((60...140).contains(classics.count), "about one race in four on a classic: \(classics.count)")
+        XCTAssertEqual(Set(classics), Set(RaceTracks.all.map(\.id)), "every classic comes up")
+        XCTAssertTrue((160...240).contains(classics.count), "about half the races on a classic: \(classics.count)")
         let generated = picks.filter(\.isGenerated)
         XCTAssertGreaterThan(Set(generated).count, generated.count - 2, "generated circuits rarely repeat")
     }
