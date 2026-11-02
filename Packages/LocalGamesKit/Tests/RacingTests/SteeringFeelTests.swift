@@ -172,9 +172,13 @@ final class SteeringFeelTests: XCTestCase {
             let r = try HumanDriveRun.drive(trackID: info.id, seconds: 30, latency: 0.05, reaction: 0.2)
             print(String(format: "%@ (slow thumb, 50 ms latency): grass %.3f", info.name, r.offTrackFraction))
             XCTAssertFalse(r.hitWall, info.name)
-            // Flat out with no braking and late, all-or-nothing presses this driver clips some kerbs; it must not
-            // spend more than a sliver of the race on the grass.
-            XCTAssertLessThan(r.offTrackFraction, 0.05, info.name)
+            // Flat out with no braking and late, all-or-nothing presses this driver clips some kerbs (and its held
+            // turns drift, so it gets mini-boosts it never asked for); it must not spend more than a sliver of the
+            // race on the grass. The technical circuits (hairpins, chicanes, "Tricky") are meant to need a dab of
+            // brake, so the no-brake thumb gets a little more slack there.
+            let s = info.stats
+            let technical = s.hairpins > 0 || s.chicanes > 0 || s.difficulty >= TrackStats.trickyFrom
+            XCTAssertLessThan(r.offTrackFraction, technical ? 0.1 : 0.05, info.name)
         }
     }
 

@@ -5,12 +5,33 @@ import RealtimeKit
 /// The host's fixed-step race simulation (one call = one 1/30 s step). Pure and deterministic: iterates arrays
 /// only (never dictionaries), so two hosts fed the same seed and inputs produce identical states.
 extension Racing.Racer {
-    /// Still on the track and racing (not finished, not gone): only these cars bump each other.
+    /// Still on the track and racing (not finished, not gone): only these karts bump, pick up boxes and get hit.
     var collides: Bool { !hasLeft && finishTime == nil }
+
+    /// How heavy the kart is in a bump: boosting karts are heavier, shielded ones heavier still, and a Toaster
+    /// Rocket shoves everything aside.
+    var bumpMass: Double {
+        if kart.rocket > 0 { return 5 }
+        var m = 1.0
+        if shield > 0 { m *= 2 }
+        if kart.boost > 0 { m *= 1.6 }
+        return m
+    }
 }
 
 enum RaceSimulation {
-    static func step(_ s: inout Racing.State, track: Track, effects: inout [GameEffect]) {
+    /// Steps between two bump buzzes for the same kart.
+    static let bumpBuzzCooldown = 15
+    /// Karts closing faster than this (units/s) count as a real bump (wobble and a buzz).
+    static let bumpSpeed: Double = 35
+    /// Bounciness of a bump (0 = dead, 1 = perfectly elastic).
+    static let restitution: Double = 0.5
+    /// Sideways shove (units/s of knockback, before mass) every contact gets, so karts never grind together.
+    static let shove: Double = 55
+    /// Share of a bump's impulse along the kart's nose that changes its speed (the rest is knockback).
+    static let speedShare: Double = 0.7
+
+    static func step(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
         switch s.phase {
         case .finished:
             return
@@ -20,35 +41,49 @@ enum RaceSimulation {
             if s.countdownSteps <= 0 {
                 s.countdownSteps = 0
                 s.phase = .racing
+                // Holding the brake at "GO" primes a rocket start: let go straight away for a boost.
+                for i in s.racers.indices where !s.racers[i].hasLeft {
+                    let r = s.racers[i]
+                    if r.inputAge < Racing.inputTimeoutSteps && r.input.throttle < 0 {
+                        s.racers[i].kart.launch = RaceKart.launchWindowSteps
+                    }
+                }
                 effects.append(.haptic(.medium, players: []))
             }
         case .racing:
             s.raceSteps += 1
-            drive(&s, track: track)
-            collide(&s)
-            countLaps(&s, track: track, effects: &effects)
+            drive(&s, course: course)
+            collide(&s, effects: &effects)
+            RaceItems.step(&s, course: course, effects: &effects)
+            countLaps(&s, track: course.track, effects: &effects)
             checkEnd(&s, effects: &effects)
         }
     }
 
-    /// Moves every car with its latest input (neutral once it is a second old; finished cars coast).
-    static func drive(_ s: inout Racing.State, track: Track) {
+    /// Moves every kart with its latest input (neutral once it is a second old; finished karts coast).
+    static func drive(_ s: inout Racing.State, course: RaceCourse) {
         for i in s.racers.indices where !s.racers[i].hasLeft {
             var r = s.racers[i]
             if r.inputAge >= Racing.inputTimeoutSteps { r.input = .none }
             r.inputAge += 1
             let input = r.finishTime == nil ? r.input : .none
-            let out = RacePhysics.step(r.car, input: input, track: track, segment: r.segment, dt: Racing.dt)
+            let out = RacePhysics.step(r.car, kart: r.kart, input: input, course: course, segment: r.segment,
+                                       dt: Racing.dt)
             r.car = out.car
+            r.kart = out.kart
             r.segment = out.segment
             r.offTrack = out.offTrack
+            if r.bumpCooldown > 0 { r.bumpCooldown -= 1 }
             s.racers[i] = r
         }
     }
 
-    /// Equal-mass circle separation between racing cars. A car driving into another loses some speed.
-    /// Finished cars are ghosts so they never block the line.
-    static func collide(_ s: inout Racing.State) {
+    /// Bumper-kart contact between racing karts. Overlapping karts are pushed apart (the lighter one further) and
+    /// exchange momentum like bumper cars: the part of the impulse along a kart's nose changes its speed, the rest
+    /// becomes knockback that fades over a third of a second, and every contact adds a small sideways shove so
+    /// karts never grind together. A real bump makes both noses wobble and buzzes both phones. A Toaster Rocket
+    /// spins out whatever it hits (unless it is shielded). Finished karts are ghosts so they never block the line.
+    static func collide(_ s: inout Racing.State, effects: inout [GameEffect]) {
         let n = s.racers.count
         guard n > 1 else { return }
         let radius = RacePhysics.carRadius
@@ -56,15 +91,51 @@ enum RaceSimulation {
         for ia in 0..<(n - 1) where s.racers[ia].collides {
             for ib in (ia + 1)..<n where s.racers[ib].collides {
                 var pa = s.racers[ia].car.position, pb = s.racers[ib].car.position
-                guard let contact = Collision.resolveCircles(&pa, radiusA: radius, &pb, radiusB: radius),
+                let ma = s.racers[ia].bumpMass, mb = s.racers[ib].bumpMass
+                guard let contact = Collision.resolveCircles(&pa, radiusA: radius, massA: ma, &pb, radiusB: radius,
+                                                             massB: mb),
                       contact.depth > 0 else { continue }
                 s.racers[ia].car.position = pa
                 s.racers[ib].car.position = pb
-                // `normal` points from A to B: A is ramming if it moves along it, B if it moves against it.
-                if s.racers[ia].car.velocity.dot(contact.normal) > 0 { s.racers[ia].car.speed *= 0.85 }
-                if s.racers[ib].car.velocity.dot(contact.normal) < 0 { s.racers[ib].car.speed *= 0.85 }
+                // `normal` points from A to B.
+                let nrm = contact.normal
+                let va = s.racers[ia].car.velocity + s.racers[ia].kart.push
+                let vb = s.racers[ib].car.velocity + s.racers[ib].kart.push
+                let closing = (va - vb).dot(nrm)
+                if closing > 0 {
+                    let j = (1 + restitution) * closing / (1 / ma + 1 / mb)
+                    knock(&s.racers[ia], by: nrm * (-j / ma))
+                    knock(&s.racers[ib], by: nrm * (j / mb))
+                }
+                knock(&s.racers[ia], by: nrm * (-shove / ma), speedShare: 0)
+                knock(&s.racers[ib], by: nrm * (shove / mb), speedShare: 0)
+                guard closing > bumpSpeed else { continue }
+                var buzz: [PlayerID] = []
+                for (i, other) in [(ia, ib), (ib, ia)] {
+                    if s.racers[i].kart.rocket == 0 && s.racers[i].kart.spin == 0 {
+                        s.racers[i].kart.wobble = RaceKart.wobbleSteps
+                    }
+                    if s.racers[other].kart.rocket > 0 && s.racers[i].kart.rocket == 0 {
+                        RaceItems.hit(i, in: &s, effects: &effects)
+                    }
+                    if s.racers[i].bumpCooldown == 0 { buzz.append(s.racers[i].id) }
+                    s.racers[i].bumpCooldown = bumpBuzzCooldown
+                }
+                if !buzz.isEmpty { effects.append(.haptic(.medium, players: buzz)) }
             }
         }
+    }
+
+    /// Applies a velocity change `dv` to a kart: `speedShare` of the part along its nose changes its speed, the
+    /// rest goes into knockback.
+    static func knock(_ r: inout Racing.Racer, by dv: Vec2, speedShare share: Double = speedShare) {
+        let forward = r.car.forward
+        let along = dv.dot(forward)
+        r.car.speed = min(max(r.car.speed + along * share, -RacePhysics.params.maxReverseSpeed), RaceKart.topSpeed)
+        var push = r.kart.push + dv - forward * (along * share)
+        let length = push.length
+        if length > RaceKart.maxPush { push = push * (RaceKart.maxPush / length) }
+        r.kart.push = push.isFinite ? push : .zero
     }
 
     /// Updates progress and passes checkpoints in order; crossing the line after the last checkpoint completes a
@@ -106,6 +177,10 @@ enum RaceSimulation {
             return
         }
         r.finishTime = crossTime
+        // A finished kart is a ghost: it drops whatever it was holding and coasts.
+        r.item = nil
+        r.shield = 0
+        r.wantsItem = false
         s.finishers += 1
         effects.append(.haptic(.success, players: [r.id]))
         let name = Racing.name(r.id, in: s)

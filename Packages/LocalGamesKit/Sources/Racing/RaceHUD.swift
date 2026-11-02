@@ -24,6 +24,8 @@ struct RaceHUD: View {
 
     /// Clears the steer arrows and Brake at the bottom of the screen (see `RaceControls`).
     private static let aboveControls: CGFloat = 140
+    /// The same with the item button stacked above Brake.
+    private static let aboveControlsWithItems: CGFloat = 225
 
     var body: some View {
         let view = context.publicView
@@ -61,11 +63,11 @@ struct RaceHUD: View {
             Spacer()
             if view.phase == .countdown {
                 CountdownTip(tiltOn: tiltOn)
-                    .padding(.bottom, Self.aboveControls)
+                    .padding(.bottom, view.noItems == true ? Self.aboveControls : Self.aboveControlsWithItems)
                     .transition(.opacity)
             } else if let hint {
                 HintBubble(hint: hint)
-                    .padding(.bottom, Self.aboveControls)
+                    .padding(.bottom, view.noItems == true ? Self.aboveControls : Self.aboveControlsWithItems)
                     .transition(.opacity)
                     .id(hint)
             }
@@ -78,6 +80,10 @@ struct RaceHUD: View {
         .onChange(of: mine?.lap ?? 0) { old, new in
             guard new > old, new < view.laps else { return }
             showFlash(new == view.laps - 1 ? "Final lap!" : "Lap \(new + 1)!")
+        }
+        .onChange(of: mine?.item) { old, new in
+            guard old == nil, let new, view.phase == .racing else { return }
+            showFlash("Got \(new.name)!")
         }
         .onChange(of: mine?.place ?? 0) { old, new in
             guard view.phase == .racing, old > 0, new > 0, new < old, !context.isSolo, mine?.isFinished == false else { return }
@@ -269,19 +275,28 @@ private struct PlacePill: View {
     }
 }
 
-/// "Medium track", under the HUD while the lights count down.
+/// The circuit's name and how hard it is ("Toy Box Hairpins", "Medium track"), under the HUD while the lights
+/// count down.
 private struct TrackCard: View {
     let trackID: RaceTrackID
 
     var body: some View {
         let info = RaceTracks.info(trackID)
-        Label("\(info.stats.difficultyLabel) track", systemImage: info.symbol)
-            .font(.headline)
-            .fontDesign(.rounded)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
-            .accessibilityLabel(Text("\(info.name), \(info.stats.difficultyLabel.lowercased()) track"))
+        VStack(spacing: 2) {
+            Label(info.name, systemImage: info.symbol)
+                .font(.title3.weight(.heavy))
+            Text("\(info.stats.difficultyLabel) track")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+        .fontDesign(.rounded)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(info.name), \(info.stats.difficultyLabel.lowercased()) track"))
     }
 }
 
@@ -308,8 +323,11 @@ private struct CountdownTip: View {
         VStack(spacing: 2) {
             Text(tiltOn ? "Tilt your phone to steer" : "Hold the arrows to steer")
                 .font(.headline)
-            Text("Car drives itself — hold Brake to slow down")
+            Text("Kart drives itself — hold Brake to slow down")
                 .font(.subheadline.weight(.semibold))
+            Text("Hold Brake now and let go at GO for a rocket start!")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
         }
         .fontDesign(.rounded)
         .multilineTextAlignment(.center)

@@ -5,7 +5,7 @@ import RealtimeKit
 
 final class TrackTests: XCTestCase {
     func testEveryTrackIsSane() {
-        XCTAssertEqual(RaceTracks.count, 3)
+        XCTAssertEqual(RaceTracks.count, 12)
         for info in RaceTracks.all {
             let track = info.track
             let pts = track.centerline.points
@@ -22,8 +22,33 @@ final class TrackTests: XCTestCase {
             XCTAssertNotNil(track.bounds)
         }
         // Out-of-range ids wrap rather than crash.
-        XCTAssertEqual(RaceTracks.info(-1).id, 2)
-        XCTAssertEqual(RaceTracks.info(4).id, 1)
+        XCTAssertEqual(RaceTracks.info(-1).id, 11)
+        XCTAssertEqual(RaceTracks.info(13).id, 1)
+    }
+
+    /// Every classic passes the same geometry rules as a generated circuit (`RaceTracks.violations(of:)`), has
+    /// its own name, symbol and look, and the set covers easy, medium and tricky circuits.
+    func testEveryClassicValidatesAndIsDistinct() {
+        XCTAssertGreaterThanOrEqual(RaceTracks.count, 12)
+        for (i, info) in RaceTracks.all.enumerated() {
+            XCTAssertEqual(info.id, .classic(i))
+            XCTAssertEqual(RaceTracks.violations(of: info), [], info.name)
+            print(TrackGeneratorTests.describe(info))
+        }
+        XCTAssertEqual(Set(RaceTracks.all.map(\.name)).count, RaceTracks.count, "unique names")
+        XCTAssertEqual(Set(RaceTracks.all.map(\.symbol)).count, RaceTracks.count, "unique symbols")
+        XCTAssertEqual(Set(RaceTracks.all.map(\.theme)).count, RaceTracks.count, "unique looks")
+        let labels = Set(RaceTracks.all.map(\.stats.difficultyLabel))
+        XCTAssertEqual(labels, ["Easy", "Medium", "Tricky"], "a spread of difficulty")
+        // Fast sweepers, technical hairpins and long straights are all represented.
+        XCTAssertTrue(RaceTracks.all.contains { $0.stats.hairpins >= 2 })
+        XCTAssertTrue(RaceTracks.all.contains { $0.stats.longestStraight >= 1200 })
+        XCTAssertTrue(RaceTracks.all.contains { $0.stats.sweepers >= 4 })
+        // The filleted builder is deterministic and starts on the first edge.
+        let layout = RaceTracks.Layouts.toyBox
+        XCTAssertEqual(RaceTracks.filleted(layout.corners, radii: layout.radii, start: layout.start),
+                       RaceTracks.filleted(layout.corners, radii: layout.radii, start: layout.start))
+        XCTAssertEqual(RaceTracks.track(4).centerline.points[0], Vec2(-800 + 1300 * 0.4, -800))
     }
 
     /// Parts of the lap that are far apart along the road must also be far apart in space, so the invisible wall
