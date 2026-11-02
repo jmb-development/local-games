@@ -1,0 +1,402 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+/// Decides when to send controls (phones and bots): at once when the stick moves or Bonk is pressed, and at least
+/// every `heartbeat` seconds otherwise (the host treats a second of silence as "hands off"). Every send carries a
+/// new `seq` and the running Bonk counter, so a dropped packet loses nothing: the next one repeats the count.
+public struct BumperInputSender: Sendable {
+    public static let heartbeat: Double = 0.1
+    /// The stick is sent in steps of this size (tiny thumb wobbles don't flood the network).
+    public static let quantum: Double = 0.05
+
+    public private(set) var seq = 0
+    /// Bonk presses so far (never decreases).
+    public private(set) var dashCount = 0
+    public private(set) var lastStick: Vec2?
+    public private(set) var lastTime: Double = -.infinity
+
+    public init() {}
+
+    /// The stick as it goes on the wire: finite, length ≤ 1, quantised.
+    public static func wireStick(_ stick: Vec2) -> Vec2 {
+        guard stick.isFinite else { return .zero }
+        let s = stick.clamped(length: 1)
+        func q(_ v: Double) -> Double {
+            let r = (v / quantum).rounded() * quantum
+            return r == 0 ? 0 : (r * 100).rounded() / 100
+        }
+        return Vec2(q(s.x), q(s.y)).clamped(length: 1)
+    }
+
+    /// The action to send for `stick` at `now` (plus a Bonk press when `dash`), or `nil` when nothing needs sending.
+    public mutating func action(stick: Vec2, dash: Bool, at now: Double) -> Bumper.Action? {
+        let wire = Self.wireStick(stick)
+        if dash { dashCount += 1 }
+        let changed = lastStick.map { $0 != wire } ?? true
+        guard dash || changed || now - lastTime >= Self.heartbeat else { return nil }
+        lastStick = wire
+        lastTime = now
+        seq += 1
+        return .input(x: wire.x, y: wire.y, dash: dashCount, seq: seq)
+    }
+}
+
+/// The floating thumb stick: wherever the thumb lands is the stick's centre; dragging away from it pushes.
+/// Points in screen space (y down), which is also the arena's world orientation.
+public enum Joystick {
+    /// Drag distance (points) for a full push.
+    public static let travel: Double = 60
+    /// Pushes shorter than this share of `travel` count as no push.
+    public static let deadZone: Double = 0.12
+
+    /// The stick (length 0…1) for a thumb at `touch` on a stick centred at `origin`. Past the dead zone the push
+    /// is rescaled so it starts from 0 smoothly.
+    public static func vector(origin: Vec2, touch: Vec2, travel: Double = travel) -> Vec2 {
+        guard origin.isFinite, touch.isFinite, travel > 0 else { return .zero }
+        let d = (touch - origin) / travel
+        let len = d.length
+        guard len > deadZone else { return .zero }
+        let strength = (min(len, 1) - deadZone) / (1 - deadZone)
+        return d / len * strength
+    }
+
+    /// The stick's centre after the thumb moved to `touch`: it trails the thumb when dragged past full travel, so
+    /// reversing direction responds at once instead of first crossing the whole ring.
+    public static func followedOrigin(origin: Vec2, touch: Vec2, travel: Double = travel) -> Vec2 {
+        let d = touch - origin
+        let len = d.length
+        guard len > travel, len.isFinite else { return origin }
+        return touch - d / len * travel
+    }
+}
+
+/// World ↔ screen mapping for the arena: a fixed top-down camera (no rotation, world y down like the screen) that
+/// fits the whole pan across the screen's width, a little above the middle so thumbs never cover it.
+public enum BumperCamera {
+    /// World units kept visible around the pan's surface (its rim).
+    public static let margin: Double = 26
+    /// Where the pan's centre sits, as a fraction of the view's height.
+    public static let centerHeight: Double = 0.42
+    /// Largest share of the view's height the pan may take.
+    public static let maxHeightShare: Double = 0.62
+
+    /// Points per world unit.
+    public static func scale(viewSize: Vec2) -> Double {
+        let span = 2 * (Bumper.panRadius + margin)
+        guard viewSize.x > 0, viewSize.y > 0 else { return 1 }
+        return min(viewSize.x / span, viewSize.y * maxHeightShare / span)
+    }
+
+    /// Screen position of the pan's centre.
+    public static func center(viewSize: Vec2) -> Vec2 { Vec2(viewSize.x / 2, viewSize.y * centerHeight) }
+
+    /// Screen position of world point `p`.
+    public static func toScreen(_ p: Vec2, viewSize: Vec2) -> Vec2 {
+        center(viewSize: viewSize) + p * scale(viewSize: viewSize)
+    }
+}
+
+/// Interpolation between two snapshots (pucks matched by id).
+public enum BumperInterpolation {
+    /// Pucks that moved further than this between snapshots (a new round's line-up) are not blended.
+    public static let teleportDistance: Double = 150
+
+    public static func interpolate(_ a: Bumper.PublicView, _ b: Bumper.PublicView, _ t: Double) -> Bumper.PublicView {
+        var out = b
+        out.radius = Easing.lerp(a.radius, b.radius, t)
+        out.pucks = b.pucks.map { pb in
+            guard let pa = a.pucks.first(where: { $0.id == pb.id }),
+                  pa.position.distance(to: pb.position) < teleportDistance else { return pb }
+            var p = pb
+            p.x = Easing.lerp(pa.x, pb.x, t)
+            p.y = Easing.lerp(pa.y, pb.y, t)
+            p.vx = Easing.lerp(pa.vx, pb.vx, t)
+            p.vy = Easing.lerp(pa.vy, pb.vy, t)
+            p.heading = AngleMath.lerpAngle(pa.heading, pb.heading, t)
+            if let fb = pb.fall { p.fall = Easing.lerp(pa.fall ?? 0, fb, t) }
+            return p
+        }
+        return out
+    }
+}
+
+/// Client-side prediction of the local player's puck so the stick feels immediate over FaceTime (50–150 ms).
+///
+/// Every input the phone sends is recorded with its local time. A snapshot shows the host's puck as it was with
+/// inputs up to about one round trip ago, so on each snapshot the predictor re-runs `BumperPhysics.move` (the
+/// host's own single-puck motion) over the last RTT with the inputs held then, plus any Bonk the host has not
+/// processed yet (from the private view's `dashAck`). Hits from other pucks are not predicted: they arrive with
+/// the next snapshot, and the jump is blended out (or snapped, when large).
+public struct PuckPredictor {
+    struct Sent: Hashable, Sendable {
+        var seq: Int
+        var time: Double
+        var stick: Vec2
+    }
+
+    struct Press: Hashable, Sendable {
+        var count: Int
+        var time: Double
+        /// False when the local cooldown said Bonk wasn't ready (the host may still fire it from its buffer).
+        var predicted: Bool
+    }
+
+    /// Longest re-simulation window (seconds).
+    public static let maxLead: Double = 0.3
+    public static let defaultRTT: Double = 0.1
+    /// Visual corrections larger than this snap instead of blending (a big hit landed).
+    public static let snapDistance: Double = 90
+    /// Rate (1/s) at which a visual correction blends out.
+    public static let correctionRate: Double = 12
+    public static let historySpan: Double = 1.5
+
+    private(set) var history: [Sent] = []
+    private(set) var presses: [Press] = []
+    public private(set) var rtt: Double = PuckPredictor.defaultRTT
+    private var rttSamples: [Double] = []
+    private var lastAck = 0
+    /// Predicted puck at `stateTime`.
+    public private(set) var position: Vec2?
+    public private(set) var velocity: Vec2 = .zero
+    public private(set) var stateTime: Double = 0
+    /// Visual correction still to blend out.
+    public private(set) var offset: Vec2 = .zero
+    private var lastDecay: Double?
+    private var butter: Vec2 = Vec2(1e6, 1e6)
+    private var heavy = false
+
+    public init() {}
+
+    public var isActive: Bool { position != nil }
+
+    public mutating func reset() {
+        position = nil
+        velocity = .zero
+        offset = .zero
+        lastDecay = nil
+        presses.removeAll()
+    }
+
+    /// An input about to be sent.
+    public mutating func record(stick: Vec2, seq: Int, at time: Double) {
+        history.append(Sent(seq: seq, time: time, stick: stick))
+        history.removeAll { $0.time < time - Self.historySpan }
+    }
+
+    /// A Bonk press about to be sent (counter value `count`); `predicted` when the local cooldown says it fires.
+    public mutating func recordPress(count: Int, predicted: Bool, at time: Double) {
+        presses.append(Press(count: count, time: time, predicted: predicted))
+        presses.removeAll { $0.time < time - Self.historySpan }
+    }
+
+    /// The host has seen inputs up to `ack`: one round-trip sample when it is new.
+    public mutating func acknowledge(_ ack: Int, at time: Double) {
+        guard ack > lastAck else {
+            if ack < lastAck { lastAck = ack }   // a restarted sequence
+            return
+        }
+        lastAck = ack
+        guard let sent = history.first(where: { $0.seq == ack }) else { return }
+        rttSamples.append(time - sent.time)
+        if rttSamples.count > 12 { rttSamples.removeFirst(rttSamples.count - 12) }
+        rtt = min(max(rttSamples.min() ?? Self.defaultRTT, 0.01), Self.maxLead)
+    }
+
+    /// The stick held at `time`.
+    func stick(at time: Double) -> Vec2 {
+        history.last(where: { $0.time <= time })?.stick ?? .zero
+    }
+
+    /// Runs the puck from `t0` to `t1` with the recorded sticks; applies predicted presses in `dashes` on the way.
+    private func simulate(_ p: inout Vec2, _ v: inout Vec2, from t0: Double, to t1: Double, dashes: [Press],
+                          dashingUntil: inout Double) {
+        var t = t0
+        var pending = dashes.sorted { $0.time < $1.time }
+        var guardSteps = 0
+        while t < t1 - 1e-9, guardSteps < 64 {
+            guardSteps += 1
+            let h = min(Bumper.dt, t1 - t)
+            let s = stick(at: t)
+            while let first = pending.first, first.time <= t + h {
+                pending.removeFirst()
+                let dir = BumperPhysics.dashDirection(stick: s, velocity: v, heading: v.angle)
+                v += dir * Bumper.dashBoost
+                dashingUntil = max(t, first.time) + Double(Bumper.dashSteps) * Bumper.dt
+            }
+            let c = BumperPhysics.Conditions(onButter: BumperPhysics.isOnButter(p, butter: butter), heavy: heavy,
+                                             dashing: t < dashingUntil)
+            BumperPhysics.move(position: &p, velocity: &v, stick: s, conditions: c, dt: h)
+            t += h
+        }
+    }
+
+    private var dashingUntil: Double = -.infinity
+
+    /// A snapshot of my puck arrived at `time`: re-predict from it.
+    public mutating func reconcile(position server: Vec2, velocity serverVelocity: Vec2, dashAck: Int, butter: Vec2,
+                                   heavy: Bool, at time: Double) {
+        self.butter = butter
+        self.heavy = heavy
+        let start = time - rtt
+        var p = server, v = serverVelocity
+        // Presses the host has not processed yet, fired where they happened (or at the window start if older).
+        let unapplied = presses.filter { $0.count > dashAck && $0.predicted }.map { press -> Press in
+            var copy = press
+            copy.time = max(press.time, start)
+            return copy
+        }
+        presses.removeAll { $0.count <= dashAck }
+        var until = -Double.infinity
+        simulate(&p, &v, from: start, to: time, dashes: unapplied, dashingUntil: &until)
+        if let old = position {
+            // Bring the old prediction to the same moment, then keep its drawn position for continuity.
+            var oldP = old, oldV = velocity, oldUntil = dashingUntil
+            if stateTime < time { simulate(&oldP, &oldV, from: stateTime, to: time, dashes: [], dashingUntil: &oldUntil) }
+            let jump = oldP + offset - p
+            offset = jump.length > Self.snapDistance ? .zero : jump
+        } else {
+            offset = .zero
+        }
+        position = p
+        velocity = v
+        dashingUntil = until
+        stateTime = time
+        // A press made after the snapshot's window is already in flight: it stays in `presses` for the next one.
+    }
+
+    /// A local Bonk the player just pressed: show it at once (if predicted).
+    public mutating func applyPress(at time: Double) {
+        guard var p = position else { return }
+        var v = velocity
+        var until = dashingUntil
+        if stateTime < time { simulate(&p, &v, from: stateTime, to: time, dashes: [], dashingUntil: &until) }
+        let dir = BumperPhysics.dashDirection(stick: stick(at: time), velocity: v, heading: v.angle)
+        v += dir * Bumper.dashBoost
+        position = p
+        velocity = v
+        dashingUntil = time + Double(Bumper.dashSteps) * Bumper.dt
+        stateTime = max(stateTime, time)
+    }
+
+    /// Moves the prediction forward to `time` and returns where to draw my puck.
+    public mutating func render(at time: Double) -> Vec2? {
+        guard var p = position else { return nil }
+        if time > stateTime {
+            var v = velocity, until = dashingUntil
+            simulate(&p, &v, from: stateTime, to: time, dashes: [], dashingUntil: &until)
+            position = p
+            velocity = v
+            dashingUntil = until
+            stateTime = time
+        }
+        let dt = min(max(time - (lastDecay ?? time), 0), 0.1)
+        lastDecay = time
+        offset *= exp(-Self.correctionRate * dt)
+        return p + offset
+    }
+}
+
+/// What to draw this frame.
+public struct BumperFrame {
+    /// Snapshot to draw: others interpolated ~100 ms behind, my puck predicted at "now".
+    public var view: Bumper.PublicView
+    /// The newest snapshot (HUD numbers that should never lag).
+    public var latest: Bumper.PublicView
+    /// Bonk recharge still to go: 1 just used … 0 ready.
+    public var cooldown: Double
+}
+
+/// Everything the arena screen keeps between frames: snapshot buffer, my puck's prediction, input sending and
+/// the Bonk cooldown. A plain class (not observable) so the view can use it inside `TimelineView`/`Canvas`
+/// without triggering SwiftUI updates. Feed it with one clock for receiving, sending and drawing.
+public final class BumperClient {
+    public let me: PlayerID
+    public private(set) var buffer = SnapshotBuffer<Bumper.PublicView>(capacity: 32, delay: 0.1,
+                                                                        tickInterval: Bumper.dt)
+    public private(set) var predictor = PuckPredictor()
+    public private(set) var sender = BumperInputSender()
+    /// Local time when Bonk is ready again.
+    public private(set) var cooldownEnd: Double = 0
+    /// Ignore the host's "ready" until this time after a local press (its snapshot may predate the press).
+    private var trustLocalCooldownUntil: Double = 0
+    private var latestStick: Vec2 = .zero
+
+    public init(me: PlayerID) { self.me = me }
+
+    public static var cooldownSeconds: Double { Double(Bumper.dashCooldownSteps) * Bumper.dt }
+
+    /// Both views of one host update arrived (private first: its ack and dash ack describe the same moment).
+    public func receive(_ view: Bumper.PublicView, _ priv: Bumper.PrivateView, at time: Double) {
+        if let latest = buffer.latest, view.tick < latest.tick - 300 {
+            buffer.removeAll()   // a new match restarted the step counter
+            predictor.reset()
+        }
+        predictor.acknowledge(priv.ack, at: time)
+        if time >= trustLocalCooldownUntil || priv.cooldown > 0 {
+            cooldownEnd = time + priv.cooldown
+        }
+        guard buffer.insert(view, tick: view.tick, receivedAt: time) else { return }
+        if view.phase == .fight, let mine = view.puck(me), mine.isActive {
+            predictor.reconcile(position: mine.position, velocity: mine.velocity, dashAck: priv.dashAck,
+                                butter: view.butter, heavy: mine.effect == .iron, at: time)
+        } else {
+            predictor.reset()
+        }
+    }
+
+    /// The action to send for the stick held at `time`, or `nil` when nothing needs sending yet. Call it on every
+    /// stick change and from a ~30 Hz loop.
+    public func input(stick: Vec2, at time: Double) -> Bumper.Action? {
+        latestStick = BumperInputSender.wireStick(stick)
+        guard let action = sender.action(stick: stick, dash: false, at: time) else { return nil }
+        predictor.record(stick: latestStick, seq: sender.seq, at: time)
+        return action
+    }
+
+    /// A Bonk press: always returns the action to send now.
+    public func dash(stick: Vec2, at time: Double) -> Bumper.Action {
+        latestStick = BumperInputSender.wireStick(stick)
+        let ready = isReady(at: time)
+        let action = sender.action(stick: stick, dash: true, at: time)!
+        predictor.record(stick: latestStick, seq: sender.seq, at: time)
+        predictor.recordPress(count: sender.dashCount, predicted: ready && predictor.isActive, at: time)
+        if ready, let latest = buffer.latestSnapshot, latest.phase == .fight {
+            predictor.applyPress(at: time)
+            cooldownEnd = time + Self.cooldownSeconds
+            trustLocalCooldownUntil = time + predictor.rtt + 0.15
+        }
+        return action
+    }
+
+    /// True when Bonk looks ready at `time` (the host buffers a press made just before it is).
+    public func isReady(at time: Double) -> Bool {
+        cooldownEnd - time <= Double(Bumper.dashBufferSteps) * Bumper.dt * 0.5
+    }
+
+    /// Bonk recharge still to go at `time`: 1 just used … 0 ready.
+    public func cooldownFraction(at time: Double) -> Double {
+        min(max((cooldownEnd - time) / Self.cooldownSeconds, 0), 1)
+    }
+
+    /// The frame to draw at local time `time`.
+    public func frame(at time: Double) -> BumperFrame? {
+        guard let latest = buffer.latestSnapshot else { return nil }
+        var view = buffer.sample(renderTime: time, interpolate: BumperInterpolation.interpolate) ?? latest
+        view.phase = latest.phase
+        view.roundWinner = latest.roundWinner
+        view.matchDecided = latest.matchDecided
+        if let i = view.pucks.firstIndex(where: { $0.id == me }) {
+            if predictor.isActive, latest.phase == .fight, let p = predictor.render(at: time) {
+                view.pucks[i].x = p.x
+                view.pucks[i].y = p.y
+                view.pucks[i].vx = predictor.velocity.x
+                view.pucks[i].vy = predictor.velocity.y
+                if latestStick.length > 0.2 { view.pucks[i].heading = latestStick.angle }
+            } else if let mine = latest.puck(me) {
+                view.pucks[i] = mine   // no prediction: the freshest snapshot, never the delayed one
+            }
+        }
+        return BumperFrame(view: view, latest: latest, cooldown: cooldownFraction(at: time))
+    }
+}

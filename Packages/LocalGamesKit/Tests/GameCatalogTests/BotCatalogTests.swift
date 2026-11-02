@@ -6,7 +6,7 @@ import AppUI
 /// Computer-opponent coverage across the catalog.
 final class BotCatalogTests: XCTestCase {
     /// Games that must offer computer opponents. Add a game's id here when its bot lands.
-    static let gamesWithBots: Set<String> = ["tic-tac-toe", "chess", "memory-match", "reflex", "racing", "crazy-eights", "cheat", "werewolf", "hold-em", "minefield"]
+    static let gamesWithBots: Set<String> = ["tic-tac-toe", "chess", "memory-match", "reflex", "racing", "crazy-eights", "cheat", "werewolf", "hold-em", "minefield", "bumper", "splat-pack", "party-board"]
 
     func testEveryGameThatShouldHaveBotsDoes() {
         let withBots = Set(GameCatalog.all.filter(\.supportsBots).map(\.id))
