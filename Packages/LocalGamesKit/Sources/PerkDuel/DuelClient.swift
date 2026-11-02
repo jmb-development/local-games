@@ -1,0 +1,164 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+/// Decides when to send controls: at once on a change, and at least every `heartbeat` seconds otherwise (the
+/// host treats a second of silence as hands off). Numbers every send.
+public struct DuelInputSender: Sendable {
+    public static let heartbeat: Double = 0.1
+    public private(set) var lastSent: PerkDuel.DuelInput?
+    public private(set) var lastTime: Double = -.infinity
+    public private(set) var seq = 0
+
+    public init() {}
+
+    /// The action to send for `input` at `now`, or nil when nothing needs sending yet.
+    public mutating func action(for input: PerkDuel.DuelInput, at now: Double) -> PerkDuel.Action? {
+        let changed: Bool
+        if let last = lastSent {
+            changed = last.fire != input.fire || last.dodges != input.dodges
+                || abs(last.mx - input.mx) > 0.03 || abs(last.my - input.my) > 0.03
+                || abs(last.ax - input.ax) > 0.02 || abs(last.ay - input.ay) > 0.02
+        } else {
+            changed = true
+        }
+        guard changed || now - lastTime >= Self.heartbeat else { return nil }
+        lastSent = input
+        lastTime = now
+        seq += 1
+        return .input(input, seq: seq)
+    }
+}
+
+/// Everything the duel screen keeps between frames on a phone: the snapshot buffer (other fighters and peas are
+/// drawn ~100 ms in the past, smoothly), my own fighter predicted from my stick so movement feels instant, and the
+/// input sender. A plain class so the view can mutate it inside `TimelineView` without SwiftUI updates.
+public final class DuelClient {
+    public let me: PlayerID
+    public private(set) var buffer = SnapshotBuffer<PerkDuel.PublicView>(capacity: 32, delay: 0.1,
+                                                                         tickInterval: PerkDuel.Tuning.dt)
+    public private(set) var sender = DuelInputSender()
+    /// Dodge presses so far (sent in every input; each increase rolls once).
+    public private(set) var dodges = 0
+    /// The stick, length 0...1.
+    public var move: Vec2 = .zero
+    /// Where I'm aiming (nil = leave the aim as it is).
+    public var aim: Vec2?
+    public var fire = false
+    private var predicted: Vec2?
+    private var lastFrame: Double?
+
+    /// How far ahead of the newest snapshot my own fighter is drawn (about half a round trip plus the buffer).
+    public static let lead: Double = 0.1
+    /// How quickly the prediction leans toward the host's position (per second).
+    public static let correction: Double = 5
+    /// Further off than this, the prediction snaps to the host's position.
+    public static let snapDistance: Double = 50
+
+    public init(me: PlayerID) { self.me = me }
+
+    public var latest: PerkDuel.PublicView? { buffer.latestSnapshot }
+
+    /// A new snapshot arrived at local time `time`.
+    public func receive(_ view: PerkDuel.PublicView, at time: Double) {
+        if let newest = buffer.latest, view.tick < newest.tick - 300 {
+            buffer.removeAll()   // a new match restarted the step counter
+            predicted = nil
+        }
+        buffer.insert(view, tick: view.tick, receivedAt: time)
+    }
+
+    public func pressDodge() { dodges += 1 }
+
+    /// The controls to send now, or nil. Call on every control change and from a ~30 Hz loop.
+    public func action(at time: Double) -> PerkDuel.Action? {
+        sender.action(for: PerkDuel.DuelInput(move: move.clamped(length: 1), aim: aim ?? .zero, fire: fire,
+                                              dodges: dodges), at: time)
+    }
+
+    /// The scene to draw at local time `time`: interpolated snapshot with my fighter predicted and my aim
+    /// shown as I hold it.
+    public func frame(at time: Double) -> PerkDuel.PublicView? {
+        guard let latest = buffer.latestSnapshot else { return nil }
+        var view = buffer.sample(renderTime: time, interpolate: PerkDuel.interpolate) ?? latest
+        view.phase = latest.phase
+        let dt = min(max(time - (lastFrame ?? time), 0), 0.1)
+        lastFrame = time
+        guard let idx = view.fighters.firstIndex(where: { $0.id == me }), let mine = latest.fighter(me) else {
+            predicted = nil
+            return view
+        }
+        if mine.alive && latest.phase == .combat && view.round == latest.round {
+            let stats = PerkDuel.Stats(perks: mine.perks)
+            let target = mine.position + mine.velocity * Self.lead
+            var p = predicted ?? mine.position
+            if mine.isDodging || p.distance(to: target) > Self.snapDistance {
+                p = target
+            } else {
+                let speed = stats.speed * (mine.isSlowed ? PerkDuel.Tuning.slowFactor : 1)
+                p += move.clamped(length: 1) * (speed * dt)
+                p += (target - p) * min(1, Self.correction * dt)
+            }
+            PerkDuel.Arena.resolve(&p, radius: stats.radius, obstacles: latest.obstacles)
+            predicted = p
+            view.fighters[idx].x = p.x
+            view.fighters[idx].y = p.y
+        } else {
+            predicted = nil
+            if view.round == latest.round {
+                view.fighters[idx].x = mine.x
+                view.fighters[idx].y = mine.y
+            }
+        }
+        if let aim, aim.lengthSquared > 1e-6, mine.alive { view.fighters[idx].aim = aim.angle }
+        return view
+    }
+}
+
+extension PerkDuel {
+    /// The rival auto-aim locks onto: the nearest one standing that `me` can see (or the nearest at all when
+    /// none is in sight).
+    public static func autoAimTarget(_ view: PublicView, me: PlayerID, from position: Vec2? = nil) -> FighterView? {
+        guard let mine = view.fighter(me) else { return nil }
+        let pos = position ?? mine.position
+        let obstacles = view.obstacles
+        let rivals = view.fighters.filter { $0.id != me && $0.alive }
+        let visible = rivals.filter { Arena.clearLine(pos, $0.position, inflate: 2, obstacles: obstacles) }
+        let pool = visible.isEmpty ? rivals : visible
+        return pool.min { $0.position.distanceSquared(to: pos) < $1.position.distanceSquared(to: pos) }
+    }
+
+    /// True when auto-flick should fire: a rival is in plain sight and in range.
+    public static func autoFlickReady(_ view: PublicView, me: PlayerID, from position: Vec2? = nil) -> Bool {
+        guard let mine = view.fighter(me), let target = autoAimTarget(view, me: me, from: position) else { return false }
+        let pos = position ?? mine.position
+        let stats = Stats(perks: mine.perks)
+        guard Arena.clearLine(pos, target.position, inflate: 2, obstacles: view.obstacles) else { return false }
+        return target.position.distance(to: pos) < stats.shotSpeed * stats.shotLife * 0.9
+    }
+
+    /// Short text for the banner over the table.
+    public static func statusText(_ view: PublicView, me: PlayerID, names: (PlayerID) -> String) -> String {
+        switch view.phase {
+        case .countdown:
+            return "Round \(view.round) — get ready!"
+        case .combat:
+            if let mine = view.fighter(me), !mine.alive { return "Splatted! Watch the others finish." }
+            if view.roundTime >= Tuning.zoneEnd { return "Everyone's wilting — finish it!" }
+            if view.zone != nil { return "The tablecloth is folding in — stay in the circle!" }
+            return "Round \(view.round)"
+        case .roundOver:
+            guard let w = view.roundWinner else { return "Splat-tie! Nobody wins this round." }
+            return w == me ? "You win the round!" : "\(names(w)) wins the round!"
+        case .picking:
+            if let mine = view.fighter(me) {
+                if mine.isChoosing { return "Pick a perk!" }
+                if mine.hasPicked { return "Waiting for the others to pick…" }
+            }
+            return "The others are picking perks…"
+        case .matchOver, .finished:
+            guard let w = view.matchWinner else { return "Match over" }
+            return w == me ? "You take the table!" : "\(names(w)) takes the table!"
+        }
+    }
+}
