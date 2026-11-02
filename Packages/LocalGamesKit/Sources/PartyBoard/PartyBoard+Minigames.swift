@@ -1,0 +1,112 @@
+import Foundation
+import GameCore
+
+extension PartyBoard {
+    // MARK: - Minigame flow
+    //
+    // intro card (`miniIntroSeconds`) → play (the game's `duration`, plus `lateInputGrace` for games measured on
+    // the phones; it ends early when `isFinished`) → results (`miniResultsSeconds`, placement pays crumbs) →
+    // a bake-off on bake-off rounds, else the next round.
+
+    /// Draws the next minigame: the bag is a shuffled pool used up without repeats, then refilled (never
+    /// starting the new bag with the game just played).
+    static func drawMinigame(_ state: inout State) -> MinigameKind {
+        if state.miniBag.isEmpty {
+            var bag = state.rng.shuffled(MinigameKind.allCases)
+            if let last = state.mini?.kind, bag.first == last, bag.count > 1 { bag.swapAt(0, bag.count - 1) }
+            state.miniBag = bag
+        }
+        return state.miniBag.removeFirst()
+    }
+
+    static func startMinigame(_ state: inout State) -> [GameEffect] {
+        let kind = drawMinigame(&state)
+        state.turn = nil
+        state.path = []
+        state.miniSeq += 1
+        state.miniResults = []
+        state.mini = MiniState(kind: kind, players: state.active, rng: &state.rng)
+        setPhase(&state, .miniIntro, for: miniIntroSeconds)
+        return []
+    }
+
+    static func startMinigamePlay(_ state: inout State) {
+        guard let mini = state.mini else { return }
+        state.miniStart = state.clock
+        let grace = mini.kind.isRealtime ? 0 : lateInputGrace
+        setPhase(&state, .miniPlay, for: mini.game.duration + grace)
+    }
+
+    static func tickMinigame(_ state: inout State, dt: TimeInterval) -> [GameEffect] {
+        guard state.mini != nil else { return endMinigame(&state) }
+        let elapsed = state.clock - state.miniStart
+        if state.mini?.kind.isRealtime == true {
+            // Sub-step long ticks so fast bodies don't tunnel through each other.
+            let steps = max(1, Int((dt / 0.05).rounded(.up)))
+            let h = dt / Double(steps)
+            for i in 0..<steps {
+                let t = elapsed - dt + h * Double(i + 1)
+                state.mini?.update { $0.tick(dt: h, elapsed: t, rng: &state.rng) }
+            }
+        }
+        let finished = state.mini?.game.isFinished(elapsed: elapsed) ?? true
+        if finished || state.clock >= state.deadline { return endMinigame(&state) }
+        return []
+    }
+
+    static func miniInput(_ state: inout State, _ input: MiniInput, from player: PlayerID) throws -> [GameEffect] {
+        guard state.mini != nil else { return [] }
+        let elapsed = state.clock - state.miniStart
+        try state.mini?.update { try $0.apply(input, from: player, elapsed: elapsed) }
+        if case .stick = input { return [] }
+        if state.mini?.game.isFinished(elapsed: elapsed) == true { return endMinigame(&state) }
+        return []
+    }
+
+    static func endMinigame(_ state: inout State) -> [GameEffect] {
+        guard let mini = state.mini else {
+            setPhase(&state, .miniResults, for: miniResultsSeconds)
+            return []
+        }
+        let outcomes = mini.game.outcomes()
+        state.miniResults = rank(outcomes, order: state.active)
+        for line in state.miniResults {
+            state.racers[line.player]?.crumbs += line.crumbs
+            if line.place == 1 { state.racers[line.player]?.minigameWins += 1 }
+        }
+        // The results show the game as it ended.
+        state.miniFrozen = min(state.clock - state.miniStart, mini.game.duration)
+        setPhase(&state, .miniResults, for: miniResultsSeconds)
+        let winners = state.miniResults.filter { $0.place == 1 }.map(\.player)
+        return winners.isEmpty ? [] : [.haptic(.success, players: winners)]
+    }
+
+    /// Places by score (higher is better, equal scores share a place) and the crumbs each place pays.
+    static func rank(_ outcomes: [PlayerID: MiniOutcome], order: [PlayerID]) -> [MiniResultLine] {
+        let players = order.filter { outcomes[$0] != nil }
+        let sorted = players.enumerated().sorted { a, b in
+            let sa = outcomes[a.element]!.score, sb = outcomes[b.element]!.score
+            return sa == sb ? a.offset < b.offset : sa > sb
+        }.map(\.element)
+        var lines: [MiniResultLine] = []
+        var place = 0
+        var last: Double?
+        for (i, id) in sorted.enumerated() {
+            let o = outcomes[id]!
+            if o.score != last { place = i + 1; last = o.score }
+            let pay = minigamePayout[min(place - 1, minigamePayout.count - 1)]
+            lines.append(MiniResultLine(player: id, place: place, crumbs: pay, detail: o.detail))
+        }
+        return lines
+    }
+
+    static func afterMinigame(_ state: inout State) -> [GameEffect] {
+        if state.isBakeOffRound {
+            state.bids = [:]
+            state.bakeResult = nil
+            setPhase(&state, .bakeOff, for: bidTimeout)
+            return []
+        }
+        return nextRound(&state)
+    }
+}
