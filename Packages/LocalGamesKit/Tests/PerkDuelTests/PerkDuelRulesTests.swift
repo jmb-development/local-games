@@ -522,4 +522,138 @@ final class PerkDuelRulesTests: XCTestCase {
         c.round += 1
         XCTAssertEqual(PerkDuel.interpolate(a, c, 0.5), c)
     }
+
+    // MARK: Restarts, credit, results, determinism
+
+    /// A phone that rebuilt its screen sends its dodge counter from 0 again: that is not a roll.
+    func testRestartedPhoneDoesNotFireAStrayDodge() throws {
+        var sim = GameSimulator<PerkDuel>(playerCount: 2, seed: 1)
+        let p = sim[0]
+        try sim.step(PerkDuel.Tuning.countdownSteps)
+        XCTAssertEqual(sim.state.phase, .combat)
+        try sim.send(input(dodges: 3, seq: 100), as: p)
+        try sim.step()
+        XCTAssertGreaterThan(sim.fighter(p).dodgeTime, 0, "a real press rolls")
+        try sim.step(80)   // roll over, cooldown done
+        XCTAssertEqual(sim.fighter(p).dodgeTime, 0)
+        XCTAssertEqual(sim.fighter(p).dodgeCooldown, 0)
+        try sim.send(input(dodges: 0, seq: 1), as: p)   // restarted numbering and counter
+        try sim.step()
+        XCTAssertEqual(sim.fighter(p).dodgeTime, 0, "no roll from the counter starting again")
+        XCTAssertEqual(sim.fighter(p).lastSeq, 1)
+        try sim.send(input(dodges: 1, seq: 2), as: p)   // the first press on the new screen
+        try sim.step()
+        XCTAssertGreaterThan(sim.fighter(p).dodgeTime, 0)
+    }
+
+    /// Restarting in the first seconds (the host has seen fewer than 60 inputs) is accepted at once; a copy a
+    /// few numbers late is still dropped.
+    func testAnEarlyRestartIsAcceptedAtOnce() throws {
+        var sim = GameSimulator<PerkDuel>(playerCount: 2, seed: 1)
+        let p = sim[0]
+        for seq in 1...40 { try sim.send(input(move: Vec2(1, 0), seq: seq), as: p) }
+        try sim.send(input(move: Vec2(0, 1), seq: 33), as: p)   // late copy
+        XCTAssertEqual(sim.fighter(p).input.mx, 1)
+        XCTAssertEqual(sim.fighter(p).lastSeq, 40)
+        try sim.send(input(move: Vec2(-1, 0), seq: 1), as: p)   // restarted
+        XCTAssertEqual(sim.fighter(p).input.mx, -1)
+        XCTAssertEqual(sim.fighter(p).lastSeq, 1)
+        XCTAssertEqual(sim.privateView(for: p).ack, 1)
+        XCTAssertTrue(PerkDuel.Tuning.isStale(seq: 9, last: 12))
+        XCTAssertFalse(PerkDuel.Tuning.isStale(seq: 1, last: 12))
+        XCTAssertFalse(PerkDuel.Tuning.isStale(seq: 0, last: 12), "unnumbered inputs are never stale")
+        XCTAssertTrue(PerkDuel.Tuning.isStale(seq: 150, last: 200))
+        XCTAssertFalse(PerkDuel.Tuning.isStale(seq: 1, last: 200))
+    }
+
+    func testKnockoutsAreCreditedByName() {
+        var s = combatState()
+        s.fighters[1].hp = 15
+        flick(&s, 0, at: topRight)
+        var effects: [GameEffect] = []
+        for _ in 0..<40 where s.phase == .combat { effects += simulate(&s) }
+        XCTAssertFalse(s.f(1).alive)
+        XCTAssertTrue(effects.contains(.announce("Ava splatted Ben!")), "\(effects)")
+        XCTAssertEqual(s.f(0).knockouts, 1)
+        XCTAssertEqual(s.f(1).knockouts, 0)
+
+        // Nobody's pea: wilting.
+        var w = combatState()
+        w.fighters[1].hp = 0.5
+        w.roundSteps = Int(PerkDuel.Tuning.zoneEnd * 30) + 1
+        let wilt = simulate(&w)
+        XCTAssertTrue(wilt.contains(.announce("Ben wilted!")), "\(wilt)")
+        XCTAssertEqual(w.f(0).knockouts, 0)
+    }
+
+    func testResultsCountRoundsAndDescribeSplatsAndPerks() throws {
+        var s = combatState(at: [topLeft, topRight, bottomLeft, bottomRight])
+        s.phase = .finished
+        s.matchWinner = s.f(0).id
+        s.fighters[0].wins = 4
+        s.fighters[0].knockouts = 6
+        s.fighters[1].wins = 1
+        s.fighters[1].knockouts = 1
+        s.fighters[1].perks = [.rubberBand, .sniffer, .rubberBand]
+        s.fighters[2].perks = [.tinyTot, .popcorn, .syrup, .popcorn]
+        s.fighters[3].hasLeft = true
+        let result = try XCTUnwrap(PerkDuel.result(s))
+        XCTAssertEqual(result.scoreUnit, .rounds)
+        XCTAssertEqual(result.standings.map(\.score), [4, 1, 0, 0])
+        XCTAssertEqual(result.standings.map(\.detail), [
+            "6 splats",
+            "1 splat · Rubber Band ×2, Sniffer Sprout",
+            "4 perks",
+            "Left the table",
+        ])
+        var quiet = s
+        quiet.fighters[0].knockouts = 0
+        quiet.fighters[2].perks = [.tinyTot]
+        let again = try XCTUnwrap(PerkDuel.result(quiet))
+        XCTAssertNil(again.standings[0].detail, "nothing to add to the round count")
+        XCTAssertEqual(again.standings[2].detail, "Tiny Tot")
+        XCTAssertEqual(PerkDuel.resultDetail({ var f = s.f(2); f.perks = [.syrup]; f.knockouts = 0; return f }()),
+                       "Sticky Syrup")
+    }
+
+    func testPeaIdsWrapLateAndInterpolationMatchesTheShooterToo() {
+        var s = combatState()
+        s.nextShotID = PerkDuel.Tuning.maxShotID
+        flick(&s, 0, at: topRight)
+        XCTAssertEqual(s.shots.last?.id, PerkDuel.Tuning.maxShotID)
+        XCTAssertEqual(s.nextShotID, 1)
+        XCTAssertGreaterThan(PerkDuel.Tuning.maxShotID, 9999)
+
+        let a = PerkDuel.publicView(s)
+        var b = a
+        b.shots[0].owner = 1   // a different pea that happens to reuse the id
+        b.shots[0].x += 10
+        let mid = PerkDuel.interpolate(a, b, 0.5)
+        XCTAssertEqual(mid.shots[0].x, b.shots[0].x, "unrelated peas are never blended")
+    }
+
+    /// Same seed and inputs give the same match, step for step (host simulation is deterministic).
+    func testSimulationIsDeterministic() throws {
+        func play() throws -> PerkDuel.State {
+            var sim = GameSimulator<PerkDuel>(playerCount: 3, seed: 21)
+            for step in 0..<1500 {
+                if sim.isOver { break }
+                let view = sim.publicView()
+                for (i, id) in sim.ids.enumerated() {
+                    if view.phase == .picking {
+                        if let perk = sim.privateView(for: id).offer.first { try sim.send(.pick(perk), as: id) }
+                        continue
+                    }
+                    let a = Double(step + i * 13) / 17
+                    try sim.send(input(move: Vec2(cos(a), sin(a)), aim: Vec2(-sin(a), cos(a)),
+                                       fire: (step + i) % 7 != 0, dodges: step / 45, seq: step + 1), as: id)
+                }
+                try sim.step()
+            }
+            return sim.state
+        }
+        let first = try play()
+        XCTAssertGreaterThan(first.round, 1, "the script gets past the first round")
+        XCTAssertEqual(first, try play())
+    }
 }

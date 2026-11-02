@@ -23,10 +23,23 @@ public struct GameResult: Hashable, Codable, Sendable {
     public var standings: [PlayerStanding]
     /// Headline shown on the game-over screen, e.g. "Ava wins!" or "The werewolves win".
     public var headline: String
+    /// What `PlayerStanding.score` counts, so the results read "3 rounds" or "42 crumbs" rather than a bare
+    /// "3 pts" that means nothing for a game without points.
+    public var scoreUnit: ScoreUnit
 
-    public init(standings: [PlayerStanding], headline: String) {
+    public init(standings: [PlayerStanding], headline: String, scoreUnit: ScoreUnit = .points) {
         self.standings = standings.sorted { $0.rank < $1.rank }
         self.headline = headline
+        self.scoreUnit = scoreUnit
+    }
+
+    private enum CodingKeys: String, CodingKey { case standings, headline, scoreUnit }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        standings = try c.decode([PlayerStanding].self, forKey: .standings)
+        headline = try c.decode(String.self, forKey: .headline)
+        scoreUnit = try c.decodeIfPresent(ScoreUnit.self, forKey: .scoreUnit) ?? .points
     }
 
     public var winners: [PlayerID] { standings.filter { $0.rank == 1 }.map(\.playerID) }
@@ -57,5 +70,25 @@ public struct GameResult: Hashable, Codable, Sendable {
             defaultHeadline = "It's a tie!"
         }
         return GameResult(standings: standings, headline: headline ?? defaultHeadline)
+    }
+}
+
+/// The noun a game's scores are counted in, singular and plural ("round"/"rounds").
+public struct ScoreUnit: Hashable, Codable, Sendable {
+    public var singular: String
+    public var plural: String
+
+    public init(_ singular: String, _ plural: String) {
+        self.singular = singular
+        self.plural = plural
+    }
+
+    public static let points = ScoreUnit("pt", "pts")
+    public static let rounds = ScoreUnit("round", "rounds")
+    public static let wins = ScoreUnit("win", "wins")
+
+    /// "1 round", "3 rounds", "-1 pt".
+    public func format(_ value: Int) -> String {
+        "\(value) \(value.magnitude == 1 ? singular : plural)"   // magnitude: abs(Int.min) traps
     }
 }

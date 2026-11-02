@@ -66,10 +66,10 @@ public struct SprinkleCount: Minigame {
                 if a.option == correctIndex {
                     out[id] = MiniOutcome(score: 100 - a.t, detail: "Right in \(MiniMath.seconds(a.t))")
                 } else {
-                    out[id] = MiniOutcome(score: 0, detail: "Said \(options[a.option]), it was \(right)")
+                    out[id] = MiniOutcome(score: 0, detail: "Said \(options[a.option]), it was \(right)", failed: true)
                 }
             } else {
-                out[id] = MiniOutcome(score: 0, detail: "No answer")
+                out[id] = MiniOutcome(score: 0, detail: "No answer", failed: true)
             }
         }
         return out

@@ -72,7 +72,7 @@ extension PartyBoard {
         state.miniResults = rank(outcomes, order: state.active)
         for line in state.miniResults {
             state.racers[line.player]?.crumbs += line.crumbs
-            if line.place == 1 { state.racers[line.player]?.minigameWins += 1 }
+            if line.place == 1 { state.racers[line.player]?.minigameWins += 1 }   // a non-score never places 1st
         }
         // The results show the game as it ended.
         state.miniFrozen = min(state.clock - state.miniStart, mini.game.duration)
@@ -81,19 +81,28 @@ extension PartyBoard {
         return winners.isEmpty ? [] : [.haptic(.success, players: winners)]
     }
 
-    /// Places by score (higher is better, equal scores share a place) and the crumbs each place pays.
+    /// Places by score (higher is better, equal scores share a place) and the crumbs each place pays. A player
+    /// who didn't score at all (`MiniOutcome.failed`: no answer, a wrong one, a popped bubble…) shares last place
+    /// and its pay, so an all-zero round is nobody's win rather than everybody's.
     static func rank(_ outcomes: [PlayerID: MiniOutcome], order: [PlayerID]) -> [MiniResultLine] {
         let players = order.filter { outcomes[$0] != nil }
         let sorted = players.enumerated().sorted { a, b in
-            let sa = outcomes[a.element]!.score, sb = outcomes[b.element]!.score
-            return sa == sb ? a.offset < b.offset : sa > sb
+            let oa = outcomes[a.element]!, ob = outcomes[b.element]!
+            if oa.failed != ob.failed { return ob.failed }
+            return oa.score == ob.score ? a.offset < b.offset : oa.score > ob.score
         }.map(\.element)
+        let lastPlace = max(1, players.count)
         var lines: [MiniResultLine] = []
         var place = 0
         var last: Double?
         for (i, id) in sorted.enumerated() {
             let o = outcomes[id]!
-            if o.score != last { place = i + 1; last = o.score }
+            if o.failed {
+                place = lastPlace
+            } else if o.score != last {
+                place = i + 1
+                last = o.score
+            }
             let pay = minigamePayout[min(place - 1, minigamePayout.count - 1)]
             lines.append(MiniResultLine(player: id, place: place, crumbs: pay, detail: o.detail))
         }

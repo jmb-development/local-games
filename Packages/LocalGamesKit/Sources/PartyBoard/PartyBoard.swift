@@ -97,8 +97,10 @@ public enum PartyBoard: GameDefinition {
     public static let miniResultsSeconds: TimeInterval = 5
     public static let bakeResultsSeconds: TimeInterval = 4.5
     public static let awardsSeconds: TimeInterval = 8
-    /// Extra host time after a non-real-time minigame's visible clock runs out, so the phones' last taps arrive.
-    public static let lateInputGrace: TimeInterval = 0.4
+    /// Extra host time after a non-real-time minigame's visible clock runs out, so the phones' last taps arrive
+    /// (a phone's final batch leaves at its own buzzer, then rides one-way latency over a real call). Reported
+    /// times are clamped, so the grace can't buy anyone extra play time.
+    public static let lateInputGrace: TimeInterval = 1.0
     /// A reported time may exceed what the host measured by this much (actions land between ticks).
     public static let reportSlack: TimeInterval = 0.1
 
@@ -209,7 +211,7 @@ public enum PartyBoard: GameDefinition {
         /// Steps still to walk after a fork choice.
         public var pendingSteps = 0
         /// The current turn's event lines (collected while walking and on landing).
-        public var turnLines: [String] = []
+        public var turnLines: [NoteLine] = []
         public var note: Note?
         public var noteSeq = 0
         public var jar: Int = PartyBoard.startingJar
@@ -274,15 +276,82 @@ public enum PartyBoard: GameDefinition {
 
     public enum Tone: String, Codable, Sendable, Hashable { case good, bad, neutral, spoon }
 
-    /// What just happened, as a toast.
+    /// One line of a toast. Every phone shows the same event, so the text is a template phrased per viewer:
+    /// `{A}`/`{a}` stand for the note's player and `{B}`/`{b}` for `other`; a phone reads "You"/"you" for itself
+    /// and the player's name for everyone else (uppercase token: capitalised, for the start of a sentence).
+    public struct NoteLine: Codable, Sendable, Equatable {
+        public var text: String
+        public var other: PlayerID?
+        /// The note player's own wording when the line holds a secret (which ingredient of their recipe). It is
+        /// stripped from the public view and only reaches that player's phone through `PrivateView.note`.
+        public var secret: String?
+        enum CodingKeys: String, CodingKey { case text = "t", other = "b", secret = "s" }
+
+        public init(_ text: String, other: PlayerID? = nil, secret: String? = nil) {
+            self.text = text
+            self.other = other
+            self.secret = secret
+        }
+    }
+
+    /// What just happened, as a toast. `title` and `lines` are templates (see `NoteLine`); show them with
+    /// `phrased(for:name:)`.
     public struct Note: Codable, Sendable, Equatable {
         public var seq: Int
         public var player: PlayerID?
+        /// Who `{b}` in the title names.
+        public var other: PlayerID?
         public var title: String
-        public var lines: [String]
+        public var lines: [NoteLine]
         public var symbol: String
         public var tone: Tone
-        enum CodingKeys: String, CodingKey { case seq = "q", player = "p", title = "t", lines = "l", symbol = "y", tone = "o" }
+        enum CodingKeys: String, CodingKey {
+            case seq = "q", player = "p", other = "b", title = "t", lines = "l", symbol = "y", tone = "o"
+        }
+
+        /// True when some line carries a secret for the note's player.
+        public var hasSecrets: Bool { lines.contains { $0.secret != nil } }
+
+        /// The note as everyone may see it (secrets removed).
+        public var publicVersion: Note {
+            var n = self
+            n.lines = lines.map { NoteLine($0.text, other: $0.other) }
+            return n
+        }
+
+        /// Title and lines as `viewer` reads them ("You" for themselves, names for everyone else). A nil viewer
+        /// (a spectator) reads names everywhere. Secrets are used only when `viewer` is the note's player.
+        public func phrased(for viewer: PlayerID?, name: (PlayerID) -> String?) -> (title: String, lines: [String]) {
+            let mine = viewer != nil && viewer == player
+            let title = PartyBoard.phrase(self.title, actor: player, other: other, viewer: viewer, name: name)
+            let lines = self.lines.map { line in
+                PartyBoard.phrase(mine ? (line.secret ?? line.text) : line.text, actor: player, other: line.other,
+                                  viewer: viewer, name: name)
+            }
+            return (title, lines)
+        }
+    }
+
+    /// Fills a `NoteLine` template for one viewer. Unknown players read as "A player" (never a raw id).
+    public static func phrase(_ text: String, actor: PlayerID?, other: PlayerID?, viewer: PlayerID?,
+                              name: (PlayerID) -> String?) -> String {
+        guard text.contains("{") else { return text }
+        // (Capitalised, mid-sentence) forms for the actor and the other player.
+        var forms: [(String, String)] = []
+        for id in [actor, other] {
+            if let id, id == viewer {
+                forms.append(("You", "you"))
+            } else if let id, let n = name(id) {
+                forms.append((n, n))
+            } else {
+                forms.append(id == nil ? ("Someone", "someone") : ("A player", "a player"))
+            }
+        }
+        return text
+            .replacingOccurrences(of: "{A}", with: forms[0].0)
+            .replacingOccurrences(of: "{a}", with: forms[0].1)
+            .replacingOccurrences(of: "{B}", with: forms[1].0)
+            .replacingOccurrences(of: "{b}", with: forms[1].1)
     }
 
     public struct MiniResultLine: Codable, Sendable, Equatable, Identifiable {
@@ -302,7 +371,18 @@ public enum PartyBoard: GameDefinition {
         /// The live game state (during `.miniPlay`, and frozen during results).
         public var view: MiniView?
         public var results: [MiniResultLine]
-        enum CodingKeys: String, CodingKey { case kind = "k", seq = "q", view = "v", results = "r" }
+        /// Seconds of play the players see (constant per game). With `PublicView.secs` a phone that joins
+        /// mid-game works out how long play has been live (`liveElapsed(secs:)`).
+        public var duration: Double?
+        enum CodingKeys: String, CodingKey { case kind = "k", seq = "q", view = "v", results = "r", duration = "du" }
+
+        /// Seconds since play went live, from the host's whole-second countdown: `secs` changes exactly when
+        /// `duration - elapsed` crosses a whole second, so the result is exact at that moment and at most a
+        /// second early in between.
+        public func liveElapsed(secs: Int?) -> Double? {
+            guard let duration, let secs else { return nil }
+            return min(duration, max(0, duration - Double(secs)))
+        }
     }
 
     public struct BidLine: Codable, Sendable, Equatable, Identifiable {
@@ -370,6 +450,9 @@ public enum PartyBoard: GameDefinition {
         public var myBid: Int?
         /// Minigame details only I see (my picks, my flips…).
         public var mini: MiniPrivate?
+        /// The current toast with my secret lines (which ingredient I collected), when it is about me and holds
+        /// any. Phones show it instead of `PublicView.note` when the `seq` matches.
+        public var note: Note?
     }
 }
 

@@ -303,7 +303,7 @@ final class MemoryMatchTests: XCTestCase {
         XCTAssertEqual(result.standings.map(\.playerID), [second, first])
         XCTAssertEqual(result.standings.map(\.rank), [1, 2])
         XCTAssertEqual(result.standings.map(\.score), [5, 3])
-        XCTAssertEqual(result.standings.map(\.detail), ["5 pairs", "3 pairs"])
+        XCTAssertEqual(result.standings.compactMap(\.score).map(result.scoreUnit.format), ["5 pairs", "3 pairs"])
         XCTAssertFalse(result.headline.contains("p1") || result.headline.contains("p2"), "no raw IDs")
     }
 

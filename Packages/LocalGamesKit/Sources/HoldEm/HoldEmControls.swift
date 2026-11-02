@@ -52,7 +52,17 @@ struct HoldEmHeader: View {
                             Button("How the deck stays fair", systemImage: "lock.shield", action: onHelp)
                             if context.isHost && !view.isOver {
                                 Divider()
-                                Button("End game now", systemImage: "flag.checkered", role: .destructive,
+                                if view.lastHandCalled {
+                                    Button("Keep playing after this hand", systemImage: "arrow.clockwise") {
+                                        context.send(.lastHand(false))
+                                    }
+                                } else {
+                                    Button(view.phase == .waiting ? "Make the next hand the last" : "Make this the last hand",
+                                           systemImage: "flag.checkered") {
+                                        context.send(.lastHand(true))
+                                    }
+                                }
+                                Button("End game now", systemImage: "xmark.octagon", role: .destructive,
                                        action: onEndGame)
                             }
                         } label: {
@@ -96,6 +106,7 @@ struct HoldEmHeader: View {
     /// During a hand: its number and blinds. Between hands: the blinds the next hand is played at.
     private var headerTitle: String {
         let blinds = "Blinds \(view.blinds.small)/\(view.blinds.big)"
+        if view.lastHandCalled { return view.phase == .waiting ? "Last hand next · \(blinds)" : "Last hand · \(blinds)" }
         if view.handNumber == 0 { return blinds }
         if view.phase == .waiting || view.phase == .gameOver { return "Next hand · \(blinds)" }
         return "Hand \(view.handNumber) · \(blinds)"

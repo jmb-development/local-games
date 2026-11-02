@@ -127,7 +127,7 @@ public struct CrumbGrab: Minigame {
     func isFinished(elapsed: TimeInterval) -> Bool { false }
 
     func outcomes() -> [PlayerID: MiniOutcome] {
-        points.mapValues { MiniOutcome(score: Double($0), detail: $0 == 1 ? "1 crumb" : "\($0) crumbs") }
+        points.mapValues { MiniOutcome(score: Double($0), detail: $0 == 1 ? "1 crumb" : "\($0) crumbs", failed: $0 <= 0) }
     }
 
     // MARK: View

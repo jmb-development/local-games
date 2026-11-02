@@ -91,10 +91,10 @@ public enum StandingsFormatter {
         }
     }
 
-    /// "1 pt", "12 pts", "-3 pts"; `nil` for no score.
-    public static func scoreText(_ score: Int?) -> String? {
+    /// "1 pt", "12 pts", "-3 pts" (or the game's own unit: "2 rounds"); `nil` for no score.
+    public static func scoreText(_ score: Int?, unit: ScoreUnit = .points) -> String? {
         guard let score else { return nil }
-        return "\(score) \(score.magnitude == 1 ? "pt" : "pts")"   // magnitude: abs(Int.min) traps
+        return unit.format(score)
     }
 
     /// Display rows in rank order. `players` should include everyone who played (lobby plus anyone remembered
@@ -118,7 +118,7 @@ public enum StandingsFormatter {
                                name: info?.name ?? departedName,
                                avatar: info?.avatar ?? PlayerAvatar.fallback,
                                colorIndex: info?.colorIndex ?? PlayerTint.wrappedIndex(index),
-                               scoreText: scoreText(s.score),
+                               scoreText: scoreText(s.score, unit: result.scoreUnit),
                                detail: s.detail.map { PlayerNameResolver.replacingIDs(in: $0, players: players) },
                                isMe: s.playerID == me,
                                isBot: info?.isBot ?? false,

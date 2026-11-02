@@ -191,7 +191,8 @@ final class HoldEmReviewTests: XCTestCase {
         try d.send(.endGame, as: d[0])
         let result = try XCTUnwrap(HoldEm.result(d.state))
         XCTAssertEqual(result.standings.map(\.playerID), [d[1], d[0], d[2]])
-        XCTAssertEqual(result.standings.last?.detail, "Sat out · \(d.state.table.seats[2].chips) chips")
+        XCTAssertEqual(result.standings.last?.detail, "Sat out")
+        XCTAssertEqual(result.standings.last?.score, d.state.table.seats[2].chips)
         XCTAssertEqual(result.headline, "Ben wins with \(d.state.table.seats[1].chips) chips")
     }
 
@@ -288,7 +289,7 @@ final class HoldEmReviewTests: XCTestCase {
         try d.send(.endGame, as: d[0])
         let result = try XCTUnwrap(HoldEm.result(d.state))
         XCTAssertEqual(result.standings.last?.playerID, d[1])
-        XCTAssertEqual(result.standings.last?.detail, "Out (hand 1)")
+        XCTAssertEqual(result.standings.last?.detail, "Knocked out in hand 1")
     }
 
     func testBetweenHandsTheHeaderShowsTheNextHandsBlinds() throws {

@@ -180,6 +180,45 @@ final class BumperPhysicsTests: XCTestCase {
         XCTAssertEqual(s.nextPickupAt, 2 + Bumper.pickupGapSteps)
     }
 
+    func testPickupVanishesWhenTheShrinkingPanReachesIt() {
+        var s = fightState(players: 2, positions: [Vec2(0, -40), Vec2(0, 40)])
+        s.contestants = 2
+        s.fightSteps = 590   // the pan is shrinking: about 170 units across now
+        let spot = Vec2(150, 0)
+        s.pickup = Bumper.Pickup(kind: .iron, position: spot, expiresAt: .max)
+        simulate(&s, steps: 1)
+        XCTAssertNotNil(s.pickup, "still well inside the edge")
+        var guardSteps = 0
+        while s.pickup != nil && guardSteps < 60 {
+            simulate(&s, steps: 1)
+            guardSteps += 1
+        }
+        XCTAssertNil(s.pickup, "the hot rim swallowed it")
+        XCTAssertEqual(s.phase, .fight)
+        XCTAssertGreaterThan(spot.length, s.radius - Bumper.pickupRadius)
+        XCTAssertLessThanOrEqual(spot.length, BumperPhysics.radius(atFightStep: s.fightSteps - 1) - Bumper.pickupRadius,
+                                 "it went the step the edge reached it, not before")
+        XCTAssertEqual(s.nextPickupAt, s.fightSteps + Bumper.pickupGapSteps)
+        XCTAssertNil(Bumper.publicView(s).pickup)
+        XCTAssertNil(s.pucks[0].effect, "nobody got it")
+    }
+
+    func testEffectWearsOffInTheViewsToo() {
+        var s = fightState(players: 2, positions: [Vec2(-100, 0), Vec2(100, 0)])
+        s.contestants = 2
+        s.pucks[0].effect = .jelly
+        s.pucks[0].effectLeft = 3
+        let id = s.pucks[0].id
+        simulate(&s, steps: 2)
+        XCTAssertEqual(Bumper.publicView(s).puck(id)?.effect, .jelly)
+        XCTAssertNotNil(Bumper.privateView(s, for: id).effectLeft)
+        simulate(&s, steps: 1)
+        XCTAssertNil(s.pucks[0].effect)
+        XCTAssertNil(Bumper.publicView(s).puck(id)?.effect)
+        XCTAssertNil(Bumper.privateView(s, for: id).effectLeft)
+        XCTAssertEqual(s.pucks[0].mass, 1)
+    }
+
     func testUntakenPickupExpires() {
         var s = fightState(players: 2, positions: [Vec2(-250, 0), Vec2(250, 0)])
         s.contestants = 2

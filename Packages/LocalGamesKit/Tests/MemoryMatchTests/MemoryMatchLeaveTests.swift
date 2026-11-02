@@ -93,7 +93,7 @@ final class MemoryMatchLeaveTests: XCTestCase {
         try sim.fireScheduledTick()
         let result = try XCTUnwrap(sim.result)
         XCTAssertEqual(result.winners, [leaver], "their 5 pairs still beat 3")
-        XCTAssertEqual(result.standings.first { $0.playerID == leaver }?.detail, "5 pairs · left early")
+        XCTAssertEqual(result.standings.first { $0.playerID == leaver }?.detail, "Left early")
         XCTAssertEqual(result.standings.first { $0.playerID == stayer }?.score, 3)
     }
 

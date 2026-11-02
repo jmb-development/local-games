@@ -5,10 +5,14 @@ import AppUI
 
 /// The minigame phases: the intro card (name, how to play, symbol, a 3-2-1), the game itself, and the results
 /// (placement and crumbs won). The play clock starts on this phone the moment play goes live here, so taps
-/// carry the time this phone measured (`Action.mark` / `.answer`).
+/// carry the time this phone measured (`Action.mark` / `.answer`). A phone that arrives mid-game (rejoined, or
+/// missed the intro) doesn't restart the clock at zero: it reads how long play has been live from the host's
+/// countdown (`MiniPanel.liveElapsed`) and re-anchors exactly on the countdown's next whole-second tick.
 struct MinigameScreen: View {
     let context: GameViewContext<PartyBoard>
     @State private var clock = MiniClock(start: MiniClock.uptime())
+    /// The clock was estimated mid-game; re-anchor it when `secs` next changes.
+    @State private var calibrating = false
 
     var body: some View {
         let view = context.publicView
@@ -28,9 +32,31 @@ struct MinigameScreen: View {
                 }
             }
         }
-        .onChange(of: liveKey(view), initial: true) { _, _ in
-            if context.publicView.phase == .miniPlay { clock = MiniClock(start: MiniClock.uptime()) }
+        .onChange(of: liveKey(view), initial: true) { old, new in startClock(from: old, to: new) }
+        .onChange(of: view.secs) { _, secs in calibrate(secs) }
+    }
+
+    private func startClock(from old: String, to new: String) {
+        let view = context.publicView
+        guard view.phase == .miniPlay, let panel = view.mini else { return }
+        if old != new && old == "\(panel.seq)-\(PartyBoard.Phase.miniIntro.rawValue)" {
+            // This phone watched the intro: play went live just now.
+            clock = MiniClock(start: MiniClock.uptime())
+            calibrating = false
+        } else {
+            // Mid-game: the countdown says how long play has been live, to within a second (take the middle).
+            let elapsed = panel.liveElapsed(secs: view.secs).map { min($0 + 0.5, panel.duration ?? $0) } ?? 0
+            clock = MiniClock(start: MiniClock.uptime() - elapsed)
+            calibrating = true
         }
+    }
+
+    /// The host's countdown just ticked: at this moment play has been live for exactly `duration - secs`.
+    private func calibrate(_ secs: Int?) {
+        guard calibrating, context.publicView.phase == .miniPlay, let panel = context.publicView.mini,
+              let elapsed = panel.liveElapsed(secs: secs) else { return }
+        clock = MiniClock(start: MiniClock.uptime() - elapsed)
+        calibrating = false
     }
 
     private func liveKey(_ view: PartyBoard.PublicView) -> String {
@@ -41,6 +67,7 @@ struct MinigameScreen: View {
     private func play(_ panel: PartyBoard.MiniPanel) -> some View {
         let mine = context.privateView.mini
         let send: (PartyBoard.Action) -> Void = { context.send($0) }
+        let everyone = context.publicView.seats.map(\.id)
         switch panel.view {
         case let .crumbGrab(v)?:
             CrumbGrabView(view: v, players: context.players, me: context.me, send: send)
@@ -49,15 +76,18 @@ struct MinigameScreen: View {
         case let .peaDodge(v)?:
             PeaDodgeView(view: v, players: context.players, me: context.me, send: send)
         case let .pancakeFlip(v)?:
-            PancakeFlipView(view: v, mine: mine, clock: clock, send: send)
+            PancakeFlipView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
         case let .eggTimer(v)?:
-            EggTimerView(view: v, mine: mine, clock: clock, send: send)
+            EggTimerView(view: v, mine: mine, everyone: everyone, players: context.players, me: context.me,
+                         clock: clock, send: send)
         case let .iceCubeCurl(v)?:
-            IceCubeCurlView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
+            IceCubeCurlView(view: v, mine: mine, everyone: everyone, players: context.players, me: context.me, clock: clock,
+                            send: send)
         case let .sprinkleCount(v)?:
-            SprinkleCountView(view: v, mine: mine, clock: clock, send: send)
+            SprinkleCountView(view: v, mine: mine, everyone: everyone, players: context.players, me: context.me,
+                              clock: clock, send: send)
         case let .shoppingList(v)?:
-            ShoppingListView(view: v, mine: mine, clock: clock, send: send)
+            ShoppingListView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
         case let .whiskRace(v)?:
             WhiskRaceView(view: v, players: context.players, me: context.me, clock: clock, send: send)
         case let .bubbleGum(v)?:

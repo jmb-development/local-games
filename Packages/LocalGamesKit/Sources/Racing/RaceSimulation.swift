@@ -52,6 +52,10 @@ enum RaceSimulation {
             }
         case .racing:
             s.raceSteps += 1
+            if !s.hits.isEmpty {
+                let now = s.raceSteps
+                s.hits.removeAll { now - $0.step >= Racing.hitEventSteps }
+            }
             drive(&s, course: course)
             collide(&s, effects: &effects)
             RaceItems.step(&s, course: course, effects: &effects)
@@ -116,7 +120,8 @@ enum RaceSimulation {
                         s.racers[i].kart.wobble = RaceKart.wobbleSteps
                     }
                     if s.racers[other].kart.rocket > 0 && s.racers[i].kart.rocket == 0 {
-                        RaceItems.hit(i, in: &s, effects: &effects)
+                        let rocketSeat = s.racers[other].seat
+                        RaceItems.hit(i, in: &s, by: rocketSeat, kind: .rocket, effects: &effects)
                     }
                     if s.racers[i].bumpCooldown == 0 { buzz.append(s.racers[i].id) }
                     s.racers[i].bumpCooldown = bumpBuzzCooldown

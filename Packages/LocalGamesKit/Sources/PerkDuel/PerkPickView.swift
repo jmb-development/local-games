@@ -20,7 +20,8 @@ struct DuelOverlay: View {
                 EmptyView()
             case .roundOver:
                 OverlayCard {
-                    RoundResultHeader(view: view, me: context.me, name: { context.name($0) })
+                    RoundResultHeader(view: view, me: context.me, players: context.players,
+                                      name: { context.name($0) })
                     Scoreboard(view: view, me: context.me, players: context.players)
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -95,12 +96,19 @@ struct CountdownBadge: View {
 struct RoundResultHeader: View {
     let view: PerkDuel.PublicView
     let me: PlayerID
+    let players: [PlayerInfo]
     let name: (PlayerID) -> String
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: view.roundWinner == nil ? "equal.circle.fill" : "flag.checkered")
-                .font(.title2.weight(.bold))
+        HStack(spacing: 12) {
+            if let w = view.roundWinner, let player = players.first(where: { $0.id == w }) {
+                PlayerAvatarView(player: player, size: 44, isHighlighted: true)
+                    .padding(4)   // room for the glow ring
+            } else {
+                Image(systemName: view.roundWinner == nil ? "equal.circle.fill" : "flag.checkered")
+                    .font(.title2.weight(.bold))
+                    .accessibilityHidden(true)
+            }
             Text(title)
                 .font(.title3.weight(.heavy))
                 .fontDesign(.rounded)

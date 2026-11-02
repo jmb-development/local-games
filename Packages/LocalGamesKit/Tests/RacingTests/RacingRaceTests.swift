@@ -159,7 +159,7 @@ final class RacingRaceTests: XCTestCase {
         XCTAssertEqual(result.standings.map(\.playerID), [fast, slow, idle, back])
         XCTAssertEqual(result.standings.map(\.rank), [1, 2, 3, 4])
         XCTAssertEqual(result.standings[0].detail, RaceFormat.time(sim.racer(fast).finishTime!))
-        XCTAssertTrue(result.standings[1].detail!.hasPrefix("Lap "))
+        XCTAssertTrue(result.standings[1].detail!.hasPrefix("DNF — lap "))
         XCTAssertEqual(result.headline, "Ava wins!")
         XCTAssertTrue(sim.effects.contains(.announce("Time's up!")))
     }

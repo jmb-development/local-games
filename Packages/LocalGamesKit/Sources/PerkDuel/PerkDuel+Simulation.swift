@@ -36,6 +36,8 @@ extension PerkDuel {
             f.shield = stats.shields
             f.slowTime = 0
             f.sinceHurt = 99
+            f.lastHitBy = nil
+            f.lastHitAt = 0
             f.alive = true
             f.offer = []
             f.lastPick = nil
@@ -263,12 +265,21 @@ extension PerkDuel {
             }
         }
 
-        // Knockouts.
+        // Knockouts, credited to whoever hurt the fighter last (if recently).
         for i in state.fighters.indices where state.fighters[i].alive && state.fighters[i].hp <= 0 {
             state.fighters[i].alive = false
             state.fighters[i].hp = 0
             addPop(&state, at: state.fighters[i].pos, .knockout)
             effects.append(.haptic(.heavy, players: [state.fighters[i].id]))
+            let victim = state.fighters[i]
+            if let seat = victim.lastHitBy, seat != victim.seat,
+               state.roundSteps - victim.lastHitAt <= Tuning.knockCreditSteps,
+               let k = state.fighters.firstIndex(where: { $0.seat == seat }) {
+                state.fighters[k].knockouts += 1
+                effects.append(.announce("\(name(state.fighters[k].id, in: state)) splatted \(name(victim.id, in: state))!"))
+            } else {
+                effects.append(.announce("\(name(victim.id, in: state)) wilted!"))
+            }
         }
 
         for i in state.slicks.indices { state.slicks[i].life -= dt }
@@ -285,7 +296,7 @@ extension PerkDuel {
                         bounces: stats.bounces, pierce: stats.pierce, life: stats.shotLife, splits: stats.splits,
                         homing: stats.homing, splash: stats.splash, slow: stats.slow, knock: stats.knockback,
                         lifesteal: stats.lifesteal)
-        state.nextShotID = state.nextShotID % 9999 + 1
+        state.nextShotID = state.nextShotID % Tuning.maxShotID + 1
         state.shots.append(shot)
     }
 
@@ -327,7 +338,7 @@ extension PerkDuel {
                     piece.splits = 0
                     if k > 0 {
                         piece.id = state.nextShotID
-                        state.nextShotID = state.nextShotID % 9999 + 1
+                        state.nextShotID = state.nextShotID % Tuning.maxShotID + 1
                     }
                     spawned.append(piece)
                 }
@@ -409,6 +420,8 @@ extension PerkDuel {
     static func hurt(_ i: Int, by shot: Shot, amount: Double, push: Vec2, state: inout State) {
         state.fighters[i].hp -= amount
         state.fighters[i].sinceHurt = 0
+        state.fighters[i].lastHitBy = shot.owner
+        state.fighters[i].lastHitAt = state.roundSteps
         state.fighters[i].vel += push * shot.knock
         if shot.slow > 0 { state.fighters[i].slowTime = max(state.fighters[i].slowTime, shot.slow) }
         if shot.lifesteal > 0,

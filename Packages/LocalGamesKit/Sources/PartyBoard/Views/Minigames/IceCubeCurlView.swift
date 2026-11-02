@@ -4,10 +4,12 @@ import GameCore
 import AppUI
 
 /// Ice Cube Curl: a long table lane (the far end at the top) with the target mark; the power bar swings beside
-/// it; tap Slide to send a cube. Everyone's cubes show where they stopped.
+/// it; tap Slide to send a cube. Everyone's cubes (each carrying its owner's character) show where they stopped.
 struct IceCubeCurlView: View {
     let view: IceCubeCurl.View
     let mine: MiniPrivate?
+    /// Everyone in the minigame, in seat order.
+    let everyone: [PlayerID]
     let players: [PlayerInfo]
     let me: PlayerID
     let clock: MiniClock
@@ -21,6 +23,7 @@ struct IceCubeCurlView: View {
         VStack(spacing: 14) {
             Text(left > 0 ? "Cubes left: \(left)" : "All slid! Best: \(Int((mine?.value ?? 0).rounded())) cm off")
                 .font(.title3.weight(.heavy))
+            DoneStrip(ids: everyone, done: doneSet, players: players, me: me, labels: progress)
             HStack(spacing: 16) {
                 lane
                 TimelineView(.animation) { _ in
@@ -64,17 +67,32 @@ struct IceCubeCurlView: View {
                     .offset(y: -CGFloat(view.target) * (h - 30) - 12)
                 ForEach(Array(view.slides.enumerated()), id: \.offset) { index, slide in
                     let player = partyPlayer(slide.player, in: players)
-                    RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.white.opacity(0.85))
-                        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color(player: player), lineWidth: 3) }
-                        .frame(width: 26, height: 26)
-                        .offset(x: CGFloat((index % 5) - 2) * 18, y: -CGFloat(slide.at) * (h - 30) - 2)
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(LinearGradient(colors: [.white.opacity(0.95), Color(red: 0.8, green: 0.92, blue: 1).opacity(0.85)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(player: player), lineWidth: 2.5) }
+                        .overlay { PlayerAvatarView(player: player, size: 22) }
+                        .frame(width: 30, height: 30)
+                        .offset(x: CGFloat((index % 5) - 2) * 20, y: -CGFloat(slide.at) * (h - 30) - 2)
                         .shadow(color: slide.player == me ? Color(player: player) : .clear, radius: 6)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .animation(.easeOut(duration: 1.1), value: view.slides.count)
         }
+    }
+
+    private func slides(_ id: PlayerID) -> Int { view.slides.filter { $0.player == id }.count }
+
+    /// Everyone who has slid both cubes.
+    private var doneSet: Set<PlayerID> {
+        Set(everyone.filter { slides($0) >= IceCubeCurl.throwsPerPlayer })
+    }
+
+    private var progress: [PlayerID: String] {
+        var out: [PlayerID: String] = [:]
+        for id in everyone { out[id] = "\(slides(id))/\(IceCubeCurl.throwsPerPlayer)" }
+        return out
     }
 }
 

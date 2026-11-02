@@ -118,11 +118,20 @@ extension PartyBoard {
         for (i, id) in sorted.enumerated() {
             let r = state.racer(id)
             if last == nil || last! != (r.spoons, r.crumbs) { rank = i + 1; last = (r.spoons, r.crumbs) }
-            out.append(PlayerStanding(playerID: id, rank: rank, score: r.spoons,
-                                      detail: "\(r.spoons) \(r.spoons == 1 ? "spoon" : "spoons") · \(r.crumbs) crumbs"))
+            out.append(PlayerStanding(playerID: id, rank: rank, score: r.spoons, detail: detail(r)))
         }
         return out
     }
+
+    /// What a Golden Spoon total is made of: "18 crumbs, 2 recipes, 3 minigames won" (crumbs break ties).
+    static func detail(_ r: Racer) -> String {
+        func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+        return [count(r.crumbs, "crumb", "crumbs"), count(r.recipesDone, "recipe", "recipes"),
+                count(r.minigameWins, "minigame", "minigames") + " won"].joined(separator: ", ")
+    }
+
+    /// Golden Spoons are what the score counts.
+    public static let spoonUnit = ScoreUnit("Golden Spoon", "Golden Spoons")
 
     public static func result(_ state: State) -> GameResult? {
         guard state.phase == .finished else { return nil }
@@ -136,6 +145,6 @@ extension PartyBoard {
         default:
             headline = top.count == 1 ? "\(name(state, top[0].playerID)) wins Placemat Party!" : "It's a tie at the table!"
         }
-        return GameResult(standings: standings, headline: headline)
+        return GameResult(standings: standings, headline: headline, scoreUnit: spoonUnit)
     }
 }

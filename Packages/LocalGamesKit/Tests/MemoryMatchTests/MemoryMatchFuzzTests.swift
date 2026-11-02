@@ -119,7 +119,7 @@ final class MemoryMatchFuzzTests: XCTestCase {
                     XCTAssertEqual(Set(result.standings.map(\.playerID)), Set(seats), context)
                     let leaverRow = try XCTUnwrap(result.standings.first { $0.playerID == leaver })
                     XCTAssertEqual(leaverRow.score, before.scores[leaver], "pairs of a leaver are kept (\(context))")
-                    XCTAssertEqual(leaverRow.detail?.hasSuffix("left early"), true, context)
+                    XCTAssertEqual(leaverRow.detail == "Left early", true, context)
                     XCTAssertEqual(result.standings.compactMap(\.score).reduce(0, +), sim.state.tiles.count / 2)
                     XCTAssertFalse(result.headline.contains("p1") || result.headline.contains("p2"), "no raw IDs")
                 }

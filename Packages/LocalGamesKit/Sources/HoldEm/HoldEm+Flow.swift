@@ -450,6 +450,15 @@ extension HoldEm {
             if let w = state.table.playable.first { state.headline = "\(name(state, state.table.seats[w].id)) wins the tournament!" }
             return effects
         }
+        if state.lastHandCalled {
+            // The host called the last hand: stop here and rank everyone by chips.
+            state.isOver = true
+            state.endedByHost = true
+            state.phase = .gameOver
+            state.timer = nil
+            state.headline = "That was the last hand"
+            return effects
+        }
         state.phase = .waiting
         if state.table.playable.count <= 1 {
             // Someone with chips was only sat out (their phone stopped answering): wait for them to sit back in

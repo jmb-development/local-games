@@ -16,6 +16,8 @@ enum DuelColors {
 }
 
 /// The tabletop, redrawn every display frame from the client's interpolated (and, for me, predicted) scene.
+/// Every figure wears its player's avatar: the avatars are `Canvas` symbols (laid out once, tagged by player id),
+/// so a frame only stamps them.
 struct DuelArenaView: View {
     let client: DuelClient
     let clock: SystemClock
@@ -31,6 +33,11 @@ struct DuelArenaView: View {
                     return
                 }
                 DuelRenderer.draw(&ctx, size: size, view: frame, me: me, players: players, time: time)
+            } symbols: {
+                ForEach(players) { player in
+                    PlayerAvatarView(player: player, size: DuelRenderer.avatarSymbolSize)
+                        .tag(player.id)
+                }
             }
         }
     }
@@ -38,6 +45,11 @@ struct DuelArenaView: View {
 
 /// Stateless drawing routines for the arena `Canvas`.
 enum DuelRenderer {
+    /// Point size the avatar symbols are laid out at (a little over a figure's size on a large phone).
+    static let avatarSymbolSize: CGFloat = 40
+    /// World-unit width of the player-colour ring round the avatar.
+    static let ringWidth: Double = 2.5
+
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, view: PerkDuel.PublicView, me: PlayerID,
                      players: [PlayerInfo], time: Double) {
         let scale = Double(size.width) / PerkDuel.Arena.width
@@ -60,7 +72,8 @@ enum DuelRenderer {
         }
         for f in order {
             let player = players.first(where: { $0.id == f.id })
-            drawFighter(&world, f, color: player.map { Color(player: $0) } ?? .gray, isMe: f.id == me, time: time)
+            drawFighter(&world, f, color: player.map { Color(player: $0) } ?? .gray,
+                        avatar: world.resolveSymbol(id: f.id), isMe: f.id == me, time: time)
         }
         for shot in view.shots {
             let color = colors[shot.owner] ?? DuelColors.pea
@@ -179,8 +192,10 @@ enum DuelRenderer {
         }
     }
 
-    static func drawFighter(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, color: Color, isMe: Bool,
-                            time: Double) {
+    /// A figure: the player's avatar (upright) in a ring of their colour, a spoon pointing along the aim, and
+    /// rings for syrup, soap bubbles and (mine) a ground ring. Rolling fades it; a knocked-out figure is a splat.
+    static func drawFighter(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, color: Color,
+                            avatar: GraphicsContext.ResolvedSymbol?, isMe: Bool, time: Double) {
         let r = f.radius
         let p = f.position
         let body = CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
@@ -211,15 +226,9 @@ enum DuelRenderer {
         c.fill(Path(ellipseIn: CGRect(x: tip.x - 3.5, y: tip.y - 3.5, width: 7, height: 7)), with: .color(Color(white: 0.7)))
 
         c.fill(Path(ellipseIn: body), with: .color(color))
+        let face = body.insetBy(dx: ringWidth, dy: ringWidth)
+        if let avatar, face.width > 0 { c.draw(avatar, in: face) }
         c.stroke(Path(ellipseIn: body), with: .color(.white), lineWidth: isMe ? 3 : 1.5)
-        // Eyes look where the figure aims.
-        let side = dir.perpendicular
-        for s in [-1.0, 1.0] {
-            let eye = p + dir * (r * 0.35) + side * (s * r * 0.35)
-            c.fill(Path(ellipseIn: CGRect(x: eye.x - 2.6, y: eye.y - 2.6, width: 5.2, height: 5.2)), with: .color(.white))
-            let pupil = eye + dir * 1.1
-            c.fill(Path(ellipseIn: CGRect(x: pupil.x - 1.3, y: pupil.y - 1.3, width: 2.6, height: 2.6)), with: .color(.black))
-        }
         if f.isSlowed {
             c.stroke(Path(ellipseIn: body.insetBy(dx: -2, dy: -2)), with: .color(DuelColors.syrup.opacity(0.8)),
                      style: StrokeStyle(lineWidth: 2.5, dash: [3, 3]))

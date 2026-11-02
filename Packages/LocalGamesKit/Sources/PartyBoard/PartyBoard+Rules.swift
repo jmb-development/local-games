@@ -237,7 +237,7 @@ extension PartyBoard {
                 r.crumbs -= paid
                 r.spent += paid
                 state.jar += paid
-                state.turnLines.append("Paid \(paid) crumbs to take the Sugar Bowl shortcut")
+                state.turnLines.append(NoteLine("{A} paid \(paid) crumbs to take the Sugar Bowl shortcut"))
             }
             pos = next
             remaining -= 1
@@ -245,14 +245,16 @@ extension PartyBoard {
             let space = Board.space(pos)
             if space.kind == .start {
                 r.crumbs += startBonus
-                state.turnLines.append("+\(startBonus) crumbs for passing the napkin")
+                state.turnLines.append(NoteLine("+\(startBonus) crumbs for passing the napkin"))
             }
             if remaining > 0, space.kind == .ingredient, let ing = space.ingredient, r.needs(ing),
                r.crumbs >= passBuyPrice {
                 r.crumbs -= passBuyPrice
                 r.spent += passBuyPrice
                 r.collected.append(ing)
-                state.turnLines.append("Picked up \(ing.title) on the way for \(passBuyPrice) crumbs")
+                // Which ingredient is the player's secret: the table only hears that one was bought.
+                state.turnLines.append(NoteLine("{A} picked up an ingredient on the way for \(passBuyPrice) crumbs",
+                                                secret: "Picked up \(ing.title) on the way for \(passBuyPrice) crumbs"))
                 completeRecipeIfDone(&r, state: &state)
             }
         }
@@ -311,27 +313,27 @@ extension PartyBoard {
             tone = .good   // the bonus was paid on arrival
         case .crumbs:
             r.crumbs += crumbPile
-            state.turnLines.append("+\(crumbPile) crumbs")
+            state.turnLines.append(NoteLine("+\(crumbPile) crumbs"))
             tone = .good
         case .sugarCube:
             r.crumbs += sugarCubeBonus
-            state.turnLines.append("A whole sugar cube! +\(sugarCubeBonus) crumbs")
+            state.turnLines.append(NoteLine("A whole sugar cube! +\(sugarCubeBonus) crumbs"))
             tone = .good
         case .sugarBowl:
             r.crumbs += sugarBowlBonus
-            state.turnLines.append("+\(sugarBowlBonus) crumbs from the sugar bowl")
+            state.turnLines.append(NoteLine("+\(sugarBowlBonus) crumbs from the sugar bowl"))
             tone = .good
         case .spill:
             let lost = min(spillLoss, r.crumbs)
             r.crumbs -= lost
             state.jar += lost
-            state.turnLines.append(lost > 0 ? "Oops! \(lost) crumbs fell into the Tip Jar" : "Oops! Luckily your pockets were empty")
+            state.turnLines.append(NoteLine(lost > 0 ? "Oops! \(lost) crumbs fell into the Tip Jar" : "Oops! Luckily {a} had no crumbs to lose"))
             tone = .bad
         case .tipJar:
             let jar = state.jar
             r.crumbs += jar
             state.jar = 0
-            state.turnLines.append(jar > 0 ? "Emptied the Tip Jar: +\(jar) crumbs" : "The Tip Jar is empty")
+            state.turnLines.append(NoteLine(jar > 0 ? "{A} emptied the Tip Jar: +\(jar) crumbs" : "The Tip Jar is empty"))
             tone = jar > 0 ? .good : .neutral
         case .ingredient:
             if let ing = space.ingredient {
@@ -339,12 +341,13 @@ extension PartyBoard {
                 symbol = ing.symbol
                 if r.needs(ing) {
                     r.collected.append(ing)
-                    state.turnLines.append("Collected \(ing.title) for your recipe")
+                    state.turnLines.append(NoteLine("{A} collected an ingredient", secret: "Collected \(ing.title) for your recipe"))
                     tone = .good
                     completeRecipeIfDone(&r, state: &state)
                 } else {
                     r.crumbs += sellBonus
-                    state.turnLines.append("Not on your recipe: sold it for \(sellBonus) crumbs")
+                    state.turnLines.append(NoteLine("{A} sold it to the neighbours for \(sellBonus) crumbs",
+                                                    secret: "Not on your recipe: sold it for \(sellBonus) crumbs"))
                     tone = .neutral
                 }
             }
@@ -359,7 +362,7 @@ extension PartyBoard {
             state.racers[me] = r
             if let other = state.rng.element(of: state.active.filter({ $0 != me })) {
                 swapPlaces(&state, me, other)
-                state.turnLines.append("The Lazy Susan spins: you swap places with \(name(state, other))")
+                state.turnLines.append(NoteLine("The Lazy Susan spins: {a} swapped places with {b}", other: other))
             }
             r = state.racer(me)
         case .duel:
@@ -373,7 +376,7 @@ extension PartyBoard {
             }
         case .toaster:
             if !launched, let target = space.launchTo {
-                state.turnLines.append("Pop! The toaster launches you across the table")
+                state.turnLines.append(NoteLine("Pop! The toaster launches {a} across the table"))
                 state.racers[me] = r
                 state.path = [r.space, target]
                 state.pathSeq += 1
@@ -382,17 +385,19 @@ extension PartyBoard {
             }
         }
         state.racers[me] = r
-        if state.turnLines.contains(where: { $0.hasPrefix("Recipe complete") }) { tone = .spoon }
+        if state.turnLines.contains(where: { $0.text.hasPrefix("Recipe complete") }) { tone = .spoon }
         postNote(&state, player: me, title: title, symbol: symbol, tone: tone)
         if tone == .spoon { effects.append(.haptic(.success, players: [me])) }
         setPhase(&state, .event, for: eventShow + (state.turnLines.count > 2 ? 0.8 : 0))
         return effects
     }
 
-    static func postNote(_ state: inout State, player: PlayerID?, title: String, symbol: String, tone: Tone) {
+    /// `title` and the turn lines are templates (`NoteLine`): `{a}` is `player`, `{b}` in the title is `other`.
+    static func postNote(_ state: inout State, player: PlayerID?, other: PlayerID? = nil, title: String, symbol: String,
+                         tone: Tone) {
         state.noteSeq += 1
-        state.note = Note(seq: state.noteSeq, player: player, title: title, lines: state.turnLines, symbol: symbol,
-                          tone: tone)
+        state.note = Note(seq: state.noteSeq, player: player, other: other, title: title, lines: state.turnLines,
+                          symbol: symbol, tone: tone)
     }
 
     /// Finishing a recipe: a spoon, bonus crumbs and a fresh card.
@@ -401,7 +406,7 @@ extension PartyBoard {
         r.spoons += 1
         r.crumbs += recipeBonusCrumbs
         r.recipesDone += 1
-        state.turnLines.append("Recipe complete! +1 Golden Spoon and \(recipeBonusCrumbs) crumbs")
+        state.turnLines.append(NoteLine("Recipe complete! +1 Golden Spoon and \(recipeBonusCrumbs) crumbs"))
         r.recipe = drawRecipe(rng: &state.rng, after: r.recipe)
         r.collected = []
     }
@@ -434,19 +439,19 @@ extension PartyBoard {
         case .stash:
             r.crumbs += 6
             state.racers[me] = r
-            state.turnLines.append("You found a cookie stash: +6 crumbs")
+            state.turnLines.append(NoteLine("{A} found a cookie stash: +6 crumbs"))
             return ("Cookie Stash", .good)
         case .butterfingers:
             let lost = min(4, r.crumbs)
             r.crumbs -= lost
             state.jar += lost
             state.racers[me] = r
-            state.turnLines.append("Butterfingers! \(lost) crumbs slip into the Tip Jar")
+            state.turnLines.append(NoteLine("Butterfingers! \(lost) crumbs slip into the Tip Jar"))
             return ("Butterfingers", .bad)
         case .swap:
             guard let other = state.rng.element(of: others) else { return ("Nothing happens", .neutral) }
             swapPlaces(&state, me, other)
-            state.turnLines.append("A gust of wind! You swap places with \(name(state, other))")
+            state.turnLines.append(NoteLine("A gust of wind! {A} swapped places with {b}", other: other))
             return ("Table Shuffle", .neutral)
         case .potluck:
             var total = 0
@@ -456,17 +461,17 @@ extension PartyBoard {
                 total += give
             }
             state.racers[me]?.crumbs += total
-            state.turnLines.append("Potluck! Everyone chips in: +\(total) crumbs")
+            state.turnLines.append(NoteLine("Potluck! Everyone chips in: +\(total) crumbs for {a}"))
             return ("Potluck", .good)
         case .secretIngredient:
             guard let ing = state.rng.element(of: r.missing) else {
                 r.crumbs += 4
                 state.racers[me] = r
-                state.turnLines.append("A spare ingredient: sold for 4 crumbs")
+                state.turnLines.append(NoteLine("A spare ingredient: sold for 4 crumbs"))
                 return ("Secret Ingredient", .good)
             }
             r.collected.append(ing)
-            state.turnLines.append("A secret ingredient: \(ing.title) for your recipe!")
+            state.turnLines.append(NoteLine("{A} found a secret ingredient!", secret: "A secret ingredient: \(ing.title) for your recipe!"))
             completeRecipeIfDone(&r, state: &state)
             state.racers[me] = r
             return ("Secret Ingredient", .good)
@@ -477,7 +482,7 @@ extension PartyBoard {
     static func resolveDuel(_ state: inout State, rival: PlayerID) -> [GameEffect] {
         guard let me = state.turn else { return endTurn(&state) }
         let mine = state.rng.int(in: 1...6), theirs = state.rng.int(in: 1...6)
-        state.turnLines.append("You rolled \(mine), \(name(state, rival)) rolled \(theirs)")
+        state.turnLines.append(NoteLine("{A} rolled \(mine), {b} rolled \(theirs)", other: rival))
         var tone = Tone.neutral
         if mine != theirs {
             let winner = mine > theirs ? me : rival, loser = mine > theirs ? rival : me
@@ -485,12 +490,12 @@ extension PartyBoard {
             state.racers[loser]?.crumbs -= take
             state.racers[winner]?.crumbs += take
             state.racers[winner]?.duelsWon += 1
-            state.turnLines.append(winner == me ? "You win \(take) crumbs!" : "\(name(state, rival)) takes \(take) crumbs")
+            state.turnLines.append(winner == me ? NoteLine("{A} won \(take) crumbs!") : NoteLine("{B} took \(take) crumbs", other: rival))
             tone = winner == me ? .good : .bad
         } else {
-            state.turnLines.append("A draw: everyone keeps their crumbs")
+            state.turnLines.append(NoteLine("A draw: everyone keeps their crumbs"))
         }
-        postNote(&state, player: me, title: "Standoff vs \(name(state, rival))", symbol: SpaceKind.duel.symbol, tone: tone)
+        postNote(&state, player: me, other: rival, title: "Standoff vs {b}", symbol: SpaceKind.duel.symbol, tone: tone)
         setPhase(&state, .event, for: eventShow + 0.6)
         return [.haptic(.medium, players: [me, rival])]
     }
@@ -530,7 +535,7 @@ extension PartyBoard {
         return []
     }
 
-    static func name(_ state: State, _ id: PlayerID) -> String { state.names[id] ?? id.rawValue }
+    static func name(_ state: State, _ id: PlayerID) -> String { state.names[id] ?? "A player" }
 
     // MARK: - Leaving
 

@@ -269,7 +269,7 @@ final class PartyBoardBoardTests: XCTestCase {
         land(&t, p, on: Board.toasterSpace)
         XCTAssertEqual(t.state.racer(p).space, Board.toasterTarget)
         XCTAssertEqual(t.state.racer(p).fortunes, 1, "the target is a Fortune Cookie, and it opens")
-        XCTAssertTrue(t.state.turnLines.first?.contains("toaster") ?? false)
+        XCTAssertTrue(t.state.turnLines.first?.text.contains("toaster") ?? false)
         XCTAssertEqual(t.state.phase, .event)
     }
 
@@ -321,7 +321,7 @@ final class PartyBoardBoardTests: XCTestCase {
         XCTAssertThrowsError(try t.send(.duel(PlayerID("ghost")), as: a))
         try t.send(.duel(b), as: a)
         XCTAssertEqual(t.state.phase, .event)
-        XCTAssertTrue(t.view.note?.title.contains(t.players[1].name) ?? false)
+        XCTAssertTrue(t.title(of: t.view.note, for: a).contains(t.players[1].name))
     }
 
     func testIdleStandoffPicksTheRichest() {
@@ -330,6 +330,6 @@ final class PartyBoardBoardTests: XCTestCase {
         t.state.racers[t[2]]?.crumbs = 40
         land(&t, a, on: 10)
         t.advance(PB.duelTimeout + 0.1)
-        XCTAssertTrue(t.view.note?.title.contains(t.players[2].name) ?? false)
+        XCTAssertTrue(t.title(of: t.view.note, for: a).contains(t.players[2].name))
     }
 }

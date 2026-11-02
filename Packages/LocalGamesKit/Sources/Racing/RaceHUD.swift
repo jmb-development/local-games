@@ -4,13 +4,14 @@ import GameCore
 import AppUI
 
 /// Everything drawn over the track: lap / place / time, my place (tap for the whole order), the minimap with the
-/// view and tilt switches under it, the 3-2-1-GO countdown with a short how-to, "what just happened" flashes,
-/// coaching hints, and the finish card.
+/// tilt switch under it, the 3-2-1-GO countdown with a short how-to, "what just happened" flashes, "Ava corked Ben"
+/// toasts, coaching hints, and the finish card.
 struct RaceHUD: View {
     let context: GameViewContext<Racing>
+    /// The circuit being raced (nil for the moment before the first snapshot).
+    let circuit: RaceCircuit?
     /// Tilt steering is on (the steer arrows are hidden), so the countdown tip says to tilt instead.
     @Binding var tiltOn: Bool
-    @Binding var is3D: Bool
     let tiltAvailable: Bool
     /// A coaching hint for my car (wrong way, on the grass), or `nil`.
     let hint: RaceHint?
@@ -19,6 +20,9 @@ struct RaceHUD: View {
     let onTint: Color
     @State private var flash: String? = nil
     @State private var flashID = 0
+    /// The latest "who hit whom" toast, and the newest hit already shown.
+    @State private var hitToast: Racing.HitView?
+    @State private var lastHitShown = 0
 
     private var closingTotal: Double { Double(Racing.closingSteps) * Racing.dt }
 
@@ -37,17 +41,25 @@ struct RaceHUD: View {
                     if !context.isSolo { PlacePill(view: view, me: context.me, players: context.players) }
                 }
                 Spacer(minLength: 0)
-                VStack(spacing: 8) {
-                    RaceMinimap(view: view, me: context.me, players: context.players, side: 92)
-                    RaceViewSwitches(is3D: $is3D, tiltOn: $tiltOn, tiltAvailable: tiltAvailable && mine?.isFinished != true,
-                                     tint: tint, onTint: onTint)
+                VStack(alignment: .trailing, spacing: 8) {
+                    if let circuit {
+                        RaceMinimap(circuit: circuit, view: view, me: context.me, players: context.players, side: 92)
+                    }
+                    if tiltAvailable && mine?.isFinished != true {
+                        RaceTiltSwitch(tiltOn: $tiltOn, tint: tint, onTint: onTint)
+                    }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
-            if view.phase == .countdown {
-                TrackCard(trackID: view.trackID)
+            if view.phase == .countdown, let circuit {
+                TrackCard(circuit: circuit)
                     .transition(.opacity)
+            }
+            if let hitToast {
+                HitToast(hit: hitToast, players: context.players, me: context.me)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .id(hitToast.id)
             }
             if let flash {
                 Text(flash)
@@ -74,6 +86,7 @@ struct RaceHUD: View {
         }
         .overlay { center(view: view, mine: mine) }
         .animation(.spring(response: 0.35, dampingFraction: 0.7), value: flashID)
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: hitToast?.id)
         .animation(.smooth, value: hint)
         .animation(.smooth, value: view.phase)
         .animation(.smooth, value: view.raceTime < 1)
@@ -88,6 +101,24 @@ struct RaceHUD: View {
         .onChange(of: mine?.place ?? 0) { old, new in
             guard view.phase == .racing, old > 0, new > 0, new < old, !context.isSolo, mine?.isFinished == false else { return }
             showFlash("Up to \(RaceFormat.ordinal(new))!")
+        }
+        .onAppear {
+            // A race screen rebuilt mid-race doesn't replay hits it already showed.
+            lastHitShown = view.hits?.map(\.id).max() ?? 0
+        }
+        .onChange(of: view.hits?.last?.id) { _, _ in
+            guard let newest = view.hits?.filter({ $0.id > lastHitShown }).max(by: { $0.id < $1.id }) else { return }
+            lastHitShown = newest.id
+            hitToast = newest
+        }
+        .task(id: hitToast?.id) {
+            guard hitToast != nil else { return }
+            do {
+                try await Task.sleep(for: .seconds(2.2))
+                hitToast = nil
+            } catch {
+                // Replaced by a newer hit: leave it alone.
+            }
         }
         .task(id: flashID) {
             guard flash != nil else { return }
@@ -118,11 +149,18 @@ struct RaceHUD: View {
         } else if let mine, let time = mine.finishTime {
             let othersRacing = view.cars.contains(where: { !$0.isFinished })
             let ahead = view.cars.first { $0.place == mine.place - 1 }?.finishTime
+            let finishers: [FinishCard.Finisher] = context.isSolo ? [] : view.cars
+                .compactMap { car -> FinishCard.Finisher? in
+                    guard let t = car.finishTime, let player = context.player(car.id) else { return nil }
+                    return FinishCard.Finisher(player: player, time: t, isMe: car.id == context.me)
+                }
+                .sorted { $0.time < $1.time }
             ZStack {
                 if mine.place == 1 && !context.isSolo { ConfettiView(count: 120, seed: 3) }
                 FinishCard(place: mine.place, time: time, bestLap: context.privateView.bestLap, isSolo: context.isSolo,
                            gapToCarAhead: ahead.map { time - $0 },
-                           closing: othersRacing ? view.closing : nil, closingTotal: closingTotal)
+                           closing: othersRacing ? view.closing : nil, closingTotal: closingTotal,
+                           finishers: finishers)
             }
             .transition(.scale(scale: 0.8).combined(with: .opacity))
         }
@@ -275,17 +313,63 @@ private struct PlacePill: View {
     }
 }
 
+/// "Ava corked Ben" with both avatars, slid in under the HUD for a couple of seconds on every phone.
+private struct HitToast: View {
+    let hit: Racing.HitView
+    let players: [PlayerInfo]
+    let me: PlayerID
+
+    var body: some View {
+        let text = Racing.hitText(hit) { id in players.first(where: { $0.id == id })?.name }
+        let involvesMe = hit.to == me || hit.by == me
+        HStack(spacing: 10) {
+            if let by = hit.by, by != hit.to, let shooter = players.first(where: { $0.id == by }) {
+                PlayerAvatarView(player: shooter, size: 30)
+                Image(systemName: symbol)
+                    .font(.footnote.weight(.heavy))
+                    .foregroundStyle(.secondary)
+            }
+            if let victim = players.first(where: { $0.id == hit.to }) {
+                PlayerAvatarView(player: victim, size: 30)
+            }
+            Text(text)
+                .font(.subheadline.weight(.bold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+        }
+        .fontDesign(.rounded)
+        .padding(.leading, 8)
+        .padding(.trailing, 16)
+        .padding(.vertical, 6)
+        .glassEffect(involvesMe ? Glass.regular.tint(Color(buttonPaletteIndex: 0).opacity(0.35)) : Glass.regular, in: .capsule)
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(text))
+    }
+
+    /// What flew, between the two avatars.
+    private var symbol: String {
+        switch hit.hitKind {
+        case .cork?: return RaceItem.corkShot.symbol
+        case .syrup?: return RaceItem.syrupStorm.symbol
+        case .marble?: return RaceItem.marbleDrop.symbol
+        case .rocket?: return RaceItem.toasterRocket.symbol
+        case nil: return "arrow.right"
+        }
+    }
+}
+
 /// The circuit's name and how hard it is ("Toy Box Hairpins", "Medium track"), under the HUD while the lights
 /// count down.
 private struct TrackCard: View {
-    let trackID: RaceTrackID
+    let circuit: RaceCircuit
 
     var body: some View {
-        let info = RaceTracks.info(trackID)
+        let info = circuit
         VStack(spacing: 2) {
             Label(info.name, systemImage: info.symbol)
                 .font(.title3.weight(.heavy))
-            Text("\(info.stats.difficultyLabel) track")
+            Text("\(info.difficultyLabel) track")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
@@ -296,7 +380,7 @@ private struct TrackCard: View {
         .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         .padding(.horizontal, 16)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(info.name), \(info.stats.difficultyLabel.lowercased()) track"))
+        .accessibilityLabel(Text("\(info.name), \(info.difficultyLabel.lowercased()) track"))
     }
 }
 
@@ -339,8 +423,16 @@ private struct CountdownTip: View {
     }
 }
 
-/// Shown once my car has crossed the line for the last time.
+/// Shown once my car has crossed the line for the last time, with everyone who has finished so far.
 private struct FinishCard: View {
+    /// A kart that has crossed the line.
+    struct Finisher: Identifiable {
+        let player: PlayerInfo
+        let time: Double
+        let isMe: Bool
+        var id: PlayerID { player.id }
+    }
+
     let place: Int
     let time: Double
     let bestLap: Double?
@@ -349,6 +441,8 @@ private struct FinishCard: View {
     let gapToCarAhead: Double?
     let closing: Double?
     let closingTotal: Double
+    /// Everyone home so far, fastest first (empty in a time trial).
+    var finishers: [Finisher] = []
 
     var body: some View {
         VStack(spacing: 12) {
@@ -370,6 +464,15 @@ private struct FinishCard: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
+            if finishers.count > 1 {
+                VStack(spacing: 6) {
+                    ForEach(Array(finishers.enumerated()), id: \.element.id) { index, finisher in
+                        finisherRow(finisher, place: index + 1)
+                    }
+                }
+                .padding(.top, 2)
+                .animation(.snappy, value: finishers.map(\.id))
+            }
             if let closing {
                 HStack(spacing: 12) {
                     CountdownRing(remaining: closing, total: closingTotal, size: 40)
@@ -386,6 +489,25 @@ private struct FinishCard: View {
         .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         .padding(.horizontal, 16)
         .accessibilityElement(children: .combine)
+    }
+
+    private func finisherRow(_ finisher: Finisher, place: Int) -> some View {
+        HStack(spacing: 8) {
+            Text("\(place)")
+                .font(.caption.weight(.heavy).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+            PlayerAvatarView(player: finisher.player, size: 26, isHighlighted: finisher.isMe)
+            Text(finisher.isMe ? "You" : finisher.player.name)
+                .font(.subheadline.weight(finisher.isMe ? .bold : .medium))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Text(RaceFormat.time(finisher.time))
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(RaceFormat.ordinal(place)): \(finisher.isMe ? "you" : finisher.player.name), \(RaceFormat.time(finisher.time))"))
     }
 
     @ViewBuilder

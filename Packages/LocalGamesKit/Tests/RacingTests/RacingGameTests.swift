@@ -348,13 +348,13 @@ final class RacingGameTests: XCTestCase {
     func testNoInformationLeak() throws {
         var sim = GameSimulator<Racing>(playerCount: 3, seed: 8)
         try sim.skipCountdown()
-        try sim.send(.input(steer: 0.731, throttle: 0.917, seq: 77), as: sim[1])
+        try sim.send(.input(steer: 0.731, throttle: 0.917, seq: 98_765), as: sim[1])
         try sim.step()
         let json = String(decoding: try GameCoding.encode(sim.publicView()), as: UTF8.self)
-        for secret in ["0.731", "0.917", "77", "steer", "throttle", "rng", "seq", "input", "s0"] {
+        for secret in ["0.731", "0.917", "98765", "steer", "throttle", "rng", "seq", "input", "s0"] {
             XCTAssertFalse(json.contains(secret), "public view leaks \(secret): \(json)")
         }
-        XCTAssertEqual(sim.privateView(for: sim[1]).ack, 77)
+        XCTAssertEqual(sim.privateView(for: sim[1]).ack, 98_765)
         XCTAssertEqual(sim.privateView(for: sim[0]).ack, 0, "ack is per player")
         XCTAssertEqual(sim.privateView(for: PlayerID("stranger")), Racing.PrivateView())
         let priv = String(decoding: try GameCoding.encode(sim.privateView(for: sim[0])), as: UTF8.self)

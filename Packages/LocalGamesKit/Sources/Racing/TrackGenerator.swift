@@ -3,9 +3,10 @@ import RealtimeKit
 
 /// Which circuit a race is on: one of the hand-made classics or a procedurally generated one.
 ///
-/// Only this id crosses the wire (as one integer, key `"tr"` in the public view): every phone rebuilds the same
-/// `Track` from it. A classic id is sent as itself (`0...`), a generated seed `s` as `-1 - s`. An integer literal
-/// means a classic id, so `trackID: 1` still reads naturally.
+/// The id rides on every public view as one integer (key `"tr"`); the circuit itself follows in pieces
+/// (`RaceCircuit`), so a phone never has to trust its own build to match the host's. A classic id is sent as itself
+/// (`0...`), a generated seed `s` as `-1 - s`. An integer literal means a classic id, so `trackID: 1` still reads
+/// naturally.
 public enum RaceTrackID: Hashable, Sendable, Codable, ExpressibleByIntegerLiteral, CustomStringConvertible {
     /// A hand-authored circuit, indexed into `RaceTracks.all` (out-of-range ids wrap).
     case classic(Int)

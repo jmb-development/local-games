@@ -91,6 +91,8 @@ public enum HoldEm: GameDefinition {
         var protocolProgress = 0
         var isOver = false
         var endedByHost = false
+        /// The host called "Last hand": the tournament ends (ranked by chips) when the current or next hand is done.
+        var lastHandCalled = false
         /// Every seat but the host's is a computer player, so the first hand needs only a short countdown.
         var hostOnlyHuman = false
     }
@@ -111,6 +113,8 @@ public enum HoldEm: GameDefinition {
         case deal
         /// Host: end the tournament now (ranked by chips).
         case endGame
+        /// Host: make the hand in progress (or, between hands, the next one) the last; `false` takes it back.
+        case lastHand(Bool)
         /// A phone's audit of a finished hand (`culprits` empty and `ok` true when fair).
         case verificationReport(handID: String, ok: Bool, culprits: [PlayerID])
         /// A player who was sat out (their phone stopped responding) rejoins from the next hand.
@@ -145,6 +149,8 @@ public enum HoldEm: GameDefinition {
         /// The previous hand's full transcript with every key (only between hands), so each phone can audit it.
         public var verificationDeck: DeckProtocolState?
         public var isOver: Bool
+        /// The host called "Last hand": the game ends, ranked by chips, once this (or the next) hand is done.
+        public var lastHandCalled: Bool = false
 
         public var lastHand: HandRecord? { history.last }
         public func seat(_ id: PlayerID) -> SeatView? { seats.first { $0.playerID == id } }
@@ -176,7 +182,7 @@ public enum HoldEm: GameDefinition {
 
         If everyone else folds, the last player in wins the pot without showing. When everyone left is all-in, the hands are turned face up and the board is dealt out one card at a time. Otherwise the players still in reveal their cards at the showdown and the best hand wins: royal flush, straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card. If someone is all-in, side pots make sure they can only win what they put in from each opponent.
 
-        Blinds start at 10/20 and go up every 10 hands. Run out of chips and you are out. The last player with chips wins the tournament; if the host ends the game early, the biggest stack wins.
+        Blinds start at 10/20 and go up every 10 hands. Run out of chips and you are out. The last player with chips wins the tournament. To finish sooner, the host can call the last hand (or end the game on the spot), and the biggest stack wins.
 
         The deck is shuffled fairly by every phone together, so nobody can cheat — not even the host.
         """,
@@ -240,6 +246,11 @@ public enum HoldEm: GameDefinition {
             case .endGame:
                 guard from == state.hostID else { throw GameError("Only the host can end the game") }
                 return endGame(&state)
+            case let .lastHand(on):
+                guard from == state.hostID else { throw GameError("Only the host can call the last hand") }
+                guard state.lastHandCalled != on else { return [] }
+                state.lastHandCalled = on
+                return [.announce(on ? "\(name(state, state.hostID)) called the last hand" : "The game goes on")]
             case let .verificationReport(handID, ok, culprits):
                 try recordVerification(&state, handID: handID, ok: ok, culprits: culprits, from: from)
                 return []
@@ -307,7 +318,8 @@ public enum HoldEm: GameDefinition {
             timer: timer,
             verificationDeck: (state.phase == .waiting || state.phase == .gameOver) && !state.auditReported
                 ? state.finalDeck : nil,
-            isOver: state.isOver)
+            isOver: state.isOver,
+            lastHandCalled: state.lastHandCalled && !state.isOver)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView {
@@ -351,15 +363,16 @@ public enum HoldEm: GameDefinition {
         for group in groups {
             for id in group {
                 let seat = seats.first { $0.id == id }
-                let detail: String
+                // The chip count is the score ("1,200 chips"); the detail only says how the player finished.
+                let detail: String?
                 if state.departed.contains(id) {
                     detail = "Left the table"
                 } else if seat?.isGone == true && (seat?.chips ?? 0) > 0 {
-                    detail = "Sat out · \(seat?.chips ?? 0) chips"
+                    detail = "Sat out"
                 } else if let hand = state.eliminatedInHand[id], (seat?.chips ?? 0) == 0 {
-                    detail = "Out (hand \(hand))"
+                    detail = "Knocked out in hand \(hand)"
                 } else {
-                    detail = "\(seat?.chips ?? 0) chips"
+                    detail = nil
                 }
                 standings.append(PlayerStanding(playerID: id, rank: rank, score: seat?.chips ?? 0, detail: detail))
             }
@@ -378,6 +391,6 @@ public enum HoldEm: GameDefinition {
         } else {
             headline = "It's a tie!"
         }
-        return GameResult(standings: standings, headline: headline)
+        return GameResult(standings: standings, headline: headline, scoreUnit: ScoreUnit("chip", "chips"))
     }
 }

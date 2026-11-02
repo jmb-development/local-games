@@ -59,7 +59,7 @@ public struct PancakeFlip: Minigame {
             let e = Self.error(f, golden: golden)
             let flipped = f.compactMap { $0 }.count
             let detail = flipped == 0 ? "No flips" : "Off by \(MiniMath.seconds(e)) in total"
-            out[id] = MiniOutcome(score: -e, detail: detail)
+            out[id] = MiniOutcome(score: -e, detail: detail, failed: flipped == 0)
         }
         return out
     }

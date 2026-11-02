@@ -2,15 +2,17 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-/// Real-time kart racer for 1–6 phones (solo = time trial), shown in a 3D chase view or a 2D top-down view, on
-/// twelve household-themed classic circuits or a freshly generated one.
+/// Real-time kart racer for 1–6 phones (solo = time trial), shown in a 3D chase view with a minimap, on twelve
+/// household-themed classic circuits or a freshly generated one.
 ///
 /// The host simulates at 30 Hz with fixed steps (`FixedStep` in `State`), so the race is deterministic for a given
 /// seed and input sequence. Every step it moves karts with `RacePhysics` (driving, drifts and mini-boosts, boost
 /// pads, rocket starts, spin-outs, knockback), bumps touching karts like bumper cars (`RaceSimulation.collide`),
 /// runs the items (`RaceItems`: boxes, uses, corks, syrup, marbles), counts laps through four checkpoints, and the
-/// public view is a compact full snapshot. Clients interpolate other karts ~100 ms in the past and predict their
-/// own kart with the same kart physics (see `RaceClient`, `CarPredictor`).
+/// public view is a compact full snapshot. The circuit itself (road, pads, boxes, look) rides along in small
+/// rotating pieces (`RaceCircuit`), so every phone races on exactly the host's road whatever build it runs.
+/// Clients interpolate other karts ~100 ms in the past and predict their own kart with the same kart physics (see
+/// `RaceClient`, `CarPredictor`).
 public enum Racing: GameDefinition {
     // MARK: Constants
 
@@ -34,6 +36,11 @@ public enum Racing: GameDefinition {
     /// ignored. Anything further below means the phone restarted its numbering (its race screen was rebuilt), so it
     /// is accepted — otherwise that player could never steer again.
     public static let staleInputWindow = 60
+    /// While racing, a piece of the circuit rides on every this-many-th public view (every view during the
+    /// countdown), so a phone that joins late still gets the whole circuit within a couple of seconds.
+    public static let circuitStride = 3
+    /// How long (steps) a "who hit whom" event stays in the public view, so a lost snapshot can't lose it.
+    public static let hitEventSteps = 45
 
     // MARK: Types
 
@@ -94,8 +101,8 @@ public enum Racing: GameDefinition {
         public var rng: GameRNG
         /// Display names for announcements and headlines.
         public var names: [PlayerID: String]
-        /// The circuit (a classic or a generated one).
-        public var trackID: RaceTrackID
+        /// The circuit (a classic or a generated one), exactly as it is sent to every phone.
+        public var circuit: RaceCircuit
         public var phase: Phase = .countdown
         public var stepper = FixedStep(rate: Racing.stepRate, maxSteps: 5)
         public var countdownSteps: Int = Racing.countdownSteps
@@ -118,6 +125,16 @@ public enum Racing: GameDefinition {
         public var shots: [RaceShot] = []
         /// Marbles on the road.
         public var traps: [RaceTrap] = []
+        /// Recent item hits, for the "Ava corked Ben" announcements (dropped after `hitEventSteps`).
+        public var hits: [RaceHit] = []
+        /// Number of the next hit event.
+        public var nextHit: Int = 1
+
+        /// The circuit's id. Setting it switches to this phone's build of that circuit.
+        public var trackID: RaceTrackID {
+            get { circuit.id }
+            set { circuit = RaceCircuit.local(newValue) }
+        }
     }
 
     public enum Action: Codable, Sendable, Hashable {
@@ -140,6 +157,30 @@ public enum Racing: GameDefinition {
         enum CodingKeys: String, CodingKey { case x, y, heading = "h", kind = "k", landsIn = "t" }
 
         public var position: Vec2 { Vec2(x, y) }
+    }
+
+    /// "Who hit whom" in the snapshot: shown on every phone as a short toast with both avatars.
+    public struct HitView: Codable, Sendable, Equatable, Identifiable {
+        /// Increases with every hit in the match (phones show each one once).
+        public var id: Int
+        /// Who fired the item (or drove the rocket); nil when nobody can be named.
+        public var by: PlayerID?
+        /// Who was hit.
+        public var to: PlayerID
+        /// What hit them (`RaceHit.Kind` raw value; unknown kinds read as a plain hit).
+        public var kind: Int
+        /// True when a Jelly Shield took the hit instead.
+        public var blocked: Bool?
+
+        enum CodingKeys: String, CodingKey { case id = "n", by = "b", to = "v", kind = "k", blocked = "s" }
+
+        public init(id: Int, by: PlayerID?, to: PlayerID, kind: RaceHit.Kind, blocked: Bool = false) {
+            self.id = id; self.by = by; self.to = to; self.kind = kind.rawValue
+            self.blocked = blocked ? true : nil
+        }
+
+        public var hitKind: RaceHit.Kind? { RaceHit.Kind(rawValue: kind) }
+        public var wasBlocked: Bool { blocked == true }
     }
 
     /// A marble on the road in the snapshot.
@@ -244,7 +285,7 @@ public enum Racing: GameDefinition {
         public var countdown: Double
         /// Seconds since "GO".
         public var raceTime: Double
-        /// The circuit; every phone rebuilds it from this id.
+        /// The circuit's id (a phone shows its own build of it until the host's copy has arrived).
         public var trackID: RaceTrackID
         public var laps: Int
         /// Seconds left for the others once someone has finished.
@@ -259,10 +300,15 @@ public enum Racing: GameDefinition {
         public var traps: [TrapView]?
         /// True in a time trial: no item boxes.
         public var noItems: Bool?
+        /// One piece of the host's circuit (see `Racing.circuitChunk`); nil on most views.
+        public var circuit: RaceCircuit.Chunk? = nil
+        /// Item hits of the last moment (nil when none).
+        public var hits: [HitView]? = nil
 
         enum CodingKeys: String, CodingKey {
             case tick = "t", phase = "ph", countdown = "cd", raceTime = "rt", trackID = "tr", laps = "n",
-                 closing = "cl", cars = "c", boxesTaken = "bx", shots = "pj", traps = "tp", noItems = "ni"
+                 closing = "cl", cars = "c", boxesTaken = "bx", shots = "pj", traps = "tp", noItems = "ni",
+                 circuit = "cs", hits = "hx"
         }
 
         public func car(_ id: PlayerID) -> CarView? { cars.first { $0.id == id } }
@@ -296,11 +342,11 @@ public enum Racing: GameDefinition {
         rules: """
         Everyone races little karts round the same track — a breakfast table, a toy box, a bubble bath and lots more. Finish 3 laps before anyone else to win! Playing on your own? It's a time trial — try to beat your best time.
 
-        Your kart drives forward by itself. Hold the left arrow at the bottom-left of the screen to turn left and the right arrow at the bottom-right to turn right. Hold Brake to slow down — keep holding it to back up. You can also switch on tilt steering, and tap 3D / 2D to change the view.
+        Your kart drives forward by itself. Hold the left arrow at the bottom-left of the screen to turn left and the right arrow at the bottom-right to turn right. Hold Brake to slow down — keep holding it to back up. You can also switch on tilt steering. The little map in the corner shows where everyone is.
 
         Wait for 3-2-1-GO! Hold Brake during the countdown and let go right at GO for a rocket start. Stay on the road: off it your kart slows right down.
 
-        Drift for a boost: hold a turn at full speed and sparks fly from your wheels. The longer you hold it, the bigger the sparks — blue, then orange, then purple. Straighten up to let go and zoom! Driving over a glowing arrow pad gives you a boost too.
+        Drift for a boost: hold a turn at full speed and your kart slides round the bend with sparks flying from its wheels. The longer you hold it, the bigger the sparks — blue, then orange, then purple. Straighten up to let go and zoom! Driving over a glowing arrow pad gives you a boost too.
 
         Drive through a gift-wrapped sugar cube to get an item, then tap the item button to use it. Pepper Puff is a quick boost. Jelly Shield blocks the next hit. Marble Drop leaves a marble behind you. Cork Shot fires at the kart ahead. Syrup Storm slows down whoever is in front. Toaster Rocket is a huge boost nothing can stop. Karts near the back get the best items!
 
@@ -318,7 +364,8 @@ public enum Racing: GameDefinition {
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
         var rng = GameRNG(seed: seed)
         let trackID = RaceTracks.pick(using: &rng)
-        let track = RaceTracks.track(trackID)
+        let circuit = RaceCircuit.local(trackID)
+        let track = RaceCourse.course(for: circuit).track
         let racers = players.enumerated().map { seat, player -> Racer in
             let pose = RaceGrid.pose(slot: seat, track: track)
             let proj = track.closestPoint(to: pose.position)
@@ -328,9 +375,9 @@ public enum Racing: GameDefinition {
         }
         var state = State(rng: rng,
                           names: Dictionary(players.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
-                          trackID: trackID, racers: racers, startedWith: players.count)
+                          circuit: circuit, racers: racers, startedWith: players.count)
         state.itemsOn = players.count > 1
-        state.boxes = Array(repeating: 0, count: state.itemsOn ? RaceCourse.course(trackID).boxes.count : 0)
+        state.boxes = Array(repeating: 0, count: state.itemsOn ? circuit.boxes.count : 0)
         if racers.isEmpty { state.phase = .finished }
         return state
     }
@@ -353,12 +400,14 @@ public enum Racing: GameDefinition {
             state.racers[i].inputAge = 0
             if let uses {
                 let restarted = seq != 0 && seq < last
-                if restarted || uses < state.racers[i].usesSeen {
-                    // A rebuilt race screen counting afresh: take its count as the new baseline.
-                    state.racers[i].usesSeen = uses
-                } else if uses > state.racers[i].usesSeen {
+                if uses > state.racers[i].usesSeen {
+                    // A new press (also from a rebuilt race screen: it only sends a count once it has caught up
+                    // with ours, so anything above it is a real tap).
                     state.racers[i].usesSeen = uses
                     if state.phase == .racing { state.racers[i].wantsItem = true }
+                } else if restarted || uses < state.racers[i].usesSeen {
+                    // An older phone's rebuilt race screen counting afresh: take its count as the new baseline.
+                    state.racers[i].usesSeen = uses
                 }
             }
             if seq != 0 { state.racers[i].lastSeq = seq }   // newer, or a restarted sequence
@@ -368,7 +417,7 @@ public enum Racing: GameDefinition {
             guard state.phase != .finished else { return [] }
             let steps = state.stepper.advance(by: elapsed).steps
             guard steps > 0 else { return [] }
-            let course = RaceCourse.course(state.trackID)
+            let course = RaceCourse.course(for: state.circuit)
             var effects: [GameEffect] = []
             for _ in 0..<steps {
                 RaceSimulation.step(&state, course: course, effects: &effects)
@@ -435,13 +484,31 @@ public enum Racing: GameDefinition {
                      landsIn: s.kind == .syrup ? max(0, RaceItems.syrupFallSteps - s.age) : nil)
         }
         let traps = state.traps.map { TrapView(x: round1($0.position.x), y: round1($0.position.y)) }
-        return PublicView(
+        let hits = state.hits.map { hit in
+            HitView(id: hit.id, by: hit.by.flatMap { seat in state.racers.first { $0.seat == seat }?.id },
+                    to: hit.victim, kind: hit.kind, blocked: hit.blocked)
+        }
+        var view = PublicView(
             tick: state.stepper.tick, phase: state.phase,
             countdown: state.phase == .countdown ? round2(Double(state.countdownSteps) * dt) : 0,
             raceTime: round2(Double(state.raceSteps) * dt), trackID: state.trackID, laps: laps,
             closing: state.closingAt.map { round2(Double(max(0, $0 - state.raceSteps)) * dt) },
             cars: cars, boxesTaken: taken != 0 ? taken : nil, shots: shots.isEmpty ? nil : shots,
             traps: traps.isEmpty ? nil : traps, noItems: state.itemsOn ? nil : true)
+        view.circuit = circuitChunk(state)
+        view.hits = hits.isEmpty ? nil : hits
+        return view
+    }
+
+    /// The piece of the circuit that rides on this step's public view: one per view during the countdown, one
+    /// every `circuitStride` views after that, going round all of them in turn.
+    static func circuitChunk(_ state: State) -> RaceCircuit.Chunk? {
+        let chunks = state.circuit.chunks
+        guard !chunks.isEmpty else { return nil }
+        let stride = state.phase == .countdown ? 1 : circuitStride
+        let tick = max(0, state.stepper.tick)
+        guard tick % stride == 0 else { return nil }
+        return chunks[(tick / stride) % chunks.count]
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView {
@@ -492,7 +559,7 @@ public enum Racing: GameDefinition {
                 detail = "Left the race"
             } else {
                 rank += 1
-                detail = "Lap \(min(r.lap + 1, laps)) of \(laps)"
+                detail = "DNF — lap \(min(r.lap + 1, laps)) of \(laps)"
             }
             standings.append(PlayerStanding(playerID: r.id, rank: rank, detail: detail))
         }
@@ -508,6 +575,8 @@ public enum Racing: GameDefinition {
         }
         if first.hasLeft && first.finishTime == nil { return "Race abandoned" }
         if state.endedByDepartures && first.finishTime == nil { return "\(winner) wins — everyone else left" }
+        // Nobody crossed the line in time (the 10-minute safety net): the leader takes it.
+        if first.finishTime == nil { return "Time's up — \(winner) was leading" }
         return "\(winner) wins!"
     }
 }

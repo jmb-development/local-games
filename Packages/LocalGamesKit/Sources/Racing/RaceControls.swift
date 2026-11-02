@@ -8,9 +8,8 @@ import CoreMotion
 
 /// Big, simple controls for small hands: hold anywhere on the lower-left or lower-right of the screen to steer
 /// (arrow glyphs show where; a finger can slide across to switch sides) and a brake button in the middle (hold
-/// longer to reverse), with the item button above it in a race with items. The kart accelerates by itself. The view
-/// and tilt switches live in the HUD by the minimap
-/// (`RaceViewSwitches`), so the bottom of the screen is only for driving.
+/// longer to reverse), with the item button above it in a race with items. The kart accelerates by itself. The tilt
+/// switch lives in the HUD under the minimap (`RaceTiltSwitch`), so the bottom of the screen is only for driving.
 struct RaceControls: View {
     @Binding var left: Bool
     @Binding var right: Bool
@@ -65,9 +64,19 @@ private struct ItemButton: View {
     let tint: Color
     let onTint: Color
     let action: () -> Void
+    /// The item a tap has already been sent for: the button stays off until the host's snapshot shows the item
+    /// gone (or a different one), so a quick double tap can't fire the next item too.
+    @State private var usedItem: RaceItem?
+
+    /// Something to use, and not already used.
+    private var canUse: Bool { item != nil && usedItem == nil }
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            guard canUse else { return }
+            usedItem = item
+            action()
+        } label: {
             VStack(spacing: 2) {
                 Image(systemName: item?.symbol ?? "gift")
                     .font(.system(size: 28, weight: .bold))
@@ -78,13 +87,21 @@ private struct ItemButton: View {
                     .minimumScaleFactor(0.6)
             }
             .fontDesign(.rounded)
-            .foregroundStyle(item != nil ? onTint : Color.secondary)
+            .foregroundStyle(canUse ? onTint : Color.secondary)
             .frame(width: 104, height: 72)
             .contentShape(.rect(cornerRadius: 24))
         }
         .buttonStyle(.plain)
-        .glassEffect(item != nil ? Glass.regular.tint(tint).interactive() : Glass.regular, in: .rect(cornerRadius: 24))
-        .disabled(item == nil)
+        .glassEffect(canUse ? Glass.regular.tint(tint).interactive() : Glass.regular, in: .rect(cornerRadius: 24))
+        .disabled(!canUse)
+        .onChange(of: item) { _, _ in usedItem = nil }
+        .task(id: usedItem) {
+            // Safety net: if the snapshot showing the item gone was lost and the same kind came straight back
+            // from a box, `item` never changed; the press itself always gets through, so wake up again.
+            guard usedItem != nil else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { usedItem = nil }
+        }
         .symbolEffect(.bounce, value: item)
         .sensoryFeedback(.impact(weight: .medium), trigger: item) { old, new in old != nil && new == nil }
         .animation(.snappy, value: item)
@@ -93,52 +110,29 @@ private struct ItemButton: View {
     }
 }
 
-/// Two 44 pt glass circles under the minimap: switch between the 3D and top-down views (the icon shows the view a
-/// tap switches *to*), and tilt steering on or off.
-struct RaceViewSwitches: View {
-    @Binding var is3D: Bool
+/// A 44 pt glass circle under the minimap that turns tilt steering on or off.
+struct RaceTiltSwitch: View {
     @Binding var tiltOn: Bool
-    let tiltAvailable: Bool
     let tint: Color
     /// Readable text colour on `tint`.
     let onTint: Color
 
     var body: some View {
-        GlassEffectContainer(spacing: 4) {
-            HStack(spacing: 4) {
-                Button {
-                    is3D.toggle()
-                } label: {
-                    Image(systemName: is3D ? "view.2d" : "view.3d")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(Color.primary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(.circle)
-                        .contentTransition(.symbolEffect(.replace))
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(Text(is3D ? "Switch to top-down view" : "Switch to 3D view"))
-                if tiltAvailable {
-                    Button {
-                        tiltOn.toggle()
-                    } label: {
-                        Image(systemName: "iphone.gen3.radiowaves.left.and.right")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(tiltOn ? onTint : Color.primary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(tiltOn ? Glass.regular.tint(tint).interactive() : Glass.regular.interactive(), in: .circle)
-                    .accessibilityLabel(Text("Tilt to steer"))
-                    .accessibilityValue(Text(tiltOn ? "On" : "Off"))
-                    .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
-                    .accessibilityAddTraits(tiltOn ? .isSelected : [])
-                }
-            }
+        Button {
+            tiltOn.toggle()
+        } label: {
+            Image(systemName: "iphone.gen3.radiowaves.left.and.right")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(tiltOn ? onTint : Color.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
         }
-        .animation(.snappy, value: is3D)
+        .buttonStyle(.plain)
+        .glassEffect(tiltOn ? Glass.regular.tint(tint).interactive() : Glass.regular.interactive(), in: .circle)
+        .accessibilityLabel(Text("Tilt to steer"))
+        .accessibilityValue(Text(tiltOn ? "On" : "Off"))
+        .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
+        .accessibilityAddTraits(tiltOn ? .isSelected : [])
         .animation(.snappy, value: tiltOn)
     }
 }
