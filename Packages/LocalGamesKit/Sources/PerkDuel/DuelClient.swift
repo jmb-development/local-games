@@ -177,15 +177,25 @@ extension PerkDuel {
     }
 
     /// The rival auto-aim locks onto: the nearest one standing that `me` can see (or the nearest at all when
-    /// none is in sight).
+    /// none is in sight). Nil inside a rival's Pepper Sneeze cloud: the sneeze spoils the snap, so a tap flicks
+    /// the way the spoon already points and auto-flick waits until you step out.
     public static func autoAimTarget(_ view: PublicView, me: PlayerID, from position: Vec2? = nil) -> FighterView? {
         guard let mine = view.fighter(me) else { return nil }
         let pos = position ?? mine.position
+        if inRivalPepperCloud(view, me: me, at: pos) { return nil }
         let obstacles = view.blockers
         let rivals = view.fighters.filter { $0.id != me && $0.alive && !$0.isHidden }
         let visible = rivals.filter { Arena.clearLine(pos, $0.position, inflate: 2, obstacles: obstacles) }
         let pool = visible.isEmpty ? rivals : visible
         return pool.min { $0.position.distanceSquared(to: pos) < $1.position.distanceSquared(to: pos) }
+    }
+
+    /// True when `me`, standing at `position`, is inside a rival's pepper cloud.
+    static func inRivalPepperCloud(_ view: PublicView, me: PlayerID, at position: Vec2) -> Bool {
+        let mySeat = view.seat(of: me)
+        return view.objects.contains {
+            $0.objectKind == .pepperCloud && $0.seat != mySeat && position.distance(to: $0.position) <= RarePerks.cloudRadius
+        }
     }
 
     /// True when auto-flick should fire: a rival is in plain sight and in range.

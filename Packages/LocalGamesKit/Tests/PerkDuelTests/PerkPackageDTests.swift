@@ -315,6 +315,20 @@ final class PerkPackageDTests: XCTestCase {
         XCTAssertTrue(angles.allSatisfy { $0 <= 0.5 + 1e-9 })
     }
 
+    func testPepperSneezeCloudStopsTapAimSnapping() {
+        var s = combatState(perks: [[], [.pepperSneeze]])
+        let me = s.fighters[0].id
+        s.fighters[0].pos = topLeft
+        XCTAssertNotNil(PerkDuel.autoAimTarget(PerkDuel.publicView(s), me: me), "snaps outside any cloud")
+        PerkDuel.hurt(&s, 1, peaHit(s, from: 0))
+        s.fighters[0].pos = s.f(1).pos + Vec2(-25, 0)
+        let inside = PerkDuel.publicView(s)
+        XCTAssertNil(PerkDuel.autoAimTarget(inside, me: me), "no snap inside a rival's cloud")
+        XCTAssertFalse(PerkDuel.autoFlickReady(inside, me: me))
+        // The cloud's owner is not affected by their own cloud.
+        XCTAssertNotNil(PerkDuel.autoAimTarget(inside, me: s.fighters[1].id))
+    }
+
     // MARK: 115 Cutting Board
 
     func testCuttingBoardBlocksPeasBehindTheRoll() {
