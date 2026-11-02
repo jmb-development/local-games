@@ -74,7 +74,15 @@ public enum PerkDuel: GameDefinition {
 
         public static let offerSize = 3
         public static let maxShots = 40
-        public static let maxSlicks = 24
+        /// Peas one owner may have in the air (sous chef and turret peas count); the table holds `maxShots`.
+        public static let maxShotsPerOwner = 14
+        /// Peas per snapshot (the nearest to anyone first); the host simulates up to `maxShots`.
+        public static let maxShotsSent = 32
+        public static let maxSlicks = 16
+        /// Table objects (decoys, mines, boards…) alive at once; the creator's oldest goes first when full.
+        public static let maxObjects = 10
+        /// A rival pea passing this close to a rolling fighter's edge is a perfect roll.
+        public static let perfectRollMargin: Double = 10
         public static let maxPops = 12
         public static let slickRadius: Double = 16
         public static let slickLife: Double = 3
@@ -90,8 +98,9 @@ public enum PerkDuel: GameDefinition {
         /// A knockout within this many steps of being hit is credited to the shooter (zone or wilting finishing
         /// off a hurt fighter still counts).
         public static let knockCreditSteps = 90
-        /// Pea ids count up to this and wrap; a pea lives about a second, so ids never meet in practice.
-        public static let maxShotID = 99_999
+        /// Pea ids count up to this and wrap; a pea lives about a second, and interpolation also checks the owner
+        /// and distance, so a reused id is never mistaken for another pea.
+        public static let maxShotID = 999
 
         /// True when an input numbered `seq` is a late copy of something already handled, given the newest `seq`
         /// seen (`last`). Unnumbered inputs (0) are never stale. Anything further below `last` than the window is
@@ -148,7 +157,7 @@ public enum PerkDuel: GameDefinition {
     public enum Action: Codable, Sendable, Hashable {
         /// Controls; `seq` increases with every send (0 = unnumbered) and is echoed back as `ack`.
         case input(DuelInput, seq: Int)
-        /// Take one of the three perks on offer.
+        /// Take one of the perks on offer (a Rain Check break takes two picks).
         case pick(Perk)
     }
 
@@ -195,12 +204,43 @@ public enum PerkDuel: GameDefinition {
         /// Steps since the last butter patch was dropped.
         public var slickClock = 0
 
+        // Rolls
+        /// Rolls ready (Double Dip holds 2); `dodgeCooldown` recharges one at a time.
+        public var rollCharges = 1
+        /// Ids of rival peas already counted as a perfect roll during the current roll.
+        public var rollPeas: [Int] = []
+        /// Seconds during which peas pass through (a hop landing, toasting). Set by packages.
+        public var untouchable: Double = 0
+
+        /// Burn, freeze, mark and soggy (slow is `slowTime`).
+        public var status = StatusBlock()
+        /// A perk on loan for this round (Copycat Cook), counted in `stats`.
+        public var borrowed: Perk?
+
+        // Offers (host only)
+        /// The previous offer (not repeated next time unless nothing else fits).
+        public var lastOffer: [Perk] = []
+        /// Offers in a row with nothing rare or better (pity after 3).
+        public var dryOffers = 0
+        /// Picks still to make from `offer` (2 when redeeming a Rain Check).
+        public var picksLeft = 0
+        /// This break redeems a held Rain Check (the marker goes after the last pick).
+        public var redeeming = false
+
+        // Package scratch (see PerkDuel+Hooks.swift)
+        public var tradeOff = TradeOffFighterData()
+        public var pea = PeaFighterData()
+        public var roll = RollFighterData()
+        public var ground = GroundFighterData()
+        public var rare = RareFighterData()
+
         public init(id: PlayerID, seat: Int) {
             self.id = id
             self.seat = seat
         }
 
-        public var stats: Stats { Stats(perks: perks) }
+        public var stats: Stats { Stats(perks: borrowed.map { perks + [$0] } ?? perks) }
+        public var isRolling: Bool { dodgeTime > 0 }
         public var isPresent: Bool { !hasLeft }
         public var isPicking: Bool { !offer.isEmpty }
     }
@@ -225,6 +265,41 @@ public enum PerkDuel: GameDefinition {
         public var lifesteal: Double
         /// Seats already hit (a piercing shot hits each fighter once).
         public var hit: [Int] = []
+        /// `ShotKind` raw value (sent to phones when not 0).
+        public var kind: Int = 0
+        /// A spawned extra: never spawns extras, returns, hangs, splits or crumbles.
+        public var noProc = false
+        /// The flick it came from (split pieces and pellets share it; per-hit counters count a volley once).
+        public var volley: Int = 0
+        /// Distance flown so far.
+        public var travelled: Double = 0
+        /// Bounces made so far.
+        public var bounced: Int = 0
+        /// Flying back to its owner (Ladle Return).
+        public var returning = false
+        /// Seconds left hanging in place (Drying Rack): still harmful, life paused.
+        public var hangLeft: Double = 0
+        /// Made by a legendary effect: damage cap 100.
+        public var legendary = false
+        /// Can hit its own shooter (Pinball Peas after a bounce).
+        public var hitsOwner = false
+        /// Paring Knife: ignores bubbles, parries, coasters and orbiters.
+        public var cutsBlocks = false
+        /// Direct shove in px on a hit.
+        public var shove: Double = 0
+        /// Removed at the end of the step (set it instead of removing peas from `state.shots`).
+        public var dead = false
+        // Package scratch
+        public var tradeOff = TradeOffShotData()
+        public var pea = PeaShotData()
+        public var roll = RollShotData()
+        public var ground = GroundShotData()
+        public var rare = RareShotData()
+    }
+
+    /// What a pea is, for drawing (`ShotView` 6th element).
+    public enum ShotKind: Int, Codable, Sendable {
+        case plain = 0, plughole, watermelon, seed, salt, soggy, thorn, parried
     }
 
     /// A butter patch left by Butter Slide.
@@ -236,6 +311,10 @@ public enum PerkDuel: GameDefinition {
 
     public enum PopKind: Int, Codable, Sendable, Hashable {
         case hit = 0, splash, shield, wall, knockout
+        case rewind = 5, yank = 6
+        /// Cling Wrap jump to seat 0–3.
+        case chain0 = 10, chain1, chain2, chain3
+        case blink = 20, shave, pickle, slam, drop, boom, crack, parry, crumble, swap
     }
 
     /// A short-lived visual effect.
@@ -243,6 +322,8 @@ public enum PerkDuel: GameDefinition {
         public var pos: Vec2
         public var kind: PopKind
         public var steps: Int
+        /// Extra detail for the phones (e.g. a direction in whole degrees), sent as a 4th element.
+        public var data: Int?
     }
 
     public struct State: Codable, Sendable, Equatable {
@@ -261,6 +342,18 @@ public enum PerkDuel: GameDefinition {
         public var slicks: [Slick] = []
         public var pops: [Pop] = []
         public var nextShotID = 1
+        public var nextVolley = 1
+        /// Peas made this step, merged into `shots` (with the caps) by `flushSpawned`.
+        public var spawned: [Shot] = []
+        /// Decoys, mines, boards, whirlpools… in creation order (at most `Tuning.maxObjects`).
+        public var objects: [TableObject] = []
+        public var nextObjectSerial = 1
+        // Package scratch
+        public var tradeOff = TradeOffStateData()
+        public var pea = PeaStateData()
+        public var roll = RollStateData()
+        public var ground = GroundStateData()
+        public var rare = RareStateData()
         public var layout = 0
         public var mirror = false
         public var lastRoundWinner: PlayerID?
@@ -269,6 +362,8 @@ public enum PerkDuel: GameDefinition {
         public var endedByDepartures = false
 
         public var obstacles: [Obstacle] { Arena.obstacles(layout: layout, mirror: mirror) }
+        /// Clutter plus table objects that block fighters and peas (cutting boards), in array order.
+        public var blockers: [Obstacle] { obstacles + objects.compactMap(\.obstacle) }
         public var roundTime: Double { Double(roundSteps) * Tuning.dt }
 
         func index(of id: PlayerID) -> Int? { fighters.firstIndex { $0.id == id && !$0.hasLeft } }
@@ -287,7 +382,7 @@ public enum PerkDuel: GameDefinition {
 
         Hide behind mugs, cereal boxes and salt shakers — peas can't go through them. After a while the tablecloth starts folding in: stay inside the bright circle or you'll take damage. Hang on too long and everyone starts to wilt, so every round ends.
 
-        After each round, everyone who didn't win picks one of three perks. Perks last for the whole match and stack, so builds get wild: bouncing peas, splitting peas, popcorn splashes, soap bubbles, butter trails and more. You have 15 seconds to choose, or one is picked for you.
+        After each round, everyone who didn't win picks one of three perks. Cards are common, uncommon, rare or, from the second break, legendary; trade-offs are strong with a catch. Perks last for the whole match and stack, so builds get wild: bouncing peas, burning hot sauce, mines, whirlpools, soap bubbles, butter trails and more. You have 15 seconds to choose, or one is picked for you.
 
         Prefer one thumb? Switch on auto-flick and your figure flicks at the nearest rival it can see while you move.
         """,
@@ -348,8 +443,8 @@ public enum PerkDuel: GameDefinition {
                 throw GameError(f.lastPick != nil ? "You already picked a perk" : "Round winners don't pick a perk")
             }
             guard f.offer.contains(perk) else { throw GameError("That perk isn't on offer") }
-            take(perk, fighter: i, in: &state)
-            var effects: [GameEffect] = [.haptic(.success, players: [player])]
+            var effects: [GameEffect] = [.haptic(perk.rarity == .legendary ? .heavy : .success, players: [player])]
+            take(perk, fighter: i, in: &state, effects: &effects)
             if !state.fighters.contains(where: { $0.isPresent && $0.isPicking }) {
                 startRound(&state)
                 effects.append(.haptic(.light, players: []))
@@ -396,13 +491,6 @@ public enum PerkDuel: GameDefinition {
     static func name(_ id: PlayerID?, in state: State) -> String {
         guard let id else { return "Nobody" }
         return state.names[id] ?? "A player"
-    }
-
-    /// Adds a perk to a fighter and closes their offer.
-    static func take(_ perk: Perk, fighter i: Int, in state: inout State) {
-        state.fighters[i].perks.append(perk)
-        state.fighters[i].offer = []
-        state.fighters[i].lastPick = perk
     }
 
     // MARK: Result

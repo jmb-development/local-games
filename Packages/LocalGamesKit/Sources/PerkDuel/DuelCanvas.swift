@@ -13,6 +13,61 @@ enum DuelColors {
     static let shadow = Color.black.opacity(0.18)
     static let bubble = Color(red: 0.55, green: 0.85, blue: 1.0)
     static let syrup = Color(red: 0.65, green: 0.38, blue: 0.12)
+    static let burn = Color(red: 1.0, green: 0.48, blue: 0.1)
+    static let frost = Color(red: 0.75, green: 0.9, blue: 1.0)
+}
+
+/// Back-to-front drawing layers a perk package can draw into (spec §5.2).
+enum DuelLayer {
+    /// 1: over the cloth and zone (a sliding Tablecloth yank).
+    case cloth
+    /// 3: ground objects at low opacity (whirlpool, pepper cloud, mines, coaster) and my own auras.
+    case ground
+    /// 4: right after the clutter (cutting boards).
+    case clutter
+    /// 5: after the knocked-out figures (the toaster marker).
+    case splats
+    /// 6: decoys and the sous chef (owner ring, no name or bar).
+    case summons
+    /// 8: above the fighters (Lazy Susan orbiters).
+    case aboveFighters
+    /// 9: after the peas (the Plate Swap telegraph line).
+    case afterShots
+}
+
+/// What a package draw hook gets, in world units (the context is already scaled to the table).
+struct DuelScene {
+    let view: PerkDuel.PublicView
+    let me: PlayerID
+    let mySeat: Int?
+    let players: [PlayerInfo]
+    let seatColors: [Int: Color]
+    /// Seconds (display clock), for wobbles and spins.
+    let time: Double
+
+    func color(seat: Int) -> Color { seatColors[seat] ?? DuelColors.pea }
+    /// Fighters with their seats.
+    var seated: [(fighter: PerkDuel.FighterView, seat: Int)] { Array(zip(view.fighters, view.seatList)) }
+}
+
+/// The drawing surface of one perk package (all hooks have empty defaults).
+protocol DuelCanvasLayer {
+    /// Draw into one of the shared layers.
+    static func draw(_ layer: DuelLayer, _ ctx: inout GraphicsContext, _ scene: DuelScene)
+    /// Layer 7: on a living figure, after the body and Foundation statuses (rims, glints, potato, spoon glow).
+    /// `ctx` already carries the figure's opacity.
+    static func drawOnFighter(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, seat: Int, _ scene: DuelScene)
+    /// Layer 9: a pea of a special kind. Return true when drawn (plain peas are Foundation's).
+    static func drawShot(_ ctx: inout GraphicsContext, _ shot: PerkDuel.ShotView, color: Color, _ scene: DuelScene) -> Bool
+    /// Layer 10: a pop kind Foundation doesn't draw. Return true when drawn.
+    static func drawPop(_ ctx: inout GraphicsContext, _ pop: PerkDuel.Mark, _ scene: DuelScene) -> Bool
+}
+
+extension DuelCanvasLayer {
+    static func draw(_ layer: DuelLayer, _ ctx: inout GraphicsContext, _ scene: DuelScene) {}
+    static func drawOnFighter(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, seat: Int, _ scene: DuelScene) {}
+    static func drawShot(_ ctx: inout GraphicsContext, _ shot: PerkDuel.ShotView, color: Color, _ scene: DuelScene) -> Bool { false }
+    static func drawPop(_ ctx: inout GraphicsContext, _ pop: PerkDuel.Mark, _ scene: DuelScene) -> Bool { false }
 }
 
 /// The tabletop, redrawn every display frame from the client's interpolated (and, for me, predicted) scene.
@@ -50,45 +105,103 @@ enum DuelRenderer {
     /// World-unit width of the player-colour ring round the avatar.
     static let ringWidth: Double = 2.5
 
+    /// Every package's drawing, in call order. Already complete: packages never edit this list.
+    static let layers: [any DuelCanvasLayer.Type] = [TradeOffCanvas.self, PeaCanvas.self, RollCanvas.self,
+                                                      GroundCanvas.self, RareCanvas.self]
+
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, view: PerkDuel.PublicView, me: PlayerID,
                      players: [PlayerInfo], time: Double) {
         let scale = Double(size.width) / PerkDuel.Arena.width
         var world = ctx
         world.scaleBy(x: scale, y: scale)
+        let colors = seatColors(view: view, players: players)
+        let scene = DuelScene(view: view, me: me, mySeat: view.seat(of: me), players: players, seatColors: colors,
+                              time: time)
+        func layer(_ l: DuelLayer) { for p in layers { p.draw(l, &world, scene) } }
+
         drawCloth(&world)
         drawZone(&world, view: view)
+        layer(.cloth)
         for slick in view.slicks {
             let r = PerkDuel.Tuning.slickRadius
             world.fill(Path(ellipseIn: CGRect(x: slick.x - r, y: slick.y - r * 0.8, width: r * 2, height: r * 1.6)),
                        with: .color(DuelColors.butter.opacity(0.55)))
         }
+        layer(.ground)
         for obstacle in view.obstacles { drawObstacle(&world, obstacle) }
+        layer(.clutter)
 
-        let colors = seatColors(view: view, players: players)
+        func colorOf(_ f: PerkDuel.FighterView) -> Color {
+            players.first(where: { $0.id == f.id }).map { Color(player: $0) } ?? .gray
+        }
         // Splats under the living, me on top.
-        let order = view.fighters.sorted { a, b in
-            if a.alive != b.alive { return !a.alive }
-            return a.id != me && b.id == me
+        for f in view.fighters where !f.alive {
+            drawFighter(&world, f, color: colorOf(f), avatar: nil, isMe: f.id == me, time: time)
         }
-        for f in order {
-            let player = players.first(where: { $0.id == f.id })
-            drawFighter(&world, f, color: player.map { Color(player: $0) } ?? .gray,
-                        avatar: world.resolveSymbol(id: f.id), isMe: f.id == me, time: time)
+        layer(.splats)
+        layer(.summons)
+        let living = scene.seated.filter { $0.fighter.alive }.sorted { a, b in a.fighter.id != me && b.fighter.id == me }
+        for (f, seat) in living {
+            let isMe = f.id == me
+            // Hidden fighters are a faint shimmer on rivals' phones (and half-faded on mine).
+            let opacity = f.isHidden ? (isMe ? 0.5 : 0.15) : 1
+            var c = world
+            c.opacity = opacity
+            drawFighter(&c, f, color: colorOf(f), avatar: world.resolveSymbol(id: f.id), isMe: isMe, time: time)
+            drawStatuses(&c, f, time: time)
+            for p in layers { p.drawOnFighter(&c, f, seat: seat, scene) }
         }
+        layer(.aboveFighters)
         for shot in view.shots {
             let color = colors[shot.owner] ?? DuelColors.pea
+            if shot.kind != 0, layers.contains(where: { $0.drawShot(&world, shot, color: color, scene) }) { continue }
             let r = shot.radius
             let rect = CGRect(x: shot.x - r, y: shot.y - r, width: r * 2, height: r * 2)
             world.fill(Path(ellipseIn: rect.offsetBy(dx: 1, dy: 1.5)), with: .color(DuelColors.shadow))
-            world.fill(Path(ellipseIn: rect), with: .color(color))
+            world.fill(Path(ellipseIn: rect), with: .color(shot.shotKind == .soggy ? color.opacity(0.45) : color))
             world.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.9)), lineWidth: 1)
         }
-        for pop in view.pops { drawPop(&world, pop) }
+        layer(.afterShots)
+        for pop in view.pops {
+            if pop.kind <= PerkDuel.PopKind.knockout.rawValue {
+                drawPop(&world, pop)
+            } else if !layers.contains(where: { $0.drawPop(&world, pop, scene) }) {
+                drawPop(&world, PerkDuel.Mark(x: pop.x, y: pop.y, kind: PerkDuel.PopKind.hit.rawValue))
+            }
+        }
 
-        // Names and health bars stay upright in screen space.
-        for f in view.fighters where f.alive {
+        // Names and health bars stay upright in screen space (none for hidden rivals).
+        for f in view.fighters where f.alive && !(f.isHidden && f.id != me) {
             let player = players.first(where: { $0.id == f.id })
             drawLabel(&ctx, f, scale: scale, name: f.id == me ? nil : player?.name)
+        }
+    }
+
+    /// Foundation statuses on a figure: burn (orange ring and embers), frozen (pale blue rounded square),
+    /// marked (a turning dashed white ring).
+    static func drawStatuses(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, time: Double) {
+        let r = f.radius
+        let p = f.position
+        let body = CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
+        if f.has(PerkDuel.FighterFlag.burning) {
+            ctx.stroke(Path(ellipseIn: body.insetBy(dx: -2.5, dy: -2.5)), with: .color(DuelColors.burn.opacity(0.9)),
+                       lineWidth: 2.5)
+            for k in 0..<3 {
+                let phase = (time * 1.6 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
+                let e = p + Vec2(angle: Double(k) * 2.1 + time, length: r * 0.6) + Vec2(0, -r * (0.6 + phase * 0.9))
+                let s = 2.2 * (1 - phase)
+                ctx.fill(Path(ellipseIn: CGRect(x: e.x - s, y: e.y - s, width: s * 2, height: s * 2)),
+                         with: .color(DuelColors.burn.opacity(1 - phase)))
+            }
+        }
+        if f.has(PerkDuel.FighterFlag.frozen) {
+            let box = body.insetBy(dx: -4, dy: -4)
+            ctx.fill(Path(roundedRect: box, cornerRadius: 5), with: .color(DuelColors.frost.opacity(0.45)))
+            ctx.stroke(Path(roundedRect: box, cornerRadius: 5), with: .color(.white.opacity(0.9)), lineWidth: 1.5)
+        }
+        if f.has(PerkDuel.FighterFlag.marked) {
+            ctx.stroke(Path(ellipseIn: body.insetBy(dx: -5.5, dy: -5.5)), with: .color(.white.opacity(0.95)),
+                       style: StrokeStyle(lineWidth: 1.5, dash: [4, 3], dashPhase: CGFloat(time * 12)))
         }
     }
 
@@ -271,6 +384,8 @@ enum DuelRenderer {
             }
             star.closeSubpath()
             ctx.fill(star, with: .color(.white.opacity(0.85)))
+        default:
+            ring(7, .white, 2.5)   // perk pops are drawn by their package
         }
     }
 

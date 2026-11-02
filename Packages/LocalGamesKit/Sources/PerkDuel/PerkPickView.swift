@@ -27,7 +27,8 @@ struct DuelOverlay: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             case .picking:
                 if !context.privateView.offer.isEmpty {
-                    PerkPickPanel(offer: context.privateView.offer, view: view, me: context.me,
+                    PerkPickPanel(offer: context.privateView.offer, picksLeft: context.privateView.picksLeft,
+                                  view: view, me: context.me,
                                   tint: Color(buttonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)) { perk in
                         context.send(.pick(perk))
                     }
@@ -198,6 +199,11 @@ struct PerkChips: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    .overlay {
+                        if item.perk.rarity >= .rare {
+                            Capsule().strokeBorder(PerkStyle.rarityColor(item.perk.rarity), lineWidth: 1.5)
+                        }
+                    }
                 }
             }
         }
@@ -216,23 +222,30 @@ struct PerkChips: View {
     }
 }
 
-/// My pick: three big cards and the timer. Tapping a card takes it.
+/// My pick: three big cards (five smaller ones when redeeming a Rain Check, picking two) and the timer. Tapping
+/// a card takes it; the other cards wait until the host has taken the pick.
 struct PerkPickPanel: View {
     let offer: [PerkDuel.Perk]
+    let picksLeft: Int
     let view: PerkDuel.PublicView
     let me: PlayerID
     let tint: Color
     let onPick: (PerkDuel.Perk) -> Void
     @State private var chosen: PerkDuel.Perk?
 
+    private var compact: Bool { offer.count > 3 || picksLeft > 1 }
+
     var body: some View {
-        VStack(spacing: 12) {
+        let mine = view.fighter(me)
+        VStack(spacing: compact ? 8 : 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Pick a perk")
+                    Text(picksLeft > 1 ? "Pick \(picksLeft)" : (compact ? "Pick 1 more" : "Pick a perk"))
                         .font(.title2.weight(.black))
                         .fontDesign(.rounded)
-                    Text("It lasts for the rest of the match.")
+                        .contentTransition(.numericText())
+                    Text(compact ? "Your Rain Check came in. Perks last for the rest of the match."
+                                 : "It lasts for the rest of the match.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -246,12 +259,13 @@ struct PerkPickPanel: View {
                     chosen = perk
                     onPick(perk)
                 } label: {
-                    PerkCard(perk: perk, isChosen: chosen == perk, tint: tint)
+                    PerkCard(perk: perk, isChosen: chosen == perk, tint: tint,
+                             held: mine?.perks.filter { $0 == perk }.count ?? 0, compact: compact)
                 }
                 .buttonStyle(.plain)
                 .disabled(chosen != nil && chosen != perk)
             }
-            if let mine = view.fighter(me), !mine.perks.isEmpty {
+            if let mine, !mine.perks.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Your perks")
                         .font(.caption.weight(.heavy))
@@ -261,64 +275,12 @@ struct PerkPickPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(16)
+        .padding(compact ? 12 : 16)
         .frame(maxWidth: 440)
         .glassEffect(.regular, in: .rect(cornerRadius: 28))
         .padding(.horizontal, 12)
         .sensoryFeedback(.success, trigger: chosen)
         .onChange(of: offer) { _, _ in chosen = nil }
-    }
-}
-
-/// One perk as a big tappable card.
-struct PerkCard: View {
-    let perk: PerkDuel.Perk
-    let isChosen: Bool
-    let tint: Color
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: perk.symbol)
-                .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 56, height: 56)
-                .background(Circle().fill(perk.kind == .stat ? Color.orange : Color.purple))
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(perk.title)
-                        .font(.headline.weight(.heavy))
-                        .fontDesign(.rounded)
-                    Text(perk.kind == .stat ? "STAT" : "TRICK")
-                        .font(.caption2.weight(.black))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.secondary.opacity(0.18)))
-                }
-                Text(perk.blurb)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            if isChosen {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(tint)
-                    .transition(.scale.combined(with: .opacity))
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.primary.opacity(0.06)))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(isChosen ? tint : Color.clear, lineWidth: 3)
-        }
-        .contentShape(.rect(cornerRadius: 20))
-        .scaleEffect(isChosen ? 1.02 : 1)
-        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isChosen)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
     }
 }
 

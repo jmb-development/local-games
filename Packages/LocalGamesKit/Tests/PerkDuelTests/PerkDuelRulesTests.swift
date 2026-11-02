@@ -281,11 +281,13 @@ final class PerkDuelRulesTests: XCTestCase {
     }
 
     func testOffersAreDeterministicAndSkipMaxedPerks() {
+        var c = PerkDuel.OfferContext(round: 1, presentPlayers: 2, owned: [], behind: 0, lead: 0, lastOffer: [],
+                                      dryOffers: 0, takenLegendaries: [], rivalOnMatchPoint: false)
         var a = GameRNG(seed: 7), b = GameRNG(seed: 7)
-        XCTAssertEqual(PerkDuel.makeOffer(for: [], rng: &a), PerkDuel.makeOffer(for: [], rng: &b))
+        XCTAssertEqual(PerkDuel.drawOffer(c, rng: &a), PerkDuel.drawOffer(c, rng: &b))
         var rng = GameRNG(seed: 1)
-        let owned: [Perk] = [.tinyTot, .tinyTot]
-        for _ in 0..<200 { XCTAssertFalse(PerkDuel.makeOffer(for: owned, rng: &rng).contains(.tinyTot)) }
+        c.owned = [.tinyTot, .tinyTot]
+        for _ in 0..<200 { XCTAssertFalse(PerkDuel.drawOffer(c, rng: &rng).contains(.tinyTot)) }
     }
 
     func testMatchEndsAtTheWinTarget() {
@@ -461,9 +463,13 @@ final class PerkDuelRulesTests: XCTestCase {
 
         let view = sim.publicView()
         let data = try GameCoding.encode(view)
-        XCTAssertEqual(try GameCoding.decode(PerkDuel.PublicView.self, from: data), view)
+        // Combat snapshots leave out ids (and perks); phones fill them in by seat.
+        let decodedView = try GameCoding.decode(PerkDuel.PublicView.self, from: data)
+        XCTAssertEqual(PerkDuel.PerkCache(seatPlayers: sim.ids).resolve(decodedView), view)
         let priv = PerkDuel.PrivateView(offer: [.popcorn, .syrup, .skewer], ack: 4)
         XCTAssertEqual(try GameCoding.decode(PerkDuel.PrivateView.self, from: GameCoding.encode(priv)), priv)
+        let rain = PerkDuel.PrivateView(offer: [.popcorn, .syrup, .skewer, .tinyTot, .drainPlughole], ack: 4, picksLeft: 2)
+        XCTAssertEqual(try GameCoding.decode(PerkDuel.PrivateView.self, from: GameCoding.encode(rain)), rain)
         for action in [input(move: Vec2(0.5, 0.5), fire: true, dodges: 2, seq: 3), .pick(.leftovers)] {
             XCTAssertEqual(try GameCoding.decode(PerkDuel.Action.self, from: GameCoding.encode(action)), action)
         }
@@ -476,33 +482,7 @@ final class PerkDuelRulesTests: XCTestCase {
         let typical = try GameCoding.encode(PerkDuel.publicView(s)).count
         XCTAssertLessThan(typical, 500)
 
-        // The worst case: four fighters with long perk lists, every flag set, every list full.
-        var big = combatState(at: [topLeft, topRight, bottomLeft, bottomRight],
-                              perks: Array(repeating: Perk.allCases + Perk.allCases.prefix(10), count: 4))
-        for i in big.fighters.indices {
-            big.fighters[i].pos = Vec2(123.456 + Double(i), 234.567)
-            big.fighters[i].vel = Vec2(-123.45, 111.11)
-            big.fighters[i].reload = 0.5
-            big.fighters[i].dodgeTime = 0.1
-            big.fighters[i].dodgeCooldown = 1.3
-            big.fighters[i].slowTime = 1
-            big.fighters[i].wins = 4
-        }
-        for k in 0..<100 {
-            big.shots.append(PerkDuel.Shot(id: 9000 + k, owner: k % 4, pos: Vec2(123.4, 321.9), vel: .zero, radius: 12.6,
-                                           damage: 1, bounces: 0, pierce: 0, life: 1, splits: 0, homing: 0, splash: 0,
-                                           slow: 0, knock: 0, lifesteal: 0))
-            big.slicks.append(PerkDuel.Slick(pos: Vec2(311.2, 399.9), owner: 3, life: 1))
-            big.pops.append(PerkDuel.Pop(pos: Vec2(311.2, 399.9), kind: .knockout, steps: 3))
-        }
-        big.roundSteps = Int(20 * 30)
-        let view = PerkDuel.publicView(big)
-        XCTAssertEqual(view.shots.count, PerkDuel.Tuning.maxShots)
-        XCTAssertEqual(view.slicks.count, PerkDuel.Tuning.maxSlicks)
-        XCTAssertEqual(view.pops.count, PerkDuel.Tuning.maxPops)
-        let bytes = try GameCoding.encode(view).count
-        print("worst-case snapshot \(bytes) bytes, typical \(typical)")
-        XCTAssertLessThan(bytes, 2400, "worst-case snapshot is \(bytes) bytes")
+        // The worst case is T6 in PerkDuelFoundationTests.
     }
 
     // MARK: Interpolation
@@ -622,7 +602,7 @@ final class PerkDuelRulesTests: XCTestCase {
         flick(&s, 0, at: topRight)
         XCTAssertEqual(s.shots.last?.id, PerkDuel.Tuning.maxShotID)
         XCTAssertEqual(s.nextShotID, 1)
-        XCTAssertGreaterThan(PerkDuel.Tuning.maxShotID, 9999)
+        XCTAssertGreaterThanOrEqual(PerkDuel.Tuning.maxShotID, 999)
 
         let a = PerkDuel.publicView(s)
         var b = a
