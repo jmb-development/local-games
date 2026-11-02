@@ -205,11 +205,16 @@ public struct RaceInputSender: Sendable {
 
     public init() {}
 
-    /// Returns true (and remembers it) when `input` should be sent at `now`.
-    public mutating func shouldSend(_ input: CarInput, at now: Double) -> Bool {
+    /// The "use item" press count sent last.
+    public private(set) var lastUses = 0
+
+    /// Returns true (and remembers it) when `input` (with `uses` item presses so far) should be sent at `now`: a
+    /// new press always goes out at once.
+    public mutating func shouldSend(_ input: CarInput, uses: Int = 0, at now: Double) -> Bool {
         let changed = lastSent.map { abs($0.steer - input.steer) > 0.02 || abs($0.throttle - input.throttle) > 0.02 } ?? true
-        guard changed || now - lastTime >= Self.heartbeat else { return false }
+        guard changed || uses != lastUses || now - lastTime >= Self.heartbeat else { return false }
         lastSent = input
+        lastUses = uses
         lastTime = now
         return true
     }
@@ -279,6 +284,10 @@ public final class RaceClient {
     public private(set) var predictor = CarPredictor()
     public private(set) var trackID: RaceTrackID?
     public private(set) var track: Track?
+    /// The circuit with its boost pads and item boxes.
+    public private(set) var course: RaceCourse?
+    /// "Use item" taps so far (sent with every input).
+    public private(set) var itemPresses = 0
     private var follow: SmoothFollow?
     private var cameraHeading: Double?
     /// The camera heading spring's angular velocity (rad/s).
@@ -299,7 +308,8 @@ public final class RaceClient {
     public func receive(_ view: Racing.PublicView, at time: Double) {
         if trackID != view.trackID {
             trackID = view.trackID
-            track = RaceTracks.track(view.trackID)
+            course = RaceCourse.course(view.trackID)
+            track = course?.track
             cameraHeading = nil
             buffer.removeAll()
             predictor.reset()
@@ -317,10 +327,17 @@ public final class RaceClient {
                 finishedRecorded = true
                 predictor.record(.none, at: time)
             }
-            predictor.reconcile(server: mine.carState, at: time, track: track)
+            predictor.reconcile(server: mine.carState, kart: mine.kart, at: time,
+                                course: course ?? RaceCourse(bare: track))
         } else {
             predictor.reset()
         }
+    }
+
+    /// Counts a tap on the item button. The count rides on every input from now on (`action(for:at:)`), so the
+    /// press reaches the host even if a packet or two goes missing.
+    public func useItem() {
+        itemPresses += 1
     }
 
     /// Both views of one host update arrived. The private view goes first, so my car's snapshot is reconciled
@@ -333,6 +350,8 @@ public final class RaceClient {
     /// A private view arrived (its `ack` measures the round trip).
     public func receive(_ priv: Racing.PrivateView, at time: Double) {
         predictor.continueSequence(after: priv.ack)
+        // A rebuilt race screen keeps counting item presses from where the host has got to.
+        if let uses = priv.uses, uses > itemPresses { itemPresses = uses }
         guard priv.ack != lastAck else { return }
         lastAck = priv.ack
         predictor.acknowledge(priv.ack, at: time)
@@ -347,9 +366,10 @@ public final class RaceClient {
     /// The action to send for the controls held at `time`, or `nil` when nothing needs sending yet (unchanged and
     /// sent less than `RaceInputSender.heartbeat` ago). Call it on every control change and from a ~30 Hz loop.
     public func action(for input: CarInput, at time: Double) -> Racing.Action? {
-        guard sender.shouldSend(input, at: time) else { return nil }
+        guard sender.shouldSend(input, uses: itemPresses, at: time) else { return nil }
         let seq = recordInput(input, at: time)
-        return .input(steer: input.steer, throttle: input.throttle, seq: seq)
+        return .input(steer: input.steer, throttle: input.throttle, seq: seq,
+                      uses: itemPresses > 0 ? itemPresses : nil)
     }
 
     /// Button steering eased through `SteerRamp` and trimmed at speed (`SteerRamp.lockScale`, using my predicted
@@ -404,12 +424,14 @@ public final class RaceClient {
         var focus: Racing.CarView?
         if let idx = view.cars.firstIndex(where: { $0.id == me }) {
             if predictor.isActive {
-                predictor.advance(to: time, track: track)
-                if let p = predictor.render(at: time, track: track) {
+                predictor.advance(to: time, course: course ?? RaceCourse(bare: track))
+                if let p = predictor.render(at: time) {
                     view.cars[idx].x = p.position.x
                     view.cars[idx].y = p.position.y
                     view.cars[idx].heading = p.heading
                     view.cars[idx].speed = p.speed
+                    // Sparks and flames follow my thumb at once, not a round trip later.
+                    view.cars[idx].kart = predictor.kart
                 }
             }
             focus = view.cars[idx]

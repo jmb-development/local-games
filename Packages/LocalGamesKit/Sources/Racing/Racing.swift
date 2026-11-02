@@ -2,12 +2,15 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-/// Real-time arcade racer for 1–6 phones (solo = time trial), shown in a 3D chase view or a 2D top-down view.
+/// Real-time kart racer for 1–6 phones (solo = time trial), shown in a 3D chase view or a 2D top-down view, on
+/// twelve household-themed classic circuits or a freshly generated one.
 ///
 /// The host simulates at 30 Hz with fixed steps (`FixedStep` in `State`), so the race is deterministic for a given
-/// seed and input sequence. Every step it moves cars with `RacePhysics`, separates touching cars, counts laps
-/// through four checkpoints, and the public view is a compact full snapshot. Clients interpolate other cars ~100 ms
-/// in the past and predict their own car (see `RaceClient`).
+/// seed and input sequence. Every step it moves karts with `RacePhysics` (driving, drifts and mini-boosts, boost
+/// pads, rocket starts, spin-outs, knockback), bumps touching karts like bumper cars (`RaceSimulation.collide`),
+/// runs the items (`RaceItems`: boxes, uses, corks, syrup, marbles), counts laps through four checkpoints, and the
+/// public view is a compact full snapshot. Clients interpolate other karts ~100 ms in the past and predict their
+/// own kart with the same kart physics (see `RaceClient`, `CarPredictor`).
 public enum Racing: GameDefinition {
     // MARK: Constants
 
@@ -63,6 +66,19 @@ public enum Racing: GameDefinition {
         public var finishTime: Double?
         public var offTrack = false
         public var hasLeft = false
+        /// Drift, boosts, spin-out, wobble and knockback (shared with the client's prediction).
+        public var kart = KartState()
+        /// The item waiting to be used.
+        public var item: RaceItem?
+        /// Steps of Jelly Shield left.
+        public var shield: Int = 0
+        /// The highest "use item" press count seen from this player (the count rides on every input, so a lost
+        /// packet can never lose a press).
+        public var usesSeen: Int = 0
+        /// A press arrived: use the item on the next step.
+        public var wantsItem = false
+        /// Steps until a bump may buzz this player's phone again.
+        public var bumpCooldown: Int = 0
 
         /// Race distance used for ranking unfinished cars: laps plus progress since the last checkpoint passed
         /// (capped so it never exceeds the next checkpoint before it is really crossed).
@@ -94,15 +110,48 @@ public enum Racing: GameDefinition {
         public var finishers: Int = 0
         /// True when the race ended because too few players were left.
         public var endedByDepartures = false
+        /// Item boxes are out (not in a time trial).
+        public var itemsOn = true
+        /// Per item box (`RaceCourse.boxes`): steps until it comes back (0 = there).
+        public var boxes: [Int] = []
+        /// Corks and syrup in flight.
+        public var shots: [RaceShot] = []
+        /// Marbles on the road.
+        public var traps: [RaceTrap] = []
     }
 
     public enum Action: Codable, Sendable, Hashable {
         /// Controls, each clamped to -1…1. `seq` increases with every send (0 = unnumbered); it is echoed in the
-        /// sender's private view so the client can measure its round-trip time for prediction.
-        case input(steer: Double, throttle: Double, seq: Int = 0)
+        /// sender's private view so the client can measure its round-trip time for prediction. `uses` counts every
+        /// "use item" press the phone has made (it only ever goes up, and rides on every input, so a dropped
+        /// packet just delays a press instead of losing it); phones that predate items leave it out.
+        case input(steer: Double, throttle: Double, seq: Int = 0, uses: Int? = nil)
     }
 
-    /// One car in the snapshot. Short JSON keys keep 6 cars well under 1.5 KB.
+    /// A Cork Shot or Syrup Storm in the snapshot.
+    public struct ShotView: Codable, Sendable, Equatable {
+        public var x: Double
+        public var y: Double
+        public var heading: Double
+        public var kind: RaceShot.Kind
+        /// Syrup: steps until it lands.
+        public var landsIn: Int?
+
+        enum CodingKeys: String, CodingKey { case x, y, heading = "h", kind = "k", landsIn = "t" }
+
+        public var position: Vec2 { Vec2(x, y) }
+    }
+
+    /// A marble on the road in the snapshot.
+    public struct TrapView: Codable, Sendable, Equatable {
+        public var x: Double
+        public var y: Double
+
+        public var position: Vec2 { Vec2(x, y) }
+    }
+
+    /// One car in the snapshot. Short JSON keys (and kart extras left out while they are zero) keep 6 cars plus
+    /// items well under 2 KB.
     public struct CarView: Codable, Sendable, Equatable, Identifiable {
         public var id: PlayerID
         public var x: Double
@@ -116,20 +165,74 @@ public enum Racing: GameDefinition {
         /// Current race position, 1 = leading.
         public var place: Int
         public var finishTime: Double?
+        // Kart extras (nil while zero; see `KartState`).
+        public var boost: Int?
+        public var rocket: Int?
+        public var spin: Int?
+        public var sticky: Int?
+        public var wobble: Int?
+        /// Drift steps, signed by side (negative = drifting left).
+        public var drift: Int?
+        public var pushX: Double?
+        public var pushY: Double?
+        public var launch: Int?
+        /// The item this kart is holding.
+        public var item: RaceItem?
+        /// Steps of Jelly Shield left.
+        public var shield: Int?
 
         enum CodingKeys: String, CodingKey {
             case id = "i", x, y, heading = "h", speed = "s", lap = "l", progress = "p", place = "r", finishTime = "f"
+            case boost = "b", rocket = "rk", spin = "sp", sticky = "st", wobble = "wb", drift = "d", pushX = "kx",
+                 pushY = "ky", launch = "ln", item = "it", shield = "sh"
         }
 
         public init(id: PlayerID, x: Double, y: Double, heading: Double, speed: Double, lap: Int, progress: Double,
-                    place: Int, finishTime: Double? = nil) {
+                    place: Int, finishTime: Double? = nil, kart: KartState = .none, item: RaceItem? = nil,
+                    shield: Int = 0) {
             self.id = id; self.x = x; self.y = y; self.heading = heading; self.speed = speed
             self.lap = lap; self.progress = progress; self.place = place; self.finishTime = finishTime
+            self.item = item
+            self.shield = shield > 0 ? shield : nil
+            self.kart = kart
         }
 
         public var position: Vec2 { Vec2(x, y) }
         public var carState: CarState { CarState(position: position, heading: heading, speed: speed) }
         public var isFinished: Bool { finishTime != nil }
+        public var isShielded: Bool { (shield ?? 0) > 0 }
+
+        /// The kart extras as the physics uses them (zeros where the snapshot left them out).
+        public var kart: KartState {
+            get {
+                var k = KartState()
+                k.boost = max(0, boost ?? 0)
+                k.rocket = max(0, rocket ?? 0)
+                k.spin = max(0, spin ?? 0)
+                k.sticky = max(0, sticky ?? 0)
+                k.wobble = max(0, wobble ?? 0)
+                let d = drift ?? 0
+                k.drift = abs(d)
+                k.driftSide = d > 0 ? 1 : (d < 0 ? -1 : 0)
+                let push = Vec2(pushX ?? 0, pushY ?? 0)
+                k.push = push.isFinite ? push : .zero
+                k.launch = max(0, launch ?? 0)
+                return k
+            }
+            set {
+                func opt(_ v: Int) -> Int? { v != 0 ? v : nil }
+                boost = opt(newValue.boost)
+                rocket = opt(newValue.rocket)
+                spin = opt(newValue.spin)
+                sticky = opt(newValue.sticky)
+                wobble = opt(newValue.wobble)
+                drift = opt(newValue.driftSide.signum() * max(newValue.drift, 1))
+                let px = Racing.round1(newValue.push.x), py = Racing.round1(newValue.push.y)
+                pushX = px != 0 || py != 0 ? px : nil
+                pushY = px != 0 || py != 0 ? py : nil
+                launch = opt(newValue.launch)
+            }
+        }
     }
 
     /// Full snapshot, re-sent every step.
@@ -148,13 +251,26 @@ public enum Racing: GameDefinition {
         public var closing: Double?
         /// Cars still in the race, in seat order.
         public var cars: [CarView]
+        /// Item boxes currently taken (bit `i` = `RaceCourse.boxes[i]`); nil when all are there.
+        public var boxesTaken: Int?
+        /// Corks and syrup in flight (nil when none).
+        public var shots: [ShotView]?
+        /// Marbles on the road (nil when none).
+        public var traps: [TrapView]?
+        /// True in a time trial: no item boxes.
+        public var noItems: Bool?
 
         enum CodingKeys: String, CodingKey {
             case tick = "t", phase = "ph", countdown = "cd", raceTime = "rt", trackID = "tr", laps = "n",
-                 closing = "cl", cars = "c"
+                 closing = "cl", cars = "c", boxesTaken = "bx", shots = "pj", traps = "tp", noItems = "ni"
         }
 
         public func car(_ id: PlayerID) -> CarView? { cars.first { $0.id == id } }
+
+        /// True when item box `index` is on the road right now.
+        public func hasBox(_ index: Int) -> Bool {
+            noItems != true && index >= 0 && index < Int.bitWidth - 1 && ((boxesTaken ?? 0) >> index) & 1 == 0
+        }
     }
 
     public struct PrivateView: Codable, Sendable, Equatable {
@@ -162,9 +278,12 @@ public enum Racing: GameDefinition {
         public var place: Int?
         /// Latest input `seq` the host has received from this player.
         public var ack: Int
+        /// The highest "use item" press count the host has seen from this player (a rebuilt race screen continues
+        /// counting from here); nil before the first press.
+        public var uses: Int?
 
-        public init(bestLap: Double? = nil, place: Int? = nil, ack: Int = 0) {
-            self.bestLap = bestLap; self.place = place; self.ack = ack
+        public init(bestLap: Double? = nil, place: Int? = nil, ack: Int = 0, uses: Int? = nil) {
+            self.bestLap = bestLap; self.place = place; self.ack = ack; self.uses = uses
         }
     }
 
@@ -173,17 +292,21 @@ public enum Racing: GameDefinition {
     public static let info = GameInfo(
         id: "racing",
         title: "Racing",
-        tagline: "Zoom round the track — first to finish 3 laps wins!",
+        tagline: "Kart round giant kitchen tables — first to finish 3 laps wins!",
         rules: """
-        Everyone races little cars around the same track. Finish 3 laps before anyone else to win! Playing on your own? It's a time trial — try to beat your best time.
+        Everyone races little karts round the same track — a breakfast table, a toy box, a bubble bath and lots more. Finish 3 laps before anyone else to win! Playing on your own? It's a time trial — try to beat your best time.
 
-        Your car drives forward by itself. Hold the left arrow at the bottom-left of the screen to turn left and the right arrow at the bottom-right to turn right — you can slide your thumb across to switch. Hold the brake button in the middle to slow down — keep holding it to back up. You can also switch on tilt steering and steer by tilting your phone like a wheel, and tap 3D / 2D to switch between the chase view and the top-down view.
+        Your kart drives forward by itself. Hold the left arrow at the bottom-left of the screen to turn left and the right arrow at the bottom-right to turn right. Hold Brake to slow down — keep holding it to back up. You can also switch on tilt steering, and tap 3D / 2D to change the view.
 
-        Wait for 3-2-1-GO! Then stay on the grey road: on the grass your car slows right down. Bumping into other cars slows you down too, so find a gap and go around.
+        Wait for 3-2-1-GO! Hold Brake during the countdown and let go right at GO for a rocket start. Stay on the road: off it your kart slows right down.
 
-        A lap only counts if you drive the whole way round in the right direction — cutting corners or driving backwards won't help.
+        Drift for a boost: hold a turn at full speed and sparks fly from your wheels. The longer you hold it, the bigger the sparks — blue, then orange, then purple. Straighten up to let go and zoom! Driving over a glowing arrow pad gives you a boost too.
 
-        When the first car crosses the finish line after 3 laps, everyone else has 20 seconds to finish. Cars that don't make it are ranked by how far they got.
+        Drive through a gift-wrapped sugar cube to get an item, then tap the item button to use it. Pepper Puff is a quick boost. Jelly Shield blocks the next hit. Marble Drop leaves a marble behind you. Cork Shot fires at the kart ahead. Syrup Storm slows down whoever is in front. Toaster Rocket is a huge boost nothing can stop. Karts near the back get the best items!
+
+        Karts bump like bumper cars: the faster one wins, and boosting or shielded karts push hardest. Get hit by an item and you spin for a moment — then off you go again.
+
+        A lap only counts if you drive the whole way round in the right direction. When the first kart finishes, everyone else has 20 seconds to cross the line.
         """,
         symbol: "flag.checkered",
         categories: [.realtime, .kids, .solo],
@@ -206,6 +329,8 @@ public enum Racing: GameDefinition {
         var state = State(rng: rng,
                           names: Dictionary(players.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a }),
                           trackID: trackID, racers: racers, startedWith: players.count)
+        state.itemsOn = players.count > 1
+        state.boxes = Array(repeating: 0, count: state.itemsOn ? RaceCourse.course(trackID).boxes.count : 0)
         if racers.isEmpty { state.phase = .finished }
         return state
     }
@@ -214,18 +339,28 @@ public enum Racing: GameDefinition {
 
     public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
         switch input {
-        case let .action(.input(steer, throttle, seq), from: player):
+        case let .action(.input(steer, throttle, seq, uses), from: player):
             guard state.phase != .finished else { throw GameError.gameOver }
             guard let i = state.racers.firstIndex(where: { $0.id == player && !$0.hasLeft }) else {
                 throw GameError("You're not driving in this race")
             }
             guard steer.isFinite, throttle.isFinite else { throw GameError("Those controls didn't make sense") }
-            guard seq >= 0 else { throw GameError("Those controls arrived scrambled") }
+            guard seq >= 0, (uses ?? 0) >= 0 else { throw GameError("Those controls arrived scrambled") }
             let last = state.racers[i].lastSeq
             // A late, out-of-order input is simply stale: ignore it quietly (no toast).
             if seq != 0 && seq < last && last - seq <= staleInputWindow { return [] }
             state.racers[i].input = CarInput(steer: steer, throttle: throttle)
             state.racers[i].inputAge = 0
+            if let uses {
+                let restarted = seq != 0 && seq < last
+                if restarted || uses < state.racers[i].usesSeen {
+                    // A rebuilt race screen counting afresh: take its count as the new baseline.
+                    state.racers[i].usesSeen = uses
+                } else if uses > state.racers[i].usesSeen {
+                    state.racers[i].usesSeen = uses
+                    if state.phase == .racing { state.racers[i].wantsItem = true }
+                }
+            }
             if seq != 0 { state.racers[i].lastSeq = seq }   // newer, or a restarted sequence
             return []
 
@@ -233,10 +368,10 @@ public enum Racing: GameDefinition {
             guard state.phase != .finished else { return [] }
             let steps = state.stepper.advance(by: elapsed).steps
             guard steps > 0 else { return [] }
-            let track = RaceTracks.track(state.trackID)
+            let course = RaceCourse.course(state.trackID)
             var effects: [GameEffect] = []
             for _ in 0..<steps {
-                RaceSimulation.step(&state, track: track, effects: &effects)
+                RaceSimulation.step(&state, course: course, effects: &effects)
                 if state.phase == .finished { break }
             }
             return effects
@@ -290,20 +425,30 @@ public enum Racing: GameDefinition {
             CarView(id: r.id, x: round2(r.car.position.x), y: round2(r.car.position.y),
                     heading: round2(r.car.heading), speed: round2(r.car.speed), lap: r.lap,
                     progress: round2(r.progress) >= 1 ? 0 : round2(r.progress),
-                    place: places[r.id] ?? 0, finishTime: r.finishTime.map(round2))
+                    place: places[r.id] ?? 0, finishTime: r.finishTime.map(round2), kart: r.kart, item: r.item,
+                    shield: r.shield)
         }
+        var taken = 0
+        for (i, wait) in state.boxes.enumerated() where wait > 0 && i < Int.bitWidth - 1 { taken |= 1 << i }
+        let shots = state.shots.map { s in
+            ShotView(x: round1(s.position.x), y: round1(s.position.y), heading: round2(s.heading), kind: s.kind,
+                     landsIn: s.kind == .syrup ? max(0, RaceItems.syrupFallSteps - s.age) : nil)
+        }
+        let traps = state.traps.map { TrapView(x: round1($0.position.x), y: round1($0.position.y)) }
         return PublicView(
             tick: state.stepper.tick, phase: state.phase,
             countdown: state.phase == .countdown ? round2(Double(state.countdownSteps) * dt) : 0,
             raceTime: round2(Double(state.raceSteps) * dt), trackID: state.trackID, laps: laps,
             closing: state.closingAt.map { round2(Double(max(0, $0 - state.raceSteps)) * dt) },
-            cars: cars)
+            cars: cars, boxesTaken: taken != 0 ? taken : nil, shots: shots.isEmpty ? nil : shots,
+            traps: traps.isEmpty ? nil : traps, noItems: state.itemsOn ? nil : true)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView {
         guard let r = state.racers.first(where: { $0.id == player && !$0.hasLeft }) else { return PrivateView() }
         let place = liveOrder(state).firstIndex { $0.id == player }.map { $0 + 1 }
-        return PrivateView(bestLap: r.bestLap.map(round2), place: place, ack: r.lastSeq)
+        return PrivateView(bestLap: r.bestLap.map(round2), place: place, ack: r.lastSeq,
+                           uses: r.usesSeen > 0 ? r.usesSeen : nil)
     }
 
     /// Rounds to 2 decimals; non-finite values become 0 (`GameCoding` cannot encode NaN/∞).
@@ -311,6 +456,13 @@ public enum Racing: GameDefinition {
         guard v.isFinite else { return 0 }
         let r = (v * 100).rounded() / 100
         return r == 0 ? 0 : r   // no "-0"
+    }
+
+    /// Rounds to 1 decimal, like `round2`.
+    static func round1(_ v: Double) -> Double {
+        guard v.isFinite else { return 0 }
+        let r = (v * 10).rounded() / 10
+        return r == 0 ? 0 : r
     }
 
     // MARK: Result
