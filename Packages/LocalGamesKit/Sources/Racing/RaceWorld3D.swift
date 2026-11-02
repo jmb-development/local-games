@@ -5,8 +5,9 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// The race world as a 3D chase-cam scene. It draws exactly the same `RaceFrame` as the 2D view (same snapshots,
-/// same prediction), so it is purely a different camera: the game, physics and network traffic are unchanged.
+/// The race world as a 3D chase-cam scene, drawn from `RaceFrame`s (interpolated snapshots, my kart predicted) on
+/// the circuit the host sent (`RaceFrame.circuit`). Every other kart carries its driver's avatar and name on a
+/// little sign above it, so you can see who is who on a call.
 ///
 /// World mapping: the 2D world is y-down on screen, and 3D uses y-up, so a 2D point `(x, y)` sits at
 /// `(x, 0, y)` in 3D and a 2D heading `h` (0 = +x, clockwise on screen) is a rotation of `-h` about +Y.
@@ -37,6 +38,7 @@ struct RaceWorld3DView: View {
                 }
             }
         } update: { _ in
+            scene.me = me
             scene.players = players
         }
         .background(Race3DScene.Palette.sky)
@@ -94,7 +96,19 @@ final class Race3DScene {
 
     /// Lazy, like `camera`, so a throwaway `Race3DScene` allocates no entities at all.
     private(set) lazy var root = Entity()
-    var players: [PlayerInfo] = []
+    /// Whose phone this is: my own kart gets no name sign (it would hide the road ahead).
+    var me: PlayerID? {
+        didSet {
+            guard me != oldValue else { return }
+            for id in Array(cars.keys) { updateBadge(for: id) }
+        }
+    }
+    var players: [PlayerInfo] = [] {
+        didSet {
+            guard players != oldValue else { return }
+            for id in Array(cars.keys) { updateBadge(for: id) }
+        }
+    }
     var subscription: EventSubscription?
     /// Sum of RealityKit's frame intervals: the display's own clock, for `RaceClient.frame(wall:displayTime:)`.
     var displayTime: Double = 0
@@ -103,12 +117,35 @@ final class Race3DScene {
     private var sky: ModelEntity?
     private var isSetUp = false
     private var trackEntity: Entity?
-    private var builtTrackID: RaceTrackID?
+    /// `RaceCircuit.key` of the circuit built (a different layout of the same track id is rebuilt too).
+    private var builtCircuit: Int?
     private var cars: [PlayerID: CarRig] = [:]
     private var boxes: [Entity] = []
     private var marbles: [Entity] = []
     private var corks: [Entity] = []
-    private var syrups: [Entity] = []
+    private var syrups: [SyrupRig] = []
+
+    /// A falling Syrup Storm: the drop and its shrinking warning ring.
+    private struct SyrupRig {
+        let root: Entity
+        let drop: Entity
+        let ring: Entity
+    }
+
+    /// What a kart's name sign shows; it is redrawn only when this changes.
+    private struct BadgeLook: Equatable {
+        let look: AvatarLook
+        let name: String
+        let colorIndex: Int
+        let isBot: Bool
+
+        init(_ player: PlayerInfo) {
+            look = player.displayLook
+            name = player.name
+            colorIndex = player.colorIndex
+            isBot = player.isBot
+        }
+    }
 
     /// One kart and its effects.
     private struct CarRig {
@@ -122,6 +159,9 @@ final class Race3DScene {
         let sparks: [Entity]
         let shield: Entity
         let syrup: Entity
+        /// The avatar-and-name sign above another player's kart (always facing the camera).
+        var badge: ModelEntity?
+        var badgeLook: BadgeLook?
     }
 
     /// Free on purpose (see `RaceWorld3DView.scene`); `setUp()` does the real work.
@@ -174,16 +214,14 @@ final class Race3DScene {
 
             let syrup = Entity()
             let drop = ModelEntity(mesh: dropMesh, materials: [syrupMaterial])
-            drop.name = "drop"
             let ring = ModelEntity(mesh: ringMesh, materials: [UnlitMaterial(color: Palette.syrup)])
-            ring.name = "ring"
             ring.position = [0, Self.padY, 0]
             ring.components.set(OpacityComponent(opacity: 0.45))
             syrup.addChild(drop)
             syrup.addChild(ring)
             syrup.isEnabled = false
             root.addChild(syrup)
-            syrups.append(syrup)
+            syrups.append(SyrupRig(root: syrup, drop: drop, ring: ring))
         }
     }
 
@@ -195,16 +233,15 @@ final class Race3DScene {
         guard let frame else { return }
         let view = frame.view
         let time = view.raceTime
-        if builtTrackID != frame.trackID {
+        if self.me != me { self.me = me }   // before any kart is made, so mine never gets a sign
+        if builtCircuit != frame.circuit.key {
             trackEntity?.removeFromParent()
-            let info = RaceTracks.info(frame.trackID)
-            let course = RaceCourse.course(frame.trackID)
-            let entity = Self.makeTrack(info, course: course)
+            let entity = Self.makeTrack(frame.circuit, course: frame.course)
             root.addChild(entity)
             trackEntity = entity
-            boxes = Self.makeBoxes(course, in: entity)
-            sky?.model?.materials = [Self.skyMaterial(info.theme.sky)]
-            builtTrackID = frame.trackID
+            boxes = Self.makeBoxes(frame.course, in: entity)
+            sky?.model?.materials = [Self.skyMaterial(frame.circuit.theme.sky)]
+            builtCircuit = frame.circuit.key
         }
 
         var seen = Set<PlayerID>()
@@ -227,34 +264,44 @@ final class Race3DScene {
         // Item boxes spin and bob; taken ones vanish until they come back.
         for (i, box) in boxes.enumerated() {
             let present = view.hasBox(i)
-            if box.isEnabled != present { box.isEnabled = present }
+            Self.setEnabled(box, present)
             guard present else { continue }
             box.orientation = simd_quatf(angle: Float(time * 1.6) + Float(i), axis: [0, 1, 0])
             box.position.y = 12 + Float(sin(time * 3 + Double(i))) * 2
         }
+        // Marbles and flying items come from fixed pools: no allocation per frame, and an entity is only switched
+        // on or off when that actually changes.
         let traps = view.traps ?? []
         for (i, marble) in marbles.enumerated() {
-            marble.isEnabled = i < traps.count
-            if i < traps.count { marble.position = Self.world(traps[i].position, y: 7) }
+            let on = i < traps.count
+            Self.setEnabled(marble, on)
+            if on { marble.position = Self.world(traps[i].position, y: 7) }
         }
-        let shots = view.shots ?? []
-        let flying = shots.filter { $0.kind == .cork }, falling = shots.filter { $0.kind == .syrup }
-        for (i, cork) in corks.enumerated() {
-            cork.isEnabled = i < flying.count
-            guard i < flying.count else { continue }
-            cork.position = Self.world(flying[i].position, y: 0)
-            cork.orientation = Self.rotation(heading: flying[i].heading)
-                * simd_quatf(angle: Float(time * 20), axis: [1, 0, 0])
+        var corkCount = 0, syrupCount = 0
+        for shot in view.shots ?? [] {
+            switch shot.kind {
+            case .cork:
+                guard corkCount < corks.count else { continue }
+                let cork = corks[corkCount]
+                corkCount += 1
+                Self.setEnabled(cork, true)
+                cork.position = Self.world(shot.position, y: 0)
+                cork.orientation = Self.rotation(heading: shot.heading)
+                    * simd_quatf(angle: Float(time * 20), axis: [1, 0, 0])
+            case .syrup:
+                guard syrupCount < syrups.count else { continue }
+                let syrup = syrups[syrupCount]
+                syrupCount += 1
+                Self.setEnabled(syrup.root, true)
+                let left = Float(shot.landsIn ?? 0) / Float(RaceItems.syrupFallSteps)
+                syrup.root.position = Self.world(shot.position, y: 0)
+                syrup.drop.position = [0, 14 + 120 * left, 0]
+                let r = 14 + 26 * left
+                syrup.ring.scale = [r, 1, r]
+            }
         }
-        for (i, syrup) in syrups.enumerated() {
-            syrup.isEnabled = i < falling.count
-            guard i < falling.count else { continue }
-            let left = Float(falling[i].landsIn ?? 0) / Float(RaceItems.syrupFallSteps)
-            syrup.position = Self.world(falling[i].position, y: 0)
-            syrup.findEntity(named: "drop")?.position = [0, 14 + 120 * left, 0]
-            let r = 14 + 26 * left
-            syrup.findEntity(named: "ring")?.scale = [r, 1, r]
-        }
+        for i in corkCount..<corks.count { Self.setEnabled(corks[i], false) }
+        for i in syrupCount..<syrups.count { Self.setEnabled(syrups[i].root, false) }
 
         // Follow my car (or the leader when spectating), facing the smoothed camera heading.
         let focus = view.cars.first(where: { $0.id == me }) ?? view.cars.min { $0.place < $1.place }
@@ -270,6 +317,11 @@ final class Race3DScene {
     // MARK: Mapping
 
     static func world(_ p: Vec2, y: Float) -> SIMD3<Float> { SIMD3(Float(p.x), y, Float(p.y)) }
+
+    /// Switches `entity` on or off, touching it only when that changes.
+    static func setEnabled(_ entity: Entity, _ on: Bool) {
+        if entity.isEnabled != on { entity.isEnabled = on }
+    }
 
     static func rotation(heading: Double) -> simd_quatf { simd_quatf(angle: Float(-heading), axis: [0, 1, 0]) }
 
@@ -352,7 +404,72 @@ final class Race3DScene {
         let rig = CarRig(root: car, chassis: chassis, flame: boostFlame, rocketFlame: rocketFlame, sparks: sparks,
                          shield: shield, syrup: syrup)
         cars[id] = rig
-        return rig
+        updateBadge(for: id)
+        return cars[id] ?? rig
+    }
+
+    // MARK: Name signs
+
+    /// Sign size in world units (a kart is 26 long) and how high above the road it floats.
+    private static let badgeSize: (width: Float, height: Float) = (34, 24)
+    private static let badgeHeight: Float = 34
+
+    /// Puts (or refreshes) the avatar-and-name sign over another player's kart; my own kart never gets one.
+    /// The picture is drawn once per look and only redrawn when the player's avatar, name or colour changes.
+    private func updateBadge(for id: PlayerID) {
+        guard var rig = cars[id] else { return }
+        guard id != me, let player = players.first(where: { $0.id == id }) else {
+            rig.badge?.removeFromParent()
+            rig.badge = nil
+            rig.badgeLook = nil
+            cars[id] = rig
+            return
+        }
+        let look = BadgeLook(player)
+        guard look != rig.badgeLook else { return }
+        guard let texture = Self.badgeTexture(player) else { return }
+        var material = UnlitMaterial()
+        material.color = .init(tint: .white, texture: .init(texture))
+        material.blending = .transparent(opacity: .init(floatLiteral: 1))
+        if let badge = rig.badge {
+            badge.model?.materials = [material]
+        } else {
+            let badge = ModelEntity(mesh: Self.badgeMesh, materials: [material])
+            badge.position = [0, Self.badgeHeight, 0]
+            badge.components.set(BillboardComponent())
+            badge.components.set(DynamicLightShadowComponent(castsShadow: false))
+            rig.root.addChild(badge)
+            rig.badge = badge
+        }
+        rig.badgeLook = look
+        cars[id] = rig
+    }
+
+    private static let badgeMesh = MeshResource.generatePlane(width: badgeSize.width, height: badgeSize.height)
+
+    /// The sign's picture: the player's avatar over their name in a pill of their colour (no glass: it is a
+    /// texture, drawn once).
+    private static func badgeTexture(_ player: PlayerInfo) -> TextureResource? {
+        let fill = Color(buttonPaletteIndex: player.colorIndex)
+        let content = VStack(spacing: 4) {
+            PlayerAvatarView(player: player, size: 84)
+                .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
+            Text(player.name)
+                .font(.system(size: 26, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: player.colorIndex))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 3)
+                .background(Capsule().fill(fill))
+                .overlay(Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 2))
+                .frame(maxWidth: 196)
+        }
+        .frame(width: 204, height: 144)
+        let renderer = ImageRenderer(content: content)
+        renderer.scale = 2
+        guard let image = renderer.cgImage else { return nil }
+        return try? TextureResource.generate(from: image, options: .init(semantic: .color))
     }
 
     /// Shows a kart's drift, boost, spin, shield and syrup.
@@ -362,31 +479,31 @@ final class Race3DScene {
         if kart.spin > 0 { yaw += 2 * .pi * (1 - Float(kart.spin) / Float(RaceKart.spinSteps)) }
         rig.chassis.orientation = simd_quatf(angle: -yaw, axis: [0, 1, 0])
         let flicker = 0.85 + 0.15 * Float(sin(time * 40))
-        rig.flame.isEnabled = kart.boost > 0 && kart.rocket == 0
-        rig.rocketFlame.isEnabled = kart.rocket > 0
+        setEnabled(rig.flame, kart.boost > 0 && kart.rocket == 0)
+        setEnabled(rig.rocketFlame, kart.rocket > 0)
         rig.flame.scale = [flicker, flicker, flicker]
         rig.rocketFlame.scale = [flicker, flicker, flicker]
         let tier = kart.driftSide != 0 ? kart.driftTier : -1
         for (i, set) in rig.sparks.enumerated() {
             let on = i == tier
-            if set.isEnabled != on { set.isEnabled = on }
+            setEnabled(set, on)
             if on { set.position.z = Float(sin(time * 31)) * 0.8 }
         }
-        rig.shield.isEnabled = car.isShielded
+        setEnabled(rig.shield, car.isShielded)
         if car.isShielded {
             let wobble = 1 + 0.04 * Float(sin(time * 9))
             rig.shield.scale = [wobble, 1 / wobble, wobble]
         }
-        rig.syrup.isEnabled = kart.sticky > 0
+        setEnabled(rig.syrup, kart.sticky > 0)
     }
 
     // MARK: Track
 
     /// Ground, road, kerbs, centre dashes, boost pads, start line, barriers at the invisible wall, and the theme's
-    /// giant props outside it.
-    static func makeTrack(_ info: RaceTrackInfo, course: RaceCourse) -> Entity {
-        let track = info.track
-        let theme = info.theme
+    /// giant props outside it, all from the circuit the host sent.
+    static func makeTrack(_ circuit: RaceCircuit, course: RaceCourse) -> Entity {
+        let track = course.track
+        let theme = circuit.theme
         let entity = Entity()
         let points = track.centerline.points
         let n = points.count
@@ -433,7 +550,7 @@ final class Race3DScene {
 
         for pad in course.pads { entity.addChild(makePad(pad)) }
         entity.addChild(startLine(track))
-        addProps(to: entity, track: track, theme: theme, seed: info.id.wireValue)
+        addProps(to: entity, track: track, theme: theme, seed: circuit.id.wireValue)
         return entity
     }
 

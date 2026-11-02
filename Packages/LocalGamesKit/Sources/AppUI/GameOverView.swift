@@ -175,6 +175,15 @@ private struct PodiumView: View {
                         .font(.subheadline.weight(.bold))
                         .fontDesign(.rounded)
                         .lineLimit(1)
+                    // The game's own line ("1:42.3", "3 bonk-offs") so the podium says why, not just who.
+                    if let detail = row.detail {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                    }
                     VStack(spacing: 2) {
                         if let medal = row.medal {
                             MedalView(medal, size: 30)

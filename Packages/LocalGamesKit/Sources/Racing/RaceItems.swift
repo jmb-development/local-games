@@ -31,6 +31,57 @@ public struct RaceTrap: Codable, Hashable, Sendable {
     public var age: Int = 0
 }
 
+/// An item hit (host only), kept for a moment so every phone can announce it ("Ava corked Ben").
+public struct RaceHit: Codable, Hashable, Sendable {
+    /// What did the hitting.
+    public enum Kind: Int, Codable, Sendable, Hashable {
+        case cork = 0, syrup = 1, marble = 2, rocket = 3
+    }
+
+    /// Increases through the match.
+    public var id: Int
+    /// Seat of the kart that fired the item, dropped the marble or drove the rocket.
+    public var by: Int?
+    public var victim: PlayerID
+    public var kind: Kind
+    /// A Jelly Shield took it.
+    public var blocked: Bool = false
+    /// `raceSteps` when it happened.
+    public var step: Int
+}
+
+extension Racing {
+    /// The announcement for a hit, by name ("Ava corked Ben", "Ben hit Ava's marble"). `name` gives a player's
+    /// display name; anyone it doesn't know is "Someone".
+    public static func hitText(_ hit: HitView, name: (PlayerID) -> String?) -> String {
+        let victim = name(hit.to) ?? "Someone"
+        guard let by = hit.by else {
+            return hit.wasBlocked ? "\(victim)'s shield took a hit" : "\(victim) got hit"
+        }
+        let shooter = name(by) ?? "Someone"
+        let what: String
+        switch hit.hitKind {
+        case .cork?: what = "cork"
+        case .syrup?: what = "syrup"
+        case .marble?: what = "marble"
+        case .rocket?: what = "rocket"
+        case nil: what = "item"
+        }
+        if by == hit.to {
+            if hit.wasBlocked { return "\(victim)'s shield stopped their own \(what)" }
+            return hit.hitKind == .marble ? "\(victim) hit their own marble" : "\(victim) got caught by their own \(what)"
+        }
+        if hit.wasBlocked { return "\(victim)'s shield stopped \(shooter)'s \(what)" }
+        switch hit.hitKind {
+        case .cork?: return "\(shooter) corked \(victim)"
+        case .syrup?: return "\(shooter) syruped \(victim)"
+        case .marble?: return "\(victim) hit \(shooter)'s marble"
+        case .rocket?: return "\(shooter) rocketed into \(victim)"
+        case nil: return "\(shooter) hit \(victim)"
+        }
+    }
+}
+
 /// The host's item rules: boxes, picking up, using, and everything that flies or lies on the road. All of it runs
 /// inside `RaceSimulation.step`, iterating arrays in seat order, so it is as deterministic as the driving.
 enum RaceItems {
@@ -181,7 +232,7 @@ enum RaceItems {
                 }
                 shot.position = s.racers[t].car.position
                 if shot.age >= syrupFallSteps {
-                    hit(t, in: &s, sticky: true, effects: &effects)
+                    hit(t, in: &s, sticky: true, by: shot.owner, kind: .syrup, effects: &effects)
                     continue shots
                 }
             case .cork:
@@ -215,7 +266,7 @@ enum RaceItems {
                           s.racers[i].car.position.distanceSquared(to: shot.position) < hitReach * hitReach else {
                         continue
                     }
-                    hit(i, in: &s, effects: &effects)
+                    hit(i, in: &s, by: shot.owner, kind: .cork, effects: &effects)
                     continue shots
                 }
             }
@@ -233,7 +284,7 @@ enum RaceItems {
             for i in s.racers.indices where s.racers[i].collides {
                 guard s.racers[i].seat != trap.owner || trap.age > trapOwnerGrace,
                       s.racers[i].car.position.distanceSquared(to: trap.position) < hitReach * hitReach else { continue }
-                hit(i, in: &s, effects: &effects)
+                hit(i, in: &s, by: trap.owner, kind: .marble, effects: &effects)
                 continue traps
             }
             kept.append(trap)
@@ -241,12 +292,24 @@ enum RaceItems {
         s.traps = kept
     }
 
-    /// Kart `i` is hit: a shield pops instead, a Toaster Rocket shrugs it off; otherwise it spins out (or, for
-    /// syrup, slows right down for a moment). Returns true when the kart was actually slowed.
+    /// Most hit events kept at once.
+    static let maxHitEvents = 6
+
+    /// Kart `i` is hit by the item `kind` from the kart in seat `shooter`: a shield pops instead, a Toaster
+    /// Rocket shrugs it off; otherwise it spins out (or, for syrup, slows right down for a moment). Hits and
+    /// popped shields are recorded for the "who hit whom" announcement. Returns true when the kart was slowed.
     @discardableResult
-    static func hit(_ i: Int, in s: inout Racing.State, sticky: Bool = false, effects: inout [GameEffect]) -> Bool {
+    static func hit(_ i: Int, in s: inout Racing.State, sticky: Bool = false, by shooter: Int? = nil,
+                    kind: RaceHit.Kind? = nil, effects: inout [GameEffect]) -> Bool {
         guard s.racers.indices.contains(i), s.racers[i].collides, s.racers[i].kart.rocket == 0 else { return false }
-        if s.racers[i].shield > 0 {
+        let blocked = s.racers[i].shield > 0
+        if let kind {
+            s.hits.append(RaceHit(id: s.nextHit, by: shooter, victim: s.racers[i].id, kind: kind, blocked: blocked,
+                                  step: s.raceSteps))
+            s.nextHit += 1
+            if s.hits.count > maxHitEvents { s.hits.removeFirst(s.hits.count - maxHitEvents) }
+        }
+        if blocked {
             s.racers[i].shield = 0
             effects.append(.haptic(.light, players: [s.racers[i].id]))
             return false

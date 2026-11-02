@@ -86,8 +86,16 @@ struct PartyHeader: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .glassEffect(.regular, in: .capsule)
-            TurnBanner(text: status, isMyTurn: isMine, tint: Color(paletteIndex: 5), systemImage: symbol)
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 6) {
+                if let t = turnPlayer {
+                    PlayerAvatarView(player: partyPlayer(t, in: players), size: 30, isHighlighted: t == me)
+                        .transition(.scale.combined(with: .opacity))
+                        .id(t)
+                }
+                TurnBanner(text: status, isMyTurn: isMine, tint: Color(paletteIndex: 5), systemImage: symbol)
+            }
+            .frame(maxWidth: .infinity)
+            .animation(.snappy, value: turnPlayer)
             if let s = view.secs, showsTimer {
                 SecondsChip(seconds: s)
             }
@@ -112,6 +120,14 @@ struct PartyHeader: View {
         }
     }
 
+    /// Whose character the banner shows: the player taking a board turn.
+    private var turnPlayer: PlayerID? {
+        switch view.phase {
+        case .roll, .moving, .fork, .duel, .event: return view.turn
+        default: return nil
+        }
+    }
+
     private var turnName: String {
         guard let t = view.turn else { return "" }
         return t == me ? "You" : partyPlayer(t, in: players).name
@@ -123,7 +139,8 @@ struct PartyHeader: View {
         case .moving: return view.turn == me ? "Hop, hop, hop" : "\(turnName) is moving"
         case .fork: return view.turn == me ? "Pick a path!" : "\(turnName) is picking a path"
         case .duel: return view.turn == me ? "Pick a rival!" : "\(turnName) is picking a rival"
-        case .event: return view.note?.title ?? "…"
+        case .event:
+            return view.note?.phrased(for: me) { id in players.first { $0.id == id }?.name }.title ?? "…"
         case .miniIntro: return "Minigame time!"
         case .miniPlay: return view.mini?.kind.title ?? "Go!"
         case .miniResults: return "Minigame results"

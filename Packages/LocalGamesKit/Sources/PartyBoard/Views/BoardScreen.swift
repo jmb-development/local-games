@@ -51,7 +51,7 @@ struct BoardScreen: View {
         .padding(.horizontal, 8)
         .overlay(alignment: .top) {
             if let toast {
-                NoteToast(note: toast, players: context.players, me: context.me)
+                NoteToast(note: toast, mine: context.privateView.note, players: context.players, me: context.me)
                     .padding(.horizontal, 20)
                     .padding(.top, 6)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -308,13 +308,18 @@ struct JarBadge: View {
     }
 }
 
-/// What just happened on a space.
+/// What just happened on a space, phrased for this phone: "You" for my own events, names for everyone else's,
+/// and my secret lines (which ingredient) only on my phone.
 struct NoteToast: View {
     let note: PartyBoard.Note
+    /// My private copy of the note (with secret lines), if the host sent one.
+    var mine: PartyBoard.Note?
     let players: [PlayerInfo]
     let me: PlayerID
 
     var body: some View {
+        let source = mine?.seq == note.seq ? (mine ?? note) : note
+        let text = source.phrased(for: me) { id in players.first { $0.id == id }?.name }
         let tint = PartyColors.tone(note.tone)
         HStack(alignment: .top, spacing: 12) {
             ZStack {
@@ -333,12 +338,12 @@ struct NoteToast: View {
                     if let p = note.player {
                         PlayerAvatarView(player: partyPlayer(p, in: players), size: 22)
                     }
-                    Text(note.title)
+                    Text(text.title)
                         .font(.headline.weight(.heavy))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                ForEach(Array(note.lines.enumerated()), id: \.offset) { _, line in
+                ForEach(Array(text.lines.enumerated()), id: \.offset) { _, line in
                     Text(line)
                         .font(.subheadline.weight(.medium))
                         .fixedSize(horizontal: false, vertical: true)

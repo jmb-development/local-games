@@ -16,7 +16,8 @@ extension PartyBoard {
             case .miniResults: view = m.game.view(elapsed: state.miniFrozen, final: true)
             default: view = nil
             }
-            mini = MiniPanel(kind: m.kind, seq: state.miniSeq, view: view, results: state.miniResults)
+            mini = MiniPanel(kind: m.kind, seq: state.miniSeq, view: view, results: state.miniResults,
+                             duration: m.game.duration)
         }
         var bake: BakePanel?
         if state.phase == .bakeOff || state.phase == .bakeResults {
@@ -28,7 +29,7 @@ extension PartyBoard {
             round: state.round, totalRounds: totalRounds, phase: state.phase, turn: state.turn,
             secs: countdown(state), seats: seats, die: state.die, rollSeq: state.rollSeq, path: state.path,
             pathSeq: state.pathSeq, forkOptions: state.phase == .fork ? forkOptions(state) : nil,
-            note: state.note, jar: state.jar, mini: mini, bake: bake,
+            note: state.note?.publicVersion, jar: state.jar, mini: mini, bake: bake,
             awards: state.phase == .awards || state.phase == .finished ? (state.awards.isEmpty ? nil : state.awards) : nil)
     }
 
@@ -55,8 +56,10 @@ extension PartyBoard {
         if state.phase == .miniPlay || state.phase == .miniResults {
             mini = state.mini?.game.privateView(for: player)
         }
+        // My own toast with its secret lines (the public one only says "collected an ingredient").
+        let note = state.note.flatMap { $0.player == player && $0.hasSecrets ? $0 : nil }
         return PrivateView(recipe: r.recipe, collected: r.collected, crumbs: r.crumbs,
                            myBid: state.phase == .bakeOff || state.phase == .bakeResults ? state.bids[player] : nil,
-                           mini: mini)
+                           mini: mini, note: note)
     }
 }

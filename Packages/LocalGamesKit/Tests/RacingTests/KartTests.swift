@@ -255,6 +255,7 @@ final class KartTests: XCTestCase {
 
         // The client side: a tap is counted, sent at once, and a rebuilt client continues from the host's echo.
         let client = RaceClient(me: me)
+        client.receive(Racing.PrivateView(), at: 0)
         guard case let .input(_, _, _, none)? = client.action(for: CarInput(steer: 0, throttle: 1), at: 1) else {
             return XCTFail()
         }

@@ -8,6 +8,8 @@ import AppUI
 struct ShoppingListView: View {
     let view: ShoppingList.View
     let mine: MiniPrivate?
+    let players: [PlayerInfo]
+    let me: PlayerID
     let clock: MiniClock
     let send: (PartyBoard.Action) -> Void
     @State private var tapped: [Int] = []
@@ -16,6 +18,7 @@ struct ShoppingListView: View {
         TimelineView(.periodic(from: .now, by: 0.1)) { _ in
             let shelf = clock.elapsed() >= ShoppingList.showFor
             VStack(spacing: 16) {
+                DoneStrip(ids: view.players, done: doneSet, players: players, me: me, labels: shelf ? progress : [:])
                 if shelf { shelfGrid } else { notepad }
             }
             .fontDesign(.rounded)
@@ -23,6 +26,20 @@ struct ShoppingListView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(.spring(response: 0.4, dampingFraction: 0.8), value: shelf)
         }
+    }
+
+    private func found(_ i: Int) -> Int { i < view.found.count ? view.found[i] : 0 }
+
+    /// Done: the whole list found, or out of tries (the host says; older hosts only tell the found count).
+    private var doneSet: Set<PlayerID> {
+        if let done = view.done { return Set(done) }
+        return Set(view.players.indices.filter { found($0) >= ShoppingList.listSize }.map { view.players[$0] })
+    }
+
+    private var progress: [PlayerID: String] {
+        var out: [PlayerID: String] = [:]
+        for (i, id) in view.players.enumerated() { out[id] = "\(found(i))/\(ShoppingList.listSize)" }
+        return out
     }
 
     private var notepad: some View {

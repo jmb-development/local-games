@@ -24,6 +24,8 @@ enum BumperColors {
 }
 
 /// The arena for one frame: tablecloth, pan with its hot rim and shrink warning, butter, pickup and the pucks.
+/// Each puck carries its player's avatar: the avatars are `Canvas` symbols (laid out once, tagged by player id)
+/// so a frame only stamps them, it never rebuilds them.
 struct BumperArenaView: View {
     let frame: BumperFrame
     let me: PlayerID
@@ -35,12 +37,22 @@ struct BumperArenaView: View {
         let frame = self.frame, me = self.me, players = self.players, time = self.time
         Canvas { ctx, size in
             BumperRenderer.draw(&ctx, size: size, frame: frame, me: me, players: players, time: time)
+        } symbols: {
+            ForEach(players) { player in
+                PlayerAvatarView(player: player, size: BumperRenderer.avatarSymbolSize)
+                    .tag(player.id)
+            }
         }
     }
 }
 
 /// Stateless drawing routines (no view state, no actor isolation) used by `BumperArenaView`'s `Canvas`.
 enum BumperRenderer {
+    /// Point size the avatar symbols are laid out at (about what a puck measures on a large phone).
+    static let avatarSymbolSize: CGFloat = 48
+    /// World-unit width of the player-colour ring round the avatar.
+    static let ringWidth: Double = 4.5
+
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, frame: BumperFrame, me: PlayerID,
                      players: [PlayerInfo], time: Double) {
         let viewSize = Vec2(size)
@@ -63,7 +75,7 @@ enum BumperRenderer {
         }
         for puck in order where puck.status != .out {
             let player = players.first { $0.id == puck.id }
-            drawPuck(&world, puck, player: player, isMe: puck.id == me,
+            drawPuck(&world, puck, player: player, avatar: world.resolveSymbol(id: puck.id), isMe: puck.id == me,
                      cooldown: puck.id == me ? frame.cooldown : 0)
         }
         // Names stay upright and screen-sized.
@@ -165,10 +177,11 @@ enum BumperRenderer {
         ctx.draw(symbol, in: CGRect(x: c.x - s / 2, y: c.y - s / 2, width: s, height: s))
     }
 
-    /// A round wind-up toy seen from above: body in the player's colour, a winding key on its back, two eyes
-    /// looking where it is heading. Dashing leaves a streak, a hard hit flashes a ring, falling shrinks and fades.
-    static func drawPuck(_ ctx: inout GraphicsContext, _ puck: Bumper.PuckView, player: PlayerInfo?, isMe: Bool,
-                         cooldown: Double) {
+    /// A round wind-up toy seen from above: the player's avatar in a ring of their colour, a winding key on its
+    /// back and a little nose pointing where it is heading. Dashing leaves a streak, a hard hit flashes the face
+    /// and a ring, falling shrinks, spins and fades.
+    static func drawPuck(_ ctx: inout GraphicsContext, _ puck: Bumper.PuckView, player: PlayerInfo?,
+                         avatar: GraphicsContext.ResolvedSymbol?, isMe: Bool, cooldown: Double) {
         let color = player.map { Color(player: $0) } ?? .gray
         let r = Bumper.puckRadius
         var p = ctx
@@ -197,30 +210,31 @@ enum BumperRenderer {
         key.fill(Path(CGRect(x: r - 3, y: -2.5, width: 9, height: 5)), with: .color(BumperColors.rim))
         key.fill(Path(ellipseIn: CGRect(x: r + 4, y: -9, width: 7, height: 8)), with: .color(BumperColors.rim))
         key.fill(Path(ellipseIn: CGRect(x: r + 4, y: 1, width: 7, height: 8)), with: .color(BumperColors.rim))
-        // Body.
-        p.fill(circle(.zero, r), with: .color(color))
-        p.fill(circle(Vec2(-r * 0.3, -r * 0.3), r * 0.45), with: .color(.white.opacity(0.22)))
+        // Nose: a small point on the rim showing where it is heading (under the body, so only the tip shows).
+        var nose = p
+        nose.rotate(by: .radians(puck.heading))
+        var tip = Path()
+        tip.move(to: CGPoint(x: r + 7, y: 0))
+        tip.addLine(to: CGPoint(x: r - 4, y: -7))
+        tip.addLine(to: CGPoint(x: r - 4, y: 7))
+        tip.closeSubpath()
+        nose.fill(tip, with: .color(.white))
+        nose.stroke(tip, with: .color(color), style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+        // Body: a ring of the player's colour (cast iron darkens it) round their avatar, which stays upright.
+        p.fill(circle(.zero, r), with: .color(puck.effect == .iron ? BumperColors.iron : color))
+        let face = r - ringWidth
+        if let avatar {
+            p.draw(avatar, in: CGRect(x: -face, y: -face, width: face * 2, height: face * 2))
+        } else {
+            p.fill(circle(.zero, face), with: .color(color.opacity(0.7)))
+        }
         if puck.effect == .iron {
-            p.stroke(circle(.zero, r - 2.5), with: .color(BumperColors.iron), lineWidth: 5)
+            p.stroke(circle(.zero, r - ringWidth / 2), with: .color(color), lineWidth: 1.5)
+        }
+        if puck.hit == true {
+            p.fill(circle(.zero, face), with: .color(.white.opacity(0.45)))   // the face flashes on a hard hit
         }
         p.stroke(circle(.zero, r), with: .color(.white.opacity(0.9)), lineWidth: isMe ? 3.5 : 2)
-        // Eyes look where it is heading; squeezed shut on a hard hit.
-        var face = p
-        face.rotate(by: .radians(puck.heading))
-        for side in [-1.0, 1.0] {
-            let eye = Vec2(r * 0.42, side * r * 0.36)
-            if puck.hit == true {
-                var shut = Path()
-                shut.move(to: CGPoint(x: eye.x - 4, y: eye.y - 4))
-                shut.addLine(to: CGPoint(x: eye.x + 4, y: eye.y + 4))
-                shut.move(to: CGPoint(x: eye.x - 4, y: eye.y + 4))
-                shut.addLine(to: CGPoint(x: eye.x + 4, y: eye.y - 4))
-                face.stroke(shut, with: .color(.black.opacity(0.8)), lineWidth: 2.5)
-            } else {
-                face.fill(circle(eye, 6), with: .color(.white))
-                face.fill(circle(eye + Vec2(2.5, 0), 3), with: .color(.black.opacity(0.85)))
-            }
-        }
         if puck.hit == true {
             p.stroke(circle(.zero, r + 9), with: .color(.white.opacity(0.85)),
                      style: StrokeStyle(lineWidth: 3, dash: [5, 6]))

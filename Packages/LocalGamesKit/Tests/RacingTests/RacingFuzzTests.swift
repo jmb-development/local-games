@@ -256,8 +256,8 @@ final class RacingFuzzTests: XCTestCase {
             XCTAssertTrue(sim.effects.contains(.announce("Time's up!")))
             let result = try XCTUnwrap(sim.result)
             XCTAssertEqual(result.standings.count, players)
-            XCTAssertEqual(result.headline, players == 1 ? "Time's up!" : "Ava wins!")
-            XCTAssertEqual(result.standings.first?.detail, "Lap 1 of 3")
+            XCTAssertEqual(result.headline, players == 1 ? "Time's up!" : "Time's up — Ava was leading")
+            XCTAssertEqual(result.standings.first?.detail, "DNF — lap 1 of 3")
         }
     }
 

@@ -105,8 +105,18 @@ public enum Bumper: GameDefinition {
     /// An input older than this (1 s of silence) is treated as "hands off".
     public static let inputTimeoutSteps = 30
     /// An input whose `seq` is at most this far below the newest one seen is a late copy and is ignored; anything
-    /// further below means the phone restarted its numbering, so it is accepted.
+    /// further below means the phone restarted its numbering, so it is accepted. Early on (newest `seq` under twice
+    /// this) the window is half the newest `seq`, so a phone that restarts in the first seconds of a match is not
+    /// shut out until its new numbering catches up.
     public static let staleInputWindow = 60
+
+    /// True when an input numbered `seq` is a late copy of something already handled, given the newest `seq` seen
+    /// (`last`). Unnumbered inputs (0) are never stale. Anything further below `last` than the window is a phone
+    /// that restarted its numbering.
+    public static func isStale(seq: Int, last: Int) -> Bool {
+        guard seq != 0, seq < last else { return false }
+        return last - seq <= min(staleInputWindow, last / 2)
+    }
 
     // MARK: Types
 
@@ -382,7 +392,7 @@ public enum Bumper: GameDefinition {
             var p = state.pucks[i]
             let last = p.lastSeq
             // A late, out-of-order copy: ignore it quietly (the newer input already carries its dash count).
-            if seq != 0 && seq < last && last - seq <= staleInputWindow { return [] }
+            if isStale(seq: seq, last: last) { return [] }
             let restarted = seq != 0 && seq < last
             if restarted { p.lastDash = 0 }   // the phone rebuilt its screen: both counters start again
             p.stick = clampedStick(x, y)
@@ -504,13 +514,16 @@ public enum Bumper: GameDefinition {
         for p in gone {
             standings.append(PlayerStanding(playerID: p.id, rank: leftRank, score: p.wins, detail: "Left the game"))
         }
-        return GameResult(standings: standings, headline: headline(state, order: present))
+        return GameResult(standings: standings, headline: headline(state, order: present), scoreUnit: .rounds)
     }
 
+    /// The score already shows round wins; the row adds how many toys this one bonked off the pan.
     static func detail(_ p: Puck) -> String {
-        let rounds = p.wins == 1 ? "1 round" : "\(p.wins) rounds"
-        guard p.knockouts > 0 else { return rounds }
-        return rounds + (p.knockouts == 1 ? ", 1 bonk-off" : ", \(p.knockouts) bonk-offs")
+        switch p.knockouts {
+        case 0: return "No bonk-offs"
+        case 1: return "1 bonk-off"
+        default: return "\(p.knockouts) bonk-offs"
+        }
     }
 
     static func headline(_ state: State, order: [Puck]) -> String {

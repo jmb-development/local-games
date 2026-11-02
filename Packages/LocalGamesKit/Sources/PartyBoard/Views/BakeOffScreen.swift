@@ -269,12 +269,21 @@ struct FinalTable: View {
 
     var body: some View {
         let sorted = seats.sorted { $0.spoons == $1.spoons ? $0.crumbs > $1.crumbs : $0.spoons > $1.spoons }
+        let ranks = Self.ranks(sorted)
         VStack(spacing: 8) {
             ForEach(Array(sorted.enumerated()), id: \.element.id) { index, seat in
                 let player = partyPlayer(seat.id, in: players)
+                let rank = ranks[index]
                 HStack(spacing: 10) {
-                    Text("\(index + 1)").font(.title3.weight(.black)).frame(width: 28)
-                    PlayerAvatarView(player: player, size: 38, isHighlighted: index == 0)
+                    Group {
+                        if let medal = StandingsFormatter.medal(forRank: rank) {
+                            MedalView(medal, size: 26)
+                        } else {
+                            Text(StandingsFormatter.ordinal(rank)).font(.headline.weight(.heavy))
+                        }
+                    }
+                    .frame(width: 34)
+                    PlayerAvatarView(player: player, size: 38, isHighlighted: rank == 1)
                     Text(seat.id == me ? "You" : player.name).font(.headline)
                     Spacer()
                     ScorePair(spoons: seat.spoons, crumbs: seat.crumbs)
@@ -284,6 +293,19 @@ struct FinalTable: View {
                 .glassEffect(.regular, in: .capsule)
             }
         }
+    }
+
+    /// Shared ranks (equal spoons and crumbs tie), like the game-over standings.
+    static func ranks(_ sorted: [PartyBoard.SeatView]) -> [Int] {
+        var out: [Int] = []
+        for (i, seat) in sorted.enumerated() {
+            if i > 0, sorted[i - 1].spoons == seat.spoons, sorted[i - 1].crumbs == seat.crumbs {
+                out.append(out[i - 1])
+            } else {
+                out.append(i + 1)
+            }
+        }
+        return out
     }
 }
 #endif

@@ -21,11 +21,12 @@ extension MemoryMatch {
         for (i, player) in order.enumerated() {
             let pairs = state.scores[player] ?? 0
             if pairs != lastPairs { rank = i + 1; lastPairs = pairs }
-            var detail = pairsText(pairs)
-            if state.departed.contains(player) { detail += " · left early" }
+            // The pair count is the score ("3 pairs"), so the detail only notes an early exit.
+            let detail: String? = state.departed.contains(player) ? "Left early" : nil
             standings.append(PlayerStanding(playerID: player, rank: rank, score: pairs, detail: detail))
         }
-        return GameResult(standings: standings, headline: headline(state, standings: standings, complete: complete))
+        return GameResult(standings: standings, headline: headline(state, standings: standings, complete: complete),
+                          scoreUnit: ScoreUnit("pair", "pairs"))
     }
 
     private static func soloResult(_ state: State, player: PlayerID, complete: Bool) -> GameResult {
@@ -34,7 +35,7 @@ extension MemoryMatch {
         let headline = complete ? "Done in \(movesText(state.moves))" : "Stopped after \(movesText(state.moves))"
         let detail = complete ? "All \(total) pairs found" : "\(found) of \(total) pairs found"
         return GameResult(standings: [PlayerStanding(playerID: player, rank: 1, score: state.moves, detail: detail)],
-                          headline: headline)
+                          headline: headline, scoreUnit: ScoreUnit("move", "moves"))
     }
 
     private static func headline(_ state: State, standings: [PlayerStanding], complete: Bool) -> String {

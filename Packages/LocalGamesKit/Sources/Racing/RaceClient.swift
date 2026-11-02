@@ -2,7 +2,8 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-/// Interpolation between two snapshots (by car id; headings along the shorter arc).
+/// Interpolation between two snapshots (cars by id, headings along the shorter arc; flying items and marbles by
+/// position in their lists while those line up).
 public enum RaceInterpolation {
     /// Cars that moved further than this between snapshots (a respawn) are not blended.
     public static let teleportDistance: Double = 200
@@ -18,6 +19,26 @@ public enum RaceInterpolation {
             c.heading = AngleMath.lerpAngle(ca.heading, cb.heading, t)
             c.speed = Easing.lerp(ca.speed, cb.speed, t)
             return c
+        }
+        // Corks fly at up to ~600 units/s: drawn straight from 30 Hz snapshots they visibly hop. The host keeps
+        // them in firing order, so while both snapshots list the same kinds in the same order, entry i is the
+        // same item in both and can be blended (a cork that hit something changes the list, so nothing is
+        // blended across a change).
+        if let sa = a.shots, let sb = b.shots, sa.count == sb.count, zip(sa, sb).allSatisfy({ $0.kind == $1.kind }) {
+            out.shots = zip(sa, sb).map { pa, pb in
+                guard pa.position.distance(to: pb.position) < teleportDistance else { return pb }
+                var s = pb
+                s.x = Easing.lerp(pa.x, pb.x, t)
+                s.y = Easing.lerp(pa.y, pb.y, t)
+                s.heading = AngleMath.lerpAngle(pa.heading, pb.heading, t)
+                return s
+            }
+        }
+        if let ta = a.traps, let tb = b.traps, ta.count == tb.count {
+            out.traps = zip(ta, tb).map { pa, pb in
+                guard pa.position.distance(to: pb.position) < teleportDistance else { return pb }
+                return Racing.TrapView(x: Easing.lerp(pa.x, pb.x, t), y: Easing.lerp(pa.y, pb.y, t))
+            }
         }
         return out
     }
@@ -272,7 +293,10 @@ public struct RaceFrame {
     public var camera: Vec2
     /// World heading the camera faces (smoothed toward the followed car's heading).
     public var cameraHeading: Double
-    public var trackID: RaceTrackID
+    public var trackID: RaceTrackID { circuit.id }
+    /// The circuit being raced (the host's copy once it has arrived) and its course.
+    public var circuit: RaceCircuit
+    public var course: RaceCourse
 }
 
 /// Everything the race screen keeps between frames on a client: the snapshot buffer, my car's predictor and the
@@ -286,8 +310,18 @@ public final class RaceClient {
     public private(set) var track: Track?
     /// The circuit with its boost pads and item boxes.
     public private(set) var course: RaceCourse?
-    /// "Use item" taps so far (sent with every input).
+    /// The circuit being raced: the host's copy once all of it has arrived, this phone's own build of the same
+    /// track id until then (identical when both run the same build).
+    public private(set) var circuit: RaceCircuit?
+    /// True once `circuit` is the host's copy.
+    public private(set) var hasHostCircuit = false
+    private var assembler = RaceCircuitAssembler()
+    /// "Use item" taps so far (sent with every input once `itemsSynced`).
     public private(set) var itemPresses = 0
+    /// True once a private view has told us how many presses the host has already seen from this player. Until
+    /// then taps are only counted (a rebuilt race screen starts from 0, and a count below the host's would be
+    /// taken as a fresh baseline and the tap lost).
+    public private(set) var itemsSynced = false
     private var follow: SmoothFollow?
     private var cameraHeading: Double?
     /// The camera heading spring's angular velocity (rad/s).
@@ -307,17 +341,21 @@ public final class RaceClient {
     /// A new public view arrived at local time `time`.
     public func receive(_ view: Racing.PublicView, at time: Double) {
         if trackID != view.trackID {
-            trackID = view.trackID
-            course = RaceCourse.course(view.trackID)
-            track = course?.track
-            cameraHeading = nil
-            buffer.removeAll()
-            predictor.reset()
-            finishedRecorded = false
+            // A new circuit: the host's copy if we already have it (a race screen rebuilt mid-race), otherwise our
+            // own build until the host's arrives.
+            if let received = RaceCircuit.received(view.trackID) {
+                adopt(received, fromHost: true)
+            } else {
+                adopt(RaceCircuit.local(view.trackID), fromHost: false)
+            }
         } else if let latest = buffer.latest, view.tick < latest.tick - 300 {
             buffer.removeAll()   // a new match restarted the step counter
             predictor.reset()
             finishedRecorded = false
+        }
+        if let chunk = view.circuit, let built = assembler.add(chunk) {
+            RaceCircuit.remember(built)
+            if built.id == view.trackID { adopt(built, fromHost: true) }
         }
         guard buffer.insert(view, tick: view.tick, receivedAt: time), let track else { return }
         if view.phase == .racing, let mine = view.car(me) {
@@ -331,6 +369,28 @@ public final class RaceClient {
                                 course: course ?? RaceCourse(bare: track))
         } else {
             predictor.reset()
+        }
+    }
+
+    /// Switches to `circuit`: a new track starts afresh; a different layout of the same track (the host's copy
+    /// replacing our own build) just restarts the prediction on the new road.
+    private func adopt(_ new: RaceCircuit, fromHost: Bool) {
+        if let circuit, circuit == new {
+            hasHostCircuit = hasHostCircuit || fromHost
+            return
+        }
+        let newTrack = trackID != new.id
+        circuit = new
+        hasHostCircuit = fromHost
+        trackID = new.id
+        let built = RaceCourse.course(for: new)
+        course = built
+        track = built.track
+        predictor.reset()
+        if newTrack {
+            cameraHeading = nil
+            buffer.removeAll()
+            finishedRecorded = false
         }
     }
 
@@ -350,8 +410,14 @@ public final class RaceClient {
     /// A private view arrived (its `ack` measures the round trip).
     public func receive(_ priv: Racing.PrivateView, at time: Double) {
         predictor.continueSequence(after: priv.ack)
-        // A rebuilt race screen keeps counting item presses from where the host has got to.
-        if let uses = priv.uses, uses > itemPresses { itemPresses = uses }
+        // A rebuilt race screen keeps counting item presses from where the host has got to (plus any taps made
+        // before it heard from the host).
+        if !itemsSynced {
+            itemsSynced = true
+            itemPresses += priv.uses ?? 0
+        } else if let uses = priv.uses, uses > itemPresses {
+            itemPresses = uses
+        }
         guard priv.ack != lastAck else { return }
         lastAck = priv.ack
         predictor.acknowledge(priv.ack, at: time)
@@ -366,10 +432,10 @@ public final class RaceClient {
     /// The action to send for the controls held at `time`, or `nil` when nothing needs sending yet (unchanged and
     /// sent less than `RaceInputSender.heartbeat` ago). Call it on every control change and from a ~30 Hz loop.
     public func action(for input: CarInput, at time: Double) -> Racing.Action? {
-        guard sender.shouldSend(input, uses: itemPresses, at: time) else { return nil }
+        let uses = itemsSynced ? itemPresses : 0
+        guard sender.shouldSend(input, uses: uses, at: time) else { return nil }
         let seq = recordInput(input, at: time)
-        return .input(steer: input.steer, throttle: input.throttle, seq: seq,
-                      uses: itemPresses > 0 ? itemPresses : nil)
+        return .input(steer: input.steer, throttle: input.throttle, seq: seq, uses: uses > 0 ? uses : nil)
     }
 
     /// Button steering eased through `SteerRamp` and trimmed at speed (`SteerRamp.lockScale`, using my predicted
@@ -418,13 +484,13 @@ public final class RaceClient {
 
     /// The frame to draw at local time `time`.
     public func frame(at time: Double) -> RaceFrame? {
-        guard let latest = buffer.latestSnapshot, let track, let trackID else { return nil }
+        guard let latest = buffer.latestSnapshot, let track, let circuit, let course else { return nil }
         var view = buffer.sample(renderTime: time, interpolate: RaceInterpolation.interpolate) ?? latest
         view.phase = latest.phase
         var focus: Racing.CarView?
         if let idx = view.cars.firstIndex(where: { $0.id == me }) {
             if predictor.isActive {
-                predictor.advance(to: time, course: course ?? RaceCourse(bare: track))
+                predictor.advance(to: time, course: course)
                 if let p = predictor.render(at: time) {
                     view.cars[idx].x = p.position.x
                     view.cars[idx].y = p.position.y
@@ -463,6 +529,7 @@ public final class RaceClient {
             cameraTurnRate = 0
         }
         cameraHeading = heading
-        return RaceFrame(view: view, latest: latest, camera: camera, cameraHeading: heading, trackID: trackID)
+        return RaceFrame(view: view, latest: latest, camera: camera, cameraHeading: heading, circuit: circuit,
+                         course: course)
     }
 }

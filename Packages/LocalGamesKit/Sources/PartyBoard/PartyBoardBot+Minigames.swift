@@ -67,7 +67,7 @@ extension PartyBoardBot {
         case let .plateShove(v): return plateShove(v, now: now)
         case let .peaDodge(v): return steer(now: now) { bot in bot.peaDodgeAim(v, now: now) }
         case .whiskRace:
-            guard t <= 8.0, now - mini.lastTapSend >= WhiskRace.batchInterval else { return .wait }
+            guard t <= WhiskRace.seconds, now - mini.lastTapSend >= WhiskRace.batchInterval else { return .wait }
             mini.lastTapSend = now
             return .play(.taps(Int(mini.tapRate * t)))
         case .pancakeFlip, .eggTimer, .iceCubeCurl, .sprinkleCount, .shoppingList, .bubbleGum:

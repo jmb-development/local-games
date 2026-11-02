@@ -13,11 +13,11 @@ extension Racing: GameUI {
 #if os(iOS)
 import SwiftUI
 
-/// The race screen: a full-bleed world (interpolated + predicted, redrawn every display frame) drawn either as a
-/// top-down 2D `Canvas` or a 3D chase-cam RealityKit scene, the HUD on top, and big hold-to-steer zones at the
-/// bottom. The view and tilt switches sit under the minimap. Both views use a chase camera, so the left button
-/// always turns the car left on screen. Toasts (finishes, players leaving, rejected inputs) and the
-/// host's haptics are shown globally by the app shell.
+/// The race screen: a full-bleed 3D chase-cam RealityKit world (interpolated + predicted, redrawn every display
+/// frame), the HUD on top with a north-up minimap in the corner, and big hold-to-steer zones at the bottom. The
+/// tilt switch sits under the minimap. The chase camera keeps my kart pointing up the screen, so the left button
+/// always turns it left on screen. Toasts (finishes, players leaving, rejected inputs) and the host's haptics are
+/// shown globally by the app shell; item hits get their own toast with both avatars (`RaceHUD`).
 struct RacingView: View {
     let context: GameViewContext<Racing>
     /// Snapshot buffer, prediction and camera. A plain class: mutated every frame without invalidating the view.
@@ -27,7 +27,6 @@ struct RacingView: View {
     @State private var rightHeld = false
     @State private var brakeHeld = false
     @State private var tiltOn = false
-    @AppStorage("racing.view3D") private var is3D = true
     private let clock = SystemClock()
 
     init(context: GameViewContext<Racing>) {
@@ -39,30 +38,16 @@ struct RacingView: View {
         let view = context.publicView
         let myCar = view.car(context.me)
         let canDrive = view.phase != .finished && (myCar.map { !$0.isFinished } ?? false)
+        let circuit = client.circuit
         ZStack {
-            Group {
-                if is3D {
-                    RaceWorld3DView(client: client, clock: clock, me: context.me, players: context.players)
-                } else {
-                    // Every display refresh (120 Hz on ProMotion): a 60 Hz cap on a 120 Hz screen paces frames
-                    // unevenly, and the chase camera turns the whole world, so any unevenness shows as judder.
-                    TimelineView(.animation) { timeline in
-                        if let scene = client.frame(wall: clock.now(),
-                                                    displayTime: timeline.date.timeIntervalSinceReferenceDate) {
-                            RaceWorldView(scene: scene, me: context.me, players: context.players)
-                        } else {
-                            Color.clear
-                        }
-                    }
-                }
-            }
-            .ignoresSafeArea()
-            .accessibilityElement()
-            .accessibilityLabel(Text(accessibilitySummary(view)))
+            RaceWorld3DView(client: client, clock: clock, me: context.me, players: context.players)
+                .ignoresSafeArea()
+                .accessibilityElement()
+                .accessibilityLabel(Text(accessibilitySummary(view)))
 
             let hint = view.phase == .racing ? myCar.flatMap { client.hint(for: $0) } : nil
             let countingDown = view.phase == .countdown
-            RaceHUD(context: context, tiltOn: $tiltOn, is3D: $is3D, tiltAvailable: tilt.isAvailable, hint: hint,
+            RaceHUD(context: context, circuit: circuit, tiltOn: $tiltOn, tiltAvailable: tilt.isAvailable, hint: hint,
                     tint: myTint, onTint: myTintText)
 
             if canDrive {
@@ -75,7 +60,7 @@ struct RacingView: View {
                     .transition(.opacity)
             }
         }
-        .background(Color(race: RaceTracks.info(view.trackID).theme.ground))
+        .background(Color(race: (circuit ?? RaceCircuit.local(view.trackID)).theme.ground))
         .animation(.smooth, value: canDrive)
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, context.privateView, at: clock.now())

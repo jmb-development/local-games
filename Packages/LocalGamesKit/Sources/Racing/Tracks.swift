@@ -80,8 +80,9 @@ public struct RaceTheme: Hashable, Sendable {
     ]
 }
 
-/// A circuit: one of the hand-authored classics or a generated one. Only the `id` ever crosses the wire; every
-/// phone rebuilds the `Track` from it (from the table below, or by running `TrackGenerator` on the seed).
+/// A circuit: one of the hand-authored classics or a generated one, as built on this phone (from the table below,
+/// or by running `TrackGenerator` on the seed). The host races on its own build and sends the result to everyone
+/// (`RaceCircuit`), so phones on different builds still share one road.
 public struct RaceTrackInfo: Sendable {
     /// Sent in the public view.
     public let id: RaceTrackID
@@ -434,7 +435,17 @@ final class TrackCache<Value>: @unchecked Sendable {
         return made
     }
 
-    private func lookup(_ id: RaceTrackID) -> Value? {
+    /// Puts `value` in for `id` (replacing any older one).
+    func store(_ value: Value, for id: RaceTrackID) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeAll { $0.id == id }
+        entries.append((id, value))
+        if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
+    }
+
+    /// The value for `id`, if cached (and marks it most recently used).
+    func lookup(_ id: RaceTrackID) -> Value? {
         lock.lock()
         defer { lock.unlock() }
         guard let i = entries.firstIndex(where: { $0.id == id }) else { return nil }

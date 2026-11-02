@@ -19,8 +19,9 @@ import RealtimeKit
 /// - **Racing a human.** When a human is in the race, the bot eases off a little if it is far ahead of the best
 ///   human and pushes a little if far behind (at most 7%, so `.expert` still wins on merit and `.easy` still loses).
 /// - **Karting.** Throttle is scaled to the kart's current top speed, so boosts are used on straights and still
-///   braked off for corners. From skill 0.5 the bot holds the brake at the end of the countdown for a rocket
-///   start and drifts through long corners (flicking past the drift threshold, holding the drift while the bend
+///   braked off for corners. From skill 0.4 the bot holds the brake at the end of the countdown and lets go just
+///   after "GO" (quicker the more skilled it is, always inside the window) for a rocket start; from 0.5 it drifts
+///   through long corners (flicking past the drift threshold, holding the drift while the bend
 ///   lasts, straightening up for the mini-boost). Items: from skill 0.4 it waits for the right moment (speed items
 ///   on a clear run, the shield when a cork or syrup is coming or a marble is ahead, a marble when a kart is close
 ///   behind, a cork when one is in range ahead, syrup when not leading); below that it uses whatever it has after
@@ -57,6 +58,9 @@ public struct RacingBot: GameBot {
     private var course: (id: RaceTrackID, track: Track, line: RaceLine)?
     private var goTime: TimeInterval?
     private let startDelay: TimeInterval
+    /// How long after "GO" a rocket-starting bot lets go of the brake (well inside `RaceKart.launchWindowSteps`,
+    /// leaving room for the input to reach the host).
+    private let launchDelay: TimeInterval
     private var steerHistory: [Double] = []
     private var steerOut = 0.0
     private var wander = 0.0
@@ -99,7 +103,9 @@ public struct RacingBot: GameBot {
         self.humans = humans
         self.known = known
         var rng = GameRNG(seed: seed)
-        self.startDelay = skill.scaled(weakest: 0.65, strongest: 0.06) + Double.random(in: 0...0.12, using: &rng)
+        let jitter = Double.random(in: 0...0.12, using: &rng)
+        self.startDelay = skill.scaled(weakest: 0.65, strongest: 0.06) + jitter
+        self.launchDelay = skill.scaled(weakest: 0.42, strongest: 0.03) + jitter * 0.5
         self.rng = rng
     }
 
@@ -119,8 +125,8 @@ public struct RacingBot: GameBot {
     var mistakeRate: Double { max(0, skill.scaled(weakest: 0.07, strongest: 0)) }
     /// Skilled bots drift through long corners for mini-boosts.
     var drifts: Bool { skill.level >= 0.5 }
-    /// Skilled bots hold the brake through the countdown for a rocket start (their quick reaction lets go in time).
-    var rocketStarts: Bool { skill.level >= 0.5 }
+    /// Medium and better bots hold the brake through the countdown for a rocket start (and let go in time).
+    var rocketStarts: Bool { skill.level >= 0.4 }
     /// Skilled bots wait for the right moment to use an item; others use it soon, wherever they are.
     var usesItemsWisely: Bool { skill.level >= 0.4 }
     /// Bots that see marbles steer round them.
@@ -139,8 +145,11 @@ public struct RacingBot: GameBot {
             return send(CarInput(steer: 0, throttle: brake ? -1 : 0), at: now)
         }
         if goTime == nil { goTime = now }
-        guard now - (goTime ?? now) >= startDelay else { return send(.none, at: now) }
-        let input = drive(car, view: view, now: now, dt: max(ctx.tickElapsed, 1e-3))
+        // Reacting to "GO". A rocket-starting bot was holding the brake, so it only has to lift off: hands off
+        // until its (short) reaction time is up, then full throttle, which fires the launch boost.
+        guard now - (goTime ?? now) >= (rocketStarts ? launchDelay : startDelay) else { return send(.none, at: now) }
+        var input = drive(car, view: view, now: now, dt: max(ctx.tickElapsed, 1e-3))
+        if (car.launch ?? 0) > 0 { input.throttle = 1 }
         if wantsToUseItem(car, view: view, now: now) {
             uses += 1
             itemSince = nil

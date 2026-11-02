@@ -10,13 +10,15 @@ public struct WhiskRace: Minigame {
     public static let hardCap = 400
     /// Phones batch their count this often.
     public static let batchInterval = 0.25
+    /// Seconds of whisking (phones stop counting and send their final total at this moment).
+    public static let seconds: TimeInterval = 8
 
     public var order: [PlayerID]
     public var taps: [PlayerID: Int] = [:]
 
     init(players: [PlayerID], rng: inout GameRNG) { order = players }
 
-    var duration: TimeInterval { 8 }
+    var duration: TimeInterval { Self.seconds }
 
     mutating func apply(_ input: MiniInput, from player: PlayerID, elapsed: TimeInterval) throws {
         guard order.contains(player) else { throw GameError("You're not in this minigame") }
@@ -37,7 +39,7 @@ public struct WhiskRace: Minigame {
         var out: [PlayerID: MiniOutcome] = [:]
         for id in order {
             let n = taps[id] ?? 0
-            out[id] = MiniOutcome(score: Double(n), detail: n == 1 ? "1 whisk" : "\(n) whisks")
+            out[id] = MiniOutcome(score: Double(n), detail: n == 1 ? "1 whisk" : "\(n) whisks", failed: n == 0)
         }
         return out
     }

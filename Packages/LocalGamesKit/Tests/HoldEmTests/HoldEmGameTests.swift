@@ -140,8 +140,9 @@ final class HoldEmGameTests: XCTestCase {
             XCTAssertEqual(result.winners.count, 1)
             let winner = result.winners[0]
             XCTAssertEqual(sim.publicView().seat(winner)?.chips, 1000 * players)
-            XCTAssertEqual(result.standings.first?.detail, "\(1000 * players) chips")
-            XCTAssertTrue(result.standings.dropFirst().allSatisfy { $0.detail?.hasPrefix("Out (hand ") == true })
+            XCTAssertEqual(result.standings.first?.score, 1000 * players)
+            XCTAssertEqual(result.scoreUnit.format(1000 * players), "\(1000 * players) chips")
+            XCTAssertTrue(result.standings.dropFirst().allSatisfy { $0.detail?.hasPrefix("Knocked out in hand ") == true })
             XCTAssertEqual(result.headline, "\(sim.players.first { $0.id == winner }!.name) wins the tournament!")
             XCTAssertEqual(Set(result.standings.map(\.rank)).count, players, "elimination order ranks everyone")
         }
@@ -177,7 +178,7 @@ final class HoldEmGameTests: XCTestCase {
             XCTAssertTrue(sim.isOver)
             XCTAssertEqual(sim.phase, .gameOver)
             let result = try XCTUnwrap(sim.result)
-            XCTAssertEqual(result.standings.last?.detail, "Out (hand 1)")
+            XCTAssertEqual(result.standings.last?.detail, "Knocked out in hand 1")
         } else {
             XCTAssertEqual(chips, [1000, 1000], "a split pot")
             XCTAssertFalse(sim.isOver)
@@ -260,6 +261,28 @@ final class HoldEmGameTests: XCTestCase {
         XCTAssertEqual(result.standings.first?.score, best)
         XCTAssertTrue(result.headline.contains("wins with \(best) chips"), result.headline)
         XCTAssertThrowsError(try sim.send(.check, as: sim[1])) { XCTAssertEqual(($0 as? GameError), .gameOver) }
+    }
+
+    func testHostCanCallTheLastHand() throws {
+        var sim = makeSim(3)
+        XCTAssertThrowsError(try sim.send(.lastHand(true), as: sim[1]))
+        try sim.deal()
+        try sim.send(.lastHand(true), as: sim.host)
+        XCTAssertTrue(sim.publicView().lastHandCalled)
+        // Taking it back and calling it again is fine; the hand itself plays out normally.
+        try sim.send(.lastHand(false), as: sim.host)
+        XCTAssertFalse(sim.publicView().lastHandCalled)
+        try sim.send(.lastHand(true), as: sim.host)
+        try sim.playHand(.custom { view, legal in
+            view.seats.contains { $0.lastAction?.hasPrefix("Raise") == true } ? .fold : .raise(to: legal.minRaiseTo)
+        })
+        try sim.finishHandAndVerify()
+        XCTAssertTrue(sim.isOver, "the game ends once the last hand is done")
+        XCTAssertFalse(sim.publicView().lastHandCalled)
+        let chips = sim.state.table.seats.map(\.chips)
+        let result = try XCTUnwrap(sim.result)
+        XCTAssertEqual(result.standings.first?.score, chips.max())
+        XCTAssertEqual(result.scoreUnit.format(2), "2 chips")
     }
 
     func testTimersAutoDealAndVerification() throws {

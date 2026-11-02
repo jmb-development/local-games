@@ -84,8 +84,22 @@ public enum PerkDuel: GameDefinition {
         /// An input older than this (1 s of silence) counts as hands off.
         public static let inputTimeoutSteps = 30
         /// Inputs at most this far below the newest `seq` are late copies and are ignored; further below means the
-        /// phone restarted its numbering, so it is accepted.
+        /// phone restarted its numbering, so it is accepted. Early on (newest `seq` under twice this) the window is
+        /// half the newest `seq`, so a phone that restarts in the first seconds is not shut out until it catches up.
         public static let staleInputWindow = 60
+        /// A knockout within this many steps of being hit is credited to the shooter (zone or wilting finishing
+        /// off a hurt fighter still counts).
+        public static let knockCreditSteps = 90
+        /// Pea ids count up to this and wrap; a pea lives about a second, so ids never meet in practice.
+        public static let maxShotID = 99_999
+
+        /// True when an input numbered `seq` is a late copy of something already handled, given the newest `seq`
+        /// seen (`last`). Unnumbered inputs (0) are never stale. Anything further below `last` than the window is
+        /// a phone that restarted its numbering.
+        public static func isStale(seq: Int, last: Int) -> Bool {
+            guard seq != 0, seq < last else { return false }
+            return last - seq <= min(staleInputWindow, last / 2)
+        }
 
         /// Round wins needed to take the match.
         public static func winsToTake(players: Int) -> Int { players <= 2 ? 5 : 4 }
@@ -168,6 +182,12 @@ public enum PerkDuel: GameDefinition {
         public var lastSeq = 0
         /// The last `DuelInput.dodges` value acted on.
         public var dodgesSeen = 0
+        /// Seat of the rival whose pea last hurt this fighter this round, and when (`roundSteps`), for knockout
+        /// credit.
+        public var lastHitBy: Int?
+        public var lastHitAt = 0
+        /// Rivals splatted this match.
+        public var knockouts = 0
         /// Perks on offer while picking (empty otherwise).
         public var offer: [Perk] = []
         /// The perk taken in the current pick break.
@@ -306,7 +326,10 @@ public enum PerkDuel: GameDefinition {
             guard controls.isFinite else { throw GameError("Those controls didn't make sense") }
             guard seq >= 0, controls.dodges >= 0 else { throw GameError("Those controls arrived scrambled") }
             let last = state.fighters[i].lastSeq
-            if seq != 0 && seq < last && last - seq <= Tuning.staleInputWindow { return [] }   // late copy
+            if Tuning.isStale(seq: seq, last: last) { return [] }   // late copy
+            // The phone rebuilt its screen: its dodge counter started again too, so take it as already seen
+            // (otherwise any difference from the old count would roll at once).
+            if seq != 0 && seq < last { state.fighters[i].dodgesSeen = controls.dodges }
             var c = controls
             let move = c.move.clamped(length: 1)
             c.mx = move.x
@@ -406,8 +429,7 @@ public enum PerkDuel: GameDefinition {
                 rank = k + 1
             }
             previous = key
-            let rounds = f.wins == 1 ? "1 round" : "\(f.wins) rounds"
-            let detail = f.hasLeft ? "Left the table" : "\(rounds), \(f.perks.count) perks"
+            let detail = f.hasLeft ? "Left the table" : resultDetail(f)
             standings.append(PlayerStanding(playerID: f.id, rank: rank, score: f.wins, detail: detail))
         }
         let headline: String
@@ -417,6 +439,24 @@ public enum PerkDuel: GameDefinition {
         } else {
             headline = "Table cleared"
         }
-        return GameResult(standings: standings, headline: headline)
+        return GameResult(standings: standings, headline: headline, scoreUnit: .rounds)
+    }
+
+    /// What the result row adds to the round count: splats, then the perks taken (by name when there are at
+    /// most two different ones, else a count). Nil when there is nothing to tell.
+    static func resultDetail(_ f: Fighter) -> String? {
+        var parts: [String] = []
+        if f.knockouts > 0 { parts.append(f.knockouts == 1 ? "1 splat" : "\(f.knockouts) splats") }
+        var kinds: [Perk] = []
+        for perk in f.perks where !kinds.contains(perk) { kinds.append(perk) }
+        if kinds.count > 2 {
+            parts.append("\(f.perks.count) perks")
+        } else if !kinds.isEmpty {
+            parts.append(kinds.map { perk -> String in
+                let n = f.perks.filter { $0 == perk }.count
+                return n > 1 ? "\(perk.title) ×\(n)" : perk.title
+            }.joined(separator: ", "))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

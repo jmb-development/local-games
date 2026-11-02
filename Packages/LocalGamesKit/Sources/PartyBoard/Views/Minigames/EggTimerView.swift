@@ -8,6 +8,10 @@ import AppUI
 struct EggTimerView: View {
     let view: EggTimer.View
     let mine: MiniPrivate?
+    /// Everyone in the minigame, in seat order.
+    let everyone: [PlayerID]
+    let players: [PlayerInfo]
+    let me: PlayerID
     let clock: MiniClock
     let send: (PartyBoard.Action) -> Void
     @State private var stoppedAt: Double?
@@ -15,6 +19,7 @@ struct EggTimerView: View {
     var body: some View {
         let stopped = stoppedAt ?? mine?.value
         VStack(spacing: 22) {
+            DoneStrip(ids: everyone, done: Set(view.stopped), players: players, me: me)
             VStack(spacing: 4) {
                 Text("Stop at exactly")
                     .font(.title3.weight(.semibold))

@@ -66,7 +66,7 @@ public struct IceCubeCurl: Minigame {
                 let cm = b.rounded()
                 out[id] = MiniOutcome(score: -cm, detail: cm == 0 ? "Bullseye!" : "\(Int(cm)) cm from the mark")
             } else {
-                out[id] = MiniOutcome(score: -999, detail: "No slide")
+                out[id] = MiniOutcome(score: -999, detail: "No slide", failed: true)
             }
         }
         return out

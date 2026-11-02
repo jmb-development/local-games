@@ -4,7 +4,8 @@ import GameCore
 import AppUI
 
 /// Whisk Race: a big mixing bowl to hammer (every finger counts), the batter rising with my taps, and
-/// everyone's progress. Taps are counted here and sent as a running total every `WhiskRace.batchInterval`.
+/// everyone's progress. Taps are counted here and sent as a running total every `WhiskRace.batchInterval`, plus
+/// once more the moment this phone's clock runs out, so the final taps leave at once.
 struct WhiskRaceView: View {
     let view: WhiskRace.View
     let players: [PlayerInfo]
@@ -15,7 +16,7 @@ struct WhiskRaceView: View {
     @State private var sent = 0
     @GestureState private var touches: Set<SpatialEventCollection.Event.ID> = []
 
-    private let duration = 8.0
+    private let duration = WhiskRace.seconds
 
     var body: some View {
         let best = max(1, view.taps.max() ?? 1, taps)
@@ -96,7 +97,10 @@ struct WhiskRaceView: View {
 
     private func flushLoop() async {
         while !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(WhiskRace.batchInterval))
+            // Wake at the buzzer itself rather than up to a batch later, so the last batch goes out immediately.
+            let left = duration - clock.elapsed()
+            let wait = left > 0 ? min(WhiskRace.batchInterval, left + 0.005) : WhiskRace.batchInterval
+            try? await Task.sleep(for: .seconds(wait))
             if taps != sent {
                 sent = taps
                 send(.taps(taps))

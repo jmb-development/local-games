@@ -8,6 +8,10 @@ import AppUI
 struct SprinkleCountView: View {
     let view: SprinkleCount.View
     let mine: MiniPrivate?
+    /// Everyone in the minigame, in seat order.
+    let everyone: [PlayerID]
+    let players: [PlayerInfo]
+    let me: PlayerID
     let clock: MiniClock
     let send: (PartyBoard.Action) -> Void
     @State private var picked: Int?
@@ -16,6 +20,7 @@ struct SprinkleCountView: View {
         TimelineView(.periodic(from: .now, by: 0.1)) { _ in
             let asking = clock.elapsed() >= SprinkleCount.showFor
             VStack(spacing: 18) {
+                DoneStrip(ids: everyone, done: Set(view.answered), players: players, me: me)
                 if asking {
                     question
                 } else {

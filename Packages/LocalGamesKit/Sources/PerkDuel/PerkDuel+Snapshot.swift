@@ -321,7 +321,10 @@ extension PerkDuel {
         var older: [Int: ShotView] = [:]
         for s in a.shots { older[s.id] = s }
         out.shots = b.shots.map { sb in
-            guard let sa = older[sb.id], sa.position.distance(to: sb.position) < 60 else { return sb }
+            // Same id, same shooter and close by: the same pea (ids wrap, so an old id is never trusted alone).
+            guard let sa = older[sb.id], sa.owner == sb.owner, sa.position.distance(to: sb.position) < 60 else {
+                return sb
+            }
             var s = sb
             s.x = Easing.lerp(sa.x, sb.x, t)
             s.y = Easing.lerp(sa.y, sb.y, t)

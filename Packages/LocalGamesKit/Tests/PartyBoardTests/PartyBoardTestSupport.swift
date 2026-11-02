@@ -101,6 +101,14 @@ struct Table {
         PB.walk(&state, steps: steps, firstStep: firstStep)
     }
 
+    /// A note's title and lines as `viewer`'s phone shows them.
+    func phrased(_ note: PB.Note?, for viewer: PlayerID?) -> (title: String, lines: [String]) {
+        guard let note else { return ("", []) }
+        return note.phrased(for: viewer) { id in players.first { $0.id == id }?.name }
+    }
+
+    func title(of note: PB.Note?, for viewer: PlayerID?) -> String { phrased(note, for: viewer).title }
+
     /// The current minigame as a concrete type.
     func game<T>(_ type: T.Type) -> T? { state.mini?.game as? T }
 }

@@ -46,7 +46,8 @@ public enum RaceKart {
     public static let driftHoldSteer: Double = 0.3
     /// Slowest speed a drift starts or continues at.
     public static let driftMinSpeed: Double = 140
-    /// While drifting the kart turns this much more sharply...
+    /// While drifting the kart turns this much more sharply. Kept at 1 on purpose: a held turn becomes a drift on its
+    /// own, so a tighter drift would push casual thumbs wide (SteeringFeelTests). A drift is about the mini-boost...
     public static let driftTurnBonus: Double = 1.0
     /// ...but scrubs off speed: its top speed drops to this share (the mini-boost gives it back with interest).
     public static let driftSpeedFactor: Double = 0.88
@@ -229,20 +230,24 @@ public struct ItemBoxSpot: Hashable, Sendable {
     public static let reach: Double = RacePhysics.carRadius + 10
 }
 
-/// A circuit plus its boost pads and item boxes. Built once per circuit, deterministically from the track alone,
-/// so every phone places them in exactly the same spots; only the track id crosses the wire.
+/// A circuit plus its boost pads and item boxes. The host places them once per circuit (`init(id:track:)`,
+/// deterministically from the track alone) and sends them along with the road (`RaceCircuit`); every phone then
+/// builds its course from what it received (`course(for:)`), so pads and boxes sit in the same spots everywhere.
 public final class RaceCourse: Sendable {
     public let id: RaceTrackID
     public let track: Track
     public let pads: [BoostPad]
     public let boxes: [ItemBoxSpot]
+    /// The circuit this course was built from (nil for courses placed straight on a track).
+    public let circuit: RaceCircuit?
 
     /// Item boxes in a row across the road, at these offsets.
     public static let boxLaterals: [Double] = [-42, 0, 42]
     /// Steps before a taken box comes back (2.5 s).
     public static let boxRespawnSteps = 75
 
-    /// A course with pads and boxes placed for `track` (seeded by `id`).
+    /// A course with pads and boxes placed for `track` (seeded by `id`). Distances and offsets are kept to a
+    /// tenth of a unit, as they are sent.
     public init(id: RaceTrackID, track: Track) {
         self.id = id
         self.track = track
@@ -250,6 +255,7 @@ public final class RaceCourse: Sendable {
         let pads = Self.placePads(track, rng: &rng)
         self.pads = pads
         self.boxes = Self.placeBoxes(track, avoiding: pads, rng: &rng)
+        self.circuit = nil
     }
 
     /// A bare course on `track`: no pads, no boxes (plain driving, e.g. for physics tests).
@@ -258,21 +264,36 @@ public final class RaceCourse: Sendable {
         self.track = track
         self.pads = []
         self.boxes = []
+        self.circuit = nil
     }
 
-    /// The course for any circuit (cached like the circuits themselves).
-    public static func course(_ id: RaceTrackID) -> RaceCourse {
-        switch id {
-        case let .classic(index):
-            let n = RaceTracks.count
-            return classics[((index % n) + n) % n]
-        case .generated:
-            return generatedCache.value(for: id) { RaceCourse(id: id, track: RaceTracks.track(id)) }
+    /// The course exactly as `circuit` describes it: its road, and its pads and boxes where it puts them.
+    public init(circuit: RaceCircuit) {
+        let track = Track(circuit.points, halfWidth: circuit.halfWidth)
+        self.id = circuit.id
+        self.track = track
+        self.pads = circuit.pads.map { spot in
+            let pose = track.pose(atDistance: spot.distance, lateralOffset: spot.lateral)
+            return BoostPad(distance: spot.distance, lateral: spot.lateral, center: pose.position, heading: pose.heading)
         }
+        self.boxes = circuit.boxes.map { spot in
+            ItemBoxSpot(distance: spot.distance, lateral: spot.lateral,
+                        center: track.pose(atDistance: spot.distance, lateralOffset: spot.lateral).position)
+        }
+        self.circuit = circuit
     }
 
-    private static let classics: [RaceCourse] = RaceTracks.all.map { RaceCourse(id: $0.id, track: $0.track) }
-    private static let generatedCache = TrackCache<RaceCourse>(capacity: 8)
+    /// The course for any circuit as built on this phone (`RaceCircuit.local`; cached).
+    public static func course(_ id: RaceTrackID) -> RaceCourse {
+        course(for: RaceCircuit.local(id))
+    }
+
+    /// The course for `circuit` (cached, so the host, the bots and every view share one copy).
+    public static func course(for circuit: RaceCircuit) -> RaceCourse {
+        cache.course(for: circuit)
+    }
+
+    private static let cache = CourseCache(capacity: 16)
 
     /// Index of the pad a kart centred at `p` is on, if any.
     public func pad(at p: Vec2) -> Int? {
@@ -299,8 +320,9 @@ public final class RaceCourse: Sendable {
                 let k = bendiness[i] + abs(d - want) * 1e-7
                 if k < best?.k ?? .infinity { best = (d, k) }
             }
-            guard let d = best?.d, let k = best?.k, k < 1 / 600.0,
-                  pads.allSatisfy({ abs($0.distance - d) > length / 6 }) else { continue }
+            guard let found = best?.d, let k = best?.k, k < 1 / 600.0 else { continue }
+            let d = RaceCircuit.quantized(found)   // as sent
+            guard pads.allSatisfy({ abs($0.distance - d) > length / 6 }) else { continue }
             let pose = track.pose(atDistance: d, lateralOffset: lateral)
             pads.append(BoostPad(distance: d, lateral: lateral, center: pose.position, heading: pose.heading))
         }
@@ -315,7 +337,7 @@ public final class RaceCourse: Sendable {
         for row in rows {
             var d = (row + rng.double(-0.03...0.03)) * length
             for pad in pads where abs(pad.distance - d) < 160 { d = pad.distance + 200 }
-            d = min(max(d, 360), length - 260)
+            d = RaceCircuit.quantized(min(max(d, 360), length - 260))   // as sent
             for lateral in boxLaterals {
                 boxes.append(ItemBoxSpot(distance: d, lateral: lateral,
                                          center: track.pose(atDistance: d, lateralOffset: lateral).position))
@@ -333,5 +355,37 @@ public final class RaceCourse: Sendable {
         let ds = track.length / Double(n)
         let behind = Int((60 / ds).rounded(.up)), ahead = Int((300 / ds).rounded(.up))
         return (0..<n).map { i in (-behind...ahead).reduce(0) { max($0, abs(k[((i + $1) % n + n) % n])) } }
+    }
+}
+
+/// The courses built recently, keyed by circuit checksum (a hit is double-checked against the whole circuit).
+/// Thread-safe; building happens outside the lock.
+final class CourseCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [RaceCourse] = []
+    let capacity: Int
+
+    init(capacity: Int) { self.capacity = max(1, capacity) }
+
+    func course(for circuit: RaceCircuit) -> RaceCourse {
+        if let hit = lookup(circuit) { return hit }
+        let made = RaceCourse(circuit: circuit)
+        lock.lock()
+        defer { lock.unlock() }
+        if let i = entries.firstIndex(where: { $0.circuit == circuit }) { return entries[i] }   // built twice
+        entries.append(made)
+        if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
+        return made
+    }
+
+    private func lookup(_ circuit: RaceCircuit) -> RaceCourse? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let i = entries.firstIndex(where: { $0.circuit?.key == circuit.key && $0.circuit == circuit }) else {
+            return nil
+        }
+        let course = entries.remove(at: i)
+        entries.append(course)
+        return course
     }
 }

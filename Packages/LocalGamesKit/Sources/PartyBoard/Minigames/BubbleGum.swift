@@ -47,12 +47,12 @@ public struct BubbleGum: Minigame {
         for id in order {
             if let h = holds[id] {
                 if popped(h) {
-                    out[id] = MiniOutcome(score: 0, detail: "Popped at \(MiniMath.seconds(h))!")
+                    out[id] = MiniOutcome(score: 0, detail: "Popped at \(MiniMath.seconds(h))!", failed: true)
                 } else {
-                    out[id] = MiniOutcome(score: h, detail: "Held \(MiniMath.seconds(h))")
+                    out[id] = MiniOutcome(score: h, detail: "Held \(MiniMath.seconds(h))", failed: h <= 0)
                 }
             } else {
-                out[id] = MiniOutcome(score: 0, detail: "No bubble")
+                out[id] = MiniOutcome(score: 0, detail: "No bubble", failed: true)
             }
         }
         return out

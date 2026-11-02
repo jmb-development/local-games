@@ -104,7 +104,10 @@ final class BumperGameTests: XCTestCase {
         XCTAssertTrue(said.contains("Ava bonked Ben off the pan!"), "\(said)")
         XCTAssertTrue(sim.effects.contains(.haptic(.success, players: [ava])))
         XCTAssertGreaterThan(sim.puck(ava).knockouts, 0)
-        XCTAssertTrue(result.standings[0].detail?.hasPrefix("3 rounds") ?? false)
+        XCTAssertEqual(result.scoreUnit, .rounds)
+        let kos = sim.puck(ava).knockouts
+        XCTAssertEqual(result.standings[0].detail, kos == 1 ? "1 bonk-off" : "\(kos) bonk-offs",
+                       "the detail adds bonk-offs rather than repeating the round wins")
     }
 
     func testANewRoundResetsThePan() {
@@ -248,6 +251,29 @@ final class BumperGameTests: XCTestCase {
         XCTAssertEqual(sim.privateView(for: sim[0]).ack, 1)
         XCTAssertEqual(sim.privateView(for: sim[0]).dashAck, 1)
         XCTAssertGreaterThan(sim.puck(sim[0]).dashQueued, 0, "the restarted counter's first press still bonks")
+    }
+
+    /// A phone that rebuilds its screen in the first seconds (the host has seen fewer than 60 inputs) is not shut
+    /// out until its new numbering catches up; late copies are still dropped.
+    func testAnEarlyRestartIsAcceptedAtOnce() throws {
+        var sim = GameSimulator<Bumper>(playerCount: 2, seed: 4)
+        let ava = sim[0]
+        for seq in 1...40 { try sim.stick(1, 0, seq: seq, as: ava) }
+        try sim.stick(0, 1, seq: 32, as: ava)   // a late copy
+        XCTAssertEqual(sim.puck(ava).stick, Vec2(1, 0))
+        XCTAssertEqual(sim.privateView(for: ava).ack, 40)
+        try sim.skipCountdown()
+        try sim.stick(-1, 0, seq: 1, as: ava)   // restarted numbering
+        XCTAssertEqual(sim.puck(ava).stick, Vec2(-1, 0))
+        XCTAssertEqual(sim.privateView(for: ava).ack, 1)
+        XCTAssertEqual(sim.puck(ava).dashQueued, 0, "no Bonk from the restart itself")
+        try sim.stick(0, -1, seq: 2, as: ava)
+        XCTAssertEqual(sim.puck(ava).stick, Vec2(0, -1))
+        // Early on, a copy a few numbers late is still a late copy.
+        for seq in 3...12 { try sim.stick(0, -1, seq: seq, as: ava) }
+        try sim.stick(1, 1, seq: 9, as: ava)
+        XCTAssertEqual(sim.puck(ava).stick, Vec2(0, -1))
+        XCTAssertEqual(sim.privateView(for: ava).ack, 12)
     }
 
     func testInputsExpireAfterOneSecondOfSilence() throws {

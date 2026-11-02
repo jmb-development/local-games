@@ -126,8 +126,10 @@ final class PartyBoardBotArenaTests: XCTestCase {
                 }
             }
             let mine = t.state.miniResults.first { $0.player == t[0] }
+            let idle = t.state.miniResults.first { $0.player == t[1] }
             XCTAssertNotNil(mine)
-            XCTAssertLessThanOrEqual(mine?.place ?? 9, 1, "\(kind): a playing bot should beat (or tie) an idle one")
+            // A bot that blunders (a wrong count) ties the idle player in shared last place.
+            XCTAssertLessThanOrEqual(mine?.place ?? 9, idle?.place ?? 0, "\(kind): a playing bot should beat (or tie) an idle one")
         }
         XCTAssertEqual(rejections, 0)
     }

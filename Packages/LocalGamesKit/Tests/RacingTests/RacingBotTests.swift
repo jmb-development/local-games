@@ -170,6 +170,7 @@ final class RacingBotTests: XCTestCase {
         XCTAssertLessThan(driftSteps[0] * 10, driftSteps[3], "the easy bot never drifts on purpose (only the odd accidental slide)")
         XCTAssertGreaterThan(hits, RaceTracks.count, "items do hit other karts")
         XCTAssertEqual(rocketStarts[3], RaceTracks.count, "the expert nails every rocket start")
+        XCTAssertGreaterThanOrEqual(rocketStarts[1] * 3, RaceTracks.count * 2, "the medium bot usually gets one too")
         XCTAssertEqual(rocketStarts[0], 0)
     }
 
@@ -321,9 +322,9 @@ final class RacingBotSessionTests: XCTestCase {
         XCTAssertEqual(result.standings.count, 3)
         let bots = Set(host.bots.map(\.id))
         XCTAssertEqual(bots.count, 2)
-        // Both bots drive all 3 laps through the session path (an unfinished car's detail is "Lap n of 3").
+        // Both bots drive all 3 laps through the session path (an unfinished car's detail is "DNF — lap n of 3").
         for standing in result.standings where bots.contains(standing.playerID) {
-            XCTAssertFalse(standing.detail?.hasPrefix("Lap") ?? true, "\(standing)")
+            XCTAssertFalse(standing.detail?.hasPrefix("DNF") ?? true, "\(standing)")
             XCTAssertNotEqual(standing.detail, "Left the race")
         }
     }

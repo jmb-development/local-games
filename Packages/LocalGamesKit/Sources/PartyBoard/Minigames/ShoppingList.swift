@@ -82,7 +82,7 @@ public struct ShoppingList: Minigame {
                 score += max(0, 30 - t)
                 detail = w == 0 ? "All \(f) in \(MiniMath.seconds(t))" : "All \(f) (\(w) wrong) in \(MiniMath.seconds(t))"
             }
-            out[id] = MiniOutcome(score: MiniMath.hundredths(score), detail: detail)
+            out[id] = MiniOutcome(score: MiniMath.hundredths(score), detail: detail, failed: score <= 0)
         }
         return out
     }
@@ -93,11 +93,14 @@ public struct ShoppingList: Minigame {
         public var players: [PlayerID]
         /// Items found by each of `players`.
         public var found: [Int]
-        enum CodingKeys: String, CodingKey { case list = "l", grid = "g", players = "p", found = "f" }
+        /// Players who are finished (whole list found, or out of tries).
+        public var done: [PlayerID]?
+        enum CodingKeys: String, CodingKey { case list = "l", grid = "g", players = "p", found = "f", done = "d" }
     }
 
     func view(elapsed: TimeInterval, final: Bool) -> MiniView {
-        .shoppingList(View(list: list, grid: grid, players: order, found: order.map { found[$0] ?? 0 }))
+        .shoppingList(View(list: list, grid: grid, players: order, found: order.map { found[$0] ?? 0 },
+                           done: order.filter { isDone($0) }))
     }
 
     func privateView(for player: PlayerID) -> MiniPrivate? {

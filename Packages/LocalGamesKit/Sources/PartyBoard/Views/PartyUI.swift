@@ -137,21 +137,104 @@ struct MiniClock {
     func elapsed() -> Double { max(0, Self.uptime() - start) }
 }
 
-/// Throttles stick input to about 20 sends a second, numbering each send.
+/// Throttles stick input to about 20 sends a second, numbering each send. A change that arrives inside the
+/// throttle window isn't dropped: it is held and sent when the window closes (a trailing send), so the host
+/// always ends up with the stick's latest position.
 @MainActor
 final class StickSender {
+    static let interval = 0.045
     private var seq = 0
     private var lastSent: Double = 0
     private var last: (Double, Double) = (0, 0)
+    /// The newest position not yet sent (waiting out the throttle window).
+    private var pending: (Double, Double)?
+    private var trailing: Task<Void, Never>?
+    private var out: ((PartyBoard.Action) -> Void)?
 
-    func send(x: Double, y: Double, force: Bool = false, _ out: (PartyBoard.Action) -> Void) {
+    func send(x: Double, y: Double, force: Bool = false, _ out: @escaping (PartyBoard.Action) -> Void) {
+        self.out = out
         let now = MiniClock.uptime()
         let changed = abs(x - last.0) > 0.04 || abs(y - last.1) > 0.04
-        guard force || (changed && now - lastSent >= 0.045) else { return }
+        guard force || changed else {
+            pending = nil   // back where the host already is
+            return
+        }
+        if force || now - lastSent >= Self.interval {
+            emit(x, y, at: now)
+            return
+        }
+        pending = (x, y)
+        guard trailing == nil else { return }
+        let wait = max(0.005, Self.interval - (now - lastSent))
+        trailing = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            self?.flushPending()
+        }
+    }
+
+    private func flushPending() {
+        trailing = nil
+        guard let p = pending else { return }
+        emit(p.0, p.1, at: MiniClock.uptime())
+    }
+
+    private func emit(_ x: Double, _ y: Double, at now: Double) {
+        pending = nil
+        trailing?.cancel()
+        trailing = nil
         seq += 1
         lastSent = now
         last = (x, y)
-        out(.stick(x: x, y: y, seq: seq))
+        out?(.stick(x: x, y: y, seq: seq))
+    }
+}
+
+/// A compact row of everyone in a minigame: each character lights up (with a tick) once that player is done,
+/// so the table sees who is still thinking. `labels` adds a little progress tag under a face ("2/3").
+struct DoneStrip: View {
+    /// The players in the minigame, in seat order.
+    let ids: [PlayerID]
+    let done: Set<PlayerID>
+    let players: [PlayerInfo]
+    let me: PlayerID
+    var labels: [PlayerID: String] = [:]
+
+    var body: some View {
+        let compact = ids.count > 4
+        HStack(spacing: compact ? 6 : 10) {
+            ForEach(ids, id: \.self) { id in
+                let player = partyPlayer(id, in: players)
+                let isDone = done.contains(id)
+                VStack(spacing: 2) {
+                    PlayerAvatarView(player: player, size: compact ? 28 : 32, isHighlighted: id == me && !isDone)
+                        .saturation(isDone ? 1 : 0.15)
+                        .opacity(isDone ? 1 : 0.55)
+                        .scaleEffect(isDone ? 1 : 0.88)
+                        .overlay(alignment: .bottomTrailing) {
+                            if isDone {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: compact ? 12 : 14, weight: .bold))
+                                    .foregroundStyle(.white, Color(paletteIndex: 2))
+                                    .offset(x: 3, y: 3)
+                                    .transition(.scale.combined(with: .opacity))
+                            }
+                        }
+                    if let label = labels[id] {
+                        Text(label)
+                            .font(.caption2.weight(.heavy))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("\(id == me ? "You" : player.name): \(isDone ? "done" : "still playing")"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .glassEffect(.regular, in: .capsule)
+        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: done)
+        .fontDesign(.rounded)
     }
 }
 

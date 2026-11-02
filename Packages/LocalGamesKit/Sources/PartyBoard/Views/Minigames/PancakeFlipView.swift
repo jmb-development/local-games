@@ -8,6 +8,8 @@ import AppUI
 struct PancakeFlipView: View {
     let view: PancakeFlip.View
     let mine: MiniPrivate?
+    let players: [PlayerInfo]
+    let me: PlayerID
     let clock: MiniClock
     let send: (PartyBoard.Action) -> Void
     @State private var flippedAt: [Int: Double] = [:]
@@ -20,6 +22,7 @@ struct PancakeFlipView: View {
                 Text("Flip each pancake when it's golden!")
                     .font(.title3.weight(.heavy))
                     .multilineTextAlignment(.center)
+                DoneStrip(ids: view.players, done: doneSet, players: players, me: me, labels: progress)
                 ForEach(view.golden.indices, id: \.self) { pan in
                     let done = flippedAt[pan] != nil || (mine?.picks.contains(pan) ?? false)
                     let shown = flippedAt[pan] ?? t
@@ -42,6 +45,19 @@ struct PancakeFlipView: View {
             .padding(16)
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: flips)
+    }
+
+    private func flipped(_ i: Int) -> Int { i < view.flipped.count ? view.flipped[i] : 0 }
+
+    /// Everyone who has flipped all their pancakes.
+    private var doneSet: Set<PlayerID> {
+        Set(view.players.indices.filter { flipped($0) >= view.golden.count }.map { view.players[$0] })
+    }
+
+    private var progress: [PlayerID: String] {
+        var out: [PlayerID: String] = [:]
+        for (i, id) in view.players.enumerated() { out[id] = "\(flipped(i))/\(view.golden.count)" }
+        return out
     }
 }
 

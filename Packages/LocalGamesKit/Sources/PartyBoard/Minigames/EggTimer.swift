@@ -41,7 +41,7 @@ public struct EggTimer: Minigame {
                 let e = MiniMath.hundredths(abs(t - target))
                 out[id] = MiniOutcome(score: -e, detail: "\(MiniMath.seconds(t)) (off by \(MiniMath.seconds(e)))")
             } else {
-                out[id] = MiniOutcome(score: -99, detail: "Didn't stop it")
+                out[id] = MiniOutcome(score: -99, detail: "Didn't stop it", failed: true)
             }
         }
         return out

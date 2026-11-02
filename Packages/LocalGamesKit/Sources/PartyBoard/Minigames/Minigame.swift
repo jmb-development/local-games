@@ -83,10 +83,12 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
     }
 }
 
-/// A player's result in a minigame: higher `score` is better; equal scores share a place.
+/// A player's result in a minigame: higher `score` is better; equal scores share a place. `failed` marks a
+/// result that scored nothing (no answer, a wrong one, a popped bubble, no taps): it shares last place.
 struct MiniOutcome: Sendable, Hashable {
     var score: Double
     var detail: String
+    var failed = false
 }
 
 /// The input subset a minigame sees. Times are already clamped by the host.
