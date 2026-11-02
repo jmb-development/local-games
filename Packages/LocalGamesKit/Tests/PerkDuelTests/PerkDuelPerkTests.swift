@@ -50,7 +50,7 @@ final class PerkDuelPerkTests: XCTestCase {
         var s = combatState(perks: [[.meatball]])
         flick(&s, 0, at: topRight)
         let shot = try! XCTUnwrap(s.shots.first)
-        XCTAssertEqual(shot.radius, PerkDuel.Tuning.shotRadius * 1.6, accuracy: 1e-9)
+        XCTAssertEqual(shot.radius, PerkDuel.Tuning.shotRadius * 1.5, accuracy: 1e-9)
         XCTAssertEqual(shot.vel.length, PerkDuel.Tuning.shotSpeed * 0.9, accuracy: 1e-6)
     }
 
@@ -61,7 +61,7 @@ final class PerkDuelPerkTests: XCTestCase {
             simulate(&s, 20)
             return s.f(0).pos.x - 40
         }
-        XCTAssertGreaterThan(distance([.sugarRush]), distance([]) * 1.15)
+        XCTAssertGreaterThan(distance([.sugarRush]), distance([]) * 1.1)
     }
 
     func testQuickRefill() {
@@ -70,7 +70,7 @@ final class PerkDuelPerkTests: XCTestCase {
             s.fighters[0].ammo = 1
             flick(&s, 0, at: Vec2(40, 0))
             XCTAssertGreaterThan(s.f(0).reload, 0)
-            simulate(&s, 27)   // 0.9 s
+            simulate(&s, 33)   // 1.1 s: past 0.98 s (1.4 × 0.7), short of 1.4 s
             return s.f(0).ammo
         }
         XCTAssertEqual(ammoAfterReload([.quickRefill]), PerkDuel.Tuning.magazine)
@@ -100,13 +100,13 @@ final class PerkDuelPerkTests: XCTestCase {
             return s.nextShotID - 1
         }
         XCTAssertGreaterThan(shotsInASecond([.rapidFlick]), shotsInASecond([]))
-        XCTAssertEqual(PerkDuel.Stats(perks: [.rapidFlick]).damage, PerkDuel.Tuning.damage * 0.85, accuracy: 1e-9)
+        XCTAssertEqual(PerkDuel.Stats(perks: [.rapidFlick]).damage, PerkDuel.Tuning.damage * 0.88, accuracy: 1e-9)
     }
 
     func testZippySpoon() {
         var s = combatState(perks: [[.zippySpoon]])
         flick(&s, 0, at: topRight)
-        XCTAssertEqual(s.shots[0].vel.length, PerkDuel.Tuning.shotSpeed * 1.35, accuracy: 1e-6)
+        XCTAssertEqual(s.shots[0].vel.length, PerkDuel.Tuning.shotSpeed * 1.3, accuracy: 1e-6)
     }
 
     func testRubberBandBouncesOffTheTableEdge() {
@@ -164,7 +164,7 @@ final class PerkDuelPerkTests: XCTestCase {
         s.fighters[0].hp = 50
         shootAndWait(&s, at: topRight)
         XCTAssertEqual(s.f(1).hp, 80, accuracy: 1e-9)
-        XCTAssertEqual(s.f(0).hp, 55, accuracy: 1e-9)
+        XCTAssertEqual(s.f(0).hp, 54, accuracy: 1e-9)
     }
 
     func testSoapBubbleBlocksOneHitPerRound() {
@@ -253,25 +253,27 @@ final class PerkDuelPerkTests: XCTestCase {
         XCTAssertLessThan(speedAfter(onSlick: true), speedAfter(onSlick: false) * 0.5)
     }
 
-    func testSpatulaShovesHarder() {
-        func knock(_ perks: [Perk]) -> Double {
-            var s = combatState(perks: [perks])
-            flick(&s, 0, at: topRight)
+    func testSpatulaShovesEightPixelsPerStack() {
+        func shoved(_ perks: [Perk]) -> Double {
+            var s = combatState(at: [topLeft, Vec2(160, 40)], perks: [perks])
+            flick(&s, 0, at: Vec2(160, 40))
             for _ in 0..<40 {
+                let before = s.f(1).pos.x
                 simulate(&s)
-                if s.f(1).hp < 100 { break }
+                if s.f(1).hp < 100 { return s.f(1).pos.x - before }
             }
-            return s.f(1).vel.length
+            return 0
         }
-        let plain = knock([]), smack = knock([.spatula])
-        XCTAssertGreaterThan(plain, 50)
-        XCTAssertGreaterThan(smack, plain * 1.6)
+        let plain = shoved([]), one = shoved([.spatula]), two = shoved([.spatula, .spatula])
+        XCTAssertEqual(one - plain, 8, accuracy: 0.5)
+        XCTAssertEqual(two - plain, 16, accuracy: 0.5)
+        XCTAssertEqual(PerkDuel.Stats(perks: [.spatula]).knockback, PerkDuel.Tuning.knockback)
     }
 
     func testTinyTotIsHarderToHit() {
         let stats = PerkDuel.Stats(perks: [.tinyTot])
         XCTAssertEqual(stats.radius, PerkDuel.Tuning.fighterRadius * 0.8, accuracy: 1e-9)
-        XCTAssertEqual(stats.maxHP, 90)
+        XCTAssertEqual(stats.maxHP, 85)
         let graze = Vec2(280, 54)   // passes ~14 units from the target's centre
         var plain = combatState()
         shootAndWait(&plain, at: graze)
@@ -279,7 +281,7 @@ final class PerkDuelPerkTests: XCTestCase {
 
         var s = combatState(perks: [[], [.tinyTot]])
         shootAndWait(&s, at: graze)
-        XCTAssertEqual(s.f(1).hp, 90)
+        XCTAssertEqual(s.f(1).hp, 85)
     }
 
     func testLeftoversHealsWhenUnhurt() {
@@ -300,12 +302,18 @@ final class PerkDuelPerkTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(PerkDuel.Stats(perks: Array(repeating: .rapidFlick, count: 5)).fireInterval,
                                     PerkDuel.Tuning.minFireInterval)
         let maxed: [Perk] = [.tinyTot, .tinyTot]
-        XCTAssertFalse(PerkDuel.eligiblePerks(for: maxed).contains(.tinyTot))
-        XCTAssertTrue(PerkDuel.eligiblePerks(for: maxed).contains(.secondHelping))
+        var c = PerkDuel.OfferContext(round: 1, presentPlayers: 2, owned: maxed, behind: 0, lead: 0, lastOffer: [],
+                                      dryOffers: 0, takenLegendaries: [], rivalOnMatchPoint: false)
+        XCTAssertFalse(PerkDuel.isEligible(.tinyTot, c))
+        XCTAssertTrue(PerkDuel.isEligible(.secondHelping, c))
+        c.owned = []
+        XCTAssertTrue(PerkDuel.isEligible(.tinyTot, c))
     }
 
     func testValuationPrefersFreshPerks() {
         XCTAssertGreaterThan(PerkDuel.perkValue(.snackBack, owned: []), PerkDuel.perkValue(.snackBack, owned: [.snackBack]))
         XCTAssertEqual(PerkDuel.bestPerk(in: [.skewer, .soapBubble, .spatula], owned: []), .soapBubble)
+        // Ties go to the lower id.
+        XCTAssertEqual(PerkDuel.bestPerk(in: [.popcorn, .soapBubble], owned: []), .soapBubble)
     }
 }

@@ -8,6 +8,8 @@ extension PerkDuel {
     /// Table clutter that blocks movement and shots.
     public enum ObstacleKind: Int, Codable, Sendable, Hashable {
         case saltShaker, pepperMill, mug, cerealBox, butterDish, juiceCarton, napkinHolder, sugarBowl
+        /// A Cutting Board perk's board (a table object, never in a layout).
+        case cuttingBoard
 
         public var name: String {
             switch self {
@@ -19,11 +21,13 @@ extension PerkDuel {
             case .juiceCarton: return "Juice carton"
             case .napkinHolder: return "Napkin holder"
             case .sugarBowl: return "Sugar bowl"
+            case .cuttingBoard: return "Cutting board"
             }
         }
     }
 
-    /// One piece of clutter: a circle (`radius` > 0) or an axis-aligned box (`half` > 0).
+    /// One piece of clutter: a circle (`radius` > 0), a capsule (`radius` > 0 and `axis` ≠ 0: the segment
+    /// `center ± axis`, thickened by `radius`) or an axis-aligned box (`half` > 0).
     public struct Obstacle: Hashable, Sendable {
         public var kind: ObstacleKind
         public var center: Vec2
@@ -31,8 +35,11 @@ extension PerkDuel {
         public var radius: Double
         /// Box half-size, or `.zero` for a circle.
         public var half: Vec2
+        /// Half the capsule's segment (zero for circles and boxes).
+        public var axis: Vec2 = .zero
 
         public var isCircle: Bool { radius > 0 }
+        public var isCapsule: Bool { radius > 0 && axis != .zero }
         public var box: AABB { AABB(center: center, halfSize: half) }
 
         static func circle(_ kind: ObstacleKind, _ x: Double, _ y: Double, _ r: Double) -> Obstacle {
@@ -59,6 +66,10 @@ extension PerkDuel {
 
         /// Overlap with a circle; the normal points from the obstacle toward the circle.
         public func contact(center c: Vec2, radius r: Double) -> Contact? {
+            if isCapsule {
+                let near = Collision.closestPointOnSegment(c, center - axis, center + axis).point
+                return Collision.circleCircle(near, radius, c, r)
+            }
             if isCircle { return Collision.circleCircle(center, radius, c, r) }
             let b = box
             let closest = b.clamp(c)
@@ -80,6 +91,13 @@ extension PerkDuel {
 
         /// True when the segment `a`–`b`, thickened by `inflate`, touches this obstacle.
         public func blocks(_ a: Vec2, _ b: Vec2, inflate: Double) -> Bool {
+            if isCapsule {
+                let p = center - axis, q = center + axis
+                if Collision.segmentIntersection(a, b, p, q) != nil { return true }
+                let d = min(Collision.distanceToSegment(a, p, q), Collision.distanceToSegment(b, p, q),
+                            Collision.distanceToSegment(p, a, b), Collision.distanceToSegment(q, a, b))
+                return d <= radius + inflate
+            }
             if isCircle { return Collision.distanceToSegment(center, a, b) <= radius + inflate }
             let box = self.box.expanded(by: inflate)
             if box.contains(a) || box.contains(b) { return true }

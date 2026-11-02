@@ -47,6 +47,8 @@ public final class DuelClient {
     public var fire = false
     private var predicted: Vec2?
     private var lastFrame: Double?
+    /// Perk lists by seat from the last non-combat snapshot (combat snapshots leave them out).
+    public private(set) var perkCache = PerkDuel.PerkCache()
 
     /// How far ahead of the newest snapshot my own fighter is drawn (about half a round trip plus the buffer).
     public static let lead: Double = 0.1
@@ -55,7 +57,12 @@ public final class DuelClient {
     /// Further off than this, the prediction snaps to the host's position.
     public static let snapDistance: Double = 50
 
-    public init(me: PlayerID) { self.me = me }
+    /// `seatPlayers`: the match's players in seat order (to name fighters in a combat snapshot before any
+    /// countdown snapshot has arrived).
+    public init(me: PlayerID, seatPlayers: [PlayerID] = []) {
+        self.me = me
+        perkCache.seatPlayers = seatPlayers
+    }
 
     public var latest: PerkDuel.PublicView? { buffer.latestSnapshot }
 
@@ -65,10 +72,16 @@ public final class DuelClient {
             buffer.removeAll()   // a new match restarted the step counter
             predicted = nil
         }
-        buffer.insert(view, tick: view.tick, receivedAt: time)
+        buffer.insert(perkCache.update(view), tick: view.tick, receivedAt: time)
     }
 
     public func pressDodge() { dodges += 1 }
+
+    /// `view` with ids and perk lists filled in from the cache (for views that didn't come through `receive`).
+    public func resolved(_ view: PerkDuel.PublicView) -> PerkDuel.PublicView { perkCache.resolve(view) }
+
+    /// Older name for `resolved`.
+    public func withCachedPerks(_ view: PerkDuel.PublicView) -> PerkDuel.PublicView { resolved(view) }
 
     /// The controls to send now, or nil. Call on every control change and from a ~30 Hz loop.
     public func action(at time: Double) -> PerkDuel.Action? {
@@ -89,7 +102,7 @@ public final class DuelClient {
             return view
         }
         if mine.alive && latest.phase == .combat && view.round == latest.round {
-            let stats = PerkDuel.Stats(perks: mine.perks)
+            let stats = PerkDuel.Stats(perks: mine.build)
             let target = mine.position + mine.velocity * Self.lead
             var p = predicted ?? mine.position
             if mine.isDodging || p.distance(to: target) > Self.snapDistance {
@@ -99,7 +112,7 @@ public final class DuelClient {
                 p += move.clamped(length: 1) * (speed * dt)
                 p += (target - p) * min(1, Self.correction * dt)
             }
-            PerkDuel.Arena.resolve(&p, radius: stats.radius, obstacles: latest.obstacles)
+            PerkDuel.Arena.resolve(&p, radius: stats.radius, obstacles: latest.blockers)
             predicted = p
             view.fighters[idx].x = p.x
             view.fighters[idx].y = p.y
@@ -116,13 +129,60 @@ public final class DuelClient {
 }
 
 extension PerkDuel {
+    /// Who sits where and what they hold, remembered from snapshots that carry it (everything but combat), so
+    /// combat snapshots can leave out player ids and perk lists (neither changes mid-round). A combat snapshot
+    /// decoded on a phone has empty ids until `resolve` fills them from the cache, or from `seatPlayers` (the
+    /// match's players in seat order) for a phone that joined mid-round.
+    public struct PerkCache: Sendable, Equatable {
+        public private(set) var bySeat: [[Perk]] = []
+        public private(set) var idsBySeat: [PlayerID?] = []
+        /// The match's players in seat order (fallback for ids).
+        public var seatPlayers: [PlayerID] = []
+
+        public init(seatPlayers: [PlayerID] = []) { self.seatPlayers = seatPlayers }
+
+        /// Remembers `view`'s ids and lists when it carries them, else fills them in. Returns the filled view.
+        public mutating func update(_ view: PublicView) -> PublicView {
+            guard view.phase == .combat else {
+                for (f, seat) in zip(view.fighters, view.seatList) where seat >= 0 && seat < 16 {
+                    while bySeat.count <= seat { bySeat.append([]); idsBySeat.append(nil) }
+                    bySeat[seat] = f.perks
+                    if !f.id.rawValue.isEmpty { idsBySeat[seat] = f.id }
+                }
+                return view
+            }
+            return resolve(view)
+        }
+
+        /// `view` with missing ids and (in combat) perk lists filled in from the cache.
+        public func resolve(_ view: PublicView) -> PublicView {
+            var out = view
+            for (k, seat) in view.seatList.enumerated() where k < out.fighters.count {
+                if out.fighters[k].id.rawValue.isEmpty {
+                    if idsBySeat.indices.contains(seat), let id = idsBySeat[seat] {
+                        out.fighters[k].id = id
+                    } else if seatPlayers.indices.contains(seat) {
+                        out.fighters[k].id = seatPlayers[seat]
+                    }
+                }
+                if view.phase == .combat && bySeat.indices.contains(seat) { out.fighters[k].perks = bySeat[seat] }
+            }
+            return out
+        }
+
+        /// Older name for `resolve`.
+        public func fill(_ view: PublicView) -> PublicView { resolve(view) }
+
+        public func perks(seat: Int) -> [Perk] { bySeat.indices.contains(seat) ? bySeat[seat] : [] }
+    }
+
     /// The rival auto-aim locks onto: the nearest one standing that `me` can see (or the nearest at all when
     /// none is in sight).
     public static func autoAimTarget(_ view: PublicView, me: PlayerID, from position: Vec2? = nil) -> FighterView? {
         guard let mine = view.fighter(me) else { return nil }
         let pos = position ?? mine.position
-        let obstacles = view.obstacles
-        let rivals = view.fighters.filter { $0.id != me && $0.alive }
+        let obstacles = view.blockers
+        let rivals = view.fighters.filter { $0.id != me && $0.alive && !$0.isHidden }
         let visible = rivals.filter { Arena.clearLine(pos, $0.position, inflate: 2, obstacles: obstacles) }
         let pool = visible.isEmpty ? rivals : visible
         return pool.min { $0.position.distanceSquared(to: pos) < $1.position.distanceSquared(to: pos) }
@@ -132,8 +192,8 @@ extension PerkDuel {
     public static func autoFlickReady(_ view: PublicView, me: PlayerID, from position: Vec2? = nil) -> Bool {
         guard let mine = view.fighter(me), let target = autoAimTarget(view, me: me, from: position) else { return false }
         let pos = position ?? mine.position
-        let stats = Stats(perks: mine.perks)
-        guard Arena.clearLine(pos, target.position, inflate: 2, obstacles: view.obstacles) else { return false }
+        let stats = Stats(perks: mine.build)
+        guard Arena.clearLine(pos, target.position, inflate: 2, obstacles: view.blockers) else { return false }
         return target.position.distance(to: pos) < stats.shotSpeed * stats.shotLife * 0.9
     }
 

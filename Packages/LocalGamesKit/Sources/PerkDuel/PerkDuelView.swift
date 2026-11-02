@@ -36,12 +36,14 @@ struct PerkDuelView: View {
 
     init(context: GameViewContext<PerkDuel>) {
         self.context = context
-        _client = State(initialValue: DuelClient(me: context.me))
+        _client = State(initialValue: DuelClient(me: context.me, seatPlayers: context.players.map(\.id)))
     }
 
     var body: some View {
-        let view = context.publicView
+        // Combat snapshots leave player ids and perk lists out; the client remembers them per seat.
+        let view = client.resolved(context.publicView)
         let mine = view.fighter(context.me)
+        let canRoll = mine.map { PerkDuel.Stats(perks: $0.build).canRoll } ?? true
         GameScaffold {
             DuelHUD(view: view, me: context.me, players: context.players, autoFlick: $autoFlick)
         } table: {
@@ -59,7 +61,7 @@ struct PerkDuelView: View {
         } hand: {
             DuelControls(stick: $stick, aim: $aimDrag, firing: $aimHeld,
                          ammo: mine?.ammo ?? 0, magazine: mine?.magazine ?? PerkDuel.Tuning.magazine,
-                         reload: mine?.reload, dodgeWait: mine?.dodgeWait,
+                         reload: mine?.reload, dodgeWait: canRoll ? mine?.dodgeWait : 1,
                          tint: myTint, onTint: myTintText,
                          isEnabled: canFight(view)) {
                 dodgePresses += 1
@@ -95,7 +97,7 @@ struct PerkDuelView: View {
 
     /// Works out aim and fire from the pads (and auto-aim), then sends if anything changed or a heartbeat is due.
     private func pushInput() {
-        let view = context.publicView
+        let view = client.resolved(context.publicView)
         guard view.phase != .finished, view.fighter(context.me) != nil else { return }
         let now = clock.now()
         // Aim from where my figure is drawn right now, so auto-aim matches what I see.
