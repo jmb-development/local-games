@@ -1,0 +1,108 @@
+#if os(iOS)
+import SwiftUI
+import GameCore
+import AppUI
+
+/// Whisk Race: a big mixing bowl to hammer (every finger counts), the batter rising with my taps, and
+/// everyone's progress. Taps are counted here and sent as a running total every `WhiskRace.batchInterval`.
+struct WhiskRaceView: View {
+    let view: WhiskRace.View
+    let players: [PlayerInfo]
+    let me: PlayerID
+    let clock: MiniClock
+    let send: (PartyBoard.Action) -> Void
+    @State private var taps = 0
+    @State private var sent = 0
+    @GestureState private var touches: Set<SpatialEventCollection.Event.ID> = []
+
+    private let duration = 8.0
+
+    var body: some View {
+        let best = max(1, view.taps.max() ?? 1, taps)
+        VStack(spacing: 14) {
+            Text("\(taps) whisks")
+                .font(.system(size: 40, weight: .black))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+            bowl
+            VStack(spacing: 6) {
+                ForEach(view.players.indices, id: \.self) { i in
+                    let id = view.players[i]
+                    let count = id == me ? max(taps, view.taps[i]) : view.taps[i]
+                    HStack(spacing: 8) {
+                        PlayerAvatarView(player: partyPlayer(id, in: players), size: 26)
+                        GeometryReader { geo in
+                            Capsule().fill(.black.opacity(0.1))
+                                .overlay(alignment: .leading) {
+                                    Capsule()
+                                        .fill(Color(player: partyPlayer(id, in: players)).gradient)
+                                        .frame(width: geo.size.width * CGFloat(count) / CGFloat(best))
+                                }
+                        }
+                        .frame(height: 12)
+                        Text("\(count)").font(.caption.weight(.bold)).monospacedDigit().frame(width: 32)
+                    }
+                    .animation(.snappy, value: count)
+                }
+            }
+        }
+        .fontDesign(.rounded)
+        .padding(16)
+        .task { await flushLoop() }
+    }
+
+    private var bowl: some View {
+        let rise = min(1, Double(taps) / 110)
+        return ZStack(alignment: .bottom) {
+            Circle()
+                .fill(Color(white: 0.92).gradient)
+            Circle()
+                .fill(Color(red: 1, green: 0.92, blue: 0.7))
+                .scaleEffect(0.35 + 0.55 * rise)
+                .padding(18)
+            Image(systemName: "tornado")
+                .font(.system(size: 64, weight: .bold))
+                .foregroundStyle(Color(paletteIndex: 4))
+                .rotationEffect(.degrees(Double(taps) * 23))
+                .frame(maxHeight: .infinity)
+        }
+        .frame(maxWidth: 300, maxHeight: 300)
+        .aspectRatio(1, contentMode: .fit)
+        .contentShape(.circle)
+        .gesture(
+            SpatialEventGesture()
+                .updating($touches) { events, touches, _ in
+                    for event in events {
+                        if event.phase == .active {
+                            if touches.insert(event.id).inserted { tap() }
+                        } else {
+                            touches.remove(event.id)
+                        }
+                    }
+                }
+        )
+        .animation(.spring(response: 0.15, dampingFraction: 0.5), value: taps)
+        .sensoryFeedback(.impact(weight: .light), trigger: taps)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text("Whisk"))
+        .accessibilityAction { tap() }
+    }
+
+    private func tap() {
+        guard clock.elapsed() < duration else { return }
+        taps += 1
+    }
+
+    private func flushLoop() async {
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(WhiskRace.batchInterval))
+            if taps != sent {
+                sent = taps
+                send(.taps(taps))
+            }
+            if clock.elapsed() >= duration && taps == sent { return }
+        }
+    }
+}
+#endif

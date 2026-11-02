@@ -119,6 +119,60 @@ final class RacingBotTests: XCTestCase {
         XCTAssertEqual(wins, 6)
     }
 
+    // MARK: Karting
+
+    /// Four bots on every classic, items on: nobody gets stuck or sends a rejected input, the strong bots finish,
+    /// every bot picks up and uses items, the skilled ones drift and get rocket starts, and the expert beats the
+    /// easy bot.
+    @MainActor
+    func testBotsRaceEveryClassicWithItemsAndDrifts() async throws {
+        let skills: [BotSkill] = [.easy, .medium, .hard, .expert]
+        var expertAheadOfEasy = 0
+        var used = [Int](repeating: 0, count: skills.count)
+        var driftSteps = [Int](repeating: 0, count: skills.count)
+        var rocketStarts = [Int](repeating: 0, count: skills.count)
+        var hits = 0
+        var report: [String] = []
+        for info in RaceTracks.all {
+            let arena = BotArena<Racing>(skills: skills, seed: Self.seed(forTrack: info.id, after: 50))
+            XCTAssertEqual(arena.state.trackID, info.id)
+            var wasSpinning = [Bool](repeating: false, count: skills.count)
+            while !arena.isOver && arena.now < 400 {
+                arena.advance(by: Racing.dt)
+                for (i, r) in arena.state.racers.enumerated() {
+                    if r.kart.driftSide != 0 { driftSteps[i] += 1 }
+                    if arena.state.raceSteps == 14 && r.kart.boost > 0 { rocketStarts[i] += 1 }
+                    if r.kart.spin > 0 && !wasSpinning[i] { hits += 1 }
+                    wasSpinning[i] = r.kart.spin > 0
+                }
+            }
+            let result = try XCTUnwrap(arena.result, info.name)
+            XCTAssertTrue(arena.rejections.isEmpty, "\(info.name): \(arena.rejections)")
+            for (i, r) in arena.state.racers.enumerated() {
+                used[i] += r.usesSeen
+                XCTAssertGreaterThan(r.raceScore, 2, "\(info.name): \(skills[i]) got stuck")
+            }
+            // The two strongest always finish; the others may be caught by the 20 s closing time.
+            for seat in 2...3 { XCTAssertNotNil(arena.state.racers[seat].finishTime, "\(info.name): \(skills[seat])") }
+            let order = result.standings.map(\.playerID)
+            if let e = order.firstIndex(of: arena.ids[3]), let z = order.firstIndex(of: arena.ids[0]), e < z {
+                expertAheadOfEasy += 1
+            }
+            report.append("\(info.name): " + result.standings.map { s in
+                "\(skills[arena.ids.firstIndex(of: s.playerID)!].level) \(s.detail ?? "")"
+            }.joined(separator: ", "))
+        }
+        print("Racing with items:\n" + report.joined(separator: "\n"))
+        print("Item uses by skill: \(used), drift steps: \(driftSteps), rocket starts: \(rocketStarts), spin-outs: \(hits)")
+        XCTAssertEqual(expertAheadOfEasy, RaceTracks.count, "the expert beats the easy bot on every classic")
+        XCTAssertTrue(used.allSatisfy { $0 >= RaceTracks.count }, "every bot uses items: \(used)")
+        XCTAssertGreaterThan(driftSteps[3], RaceTracks.count * 30, "the expert drifts through long corners")
+        XCTAssertLessThan(driftSteps[0] * 10, driftSteps[3], "the easy bot never drifts on purpose (only the odd accidental slide)")
+        XCTAssertGreaterThan(hits, RaceTracks.count, "items do hit other karts")
+        XCTAssertEqual(rocketStarts[3], RaceTracks.count, "the expert nails every rocket start")
+        XCTAssertEqual(rocketStarts[0], 0)
+    }
+
     // MARK: Traffic
 
     /// A full grid of six bots: nobody deadlocks in the start-line scrum, and the race ends with everyone well

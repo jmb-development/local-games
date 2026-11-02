@@ -1,0 +1,172 @@
+import Foundation
+import GameCore
+import AppUI
+#if os(iOS)
+import SwiftUI
+#endif
+
+extension PartyBoard: GameUI {
+    #if os(iOS)
+    @MainActor public static func makeView(_ context: GameViewContext<PartyBoard>) -> some View {
+        PartyBoardView(context: context)
+    }
+    #endif
+}
+
+#if os(iOS)
+/// The whole Placemat Party screen. Top: the score strip and a round/phase header. Middle: the tabletop board,
+/// or the current minigame, bake-off or awards. Bottom (Liquid Glass bar): what I can do now (roll, pick a path,
+/// pick a rival) or my secret recipe while others play.
+struct PartyBoardView: View {
+    let context: GameViewContext<PartyBoard>
+
+    var body: some View {
+        let view = context.publicView
+        GameScaffold {
+            VStack(spacing: 4) {
+                PartyStrip(seats: view.seats, players: context.players, turn: view.turn, me: context.me)
+                PartyHeader(view: view, players: context.players, me: context.me)
+            }
+        } table: {
+            content(view)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .id(section(view.phase))
+        }
+        .safeAreaBar(edge: .bottom) {
+            if showsBoardBar(view.phase) {
+                BoardActionBar(context: context)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+            }
+        }
+        .background { PartyBackdrop(phase: view.phase, kind: view.mini?.kind) }
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: section(view.phase))
+        .sensoryFeedback(.impact(weight: .medium), trigger: view.turn == context.me && view.phase == .roll)
+    }
+
+    @ViewBuilder
+    private func content(_ view: PartyBoard.PublicView) -> some View {
+        switch view.phase {
+        case .roll, .moving, .fork, .duel, .event:
+            BoardScreen(context: context)
+        case .miniIntro, .miniPlay, .miniResults:
+            MinigameScreen(context: context)
+        case .bakeOff, .bakeResults:
+            BakeOffScreen(context: context)
+        case .awards, .finished:
+            AwardsScreen(view: view, players: context.players, me: context.me)
+        }
+    }
+
+    /// Phases that share a screen keep their identity (so the board doesn't rebuild every turn).
+    private func section(_ phase: PartyBoard.Phase) -> Int {
+        switch phase {
+        case .roll, .moving, .fork, .duel, .event: return 0
+        case .miniIntro, .miniPlay, .miniResults: return 1
+        case .bakeOff, .bakeResults: return 2
+        case .awards, .finished: return 3
+        }
+    }
+
+    private func showsBoardBar(_ phase: PartyBoard.Phase) -> Bool { section(phase) == 0 }
+}
+
+/// Round counter, what's happening, and the countdown.
+struct PartyHeader: View {
+    let view: PartyBoard.PublicView
+    let players: [PlayerInfo]
+    let me: PlayerID
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Round \(view.round)/\(view.totalRounds)")
+                .font(.subheadline.weight(.heavy))
+                .monospacedDigit()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .glassEffect(.regular, in: .capsule)
+            TurnBanner(text: status, isMyTurn: isMine, tint: Color(paletteIndex: 5), systemImage: symbol)
+                .frame(maxWidth: .infinity)
+            if let s = view.secs, showsTimer {
+                SecondsChip(seconds: s)
+            }
+        }
+        .fontDesign(.rounded)
+        .padding(.horizontal, 12)
+    }
+
+    private var isMine: Bool {
+        switch view.phase {
+        case .roll, .fork, .duel: return view.turn == me
+        case .bakeOff: return true
+        default: return false
+        }
+    }
+
+    private var showsTimer: Bool {
+        switch view.phase {
+        case .roll, .fork, .duel: return view.turn == me
+        case .bakeOff, .miniPlay: return true
+        default: return false
+        }
+    }
+
+    private var turnName: String {
+        guard let t = view.turn else { return "" }
+        return t == me ? "You" : partyPlayer(t, in: players).name
+    }
+
+    private var status: String {
+        switch view.phase {
+        case .roll: return view.turn == me ? "Your turn: roll the die!" : "\(turnName) is rolling"
+        case .moving: return view.turn == me ? "Hop, hop, hop" : "\(turnName) is moving"
+        case .fork: return view.turn == me ? "Pick a path!" : "\(turnName) is picking a path"
+        case .duel: return view.turn == me ? "Pick a rival!" : "\(turnName) is picking a rival"
+        case .event: return view.note?.title ?? "…"
+        case .miniIntro: return "Minigame time!"
+        case .miniPlay: return view.mini?.kind.title ?? "Go!"
+        case .miniResults: return "Minigame results"
+        case .bakeOff: return view.bake?.isGrand == true ? "Grand Bake-off!" : "Bake-off!"
+        case .bakeResults: return "Bake-off results"
+        case .awards: return "Awards"
+        case .finished: return "Game over"
+        }
+    }
+
+    private var symbol: String {
+        switch view.phase {
+        case .roll, .moving: return "dice.fill"
+        case .fork: return "arrow.triangle.branch"
+        case .duel: return SpaceKind.duel.symbol
+        case .event: return view.note?.symbol ?? "sparkles"
+        case .miniIntro, .miniPlay, .miniResults: return view.mini?.kind.symbol ?? "gamecontroller.fill"
+        case .bakeOff, .bakeResults: return "birthday.cake.fill"
+        case .awards, .finished: return "trophy.fill"
+        }
+    }
+}
+
+/// A warm wash behind everything; minigames tint it with their colour.
+struct PartyBackdrop: View {
+    let phase: PartyBoard.Phase
+    let kind: MinigameKind?
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let strength = colorScheme == .dark ? 0.34 : 0.24
+        let tint: Color = {
+            switch phase {
+            case .miniIntro, .miniPlay, .miniResults: return Color(paletteIndex: kind?.paletteIndex ?? 5)
+            case .bakeOff, .bakeResults: return Color(paletteIndex: 7)
+            case .awards, .finished: return PartyColors.gold
+            default: return PartyColors.tableLight
+            }
+        }()
+        LinearGradient(colors: [tint.opacity(strength), tint.opacity(strength * 0.4)], startPoint: .top,
+                       endPoint: .bottom)
+            .ignoresSafeArea()
+            .animation(.easeInOut(duration: 0.5), value: tint)
+    }
+}
+#endif

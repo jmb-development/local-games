@@ -26,7 +26,7 @@ final class RacingFuzzTests: XCTestCase {
                                  file: StaticString = #filePath, line: UInt = #line) throws {
         let view = sim.publicView()
         let data = try GameCoding.encode(view)
-        XCTAssertLessThan(data.count, 1500, context, file: file, line: line)
+        XCTAssertLessThan(data.count, 1900, context, file: file, line: line)
         XCTAssertEqual(try GameCoding.decode(Racing.PublicView.self, from: data), view, context, file: file, line: line)
         let present = sim.state.racers.filter { !$0.hasLeft }.map(\.id)
         XCTAssertEqual(view.cars.map(\.id), present, "only present cars, in seat order: \(context)", file: file, line: line)
@@ -39,7 +39,7 @@ final class RacingFuzzTests: XCTestCase {
             }
             XCTAssertGreaterThanOrEqual(car.progress, 0, context, file: file, line: line)
             XCTAssertLessThan(car.progress, 1, context, file: file, line: line)
-            XCTAssertLessThanOrEqual(abs(car.speed), RacePhysics.params.maxSpeed + 0.01, context, file: file, line: line)
+            XCTAssertLessThanOrEqual(abs(car.speed), RaceKart.topSpeed + 0.01, context, file: file, line: line)
             XCTAssertLessThanOrEqual(car.lap, Racing.laps, context, file: file, line: line)
             // The outer wall holds (collisions may nudge a car a little past it for one step).
             XCTAssertLessThan(track.closestPoint(to: car.position).distance,
@@ -313,13 +313,13 @@ final class RacingFuzzTests: XCTestCase {
     func testRebuiltClientContinuesNumberingFromTheHostsAck() {
         let client = RaceClient(me: PlayerID("p1"))
         client.receive(Racing.PrivateView(bestLap: nil, place: 1, ack: 812), at: 0)
-        guard case let .input(_, _, seq)? = client.action(for: CarInput(steer: 0, throttle: 1), at: 0.01) else {
+        guard case let .input(_, _, seq, _)? = client.action(for: CarInput(steer: 0, throttle: 1), at: 0.01) else {
             return XCTFail("expected an action")
         }
         XCTAssertEqual(seq, 813)
         // An older ack (a re-sent view) never moves numbering backwards.
         client.receive(Racing.PrivateView(bestLap: nil, place: 1, ack: 3), at: 0.02)
-        guard case let .input(_, _, next)? = client.action(for: CarInput(steer: 1, throttle: 1), at: 0.03) else {
+        guard case let .input(_, _, next, _)? = client.action(for: CarInput(steer: 1, throttle: 1), at: 0.03) else {
             return XCTFail("expected an action")
         }
         XCTAssertEqual(next, 814)
@@ -379,7 +379,7 @@ final class RacingFuzzTests: XCTestCase {
         }
         // A's private view only ever holds A's own numbers.
         XCTAssertEqual(sim.privateView(for: b).ack, 4242)
-        XCTAssertEqual(Set(Mirror(reflecting: privA).children.compactMap(\.label)), ["bestLap", "place", "ack"])
+        XCTAssertEqual(Set(Mirror(reflecting: privA).children.compactMap(\.label)), ["bestLap", "place", "ack", "uses"])
     }
 
     // MARK: Cost

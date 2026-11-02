@@ -77,8 +77,8 @@ final class GameHelpersTests: XCTestCase {
 
     func testCatalogAccentsAreExplicitDistinctFromNeighborsAndNeverYellow() {
         // Home's order (GameCatalog.all). AppUI tests can't import the catalog, so the ids are listed here.
-        let order = ["crazy-eights", "cheat", "hold-em", "werewolf", "sketch", "minefield", "who-said-it",
-                     "racing", "reflex", "memory-match", "maze-chase", "chess", "tic-tac-toe"]
+        let order = ["crazy-eights", "cheat", "hold-em", "werewolf", "party-board", "sketch", "minefield",
+                     "who-said-it", "racing", "bumper", "splat-pack", "reflex", "memory-match", "maze-chase", "chess", "tic-tac-toe"]
         func info(_ id: String) -> GameInfo {
             GameInfo(id: id, title: id, tagline: "", rules: "", symbol: "star", categories: [.party],
                      minPlayers: 1, maxPlayers: 4, minimumAge: 4, estimatedMinutes: 2)

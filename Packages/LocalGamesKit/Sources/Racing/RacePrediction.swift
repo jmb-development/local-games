@@ -44,6 +44,8 @@ public struct CarPredictor {
     private var rttSamples: [Double] = []
     /// Predicted car at `stateTime` (local clock).
     public private(set) var state: CarState?
+    /// The predicted kart extras (drift, boosts, spin, knockback) at `stateTime`.
+    public private(set) var kart: KartState = .none
     public private(set) var stateTime: Double = 0
     private var segment: Int?
     /// Visual correction still to be blended out.
@@ -115,25 +117,34 @@ public struct CarPredictor {
 
     // MARK: Reconcile / advance
 
-    /// A new authoritative state for my car arrived at local time `now`.
+    /// A new authoritative state for my plain car (no kart extras, no pads) arrived at local time `now`.
     public mutating func reconcile(server: CarState, at now: Double, track: Track) {
-        let before = render(at: now, track: track)
+        reconcile(server: server, kart: .none, at: now, course: RaceCourse(bare: track))
+    }
+
+    /// A new authoritative state for my kart arrived at local time `now`: the host's car and kart state (drift,
+    /// boosts, spin, knockback), replayed over the last round trip with the same kart physics the host runs.
+    public mutating func reconcile(server: CarState, kart serverKart: KartState, at now: Double, course: RaceCourse) {
+        let before = render(at: now)
         let lead = min(max(rtt, 0), Self.maxLead)
         var t = now - lead
         var car = server
+        var k = serverKart
         var seg: Int? = nil
         if let segment, let state, state.position.distance(to: server.position) < Self.snapDistance { seg = segment }
         let dt = Racing.dt
         while t + dt <= now + 1e-9 {
-            let out = RacePhysics.step(car, input: replayInput(at: t), track: track, segment: seg, dt: dt)
+            let out = RacePhysics.step(car, kart: k, input: replayInput(at: t), course: course, segment: seg, dt: dt)
             car = out.car
+            k = out.kart
             seg = out.segment
             t += dt
         }
         state = car
+        kart = k
         stateTime = t
-        segment = seg ?? RacePhysics.project(car.position, track: track, segment: nil).segmentIndex
-        if let before, let after = rawRender(at: now, track: track) {
+        segment = seg ?? RacePhysics.project(car.position, track: course.track, segment: nil).segmentIndex
+        if let before, let after = rawRender(at: now) {
             let jump = before.position - after.position
             if jump.length > Self.snapDistance || !jump.isFinite {
                 clearCorrection()
@@ -150,18 +161,27 @@ public struct CarPredictor {
     /// Runs the prediction forward to local time `now` with the inputs active at each step, and blends out the
     /// visual correction.
     public mutating func advance(to now: Double, track: Track) {
+        advance(to: now, course: RaceCourse(bare: track))
+    }
+
+    /// As `advance(to:track:)`, for a kart on `course`.
+    public mutating func advance(to now: Double, course: RaceCourse) {
         guard var car = state else { return }
         let dt = Racing.dt
         var steps = 0
+        var k = kart
         if now - stateTime > 1 { stateTime = now - dt }   // e.g. app was suspended: don't replay a backlog
         while stateTime + dt <= now + 1e-9 && steps < 60 {
-            let out = RacePhysics.step(car, input: input(at: stateTime), track: track, segment: segment, dt: dt)
+            let out = RacePhysics.step(car, kart: k, input: input(at: stateTime), course: course, segment: segment,
+                                       dt: dt)
             car = out.car
+            k = out.kart
             segment = out.segment
             stateTime += dt
             steps += 1
         }
         state = car
+        kart = k
         let elapsed = max(0, now - (lastDecay ?? now))
         lastDecay = now
         offset = SmoothFollow.smoothDamp(current: offset, target: .zero, velocity: &offsetVelocity,
@@ -176,21 +196,27 @@ public struct CarPredictor {
 
     /// What to draw at `now`: the prediction extrapolated by the partial step, plus the fading correction.
     public func render(at now: Double, track: Track) -> CarState? {
-        guard var car = rawRender(at: now, track: track) else { return nil }
+        render(at: now)
+    }
+
+    /// What to draw at `now` (the course is not needed between steps).
+    public func render(at now: Double) -> CarState? {
+        guard var car = rawRender(at: now) else { return nil }
         car.position += offset
         car.heading = AngleMath.wrap(car.heading + headingOffset)
         return car
     }
 
-    private func rawRender(at now: Double, track: Track) -> CarState? {
+    private func rawRender(at now: Double) -> CarState? {
         guard let state else { return nil }
         let partial = now - stateTime
+        let params = RaceKart.params(for: kart)
         if partial < 0 {
             // Drawn a hair before the newest predicted step (the frame clock runs a millisecond or two behind the
             // moment a snapshot was reconciled): extrapolate back along the motion instead of freezing the car
             // for a frame, which would show as a judder of the whole chase-cam view.
             let back = max(partial, -Racing.dt)
-            let ahead = CarModel.step(state, input: input(at: stateTime), params: RacePhysics.params, dt: -back)
+            let ahead = CarModel.step(state, input: input(at: stateTime), params: params, dt: -back)
             var car = state
             car.position = state.position * 2 - ahead.position
             car.heading = AngleMath.wrap(state.heading - AngleMath.shortestDifference(from: state.heading, to: ahead.heading))
@@ -203,7 +229,8 @@ public struct CarPredictor {
         var car = state, time = stateTime, left = min(partial, Racing.dt * 4)
         while left > 1e-9 {
             let step = min(left, Racing.dt)
-            car = CarModel.step(car, input: input(at: time), params: RacePhysics.params, dt: step)
+            car = CarModel.step(car, input: kart.spin > 0 ? .none : input(at: time), params: params, dt: step)
+            car.position += kart.push * step
             time += step
             left -= step
         }
@@ -213,6 +240,7 @@ public struct CarPredictor {
     /// Stops predicting (countdown, finished, or my car is gone). Keeps the input history and RTT estimate.
     public mutating func reset() {
         state = nil
+        kart = .none
         segment = nil
         clearCorrection()
         lastDecay = nil

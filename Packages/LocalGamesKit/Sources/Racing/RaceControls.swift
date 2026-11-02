@@ -8,7 +8,8 @@ import CoreMotion
 
 /// Big, simple controls for small hands: hold anywhere on the lower-left or lower-right of the screen to steer
 /// (arrow glyphs show where; a finger can slide across to switch sides) and a brake button in the middle (hold
-/// longer to reverse). The car accelerates by itself. The view and tilt switches live in the HUD by the minimap
+/// longer to reverse), with the item button above it in a race with items. The kart accelerates by itself. The view
+/// and tilt switches live in the HUD by the minimap
 /// (`RaceViewSwitches`), so the bottom of the screen is only for driving.
 struct RaceControls: View {
     @Binding var left: Bool
@@ -21,6 +22,12 @@ struct RaceControls: View {
     /// Arrows to pulse as a nudge (both during the countdown, one while an off-road hint says which way).
     var pulseLeft = false
     var pulseRight = false
+    /// Item boxes are out in this race (not in a time trial): show the item button.
+    var itemsOn = false
+    /// The item my kart is holding.
+    var item: RaceItem? = nil
+    /// Tap on the item button.
+    var onUseItem: () -> Void = {}
 
     var body: some View {
         GeometryReader { geo in
@@ -32,8 +39,14 @@ struct RaceControls: View {
                                  pulseLeft: pulseLeft, pulseRight: pulseRight)
                             .transition(.opacity)
                     }
-                    BrakeButton(isPressed: $brake)
-                        .padding(.bottom, 20)
+                    VStack(spacing: 12) {
+                        if itemsOn {
+                            ItemButton(item: item, tint: tint, onTint: onTint, action: onUseItem)
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                        BrakeButton(isPressed: $brake)
+                    }
+                    .padding(.bottom, 20)
                 }
                 .frame(height: max(220, geo.size.height * 0.42))
             }
@@ -42,6 +55,41 @@ struct RaceControls: View {
         .onChange(of: tiltOn) { _, on in
             if on { left = false; right = false }
         }
+    }
+}
+
+/// The one item button, above Brake: shows what my kart is holding (a gift box outline when nothing) and uses it
+/// on a tap. It bounces in when a new item arrives.
+private struct ItemButton: View {
+    let item: RaceItem?
+    let tint: Color
+    let onTint: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: item?.symbol ?? "gift")
+                    .font(.system(size: 28, weight: .bold))
+                    .contentTransition(.symbolEffect(.replace))
+                Text(item?.name ?? "No item")
+                    .font(.caption2.weight(.heavy))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .fontDesign(.rounded)
+            .foregroundStyle(item != nil ? onTint : Color.secondary)
+            .frame(width: 104, height: 72)
+            .contentShape(.rect(cornerRadius: 24))
+        }
+        .buttonStyle(.plain)
+        .glassEffect(item != nil ? Glass.regular.tint(tint).interactive() : Glass.regular, in: .rect(cornerRadius: 24))
+        .disabled(item == nil)
+        .symbolEffect(.bounce, value: item)
+        .sensoryFeedback(.impact(weight: .medium), trigger: item) { old, new in old != nil && new == nil }
+        .animation(.snappy, value: item)
+        .accessibilityLabel(Text(item.map { "Use \($0.name)" } ?? "No item"))
+        .accessibilityHint(Text(item?.blurb ?? "Drive through a gift box to get an item"))
     }
 }
 

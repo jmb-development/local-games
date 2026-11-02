@@ -1,0 +1,231 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+/// A computer player for Splat Pack. It reads only its public and private views and sends the same inputs and
+/// picks a phone sends.
+///
+/// Every host tick it picks a rival (the nearest one it can see), aims with some lead and some wobble, flicks when
+/// it has a clear line, and scores a ring of candidate moves: keep a comfortable range, strafe, stay inside the
+/// safe zone, duck behind clutter while reloading and step out of the way of incoming peas. `skill` sets:
+///
+/// - **Reaction:** it sees rivals and peas as they were up to 9 ticks ago at level 0, 1 tick at expert.
+/// - **Aim:** lead from 0 (aims where you are) to full lead; wobble from ±0.4 rad down to ±0.03 rad.
+/// - **Trigger discipline:** weak bots also flick at rivals behind cover.
+/// - **Evasion:** how much incoming peas weigh in its moves, and how often it rolls out of a pea's way.
+/// - **Perk picks:** the same valuation as auto-pick, with noise that shrinks with skill.
+public struct PerkDuelBot: GameBot {
+    public typealias Game = PerkDuel
+
+    public let me: PlayerID
+    public let skill: BotSkill
+    private var rng: GameRNG
+    private var recent: [PerkDuel.PublicView] = []
+    private var seq = 0
+    private var dodges = 0
+    private var lastDodgeTick = -10_000
+    private var strafe: Double = 1
+    private var strafeTicks = 0
+    private var aimNoise = 0.0
+    private var noiseTicks = 0
+    private var pickPlan: PickPlan?
+
+    private struct PickPlan: Sendable {
+        var round: Int
+        var perk: PerkDuel.Perk
+        var delay: Double
+    }
+
+    public init(me: PlayerID, skill: BotSkill, seed: UInt64) {
+        self.me = me
+        self.skill = skill
+        self.rng = GameRNG(seed: seed)
+    }
+
+    // MARK: Skill
+
+    public var reactionTicks: Int { skill.scaled(weakest: 9, strongest: 1) }
+    public var leadFactor: Double { skill.scaled(weakest: 0, strongest: 1) }
+    public var aimWobble: Double { skill.scaled(weakest: 0.4, strongest: 0.03) }
+    public var sprayChance: Double { skill.scaled(weakest: 0.6, strongest: 0) }
+    public var evasion: Double { skill.scaled(weakest: 0, strongest: 2) }
+    public var rollChance: Double { skill.scaled(weakest: 0, strongest: 0.6) }
+    public var pickNoise: Double { skill.scaled(weakest: 4, strongest: 0.3) }
+
+    // MARK: Acting
+
+    public mutating func act(_ ctx: BotContext<PerkDuel>) -> BotDecision<PerkDuel.Action> {
+        let view = ctx.publicView
+        switch view.phase {
+        case .picking:
+            recent.removeAll()
+            let offer = ctx.privateView.offer
+            guard !offer.isEmpty, let mine = view.fighter(me) else { return .wait }
+            if pickPlan?.round != view.round || !offer.contains(pickPlan!.perk) {
+                let perk = choosePerk(offer, owned: mine.perks)
+                let delay = Double.random(in: 1.2...3.5, using: &rng)
+                pickPlan = PickPlan(round: view.round, perk: perk, delay: delay)
+            }
+            return .play(.pick(pickPlan!.perk), after: pickPlan!.delay)
+        case .countdown, .combat:
+            guard let mine = view.fighter(me), mine.alive else { return .wait }
+            let input = controls(view, mine: mine)
+            seq += 1
+            return .play(.input(input, seq: seq))
+        case .roundOver, .matchOver, .finished:
+            recent.removeAll()
+            return .wait
+        }
+    }
+
+    /// The perk to take: value plus skill-scaled noise.
+    mutating func choosePerk(_ offer: [PerkDuel.Perk], owned: [PerkDuel.Perk]) -> PerkDuel.Perk {
+        var best = offer[0]
+        var bestScore = -Double.infinity
+        for perk in offer {
+            let score = PerkDuel.perkValue(perk, owned: owned) + Double.random(in: -1...1, using: &rng) * pickNoise
+            if score > bestScore {
+                bestScore = score
+                best = perk
+            }
+        }
+        return best
+    }
+
+    // MARK: Fighting
+
+    mutating func controls(_ view: PerkDuel.PublicView, mine: PerkDuel.FighterView) -> PerkDuel.DuelInput {
+        if let last = recent.last, last.round != view.round { recent.removeAll() }
+        recent.append(view)
+        if recent.count > reactionTicks + 2 { recent.removeFirst(recent.count - reactionTicks - 2) }
+        let seen = recent.count > reactionTicks ? recent[recent.count - 1 - reactionTicks] : recent[0]
+        let previous = recent.count >= 2 ? recent[recent.count - 2] : nil
+
+        let obstacles = view.obstacles
+        let stats = PerkDuel.Stats(perks: mine.perks)
+        let pos = mine.position
+        let mySeat = view.seat(of: me) ?? -1
+
+        // Target: the nearest rival, preferring ones in sight.
+        let rivals = seen.fighters.filter { $0.id != me && $0.alive }
+        guard let target = rivals.min(by: { targetScore($0, from: pos, obstacles) < targetScore($1, from: pos, obstacles) }) else {
+            return PerkDuel.DuelInput(dodges: dodges)
+        }
+
+        noiseTicks -= 1
+        if noiseTicks <= 0 {
+            noiseTicks = 8
+            aimNoise = Double.random(in: -1...1, using: &rng) * aimWobble
+        }
+        strafeTicks -= 1
+        if strafeTicks <= 0 {
+            strafeTicks = rng.int(in: 20...60)
+            strafe = rng.int(in: 0...1) == 0 ? -1 : 1
+        }
+
+        let toTarget = target.position - pos
+        let dist = toTarget.length
+        let flight = dist / max(stats.shotSpeed, 1)
+        let aimPoint = target.position + target.velocity * (flight * leadFactor)
+        let aimAngle = (aimPoint - pos).angle + aimNoise
+        let aim = Vec2(angle: aimAngle)
+
+        if view.phase == .countdown { return PerkDuel.DuelInput(aim: aim, dodges: dodges) }
+
+        let clear = PerkDuel.Arena.clearLine(pos, target.position, inflate: stats.shotRadius, obstacles: obstacles)
+        let range = stats.shotSpeed * stats.shotLife * 0.9
+        var fire = dist < range && (clear || stats.bounces > 0 && dist < range * 0.6)
+        if !fire && dist < range && Double.random(in: 0..<1, using: &rng) < sprayChance { fire = true }
+
+        // Incoming peas (from the delayed view, velocities from the two newest views).
+        let threats = incoming(seen: seen, latest: view, previous: previous, mySeat: mySeat)
+        let reloading = mine.reload != nil || mine.ammo == 0
+        let zone = PerkDuel.Arena.zoneRadius(atRoundTime: view.roundTime + 1.5)
+        let preferred = 120.0 + 30 * skill.level
+
+        var best = Vec2.zero
+        var bestScore = -Double.infinity
+        let towardTarget = dist > 0 ? toTarget / dist : Vec2.zero
+        let rangeError = min(max((dist - preferred) / 60, -1), 1)
+        let want = towardTarget * rangeError + towardTarget.perpendicular * (strafe * 0.7)
+        for k in 0...16 {
+            let dir = k == 16 ? Vec2.zero : Vec2(angle: Double(k) * .pi / 8)
+            let probe = pos + dir * 26
+            var score = dir.dot(want)
+            if PerkDuel.Arena.isBlocked(probe, radius: stats.radius, obstacles: obstacles) { score -= 3 }
+            let margin = zone - probe.distance(to: PerkDuel.Arena.center)
+            if margin < 30 { score += (margin - 30) / 15 }
+            if reloading && skill.level > 0.35
+                && !PerkDuel.Arena.clearLine(probe, target.position, inflate: 0, obstacles: obstacles) {
+                score += 0.8
+            }
+            for threat in threats {
+                let (miss, t) = Self.closestApproach(shot: threat.pos, vel: threat.vel, to: probe)
+                if miss < stats.radius + threat.radius + 6 { score -= evasion * (1 - t / 0.6) }
+            }
+            if score > bestScore {
+                bestScore = score
+                best = dir
+            }
+        }
+
+        // Roll out of the way of a pea about to land.
+        if mine.dodgeWait == nil, view.tick - lastDodgeTick > 15 {
+            let danger = threats.contains { threat in
+                let (miss, t) = Self.closestApproach(shot: threat.pos, vel: threat.vel, to: pos)
+                return miss < stats.radius + threat.radius + 2 && t < 0.25
+            }
+            if danger && Double.random(in: 0..<1, using: &rng) < rollChance {
+                dodges += 1
+                lastDodgeTick = view.tick
+                if best == .zero { best = towardTarget.perpendicular * strafe }
+            }
+        }
+
+        return PerkDuel.DuelInput(move: best, aim: aim, fire: fire, dodges: dodges)
+    }
+
+    private func targetScore(_ f: PerkDuel.FighterView, from pos: Vec2, _ obstacles: [PerkDuel.Obstacle]) -> Double {
+        let d = f.position.distance(to: pos)
+        return d + (PerkDuel.Arena.clearLine(pos, f.position, obstacles: obstacles) ? 0 : 120)
+    }
+
+    struct Threat {
+        var pos: Vec2
+        var vel: Vec2
+        var radius: Double
+    }
+
+    /// Rivals' peas with velocities estimated from the two newest snapshots, positioned as seen `reaction` ago.
+    private func incoming(seen: PerkDuel.PublicView, latest: PerkDuel.PublicView, previous: PerkDuel.PublicView?,
+                          mySeat: Int) -> [Threat] {
+        guard let previous, latest.tick > previous.tick else { return [] }
+        let elapsed = Double(latest.tick - previous.tick) * PerkDuel.Tuning.dt
+        var before: [Int: Vec2] = [:]
+        for s in previous.shots { before[s.id] = s.position }
+        var seenPos: [Int: Vec2] = [:]
+        for s in seen.shots { seenPos[s.id] = s.position }
+        var out: [Threat] = []
+        for s in latest.shots where s.owner != mySeat {
+            guard let old = before[s.id], let at = seenPos[s.id] else { continue }
+            out.append(Threat(pos: at, vel: (s.position - old) / elapsed, radius: s.radius))
+        }
+        return out
+    }
+
+    /// How close a pea moving from `shot` at `vel` comes to `point` within the next 0.6 s, and when.
+    static func closestApproach(shot: Vec2, vel: Vec2, to point: Vec2) -> (distance: Double, time: Double) {
+        let vsq = vel.lengthSquared
+        guard vsq > 1 else { return (shot.distance(to: point), 0) }
+        let t = min(max((point - shot).dot(vel) / vsq, 0), 0.6)
+        return ((shot + vel * t).distance(to: point), t)
+    }
+}
+
+extension PerkDuel: BotPlayable {
+    public static func makeBot(me: PlayerID, players: [PlayerInfo], skill: BotSkill, seed: UInt64) -> PerkDuelBot {
+        PerkDuelBot(me: me, skill: skill, seed: seed)
+    }
+
+    public static var botSupport: BotSupport { BotSupport(opponents: 1...3, defaultOpponents: 1) }
+}
