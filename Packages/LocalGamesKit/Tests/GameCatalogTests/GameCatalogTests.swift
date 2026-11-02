@@ -30,9 +30,9 @@ final class GameCatalogTests: XCTestCase {
     }
 
     /// Only games that send nothing but heartbeat-re-sent inputs may drop actions.
-    func testOnlyRacingSendsActionsUnreliably() {
-        let lossy = GameCatalog.all.filter(\.info.sendsActionsUnreliably).map(\.id)
-        XCTAssertEqual(lossy, ["racing"])
+    func testOnlyHeartbeatInputGamesSendActionsUnreliably() {
+        let lossy = Set(GameCatalog.all.filter(\.info.sendsActionsUnreliably).map(\.id))
+        XCTAssertEqual(lossy, ["racing", "bumper"])
         for g in GameCatalog.all where g.info.sendsActionsUnreliably {
             XCTAssertNotNil(g.info.tickRate, g.id)
         }
