@@ -111,10 +111,13 @@ public extension GameInfo {
         "cheat": 4,        // purple
         "hold-em": 2,      // green
         "werewolf": 7,     // pink
+        "party-board": 0,  // red
         "sketch": 1,       // blue
         "minefield": 6,    // teal
         "who-said-it": 4,  // purple
         "racing": 0,       // red
+        "bumper": 5,       // orange
+        "splat-pack": 4,   // purple
         "reflex": 6,       // teal
         "memory-match": 2, // green
         "maze-chase": 5,   // orange
