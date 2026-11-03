@@ -223,6 +223,9 @@ public struct FigurePredictor {
     private var lastDecay: Double?
     private var carrying = false
     private var scale: Double = 1
+    /// Sprint stamina as predicted for `stateTime` (nil: the host has no sprinting), and whether it ran dry.
+    public private(set) var stamina: Double?
+    public private(set) var winded = false
 
     public init() {}
 
@@ -272,13 +275,17 @@ public struct FigurePredictor {
         lunge = (time, heading)
     }
 
-    private func simulate(_ p: inout Vec2, _ v: inout Vec2, _ facing: inout Double, from t0: Double, to t1: Double) {
+    private func simulate(_ p: inout Vec2, _ v: inout Vec2, _ facing: inout Double, _ stamina: inout Double?,
+                          _ winded: inout Bool, from t0: Double, to t1: Double) {
         var t = t0
         var guardSteps = 0
         while t < t1 - 1e-9, guardSteps < 64 {
             guardSteps += 1
             let step = min(Football.dt, t1 - t)
             let h = step * scale
+            var sprinting = false
+            // Like the host: resting goes by the stick alone, whatever the figurine is doing.
+            let resting = stamina != nil && stick(at: t).length < FootballPhysics.steerThreshold
             if let l = lunge, t >= l.start - 1e-9, t < l.start + lungeDuration {
                 facing = l.heading
                 v = Vec2(angle: l.heading) * Football.lungeSpeed
@@ -290,8 +297,13 @@ public struct FigurePredictor {
                 v *= exp(-6 * h)
             } else {
                 let s = stick(at: t)
+                if let st = stamina { sprinting = FootballPhysics.isSprinting(stick: s, stamina: st, winded: winded) }
                 facing = FootballPhysics.turn(facing, toward: s, h: h)
-                FootballPhysics.move(position: &p, velocity: &v, stick: s, carrying: carrying, h: h)
+                FootballPhysics.move(position: &p, velocity: &v, stick: s, carrying: carrying, h: h, sprint: sprinting)
+            }
+            if var st = stamina {
+                FootballPhysics.updateStamina(&st, winded: &winded, sprinting: sprinting, resting: resting, h: h)
+                stamina = st
             }
             t += step
         }
@@ -299,7 +311,8 @@ public struct FigurePredictor {
 
     /// A snapshot of my figurine (index `figure`) arrived at `time`: re-predict from it.
     public mutating func reconcile(figure: Int, position server: Vec2, velocity serverVelocity: Vec2, facing serverFacing: Double,
-                                   carrying: Bool, scale: Double, motion: Motion = .free, at time: Double) {
+                                   carrying: Bool, scale: Double, motion: Motion = .free, stamina serverStamina: Double? = nil,
+                                   winded serverWinded: Bool = false, at time: Double) {
         if self.figure != figure { reset() }
         self.figure = figure
         self.carrying = carrying
@@ -307,14 +320,15 @@ public struct FigurePredictor {
         self.motion = motion
         if let l = lunge, time - l.start > lungeDuration + Self.maxLead + 0.1 { lunge = nil }
         var p = server, v = serverVelocity, f = serverFacing
+        var st = serverStamina.map { min(max($0, 0), 1) }, wd = serverWinded
         if motion == .lunge, lunge == nil {
             // The host lunged without a local press (an older phone, or a late press): carry on its lunge.
             lunge = (time - rtt, serverFacing)
         }
-        simulate(&p, &v, &f, from: time - rtt, to: time)
+        simulate(&p, &v, &f, &st, &wd, from: time - rtt, to: time)
         if let old = position {
-            var oldP = old, oldV = velocity, oldF = facing
-            if stateTime < time { simulate(&oldP, &oldV, &oldF, from: stateTime, to: time) }
+            var oldP = old, oldV = velocity, oldF = facing, oldS = stamina, oldW = winded
+            if stateTime < time { simulate(&oldP, &oldV, &oldF, &oldS, &oldW, from: stateTime, to: time) }
             let jump = oldP + offset - p
             offset = jump.length > Self.snapDistance ? .zero : jump
         } else {
@@ -323,6 +337,8 @@ public struct FigurePredictor {
         position = p
         velocity = v
         facing = f
+        stamina = st
+        winded = wd
         stateTime = time
     }
 
@@ -330,11 +346,13 @@ public struct FigurePredictor {
     public mutating func render(at time: Double) -> (position: Vec2, facing: Double)? {
         guard var p = position else { return nil }
         if time > stateTime {
-            var v = velocity, f = facing
-            simulate(&p, &v, &f, from: stateTime, to: time)
+            var v = velocity, f = facing, st = stamina, wd = winded
+            simulate(&p, &v, &f, &st, &wd, from: stateTime, to: time)
             position = p
             velocity = v
             facing = f
+            stamina = st
+            winded = wd
             stateTime = time
         }
         let dt = min(max(time - (lastDecay ?? time), 0), 0.1)
@@ -431,6 +449,8 @@ public final class FootballClient {
     public private(set) var tackleIn: Double?
     public private(set) var tackleInAt: Double = 0
     private var latestStick: Vec2 = .zero
+    /// My stamina as the host last reported it (nil: a host without sprinting, or not playing).
+    private var hostStamina: (value: Double, winded: Bool)?
     private var figureSmooth = [DrawSmoother](repeating: DrawSmoother(), count: 4)
     private var ballSmooth = DrawSmoother()
     private var lastFrame: Double?
@@ -453,6 +473,7 @@ public final class FootballClient {
         }
         hostReadsButtons = priv.presses != nil
         tackleIn = priv.tackleIn
+        hostStamina = priv.stamina.map { (min(max($0, 0), 1), priv.winded == true) }
         tackleInAt = time
         predictor.acknowledge(priv.ack, at: time)
         guard buffer.insert(view, tick: view.tick, receivedAt: time) else { return }
@@ -461,7 +482,8 @@ public final class FootballClient {
             let fig = view.figures[f]
             let motion: FigurePredictor.Motion = fig.isLunging ? .lunge : (fig.isStunned || fig.isAiming ? .planted : .free)
             predictor.reconcile(figure: f, position: fig.position, velocity: fig.velocity, facing: fig.facing,
-                                carrying: view.ball.owner == f, scale: view.scale, motion: motion, at: time)
+                                carrying: view.ball.owner == f, scale: view.scale, motion: motion,
+                                stamina: priv.stamina, winded: priv.winded == true, at: time)
         } else {
             predictor.reset()
         }
@@ -520,6 +542,22 @@ public final class FootballClient {
         return hostReadsButtons ? nil : .shoot(u: u, v: v)
     }
 
+    /// My sprint stamina (0…1) as drawn now, and whether I ran dry; nil when the host has no sprinting. Predicted
+    /// along with my figurine while it is, so the ring drains the moment I push out.
+    public func stamina() -> (value: Double, winded: Bool)? {
+        if predictor.isActive, let st = predictor.stamina { return (st, predictor.winded) }
+        return hostStamina
+    }
+
+    /// True when a struck shot (a fast loose ball) is coming at my figurine near enough to dive at: Tackle then
+    /// reads "Dive".
+    public func diveChance(in view: Football.PublicView) -> Bool {
+        guard view.phase == .play, view.ball.owner == nil, view.ball.isShot, let f = view.figure(controlledBy: me),
+              f < view.figures.count, !view.figures[f].isBusy else { return false }
+        return FootballPhysics.assistedDive(from: view.figures[f].position, aim: nil, ball: view.ball.position,
+                                            z: view.ball.z, velocity: view.ball.velocity) != nil
+    }
+
     /// Fraction (0…1) of the Tackle wait still to run at `time` (0: ready).
     public func tackleWait(at time: Double) -> Double {
         guard let wait = tackleIn else { return 0 }
@@ -542,6 +580,10 @@ public final class FootballClient {
                                                             carrierVelocity: carrier.velocity) {
                 heading = assisted
             }
+        } else if latest.ball.owner == nil, latest.ball.isShot,
+                  let dive = FootballPhysics.assistedDive(from: drawn, aim: heading, ball: latest.ball.position,
+                                                          z: latest.ball.z, velocity: latest.ball.velocity) {
+            heading = dive
         }
         predictor.startLunge(heading: heading, at: time)
     }
@@ -557,6 +599,7 @@ public final class FootballClient {
         view.lastGoal = latest.lastGoal
         view.decided = latest.decided
         view.ball.owner = latest.ball.owner
+        view.ball.shot = latest.ball.shot
         view.timeScale = latest.timeScale
         let mine = latest.figure(controlledBy: me)
         var predicted: Int?

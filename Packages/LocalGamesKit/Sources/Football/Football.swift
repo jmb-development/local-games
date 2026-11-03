@@ -83,6 +83,22 @@ public enum Football: GameDefinition {
     /// Gap between tackles.
     public static let tackleCooldownSeconds: Double = 0.45
 
+    /// Sprint: the stick pushed out to (nearly) its rim runs this much harder (top speed about 270 instead of
+    /// 205) while stamina lasts. Stamina drains in `sprintSeconds` of sprinting and refills in `recoverSeconds`
+    /// of easier running (faster standing still); run dry and you can't sprint again until it is back to
+    /// `windedUntil`.
+    public static let sprintStick: Double = 0.9
+    public static let sprintBoost: Double = 1.3
+    public static let sprintSeconds: Double = 2.2
+    public static let recoverSeconds: Double = 3.6
+    public static let windedUntil: Double = 0.5
+
+    /// Diving: a lunge also stops a struck shot up to this high (arms out), a little further out than a
+    /// standing figurine reaches; a standing figurine's body stops a shot up to `bodyBlockHeight`.
+    public static let diveReachHeight: Double = 60
+    public static let diveReachExtra: Double = 8
+    public static let bodyBlockHeight: Double = 36
+
     // MARK: Ball (a cherry tomato)
 
     public static let ballRadius: Double = 9
@@ -110,6 +126,10 @@ public enum Football: GameDefinition {
     public static let passAimStick: Double = 0.3
     /// Without a teammate in the cone the pass goes this far straight ahead.
     public static let blindPassDistance: Double = 170
+    /// A pass whose line runs this close (centre to line) to an opponent is chipped over them.
+    public static let laneBlockDistance: Double = grabDistance + 8
+    /// A chipped pass leaves the board at least this fast upward (it clears `grabHeight` by a good margin).
+    public static let chipLift: Double = 330
     /// Shot speed is `shotBaseSpeed + shotPowerSpeed * power`.
     public static let shotBaseSpeed: Double = 330
     public static let shotPowerSpeed: Double = 430
@@ -178,6 +198,11 @@ public enum Football: GameDefinition {
         public var tackleCooldown: Double = 0
         /// The computer's stick for this figurine when nobody controls it.
         public var aiStick: Vec2 = .zero
+        /// Sprint stamina (0…1) and whether it ran dry (no sprinting until it refills to `windedUntil`).
+        public var stamina: Double = 1
+        public var winded = false
+        /// The current lunge is a dive at a shot (drawn lower and longer).
+        public var diving = false
 
         public init(position: Vec2, facing: Double) {
             self.position = position
@@ -203,6 +228,9 @@ public enum Football: GameDefinition {
         public var lastKickTeam: Int?
         /// True for a struck shot until it slows down or is touched (fast shots bounce off figurines).
         public var isShot = false
+        /// A 0…1 roll drawn when a shot is struck: whether each computer figurine reads it (see `FootballBrain.dive`),
+        /// decided once per shot rather than on every think.
+        public var shotRoll: Double = 0
     }
 
     /// One phone (or computer seat) and the figurine it controls.
@@ -218,6 +246,11 @@ public enum Football: GameDefinition {
         public var slowCooldown = 0
         public var hasLeft = false
         public var goals = 0
+        /// Match stats for the results screen.
+        public var shots = 0
+        public var passes = 0
+        public var tackles = 0
+        public var saves = 0
         /// Button press counts last read from this phone's `Buttons` (nil until it sends some).
         public var presses: Buttons?
 
@@ -329,7 +362,8 @@ public enum Football: GameDefinition {
 
     // MARK: Views
 
-    /// One figurine. Flags: 1 dizzy/stumbling, 2 lunging, 4 charging a shot.
+    /// One figurine. Flags: 1 dizzy/stumbling, 2 lunging, 4 charging a shot, 8 diving (with 2, or with 1 while down
+    /// after a missed dive), 16 sprinting.
     public struct FigureView: Codable, Sendable, Equatable {
         public var x: Double
         public var y: Double
@@ -353,6 +387,8 @@ public enum Football: GameDefinition {
         public var isStunned: Bool { (flags ?? 0) & 1 != 0 }
         public var isLunging: Bool { (flags ?? 0) & 2 != 0 }
         public var isAiming: Bool { (flags ?? 0) & 4 != 0 }
+        public var isDiving: Bool { (flags ?? 0) & 8 != 0 }
+        public var isSprinting: Bool { (flags ?? 0) & 16 != 0 }
         public var isBusy: Bool { isStunned || isLunging }
     }
 
@@ -364,13 +400,18 @@ public enum Football: GameDefinition {
         public var vy: Double
         public var vz: Double
         public var owner: Int?
+        /// True while it is a struck shot (it can be blocked or dived at); nil otherwise.
+        public var shot: Bool?
 
-        enum CodingKeys: String, CodingKey { case x, y, z, vx = "u", vy = "v", vz = "w", owner = "o" }
+        enum CodingKeys: String, CodingKey { case x, y, z, vx = "u", vy = "v", vz = "w", owner = "o", shot = "k" }
 
         public init(x: Double, y: Double, z: Double = 0, vx: Double = 0, vy: Double = 0, vz: Double = 0,
-                    owner: Int? = nil) {
+                    owner: Int? = nil, shot: Bool? = nil) {
             self.x = x; self.y = y; self.z = z; self.vx = vx; self.vy = vy; self.vz = vz; self.owner = owner
+            self.shot = shot
         }
+
+        public var isShot: Bool { shot == true }
 
         public var position: Vec2 { Vec2(x, y) }
         public var velocity: Vec2 { Vec2(vx, vy) }
@@ -434,15 +475,19 @@ public enum Football: GameDefinition {
         /// Sum of my button press counts the host has read (`Buttons.total`). Present from hosts that read
         /// `Buttons`, so a phone knows whether it must also send the one-shot actions (an older host).
         public var presses: Int?
+        /// My figurine's sprint stamina (0…1) and whether it ran dry; nil from hosts without sprinting.
+        public var stamina: Double?
+        public var winded: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case ack = "a", team = "tm", slowCooldown = "sc", tackleIn = "tk", presses = "pr"
+            case ack = "a", team = "tm", slowCooldown = "sc", tackleIn = "tk", presses = "pr", stamina = "st",
+                 winded = "wd"
         }
 
         public init(ack: Int = 0, team: Int? = nil, slowCooldown: Double = 0, tackleIn: Double? = nil,
-                    presses: Int? = nil) {
+                    presses: Int? = nil, stamina: Double? = nil, winded: Bool? = nil) {
             self.ack = ack; self.team = team; self.slowCooldown = slowCooldown; self.tackleIn = tackleIn
-            self.presses = presses
+            self.presses = presses; self.stamina = stamina; self.winded = winded
         }
     }
 
@@ -457,9 +502,11 @@ public enum Football: GameDefinition {
 
         Turn your phone sideways. Drag anywhere on the left half to run.
 
-        With the ball: Pass sends it to your teammate (steer well away from them to pass into space instead). Hold Shoot to slow time for everyone, drag to aim at a spot in the goal, and let go to shoot. The longer you hold, the harder the shot. Face the goal for an accurate shot. The slow motion needs a few seconds to recharge.
+        Push the stick right out to its edge to sprint. Sprinting tires your figurine: the ring round the stick shows how much puff is left, and it refills when you ease off.
 
-        Without the ball: Tackle lunges at a nearby opponent with the ball to win it. Miss, and you are dizzy for a moment; the Tackle button shows when it is ready again. Switch takes over your teammate when the computer is running them.
+        With the ball: Pass sends it to your teammate (steer well away from them to pass into space instead). If an opponent stands in the way, the pass is chipped over them. Hold Shoot to slow time for everyone, drag to aim at a spot in the goal, and let go to shoot. The longer you hold, the harder the shot. Face the goal for an accurate shot. The slow motion needs a few seconds to recharge.
+
+        Without the ball: Tackle lunges at a nearby opponent with the ball to win it. Miss, and you are dizzy for a moment; the Tackle button shows when it is ready again. When a shot flies at you, Tackle dives to save it. Switch takes over your teammate when the computer is running them.
 
         Everyone always has a teammate: the computer runs any figurine nobody controls. The rim keeps the tomato in play.
         """,
@@ -549,6 +596,8 @@ public enum Football: GameDefinition {
             if fig.stun > 0 { flags |= 1 }
             if fig.lunge > 0 { flags |= 2 }
             if state.aim?.figure == f { flags |= 4 }
+            if fig.diving { flags |= 8 }   // with 2 mid-dive, with 1 down after a dive that missed
+            if isSprinting(state, figure: f) { flags |= 16 }
             return FigureView(x: round1(fig.position.x), y: round1(fig.position.y), vx: round1(fig.velocity.x),
                               vy: round1(fig.velocity.y), facing: round2(AngleMath.wrap(fig.facing)),
                               flags: flags == 0 ? nil : flags,
@@ -556,7 +605,8 @@ public enum Football: GameDefinition {
         }
         let b = state.ball
         let ball = BallView(x: round1(b.position.x), y: round1(b.position.y), z: round1(b.z),
-                            vx: round1(b.velocity.x), vy: round1(b.velocity.y), vz: round1(b.vz), owner: b.owner)
+                            vx: round1(b.velocity.x), vy: round1(b.velocity.y), vz: round1(b.vz), owner: b.owner,
+                            shot: b.isShot ? true : nil)
         let countdown: Double
         switch state.phase {
         case .countdown, .goal, .fullTime: countdown = round2(Double(max(0, state.phaseSteps)) * dt)
@@ -574,6 +624,14 @@ public enum Football: GameDefinition {
             decided: (state.phase == .goal && state.decided) ? true : nil)
     }
 
+    /// True while figurine `f` is sprinting (free to run, stick pushed out, stamina to spare).
+    static func isSprinting(_ state: State, figure f: Int) -> Bool {
+        let fig = state.figures[f]
+        guard state.phase == .play, !fig.isBusy, state.aim?.figure != f else { return false }
+        let stick = FootballSimulation.controller(of: f, in: state).map { state.controllers[$0].stick } ?? fig.aiStick
+        return FootballPhysics.isSprinting(stick: stick, stamina: fig.stamina, winded: fig.winded)
+    }
+
     /// Seconds of play left: regular time, then golden-goal extra time.
     static func timeLeft(_ state: State) -> Double {
         let end = state.overtime ? matchSeconds + overtimeSeconds : matchSeconds
@@ -585,15 +643,18 @@ public enum Football: GameDefinition {
             return PrivateView(presses: 0)
         }
         var tackleIn: Double?
+        var stamina: Double?, winded: Bool?
         if let f = c.figure, f < state.figures.count {
             let fig = state.figures[f]
+            stamina = round2(fig.stamina)
+            winded = fig.winded ? true : nil
             // While lunging: the rest of the lunge plus what follows it (dizzy after a whiff, a short cooldown after a win).
             let after = fig.lungeWon ? tackleCooldownSeconds : max(whiffStunSeconds, tackleCooldownSeconds)
             let wait = fig.lunge > 0 ? fig.lunge + after : max(fig.stun, fig.tackleCooldown)
             if wait > 0.001 { tackleIn = round2(wait) }
         }
         return PrivateView(ack: c.lastSeq, team: c.team, slowCooldown: round2(Double(max(c.slowCooldown, 0)) * dt),
-                           tackleIn: tackleIn, presses: c.presses?.total ?? 0)
+                           tackleIn: tackleIn, presses: c.presses?.total ?? 0, stamina: stamina, winded: winded)
     }
 
     /// Shot power for a hold of `holdSteps` real steps.
@@ -642,7 +703,16 @@ public enum Football: GameDefinition {
     static func detail(_ c: Controller, scores: [Int]) -> String {
         let mine = scores[c.team], theirs = scores[1 - c.team]
         let outcome = mine > theirs ? "won" : (mine < theirs ? "lost" : "drew")
-        return "Team \(teamNames[c.team]), \(outcome) \(mine)-\(theirs)"
+        return "Team \(teamNames[c.team]), \(outcome) \(mine)-\(theirs). \(stats(c))"
+    }
+
+    /// "3 shots, 5 passes, 2 tackles" (and saves when there were any).
+    static func stats(_ c: Controller) -> String {
+        func count(_ n: Int, _ one: String, _ many: String) -> String { "\(n) \(n == 1 ? one : many)" }
+        var parts = [count(c.shots, "shot", "shots"), count(c.passes, "pass", "passes"),
+                     count(c.tackles, "tackle", "tackles")]
+        if c.saves > 0 { parts.append(count(c.saves, "save", "saves")) }
+        return parts.joined(separator: ", ")
     }
 
     static func headline(_ state: State, winner: Int?) -> String {

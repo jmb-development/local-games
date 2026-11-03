@@ -225,7 +225,7 @@ private struct HowToTip: View {
                     .font(.footnote.weight(.bold))
             }
             HStack(spacing: AppTheme.Spacing.s) {
-                Label("Left side: run", systemImage: "hand.draw.fill")
+                Label("Left side: run, edge: sprint", systemImage: "hand.draw.fill")
                 Label("Hold Shoot: aim", systemImage: "scope")
                 Label("Tackle: win it", systemImage: "figure.soccer")
             }

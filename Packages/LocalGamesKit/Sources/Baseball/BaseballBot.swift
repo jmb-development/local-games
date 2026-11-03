@@ -1,15 +1,18 @@
 import Foundation
 import GameCore
+import RealtimeKit
 
 /// Computer player for Spoon Ball. It sees only the public view, like a phone.
 ///
 /// - **Pitching:** after a short think it picks a pitch (weaker bots mostly throw Simmers down the middle; stronger
-///   ones mix pitches and work the corners, and waste one just off the plate when ahead in the count) and "stops
-///   the ring" with an accuracy around its skill.
+///   ones mix pitches and work the corners, and waste one just off the plate when ahead in the count) and lets go
+///   of the wind-up gauge near the pitch's Perfect band, with a spread that shrinks with skill (so weaker bots
+///   hang some and throw some wild).
 /// - **Batting:** when a pitch arrives it notes the time (its own clock, just like a phone), decides whether to
-///   swing (stronger bots chase fewer balls), then swings at the plate time plus a timing error, with a bat
-///   height error and a power that shrink/grow with skill. The swing goes through the same validation as a
-///   person's. A pitch it lets go is taken once it has passed.
+///   swing (stronger bots chase fewer balls), then swings at the plate time plus a timing error, with the spoon
+///   ring placed on the ball's crossing point plus an error, and a power that grow with skill. Fast and
+///   well-thrown pitches are harder for it too. The swing goes through the same validation as a person's. A
+///   pitch it lets go is taken once it has passed.
 public struct BaseballBot: GameBot {
     public typealias Game = Baseball
 
@@ -27,6 +30,7 @@ public struct BaseballBot: GameBot {
     private var pitchArrived: TimeInterval = 0
     private var swingAt: TimeInterval?
     private var swingHeight: Double = 0
+    private var swingX: Double = 0
     private var swingPower: Double = 0.6
     private var done = false
 
@@ -38,15 +42,17 @@ public struct BaseballBot: GameBot {
 
     // MARK: Skill knobs
 
-    /// Spread (seconds) of the bot's swing timing.
-    var timingSpread: Double { skill.scaled(weakest: 0.16, strongest: 0.045) }
-    /// Spread (zone units) of its bat height.
-    var heightSpread: Double { skill.scaled(weakest: 0.42, strongest: 0.12) }
+    /// Spread (seconds) of the bot's swing timing at a 1 second pitch (faster pitches tighten the window, so
+    /// the same spread misses more).
+    var timingSpread: Double { skill.scaled(weakest: 0.15, strongest: 0.045) }
+    /// Spread (zone units) of its spoon ring, up and down and side to side.
+    var heightSpread: Double { skill.scaled(weakest: 0.4, strongest: 0.12) }
+    var sideSpread: Double { skill.scaled(weakest: 0.5, strongest: 0.15) }
     /// Chance to swing at a strike, and to chase a ball.
     var swingAtStrikes: Double { skill.scaled(weakest: 0.7, strongest: 0.9) }
     var chaseRate: Double { skill.scaled(weakest: 0.45, strongest: 0.12) }
-    /// Typical accuracy of its aim ring.
-    var aimAccuracy: Double { skill.scaled(weakest: 0.35, strongest: 0.88) }
+    /// Spread of where it lets go of the wind-up gauge around the Perfect band's centre.
+    var releaseSpread: Double { skill.scaled(weakest: 0.17, strongest: 0.045) }
 
     public mutating func act(_ ctx: BotContext<Baseball>) -> BotDecision<Baseball.Action> {
         let view = ctx.publicView
@@ -75,7 +81,7 @@ public struct BaseballBot: GameBot {
                 guard t >= at else { return .wait }
                 done = true
                 return .play(.swing(Baseball.Swing(pitch: pitch.number, time: t, height: swingHeight,
-                                                   power: swingPower)))
+                                                   power: swingPower, x: swingX)))
             }
             guard t >= pitch.plateTime + 0.25 else { return .wait }
             done = true
@@ -101,8 +107,10 @@ public struct BaseballBot: GameBot {
             x = (x >= 0 ? 1 : -1) * 1.25
             y = Double.random(in: -1.3...0.2, using: &rng)
         }
-        let accuracy = min(1, max(0, aimAccuracy + Double.random(in: -0.18...0.12, using: &rng)))
-        return Baseball.Aim(kind: kind, x: x, y: y, accuracy: accuracy)
+        // Weaker bots tend to let go a touch early (hanging it) rather than boil over.
+        let lean = skill.scaled(weakest: -0.04, strongest: 0)
+        let release = min(max(kind.sweetSpot + lean + gaussian() * releaseSpread, 0), 1)
+        return BaseballClient.aim(kind: kind, target: Vec2(x, y), release: release)
     }
 
     private mutating func planSwing(_ pitch: Baseball.PitchRecord, view: Baseball.PublicView) {
@@ -114,8 +122,11 @@ public struct BaseballBot: GameBot {
             swingAt = nil
             return
         }
-        swingAt = max(Baseball.windup + 0.1, pitch.plateTime + gaussian() * timingSpread)
-        swingHeight = min(max(pitch.y + gaussian() * heightSpread, -Baseball.batLimit), Baseball.batLimit)
+        // A quicker pitch gives less time to read, and a big break is harder to follow.
+        let read = (1.45 - 0.45 * pitch.flight) * (pitch.breakScale > 1 ? 1.15 : 1)
+        swingAt = max(Baseball.windup + 0.1, pitch.plateTime + gaussian() * timingSpread * read)
+        swingHeight = min(max(pitch.y + gaussian() * heightSpread * read, -Baseball.batLimit), Baseball.batLimit)
+        swingX = min(max(pitch.x + gaussian() * sideSpread * read, -Baseball.batLimit), Baseball.batLimit)
         swingPower = min(1, max(0, skill.scaled(weakest: 0.45, strongest: 0.8) + Double.random(in: -0.2...0.2, using: &rng)))
     }
 

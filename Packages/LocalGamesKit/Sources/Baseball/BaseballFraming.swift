@@ -1,4 +1,5 @@
 import GameCore
+import simd
 
 /// Where the Spoon Ball pitch camera sits and where the batter and pitcher stand while a pitch is on its way, so
 /// the whole flight, from the pitcher's hand to the plate, stays in sight. Kept platform-free (plain `SIMD3`
@@ -15,18 +16,42 @@ public enum SpoonBallFraming {
     /// The cutting-board infield's top (the batter stands on it).
     public static let boardTop: Float = 0.4
 
-    /// The pitch camera: up and a little to the first-base side of the plate, looking down about 12 degrees past
-    /// the zone to the mound. From here the catcher would stand on the sight line (it is hidden while the pitch
-    /// camera is up), the batter stands well clear on the third-base side, and the pitcher stands just behind and
-    /// beside the release point, so the ball leaves the hand in front of the body.
-    public static let pitchEye = SIMD3<Float>(1.8, 6.6, 10)
-    public static let pitchLook = SIMD3<Float>(-0.3, 2.6, -8)
-    public static let pitchFieldOfView: Float = 40
+    /// The pitch camera, a batter's-eye view: behind the batter's back shoulder and a little above it, looking out
+    /// at the pitcher, so the pitch comes toward you with depth. The batter stands in the left foreground, the
+    /// strike zone sits in the lower middle with the mound beyond it, and the catcher (who would stand on the
+    /// sight line) is hidden while this camera is up.
+    public static let pitchEye = SIMD3<Float>(-2.2, 6.4, 11)
+    public static let pitchLook = SIMD3<Float>(0.4, 2.0, -14)
+    public static let pitchFieldOfView: Float = 42
 
     /// The batter's feet: beside the plate on the third-base side (the spoon's hands sit 1.2 toward the plate).
     public static let batterSpot = SIMD3<Float>(-4.2, boardTop, 0.6)
     /// The pitcher's feet (x, z) while the pitch camera is up: behind the release point and to its third-base side.
     public static let pitcherSpot = SIMD2<Float>(Float(Baseball.releasePoint.x) * zoneScale - 1.5, releaseZ - 1.6)
+
+    /// The batter's hands (the spoon's pivot), the spoon's reach from them to the bowl, and its resting pose
+    /// (cocked up and back over the shoulder): yaw about +y and tilt up, in radians.
+    public static let spoonPivot = batterSpot + SIMD3<Float>(1.2, 0, -0.2)
+    public static let spoonReach: Float = 3.0
+    public static let spoonRestYaw: Float = -.pi / 2 - 0.35
+    public static let spoonRestTilt: Float = 1.05
+
+    /// The spoon bowl's centre for a pose (the spoon points along +x from the hands before turning).
+    public static func spoonTip(height: Float, yaw: Float, tilt: Float, reach: Float = spoonReach) -> SIMD3<Float> {
+        let up = SIMD3<Float>(cos(tilt), sin(tilt), 0)
+        let turned = SIMD3<Float>(up.x * cos(yaw), up.y, -up.x * sin(yaw))
+        return SIMD3(spoonPivot.x, zoneY + height * zoneScale, spoonPivot.z) + turned * reach
+    }
+
+    /// Shortest distance from `point` to the segment from `a` to `b`.
+    public static func distance(from point: SIMD3<Float>, toSegment a: SIMD3<Float>, _ b: SIMD3<Float>) -> Float {
+        let d = b - a
+        let lengthSquared = d.x * d.x + d.y * d.y + d.z * d.z
+        guard lengthSquared > 0 else { return simd_length(point - a) }
+        let t = min(max(((point - a) * d).sum() / lengthSquared, 0), 1)
+        let q = a + d * t - point
+        return (q.x * q.x + q.y * q.y + q.z * q.z).squareRoot()
+    }
 
     /// A standing figurine's size, for sight-line checks: height from its feet and the radius of its widest part.
     public static let figureHeight: Float = 5.6

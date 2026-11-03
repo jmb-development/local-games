@@ -33,7 +33,7 @@ struct DuelOverlay: View {
                 if !context.privateView.offer.isEmpty {
                     PerkPickPanel(offer: context.privateView.offer, picksLeft: context.privateView.picksLeft,
                                   view: view, me: context.me, isLandscape: isLandscape,
-                                  tint: Color(buttonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)) { perk in
+                                  tint: DuelPalette.playerMarkColor(index: context.player(context.me)?.colorIndex ?? 1)) { perk in
                         context.send(.pick(perk))
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -137,6 +137,7 @@ struct RoundResultHeader: View {
             } else {
                 Image(systemName: view.roundWinner == nil ? "equal.circle.fill" : "flag.checkered")
                     .font(.title2.weight(.bold))
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .accessibilityHidden(true)
             }
             Text(title)
@@ -172,7 +173,7 @@ struct Scoreboard: View {
                             .foregroundStyle(AppTheme.Ink.primary)
                             .lineLimit(1)
                         WinPips(wins: f.wins, target: view.winsToTake,
-                                color: player.map { Color(adaptivePaletteIndex: $0.colorIndex) } ?? AppTheme.Ink.tertiary,
+                                color: player.map { DuelPalette.playerMarkColor(index: $0.colorIndex) } ?? AppTheme.Ink.secondary,
                                 size: 9)
                         Spacer(minLength: 4)
                         status(f)

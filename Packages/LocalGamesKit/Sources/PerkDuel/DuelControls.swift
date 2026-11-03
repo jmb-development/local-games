@@ -83,15 +83,18 @@ private struct DuelStickRing: View {
                 .frame(width: ring, height: ring)
                 .hudGlass(in: Circle())
                 .overlay {
+                    // A solid rim and a dashed inner ring in stick-edge ink: light glass on the light cloth has
+                    // almost no edge of its own.
+                    Circle().strokeBorder(DuelPalette.stickEdge.color.opacity(0.8), lineWidth: 1.5)
                     Circle()
-                        .strokeBorder(AppTheme.Ink.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [5, 6]))
+                        .strokeBorder(DuelPalette.stickEdge.color.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [5, 6]))
                         .padding(18)
                 }
                 .position(origin)
             if isActive && push > 0 {
                 Image(systemName: "chevron.compact.up")
                     .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(AppTheme.Ink.primary)
+                    .foregroundStyle(DuelPalette.tableInk.color)   // on the (always light) cloth, past the ring
                     .scaleEffect(0.7 + 0.5 * push)
                     .rotationEffect(.radians(offset.angle + .pi / 2))
                     .position((Vec2(origin) + offset.normalized * Double(ring / 2 + 4)).cgPoint)
@@ -100,6 +103,7 @@ private struct DuelStickRing: View {
                 .fill(tint)
                 .glazeFinish(Circle())
                 .overlay(Circle().strokeBorder(KitchenPalette.chalk.color, lineWidth: 3))
+                .overlay(Circle().strokeBorder(DuelPalette.tableInk.color.opacity(0.6), lineWidth: 1).padding(-1))
                 .frame(width: 52, height: 52)
                 .elevation(.contact)
                 .position(knob)
@@ -116,7 +120,8 @@ private struct DuelStickRing: View {
 struct AimPad: View {
     @Binding var aim: Vec2?
     @Binding var held: Bool
-    let tint: Color
+    /// My colour for the ring and aim arrow on glass (`DuelPalette.playerMarkColor`).
+    let markTint: Color
     /// Where the pad rests, in points up from the zone's bottom edge (nil: the zone's centre).
     var restFromBottom: CGFloat? = nil
     /// Where the pad rests, in points in from the screen's trailing edge (nil: the zone's centre).
@@ -138,13 +143,13 @@ struct AimPad: View {
                             .fill(.clear)
                             .hudGlass(in: Circle())
                         Circle()
-                            .strokeBorder(tint, lineWidth: 3)
+                            .strokeBorder(markTint, lineWidth: 3)
                             .padding(4)
                         if let aimed = touch.aimed {
                             // The arrow sits at the top of a ring-sized frame, which turns about its centre.
                             Image(systemName: "arrowtriangle.up.fill")
                                 .font(.system(size: 22, weight: .bold))
-                                .foregroundStyle(tint)
+                                .foregroundStyle(markTint)
                                 .padding(.top, 10)
                                 .frame(width: ring, height: ring, alignment: .top)
                                 .rotationEffect(.radians(aimed.angle + .pi / 2))
@@ -168,6 +173,7 @@ struct AimPad: View {
                     .foregroundStyle(AppTheme.Ink.primary)
                     .frame(width: 128, height: 128)
                     .hudGlass(in: Circle())
+                    .overlay { Circle().strokeBorder(DuelPalette.stickEdge.color.opacity(0.8), lineWidth: 1.5) }
                     .opacity(0.85)
                     .position(rest)
                     .allowsHitTesting(false)
@@ -199,7 +205,10 @@ struct AimPad: View {
 /// control), with a ring filling back up while it recharges.
 struct DodgeButton: View {
     let wait: Double?
+    /// The ready fill (my deep colour).
     let tint: Color
+    /// The recharge ring on glass (my mark colour, readable in both modes).
+    let ringTint: Color
     let isEnabled: Bool
     let action: () -> Void
 
@@ -211,7 +220,7 @@ struct DodgeButton: View {
                     if let wait {
                         Circle()
                             .trim(from: 0, to: 1 - wait)
-                            .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                            .stroke(ringTint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                             .frame(width: 66, height: 66)
                     }
@@ -238,16 +247,18 @@ struct AmmoBowl: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(AppTheme.Ink.secondary)
                     ProgressView(value: min(max(reload, 0), 1))
-                        .tint(DuelColors.pea)
+                        .tint(DuelPalette.pea.color)
                         .frame(width: 58)
                 }
             } else {
                 let columns = Array(repeating: GridItem(.fixed(8), spacing: 3), count: min(max(magazine, 1), 6))
                 LazyVGrid(columns: columns, spacing: 3) {
                     ForEach(0..<max(magazine, 0), id: \.self) { i in
+                        // A filled pea per shot left, a hollow ink ring per shot spent.
                         Circle()
-                            .fill(i < ammo ? DuelColors.pea : AppTheme.Ink.tertiary.opacity(0.3))
-                            .overlay(Circle().strokeBorder(KitchenPalette.contact.color.opacity(i < ammo ? 0.3 : 0), lineWidth: 0.75))
+                            .fill(i < ammo ? DuelPalette.pea.color : Color.clear)
+                            .overlay(Circle().strokeBorder(i < ammo ? KitchenPalette.contact.color.opacity(0.3)
+                                                                    : AppTheme.Ink.secondary, lineWidth: i < ammo ? 0.75 : 1))
                             .frame(width: 8, height: 8)
                     }
                 }

@@ -62,6 +62,11 @@ final class Football3DScene {
     static let slowFOV: Float = 29
     /// A gentle lean-in while the goal card is up.
     static let goalFOV: Float = 30.5
+    /// Where the camera swings to on a goal: this far short of the goal line, this high, and this far out past
+    /// the near touchline, looking into the net.
+    static let goalSwingBack: Float = 150
+    static let goalSwingHeight: Float = 175
+    static let goalSwingSide: Float = 150
     /// How far the look-at point drifts toward the ball's side of the board (and the most it drifts), small
     /// enough that the near touchline never slides under the thumbs.
     static let focusFollow: Double = 0.14
@@ -125,6 +130,9 @@ final class Football3DScene {
     private var cameraVX: Double = 0
     private var focusZ: Double = 0
     private var fov: Float = Football3DScene.baseFOV
+    /// 0…1 of the swing toward the net that was scored in (eased), and that net's end (+1 / -1).
+    private var goalSwing: Double = 0
+    private var goalEnd: Double = 1
     private var time: Double = 0
     private var lastBall: Vec2?
     /// The goal sprinkles (a fixed pool) and the live burst.
@@ -233,12 +241,15 @@ final class Football3DScene {
             rig.root.position = Self.world(fig.position, y: 0)
             rig.root.orientation = Self.rotation(heading: fig.facing)
             var lean: Float = 0
+            if fig.isSprinting { lean = 0.14 }
             if fig.isLunging { lean = 0.55 }
+            if fig.isDiving { lean = 1.2 }
             if fig.isAiming { lean = -0.15 }
             let speed = Float(min(fig.velocity.length / 230, 1))
-            let bob = fig.isBusy ? 0 : abs(sin(Float(time) * 14)) * 2.2 * speed
+            let stride: Float = fig.isSprinting ? 19 : 14
+            let bob = fig.isBusy ? 0 : abs(sin(Float(time) * stride)) * 2.2 * speed
             var wobble: Float = 0
-            if fig.isStunned { wobble = sin(Float(time) * 12) * 0.25 }
+            if fig.isStunned && !fig.isDiving { wobble = sin(Float(time) * 12) * 0.25 }
             rig.body.position = [0, bob, 0]
             rig.body.orientation = simd_quatf(angle: -lean, axis: [0, 0, 1]) * simd_quatf(angle: wobble, axis: [1, 0, 0])
             Self.setEnabled(rig.stars, fig.isStunned)
@@ -311,8 +322,26 @@ final class Football3DScene {
         }
         fov += (targetFOV - fov) * Float(1 - exp(-5 * dt))
         if abs(camera.camera.fieldOfViewInDegrees - fov) > 0.001 { camera.camera.fieldOfViewInDegrees = fov }
-        let eye = SIMD3<Float>(Float(cameraX), Self.cameraHeight, Float(Football.halfWidth) + Self.cameraBack)
-        let target = SIMD3<Float>(Float(cameraX), 0, Float(focusZ))
+        var eye = SIMD3<Float>(Float(cameraX), Self.cameraHeight, Float(Football.halfWidth) + Self.cameraBack)
+        var target = SIMD3<Float>(Float(cameraX), 0, Float(focusZ))
+        // A goal: the camera swings down and along toward the net the ball went into, looking into its mouth
+        // from the board side, then glides back for the kickoff. Not under Reduce Motion (the lean-in stays).
+        var swingTo = 0.0
+        if latest.phase == .goal, let goal = latest.lastGoal, !UIAccessibility.isReduceMotionEnabled {
+            goalEnd = Football.attackSign(team: goal.team)
+            swingTo = 1
+        }
+        goalSwing += (swingTo - goalSwing) * (1 - exp(-(swingTo > goalSwing ? 3.2 : 2.4) * dt))
+        if goalSwing > 0.001 {
+            let k = Float(goalSwing * goalSwing * (3 - 2 * goalSwing))
+            let end = Float(goalEnd), L = Float(Football.halfLength)
+            let swingEye = SIMD3<Float>(end * (L - Self.goalSwingBack), Self.goalSwingHeight,
+                                        Float(Football.halfWidth) + Self.goalSwingSide)
+            // Looking a little above the mouth, so the net sits below the goal card in the middle of the screen.
+            let swingTarget = SIMD3<Float>(end * (L + 10), 85, 0)
+            eye += (swingEye - eye) * k
+            target += (swingTarget - target) * k
+        }
         camera.look(at: target, from: eye, relativeTo: nil)
     }
 

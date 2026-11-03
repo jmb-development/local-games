@@ -33,6 +33,10 @@ public enum FootballBrain {
         public var ballZ: Double
         public var ballVelocity: Vec2
         public var owner: Int?
+        /// The loose ball is a struck shot.
+        public var ballShot = false
+        /// The host's roll for this shot (nil from a snapshot: a fresh roll each think).
+        public var shotRoll: Double?
         /// Seconds the carrier has had the ball (unknown: `.infinity`, no grace).
         public var ownerHeld: Double = .infinity
 
@@ -42,6 +46,8 @@ public enum FootballBrain {
             ballZ = s.ball.z
             ballVelocity = s.ball.velocity
             owner = s.ball.owner
+            ballShot = s.ball.isShot
+            shotRoll = s.ball.shotRoll
             ownerHeld = s.carried
         }
 
@@ -51,6 +57,7 @@ public enum FootballBrain {
             ballZ = view.ball.z
             ballVelocity = view.ball.velocity
             owner = view.ball.owner
+            ballShot = view.ball.isShot
         }
     }
 
@@ -68,6 +75,8 @@ public enum FootballBrain {
         public var shot: Shot?
         /// The teammate is much better placed to defend (for a player who can switch).
         public var wantsSwitch = false
+        /// The tackle is a dive at a shot coming at our goal.
+        public var dive = false
     }
 
     /// A carrier who got the ball less than this long ago (seconds) is not tackled: the computer closes them down
@@ -86,7 +95,9 @@ public enum FootballBrain {
         guard p.figs.count == 4, f >= 0, f < 4 else { return Intent() }
         let skill = min(max(skill, 0), 1)
         var intent: Intent
-        if p.owner == f {
+        if p.owner == nil, let heading = dive(p, me: f, skill: skill, rng: &rng) {
+            return Intent(stick: Vec2(angle: heading), tackle: true, dive: true)
+        } else if p.owner == f {
             intent = withBall(p, me: f, skill: skill, rng: &rng)
         } else if let o = p.owner, Football.team(ofFigure: o) == Football.team(ofFigure: f) {
             intent = Intent(stick: support(p, me: f, carrier: o))
@@ -112,12 +123,18 @@ public enum FootballBrain {
         return (Vec2(sign * Football.halfLength, 0), Vec2(-sign * Football.halfLength, 0))
     }
 
-    /// Full stick toward `target`, easing off inside `slowWithin`.
+    /// Inside this distance of where it is going the computer stops sprinting (a sprinting figurine needs
+    /// further to pull up, and would barge into the carrier it is closing down).
+    static let sprintBrake: Double = 100
+    /// The stick the computer runs with when it is not sprinting.
+    static let cruise: Double = Football.sprintStick - 0.005
+
+    /// Full stick toward `target` (a sprint while further than `sprintBrake`), easing off inside `slowWithin`.
     static func steer(from position: Vec2, to target: Vec2, slowWithin: Double = 24) -> Vec2 {
         let d = target - position
         let len = d.length
         guard len > 3 else { return .zero }
-        return d / len * min(1, len / slowWithin)
+        return d / len * min(len > sprintBrake ? 1 : cruise, len / slowWithin)
     }
 
     static func clampToBoard(_ p: Vec2, margin: Double = 40) -> Vec2 {
@@ -285,6 +302,26 @@ public enum FootballBrain {
         }
         if !intent.wantsSwitch && dMate + 60 < dMe && !mate.busy { intent.wantsSwitch = true }
         return intent
+    }
+
+    /// A heading to dive along at a fast loose ball heading into our goal's mouth that this figurine can reach
+    /// in time, or nil. The computer doesn't always see it coming (more often with skill), so shots stay beatable.
+    static func dive(_ p: Pitch, me f: Int, skill: Double, rng: inout GameRNG) -> Double? {
+        let me = p.figs[f]
+        let v = p.ballVelocity
+        guard p.ballShot, !me.busy, v.isFinite, v.length > Football.blockSpeed, abs(v.x) > 1 else { return nil }
+        let own = goals(for: f).own
+        guard (own.x - p.ball.x) * v.x > 0 else { return nil }   // heading for our end
+        let t = (own.x - p.ball.x) / v.x
+        guard abs(p.ball.y + v.y * t) < Football.goalRadius else { return nil }   // on target
+        guard let heading = FootballPhysics.assistedDive(from: me.position, aim: nil, ball: p.ball, z: p.ballZ,
+                                                         velocity: v) else { return nil }
+        // One read per shot and figurine (the computer thinks many times while a shot flies; a fresh roll each
+        // time would almost always end in a dive).
+        let roll = p.shotRoll.map { ($0 + Double(f) * 0.618_034).truncatingRemainder(dividingBy: 1) }
+            ?? Double.random(in: 0..<1, using: &rng)
+        guard roll < 0.15 + 0.45 * skill else { return nil }
+        return heading
     }
 
     static func loose(_ p: Pitch, me f: Int) -> Intent {

@@ -19,7 +19,7 @@ extension Baseball {
     public static let releasePoint = Vec2(0.35, 2.4)
 
     public static func pitchPoint(_ pitch: PitchRecord, at time: Double) -> PitchPoint {
-        let u = (time - windup) / pitch.kind.flight
+        let u = (time - windup) / pitch.flight
         guard u > 0 else {
             return PitchPoint(x: releasePoint.x, y: releasePoint.y, depth: 0, released: false)
         }
@@ -33,10 +33,10 @@ extension Baseball {
         case .swirl:
             // Sweeps out wide on the side away from its spot, then curls back onto it.
             let side: Double = pitch.x >= 0 ? -1 : 1
-            x += side * 1.25 * bulge
+            x += side * 1.25 * pitch.breakScale * bulge
         case .simmer:
             // Floats up, then drops onto its spot late.
-            y += 0.9 * bulge
+            y += 0.9 * pitch.breakScale * bulge
         }
         return PitchPoint(x: x, y: y, depth: clamped, released: true)
     }

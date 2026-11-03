@@ -14,9 +14,12 @@ enum PerkStyle {
         case .common: return AppTheme.Ink.tertiary
         case .uncommon: return AppTheme.Ink.secondary
         case .rare: return AppTheme.Accent.terracotta
-        case .legendary: return AppTheme.Accent.butter
+        case .legendary: return legendaryEdge
         }
     }
+
+    /// Legendary borders and chip outlines: deep ochre in light mode (butter on cream is about 1.7:1), butter in dark.
+    static let legendaryEdge = DuelPalette.legendary.color
 
     /// Border width (hairline for common).
     static func borderWidth(_ r: PerkDuel.Rarity) -> CGFloat {
@@ -217,7 +220,11 @@ private struct PerkCardChrome: ViewModifier {
             .background {
                 ZStack {
                     shape.fill(AppTheme.Surface.raised)
-                    if PerkStyle.wash(rarity) > 0 { shape.fill(PerkStyle.rarityColor(rarity).opacity(PerkStyle.wash(rarity))) }
+                    if PerkStyle.wash(rarity) > 0 {
+                        // The wash stays butter for legendary (warm cream in light mode, a glow in dark).
+                        shape.fill((rarity == .legendary ? AppTheme.Accent.butter : PerkStyle.rarityColor(rarity))
+                            .opacity(PerkStyle.wash(rarity)))
+                    }
                 }
             }
             .glazeFinish(shape)
@@ -245,7 +252,7 @@ struct StackLevel: View {
                 Capsule()
                     .fill(k < held ? tint : Color.clear)
                     .overlay {
-                        Capsule().strokeBorder(k == held ? tint : AppTheme.Ink.tertiary.opacity(k < held ? 0 : 0.5),
+                        Capsule().strokeBorder(k == held ? tint : AppTheme.Ink.secondary.opacity(k < held ? 0 : 1),
                                                lineWidth: 1.5)
                     }
                     .frame(width: 14, height: 5)

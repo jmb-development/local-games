@@ -129,15 +129,26 @@ enum FootballSimulation {
     }
 
     /// Starts a tackle lunge for `f` (toward the stick when held, else where it faces). Ignored when busy. With
-    /// `assist`, a lunge aimed roughly at a nearby opposing carrier goes straight at them.
-    static func startLunge(_ s: inout State, figure f: Int, stick: Vec2, assist: Bool = false) -> [GameEffect] {
+    /// `assist`, a lunge aimed roughly at a nearby opposing carrier goes straight at them, and one aimed roughly
+    /// at a struck shot coming this way dives across its path; `dive` (the computer) dives at such a shot
+    /// whichever way it was aimed.
+    static func startLunge(_ s: inout State, figure f: Int, stick: Vec2, assist: Bool = false,
+                           dive: Bool = false) -> [GameEffect] {
         let fig = s.figures[f]
         guard s.ball.owner != f, !fig.isBusy, fig.tackleCooldown <= 0 else { return [] }
         if stick.length > FootballPhysics.steerThreshold { s.figures[f].facing = stick.angle }
+        var diving = false
         if assist, let target = tackleTarget(s, figure: f, aim: s.figures[f].facing) {
             s.figures[f].facing = target
+        } else if assist || dive, s.ball.owner == nil, s.ball.isShot,
+                  let heading = FootballPhysics.assistedDive(from: fig.position, aim: dive ? nil : s.figures[f].facing,
+                                                             ball: s.ball.position, z: s.ball.z,
+                                                             velocity: s.ball.velocity) {
+            s.figures[f].facing = heading
+            diving = true
         }
         s.figures[f].lunge = F.lungeSeconds
+        s.figures[f].diving = diving
         s.figures[f].lungeWon = false
         s.figures[f].velocity = Vec2(angle: s.figures[f].facing) * F.lungeSpeed
         return []
@@ -167,8 +178,17 @@ enum FootballSimulation {
             dir = Vec2(angle: facing)
             distance = F.blindPassDistance
         }
-        let speed = min(max(distance * 1.25 + 130, 220), 580)
-        release(&s, figure: f, velocity: dir * speed, vz: distance > 330 ? 150 : 0, kicker: kicker, shot: false)
+        if let kicker, let c = s.controllers.firstIndex(where: { $0.id == kicker }) { s.controllers[c].passes += 1 }
+        if laneBlocked(s, from: from, dir: dir, distance: distance, team: F.team(ofFigure: f)) {
+            // Chipped over the opponent in the way: it lands short of the target and rolls on to it.
+            let vz = F.chipLift
+            let flight = 2 * vz / F.gravity
+            let speed = min(max(distance * 0.82 / flight, 170), 520)
+            release(&s, figure: f, velocity: dir * speed, vz: vz, kicker: kicker, shot: false)
+        } else {
+            let speed = min(max(distance * 1.25 + 130, 220), 580)
+            release(&s, figure: f, velocity: dir * speed, vz: distance > 330 ? 150 : 0, kicker: kicker, shot: false)
+        }
         s.figures[f].facing = dir.angle
         // Control follows the pass to a computer-run teammate.
         if let c = s.controllers.firstIndex(where: { $0.isPresent && $0.figure == f }),
@@ -176,6 +196,18 @@ enum FootballSimulation {
             s.controllers[c].figure = mate
             s.figures[f].aiStick = .zero
         }
+    }
+
+    /// True when an opponent of `team` stands across a ground pass from `from` along `dir` for `distance`
+    /// (close enough to the line to take it, past the passer's feet and short of the target).
+    static func laneBlocked(_ s: State, from: Vec2, dir: Vec2, distance: Double, team: Int) -> Bool {
+        for o in F.figures(ofTeam: 1 - team) {
+            let rel = s.figures[o].position - from
+            let along = rel.dot(dir)
+            guard along > F.figureRadius, along < distance - F.figureRadius else { continue }
+            if abs(dir.cross(rel)) < F.laneBlockDistance { return true }
+        }
+        return false
     }
 
     /// Fires the charged shot (`s.aim`) and ends the slow motion.
@@ -186,7 +218,8 @@ enum FootballSimulation {
         guard s.ball.owner == aim.figure else { return [] }
         shoot(&s, figure: aim.figure, u: aim.u, v: aim.v, power: F.power(holdSteps: aim.hold),
               startFacing: aim.startFacing, kicker: aim.player)
-        return []
+        guard let kicker = aim.player, s.ball.owner == nil else { return [] }
+        return [.haptic(.medium, players: [kicker])]
     }
 
     static func endSlowmo(_ s: inout State, aim: F.Aim) {
@@ -237,6 +270,7 @@ enum FootballSimulation {
         let vz = zTarget < 4 ? 0 : (zTarget + 0.5 * F.gravity * t * t) / max(t, 0.05)
         release(&s, figure: f, velocity: line.normalized * speed, vz: min(vz, 600), kicker: kicker, shot: true)
         s.figures[f].facing = line.angle
+        if let kicker, let c = s.controllers.firstIndex(where: { $0.id == kicker }) { s.controllers[c].shots += 1 }
     }
 
     /// Lets the ball go from `f` with this velocity.
@@ -250,6 +284,7 @@ enum FootballSimulation {
         s.ball.lastKicker = kicker
         s.ball.lastKickTeam = F.team(ofFigure: f)
         s.ball.isShot = shot
+        if shot { s.ball.shotRoll = Double.random(in: 0..<1, using: &s.rng) }
     }
 
     // MARK: Kickoff
@@ -367,7 +402,7 @@ enum FootballSimulation {
             let intent = FootballBrain.think(pitch, me: f, skill: helperSkill, rng: &rng)
             s.rng = rng
             s.figures[f].aiStick = intent.stick
-            if intent.tackle { effects += startLunge(&s, figure: f, stick: intent.stick) }
+            if intent.tackle { effects += startLunge(&s, figure: f, stick: intent.stick, dive: intent.dive) }
             if s.ball.owner == f {
                 if intent.pass {
                     pass(&s, from: f, kicker: nil, stick: intent.stick)
@@ -395,6 +430,7 @@ enum FootballSimulation {
             var fig = s.figures[f]
             let stick = controller(of: f, in: s).map { s.controllers[$0].stick } ?? fig.aiStick
             let carrying = s.ball.owner == f
+            var sprinting = false
             if fig.lunge > 0 {
                 fig.velocity = Vec2(angle: fig.facing) * F.lungeSpeed
                 fig.position += fig.velocity * h
@@ -405,22 +441,31 @@ enum FootballSimulation {
                     fig.velocity *= 0.3
                     fig.tackleCooldown = F.tackleCooldownSeconds
                     if !fig.lungeWon { fig.stun = F.whiffStunSeconds }
+                    // A diver that hasn't touched the ball stays down across the shot's path while dizzy (the
+                    // dive aims a little ahead of the lunge, so the ball can still arrive and hit it).
+                    if fig.lungeWon { fig.diving = false }
                 }
             } else if fig.stun > 0 || s.aim?.figure == f {
                 // Dizzy, or planted while charging a shot (turning to face the aim).
                 FootballPhysics.move(position: &fig.position, velocity: &fig.velocity, stick: .zero,
                                      carrying: carrying, h: h)
                 fig.velocity *= exp(-6 * h)
-                if fig.stun > 0 { fig.stun = max(0, fig.stun - h) }
+                if fig.stun > 0 {
+                    fig.stun = max(0, fig.stun - h)
+                    if fig.stun == 0 { fig.diving = false }
+                }
                 if let aim = s.aim, aim.figure == f {
                     let t = shotTarget(team: F.team(ofFigure: f), u: aim.u, v: aim.v).point
                     fig.facing = AngleMath.rotate(fig.facing, toward: (t - fig.position).angle, maxDelta: 4 * h)
                 }
             } else {
+                sprinting = FootballPhysics.isSprinting(stick: stick, stamina: fig.stamina, winded: fig.winded)
                 fig.facing = FootballPhysics.turn(fig.facing, toward: stick, h: h)
                 FootballPhysics.move(position: &fig.position, velocity: &fig.velocity, stick: stick,
-                                     carrying: carrying, h: h)
+                                     carrying: carrying, h: h, sprint: sprinting)
             }
+            FootballPhysics.updateStamina(&fig.stamina, winded: &fig.winded, sprinting: sprinting,
+                                          resting: stick.length < FootballPhysics.steerThreshold, h: h)
             if fig.tackleCooldown > 0 { fig.tackleCooldown = max(0, fig.tackleCooldown - h) }
             s.figures[f] = fig
         }
@@ -469,9 +514,10 @@ enum FootballSimulation {
                 s.figures[f].lungeWon = true
                 let tackler = controller(of: f, in: s).map { s.controllers[$0].id }
                 let victim = controller(of: owner, in: s).map { s.controllers[$0].id }
+                if let c = controller(of: f, in: s) { s.controllers[c].tackles += 1 }
                 if let tackler { effects.append(.haptic(.medium, players: [tackler])) }
                 if let victim { effects.append(.haptic(.heavy, players: [victim])) }
-            } else if s.ball.owner == nil, s.ball.z < F.grabHeight,
+            } else if s.ball.owner == nil, !s.ball.isShot, s.ball.z < F.grabHeight,
                       s.ball.position.distance(to: fig.position) < F.grabDistance {
                 s.ball.velocity = dir * 260
                 s.ball.isShot = false
@@ -507,34 +553,70 @@ enum FootballSimulation {
             scored(&s, side: side, effects: &effects)
             return
         }
-        pickUp(&s)
+        pickUp(&s, effects: &effects)
     }
 
-    /// The nearest free figurine within reach of a low loose ball takes it; a fast shot bounces off instead.
-    static func pickUp(_ s: inout State) {
-        guard s.ball.owner == nil, s.ball.z < F.grabHeight else { return }
+    /// The nearest free figurine within reach of a low loose ball takes it. A struck shot is stopped instead:
+    /// by a standing figurine's body up to `bodyBlockHeight` (a block), or by a diving one a little further out
+    /// and up to `diveReachHeight` (a save, which also spares the diver the dizziness of a missed tackle).
+    static func pickUp(_ s: inout State, effects: inout [GameEffect]) {
+        guard s.ball.owner == nil else { return }
+        let shot = s.ball.isShot
+        guard s.ball.z < (shot ? F.diveReachHeight : F.grabHeight) else { return }
         var best: (f: Int, d: Double)?
         for f in 0..<4 {
             let fig = s.figures[f]
-            guard fig.stun <= 0, !(s.ball.noGrabFigure == f && s.ball.noGrabLeft > 0) else { continue }
+            // A downed diver still gets in the way of a shot.
+            guard fig.stun <= 0 || (shot && fig.diving),
+                  !(s.ball.noGrabFigure == f && s.ball.noGrabLeft > 0) else { continue }
+            let lunging = fig.lunge > 0 || fig.diving
+            let height = shot ? (lunging ? F.diveReachHeight : F.bodyBlockHeight) : F.grabHeight
+            let reach = F.grabDistance + (shot && lunging ? F.diveReachExtra : 0)
             let d = fig.position.distance(to: s.ball.position)
-            guard d < F.grabDistance else { continue }
+            guard s.ball.z < height, d < reach else { continue }
             if best == nil || d < best!.d { best = (f, d) }
         }
         guard let (f, d) = best else { return }
-        if s.ball.isShot {
-            // A block: the shot bounces off and loses most of its pace.
-            let n = d > 0.001 ? (s.ball.position - s.figures[f].position) / d : Vec2(angle: s.figures[f].facing)
-            var v = s.ball.velocity
-            if v.dot(n) < 0 { v = v.reflected(normal: n) }
-            s.ball.velocity = v * 0.4
-            s.ball.vz = max(s.ball.vz, 0) * 0.5
-            s.ball.isShot = false
-            s.ball.noGrabFigure = f
-            s.ball.noGrabLeft = 0.15
+        if shot {
+            block(&s, by: f, distance: d, effects: &effects)
             return
         }
         gainPossession(&s, figure: f)
+    }
+
+    /// A struck shot meets figurine `f`: it bounces off and loses most of its pace (a dive parries it a little
+    /// harder and up). Stopping a shot heading for your own goal counts as a save for whoever runs `f`.
+    static func block(_ s: inout State, by f: Int, distance d: Double, effects: inout [GameEffect]) {
+        let fig = s.figures[f]
+        let n = d > 0.001 ? (s.ball.position - fig.position) / d : Vec2(angle: fig.facing)
+        let team = F.team(ofFigure: f)
+        let towardOwnGoal = s.ball.velocity.x * F.attackSign(team: team) < 0
+        var v = s.ball.velocity
+        if v.dot(n) < 0 { v = v.reflected(normal: n) }
+        if fig.lunge > 0 || fig.diving {
+            s.ball.velocity = v * 0.35
+            s.ball.vz = 120
+            s.figures[f].lungeWon = true
+            if fig.lunge <= 0 {
+                // Saved from the floor: straight back up, no dizziness.
+                s.figures[f].stun = 0
+                s.figures[f].diving = false
+            }
+        } else {
+            s.ball.velocity = v * 0.4
+            s.ball.vz = max(s.ball.vz, 0) * 0.5
+        }
+        s.ball.isShot = false
+        s.ball.noGrabFigure = f
+        s.ball.noGrabLeft = 0.15
+        guard towardOwnGoal, s.ball.lastKickTeam != team else { return }
+        if let c = controller(of: f, in: s) {
+            s.controllers[c].saves += 1
+            effects.append(.haptic(.medium, players: [s.controllers[c].id]))
+        }
+        if let kicker = s.ball.lastKicker, s.controllers.contains(where: { $0.id == kicker && $0.isPresent }) {
+            effects.append(.haptic(.light, players: [kicker]))
+        }
     }
 
     /// `f` takes the ball. If nobody controls it but its team has a player on the other figurine, that player
