@@ -15,8 +15,8 @@ import SwiftUI
 
 /// The race screen, held sideways for the whole match (the vote and garage, every race, the cup standings): a
 /// full-bleed 3D chase-cam RealityKit world (interpolated + predicted, redrawn every display frame), a slim HUD
-/// along the top with a north-up minimap in the corner, the steering arrows under the left thumb and Drift, Brake
-/// and the item under the right. The chase camera keeps my kart pointing up the screen, so the left button always
+/// along the top with a north-up minimap in the corner, and the controls in this phone's steering scheme
+/// (`RaceSteering`: hold the left or right half of the screen, or the arrows plus Drift, Brake and item buttons). The chase camera keeps my kart pointing up the screen, so the left button always
 /// turns it left on screen. Toasts (finishes, players leaving, rejected inputs) and the host's haptics are
 /// shown globally by the app shell; item hits get their own toast with both avatars (`RaceHUD`).
 struct RacingView: View {
@@ -29,6 +29,12 @@ struct RacingView: View {
     @State private var brakeHeld = false
     @State private var driftHeld = false
     @State private var tiltOn = false
+    /// This phone's steering scheme (`RaceSteering`), chosen in the garage.
+    @AppStorage(RaceSteering.storageKey) private var steeringRaw = RaceSteering.defaultScheme.rawValue
+    /// The halves scheme's state machine (a class, so input ticks don't redraw the view).
+    @State private var halves = HalvesBox()
+    /// What the halves ask for right now (drawn on the corner badges); only set when it changes.
+    @State private var halvesOut = HalvesSteering.Output()
     /// This phone's kart, remembered between races and matches (`KartBuild.code`).
     @AppStorage(RaceGarage.storageKey) private var savedBuild = 0
     private let clock = SystemClock()
@@ -90,17 +96,19 @@ struct RacingView: View {
                 .contentMargins(.top, GameChrome.landscapeCorner.height, for: .scrollContent)
                 .transition(.scale(scale: 0.9).combined(with: .opacity))
             } else {
-                RaceHUD(context: context, circuit: circuit, tiltOn: $tiltOn, tiltAvailable: tilt.isAvailable, hint: hint,
+                RaceHUD(context: context, circuit: circuit, scheme: scheme, tiltOn: $tiltOn,
+                        tiltAvailable: tilt.isAvailable && scheme == .buttons, hint: hint,
                         tint: myTint, onTint: myTintText)
             }
 
             if canDrive {
-                RaceControls(left: $leftHeld, right: $rightHeld, brake: $brakeHeld, drift: $driftHeld, tiltOn: tiltOn,
-                             tint: myTint, onTint: myTintText,
+                RaceControls(scheme: scheme, left: $leftHeld, right: $rightHeld, brake: $brakeHeld, drift: $driftHeld,
+                             tiltOn: tiltOn, tint: myTint, onTint: myTintText,
                              pulseLeft: countingDown || hint?.steerSide == -1,
                              pulseRight: countingDown || hint?.steerSide == 1,
                              itemsOn: view.noItems != true, item: myCar?.item,
                              driftTier: myCar.flatMap { $0.kart.driftSide != 0 ? $0.kart.driftTier : nil },
+                             halvesBraking: halvesOut.brake, coaching: countingDown,
                              onUseItem: useItem)
                     .transition(.opacity)
             }
@@ -111,10 +119,13 @@ struct RacingView: View {
             // The controls went away (finished, or the race is over) mid-press: nothing stays held into the next
             // race. (Countdown to racing keeps them, so a held Brake still fires a rocket start.)
             guard !can else { return }
-            leftHeld = false
-            rightHeld = false
-            brakeHeld = false
-            driftHeld = false
+            releaseAll()
+        }
+        .onChange(of: steeringRaw) { _, _ in
+            // Switched scheme (in the garage between cup races): nothing stays held, and tilt belongs to the
+            // buttons scheme only.
+            releaseAll()
+            if scheme == .halves { tiltOn = false }
         }
         .animation(.smooth, value: view.phase)
         .onChange(of: context.updateCount, initial: true) { _, _ in
@@ -125,7 +136,7 @@ struct RacingView: View {
         .onChange(of: brakeHeld) { _, _ in pushInput() }
         .onChange(of: driftHeld) { _, _ in pushInput() }
         .onChange(of: tiltOn) { _, on in
-            if on { tilt.start() } else { tilt.stop() }
+            if on && scheme == .buttons { tilt.start() } else { tilt.stop() }
             pushInput()
         }
         .onChange(of: tilt.steer) { _, _ in if tiltOn { pushInput() } }
@@ -140,6 +151,17 @@ struct RacingView: View {
         .sensoryFeedback(.selection, trigger: countdownNumber(view))
     }
 
+    private var scheme: RaceSteering { RaceSteering(stored: steeringRaw) }
+
+    private func releaseAll() {
+        leftHeld = false
+        rightHeld = false
+        brakeHeld = false
+        driftHeld = false
+        halves.machine.reset()
+        if halvesOut != HalvesSteering.Output() { halvesOut = HalvesSteering.Output() }
+    }
+
     private var myTint: Color {
         Color(buttonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)
     }
@@ -149,12 +171,21 @@ struct RacingView: View {
         Color.readableLabel(onButtonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)
     }
 
-    /// Steering from the held zones (eased in, see `SteerRamp`) or tilt, automatic throttle, brake/reverse while
-    /// the brake is held.
-    private func currentInput(at now: Double) -> CarInput {
+    /// The controls to send now, and whether Drift is held. Buttons: steering from the held arrows (eased in, see
+    /// `SteerRamp`) or tilt, automatic throttle, brake/reverse while Brake is held. Halves: the same input built by
+    /// `HalvesSteering` from the two halves' touches (steer, brake, drift), so the host sees no difference.
+    private func currentControls(at now: Double) -> (input: CarInput, drift: Bool) {
+        if scheme == .halves {
+            let out = halves.machine.update(left: leftHeld, right: rightHeld, at: now,
+                                           starting: context.publicView.phase == .countdown)
+            if out != halvesOut { halvesOut = out }
+            let ramped = client.rampedSteer(target: Double(out.steer), at: now)
+            return (CarInput(steer: ramped, throttle: out.brake ? -1 : 1), out.drift)
+        }
+        let useTilt = tiltOn && scheme == .buttons
         let held: Double = (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0)
-        let ramped = client.rampedSteer(target: tiltOn ? 0 : held, at: now)
-        return CarInput(steer: tiltOn ? tilt.steer : ramped, throttle: brakeHeld ? -1 : 1)
+        let ramped = client.rampedSteer(target: useTilt ? 0 : held, at: now)
+        return (CarInput(steer: useTilt ? tilt.steer : ramped, throttle: brakeHeld ? -1 : 1), driftHeld)
     }
 
     /// The item button: count the tap (it rides on every input from now on, so it can't get lost) and send at once.
@@ -168,7 +199,8 @@ struct RacingView: View {
         guard view.phase == .countdown || view.phase == .racing, let mine = view.car(context.me), !mine.isFinished
         else { return }
         let now = clock.now()
-        if let action = client.action(for: currentInput(at: now), drift: driftHeld, at: now) {
+        let controls = currentControls(at: now)
+        if let action = client.action(for: controls.input, drift: controls.drift, at: now) {
             context.send(action)
         }
     }
@@ -182,5 +214,11 @@ struct RacingView: View {
         let lap = min(mine.lap + 1, view.laps)
         return "Race track. Lap \(lap) of \(view.laps), \(RaceFormat.ordinal(mine.place)) place."
     }
+}
+/// Holds the halves scheme's state machine by reference, so the 30 Hz input ticks can advance it without
+/// invalidating `RacingView`.
+@MainActor
+private final class HalvesBox {
+    var machine = HalvesSteering()
 }
 #endif

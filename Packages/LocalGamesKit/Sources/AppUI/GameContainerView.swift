@@ -53,8 +53,8 @@ struct GameContainerView: View {
                     LandscapeControls(onLeave: { confirmingLeave = true },
                                       onRules: { showingRules = true },
                                       onEndRound: host != nil && !isSolo ? { confirmingEndRound = true } : nil)
-                        .padding(.leading, AppTheme.Spacing.xs)
-                        .padding(.top, AppTheme.Spacing.xs)
+                        .padding(.leading, GameChrome.cornerInset)
+                        .padding(.top, GameChrome.cornerInset)
                         .transition(.opacity)
                 }
             }
@@ -99,9 +99,7 @@ struct GameContainerView: View {
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: showingRotateHint)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Leave", systemImage: "xmark") { confirmingLeave = true }
-                }
+                ChromeLeaveToolbarItem { confirmingLeave = true }
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 6) {
                         Image(systemName: game.info.symbol)
@@ -117,19 +115,25 @@ struct GameContainerView: View {
                     .accessibilityAddTraits(.isHeader)
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Button("How to play", systemImage: "questionmark.circle") { showingRules = true }
+                    Button { showingRules = true } label: { ChromeCircleLabel(systemImage: "questionmark") }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("How to play")
                 }
+                .sharedBackgroundVisibility(.hidden)
                 if host != nil && !isSolo {
-                    ToolbarSpacer(.fixed, placement: .primaryAction)
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
                             Button("End this round", systemImage: "arrow.uturn.backward") {
                                 confirmingEndRound = true
                             }
                         } label: {
-                            Label("Round options", systemImage: "ellipsis")
+                            ChromeCircleLabel(systemImage: "ellipsis")
                         }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Round options")
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 }
             }
             .sheet(isPresented: $showingRules) { RulesSheet(info: game.info) }
@@ -175,43 +179,33 @@ struct GameContainerView: View {
     }
 }
 
-/// The game container's controls in landscape: Leave, and a menu with How to play and (host) End this round, in one
-/// small interactive glass capsule with ink symbols (a cream capsule under Reduce Transparency). Fits inside
-/// `GameChrome.landscapeCorner`.
+/// The game container's controls in landscape: Leave, and a menu with How to play and (host) End this round, as two
+/// quiet 32 pt chrome circles (`ChromeCircleLabel`), each in a 44 pt hit target. Fits inside
+/// `GameChrome.landscapeCorner`; the same circles as the portrait toolbar.
 private struct LandscapeControls: View {
     let onLeave: () -> Void
     let onRules: () -> Void
     let onEndRound: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 0) {
-            Button(action: onLeave) {
-                Image(systemName: "xmark")
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
-            }
-            .accessibilityLabel("Leave")
-            Rectangle()
-                .fill(AppTheme.Line.hairline)
-                .frame(width: 1, height: 20)
-                .accessibilityHidden(true)
-            Menu {
-                Button("How to play", systemImage: "questionmark.circle", action: onRules)
-                if let onEndRound {
-                    Button("End this round", systemImage: "arrow.uturn.backward", action: onEndRound)
+        // Small merge distance: the circles sit 12 pt apart and should stay two separate circles, not blend.
+        GlassEffectContainer(spacing: AppTheme.Spacing.xxs) {
+            HStack(spacing: 0) {
+                Button(action: onLeave) { ChromeCircleLabel(systemImage: "xmark") }
+                    .accessibilityLabel("Leave")
+                Menu {
+                    Button("How to play", systemImage: "questionmark.circle", action: onRules)
+                    if let onEndRound {
+                        Button("End this round", systemImage: "arrow.uturn.backward", action: onEndRound)
+                    }
+                } label: {
+                    ChromeCircleLabel(systemImage: "ellipsis")
                 }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: 44, height: 44)
-                    .contentShape(.rect)
+                .menuStyle(.button)
+                .accessibilityLabel("Game options")
             }
-            .accessibilityLabel("Game options")
+            .buttonStyle(.plain)
         }
-        .font(.body.weight(.bold))
-        .foregroundStyle(AppTheme.Ink.primary)
-        .buttonStyle(.plain)
-        .padding(.horizontal, AppTheme.Spacing.xxs)
-        .hudGlass(interactive: true)
     }
 }
 

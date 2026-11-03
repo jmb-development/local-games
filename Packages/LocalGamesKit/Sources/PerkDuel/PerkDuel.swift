@@ -55,6 +55,10 @@ public enum PerkDuel: GameDefinition {
         public static let splitDamage: Double = 0.6
         public static let splitRadius: Double = 0.8
         public static let homingRange: Double = 190
+        /// How much further a flick reaches on the wide table than on the old portrait one (380 / 330). Perk
+        /// ranges that are about finding or reaching a rival (not the size of an effect round a figure) are
+        /// written as their old value times this, so they keep the same share of a fight's distance.
+        public static let reachScale: Double = (shotSpeed * shotLife) / (300 * 1.1)
 
         // Pace for the wide table (840 x 480 for two): a little quicker on foot and a longer flick than on the
         // old portrait table, so rivals still find each other within a few seconds of the start.

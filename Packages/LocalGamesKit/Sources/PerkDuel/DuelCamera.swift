@@ -17,7 +17,9 @@ public struct DuelCamera: Hashable, Sendable {
     /// How far past the cloth's edge the view may go, in table units (the wooden table shows there).
     public static let edgeMargin: Double = 28
     /// How far ahead of my figure the view looks while I aim, and while I only walk (table units, at full push).
-    public static let aimLead: Double = 90
+    /// The aim lead is large enough that, on the smallest landscape phone, the end of a plain flick's guide
+    /// (`Stats.reach`, about 380) stays on screen while aiming sideways.
+    public static let aimLead: Double = 120
     public static let moveLead: Double = 60
     /// How quickly the view catches up (per second; about 0.2 s to cover most of a gap).
     public static let stiffness: Double = 6
@@ -109,6 +111,28 @@ public struct DuelCamera: Hashable, Sendable {
         let ty = abs(d.y) > 1e-9 ? hy / abs(d.y) : .infinity
         let t = min(tx, ty, 1)
         return (c + d * t, d.angle)
+    }
+
+    /// An edge marker of `radius` points at `p`, moved off the HUD's `keepOut` boxes (screen points): it slides
+    /// along the screen's edge (or in from it) to the nearest spot clear of every box, staying inside `bounds`.
+    /// Unchanged when it already overlaps none; when no clear spot exists it stays where it was.
+    public static func avoiding(_ p: Vec2, radius: Double, keepOut: [AABB], bounds: AABB) -> Vec2 {
+        guard p.isFinite, !keepOut.isEmpty else { return p }
+        let boxes = keepOut.map { AABB(min: $0.min - Vec2(radius, radius), max: $0.max + Vec2(radius, radius)) }
+        func inside(_ q: Vec2, _ b: AABB) -> Bool { q.x > b.min.x && q.x < b.max.x && q.y > b.min.y && q.y < b.max.y }
+        func clear(_ q: Vec2) -> Bool { !boxes.contains { inside(q, $0) } }
+        func inBounds(_ q: Vec2) -> Bool {
+            q.x >= bounds.min.x - 1e-9 && q.x <= bounds.max.x + 1e-9 && q.y >= bounds.min.y - 1e-9 && q.y <= bounds.max.y + 1e-9
+        }
+        if clear(p) { return p }
+        // Candidate spots: just past each side of every box, on the marker's row or column.
+        var candidates: [Vec2] = []
+        for b in boxes {
+            candidates += [Vec2(b.min.x, p.y), Vec2(b.max.x, p.y), Vec2(p.x, b.min.y), Vec2(p.x, b.max.y)]
+        }
+        let best = candidates.filter { inBounds($0) && clear($0) }
+            .min { $0.distanceSquared(to: p) < $1.distanceSquared(to: p) }
+        return best ?? p
     }
 }
 

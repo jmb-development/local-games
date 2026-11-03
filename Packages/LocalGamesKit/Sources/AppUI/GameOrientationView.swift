@@ -42,10 +42,15 @@ public extension EnvironmentValues {
 
 /// Layout facts about the game container's own controls.
 public enum GameChrome {
-    /// In landscape the container's controls (Leave, and a menu with How to play / End this round) float in a
-    /// glass capsule at the top-leading corner of the safe area. Keep important game UI out of this rectangle,
-    /// measured from the safe area's top-leading corner.
-    public static let landscapeCorner = CGSize(width: 120, height: 60)
+    /// Gap between the safe area's top-leading corner and the controls' 44 pt hit targets.
+    public static let cornerInset: CGFloat = 2
+
+    /// In landscape the container's controls (Leave, and a menu with How to play / End this round) float as two
+    /// quiet 32 pt glass circles, each centred in a 44 pt hit target, at the top-leading corner of the safe area.
+    /// Keep important game UI out of this rectangle, measured from the safe area's top-leading corner
+    /// (2 + 44 + 44 = 90 wide, 2 + 44 = 46 tall, plus a 2 pt margin).
+    public static let landscapeCorner = CGSize(width: cornerInset + 2 * AppTheme.HUD.hitTarget + 2,
+                                               height: cornerInset + AppTheme.HUD.hitTarget + 2)
 }
 
 // MARK: Applying it (app shell)

@@ -84,9 +84,7 @@ struct LobbyView: View {
         .navigationTitle(lobby.sessionName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Leave", systemImage: "xmark") { confirmingLeave = true }
-            }
+            ChromeLeaveToolbarItem { confirmingLeave = true }
         }
         .safeAreaBar(edge: .bottom) { actionBar }
         .sheet(isPresented: $pickingGame) {

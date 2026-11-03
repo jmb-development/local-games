@@ -18,51 +18,55 @@ struct RaceSetupView: View {
     var body: some View {
         let view = context.publicView
         let myVote = view.vote(of: context.me)
-        HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
-            ScrollView {
-                VStack(spacing: AppTheme.Spacing.m) {
-                    header(view)
-                    Picker("Race type", selection: $showCups) {
-                        Text("Cup").tag(true)
-                        Text("Single race").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                    if showCups {
-                        Text("Four races in a row. Points for every finish, most points wins the cup.")
-                            .textRole(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: AppTheme.Spacing.s)],
-                                  spacing: AppTheme.Spacing.s) {
-                            ForEach(RaceCups.all) { cup in
-                                CupChoiceCard(cup: cup, voters: voters(for: .cup(cup.id), in: view),
-                                              isMine: myVote == .cup(cup.id), tint: myTint) {
-                                    context.send(.choose(.cup(cup.id)))
+        GeometryReader { geo in
+            // The garage takes a bit under half the width (narrower on a small phone, so the vote list keeps room).
+            let garageWidth = min(330, max(300, geo.size.width * 0.46))
+            HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
+                ScrollView {
+                    VStack(spacing: AppTheme.Spacing.m) {
+                        header(view)
+                        Picker("Race type", selection: $showCups) {
+                            Text("Cup").tag(true)
+                            Text("Single race").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        if showCups {
+                            Text("Four races in a row. Points for every finish, most points wins the cup.")
+                                .textRole(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: AppTheme.Spacing.s)],
+                                      spacing: AppTheme.Spacing.s) {
+                                ForEach(RaceCups.all) { cup in
+                                    CupChoiceCard(cup: cup, voters: voters(for: .cup(cup.id), in: view),
+                                                  isMine: myVote == .cup(cup.id), tint: myTint) {
+                                        context.send(.choose(.cup(cup.id)))
+                                    }
                                 }
                             }
+                        } else {
+                            singleRaceList(view, myVote: myVote)
                         }
-                    } else {
-                        singleRaceList(view, myVote: myVote)
                     }
+                    .padding(.bottom, AppTheme.Spacing.l)
                 }
-                .padding(.bottom, AppTheme.Spacing.l)
-            }
-            .scrollIndicators(.hidden)
-            .safeAreaInset(edge: .bottom) { waitingBar(view, myVote: myVote) }
+                .scrollIndicators(.hidden)
+                .safeAreaInset(edge: .bottom) { waitingBar(view, myVote: myVote) }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                    Label("Garage", systemImage: "wrench.and.screwdriver.fill")
-                        .textRole(.cardTitle)
-                    KartGarage(context: context, savedBuild: $savedBuild)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                        Label("Garage", systemImage: "wrench.and.screwdriver.fill")
+                            .textRole(.cardTitle)
+                        KartGarage(context: context, savedBuild: $savedBuild)
+                    }
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .padding(AppTheme.Spacing.m)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .cardSurface()
+                    .padding(.vertical, AppTheme.Spacing.xs)
                 }
-                .foregroundStyle(AppTheme.Ink.primary)
-                .padding(AppTheme.Spacing.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .cardSurface()
-                .padding(.vertical, AppTheme.Spacing.xs)
+                .scrollIndicators(.hidden)
+                .frame(width: garageWidth)
             }
-            .scrollIndicators(.hidden)
-            .frame(width: 330)
         }
         .padding(.horizontal, AppTheme.Spacing.s)
         .fontDesign(.rounded)
@@ -77,20 +81,23 @@ struct RaceSetupView: View {
     // MARK: Pieces
 
     private func header(_ view: Racing.PublicView) -> some View {
-        HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
-            VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
                 Text(context.isSolo ? "Pick your race" : "Vote for a race")
                     .textRole(.display)
                     .foregroundStyle(AppTheme.Ink.primary)
-                Text(context.isSolo ? "Tap a cup or a track to start" : "Most votes wins. Tap again to change your mind.")
-                    .textRole(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Spacer(minLength: 8)
+                CountdownRing(remaining: view.countdown, total: timerTotal(view), size: 44, tint: myTint)
             }
-            Spacer(minLength: 8)
-            CountdownRing(remaining: view.countdown, total: timerTotal(view), size: 44, tint: myTint)
+            // Clear of the Leave capsule in the top-leading corner; the line under it has the full width.
+            .padding(.leading, GameChrome.landscapeCorner.width)
+            .frame(minHeight: GameChrome.landscapeCorner.height)
+            Text(context.isSolo ? "Tap a cup or a track to start" : "Most votes wins. Tap again to change your mind.")
+                .textRole(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        // Clear of the Leave capsule in the top-leading corner.
-        .padding(.leading, GameChrome.landscapeCorner.width)
-        .frame(minHeight: GameChrome.landscapeCorner.height)
         .padding(.top, AppTheme.Spacing.xs)
     }
 

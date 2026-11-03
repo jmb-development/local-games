@@ -18,7 +18,7 @@ struct EggTimerView: View {
 
     var body: some View {
         let stopped = stoppedAt ?? mine?.value
-        VStack(spacing: 22) {
+        VStack(spacing: 16) {
             DoneStrip(ids: everyone, done: Set(view.stopped), players: players, me: me)
             VStack(spacing: 4) {
                 Text("Stop at exactly")
@@ -27,6 +27,8 @@ struct EggTimerView: View {
                 Text(String(format: "%.2f s", view.target))
                     .font(.system(size: 52, weight: .black))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
             TimelineView(.animation) { _ in
                 let t = stopped ?? clock.elapsed()
@@ -38,6 +40,9 @@ struct EggTimerView: View {
                     Text(String(format: "%.2f", t))
                         .font(.system(size: 64, weight: .black))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .padding(.horizontal, 16)
                         .foregroundStyle(.black.opacity(0.8))
                         .blur(radius: hidden ? 14 : 0)
                         .opacity(hidden ? 0.25 : 1)
@@ -47,12 +52,16 @@ struct EggTimerView: View {
                             .foregroundStyle(.black.opacity(0.6))
                     }
                 }
-                .frame(width: 230, height: 230)
+                // Up to 230 pt, shrinking on short phones (375 x 667) so the Stop button stays on screen.
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: 230, maxHeight: 230)
                 .animation(.easeInOut(duration: 0.4), value: hidden)
             }
             if let stopped {
                 Text(String(format: "You stopped at %.2f s", stopped))
                     .font(.title2.weight(.heavy))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
                     .glassEffect(.regular, in: .capsule)

@@ -53,7 +53,7 @@ final class FootballTests: XCTestCase {
         XCTAssertEqual(F.info.title, "Table Kickabout")
         XCTAssertEqual(F.info.tickRate, 30)
         XCTAssertTrue(F.info.sendsViewsUnreliably)
-        XCTAssertFalse(F.info.sendsActionsUnreliably)
+        XCTAssertTrue(F.info.sendsActionsUnreliably, "the stick and press counts go unreliably (no head-of-line stalls)")
         XCTAssertEqual(F.info.maxPlayers, 4)
         XCTAssertFalse(GameCategory.allCases.map(\.symbol).contains(F.info.symbol))
         XCTAssertFalse(F.info.rules.isEmpty)
@@ -518,7 +518,10 @@ final class FootballTests: XCTestCase {
         XCTAssertEqual(try GameCoding.decode(F.PublicView.self, from: GameCoding.encode(pub)), pub)
         let priv = sim.privateView(for: sim[0])
         XCTAssertEqual(try GameCoding.decode(F.PrivateView.self, from: GameCoding.encode(priv)), priv)
-        for action: F.Action in [.input(x: 0.5, y: -0.25, seq: 3), .pass, .tackle, .switchPlayer, .shootStart,
+        for action: F.Action in [.input(x: 0.5, y: -0.25, seq: 3),
+                                 .input(x: 0, y: 1, seq: 4, buttons: F.Buttons(pass: 2, tackle: 1, swap: 0, shots: 3,
+                                                                              held: true, u: 0.2, v: -0.3)),
+                                 .pass, .tackle, .switchPlayer, .shootStart,
                                  .aim(u: 0.2, v: -0.4), .shoot(u: -1, v: 0.5)] {
             XCTAssertEqual(try GameCoding.decode(F.Action.self, from: GameCoding.encode(action)), action)
         }

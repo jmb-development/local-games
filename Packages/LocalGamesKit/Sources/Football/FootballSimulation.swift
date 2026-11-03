@@ -17,14 +17,21 @@ enum FootballSimulation {
     static func apply(_ action: F.Action, controller c: Int, to s: inout State) throws -> [GameEffect] {
         let me = s.controllers[c]
         switch action {
-        case let .input(x, y, seq):
+        case let .input(x, y, seq, buttons):
             guard x.isFinite, y.isFinite else { throw GameError("Those controls didn't make sense") }
             guard seq >= 0 else { throw GameError("Those controls arrived scrambled") }
+            if let b = buttons {
+                guard b.pass >= 0, b.tackle >= 0, b.swap >= 0, b.shots >= 0,
+                      b.u?.isFinite ?? true, b.v?.isFinite ?? true else {
+                    throw GameError("Those controls arrived scrambled")
+                }
+            }
             if F.isStale(seq: seq, last: me.lastSeq) { return [] }
             s.controllers[c].stick = F.clampedStick(x, y)
             s.controllers[c].inputAge = 0
             if seq != 0 { s.controllers[c].lastSeq = seq }
-            return []
+            guard let buttons else { return [] }
+            return applyButtons(buttons, controller: c, to: &s)
 
         case let .aim(u, v), let .shoot(u, v):
             guard u.isFinite, v.isFinite else { throw GameError("That aim didn't make sense") }
@@ -66,15 +73,70 @@ enum FootballSimulation {
 
         case .tackle:
             guard s.phase == .play, let f = me.figure else { return [] }
-            return startLunge(&s, figure: f, stick: me.stick)
+            return startLunge(&s, figure: f, stick: me.stick, assist: true)
         }
     }
 
-    /// Starts a tackle lunge for `f` (toward the stick when held, else where it faces). Ignored when busy.
-    static func startLunge(_ s: inout State, figure f: Int, stick: Vec2) -> [GameEffect] {
+    /// The heading from `f` to an opposing carrier within `tackleAssistRange` and `tackleAssistAngle` of `aim`
+    /// (leading them a little), or nil.
+    static func tackleTarget(_ s: State, figure f: Int, aim: Double) -> Double? {
+        guard let owner = s.ball.owner, F.team(ofFigure: owner) != F.team(ofFigure: f) else { return nil }
+        let carrier = s.figures[owner]
+        return FootballPhysics.assistedLunge(from: s.figures[f].position, aim: aim, carrier: carrier.position,
+                                             carrierVelocity: carrier.velocity)
+    }
+
+    /// Acts on the press counts that rose since the last input (each button at most once per input), then
+    /// follows the Shoot hold: the aim while it is held, the shot when it is let go. A count that went down (a
+    /// restarted phone) is taken as is without acting. Presses that don't apply right now are used up quietly.
+    static func applyButtons(_ b: F.Buttons, controller c: Int, to s: inout State) -> [GameEffect] {
+        let old = s.controllers[c].presses
+        s.controllers[c].presses = b
+        guard let old else {
+            // The first counts from this phone. A single press is a lost first packet: act on it. More than that
+            // is a phone carrying counts over from an earlier match (a rematch): take them without acting.
+            guard b.total <= 1 else { return [] }
+            return applyRises(b, since: F.Buttons(), controller: c, to: &s)
+        }
+        return applyRises(b, since: old, controller: c, to: &s)
+    }
+
+    private static func applyRises(_ b: F.Buttons, since old: F.Buttons, controller c: Int,
+                                   to s: inout State) -> [GameEffect] {
+        var effects: [GameEffect] = []
+        func run(_ action: F.Action) {
+            if let more = try? apply(action, controller: c, to: &s) { effects += more }
+        }
+        if b.swap > old.swap { run(.switchPlayer) }
+        if b.tackle > old.tackle { run(.tackle) }
+        if b.pass > old.pass { run(.pass) }
+        let u = b.u ?? FootballAimPad.start.x, v = b.v ?? FootballAimPad.start.y
+        if b.shots > old.shots {
+            run(.shootStart)
+            if b.isHeld {
+                run(.aim(u: u, v: v))
+            } else {
+                run(.shoot(u: u, v: v))   // pressed and let go between two inputs: a quick shot
+            }
+        } else if b.shots == old.shots, s.aim?.player == s.controllers[c].id {
+            if b.isHeld {
+                if b.u != nil || b.v != nil { run(.aim(u: u, v: v)) }
+            } else if old.isHeld {
+                run(.shoot(u: u, v: v))
+            }
+        }
+        return effects
+    }
+
+    /// Starts a tackle lunge for `f` (toward the stick when held, else where it faces). Ignored when busy. With
+    /// `assist`, a lunge aimed roughly at a nearby opposing carrier goes straight at them.
+    static func startLunge(_ s: inout State, figure f: Int, stick: Vec2, assist: Bool = false) -> [GameEffect] {
         let fig = s.figures[f]
         guard s.ball.owner != f, !fig.isBusy, fig.tackleCooldown <= 0 else { return [] }
         if stick.length > FootballPhysics.steerThreshold { s.figures[f].facing = stick.angle }
+        if assist, let target = tackleTarget(s, figure: f, aim: s.figures[f].facing) {
+            s.figures[f].facing = target
+        }
         s.figures[f].lunge = F.lungeSeconds
         s.figures[f].lungeWon = false
         s.figures[f].velocity = Vec2(angle: s.figures[f].facing) * F.lungeSpeed
@@ -83,19 +145,22 @@ enum FootballSimulation {
 
     // MARK: Kicks
 
-    /// Passes from `f` to its teammate when it is within the cone of where `f` faces (aiming a little ahead of
-    /// them), else straight ahead. Control follows the ball to a computer-run teammate.
+    /// Passes from `f` to its teammate (aiming a little ahead of them) when the stick is at rest or the teammate
+    /// is within the cone of where it points, else straight that way. Control follows the ball to a computer-run
+    /// teammate.
     static func pass(_ s: inout State, from f: Int, kicker: PlayerID?, stick: Vec2) {
         let fig = s.figures[f]
         let mate = F.teammate(of: f)
         var facing = fig.facing
-        if stick.length > 0.3 { facing = stick.angle }
+        let steering = stick.length > F.passAimStick
+        if steering { facing = stick.angle }
         let from = s.ball.position
         let lead = s.figures[mate].position + s.figures[mate].velocity * 0.3
         let toMate = lead - from
         let dir: Vec2
         let distance: Double
-        if toMate.length > 1, abs(AngleMath.shortestDifference(from: facing, to: toMate.angle)) < F.passCone {
+        if toMate.length > 1,
+           !steering || abs(AngleMath.shortestDifference(from: facing, to: toMate.angle)) < F.passCone {
             dir = toMate.normalized
             distance = toMate.length
         } else {
@@ -138,7 +203,7 @@ enum FootballSimulation {
         endSlowmo(&s, aim: aim)
     }
 
-    /// The ball's target for an aim (`u` to the shooter's right, `v` up, 1 = the rim) at the mug `team` attacks:
+    /// The ball's target for an aim (`u` to the shooter's right, `v` up, 1 = the rim) at the goal `team` attacks:
     /// a point on the goal line and the height of the ball's bottom there.
     static func shotTarget(team: Int, u: Double, v: Double) -> (point: Vec2, z: Double) {
         let sign = F.attackSign(team: team)
@@ -214,6 +279,7 @@ enum FootballSimulation {
             if t == team {
                 s.ball = F.Ball()
                 s.ball.owner = front
+                s.carried = 0
                 s.ball.position = FootballPhysics.dribbleSpot(position: frontSpot, facing: s.figures[front].facing)
             }
         }
@@ -255,7 +321,7 @@ enum FootballSimulation {
         if c.slowCooldown > 0 { c.slowCooldown -= 1 }
     }
 
-    /// The ball rolls to a stop inside the mug during the goal card.
+    /// The ball rolls to a stop inside the goal during the goal card.
     static func settleBallInNet(_ s: inout State) {
         let sign: Double = s.ball.position.x > 0 ? 1 : -1
         let back = F.halfLength + 50
@@ -422,6 +488,7 @@ enum FootballSimulation {
             if s.ball.noGrabLeft == 0 { s.ball.noGrabFigure = nil }
         }
         if let owner = s.ball.owner {
+            s.carried += h
             let fig = s.figures[owner]
             s.ball.position = FootballPhysics.dribbleSpot(position: fig.position, facing: fig.facing)
             s.ball.velocity = fig.velocity
@@ -474,6 +541,7 @@ enum FootballSimulation {
     /// switches to it (you always run the figurine with the ball).
     static func gainPossession(_ s: inout State, figure f: Int) {
         s.ball.owner = f
+        s.carried = 0
         s.ball.z = 0
         s.ball.vz = 0
         s.ball.isShot = false

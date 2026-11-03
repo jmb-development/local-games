@@ -107,6 +107,20 @@ private struct ReconnectingOverlay: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // Over a landscape game (375 pt tall) with large text the card can be taller than the screen: scroll then.
+        ViewThatFits(in: .vertical) {
+            card
+            ScrollView { card }.scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // A warm scrim, never black.
+        .background(KitchenPalette.contact.color.opacity(0.35))
+        .contentShape(.rect)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private var card: some View {
         VStack(spacing: AppTheme.Spacing.m) {
             Image(systemName: "wifi.exclamationmark")
                 .font(.system(size: 28, weight: .semibold))
@@ -129,13 +143,8 @@ private struct ReconnectingOverlay: View {
         .padding(AppTheme.Spacing.xl)
         .frame(maxWidth: 360)
         .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
-        .padding(AppTheme.Spacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // A warm scrim, never black.
-        .background(KitchenPalette.contact.color.opacity(0.35))
-        .contentShape(.rect)
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
+        .padding(AppTheme.Spacing.m)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -208,6 +217,16 @@ private struct DisconnectedView: View {
     let onClose: () -> Void
 
     var body: some View {
+        // Scrolls only when large text makes it taller than the screen.
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }.scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AppBackground() }
+    }
+
+    private var content: some View {
         VStack(spacing: AppTheme.Spacing.m) {
             SaucerTile(systemImage: ending.symbol, tint: AppTheme.Ink.secondary, size: 88)
             VStack(spacing: AppTheme.Spacing.xs) {
@@ -231,8 +250,6 @@ private struct DisconnectedView: View {
             .padding(.top, AppTheme.Spacing.xs)
         }
         .padding(AppTheme.Spacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { AppBackground() }
     }
 }
 #endif

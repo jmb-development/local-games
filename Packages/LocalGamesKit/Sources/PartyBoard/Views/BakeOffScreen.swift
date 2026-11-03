@@ -50,6 +50,8 @@ struct BakeOffScreen: View {
             }
             Text(bake?.isGrand == true ? "Grand Bake-off" : "Bake-off")
                 .font(.system(size: 36, weight: .black))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
             Text(bake?.isGrand == true
                  ? "Two Golden Spoons! Highest secret bid wins. Only the winner pays."
                  : "One Golden Spoon. Highest secret bid wins. Only the winner pays.")

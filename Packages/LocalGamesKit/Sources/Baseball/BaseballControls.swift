@@ -189,7 +189,7 @@ struct PitchingControls: View {
                         thrown += 1
                         onThrow()
                     } label: {
-                        Label(client.aimTarget == nil ? "Tap the zone to aim" : "Throw", systemImage: "hand.raised.fill")
+                        Label(client.aimTarget == nil ? "Tap to aim" : "Throw", systemImage: "hand.raised.fill")
                     }
                     .buttonStyle(.bigPrimary(tint: SpoonBallColors.team(client.view?.pitchingTeam ?? 0)))
                     .frame(width: pad)

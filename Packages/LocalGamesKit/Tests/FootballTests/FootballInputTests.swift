@@ -1,0 +1,305 @@
+import XCTest
+import GameCore
+import RealtimeKit
+@testable import Football
+
+/// Press counts on the input, the forgiving pass and tackle, the tackle wait, and the phone-side sending,
+/// prediction and smoothing.
+final class FootballInputTests: XCTestCase {
+    typealias F = Football
+
+    func players(_ n: Int) -> [PlayerInfo] {
+        (0..<n).map { PlayerInfo(id: PlayerID("p\($0)"), name: "Player \($0)") }
+    }
+
+    func id(_ i: Int) -> PlayerID { PlayerID("p\(i)") }
+
+    func playing(_ n: Int = 2, seed: UInt64 = 7) -> F.State {
+        var s = F.initialState(players: players(n), seed: seed)
+        FootballSimulation.setUpKickoff(&s, team: 0)
+        s.phase = .play
+        s.phaseSteps = 0
+        return s
+    }
+
+    func tick(_ s: inout F.State, _ steps: Int = 1) throws {
+        for _ in 0..<steps { _ = try F.reduce(&s, .tick(elapsed: F.dt)) }
+    }
+
+    func send(_ s: inout F.State, _ action: F.Action, as player: PlayerID) throws {
+        _ = try F.reduce(&s, .action(action, from: player))
+    }
+
+    func clearBoard(_ s: inout F.State, ball: Vec2) {
+        let corners = [Vec2(-250, -140), Vec2(-250, 140), Vec2(250, -140), Vec2(250, 140)]
+        for f in 0..<4 { s.figures[f] = F.Figure(position: corners[f], facing: 0) }
+        s.ball = F.Ball()
+        s.ball.position = ball
+    }
+
+    /// p0 on figurine 0 with the ball at the centre, teammate (computer) at `mate`.
+    func carrying(mate: Vec2, facing: Double = 0) throws -> F.State {
+        var s = playing()
+        clearBoard(&s, ball: .zero)
+        s.figures[0] = F.Figure(position: Vec2(-26, 0), facing: facing)
+        s.figures[1] = F.Figure(position: mate, facing: 0)
+        s.ball.owner = 0
+        s.controllers[0].figure = 0
+        try tick(&s)
+        return s
+    }
+
+    // MARK: Press counts
+
+    func testPassCountFiresOnceAndALostPacketOnlyDelaysIt() throws {
+        var s = try carrying(mate: Vec2(120, 60))
+        // The press packet (seq 1) was lost; the next input repeats the count.
+        try send(&s, .input(x: 0, y: 0, seq: 2, buttons: F.Buttons(pass: 1)), as: id(0))
+        XCTAssertNil(s.ball.owner, "the pass went")
+        XCTAssertEqual(s.controllers[0].figure, 1, "control follows the pass")
+        for _ in 0..<40 where s.ball.owner == nil { try tick(&s) }
+        XCTAssertEqual(s.ball.owner, 1)
+        // The same count again (a heartbeat) does nothing.
+        try send(&s, .input(x: 0, y: 0, seq: 3, buttons: F.Buttons(pass: 1)), as: id(0))
+        XCTAssertEqual(s.ball.owner, 1)
+        XCTAssertEqual(F.privateView(s, for: id(0)).presses, 1)
+    }
+
+    func testLateCopyOfAnInputIsIgnoredWithItsCounts() throws {
+        var s = try carrying(mate: Vec2(120, 60))
+        try send(&s, .input(x: 0, y: 0, seq: 5, buttons: F.Buttons()), as: id(0))
+        let before = s
+        try send(&s, .input(x: 1, y: 0, seq: 4, buttons: F.Buttons(pass: 1)), as: id(0))
+        XCTAssertEqual(s, before)
+    }
+
+    func testRestartedPhoneCountsAreTakenWithoutActing() throws {
+        var s = try carrying(mate: Vec2(120, 60))
+        s.controllers[0].presses = F.Buttons(pass: 7, tackle: 3)
+        s.controllers[0].lastSeq = 500
+        try send(&s, .input(x: 0, y: 0, seq: 1, buttons: F.Buttons(pass: 0)), as: id(0))
+        XCTAssertEqual(s.ball.owner, 0, "no pass from the restart")
+        try send(&s, .input(x: 0, y: 0, seq: 2, buttons: F.Buttons(pass: 1)), as: id(0))
+        XCTAssertNil(s.ball.owner, "the restarted phone's first press works")
+    }
+
+    func testCountsCarriedOverFromAnEarlierMatchDoNotAct() throws {
+        var s = try carrying(mate: Vec2(120, 60))
+        XCTAssertNil(s.controllers[0].presses)
+        // A rematch: the phone's counts run on from the last match; the host has never seen any.
+        try send(&s, .input(x: 0, y: 0, seq: 1, buttons: F.Buttons(pass: 4, tackle: 2, swap: 1, shots: 3)), as: id(0))
+        XCTAssertEqual(s.ball.owner, 0, "no pass, shot or switch from old counts")
+        XCTAssertEqual(s.controllers[0].figure, 0)
+        XCTAssertNil(s.aim)
+        try send(&s, .input(x: 0, y: 0, seq: 2, buttons: F.Buttons(pass: 5, tackle: 2, swap: 1, shots: 3)), as: id(0))
+        XCTAssertNil(s.ball.owner, "the next press works")
+    }
+
+    func testTackleWaitRunsOnWithoutAJumpAfterAWhiff() throws {
+        var s = playing()
+        clearBoard(&s, ball: Vec2(-200, 0))
+        s.figures[2] = F.Figure(position: Vec2(100, 0), facing: 0)
+        s.controllers[1].figure = 2
+        try send(&s, .tackle, as: id(1))
+        var last = try XCTUnwrap(F.privateView(s, for: id(1)).tackleIn)
+        for _ in 0..<40 {
+            try tick(&s)
+            guard let now = F.privateView(s, for: id(1)).tackleIn else { break }
+            XCTAssertLessThanOrEqual(now, last + 0.011, "the wait only runs down")
+            last = now
+        }
+    }
+
+    func testBadCountsAreRejectedBeforeAnythingChanges() throws {
+        var s = try carrying(mate: Vec2(120, 60))
+        let before = s
+        XCTAssertThrowsError(try send(&s, .input(x: 1, y: 0, seq: 1, buttons: F.Buttons(pass: -1)), as: id(0)))
+        XCTAssertThrowsError(try send(&s, .input(x: 1, y: 0, seq: 1, buttons: F.Buttons(shots: 1, held: true, u: .nan)),
+                                      as: id(0)))
+        XCTAssertEqual(s, before)
+    }
+
+    func testShootHoldAimsThenFiresOnLetGo() throws {
+        var s = try carrying(mate: Vec2(-200, 100))
+        try send(&s, .input(x: 0, y: 0, seq: 1, buttons: F.Buttons(shots: 1, held: true, u: 0, v: -0.25)), as: id(0))
+        XCTAssertEqual(s.aim?.figure, 0)
+        try tick(&s, 6)
+        try send(&s, .input(x: 0, y: 0, seq: 2, buttons: F.Buttons(shots: 1, held: true, u: 0.4, v: -0.1)), as: id(0))
+        XCTAssertEqual(s.aim?.u ?? 0, 0.4, accuracy: 1e-9)
+        try send(&s, .input(x: 0, y: 0, seq: 3, buttons: F.Buttons(shots: 1, u: 0.4, v: -0.1)), as: id(0))
+        XCTAssertNil(s.aim)
+        XCTAssertNil(s.ball.owner)
+        XCTAssertTrue(s.ball.isShot)
+        XCTAssertGreaterThan(s.ball.velocity.x, 0, "shot toward the far mug")
+    }
+
+    func testQuickShootTapBetweenTwoInputsStillShoots() throws {
+        var s = try carrying(mate: Vec2(-200, 100))
+        try send(&s, .input(x: 0, y: 0, seq: 1, buttons: F.Buttons(shots: 1, u: 0, v: -0.25)), as: id(0))
+        XCTAssertNil(s.aim)
+        XCTAssertNil(s.ball.owner)
+        XCTAssertTrue(s.ball.isShot)
+    }
+
+    // MARK: Forgiving pass and tackle
+
+    func testPassWithTheStickAtRestFindsTheTeammateBehind() throws {
+        var s = try carrying(mate: Vec2(-150, -40), facing: 0)
+        try send(&s, .pass, as: id(0))
+        XCTAssertNil(s.ball.owner)
+        let toMate = (s.figures[1].position - s.ball.position).normalized
+        XCTAssertGreaterThan(s.ball.velocity.normalized.dot(toMate), 0.9)
+    }
+
+    func testPassSteeredAwayFromTheTeammateGoesIntoSpace() throws {
+        var s = try carrying(mate: Vec2(-150, -40), facing: 0)
+        try send(&s, .input(x: 1, y: 0, seq: 1), as: id(0))
+        try send(&s, .pass, as: id(0))
+        XCTAssertGreaterThan(s.ball.velocity.normalized.x, 0.9, "steered forward, away from the teammate behind")
+    }
+
+    func testTackleBendsTowardANearbyCarrier() throws {
+        var s = playing()
+        clearBoard(&s, ball: .zero)
+        s.figures[0] = F.Figure(position: Vec2(0, 0), facing: 0)
+        s.ball.owner = 0
+        s.controllers[0].figure = 0
+        // The tackler aims 30 degrees off the carrier.
+        s.figures[2] = F.Figure(position: Vec2(70, 0), facing: .pi + 0.52)
+        s.controllers[1].figure = 2
+        try tick(&s)
+        try send(&s, .tackle, as: id(1))
+        let toCarrier = (s.figures[0].position - s.figures[2].position).normalized
+        XCTAssertGreaterThan(Vec2(angle: s.figures[2].facing).dot(toCarrier), 0.97)
+        var won = false
+        for _ in 0..<12 where !won {
+            try tick(&s)
+            won = s.ball.owner != 0
+        }
+        XCTAssertTrue(won)
+    }
+
+    func testTackleFarFromTheCarrierIsNotBent() throws {
+        var s = playing()
+        clearBoard(&s, ball: .zero)
+        s.figures[0] = F.Figure(position: Vec2(0, 0), facing: 0)
+        s.ball.owner = 0
+        s.controllers[0].figure = 0
+        s.figures[2] = F.Figure(position: Vec2(200, 0), facing: .pi + 0.52)
+        s.controllers[1].figure = 2
+        try send(&s, .tackle, as: id(1))
+        XCTAssertEqual(s.figures[2].facing, .pi + 0.52, accuracy: 1e-9)
+    }
+
+    func testPrivateViewShowsTheTackleWait() throws {
+        var s = playing()
+        clearBoard(&s, ball: Vec2(-200, 0))
+        s.figures[2] = F.Figure(position: Vec2(100, 0), facing: 0)
+        s.controllers[1].figure = 2
+        XCTAssertNil(F.privateView(s, for: id(1)).tackleIn)
+        try send(&s, .tackle, as: id(1))
+        XCTAssertGreaterThan(F.privateView(s, for: id(1)).tackleIn ?? 0, F.lungeSeconds)
+        try tick(&s, 40)
+        XCTAssertNil(F.privateView(s, for: id(1)).tackleIn)
+    }
+
+    // MARK: Wire
+
+    func testOlderPhoneInputStillDecodes() throws {
+        let old = Data(#"{"input":{"x":0.5,"y":-0.25,"seq":3}}"#.utf8)
+        XCTAssertEqual(try GameCoding.decode(F.Action.self, from: old), .input(x: 0.5, y: -0.25, seq: 3))
+    }
+
+    func testInputWithCountsIsSmall() throws {
+        let a = F.Action.input(x: -0.35, y: 0.95, seq: 123456,
+                               buttons: F.Buttons(pass: 40, tackle: 55, swap: 9, shots: 30, held: true, u: -0.44, v: 0.62))
+        let size = try GameCoding.encode(a).count
+        XCTAssertLessThan(size, 140, "input is \(size) bytes")
+    }
+
+    // MARK: Phone side
+
+    func testSenderSendsPressesAtOnceAndCapsStickChanges() {
+        var sender = FootballInputSender()
+        XCTAssertNotNil(sender.action(stick: Vec2(0.5, 0), buttons: F.Buttons(), at: 0))
+        XCTAssertNil(sender.action(stick: Vec2(0.6, 0), buttons: F.Buttons(), at: 0.01), "stick changes wait a moment")
+        XCTAssertNotNil(sender.action(stick: Vec2(0.6, 0), buttons: F.Buttons(), at: 0.03))
+        XCTAssertNotNil(sender.action(stick: Vec2(0.6, 0), buttons: F.Buttons(tackle: 1), at: 0.031), "a press goes at once")
+        XCTAssertNotNil(sender.action(stick: .zero, buttons: F.Buttons(tackle: 1), at: 0.032), "letting go goes at once")
+        XCTAssertNil(sender.action(stick: .zero, buttons: F.Buttons(tackle: 1), at: 0.05))
+        XCTAssertNotNil(sender.action(stick: .zero, buttons: F.Buttons(tackle: 1), at: 0.14), "heartbeat")
+    }
+
+    func testClientCountsPressesAndOnlyAddsOneShotsForAnOlderHost() throws {
+        var sim = GameSimulator<Football>(playerCount: 2, seed: 4)
+        try sim.tick(F.dt)
+        let client = FootballClient(me: sim[0])
+        client.receive(sim.publicView(), sim.privateView(for: sim[0]), at: 0)
+        XCTAssertTrue(client.hostReadsButtons)
+        XCTAssertNil(client.press(.pass, at: 0))
+        guard case let .input(_, _, _, buttons)? = client.input(stick: .zero, at: 0) else {
+            return XCTFail("expected an input")
+        }
+        XCTAssertEqual(buttons?.pass, 1)
+        var older = sim.privateView(for: sim[0])
+        older.presses = nil
+        client.receive(sim.publicView(), older, at: 0.1)
+        XCTAssertFalse(client.hostReadsButtons)
+        XCTAssertEqual(client.press(.pass, at: 0.1), .pass)
+    }
+
+    func testTacklePressLungesOnThisPhoneAtOnce() throws {
+        var s = playing()
+        clearBoard(&s, ball: Vec2(200, 100))
+        s.figures[0] = F.Figure(position: Vec2(-60, 0), facing: 0)
+        s.controllers[0].figure = 0
+        let client = FootballClient(me: id(0))
+        var t = 0.0
+        for _ in 0..<6 {
+            t += F.dt
+            try tick(&s)
+            if let a = client.input(stick: .zero, at: t) { try send(&s, a, as: id(0)) }
+            client.receive(F.publicView(s), F.privateView(s, for: id(0)), at: t)
+        }
+        let before = try XCTUnwrap(client.frame(at: t)).view.figures[0].position
+        XCTAssertNil(client.press(.tackle, at: t))
+        let frame = try XCTUnwrap(client.frame(at: t + 0.1))
+        XCTAssertTrue(frame.view.figures[0].isLunging, "drawn lunging before the host has heard")
+        XCTAssertGreaterThan(frame.view.figures[0].position.distance(to: before), 15)
+    }
+
+    func testASecondTackleTapDoesNotRestartTheLocalLunge() {
+        var p = FigurePredictor()
+        p.record(stick: .zero, seq: 1, at: 0)
+        p.reconcile(figure: 0, position: .zero, velocity: .zero, facing: 0, carrying: false, scale: 1, at: 0)
+        p.startLunge(heading: 0, at: 0.05)
+        let first = p.lunge?.start
+        p.startLunge(heading: 1, at: 0.15)
+        XCTAssertEqual(p.lunge?.start, first)
+        XCTAssertEqual(p.lunge?.heading, 0)
+    }
+
+    func testDrawSmootherBlendsHandOversButNotTeleports() {
+        var smoother = DrawSmoother()
+        _ = smoother.draw(Vec2(0, 0), source: 0, dt: 0)
+        let handed = smoother.draw(Vec2(30, 0), source: 1, dt: 1.0 / 60)
+        XCTAssertLessThan(handed.x, 10, "a hand-over starts near where it was drawn")
+        var p = handed
+        for _ in 0..<30 { p = smoother.draw(Vec2(30, 0), source: 1, dt: 1.0 / 60) }
+        XCTAssertEqual(p.x, 30, accuracy: 0.5, "and settles within half a second")
+        let teleported = smoother.draw(Vec2(400, 0), source: 0, dt: 1.0 / 60)
+        XCTAssertEqual(teleported.x, 400, "a kickoff line-up is not smoothed")
+    }
+
+    func testLooseBallIsBroughtForwardToMyTime() throws {
+        var s = playing()
+        clearBoard(&s, ball: Vec2(-40, 0))
+        s.ball.velocity = Vec2(300, 0)
+        let client = FootballClient(me: id(0))
+        client.receive(F.publicView(s), F.privateView(s, for: id(0)), at: 1)
+        let latest = try XCTUnwrap(client.buffer.latestSnapshot)
+        let present = try XCTUnwrap(client.presentBall(latest, at: 1.05))
+        XCTAssertGreaterThan(present.position.x, -40 + 300 * 0.1, "moved on by the wait plus a round trip")
+        XCTAssertLessThan(present.position.x, -40 + 300 * FootballClient.maxBallLead + 1)
+    }
+}

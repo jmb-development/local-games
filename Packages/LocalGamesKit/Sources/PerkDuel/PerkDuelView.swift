@@ -24,6 +24,8 @@ import SwiftUI
 /// move stick bottom-left (anywhere on the left half); and bottom-right the aim stick (anywhere on the right half)
 /// with the dodge button, health and pea bowl beside it. Nothing sits in the middle of the play area except the
 /// countdown and the between-round cards, which float over everything.
+/// The sticks and buttons float over the table (no columns kept for them), and rivals' edge markers slide off
+/// every HUD group (`DuelCamera.avoiding`).
 ///
 /// Toasts (round winners, players leaving, rejected picks) and the host's haptics are shown by the app shell.
 struct PerkDuelView: View {
@@ -40,6 +42,11 @@ struct PerkDuelView: View {
     /// Times my figure has been hit (for a light haptic, only about me).
     @State private var myHits = 0
     @AppStorage("splatPack.autoFlick") private var autoFlick = false
+    /// Where the HUD groups sit (in the safe-area space `hudSpace`), so rivals' edge markers slide off them.
+    @State private var scoreBox: CGRect = .zero
+    @State private var mapBox: CGRect = .zero
+    @State private var dodgeBox: CGRect = .zero
+    private static let hudSpace = "splatPack.hud"
     private let clock = SystemClock()
 
     init(context: GameViewContext<PerkDuel>) {
@@ -83,7 +90,8 @@ struct PerkDuelView: View {
         let corner = GameChrome.landscapeCorner
         let topBand: CGFloat = corner.height + 8
         return ZStack {
-            DuelArenaView(client: client, clock: clock, me: context.me, players: context.players, safeInsets: insets)
+            DuelArenaView(client: client, clock: clock, me: context.me, players: context.players, safeInsets: insets,
+                          keepOut: markerKeepOut(insets: insets))
                 .ignoresSafeArea()
                 .accessibilityElement()
                 .accessibilityLabel(Text(accessibilitySummary(view)))
@@ -104,11 +112,13 @@ struct PerkDuelView: View {
                 Spacer(minLength: 0)
                 DuelScoreBar(view: view, me: context.me, players: context.players)
                     .allowsHitTesting(false)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.hudSpace)) } action: { scoreBox = $0 }
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: AppTheme.Spacing.xs) {
                     DuelMinimap(client: client, clock: clock, me: context.me, players: context.players)
                     AutoFlickToggle(autoFlick: $autoFlick)
                 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.hudSpace)) } action: { mapBox = $0 }
                 .frame(width: corner.width + 40, alignment: .topTrailing)
             }
             .padding(.horizontal, AppTheme.Spacing.xs)
@@ -128,6 +138,7 @@ struct PerkDuelView: View {
                 DodgeButton(wait: canRoll ? mine?.dodgeWait : 1, tint: myTint, isEnabled: fighting, action: dodge)
                     .disabled(!fighting)
             }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.hudSpace)) } action: { dodgeBox = $0 }
             .padding(.trailing, 112 + 70 + AppTheme.Spacing.s)
             .padding(.bottom, AppTheme.Spacing.m)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -138,6 +149,7 @@ struct PerkDuelView: View {
                 .padding(.top, topBand - 12)
                 .padding(.bottom, AppTheme.Spacing.xs)
         }
+        .coordinateSpace(.named(Self.hudSpace))
         .onChange(of: fighting) { _, now in
             if !now {
                 stick = .zero
@@ -145,6 +157,15 @@ struct PerkDuelView: View {
                 aimHeld = false
             }
         }
+    }
+
+    /// The HUD boxes in the canvas's own points (the canvas runs under the safe area, the HUD inside it): the app's
+    /// Leave corner, the score capsule, the minimap column and the dodge cluster.
+    private func markerKeepOut(insets: EdgeInsets) -> [CGRect] {
+        let shift = CGSize(width: insets.leading, height: insets.top)
+        let leave = CGRect(origin: .zero, size: GameChrome.landscapeCorner)
+        return ([leave] + [scoreBox, mapBox, dodgeBox].filter { !$0.isEmpty })
+            .map { $0.offsetBy(dx: shift.width, dy: shift.height) }
     }
 
     private func dodge() {

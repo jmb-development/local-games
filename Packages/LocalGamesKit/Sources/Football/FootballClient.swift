@@ -2,20 +2,68 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-/// Decides when to send the stick (phones and computer players): at once when it changes, and at least every
-/// `heartbeat` seconds otherwise (the host treats a second of silence as "hands off"). Every send carries a new
-/// `seq`. Buttons are separate (reliable) actions.
+/// Decides when to send the input (phones and computer players): at least every `heartbeat` seconds (the host
+/// treats a second of silence as "hands off"); a press, a let-go, or the stick starting or stopping at once; any
+/// other stick or aim change at most every `minInterval` (a thumb moves the stick at the screen's 60-120 Hz, which
+/// is more than the 30 Hz host can use). Every send carries a new `seq`.
 public struct FootballInputSender: Sendable {
     public static let heartbeat: Double = 0.1
+    public static let minInterval: Double = 1.0 / 40
     public static let quantum: Double = 0.05
     public static let fineQuantum: Double = 0.01
     public static let fineBelow: Double = 0.25
+    /// Aim values go out in steps of this size.
+    public static let aimQuantum: Double = 0.02
 
+    /// The gap between two sends for a plain stick or aim change (`minInterval`; the host's own phone uses one
+    /// step, since its input lands in the very next step anyway and every send makes the host re-send its views).
+    public var throttle: Double = FootballInputSender.minInterval
     public private(set) var seq = 0
     public private(set) var lastStick: Vec2?
+    public private(set) var lastButtons: Football.Buttons?
     public private(set) var lastTime: Double = -.infinity
 
     public init() {}
+
+    /// An aim value as it goes on the wire.
+    public static func wireAim(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        let m = Football.maxAim
+        let r = (min(max(value, -m), m) / aimQuantum).rounded() * aimQuantum
+        return r == 0 ? 0 : (r * 100).rounded() / 100
+    }
+
+    /// The input to send for `stick` and `buttons` at `now` (buttons nil: computer players and tests), or `nil`
+    /// when nothing needs sending yet.
+    public mutating func action(stick: Vec2, buttons: Football.Buttons?, at now: Double) -> Football.Action? {
+        let wire = Self.wireStick(stick)
+        var b = buttons
+        if var held = b {
+            if held.isHeld || held.u != nil || held.v != nil {
+                held.u = held.u.map(Self.wireAim)
+                held.v = held.v.map(Self.wireAim)
+            }
+            b = held
+        }
+        let urgent: Bool
+        if let last = lastStick {
+            let pressed = b.map { n in
+                lastButtons.map { $0.pass != n.pass || $0.tackle != n.tackle || $0.swap != n.swap
+                    || $0.shots != n.shots || $0.isHeld != n.isHeld } ?? true
+            } ?? false
+            urgent = pressed || (last == .zero) != (wire == .zero)
+        } else {
+            urgent = true
+        }
+        let changed = lastStick != wire || lastButtons != b
+        let due = now - lastTime >= Self.heartbeat
+        guard urgent || due || (changed && now - lastTime >= throttle) else { return nil }
+        lastStick = wire
+        lastButtons = b
+        lastTime = now
+        seq += 1
+        return .input(x: wire.x, y: wire.y, seq: seq, buttons: b)
+    }
 
     /// The stick as it goes on the wire: finite, length ≤ 1, quantised (finely while short).
     public static func wireStick(_ stick: Vec2) -> Vec2 {
@@ -29,7 +77,7 @@ public struct FootballInputSender: Sendable {
         return Vec2(q(s.x), q(s.y)).clamped(length: 1)
     }
 
-    /// The action to send for `stick` at `now`, or `nil` when nothing needs sending.
+    /// The stick-only input (computer players): at once when it changes, else on the heartbeat.
     public mutating func action(stick: Vec2, at now: Double) -> Football.Action? {
         let wire = Self.wireStick(stick)
         let changed = lastStick.map { $0 != wire } ?? true
@@ -129,17 +177,28 @@ public enum FootballInterpolation {
     }
 }
 
-/// Client-side prediction of the figurine I control, so the stick feels immediate over FaceTime (50-150 ms).
+/// Client-side prediction of the figurine I control, so the stick and Tackle feel immediate over FaceTime
+/// (50-150 ms).
 ///
 /// Like Bumper Pan's `PuckPredictor`: inputs are recorded with their local time; each snapshot shows my figurine
 /// as the host had it about one round trip ago, so the predictor re-runs `FootballPhysics.move` over the last RTT
-/// with the sticks held then (at the snapshot's time scale). Lunges, dizziness, charging and bumps are not
-/// predicted: while any of them is on, the snapshot is drawn as is and the prediction restarts after.
+/// with the sticks held then (at the snapshot's time scale). A Tackle press starts a local lunge at once (the host
+/// starts the same lunge when the press arrives). While the snapshot shows me dizzy or planted for a shot, the
+/// stick is ignored. Small disagreements are blended away (`offset`) rather than snapped.
 public struct FigurePredictor {
     struct Sent: Hashable, Sendable {
         var seq: Int
         var time: Double
         var stick: Vec2
+    }
+
+    /// How my figurine moves right now, from the latest snapshot.
+    public enum Motion: Sendable, Equatable {
+        case free
+        /// Dizzy, stumbling, or planted while charging a shot: no steering.
+        case planted
+        /// Lunging (a tackle).
+        case lunge
     }
 
     public static let maxLead: Double = 0.3
@@ -158,6 +217,9 @@ public struct FigurePredictor {
     public private(set) var facing: Double = 0
     public private(set) var stateTime: Double = 0
     public private(set) var offset: Vec2 = .zero
+    public private(set) var motion: Motion = .free
+    /// A lunge this phone started (local time, heading), replayed in every re-prediction while it is recent.
+    public private(set) var lunge: (start: Double, heading: Double)?
     private var lastDecay: Double?
     private var carrying = false
     private var scale: Double = 1
@@ -172,11 +234,15 @@ public struct FigurePredictor {
         velocity = .zero
         offset = .zero
         lastDecay = nil
+        lunge = nil
+        motion = .free
     }
 
     public mutating func record(stick: Vec2, seq: Int, at time: Double) {
         history.append(Sent(seq: seq, time: time, stick: stick))
-        history.removeAll { $0.time < time - Self.historySpan }
+        if let first = history.first, first.time < time - Self.historySpan {
+            history.removeAll { $0.time < time - Self.historySpan }
+        }
     }
 
     public mutating func acknowledge(_ ack: Int, at time: Double) {
@@ -185,7 +251,7 @@ public struct FigurePredictor {
             return
         }
         lastAck = ack
-        guard let sent = history.first(where: { $0.seq == ack }) else { return }
+        guard let sent = history.last(where: { $0.seq == ack }) else { return }
         rttSamples.append(time - sent.time)
         if rttSamples.count > 12 { rttSamples.removeFirst(rttSamples.count - 12) }
         rtt = min(max(rttSamples.min() ?? Self.defaultRTT, 0.01), Self.maxLead)
@@ -195,28 +261,56 @@ public struct FigurePredictor {
         history.last(where: { $0.time <= time })?.stick ?? .zero
     }
 
+    /// Real seconds a lunge lasts at the current time scale.
+    private var lungeDuration: Double { Football.lungeSeconds / max(scale, 0.05) }
+
+    /// Starts a lunge now (the Tackle press), heading `heading`. Ignored unless free to move.
+    public mutating func startLunge(heading: Double, at time: Double) {
+        guard isActive, motion == .free, heading.isFinite else { return }
+        // A second tap while the last lunge (or its cooldown) runs: the host ignores it, so this phone does too.
+        if let l = lunge, time - l.start < lungeDuration + Football.tackleCooldownSeconds / max(scale, 0.05) { return }
+        lunge = (time, heading)
+    }
+
     private func simulate(_ p: inout Vec2, _ v: inout Vec2, _ facing: inout Double, from t0: Double, to t1: Double) {
         var t = t0
         var guardSteps = 0
         while t < t1 - 1e-9, guardSteps < 64 {
             guardSteps += 1
             let step = min(Football.dt, t1 - t)
-            let s = stick(at: t)
             let h = step * scale
-            facing = FootballPhysics.turn(facing, toward: s, h: h)
-            FootballPhysics.move(position: &p, velocity: &v, stick: s, carrying: carrying, h: h)
+            if let l = lunge, t >= l.start - 1e-9, t < l.start + lungeDuration {
+                facing = l.heading
+                v = Vec2(angle: l.heading) * Football.lungeSpeed
+                p += v * h
+                FootballPhysics.keepOnBoard(&p, &v)
+                if t + step >= l.start + lungeDuration { v *= 0.3 }
+            } else if motion == .planted || motion == .lunge {
+                FootballPhysics.move(position: &p, velocity: &v, stick: .zero, carrying: carrying, h: h)
+                v *= exp(-6 * h)
+            } else {
+                let s = stick(at: t)
+                facing = FootballPhysics.turn(facing, toward: s, h: h)
+                FootballPhysics.move(position: &p, velocity: &v, stick: s, carrying: carrying, h: h)
+            }
             t += step
         }
     }
 
     /// A snapshot of my figurine (index `figure`) arrived at `time`: re-predict from it.
     public mutating func reconcile(figure: Int, position server: Vec2, velocity serverVelocity: Vec2, facing serverFacing: Double,
-                                   carrying: Bool, scale: Double, at time: Double) {
+                                   carrying: Bool, scale: Double, motion: Motion = .free, at time: Double) {
         if self.figure != figure { reset() }
         self.figure = figure
         self.carrying = carrying
         self.scale = scale
+        self.motion = motion
+        if let l = lunge, time - l.start > lungeDuration + Self.maxLead + 0.1 { lunge = nil }
         var p = server, v = serverVelocity, f = serverFacing
+        if motion == .lunge, lunge == nil {
+            // The host lunged without a local press (an older phone, or a late press): carry on its lunge.
+            lunge = (time - rtt, serverFacing)
+        }
         simulate(&p, &v, &f, from: time - rtt, to: time)
         if let old = position {
             var oldP = old, oldV = velocity, oldF = facing
@@ -248,11 +342,53 @@ public struct FigurePredictor {
         offset *= exp(-Self.correctionRate * dt)
         return (p + offset, facing)
     }
+
+    /// True while a locally started lunge is still running at `time`.
+    public func isLunging(at time: Double) -> Bool {
+        guard let l = lunge else { return false }
+        return time >= l.start && time < l.start + lungeDuration
+    }
+}
+
+/// Smooths a drawn point across a change of source (my figurine handing over between prediction and
+/// interpolation, the ball being picked up or kicked): the jump becomes an offset that fades in about 0.15 s.
+/// A real teleport (a kickoff line-up) is not smoothed.
+public struct DrawSmoother: Sendable {
+    public static let rate: Double = 16
+    public static let snapDistance: Double = 140
+
+    public private(set) var offset: Vec2 = .zero
+    private var lastDrawn: Vec2?
+    private var lastTarget: Vec2?
+    private var source: Int?
+
+    public init() {}
+
+    public mutating func reset() { self = DrawSmoother() }
+
+    /// Where to draw for `target` from `source`, `dt` seconds after the last call.
+    public mutating func draw(_ target: Vec2, source: Int, dt: Double) -> Vec2 {
+        guard target.isFinite else { return target }
+        if let previous = lastTarget, previous.distance(to: target) > FootballInterpolation.teleportDistance {
+            offset = .zero
+        } else if let old = lastDrawn, self.source != source {
+            let jump = old - target
+            offset = jump.length < Self.snapDistance ? jump : .zero
+        }
+        self.source = source
+        offset *= exp(-Self.rate * min(max(dt, 0), 0.1))
+        if offset.length < 0.05 { offset = .zero }
+        lastTarget = target
+        let out = target + offset
+        lastDrawn = out
+        return out
+    }
 }
 
 /// What to draw this frame.
 public struct FootballFrame {
-    /// Others interpolated ~100 ms behind, my figurine predicted at "now" (and the ball with it when I dribble).
+    /// Others interpolated ~100 ms behind, my figurine predicted at "now" (and the ball with it when I dribble,
+    /// or brought forward to "now" while it is loose near me).
     public var view: Football.PublicView
     /// The newest snapshot (HUD numbers that should never lag).
     public var latest: Football.PublicView
@@ -260,30 +396,72 @@ public struct FootballFrame {
     public var mine: Int?
 }
 
-/// Everything the match screen keeps between frames: the snapshot buffer, my figurine's prediction and input
-/// sending. A plain class so the 3D scene can read it every rendered frame without SwiftUI updates.
+/// Everything the match screen keeps between frames: the snapshot buffer, my figurine's prediction, the button
+/// press counts and input sending. A plain class so the 3D scene can read it every rendered frame without
+/// SwiftUI updates.
 public final class FootballClient {
+    public enum Press: Sendable { case pass, tackle, swap }
+
+    /// A loose ball within `nearBall` of my figurine is drawn fully in my (predicted) time; beyond
+    /// `nearBall + nearBallBlend` it is drawn interpolated like everything else.
+    public static let nearBall: Double = 110
+    public static let nearBallBlend: Double = 150
+    /// The furthest a loose ball is brought forward (seconds).
+    public static let maxBallLead: Double = 0.4
+
+    /// How far behind "now" a phone draws the snapshots: 100 ms covers FaceTime jitter.
+    public static let networkDelay: Double = 0.1
+    /// On the host's own phone the snapshots come straight from its own steps (no network): one step plus a
+    /// display frame of slack for the main thread is enough, so the ball and the other figurines are drawn about
+    /// 50 ms behind instead of 100.
+    public static let hostDelay: Double = Football.dt + 0.017
+
     public let me: PlayerID
-    public private(set) var buffer = SnapshotBuffer<Football.PublicView>(capacity: 32, delay: 0.1,
+    /// True on the phone that runs the match.
+    public let isHost: Bool
+    public private(set) var buffer = SnapshotBuffer<Football.PublicView>(capacity: 32, delay: FootballClient.networkDelay,
                                                                           tickInterval: Football.dt)
     public private(set) var predictor = FigurePredictor()
     public private(set) var sender = FootballInputSender()
+    public private(set) var buttons = Football.Buttons()
+    /// False once a private view shows the host doesn't read `Buttons` (an older host): the one-shot actions are
+    /// sent as well then.
+    public private(set) var hostReadsButtons = true
+    /// Seconds until my Tackle works again, as of `tackleInAt` (nil: ready).
+    public private(set) var tackleIn: Double?
+    public private(set) var tackleInAt: Double = 0
     private var latestStick: Vec2 = .zero
+    private var figureSmooth = [DrawSmoother](repeating: DrawSmoother(), count: 4)
+    private var ballSmooth = DrawSmoother()
+    private var lastFrame: Double?
+    private var latestArrival: Double = 0
 
-    public init(me: PlayerID) { self.me = me }
+    public init(me: PlayerID, isHost: Bool = false) {
+        self.me = me
+        self.isHost = isHost
+        if isHost {
+            buffer.delay = Self.hostDelay
+            sender.throttle = Football.dt
+        }
+    }
 
     public func receive(_ view: Football.PublicView, _ priv: Football.PrivateView, at time: Double) {
         if let latest = buffer.latest, view.tick < latest.tick - 300 {
             buffer.removeAll()   // a new match restarted the step counter
             predictor.reset()
+            buttons = Football.Buttons()
         }
+        hostReadsButtons = priv.presses != nil
+        tackleIn = priv.tackleIn
+        tackleInAt = time
         predictor.acknowledge(priv.ack, at: time)
         guard buffer.insert(view, tick: view.tick, receivedAt: time) else { return }
-        if view.phase == .play, let f = view.figure(controlledBy: me), !view.figures[f].isBusy,
-           !view.figures[f].isAiming {
+        latestArrival = time
+        if view.phase == .play, let f = view.figure(controlledBy: me) {
             let fig = view.figures[f]
+            let motion: FigurePredictor.Motion = fig.isLunging ? .lunge : (fig.isStunned || fig.isAiming ? .planted : .free)
             predictor.reconcile(figure: f, position: fig.position, velocity: fig.velocity, facing: fig.facing,
-                                carrying: view.ball.owner == f, scale: view.scale, at: time)
+                                carrying: view.ball.owner == f, scale: view.scale, motion: motion, at: time)
         } else {
             predictor.reset()
         }
@@ -292,13 +470,86 @@ public final class FootballClient {
     /// The action to send for the stick (world axes) held at `time`, or `nil` when nothing needs sending yet.
     public func input(stick: Vec2, at time: Double) -> Football.Action? {
         latestStick = FootballInputSender.wireStick(stick)
-        guard let action = sender.action(stick: stick, at: time) else { return nil }
+        guard let action = sender.action(stick: stick, buttons: hostReadsButtons ? buttons : nil, at: time) else {
+            return nil
+        }
         predictor.record(stick: latestStick, seq: sender.seq, at: time)
         return action
     }
 
+    /// Counts a button press. Returns the one-shot action to send as well (only for an older host); send the
+    /// next `input` at once too.
+    public func press(_ kind: Press, at time: Double) -> Football.Action? {
+        switch kind {
+        case .pass: buttons.pass += 1
+        case .tackle:
+            buttons.tackle += 1
+            startLocalLunge(at: time)
+        case .swap: buttons.swap += 1
+        }
+        guard !hostReadsButtons else { return nil }
+        switch kind {
+        case .pass: return .pass
+        case .tackle: return .tackle
+        case .swap: return .switchPlayer
+        }
+    }
+
+    /// Shoot went down with this aim. Returns the one-shot actions for an older host.
+    public func shootBegan(u: Double, v: Double) -> [Football.Action] {
+        buttons.shots += 1
+        buttons.held = true
+        buttons.u = u
+        buttons.v = v
+        return hostReadsButtons ? [] : [.shootStart, .aim(u: u, v: v)]
+    }
+
+    /// The aim moved while Shoot is held.
+    public func shootAim(u: Double, v: Double) {
+        guard buttons.isHeld else { return }
+        buttons.u = u
+        buttons.v = v
+    }
+
+    /// Shoot was let go at this aim. Returns the one-shot action for an older host.
+    public func shootEnded(u: Double, v: Double) -> Football.Action? {
+        guard buttons.isHeld else { return nil }
+        buttons.held = nil
+        buttons.u = u
+        buttons.v = v
+        return hostReadsButtons ? nil : .shoot(u: u, v: v)
+    }
+
+    /// Fraction (0…1) of the Tackle wait still to run at `time` (0: ready).
+    public func tackleWait(at time: Double) -> Double {
+        guard let wait = tackleIn else { return 0 }
+        let left = wait - (time - tackleInAt)
+        let full = Football.lungeSeconds + Football.whiffStunSeconds
+        return min(max(left / full, 0), 1)
+    }
+
+    /// My lunge starts on this phone at once, toward the stick (or where I face), bending toward a nearby
+    /// opposing carrier like the host's.
+    private func startLocalLunge(at time: Double) {
+        guard let latest = buffer.latestSnapshot, latest.phase == .play, tackleIn == nil,
+              let f = latest.figure(controlledBy: me), latest.ball.owner != f, predictor.isActive,
+              predictor.figure == f, let drawn = predictor.position else { return }
+        var heading = predictor.facing
+        if latestStick.length > FootballPhysics.steerThreshold { heading = latestStick.angle }
+        if let o = latest.ball.owner, Football.team(ofFigure: o) != Football.team(ofFigure: f), o < latest.figures.count {
+            let carrier = latest.figures[o]
+            if let assisted = FootballPhysics.assistedLunge(from: drawn, aim: heading, carrier: carrier.position,
+                                                            carrierVelocity: carrier.velocity) {
+                heading = assisted
+            }
+        }
+        predictor.startLunge(heading: heading, at: time)
+    }
+
     public func frame(at time: Double) -> FootballFrame? {
         guard let latest = buffer.latestSnapshot else { return nil }
+        let dt = min(max(time - (lastFrame ?? time), 0), 0.1)
+        lastFrame = time
         var view = buffer.sample(renderTime: time, interpolate: FootballInterpolation.interpolate) ?? latest
         view.phase = latest.phase
         view.scores = latest.scores
@@ -306,7 +557,9 @@ public final class FootballClient {
         view.lastGoal = latest.lastGoal
         view.decided = latest.decided
         view.ball.owner = latest.ball.owner
+        view.timeScale = latest.timeScale
         let mine = latest.figure(controlledBy: me)
+        var predicted: Int?
         if let f = mine, f < view.figures.count {
             view.figures[f].controller = me
             if predictor.isActive, predictor.figure == f, latest.phase == .play, let drawn = predictor.render(at: time) {
@@ -315,23 +568,52 @@ public final class FootballClient {
                 view.figures[f].vx = predictor.velocity.x
                 view.figures[f].vy = predictor.velocity.y
                 view.figures[f].facing = drawn.facing
-            } else if f < latest.figures.count {
-                view.figures[f] = latest.figures[f]
-            }
-            if view.ball.owner == f {
-                let spot = FootballPhysics.dribbleSpot(position: view.figures[f].position, facing: view.figures[f].facing)
-                view.ball.x = spot.x
-                view.ball.y = spot.y
-                view.ball.z = 0
+                if predictor.isLunging(at: time) {
+                    view.figures[f].flags = ((view.figures[f].flags ?? 0) | 2) & ~1
+                }
+                predicted = f
             }
         }
-        // A dribbled ball sits at its carrier's feet (snapshots of both may be blended differently).
-        if let o = view.ball.owner, o != mine, o < view.figures.count {
-            let spot = FootballPhysics.dribbleSpot(position: view.figures[o].position, facing: view.figures[o].facing)
-            view.ball.x = spot.x
-            view.ball.y = spot.y
+        // Smooth hand-overs between prediction and interpolation (passing hands me the other figurine).
+        for i in view.figures.indices where i < figureSmooth.count {
+            let p = figureSmooth[i].draw(view.figures[i].position, source: predicted == i ? 1 : 0, dt: dt)
+            view.figures[i].x = p.x
+            view.figures[i].y = p.y
+        }
+        // A dribbled ball sits at its carrier's feet; a loose one near me is brought forward to my time.
+        var ballTarget = view.ball.position
+        if let o = view.ball.owner, o < view.figures.count {
+            ballTarget = FootballPhysics.dribbleSpot(position: view.figures[o].position, facing: view.figures[o].facing)
             view.ball.z = 0
+        } else if latest.phase == .play, let f = predicted, let present = presentBall(latest, at: time) {
+            let d = present.position.distance(to: view.figures[f].position)
+            let w = min(max((Self.nearBall + Self.nearBallBlend - d) / Self.nearBallBlend, 0), 1)
+            if w > 0 {
+                ballTarget = view.ball.position + (present.position - view.ball.position) * w
+                view.ball.z += (present.z - view.ball.z) * w
+            }
         }
+        let ballSource = view.ball.owner.map { 1 + $0 } ?? 0
+        let drawnBall = ballSmooth.draw(ballTarget, source: ballSource, dt: dt)
+        view.ball.x = drawnBall.x
+        view.ball.y = drawnBall.y
         return FootballFrame(view: view, latest: latest, mine: mine)
+    }
+
+    /// The loose ball of the newest snapshot moved forward by the time since it arrived plus a round trip (the
+    /// time my predicted figurine is drawn at). Contacts with figurines are left to the host.
+    func presentBall(_ latest: Football.PublicView, at time: Double) -> (position: Vec2, z: Double)? {
+        guard latest.ball.owner == nil else { return nil }
+        let lead = min(max(time - latestArrival + predictor.rtt, 0), Self.maxBallLead)
+        var p = latest.ball.position, z = latest.ball.z, v = latest.ball.velocity, vz = latest.ball.vz
+        var t = 0.0
+        while t < lead - 1e-9 {
+            let step = min(Football.dt, lead - t)
+            if case .goal = FootballPhysics.moveBall(position: &p, z: &z, velocity: &v, vz: &vz, h: step * latest.scale) {
+                break
+            }
+            t += step
+        }
+        return (p, z)
     }
 }

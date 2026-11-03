@@ -71,7 +71,7 @@ extension PerkDuel.PeaPerks {
 
     static let returnSpeed = 0.85
     static let returnLife = 0.9
-    static let simmerReach: Double = 300   // px flown for the full bonus (3 × 100)
+    static let simmerReach: Double = 300   // px flown for the full bonus (3 × 100; matches the damage text)
     static let simmerGrowth = 0.4
     static let crumbSpread = 50.0 * .pi / 180
     static let steamFactor = 0.7

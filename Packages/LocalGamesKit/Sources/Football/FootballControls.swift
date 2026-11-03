@@ -7,7 +7,7 @@ import RealtimeKit
 /// Thumb controls for landscape: a floating stick anywhere on the left half (clear of the top-leading menu
 /// capsule and the scoreboard), and context buttons in the lower right. With the ball: Shoot (hold and drag to
 /// aim, release to shoot) and Pass. Without: Tackle and, when the computer runs my teammate, Switch.
-struct FootballControls: View {
+struct FootballControls: View, Equatable {
     @Binding var stick: Vec2
     let hasBall: Bool
     let canSwitch: Bool
@@ -15,14 +15,25 @@ struct FootballControls: View {
     let team: Int
     /// The shared slow motion is ready for me (Shoot shows a small badge when it is).
     let slowReady: Bool
+    /// Tackle works now (otherwise it shows a ring running down to ready).
+    let tackleReady: Bool
     let charge: FootballMatchView.ChargeState?
     let chargeFraction: () -> Double
+    /// 0…1 of the Tackle wait still to run.
+    let tackleWait: () -> Double
     let onPass: () -> Void
     let onTackle: () -> Void
     let onSwitch: () -> Void
     let onShootBegan: () -> Void
     let onShootMoved: (CGSize) -> Void
     let onShootEnded: () -> Void
+
+    /// Only the drawn state counts: the closures always call through to the same match view, so a new snapshot
+    /// with the same buttons doesn't redraw the controls.
+    static func == (a: FootballControls, b: FootballControls) -> Bool {
+        a.hasBall == b.hasBall && a.canSwitch == b.canSwitch && a.isEnabled == b.isEnabled && a.team == b.team
+            && a.slowReady == b.slowReady && a.tackleReady == b.tackleReady && a.charge == b.charge
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -34,9 +45,12 @@ struct FootballControls: View {
                     Spacer(minLength: 0)
                 }
                 if let charge {
+                    // Centred over the board, clear of the stick (left) and the buttons (right) on every phone.
+                    let side = min(170, geo.size.height - AppChromeClearance.top - 24)
                     AimPad(team: team, u: charge.u, v: charge.v, charge: chargeFraction)
-                        .frame(width: 170, height: 170)
-                        .position(x: geo.size.width * 0.62, y: geo.size.height * 0.48)
+                        .frame(width: side, height: side + 26)
+                        .position(x: geo.size.width * 0.5,
+                                  y: AppChromeClearance.top + 4 + (side + 26) / 2)
                         .transition(.scale(scale: 0.7).combined(with: .opacity))
                         .allowsHitTesting(false)
                 }
@@ -69,7 +83,7 @@ struct FootballControls: View {
                             onBegan: onShootBegan, onMoved: onShootMoved, onEnded: onShootEnded)
             } else {
                 ActionButton(title: "Tackle", symbol: "figure.soccer", size: 108, team: team,
-                             isEnabled: isEnabled, action: onTackle)
+                             isEnabled: isEnabled, isReady: tackleReady, wait: tackleWait, action: onTackle)
             }
         }
     }
@@ -166,21 +180,38 @@ private struct ActionButton: View {
     let size: CGFloat
     let team: Int
     let isEnabled: Bool
+    /// False while cooling down: the button dims and a ring runs down to ready (it still takes presses; the
+    /// host ignores early ones).
+    var isReady = true
+    var wait: () -> Double = { 0 }
     let action: () -> Void
     @GestureState private var pressed = false
 
     var body: some View {
+        let live = isEnabled && isReady
         VStack(spacing: 2) {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.28, weight: .bold))
             Text(title)
                 .font(.system(size: size * 0.16, weight: .bold, design: .rounded))
         }
-        .foregroundStyle(isEnabled ? FootballColors.onDeep[team] : AppTheme.Ink.secondary)
+        .foregroundStyle(live ? FootballColors.onDeep[team] : AppTheme.Ink.secondary)
         .frame(width: size, height: size)
-        .hudGlass(in: Circle(), interactive: isEnabled, tint: isEnabled ? FootballColors.teamsDeep[team] : nil)
+        .hudGlass(in: Circle(), interactive: isEnabled, tint: live ? FootballColors.teamsDeep[team] : nil)
+        .overlay {
+            if !isReady {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                    Circle()
+                        .trim(from: 0, to: wait())
+                        .stroke(KitchenPalette.chalk.color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(-4)
+                }
+                .allowsHitTesting(false)
+            }
+        }
         .scaleEffect(pressed ? AppTheme.Motion.pressScale : 1)
-        .opacity(isEnabled ? 1 : 0.55)
+        .opacity(isEnabled ? (isReady ? 1 : 0.75) : 0.55)
         .contentShape(.circle)
         .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true })
         .onChange(of: pressed) { _, now in
@@ -189,6 +220,7 @@ private struct ActionButton: View {
         .animation(.spring(response: 0.2, dampingFraction: 0.6), value: pressed)
         .accessibilityElement()
         .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(isReady ? "" : "Not ready yet"))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { if isEnabled { action() } }
     }
@@ -284,7 +316,7 @@ private struct ShootButton: View {
     }
 }
 
-/// The mug's mouth as the shooter sees it: the rim in the defending team's colour, coffee-dark inside, the board
+/// The goal's mouth as the shooter sees it: the rim in the defending team's colour, the dark net inside, the board
 /// cutting across the bottom, and the reticle where the shot is aimed (a solid chalk ring when on target, a dashed
 /// tomato ring when wide, so the shape changes too).
 struct AimPad: View {
@@ -294,6 +326,33 @@ struct AimPad: View {
     let charge: () -> Double
 
     var body: some View {
+        let onTarget = FootballAimPad.isOnTarget(u: u, v: v)
+        VStack(spacing: 4) {
+            mouth
+            // Words as well as colour: on target or wide, and the power so far.
+            TimelineView(.animation(minimumInterval: 1.0 / 15)) { _ in
+                HStack(spacing: 6) {
+                    Image(systemName: onTarget ? "checkmark.circle.fill" : "xmark.circle")
+                    Text(onTarget ? "On target" : "Wide")
+                    Spacer(minLength: 4)
+                    Text("Power \(Int((charge() * 100).rounded()))%")
+                        .monospacedDigit()
+                }
+                .font(.caption.weight(.bold))
+                .foregroundStyle(onTarget ? AppTheme.Ink.primary : FootballColors.tomato)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            }
+            .frame(height: 18)
+            .padding(.horizontal, 4)
+        }
+        .padding(AppTheme.Spacing.xs)
+        .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
+        .accessibilityElement()
+        .accessibilityLabel(Text(onTarget ? "Aiming at the goal" : "Aiming wide"))
+    }
+
+    private var mouth: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             let r = side * 0.36   // the rim radius in points; aim 1 = the rim minus the ball
@@ -304,7 +363,26 @@ struct AimPad: View {
             let onTarget = FootballAimPad.isOnTarget(u: u, v: v)
             ZStack {
                 Circle()
-                    .fill(FootballColors.coffee)
+                    .fill(FootballColors.netShade)
+                    .overlay {
+                        // The sieve's mesh.
+                        Canvas { ctx, size in
+                            let step: CGFloat = 9
+                            var mesh = Path()
+                            var x: CGFloat = 0
+                            while x <= size.width {
+                                mesh.move(to: CGPoint(x: x, y: 0)); mesh.addLine(to: CGPoint(x: x, y: size.height))
+                                x += step
+                            }
+                            var y: CGFloat = 0
+                            while y <= size.height {
+                                mesh.move(to: CGPoint(x: 0, y: y)); mesh.addLine(to: CGPoint(x: size.width, y: y))
+                                y += step
+                            }
+                            ctx.stroke(mesh, with: .color(FootballColors.netWire.opacity(0.35)), lineWidth: 1)
+                        }
+                        .clipShape(Circle())
+                    }
                     .frame(width: r * 2, height: r * 2)
                     .position(center)
                 Circle()
@@ -312,7 +390,7 @@ struct AimPad: View {
                     .frame(width: r * 2 + 20, height: r * 2 + 20)
                     .position(center)
                 Rectangle()
-                    .fill(KitchenPalette.woodLight.color)
+                    .fill(FootballLook.tileLight.color)
                     .frame(width: side, height: max(0, geo.size.height - floorY))
                     .position(x: center.x, y: floorY + max(0, geo.size.height - floorY) / 2)
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
@@ -337,10 +415,6 @@ struct AimPad: View {
             }
             .clipShape(.rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         }
-        .padding(AppTheme.Spacing.xs)
-        .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
-        .accessibilityElement()
-        .accessibilityLabel(Text(FootballAimPad.isOnTarget(u: u, v: v) ? "Aiming at the mug" : "Aiming wide"))
     }
 }
 #endif

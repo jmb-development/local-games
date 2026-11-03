@@ -21,7 +21,7 @@ import SwiftUI
 /// the HUD pairs each team with its shape mark, so colour is never the only cue.
 enum FootballColors {
     static func style(_ team: Int) -> TeamStyle { TeamColor.kickabout[min(max(team, 0), 1)] }
-    /// Figure paint, goal mugs, the team's half of the HUD.
+    /// Figure paint, goal rims, the team's half of the HUD.
     static let teams: [Color] = TeamColor.kickabout.map(\.bright.color)
     /// Filled controls and team chips.
     static let teamsDeep: [Color] = TeamColor.kickabout.map(\.deep.color)
@@ -29,8 +29,10 @@ enum FootballColors {
     static let onDeep: [Color] = TeamColor.kickabout.map(\.label.color)
     /// Text that reads on each team's bright colour.
     static let onTeam: [Color] = TeamColor.kickabout.map { DesignTokens.label(on: $0.bright).color }
-    /// The inside of a mug, as drawn on the aim pad.
-    static let coffee = KitchenPalette.chocolate.color
+    /// The inside of a goal, as drawn on the aim pad.
+    static let netShade = KitchenPalette.chocolate.mixed(with: KitchenPalette.woodDark, amount: 0.35).color
+    /// The goal's steel mesh, as drawn on the aim pad.
+    static let netWire = KitchenPalette.steel.color
     static let tomato = KitchenPalette.tomato.color
     /// The kitchen wall behind the 3D board, so letterboxing never flashes.
     static let backdrop = KitchenPalette.wall.color
@@ -38,14 +40,13 @@ enum FootballColors {
 
 /// The match screen: the 3D board (others interpolated, my figurine predicted) behind the scoreboard and cards,
 /// with the thumb controls on top (a floating stick on the left half; context buttons on the right). Holding
-/// Shoot opens the aim pad: drag to pick a spot in the mug, let go to shoot.
+/// Shoot opens the aim pad: drag to pick a spot in the goal, let go to shoot.
 struct FootballMatchView: View {
     let context: GameViewContext<Football>
     @State private var client: FootballClient
     @State private var stick: Vec2 = .zero
     /// My shot charge on this phone: when Shoot went down, and the aim so far.
     @State private var charge: ChargeState?
-    @State private var lastAimSent: Double = 0
     @State private var presses = 0
     private let clock = SystemClock()
 
@@ -57,7 +58,7 @@ struct FootballMatchView: View {
 
     init(context: GameViewContext<Football>) {
         self.context = context
-        _client = State(initialValue: FootballClient(me: context.me))
+        _client = State(initialValue: FootballClient(me: context.me, isHost: context.isHost))
     }
 
     var body: some View {
@@ -74,25 +75,31 @@ struct FootballMatchView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
-            FootballHUD(view: view, me: context.me, myTeam: myTeam, players: context.players,
-                        isDizzy: mine.map { view.figures[$0].isStunned } ?? false)
+            // The HUD and controls take only what they draw, so the 30 Hz snapshots don't redraw them.
+            FootballHUD(state: FootballHUDState(view, isDizzy: mine.map { view.figures[$0].isStunned } ?? false),
+                        me: context.me, myTeam: myTeam, players: context.players)
+                .equatable()
 
-            if view.phase != .finished, let mine, let myTeam {
+            // Hidden behind the goal and full-time cards (nothing to press then), so they never overlap.
+            if view.phase == .play || view.phase == .countdown, let mine, let myTeam {
                 FootballControls(
                     stick: $stick,
                     hasBall: view.ball.owner == mine,
                     canSwitch: view.figures[Football.teammate(of: mine)].controller == nil,
-                    isEnabled: view.phase == .play || view.phase == .countdown,
+                    isEnabled: true,
                     team: myTeam,
                     slowReady: context.privateView.slowCooldown <= 0,
+                    tackleReady: context.privateView.tackleIn == nil,
                     charge: charge,
                     chargeFraction: { chargeFraction() },
+                    tackleWait: { client.tackleWait(at: clock.now()) },
                     onPass: { press(.pass) },
                     onTackle: { press(.tackle) },
-                    onSwitch: { press(.switchPlayer) },
+                    onSwitch: { press(.swap) },
                     onShootBegan: shootBegan,
                     onShootMoved: shootMoved,
                     onShootEnded: shootEnded)
+                    .equatable()
                     .transition(.opacity)
             }
         }
@@ -103,6 +110,10 @@ struct FootballMatchView: View {
             dropStaleCharge()
         }
         .onChange(of: stick) { _, _ in pushInput() }
+        .onChange(of: view.phase) { _, phase in
+            // The controls hide behind the goal and full-time cards; a thumb that was down must not keep running.
+            if phase != .play && phase != .countdown && stick != .zero { stick = .zero }
+        }
         .task {
             // The stick goes out on every change (above) and at least every 100 ms (the host drops silent input).
             while !Task.isCancelled {
@@ -135,11 +146,13 @@ struct FootballMatchView: View {
         }
     }
 
-    private func press(_ action: Football.Action) {
+    /// Counts the press (it rides on the next input, sent at once); an older host also gets the one-shot action.
+    private func press(_ kind: FootballClient.Press) {
         let phase = context.publicView.phase
         // Switch also works during the kickoff countdown (the host allows it); the other buttons wait for play.
-        guard phase == .play || (phase == .countdown && action == .switchPlayer) else { return }
-        context.send(action)
+        guard phase == .play || (phase == .countdown && kind == .swap) else { return }
+        if let legacy = client.press(kind, at: clock.now()) { context.send(legacy) }
+        pushInput()
         presses += 1
     }
 
@@ -149,29 +162,27 @@ struct FootballMatchView: View {
               charge == nil else { return }
         let start = FootballAimPad.aim(translation: .zero)
         charge = ChargeState(started: clock.now(), u: start.u, v: start.v)
-        context.send(.shootStart)
-        context.send(.aim(u: start.u, v: start.v))
-        lastAimSent = clock.now()
+        for action in client.shootBegan(u: start.u, v: start.v) { context.send(action) }
+        pushInput()
         presses += 1
     }
 
     private func shootMoved(_ translation: CGSize) {
         guard var c = charge else { return }
         let aim = FootballAimPad.aim(translation: Vec2(Double(translation.width), Double(translation.height)))
+        guard aim.u != c.u || aim.v != c.v else { return }
         c.u = aim.u
         c.v = aim.v
         charge = c
-        let now = clock.now()
-        if now - lastAimSent >= 0.08 {
-            context.send(.aim(u: c.u, v: c.v))
-            lastAimSent = now
-        }
+        client.shootAim(u: c.u, v: c.v)
+        pushInput()
     }
 
     private func shootEnded() {
         guard let c = charge else { return }
         charge = nil
-        context.send(.shoot(u: c.u, v: c.v))
+        if let legacy = client.shootEnded(u: c.u, v: c.v) { context.send(legacy) }
+        pushInput()
     }
 
     /// The host let the shot go by itself, or the ball was lost: close the pad.
@@ -180,8 +191,10 @@ struct FootballMatchView: View {
         let view = context.publicView
         let mine = view.figure(controlledBy: context.me)
         let stillMine = mine != nil && view.ball.owner == mine
-        if clock.now() - c.started > 0.4 && (view.aim == nil || !stillMine) { charge = nil }
-        if view.phase != .play { charge = nil }
+        if (clock.now() - c.started > 0.4 && (view.aim == nil || !stillMine)) || view.phase != .play {
+            charge = nil
+            _ = client.shootEnded(u: c.u, v: c.v)
+        }
     }
 
     /// 0…1 power of my charge so far (shown on the pad).

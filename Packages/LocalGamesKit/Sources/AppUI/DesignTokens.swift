@@ -403,5 +403,9 @@ public enum AppTheme {
         public static let controlSize: ClosedRange<CGFloat> = 72...78
         /// The main action's circle diameter.
         public static let mainActionSize: CGFloat = 108
+        /// Visual diameter of a quiet chrome circle (Leave, game menu, How to play) in games, lobby and results.
+        public static let chromeButtonSize: CGFloat = 32
+        /// Smallest tappable square for any control; chrome circles sit centred in one.
+        public static let hitTarget: CGFloat = 44
     }
 }

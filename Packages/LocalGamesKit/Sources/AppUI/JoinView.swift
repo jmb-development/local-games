@@ -225,13 +225,20 @@ private struct JoinBrowserContent: View {
 
     private func failureCard(_ message: String) -> some View {
         InfoCard(systemImage: "wifi.exclamationmark", tint: AppTheme.Accent.tomato, title: message) {
-            HStack(spacing: AppTheme.Spacing.xs) {
-                Button("Try again", systemImage: "arrow.clockwise", action: onRetry)
-                    .buttonStyle(.capsulePrimary)
-                Button("Pick another", action: onCancel)
-                    .buttonStyle(.capsuleSecondary)
+            // Side by side, or stacked when large text would push them past the card's edge.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AppTheme.Spacing.xs) { failureButtons }
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) { failureButtons }
             }
         }
+    }
+
+    @ViewBuilder
+    private var failureButtons: some View {
+        Button("Try again", systemImage: "arrow.clockwise", action: onRetry)
+            .buttonStyle(.capsulePrimary)
+        Button("Pick another", action: onCancel)
+            .buttonStyle(.capsuleSecondary)
     }
 }
 

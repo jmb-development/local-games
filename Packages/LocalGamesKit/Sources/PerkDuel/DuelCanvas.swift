@@ -85,6 +85,9 @@ struct DuelArenaView: View {
     /// The screen's safe-area insets (the canvas itself runs edge to edge), so edge markers stay clear of the
     /// Dynamic Island and the rounded corners.
     var safeInsets = EdgeInsets()
+    /// HUD boxes on top of the canvas (Leave, scores, minimap, the dodge cluster), in the canvas's own points:
+    /// edge markers slide off them.
+    var keepOut: [CGRect] = []
 
     var body: some View {
         TimelineView(.animation) { timeline in
@@ -98,7 +101,8 @@ struct DuelArenaView: View {
                 let camera = client.cameraFrame(frame, screen: Vec2(size), at: now)
                 DuelRenderer.draw(&ctx, size: size, view: frame, me: me, players: players, time: time,
                                   aimGuide: client.showsAimGuide, camera: camera, stains: client.stains.items,
-                                  stainTime: now, flash: { client.flash(seat: $0, at: now) }, safeInsets: safeInsets)
+                                  stainTime: now, flash: { client.flash(seat: $0, at: now) }, safeInsets: safeInsets,
+                                  keepOut: keepOut)
             } symbols: {
                 ForEach(players) { player in
                     PlayerAvatarView(player: player, size: DuelRenderer.avatarSymbolSize)
@@ -123,7 +127,7 @@ enum DuelRenderer {
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, view: PerkDuel.PublicView, me: PlayerID,
                      players: [PlayerInfo], time: Double, aimGuide: Bool = false, camera: DuelCamera,
                      stains: [DuelStains.Stain] = [], stainTime: Double = 0, flash: (Int) -> Double = { _ in 0 },
-                     safeInsets: EdgeInsets = EdgeInsets()) {
+                     safeInsets: EdgeInsets = EdgeInsets(), keepOut: [CGRect] = []) {
         let screen = Vec2(size)
         let scale = camera.scale
         var world = ctx
@@ -209,13 +213,21 @@ enum DuelRenderer {
         let safeOrigin = Vec2(Double(safeInsets.leading), Double(safeInsets.top))
         let safeSize = Vec2(max(screen.x - Double(safeInsets.leading + safeInsets.trailing), 1),
                             max(screen.y - Double(safeInsets.top + safeInsets.bottom), 1))
+        let bounds = AABB(min: safeOrigin + Vec2(22, 22), max: safeOrigin + safeSize - Vec2(22, 22))
+        // HUD boxes, plus each marker already placed, so two rivals' markers never land on the same spot.
+        var boxes = keepOut.map { AABB(min: Vec2(Double($0.minX), Double($0.minY)),
+                                       max: Vec2(Double($0.maxX), Double($0.maxY))) }
         for f in view.fighters where f.alive && f.id != me && !f.isHidden {
             let at = camera.toScreen(f.position, screen: screen)
             guard DuelCamera.edgeMarker(screenPoint: at, screen: screen, inset: 26,
                                         slack: f.radius * scale * 0.5) != nil,
                   let placed = DuelCamera.edgeMarker(screenPoint: at - safeOrigin, screen: safeSize, inset: 22)
             else { continue }
-            let marker = (position: placed.position + safeOrigin, angle: (at - screen / 2).angle)
+            let spot = DuelCamera.avoiding(placed.position + safeOrigin, radius: edgeMarkerRadius, keepOut: boxes,
+                                           bounds: bounds)
+            let half = Vec2(placedMarkerHalf, placedMarkerHalf)
+            boxes.append(AABB(min: spot - half, max: spot + half))
+            let marker = (position: spot, angle: (at - spot).angle)
             drawEdgeMarker(&ctx, marker, color: colorOf(f), deep: deepOf(f), avatar: ctx.resolveSymbol(id: f.id))
         }
     }
@@ -231,6 +243,12 @@ enum DuelRenderer {
                  with: .color(.white.opacity(0.55)))
         ctx.stroke(Path(ellipseIn: rect), with: .color(DuelColors.chalk.opacity(0.9)), lineWidth: 1)
     }
+
+    /// Room an edge marker needs round its centre (disc plus chevron), in points.
+    static let edgeMarkerRadius: Double = 22
+    /// A placed marker's own keep-out half-size: with `edgeMarkerRadius` it keeps the next marker's centre 30 points
+    /// away, so the 26-point discs sit side by side rather than on top of each other.
+    static let placedMarkerHalf: Double = 8
 
     /// An off-screen rival: a cream disc with their avatar and a coloured ring, and a chevron toward them.
     static func drawEdgeMarker(_ ctx: inout GraphicsContext, _ marker: (position: Vec2, angle: Double), color: Color,
@@ -308,7 +326,9 @@ enum DuelRenderer {
         let stats = PerkDuel.Stats(perks: f.build)
         let dir = Vec2(angle: f.aim)
         let start = f.position + dir * (f.radius + 9)
-        let reach = min(stats.shotSpeed * stats.shotLife, 260)
+        // The real flick range (no cap), so the guide's end is where a plain pea stops.
+        // (the pea leaves from just past the figure's edge, the guide from 9 past it).
+        let reach = min(max(stats.reach + stats.shotRadius - 8, 0), arena.width + arena.height)
         var length = 0.0
         while length < reach {
             let next = min(length + 6, reach)
