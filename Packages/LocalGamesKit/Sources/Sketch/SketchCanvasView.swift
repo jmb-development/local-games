@@ -111,8 +111,9 @@ struct SketchToolbar: View {
     let onGiveUp: () -> Void
 
     var body: some View {
+        // Both rows fit 375 pt phones with room to spare (8 colours + eraser; 3 brushes + ink + 3 circles).
         VStack(spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 ForEach(SketchInk.colours, id: \.self) { ink in
                     let selected = !pad.erasing && pad.ink == ink
                     Button {
@@ -121,7 +122,7 @@ struct SketchToolbar: View {
                     } label: {
                         Circle()
                             .fill(ink.color)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 26, height: 26)
                             .overlay { Circle().strokeBorder(Color.primary.opacity(selected ? 0.9 : 0.15), lineWidth: selected ? 3 : 1) }
                             .padding(selected ? 0 : 2)
                             .frame(maxWidth: .infinity, minHeight: 34)
@@ -143,7 +144,7 @@ struct SketchToolbar: View {
                 .accessibilityLabel(Text("Eraser"))
                 .accessibilityAddTraits(pad.erasing ? .isSelected : [])
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ForEach(SketchBrush.allCases, id: \.self) { brush in
                     let selected = pad.brush == brush
                     Button {
@@ -162,21 +163,22 @@ struct SketchToolbar: View {
                 inkMeter
                 Spacer(minLength: 0)
                 Button(action: onUndo) {
-                    Image(systemName: "arrow.uturn.backward")
+                    Image(systemName: "arrow.uturn.backward").frame(width: 22, height: 22)
                 }
                 .disabled(!canUndo)
                 .accessibilityLabel(Text("Undo"))
                 Button(action: onClear) {
-                    Image(systemName: "trash")
+                    Image(systemName: "trash").frame(width: 22, height: 22)
                 }
                 .disabled(!canUndo)
                 .accessibilityLabel(Text("Clear the page"))
                 Button(action: onGiveUp) {
-                    Image(systemName: "eye.fill")
+                    Image(systemName: "eye.fill").frame(width: 22, height: 22)
                 }
                 .accessibilityLabel(Text("Give up and show the word"))
             }
             .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
             .font(.system(size: 16, weight: .semibold))
         }
         .sensoryFeedback(.selection, trigger: pad.ink)

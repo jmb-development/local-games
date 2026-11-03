@@ -71,6 +71,7 @@ final class FootballBotTests: XCTestCase {
         s.ball.owner = 2
         s.figures[0] = F.Figure(position: Vec2(40, 0), facing: .pi)
         s.figures[1] = F.Figure(position: Vec2(-250, 0), facing: 0)
+        s.carried = 1   // past the fresh-carrier grace
         var tackled = 0
         for seed in 1...20 as ClosedRange<UInt64> {
             var rng = GameRNG(seed: seed)

@@ -73,9 +73,7 @@ struct GameOverView: View {
         .navigationTitle("Results")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Leave", systemImage: "xmark") { confirmingLeave = true }
-            }
+            ChromeLeaveToolbarItem { confirmingLeave = true }
         }
         .safeAreaBar(edge: .bottom) { actionBar }
         .confirmationDialog(leaveTitle, isPresented: $confirmingLeave, titleVisibility: .visible) {

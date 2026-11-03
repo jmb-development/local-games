@@ -192,6 +192,80 @@ final class PerkDuelLayoutTests: XCTestCase {
         XCTAssertEqual(up.position, Vec2(400, 20))
     }
 
+    /// Landscape phones from the smallest (SE, 667 x 375) to the largest (Pro Max, 932 x 430).
+    private let landscapePhones = [Vec2(667, 375), Vec2(812, 375), Vec2(844, 390), Vec2(852, 393), Vec2(932, 430)]
+
+    func testTableIsBiggerThanTheScreenOnEveryPhone() {
+        for players in 1...4 {
+            let arena = PerkDuel.Arena(players: players)
+            for phone in landscapePhones {
+                let view = DuelCamera.visible(screen: phone, scale: DuelCamera.scale(screen: phone))
+                XCTAssertLessThan(view.x, arena.width * 0.8, "\(players) players on \(phone)")
+                XCTAssertLessThan(view.y, arena.height * 0.8, "\(players) players on \(phone)")
+                // So the camera really moves: from one corner to the other it travels on both axes.
+                let a = DuelCamera.next(from: nil, focus: .zero, move: .zero, aim: nil, screen: phone,
+                                        arena: Vec2(arena.width, arena.height), dt: 0)
+                let b = DuelCamera.next(from: nil, focus: Vec2(arena.width, arena.height), move: .zero, aim: nil,
+                                        screen: phone, arena: Vec2(arena.width, arena.height), dt: 0)
+                XCTAssertGreaterThan(b.center.x - a.center.x, 100)
+                XCTAssertGreaterThan(b.center.y - a.center.y, 100)
+            }
+        }
+    }
+
+    func testAimGuideShowsTheRealFlickRangeAndStaysOnScreenWhileAiming() {
+        let stats = PerkDuel.Stats(perks: [])
+        XCTAssertEqual(stats.reach, PerkDuel.Tuning.shotSpeed * PerkDuel.Tuning.shotLife, accuracy: 1e-9)
+        XCTAssertGreaterThan(stats.reach, 370, "the old guide stopped at 260, well short of where peas land")
+        // Aiming sideways mid-table on the smallest phone, the pea's end point (from my figure's centre) is on screen.
+        let phone = landscapePhones[0]
+        let view = DuelCamera.visible(screen: phone, scale: DuelCamera.scale(screen: phone))
+        let end = stats.reach + stats.radius + stats.shotRadius + 1
+        XCTAssertLessThan(end - DuelCamera.aimLead, view.x / 2)
+    }
+
+    func testPerkRangesGrowWithTheFlick() {
+        let k = PerkDuel.Tuning.reachScale
+        XCTAssertEqual(k, 1.15, accuracy: 0.01)
+        XCTAssertEqual(PerkDuel.RollPerks.swapRange, 180 * k, accuracy: 1e-9)
+        XCTAssertEqual(PerkDuel.RollPerks.yankDistance, 70 * k, accuracy: 1e-9)
+        XCTAssertEqual(PerkDuel.RollPerks.hopDistance, [80 * k, 110 * k])
+        XCTAssertEqual(PerkDuel.RarePerks.saltRange, 280 * k, accuracy: 1e-9)
+        XCTAssertEqual(PerkDuel.RarePerks.decoyLure, 120 * k, accuracy: 1e-9)
+        // A salt grain still reaches as far as the mill looks.
+        XCTAssertGreaterThanOrEqual(PerkDuel.RarePerks.saltSpeed * 1.1, PerkDuel.RarePerks.saltRange)
+    }
+
+    func testEdgeMarkersSlideOffTheHUD() {
+        let bounds = AABB(min: Vec2(22, 22), max: Vec2(778, 378))
+        let leave = AABB(min: Vec2(0, 0), max: Vec2(120, 60))
+        let map = AABB(min: Vec2(640, 0), max: Vec2(800, 140))
+        // Clear of everything: unchanged.
+        XCTAssertEqual(DuelCamera.avoiding(Vec2(400, 22), radius: 22, keepOut: [leave, map], bounds: bounds), Vec2(400, 22))
+        // On the top edge under Leave: slides right along the top, past the box.
+        let top = DuelCamera.avoiding(Vec2(100, 22), radius: 22, keepOut: [leave, map], bounds: bounds)
+        XCTAssertEqual(top, Vec2(142, 22))
+        // On the left edge just under Leave: slides down the edge.
+        let side = DuelCamera.avoiding(Vec2(22, 70), radius: 22, keepOut: [leave, map], bounds: bounds)
+        XCTAssertEqual(side, Vec2(22, 82))
+        // On the right edge beside the minimap: moves below it.
+        let right = DuelCamera.avoiding(Vec2(778, 100), radius: 22, keepOut: [leave, map], bounds: bounds)
+        XCTAssertEqual(right, Vec2(778, 162))
+        // Nowhere clear: left alone rather than thrown off screen.
+        let all = AABB(min: Vec2(-100, -100), max: Vec2(900, 500))
+        XCTAssertEqual(DuelCamera.avoiding(Vec2(100, 22), radius: 22, keepOut: [all], bounds: bounds), Vec2(100, 22))
+    }
+
+    func testASecondEdgeMarkerOnTheSameSpotSitsBesideTheFirst() {
+        let bounds = AABB(min: Vec2(22, 22), max: Vec2(778, 378))
+        let first = Vec2(400, 22)
+        // The canvas adds each placed marker as an 8-point box; with the 22-point marker radius that keeps 30 apart.
+        let placed = AABB(min: first - Vec2(8, 8), max: first + Vec2(8, 8))
+        let second = DuelCamera.avoiding(first, radius: 22, keepOut: [placed], bounds: bounds)
+        XCTAssertEqual(second.y, 22, accuracy: 1e-9, "stays on the top edge")
+        XCTAssertEqual(abs(second.x - first.x), 30, accuracy: 1e-9)
+    }
+
     // MARK: Paint on the cloth
 
     func testStainsComeFromNewPopsInThePeasColourAndFade() {

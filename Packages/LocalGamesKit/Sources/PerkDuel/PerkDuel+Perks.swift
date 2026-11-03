@@ -204,6 +204,8 @@ extension PerkDuel {
         public var shotSpeed: Double = Tuning.shotSpeed
         public var shotRadius: Double = Tuning.shotRadius
         public var shotLife: Double = Tuning.shotLife
+        /// How far a plain pea flies after it leaves the spoon, before it drops (the aim guide shows this).
+        public var reach: Double { shotSpeed * shotLife }
         public var magazine: Int = Tuning.magazine
         public var magazineMul: Double = 1
         public var reloadTime: Double = Tuning.reloadTime

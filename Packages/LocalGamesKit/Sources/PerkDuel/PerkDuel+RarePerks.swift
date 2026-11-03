@@ -120,8 +120,8 @@ extension PerkDuel.RarePerks {
     static let millRadius: Double = 8
     static let millEvery = 0.5
     static let saltDamage: Double = 8
-    static let saltSpeed: Double = 260
-    static let saltRange: Double = 280
+    static let saltSpeed: Double = 260 * PerkDuel.Tuning.reachScale
+    static let saltRange: Double = 280 * PerkDuel.Tuning.reachScale
 
     static let clingTag = 1101
     static let potatoTag = 1117
@@ -140,9 +140,9 @@ extension PerkDuel.RarePerks {
     static let boardLife: Double = 4
 
     static let bendRate: Double = 3
-    static let decoyLure: Double = 120
+    static let decoyLure: Double = 120 * PerkDuel.Tuning.reachScale
     static let decoyCone = 0.35
-    static let melonBotRange: Double = 170
+    static let melonBotRange: Double = 170 * PerkDuel.Tuning.reachScale
     static let reheatSteps = 60
 
     /// How many of `p` fighter `f` holds this round (perks plus the Copycat loan).

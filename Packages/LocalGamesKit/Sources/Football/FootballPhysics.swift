@@ -32,8 +32,21 @@ public enum FootballPhysics {
         return AngleMath.rotate(facing, toward: stick.angle, maxDelta: Football.turnRate * h)
     }
 
+    /// The heading for a tackle lunge from `from` aimed at `aim` (radians) when an opposing carrier at `carrier` is
+    /// within `Football.tackleAssistRange` and `Football.tackleAssistAngle` of it: straight at them, leading them
+    /// a little. `nil` otherwise (lunge where aimed).
+    public static func assistedLunge(from: Vec2, aim: Double, carrier: Vec2, carrierVelocity: Vec2) -> Double? {
+        guard from.isFinite, carrier.isFinite, aim.isFinite,
+              carrier.distance(to: from) < Football.tackleAssistRange else { return nil }
+        let lead = carrier + (carrierVelocity.isFinite ? carrierVelocity : .zero) * (Football.lungeSeconds * 0.5)
+        let to = lead - from
+        guard to.length > 0.001,
+              abs(AngleMath.shortestDifference(from: aim, to: to.angle)) < Football.tackleAssistAngle else { return nil }
+        return to.angle
+    }
+
     /// Where a dribbled ball sits for a carrier at `position` facing `facing`. It always stays inside the rim:
-    /// you can't walk the ball into a mug, you have to kick it in.
+    /// you can't walk the ball into a goal, you have to kick it in.
     public static func dribbleSpot(position: Vec2, facing: Double) -> Vec2 {
         var b = position + Vec2(angle: facing) * Football.dribbleOffset
         let my = Football.halfWidth - Football.ballRadius - 1
@@ -43,7 +56,7 @@ public enum FootballPhysics {
         return b
     }
 
-    /// True when a ball at side offset `y` and height `z` (its bottom) fits through a mug's mouth.
+    /// True when a ball at side offset `y` and height `z` (its bottom) fits through a goal's mouth.
     public static func inMouth(y: Double, z: Double) -> Bool {
         let dh = z + Football.ballRadius - Football.goalCenterHeight
         let r = Football.goalRadius - Football.ballRadius
@@ -59,13 +72,13 @@ public enum FootballPhysics {
 
     public enum BallEvent: Equatable {
         case none
-        /// Crossed into the mug at that end (+1 = the +x end).
+        /// Crossed into the goal at that end (+1 = the +x end).
         case goal(side: Int)
         /// Bounced off the rim.
         case wall
     }
 
-    /// Moves a loose ball for `h` simulated seconds: flight, bounces, rolling friction, the rim and the mugs.
+    /// Moves a loose ball for `h` simulated seconds: flight, bounces, rolling friction, the rim and the goals.
     public static func moveBall(position p: inout Vec2, z: inout Double, velocity v: inout Vec2, vz: inout Double,
                                 h: Double) -> BallEvent {
         var event = BallEvent.none

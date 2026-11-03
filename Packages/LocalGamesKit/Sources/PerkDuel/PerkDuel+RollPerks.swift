@@ -11,16 +11,16 @@ import RealtimeKit
 // The matching drawing lives in DuelCanvas+RollPerks.swift.
 //
 // - 32 Cookie Cutter: a roll start leaves a decoy (fx 0) that soaks 1/2 peas for 2.5/4 s, one per player.
-// - 33 Pop-Up Toaster: the roll is an instant 80/110 px hop, ray-cast against clutter; 0.12 s untouchable after.
+// - 33 Pop-Up Toaster: the roll is an instant 92/127 px hop (80/110 x reachScale), ray-cast against clutter; 0.12 s untouchable after.
 // - 34 Salad Spinner: a roll end flicks a ring of 6/9 `noProc` peas (50% damage, 60% life).
 // - 35 Tumble Refill: a roll end adds 2/3 peas (up to the bowl).
 // - 36 Double Dip: 2 roll charges (Foundation recharges them one after the other and sets `fl` 11).
 // - 37 Close Shave: a perfect roll (once per roll) gives the roll back and primes a x2 pea (`fl` 12, pop 21).
-// - 100 Tablecloth Trick: the first roll each round slides non-rolling rivals 70 px over 0.35 s and turns rival
+// - 100 Tablecloth Trick: the first roll each round slides non-rolling rivals 80 px (70 x reachScale) over 0.35 s and turns rival
 //   peas 30° toward the roll (pop 6 with the direction, announced).
 // - 102 Kitchen Timer: a perfect roll opens a 2 s time bubble (9 s cooldown): rival peas within 100 px at 35%
 //   speed, you move x1.25 (`fl` 4).
-// - 105 Plate Swap: roll cooldown x2; rolling while aiming within 25° of a rival within 180 px spins you in place
+// - 105 Plate Swap: roll cooldown x2; rolling while aiming within 25° of a rival within 207 px (180 x reachScale) spins you in place
 //   until 0.5 s after the roll start, then swaps places (`sw`, pop 29). Fizzles if the target is rolling then.
 // - 112 Under the Napkin: 1.2 s without moving, flicking, rolling or being hit hides you (`fl` 2).
 
@@ -30,11 +30,11 @@ extension PerkDuel {
         static let decoyLife: [Double] = [2.5, 4]
         static let decoySoak: [Double] = [1, 2]
         static let decoyDrift = 0.2
-        static let hopDistance: [Double] = [80, 110]
+        static let hopDistance: [Double] = [80 * PerkDuel.Tuning.reachScale, 110 * PerkDuel.Tuning.reachScale]
         static let hopUntouchable = 0.12
         static let spinnerPeas = [6, 9]
         static let refillPeas = [2, 3]
-        static let yankDistance: Double = 70
+        static let yankDistance: Double = 70 * PerkDuel.Tuning.reachScale
         static let yankTime = 0.35
         static let yankTurn = 30 * Double.pi / 180
         static let bubbleTime = 2.0
@@ -42,7 +42,7 @@ extension PerkDuel {
         static let bubbleRadius: Double = 100
         static let bubblePeaSpeed = 0.35
         static let bubbleMoveBoost = 1.25
-        static let swapRange: Double = 180
+        static let swapRange: Double = 180 * PerkDuel.Tuning.reachScale
         static let swapCone = 25 * Double.pi / 180
         static let swapDelay = 0.5
         static let napkinDelay = 1.2

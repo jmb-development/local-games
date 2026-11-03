@@ -5,19 +5,21 @@ import RealtimeKit
 /// Table Kickabout: 2v2 tabletop football for 1 to 4 phones, played in landscape.
 ///
 /// Four little peg figurines (two in mint, two in mustard) play on a chopping board with a wooden rim, kicking a
-/// cherry tomato into the other team's mug (lying on its side at each end). Every figurine is always on the
+/// cherry tomato into the other team's goal (a kitchen sieve lying on its side at each end). Every figurine is always on the
 /// board: a player controls one of their team's two, and the computer runs any figurine nobody controls (so 1v1
 /// is really 2v2 with helpers, and a player who leaves is replaced at once).
 ///
-/// Controls: a floating stick moves; with the ball, Pass (to the teammate you face, mild aim assist) and Shoot
-/// (hold: a shared slow-motion moment, drag to aim at a spot in the mug's mouth, the hold length sets power,
-/// release to shoot); without it, Tackle (a short lunge; a whiff leaves you dizzy for a moment) and Switch (take
-/// over your computer-run teammate).
+/// Controls: a floating stick moves; with the ball, Pass (to your teammate unless you steer well away from them) and Shoot
+/// (hold: a shared slow-motion moment, drag to aim at a spot in the goal's mouth, the hold length sets power,
+/// release to shoot); without it, Tackle (a short lunge that bends toward a nearby carrier; a whiff leaves you
+/// dizzy for a moment) and Switch (take over your computer-run teammate).
 ///
 /// Host-authoritative and deterministic: the host steps at 30 Hz, and each step simulates `dt * timeScale`
-/// seconds (the slow-motion moment lowers `timeScale` for everyone). Phones send a latest-state stick with a
-/// `seq` on change and on a heartbeat; buttons are separate reliable actions. The public view is a small full
-/// snapshot sent unreliably.
+/// seconds (the slow-motion moment lowers `timeScale` for everyone). Phones send a latest-state input on change
+/// and on a heartbeat, unreliably: the stick, a `seq`, and running press counters for the buttons (`Buttons`), so a
+/// lost packet only delays a press (the next input repeats the counts) and a lost packet never holds up the ones
+/// behind it the way the ordered reliable channel does. The one-shot button actions (`.pass`, `.tackle`, ...)
+/// stay valid for computer players and older phones. The public view is a small full snapshot sent unreliably.
 public enum Football: GameDefinition {
     // MARK: Timing
 
@@ -48,9 +50,9 @@ public enum Football: GameDefinition {
     public static let halfLength: Double = 300
     /// Half the board's width: the side walls are at y = ±halfWidth.
     public static let halfWidth: Double = 170
-    /// Radius of a mug's mouth (the goal is the circle of the mug lying on its side).
+    /// Radius of a goal's mouth (the goal is the round rim of a sieve lying on its side).
     public static let goalRadius: Double = 58
-    /// Height of the mouth's centre above the board (the mug rests a little sunk into a groove).
+    /// Height of the mouth's centre above the board (the sieve rests on the counter, a little below the board).
     public static let goalCenterHeight: Double = 46
 
     // MARK: Figurines
@@ -69,8 +71,12 @@ public enum Football: GameDefinition {
     /// Tackle lunge speed and length (simulated seconds).
     public static let lungeSpeed: Double = 380
     public static let lungeSeconds: Double = 0.2
-    /// A lunge wins the ball when the carrier's centre comes this close.
-    public static let tackleReach: Double = 2 * figureRadius + 10
+    /// A lunge wins the ball when the carrier's centre comes this close (generous: touching bases plus a bit).
+    public static let tackleReach: Double = 2 * figureRadius + 16
+    /// A player's lunge bends toward an opposing carrier within this distance...
+    public static let tackleAssistRange: Double = 120
+    /// ...and within this angle (radians, about 45 degrees) of the way the stick (or facing) points.
+    public static let tackleAssistAngle: Double = 0.8
     /// Dizzy time after a whiffed tackle, and the stumble of a figurine that was tackled.
     public static let whiffStunSeconds: Double = 0.65
     public static let tackledStunSeconds: Double = 0.35
@@ -97,8 +103,11 @@ public enum Football: GameDefinition {
 
     // MARK: Passing and shooting
 
-    /// A pass goes to the teammate if they are within this angle of where you face (radians, about 75°).
-    public static let passCone: Double = 1.3
+    /// A pass goes to the teammate if they are within this angle of where you aim (radians, about 100 degrees).
+    /// With the stick at rest it always goes to the teammate.
+    public static let passCone: Double = 1.75
+    /// A stick shorter than this counts as "at rest" for passing.
+    public static let passAimStick: Double = 0.3
     /// Without a teammate in the cone the pass goes this far straight ahead.
     public static let blindPassDistance: Double = 170
     /// Shot speed is `shotBaseSpeed + shotPowerSpeed * power`.
@@ -209,8 +218,38 @@ public enum Football: GameDefinition {
         public var slowCooldown = 0
         public var hasLeft = false
         public var goals = 0
+        /// Button press counts last read from this phone's `Buttons` (nil until it sends some).
+        public var presses: Buttons?
 
         public var isPresent: Bool { !hasLeft }
+    }
+
+    /// Running press counts for the buttons, carried on every `.input` from phones (and the Shoot hold with its
+    /// aim). Each count only goes up; the host acts once when one rises, so a dropped packet only delays a press.
+    /// A count that went down is a restarted phone: the host takes the new counts without acting.
+    public struct Buttons: Codable, Sendable, Hashable {
+        public var pass: Int
+        public var tackle: Int
+        public var swap: Int
+        /// Shoot presses so far.
+        public var shots: Int
+        /// True while the latest Shoot press is still held (the aim pad is open).
+        public var held: Bool?
+        /// The aim (see `Aim`) while held, and on the input that lets go.
+        public var u: Double?
+        public var v: Double?
+
+        enum CodingKeys: String, CodingKey { case pass = "p", tackle = "t", swap = "w", shots = "k", held = "h", u, v }
+
+        public init(pass: Int = 0, tackle: Int = 0, swap: Int = 0, shots: Int = 0, held: Bool? = nil,
+                    u: Double? = nil, v: Double? = nil) {
+            self.pass = pass; self.tackle = tackle; self.swap = swap; self.shots = shots; self.held = held
+            self.u = u; self.v = v
+        }
+
+        public var isHeld: Bool { held == true }
+        /// Sum of the counts (echoed in `PrivateView.presses`).
+        public var total: Int { pass + tackle + swap + shots }
     }
 
     /// A shot being charged (Shoot held).
@@ -219,7 +258,7 @@ public enum Football: GameDefinition {
         public var player: PlayerID?
         /// Real steps held so far.
         public var hold = 0
-        /// Aim in the mug's mouth, in the shooter's frame: `u` to their right, `v` up, 1 = the rim.
+        /// Aim in the goal's mouth, in the shooter's frame: `u` to their right, `v` up, 1 = the rim.
         public var u: Double = 0
         public var v: Double = 0
         /// True while this aim holds the shared slow motion.
@@ -264,12 +303,16 @@ public enum Football: GameDefinition {
         public var endedByDepartures = false
         /// Real steps since the last computer think (staggered per figurine).
         public var aiClock = 0
+        /// Simulated seconds the current carrier has had the ball (the computer gives a fresh carrier a moment
+        /// before it tackles).
+        public var carried: Double = 0
     }
 
     public enum Action: Codable, Sendable, Hashable {
         /// Latest stick (`x`, `y` in -1…1 in world axes, longer than 1 is shortened) and `seq` increasing with
-        /// every send (0 = unnumbered). Sent on change and on a heartbeat.
-        case input(x: Double, y: Double, seq: Int)
+        /// every send (0 = unnumbered). Sent on change and on a heartbeat. `buttons` carries the press counts
+        /// (phones from this build on; left out by computer players and older phones, which send the actions below).
+        case input(x: Double, y: Double, seq: Int, buttons: Buttons? = nil)
         /// With the ball: pass to the teammate you face (or straight ahead).
         case pass
         /// Without the ball: lunge to win it.
@@ -278,7 +321,7 @@ public enum Football: GameDefinition {
         case switchPlayer
         /// With the ball: start charging a shot (slow motion when available).
         case shootStart
-        /// While charging: where in the mug's mouth to aim (shooter's frame, see `Aim`).
+        /// While charging: where in the goal's mouth to aim (shooter's frame, see `Aim`).
         case aim(u: Double, v: Double)
         /// Release the shot at that aim.
         case shoot(u: Double, v: Double)
@@ -386,11 +429,20 @@ public enum Football: GameDefinition {
         public var team: Int?
         /// Seconds until I can start a slow-motion moment again (0 = ready).
         public var slowCooldown: Double
+        /// Seconds until my Tackle works again (lunging, dizzy or cooling down); nil when it is ready.
+        public var tackleIn: Double?
+        /// Sum of my button press counts the host has read (`Buttons.total`). Present from hosts that read
+        /// `Buttons`, so a phone knows whether it must also send the one-shot actions (an older host).
+        public var presses: Int?
 
-        enum CodingKeys: String, CodingKey { case ack = "a", team = "tm", slowCooldown = "sc" }
+        enum CodingKeys: String, CodingKey {
+            case ack = "a", team = "tm", slowCooldown = "sc", tackleIn = "tk", presses = "pr"
+        }
 
-        public init(ack: Int = 0, team: Int? = nil, slowCooldown: Double = 0) {
-            self.ack = ack; self.team = team; self.slowCooldown = slowCooldown
+        public init(ack: Int = 0, team: Int? = nil, slowCooldown: Double = 0, tackleIn: Double? = nil,
+                    presses: Int? = nil) {
+            self.ack = ack; self.team = team; self.slowCooldown = slowCooldown; self.tackleIn = tackleIn
+            self.presses = presses
         }
     }
 
@@ -399,22 +451,22 @@ public enum Football: GameDefinition {
     public static let info = GameInfo(
         id: "football",
         title: "Table Kickabout",
-        tagline: "2v2 tabletop football: bop the cherry tomato into the other team's mug.",
+        tagline: "2v2 tabletop football: knock the cherry tomato into the other team's goal.",
         rules: """
-        Little peg figurines play two against two on a chopping board. Kick the cherry tomato into the other team's mug, lying on its side at the far end. First to 5 goals wins, or whoever leads after 3 minutes. Level at the end? The next goal wins.
+        Little peg figurines play two against two on a tiled board on the kitchen counter. Kick the cherry tomato into the other team's goal, a sieve lying on its side at the far end. First to 5 goals wins, or whoever leads after 3 minutes. Level at the end? The next goal wins.
 
         Turn your phone sideways. Drag anywhere on the left half to run.
 
-        With the ball: Pass sends it to the teammate you are facing. Hold Shoot to slow time for everyone, drag to aim at a spot in the mug, and let go to shoot. The longer you hold, the harder the shot. Face the mug for an accurate shot. The slow motion needs a few seconds to recharge.
+        With the ball: Pass sends it to your teammate (steer well away from them to pass into space instead). Hold Shoot to slow time for everyone, drag to aim at a spot in the goal, and let go to shoot. The longer you hold, the harder the shot. Face the goal for an accurate shot. The slow motion needs a few seconds to recharge.
 
-        Without the ball: Tackle lunges forward to win it. Miss, and you are dizzy for a moment. Switch takes over your teammate when the computer is running them.
+        Without the ball: Tackle lunges at a nearby opponent with the ball to win it. Miss, and you are dizzy for a moment; the Tackle button shows when it is ready again. Switch takes over your teammate when the computer is running them.
 
         Everyone always has a teammate: the computer runs any figurine nobody controls. The rim keeps the tomato in play.
         """,
         symbol: "soccerball",
         categories: [.realtime, .party, .kids],
         minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 4,
-        tickRate: Football.stepRate, sendsViewsUnreliably: true)
+        tickRate: Football.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: true)
 
     // MARK: Setup
 
@@ -529,8 +581,19 @@ public enum Football: GameDefinition {
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView {
-        guard let c = state.controllers.first(where: { $0.id == player && $0.isPresent }) else { return PrivateView() }
-        return PrivateView(ack: c.lastSeq, team: c.team, slowCooldown: round2(Double(max(c.slowCooldown, 0)) * dt))
+        guard let c = state.controllers.first(where: { $0.id == player && $0.isPresent }) else {
+            return PrivateView(presses: 0)
+        }
+        var tackleIn: Double?
+        if let f = c.figure, f < state.figures.count {
+            let fig = state.figures[f]
+            // While lunging: the rest of the lunge plus what follows it (dizzy after a whiff, a short cooldown after a win).
+            let after = fig.lungeWon ? tackleCooldownSeconds : max(whiffStunSeconds, tackleCooldownSeconds)
+            let wait = fig.lunge > 0 ? fig.lunge + after : max(fig.stun, fig.tackleCooldown)
+            if wait > 0.001 { tackleIn = round2(wait) }
+        }
+        return PrivateView(ack: c.lastSeq, team: c.team, slowCooldown: round2(Double(max(c.slowCooldown, 0)) * dt),
+                           tackleIn: tackleIn, presses: c.presses?.total ?? 0)
     }
 
     /// Shot power for a hold of `holdSteps` real steps.

@@ -39,7 +39,7 @@ final class PerkPackageCTests: XCTestCase {
         var s = combatState(perks: [[.popUpToaster]])
         roll(&s, 0, move: Vec2(1, 0))
         simulate(&s)
-        XCTAssertEqual(s.f(0).pos.x, 120, accuracy: 0.01)
+        XCTAssertEqual(s.f(0).pos.x, 40 + 80 * PerkDuel.Tuning.reachScale, accuracy: 0.01)
         XCTAssertFalse(s.f(0).isRolling, "the roll ends the same step")
         XCTAssertGreaterThan(s.f(0).untouchable, 0)
         XCTAssertEqual(s.pops.filter { $0.kind == .blink }.count, 2)

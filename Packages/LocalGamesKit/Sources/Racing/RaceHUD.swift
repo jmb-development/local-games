@@ -5,13 +5,17 @@ import AppUI
 
 /// Everything drawn over the track, laid out for a phone held sideways: one slim row along the top (lap / place /
 /// time and my place, clear of the Leave capsule in the top-leading corner; the tilt switch and the minimap at the
-/// top-trailing corner), the 3-2-1-GO countdown with a short how-to, "what just happened" flashes, "Ava corked
-/// Ben" toasts, coaching hints between the two thumbs' controls at the bottom, and the finish card.
+/// top-trailing corner). Under that row, in one column so nothing draws over anything else: the track card and the
+/// 3-2-1 numeral during the countdown, "Ava corked Ben" toasts and "what just happened" flashes while racing, and
+/// coaching hints in the gap between the two thumbs' controls (`RaceControls.centreSlot`). The finish card replaces
+/// that column once I have crossed the line. The how-to captions sit beside the controls (`RaceControls`).
 struct RaceHUD: View {
     let context: GameViewContext<Racing>
     /// The circuit being raced (nil for the moment before the first snapshot).
     let circuit: RaceCircuit?
-    /// Tilt steering is on (the steer arrows are hidden), so the countdown tip says to tilt instead.
+    /// This phone's steering scheme (where the controls are, so hints stay clear of them).
+    var scheme: RaceSteering = .buttons
+    /// Tilt steering is on (the steer arrows are hidden).
     @Binding var tiltOn: Bool
     let tiltAvailable: Bool
     /// A coaching hint for my car (wrong way, on the grass), or `nil`.
@@ -27,13 +31,17 @@ struct RaceHUD: View {
 
     private var closingTotal: Double { Double(Racing.closingSteps) * Racing.dt }
 
-    /// The countdown tip and coaching hints sit at the bottom between the two thumbs' controls (`RaceControls`),
-    /// no wider than this.
-    private static let bottomWidth: CGFloat = 340
-
     var body: some View {
+        GeometryReader { geo in
+            content(size: geo.size)
+        }
+    }
+
+    @ViewBuilder
+    private func content(size: CGSize) -> some View {
         let view = context.publicView
         let mine = view.car(context.me)
+        let slot = RaceControls.centreSlot(size: size, scheme: scheme, tiltOn: tiltOn, itemsOn: view.noItems != true)
         VStack(spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 // The game's Leave capsule floats in the top-leading corner.
@@ -50,46 +58,20 @@ struct RaceHUD: View {
             }
             .padding(.horizontal, 8)
             .padding(.top, 4)
-            if view.phase == .countdown, let circuit {
-                TrackCard(circuit: circuit, cup: view.cup)
-                    .transition(.opacity)
-            }
-            if let hitToast {
-                HitToast(hit: hitToast, players: context.players, me: context.me, tint: tint)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .id(hitToast.id)
-            }
-            if let flash {
-                Text(flash)
-                    .font(.title2.weight(.heavy))
-                    .fontDesign(.rounded)
-                    .foregroundStyle(onTint)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .hudGlass(tint: tint.opacity(0.85))
-                    .transition(.scale.combined(with: .opacity))
-                    .id(flashID)
-            }
-            Spacer()
-            if view.phase == .countdown {
-                CountdownTip(tiltOn: tiltOn)
-                    .frame(maxWidth: Self.bottomWidth)
-                    .padding(.bottom, 8)
-                    .transition(.opacity)
-            } else if let hint {
-                HintBubble(hint: hint)
-                    .frame(maxWidth: Self.bottomWidth)
-                    .padding(.bottom, 8)
-                    .transition(.opacity)
-                    .id(hint)
+            .frame(height: RaceControls.topBand - 8, alignment: .top)
+            if mine?.isFinished == true {
+                finish(view: view, mine: mine)
+            } else {
+                middle(view: view, mine: mine, slot: slot)
             }
         }
-        .overlay { center(view: view, mine: mine) }
+        .frame(width: size.width, height: size.height, alignment: .top)
         .animation(.spring(response: 0.35, dampingFraction: 0.7), value: flashID)
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: hitToast?.id)
         .animation(.smooth, value: hint)
         .animation(.smooth, value: view.phase)
         .animation(.smooth, value: view.raceTime < 1)
+        .animation(.smooth, value: mine?.isFinished == true)
         .onChange(of: mine?.lap ?? 0) { old, new in
             guard new > old, new < view.laps else { return }
             showFlash(new == view.laps - 1 ? "Final lap!" : "Lap \(new + 1)!")
@@ -131,19 +113,58 @@ struct RaceHUD: View {
         }
     }
 
+    /// Under the top row while racing or counting down, top to bottom: the track card and the big numeral (or Go),
+    /// the hit toast, the flash, and the coaching hint just above the controls' gap.
+    @ViewBuilder
+    private func middle(view: Racing.PublicView, mine: Racing.CarView?, slot: (width: CGFloat, bottom: CGFloat)) -> some View {
+        VStack(spacing: 8) {
+            if view.phase == .countdown {
+                if let circuit {
+                    TrackCard(circuit: circuit, cup: view.cup)
+                        .transition(.opacity)
+                }
+                CountdownNumber(seconds: Int(view.countdown.rounded(.up)))
+            } else if view.phase == .racing, view.raceTime < 1, mine?.isFinished == false {
+                CountdownNumeral("Go")
+                    .transition(.scale(scale: 1.3).combined(with: .opacity))
+            }
+            if let hitToast {
+                HitToast(hit: hitToast, players: context.players, me: context.me, tint: tint)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .id(hitToast.id)
+            }
+            if let flash {
+                Text(flash)
+                    .font(.title2.weight(.heavy))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(onTint)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .hudGlass(tint: tint.opacity(0.85))
+                    .transition(.scale.combined(with: .opacity))
+                    .id(flashID)
+            }
+            Spacer(minLength: 0)
+            if view.phase == .racing, let hint {
+                HintBubble(hint: hint)
+                    .frame(maxWidth: slot.width)
+                    .padding(.bottom, slot.bottom)
+                    .transition(.opacity)
+                    .id(hint)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private func showFlash(_ text: String) {
         flash = text
         flashID += 1
     }
 
+    /// The finish card, in the space under the top row (scrolling on a short screen), with confetti for a win.
     @ViewBuilder
-    private func center(view: Racing.PublicView, mine: Racing.CarView?) -> some View {
-        if view.phase == .countdown {
-            CountdownNumber(seconds: Int(view.countdown.rounded(.up)))
-        } else if view.phase == .racing, view.raceTime < 1, mine?.isFinished == false {
-            CountdownNumeral("Go")
-                .transition(.scale(scale: 1.3).combined(with: .opacity))
-        } else if let mine, let time = mine.finishTime {
+    private func finish(view: Racing.PublicView, mine: Racing.CarView?) -> some View {
+        if let mine, let time = mine.finishTime {
             let othersRacing = view.cars.contains(where: { !$0.isFinished })
             let ahead = view.cars.first { $0.place == mine.place - 1 }?.finishTime
             let finishers: [FinishCard.Finisher] = context.isSolo ? [] : view.cars
@@ -152,14 +173,24 @@ struct RaceHUD: View {
                     return FinishCard.Finisher(player: player, time: t, isMe: car.id == context.me)
                 }
                 .sorted { $0.time < $1.time }
-            ZStack {
-                if mine.place == 1 && !context.isSolo { ConfettiView(count: 120, seed: 3) }
-                FinishCard(place: mine.place, time: time, bestLap: context.privateView.bestLap, isSolo: context.isSolo,
-                           gapToCarAhead: ahead.map { time - $0 },
-                           closing: othersRacing ? view.closing : nil, closingTotal: closingTotal,
-                           finishers: finishers)
+            GeometryReader { geo in
+                ZStack {
+                    if mine.place == 1 && !context.isSolo { ConfettiView(count: 120, seed: 3) }
+                    ScrollView {
+                        FinishCard(place: mine.place, time: time, bestLap: context.privateView.bestLap,
+                                   isSolo: context.isSolo, gapToCarAhead: ahead.map { time - $0 },
+                                   closing: othersRacing ? view.closing : nil, closingTotal: closingTotal,
+                                   finishers: finishers)
+                            .padding(.bottom, 8)
+                            .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.hidden)
+                }
             }
             .transition(.scale(scale: 0.8).combined(with: .opacity))
+        } else {
+            Spacer(minLength: 0)
         }
     }
 }
@@ -387,25 +418,26 @@ private struct TrackCard: View {
 
     var body: some View {
         let info = circuit
+        // Two lines only, so the track card, the numeral under it and the captions by the controls all fit a
+        // phone held sideways.
         VStack(spacing: 2) {
-            if let cup, let name = cup.cup?.name {
-                Text("\(name) · Race \(cup.race + 1) of \(cup.cup?.tracks.count ?? RaceCups.racesPerCup)")
-                    .font(.caption.weight(.bold))
-                    .textCase(.uppercase)
-                    .tracking(0.6)
-                    .foregroundStyle(AppTheme.Ink.secondary)
-            }
+            Text(eyebrow)
+                .font(.caption.weight(.bold))
+                .textCase(.uppercase)
+                .tracking(0.6)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             Label(info.name, systemImage: info.symbol)
                 .font(.title3.weight(.bold))
-            Text("\(info.difficultyLabel) track")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.Ink.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .fontDesign(.rounded)
         .foregroundStyle(AppTheme.Ink.primary)
         .multilineTextAlignment(.center)
         .padding(.horizontal, AppTheme.Spacing.l)
-        .padding(.vertical, AppTheme.Spacing.s)
+        .padding(.vertical, AppTheme.Spacing.xs)
         .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .padding(.horizontal, 16)
         .accessibilityElement(children: .ignore)
@@ -414,6 +446,13 @@ private struct TrackCard: View {
 }
 
 extension TrackCard {
+    /// "Breakfast Cup · Race 2 of 4 · Medium track", or just "Medium track" for a single race.
+    private var eyebrow: String {
+        let track = "\(circuit.difficultyLabel) track"
+        guard let cup, let name = cup.cup?.name else { return track }
+        return "\(name) · Race \(cup.race + 1) of \(cup.cup?.tracks.count ?? RaceCups.racesPerCup) · \(track)"
+    }
+
     private var spoken: String {
         let track = "\(circuit.name), \(circuit.difficultyLabel.lowercased()) track"
         guard let cup, let name = cup.cup?.name else { return track }
@@ -429,31 +468,6 @@ private struct CountdownNumber: View {
         CountdownNumeral("\(max(1, seconds))")
             .animation(AppTheme.Motion.state, value: seconds)
             .accessibilityLabel(Text("Starting in \(max(1, seconds))"))
-            .offset(y: 24)   // below the track card in a short, sideways screen
-    }
-}
-
-/// How to drive, in two short lines just above the controls (clear of my car, which sits mid-screen).
-private struct CountdownTip: View {
-    let tiltOn: Bool
-
-    var body: some View {
-        VStack(spacing: 2) {
-            Text(tiltOn ? "Tilt your phone to steer" : "Left thumb steers with the arrows")
-                .font(.headline)
-            Text("Hold Drift while you turn to slide, let go to zoom")
-                .font(.subheadline.weight(.semibold))
-            Text("Hold Brake now and let go at Go for a rocket start")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(AppTheme.Ink.secondary)
-        }
-        .fontDesign(.rounded)
-        .foregroundStyle(AppTheme.Ink.primary)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, AppTheme.Spacing.m)
-        .padding(.vertical, AppTheme.Spacing.s)
-        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -495,7 +509,7 @@ private struct FinishCard: View {
         .fontDesign(.rounded)
         .foregroundStyle(AppTheme.Ink.primary)
         .multilineTextAlignment(.center)
-        .padding(AppTheme.Spacing.l)
+        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: 560)
         // A result pop-up is content, not chrome: an opaque cream card, lifted off the table.
         .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
@@ -559,19 +573,19 @@ private struct FinishCard: View {
     private var icon: some View {
         if isSolo {
             Image(systemName: "stopwatch.fill")
-                .font(.system(size: 44, weight: .semibold))
+                .font(.system(size: 36, weight: .semibold))
                 .foregroundStyle(AppTheme.Accent.terracotta)
                 .symbolEffect(.bounce, value: time)
         } else if place == 1 {
             Image(systemName: "trophy.fill")
-                .font(.system(size: 44, weight: .semibold))
+                .font(.system(size: 36, weight: .semibold))
                 .foregroundStyle(AppTheme.Accent.butter)
                 .symbolEffect(.bounce, value: time)
         } else if let medal = Medal(rawValue: place) {
-            MedalView(medal, size: 44)
+            MedalView(medal, size: 36)
         } else {
             Image(systemName: "flag.checkered")
-                .font(.system(size: 44, weight: .semibold))
+                .font(.system(size: 36, weight: .semibold))
                 .foregroundStyle(AppTheme.Ink.secondary)
         }
     }

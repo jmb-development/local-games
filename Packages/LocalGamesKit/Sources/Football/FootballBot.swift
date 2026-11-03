@@ -22,6 +22,9 @@ public struct FootballBot: GameBot {
     private var lastTackle: TimeInterval = -10
     /// A shot being charged: when it started, how long to hold and where to aim.
     private var charging: (since: TimeInterval, hold: Double, u: Double, v: Double)?
+    /// Who had the ball at the last look, and since when (so a fresh carrier gets the brain's tackle grace).
+    private var seenOwner: Int?
+    private var seenOwnerSince: TimeInterval = 0
 
     public init(me: PlayerID, skill: BotSkill, seed: UInt64) {
         self.me = me
@@ -36,6 +39,10 @@ public struct FootballBot: GameBot {
         let view = ctx.publicView
         let now = ctx.now
         guard view.phase != .finished, let f = view.figure(controlledBy: me) else { return .wait }
+        if view.ball.owner != seenOwner {
+            seenOwner = view.ball.owner
+            seenOwnerSince = now
+        }
         guard view.phase == .play else {
             charging = nil
             return send(.zero, extra: [], at: now)
@@ -55,7 +62,9 @@ public struct FootballBot: GameBot {
 
         if now >= nextThink {
             nextThink = now + reaction * Double.random(in: 0.8...1.2, using: &rng)
-            let intent = FootballBrain.think(FootballBrain.Pitch(view: view), me: f, skill: skill.level, rng: &rng)
+            var pitch = FootballBrain.Pitch(view: view)
+            pitch.ownerHeld = now - seenOwnerSince
+            let intent = FootballBrain.think(pitch, me: f, skill: skill.level, rng: &rng)
             plan = intent.stick
             let mine = view.figures[f]
             let mate = Football.teammate(of: f)

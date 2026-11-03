@@ -126,8 +126,8 @@ else { MinigameView().gameOrientation(.landscape) }              // ...landscape
   `@UIApplicationDelegateAdaptor`. The container's `onDisappear` and `RootView` (session closed) restore portrait, so
   results, lobby and home are always portrait.
 - **Chrome in landscape:** the navigation bar and status bar hide and the home indicator auto-hides; Leave plus a
-  menu (How to play, host's End this round) float in a small glass capsule at the top-leading corner of the safe
-  area. Keep important game UI out of `GameChrome.landscapeCorner` (120 x 60 pt from the safe area's top-leading
+  menu (How to play, host's End this round) float as two quiet 32 pt glass circles (44 pt hit targets,
+  `ChromeCircleLabel`, the same as the portrait toolbar) at the top-leading corner of the safe area. Keep important game UI out of `GameChrome.landscapeCorner` (92 x 48 pt from the safe area's top-leading
   corner). The reconnect pill floats top-centre. Game content gets the rest of the safe area (notch / Dynamic
   Island side included); extend backgrounds with `.ignoresSafeArea()` yourself.
 - `@Environment(\.gameOrientation)` is the orientation the container applied. Lay out from real geometry

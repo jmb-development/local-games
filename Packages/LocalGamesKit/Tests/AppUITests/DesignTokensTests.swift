@@ -4,6 +4,15 @@ import GameCore
 
 /// The Warm Kitchen token values and their contrast / colour-vision guarantees (docs/ART_DIRECTION.md).
 final class DesignTokensTests: XCTestCase {
+    // MARK: Chrome
+
+    func testChromeCirclesAreSmallButKeepFullHitTargets() {
+        // Leave / menu / How to play: a quiet 30-32 pt circle inside a 44 pt tap target.
+        XCTAssertTrue((30...32).contains(AppTheme.HUD.chromeButtonSize))
+        XCTAssertGreaterThanOrEqual(AppTheme.HUD.hitTarget, 44)
+        XCTAssertLessThan(AppTheme.HUD.chromeButtonSize, AppTheme.HUD.hitTarget)
+    }
+
     // MARK: Hex colours
 
     func testHexColourComponentsAndMaths() {

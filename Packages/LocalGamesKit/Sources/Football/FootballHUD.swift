@@ -21,24 +21,65 @@ struct KickaboutTeamMark: View {
     }
 }
 
+/// Just what the HUD draws, at the precision it draws it (whole seconds), so the 30 Hz snapshots only redraw it
+/// when something visible changed.
+struct FootballHUDState: Equatable {
+    var phase: Football.Phase
+    var scores: [Int]
+    /// Whole seconds of play left.
+    var clock: Int
+    var overtime: Bool
+    /// The countdown's number (0 outside a countdown).
+    var countdownNumber: Int
+    var kickoffTeam: Int
+    /// The opening countdown (shows the how-to).
+    var isFirstKickoff: Bool
+    var lastGoal: Football.GoalInfo?
+    var decided: Bool
+    var isDizzy: Bool
+
+    init(_ view: Football.PublicView, isDizzy: Bool) {
+        phase = view.phase
+        scores = view.scores
+        clock = Int(view.timeLeft.rounded(.up))
+        overtime = view.overtime == true
+        countdownNumber = view.phase == .countdown ? max(1, Int(view.countdown.rounded(.up))) : 0
+        kickoffTeam = view.kickoffTeam
+        isFirstKickoff = view.tick < Football.firstCountdownSteps + 2
+        lastGoal = view.lastGoal
+        decided = view.decided == true
+        self.isDizzy = isDizzy
+    }
+}
+
 /// Everything drawn over the board: the scoreboard (top centre, clear of the menu capsule in the top-leading
-/// corner), the kickoff countdown with a short how-to before the first one, "Dizzy", and the goal and full-time
-/// cards.
-struct FootballHUD: View {
-    let view: Football.PublicView
+/// corner), the kickoff countdown with a short how-to strip before the first one, "Dizzy", and the goal and
+/// full-time cards. Centre content stays narrow (`centerWidth`) so it never reaches the stick (left) or the
+/// buttons (right) at 667 x 375.
+struct FootballHUD: View, Equatable {
+    let state: FootballHUDState
     let me: PlayerID
     let myTeam: Int?
     let players: [PlayerInfo]
-    let isDizzy: Bool
+
+    static let centerWidth: CGFloat = 220
+
+    static func == (a: FootballHUD, b: FootballHUD) -> Bool {
+        a.state == b.state && a.me == b.me && a.myTeam == b.myTeam && a.players == b.players
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The goal card clears after a moment (the board stays the story); a winning goal's card stays.
     @State private var goalCardCleared = false
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.xs) {
-            Scoreboard(view: view, me: me, myTeam: myTeam, players: players)
+            Scoreboard(state: state, me: me, myTeam: myTeam, players: players)
                 .padding(.top, 6)
-            if isDizzy && view.phase == .play {
+            if state.phase == .countdown, state.isFirstKickoff, let myTeam {
+                HowToTip(team: myTeam)
+                    .transition(.opacity)
+            }
+            if state.isDizzy && state.phase == .play {
                 Label("Dizzy", systemImage: "sparkles")
                     .labelStyle(DizzyLabelStyle())
                     .textRole(.cardTitle)
@@ -52,12 +93,12 @@ struct FootballHUD: View {
         }
         .frame(maxWidth: .infinity)
         .overlay { center }
-        .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: view.phase)
-        .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: isDizzy)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: state.phase)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: state.isDizzy)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: goalCardCleared)
         .task(id: goalKey) {
             goalCardCleared = false
-            guard goalKey > 0, view.decided != true else { return }
+            guard goalKey > 0, !state.decided else { return }
             try? await Task.sleep(for: .seconds(1.4))
             if !Task.isCancelled { goalCardCleared = true }
         }
@@ -65,36 +106,38 @@ struct FootballHUD: View {
     }
 
     /// Goals so far while a goal card is up (0 otherwise).
-    private var goalKey: Int { view.phase == .goal ? view.scores.reduce(0, +) : 0 }
+    private var goalKey: Int { state.phase == .goal ? state.scores.reduce(0, +) : 0 }
 
     @ViewBuilder
     private var center: some View {
-        switch view.phase {
+        switch state.phase {
         case .countdown:
             VStack(spacing: AppTheme.Spacing.xs) {
                 HUDPill {
-                    if view.tick >= Football.firstCountdownSteps + 2 {
-                        KickaboutTeamMark(team: view.kickoffTeam, size: 18)
+                    if !state.isFirstKickoff {
+                        KickaboutTeamMark(team: state.kickoffTeam, size: 18)
                     }
-                    Text(view.tick < Football.firstCountdownSteps + 2 ? "Kickoff" : "\(Football.teamNames[view.kickoffTeam]) kick off")
+                    Text(state.isFirstKickoff ? "Kickoff" : "\(Football.teamNames[state.kickoffTeam]) kick off")
                         .textRole(.cardTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
-                CountdownNumeral("\(max(1, Int(view.countdown.rounded(.up))))")
+                CountdownNumeral("\(state.countdownNumber)")
                     .contentTransition(.numericText(countsDown: true))
-                if view.tick < Football.firstCountdownSteps + 2, let myTeam {
-                    HowToTip(team: myTeam)
-                }
             }
+            .frame(maxWidth: Self.centerWidth)
+            // Below the how-to strip on the first kickoff.
+            .padding(.top, state.isFirstKickoff ? 70 : 0)
             .transition(.opacity)
         case .play:
             EmptyView()
         case .goal:
-            if let goal = view.lastGoal, !goalCardCleared {
-                GoalCard(goal: goal, scores: view.scores, decided: view.decided == true, players: players, me: me)
+            if let goal = state.lastGoal, !goalCardCleared {
+                GoalCard(goal: goal, scores: state.scores, decided: state.decided, players: players, me: me)
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
             }
         case .fullTime:
-            FullTimeCard(scores: view.scores)
+            FullTimeCard(scores: state.scores)
                 .transition(.scale(scale: 0.92).combined(with: .opacity))
         case .finished:
             EmptyView()
@@ -113,7 +156,7 @@ private struct DizzyLabelStyle: LabelStyle {
 
 /// Mint score, the clock, Mustard score; my team's side carries my avatar.
 private struct Scoreboard: View {
-    let view: Football.PublicView
+    let state: FootballHUDState
     let me: PlayerID
     let myTeam: Int?
     let players: [PlayerInfo]
@@ -126,7 +169,7 @@ private struct Scoreboard: View {
                     .font(.headline.weight(.bold).monospacedDigit())
                     .fontDesign(.rounded)
                     .contentTransition(.numericText(countsDown: true))
-                if view.overtime == true {
+                if state.overtime {
                     Text("Next goal wins")
                         .foregroundStyle(AppTheme.Accent.tomato)
                         .textRole(.eyebrow)
@@ -140,11 +183,11 @@ private struct Scoreboard: View {
         .padding(.vertical, 6)
         .hudGlass()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Mint \(view.scores[0]), Mustard \(view.scores[1]), \(clockText) left"))
+        .accessibilityLabel(Text("Mint \(state.scores[0]), Mustard \(state.scores[1]), \(clockText) left"))
     }
 
     private var clockText: String {
-        let left = Int(view.timeLeft.rounded(.up))
+        let left = state.clock
         return String(format: "%d:%02d", left / 60, left % 60)
     }
 
@@ -158,7 +201,7 @@ private struct Scoreboard: View {
             Text(Football.teamNames[team])
                 .textRole(.hudCaption)
         }
-        let score = Text("\(view.scores[team])")
+        let score = Text("\(state.scores[team])")
             .textRole(.hudNumeral)
             .contentTransition(.numericText())
         if team == 0 {
@@ -169,25 +212,33 @@ private struct Scoreboard: View {
     }
 }
 
+/// The opening how-to: one line on whose side you are, then the three controls in short words. A strip under the
+/// scoreboard, narrow enough to stay clear of the top-leading menu and of the controls at 667 x 375.
 private struct HowToTip: View {
     let team: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(spacing: 4) {
             HStack(spacing: AppTheme.Spacing.xs) {
-                KickaboutTeamMark(team: team, size: 18)
-                Text("You play for Team \(Football.teamNames[team]). Shoot into the far mug.")
-                    .font(.subheadline.weight(.bold))
+                KickaboutTeamMark(team: team, size: 16)
+                Text("You play for \(Football.teamNames[team]). Score in the far goal.")
+                    .font(.footnote.weight(.bold))
             }
-            Label("Left side: drag to run", systemImage: "hand.draw.fill")
-            Label("Hold Shoot, drag to aim, let go", systemImage: "scope")
-            Label("Tackle to win the ball back", systemImage: "figure.soccer")
+            HStack(spacing: AppTheme.Spacing.s) {
+                Label("Left side: run", systemImage: "hand.draw.fill")
+                Label("Hold Shoot: aim", systemImage: "scope")
+                Label("Tackle: win it", systemImage: "figure.soccer")
+            }
+            .font(.caption.weight(.semibold))
         }
-        .font(.footnote.weight(.semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
         .foregroundStyle(AppTheme.Ink.primary)
-        .padding(AppTheme.Spacing.s)
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .padding(.vertical, 6)
         .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-        .frame(maxWidth: 360)
+        .frame(maxWidth: 440)
+        .accessibilityElement(children: .combine)
     }
 }
 

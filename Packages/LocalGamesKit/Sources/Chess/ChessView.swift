@@ -194,12 +194,10 @@ struct ChessView: View {
                 Label("\(context.name(offer)) offers a draw", systemImage: "equal.circle.fill")
                     .font(.subheadline.weight(.semibold))
                     .fontDesign(.rounded)
-                HStack(spacing: 12) {
-                    Button("Decline", systemImage: "xmark") { context.send(.declineDraw) }
-                        .buttonStyle(.glass)
-                    Button("Accept draw", systemImage: "checkmark") { context.send(.acceptDraw) }
-                        .buttonStyle(.glassProminent)
-                        .tint(tint)
+                // Side by side, or stacked when large text would push them past the edge.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { drawOfferButtons }
+                    VStack(spacing: 8) { drawOfferButtons }
                 }
                 .controlSize(.large)
             }
@@ -207,22 +205,38 @@ struct ChessView: View {
             .padding(12)
             .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         } else if myColor != nil {
-            HStack(spacing: 12) {
-                Button("Resign", systemImage: "flag.fill") { confirmingResign = true }
-                if view.drawOfferBy == context.me {
-                    Label("Draw offered", systemImage: "hourglass")
-                        .font(.subheadline.weight(.semibold))
-                        .fontDesign(.rounded)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    Button("Offer draw", systemImage: "equal.circle") { confirmingDraw = true }
-                        .disabled(view.canOfferDraw[context.me] != true)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { resignAndDraw }
+                VStack(spacing: 8) { resignAndDraw }
             }
             .buttonStyle(.glass)
             .controlSize(.large)
             .fontDesign(.rounded)
+        }
+    }
+
+    @ViewBuilder
+    private var drawOfferButtons: some View {
+        Button("Decline", systemImage: "xmark") { context.send(.declineDraw) }
+            .buttonStyle(.glass)
+        Button("Accept draw", systemImage: "checkmark") { context.send(.acceptDraw) }
+            .buttonStyle(.glassProminent)
+            .tint(tint)
+    }
+
+    @ViewBuilder
+    private var resignAndDraw: some View {
+        Button("Resign", systemImage: "flag.fill") { confirmingResign = true }
+        if view.drawOfferBy == context.me {
+            Label("Draw offered", systemImage: "hourglass")
+                .font(.subheadline.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+        } else {
+            Button("Offer draw", systemImage: "equal.circle") { confirmingDraw = true }
+                .disabled(view.canOfferDraw[context.me] != true)
         }
     }
 

@@ -107,7 +107,7 @@ Replaces `SpoonBallScene.Palette`, `FootballWorld3D.Palette`, `Race3DScene.Palet
 | `chalk` | #FBF8F2 | `contact` | #3A2618 |
 
 No #FFFFFF or #000000 in any world: white is `chalk`, black is `rubber`. Props never use a player hex at full
-saturation; glazes are pastel so a mug never reads as a piece unless it is a team goal.
+saturation; glazes are pastel so a mug never reads as a piece (Kickabout goals are sieves).
 
 ## 3. Typography
 
@@ -190,7 +190,7 @@ Turned off under Increase Contrast and Reduce Transparency.
 
 ### 5a. HUD overlays (landscape)
 
-- Top-leading: the existing glass Leave/menu capsule (keep the 120×60 inset clear).
+- Top-leading: the Leave and menu chrome circles, 32 pt each in 44 pt hit targets (keep `GameChrome.landscapeCorner`, 92×48, clear).
 - Top-centre: one glass score/status capsule. Team or player halves may use `.regular.tint(deep.opacity(0.85))` with
   white heavy-rounded numerals. Clock in an inset with `.monospacedDigit()`.
 - Top-trailing: minimap or round info on glass.
@@ -205,7 +205,7 @@ Turned off under Increase Contrast and Reduce Transparency.
 
 | Glass | Never glass |
 |---|---|
-| Home Host/Join `safeAreaBar`, lobby Start bar, in-game Leave capsule, HUD capsules, toasts, reconnect pill, category chips, system bars and sheets | Game cards, lobby rows, game tile, playing cards, board spaces, dice, results podium, anything on the table |
+| Home Host/Join `safeAreaBar`, lobby Start bar, in-game Leave and menu circles, HUD capsules, toasts, reconnect pill, category chips, system bars and sheets | Game cards, lobby rows, game tile, playing cards, board spaces, dice, results podium, anything on the table |
 
 - `.regular.interactive()` for tappable, `.regular` for read-only. Never `.clear` over game scenes or tables.
 - Tint only one primary action per screen (plus a selected chip and "about me" state). Never tint with butter, duck-egg
@@ -237,7 +237,7 @@ Turned off under Increase Contrast and Reduce Transparency.
 | `setDown` | `.spring(response: 0.42, dampingFraction: 0.74)` | Card dealt, piece placed, row inserted, goal card |
 | `hop` | `.spring(response: 0.28, dampingFraction: 0.62)` | Pieces moving space to space |
 | `screen` | `.smooth(duration: 0.45)` | Sheets, results reveal, layout changes |
-| `land` | 80 ms squash to y 0.88, x/z 1.06, then `setDown` back | 3D landing, impacts, die stop, mug on goal |
+| `land` | 80 ms squash to y 0.88, x/z 1.06, then `setDown` back | 3D landing, impacts, die stop |
 
 - Entrances: 12 pt rise + fade, 40 ms stagger, cap 6 items. Current turn: butter glow or a 2° rock (1.6 s), not both.
 - 3D: critically damped camera lerp (existing `k` pattern). Impacts squash, never shake; max 0.5° roll. Racing speed
@@ -329,7 +329,7 @@ sphere, cone and the existing `ring()`.
 
 Rules: one hero colour per prop at most; everything else cream, wood or steel. Silhouette rule: recognisable as a
 solid 32 pt silhouette, at most 3 primitives per readable part, no detail under 6% of object height. Optional outline
-(inverted hull, scale 1.03-1.04, `rubber` unlit, `faceCulling = .front`) for figures, karts, ball and goal mugs only,
+(inverted hull, scale 1.03-1.04, `rubber` unlit, `faceCulling = .front`) for figures, karts, ball and goal sieves only,
 off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
 
 ## 9. Per-game notes
@@ -342,8 +342,8 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
 - **Spoon Ball.** Tablecloth diamond on gingham, chalk baselines, plate bases, wooden-spoon bat in `wood(.light)`,
   tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required torso band. Backdrop moves to `wall`.
 - **Table Kickabout.** Chopping-board pitch (`wood`, chalk lines) on gingham cloth (replaces cool #D6E3F7 table and
-  #E6EDFA backdrop). Goal mugs `ceramic` in team colours with a `ceramic` lip. Mint / Mustard figurines, mark-shaped
-  ground markers. Goal: mug `land` squash, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
+  #E6EDFA backdrop). Goals are kitchen sieves on their side: team-coloured rim and handle, see-through steel mesh net. Mint / Mustard figurines, mark-shaped
+  ground markers. Goal: the sieve net billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
   `setDown`, clears after 1.4 s; `heavy` for the conceding side's own player only, `medium` for scorers.
 - **Splat Pack** (2D `DuelCanvas`). Tablecloth arena in `KitchenPalette` (linen + 10% gingham). Pellets and players
   drawn with `toyFill`. Splats use player bright colour at 0.85 with soft edges; never cover marks or names. Perk

@@ -21,6 +21,8 @@ struct KartGarage: View {
     @Binding var savedBuild: Int
     /// Leave out the other drivers' karts (when space is short).
     var showsGrid = true
+    /// This phone's steering scheme (`RaceSteering`): a local setting, never sent.
+    @AppStorage(RaceSteering.storageKey) private var steeringRaw = RaceSteering.defaultScheme.rawValue
 
     var body: some View {
         let build = KartBuild(code: savedBuild) ?? .standard
@@ -34,6 +36,7 @@ struct KartGarage: View {
             ForEach(KartPart.Slot.allCases, id: \.self) { slot in
                 partRow(slot, build: build)
             }
+            steeringRow
             if showsGrid { grid }
         }
         .fontDesign(.rounded)
@@ -67,6 +70,27 @@ struct KartGarage: View {
             }
             .scrollIndicators(.hidden)
         }
+    }
+
+    /// How this phone steers: Simple (the screen's halves) or Buttons, with one line on how it works.
+    private var steeringRow: some View {
+        let scheme = RaceSteering(stored: steeringRaw)
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Steering")
+                .textRole(.eyebrow)
+            Picker("Steering", selection: $steeringRaw) {
+                ForEach(RaceSteering.allCases, id: \.self) { option in
+                    Text(option.title).tag(option.rawValue)
+                }
+            }
+            .pickerStyle(.segmented)
+            Text(scheme.explanation)
+                .font(.caption)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 2)
+        .sensoryFeedback(.selection, trigger: steeringRaw)
     }
 
     /// Everyone else's karts, as the host has them (people who haven't built one yet show the standard kart).

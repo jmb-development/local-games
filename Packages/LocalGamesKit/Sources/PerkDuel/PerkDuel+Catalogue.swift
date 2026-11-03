@@ -94,7 +94,7 @@ extension PerkDuel {
             (.noodleLasso, "Noodle Lasso", "Hits pull rivals 10 px toward you.", "C", "B", 1, "control rangeShort", "rangeShort", "rangeLong", [], "lasso", 3),
             (.seasoning, "Seasoning", "Hits in a row add +8% damage each, up to +40%. Misses reset.", "U", "B", 2, "burst", "homing pierce bigShot", "volume split", [], "sparkles", 4),
             (.cookieCutter, "Cookie Cutter", "Rolling leaves a cookie double that soaks 1 pea.", "R", "B", 2, "roll summon", "roll mobility", "-", [], "person.2.fill", 5),
-            (.popUpToaster, "Pop-Up Toaster", "Your roll becomes an instant 80 px hop.", "U", "B", 2, "roll mobility", "roll", "-", .rollReplace, "arrow.up.forward.circle", 6),
+            (.popUpToaster, "Pop-Up Toaster", "Your roll becomes an instant 92 px hop.", "U", "B", 2, "roll mobility", "roll", "-", .rollReplace, "arrow.up.forward.circle", 6),
             (.saladSpinner, "Salad Spinner", "Finishing a roll flicks 6 peas all around you (50% dmg).", "U", "B", 2, "roll volume", "roll status", "-", [], "circle.grid.cross", 6),
             (.tumbleRefill, "Tumble Refill", "Finishing a roll adds 2 peas to your bowl.", "C", "B", 2, "roll reload", "roll magazine", "-", [], "arrow.triangle.2.circlepath", 4),
             (.doubleDip, "Double Dip", "Hold 2 rolls. Each recharges on its own.", "U", "B", 1, "roll mobility", "roll", "-", [], "chevron.right.2", 6),
