@@ -12,10 +12,11 @@ import RealtimeKit
 /// tomato. Materials, lights and props come from the shared kitchen kit (`AppUI/Kitchen`), so this table matches
 /// Racing and Table Kickabout.
 ///
-/// Camera: for the pitch and swing, up and a little to the first-base side of the plate (`SpoonBallFraming`), so the
-/// whole flight from the pitcher's hand to the plate is in sight: the catcher steps out of the picture, the batter
-/// stands clear on the third-base side, the pitcher just behind the release, and any figure that still crosses the
-/// sight line fades. The tomato is drawn bigger the further it is from the camera, with a dark-edged halo, a
+/// Camera: for the pitch and swing, a batter's-eye view from behind the batter's shoulder (`SpoonBallFraming`), so
+/// the pitch comes toward you and the whole flight from the pitcher's hand to the plate is in sight: the catcher
+/// steps out of the picture, the batter stands in the left foreground, the pitcher just behind the release, and any
+/// figure that still crosses the sight line fades. The batter sees their spoon ring on the zone (where the swing
+/// will meet the ball) with a power arc of beads around it that fills while the swing is loaded. The tomato is drawn bigger the further it is from the camera, with a dark-edged halo, a
 /// fading trail and an approach ring on the strike zone, so it is easy to follow. Then a high, wide view follows
 /// the ball while it is in play.
 ///
@@ -75,8 +76,8 @@ final class SpoonBallScene {
     static let releaseZ = SpoonBallFraming.releaseZ
     static let mittZ: Float = 7
     /// Batter's hands (the spoon's pivot), a little toward the plate from the batter's feet.
-    static let pivot = SpoonBallFraming.batterSpot + SIMD3<Float>(1.2, 0, -0.2)
-    static let spoonReach: Float = 3.0
+    static let pivot = SpoonBallFraming.spoonPivot
+    static let spoonReach = SpoonBallFraming.spoonReach
     /// Seconds a swing takes.
     static let swingSeconds = 0.26
 
@@ -129,6 +130,14 @@ final class SpoonBallScene {
     private lazy var shadow = Entity()
     private lazy var zoneFrame = Entity()
     private lazy var target = Entity()
+    /// My spoon ring on the zone (an oval, the size of what the spoon can reach at this power) and its power arc:
+    /// dim beads always, lit beads over them up to the loaded power.
+    private lazy var reticle = Entity()
+    private lazy var reticleOval = Entity()
+    private lazy var reticleHot = Entity()
+    private var powerBeads: [Entity] = []
+    private var powerBeadsLit: [Entity] = []
+    private static let powerBeadCount = 13
     private lazy var burst = ModelEntity()
     /// The name sign over the pitcher (one kit badge), in the wide views only: the pitch camera keeps the sky over
     /// the mound clear for the ball, and the top pill already names the batter and the pitcher.
@@ -374,6 +383,40 @@ final class SpoonBallScene {
         target.addChild(Self.ring(radius: 0.42, width: 0.12, colour: KitchenPalette.rubber, opacity: 0.85, z: 0.01))
         target.isEnabled = false
         root.addChild(target)
+
+        // The spoon ring: a dark edge under a chalk line (butter once the swing is loading), a small centre cross.
+        reticleOval.addChild(Self.ring(radius: 1, width: 0.12, colour: KitchenPalette.rubber, opacity: 0.8, z: -0.01))
+        reticleOval.addChild(Self.ring(radius: 1, width: 0.06, colour: KitchenPalette.chalk, opacity: 1, z: 0))
+        reticleHot.addChild(Self.ring(radius: 1, width: 0.075, colour: KitchenPalette.butter, opacity: 1, z: 0.01))
+        reticleHot.isEnabled = false
+        reticleOval.addChild(reticleHot)
+        reticle.addChild(reticleOval)
+        let crossMaterial = KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.95)
+        for (w, h) in [(Float(0.36), Float(0.06)), (Float(0.06), Float(0.36))] {
+            let bar = ModelEntity(mesh: .generateBox(width: w, height: h, depth: 0.02), materials: [crossMaterial])
+            bar.components.set(DynamicLightShadowComponent(castsShadow: false))
+            reticle.addChild(bar)
+        }
+        let bead = MeshResource.generateSphere(radius: 0.09)
+        let dim = KitchenMaterial.unlit(KitchenPalette.rubber, opacity: 0.45)
+        let lit = KitchenMaterial.unlit(KitchenPalette.butter)
+        for _ in 0..<Self.powerBeadCount {
+            let holder = Entity()
+            let back = ModelEntity(mesh: bead, materials: [dim])
+            back.components.set(DynamicLightShadowComponent(castsShadow: false))
+            holder.addChild(back)
+            let front = ModelEntity(mesh: bead, materials: [lit])
+            front.scale = [1.3, 1.3, 1.3]
+            front.position = [0, 0, 0.04]
+            front.isEnabled = false
+            front.components.set(DynamicLightShadowComponent(castsShadow: false))
+            holder.addChild(front)
+            reticle.addChild(holder)
+            powerBeads.append(holder)
+            powerBeadsLit.append(front)
+        }
+        reticle.isEnabled = false
+        root.addChild(reticle)
     }
 
     // MARK: Per frame
@@ -436,7 +479,7 @@ final class SpoonBallScene {
 
         updateSpoon(client: client, view: view, hit: hit, now: now, playTime: playTime)
         let ballPosition = updateBall(client: client, view: view, hit: hit, now: now, playTime: playTime, delta: delta)
-        updateZone(client: client, view: view, ball: ballPosition)
+        updateZone(client: client, view: view, ball: ballPosition, now: now)
         updateBadges(view: view, me: client.me, pitchCamera: pitchCamera)
         var sightTargets = [Self.pitchWorld(Baseball.PitchPoint(x: Baseball.releasePoint.x, y: Baseball.releasePoint.y,
                                                                 depth: 0, released: false)),
@@ -481,26 +524,35 @@ final class SpoonBallScene {
                              now: Double, playTime: Double) {
         let mine = view.batter == client.me
         Self.setEnabled(spoonPivot, hit == nil && view.phase != .switchSides && view.phase != .over)
-        let height: Double
+        let height: Double, side: Double
         var progress: Double?
+        var load: Float = 0
         if mine {
             height = client.mySwing?.height ?? client.batHeight
-            // The swipe's moment is the contact moment, so the spoon is already crossing the plate then.
+            side = client.mySwing.map { $0.x ?? 0 } ?? client.batX
+            // Letting go is the contact moment, so the spoon is already crossing the plate then.
             if let at = client.mySwingAt { progress = 0.42 + (now - at) / Self.swingSeconds }
+            if let power = client.chargePower(at: now) { load = Float(power) }
         } else {
             height = view.phase == .play ? view.swing?.height ?? 0 : 0
+            side = view.phase == .play ? view.swing?.x ?? 0 : 0
             if view.phase == .play, view.swing != nil { progress = 0.42 + playTime / Self.swingSeconds }
         }
-        spoonPivot.position.y = Self.zoneY + Float(height) * Self.zoneScale
-        // Cocked back and up over the shoulder at rest; level as it crosses the plate; up again on the follow-through.
+        // The hands reach toward the spot, so the bowl crosses the plate where the ring is.
+        spoonPivot.position = [Self.pivot.x + Float(side) * Self.zoneScale * 0.9,
+                               Self.zoneY + Float(height) * Self.zoneScale, Self.pivot.z]
+        // Cocked up and back over the shoulder at rest (further back as the swing loads); level as it crosses the
+        // plate; up and round on the follow-through.
+        let restYaw = SpoonBallFraming.spoonRestYaw - 0.35 * load
+        let restTilt = SpoonBallFraming.spoonRestTilt + 0.25 * load
         let yaw: Float, tilt: Float
         if let progress {
             let p = Float(min(max(progress, 0), 1))
-            yaw = -.pi / 2 + p * .pi * 1.2
-            tilt = p < 0.45 ? 0.9 * (1 - p / 0.45) : 0.7 * (p - 0.45) / 0.55
+            yaw = p <= 0.42 ? restYaw * (1 - p / 0.42) : (p - 0.42) / 0.58 * 2.2
+            tilt = p < 0.45 ? restTilt * (1 - p / 0.45) : 0.7 * (p - 0.45) / 0.55
         } else {
-            yaw = -.pi / 2 + 0.3
-            tilt = 0.9
+            yaw = restYaw
+            tilt = restTilt
         }
         spoonPivot.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0]) * simd_quatf(angle: tilt, axis: [0, 0, 1])
     }
@@ -623,7 +675,8 @@ final class SpoonBallScene {
         return visible ? position : [0, 0, -30]
     }
 
-    private func updateZone(client: BaseballClient, view: Baseball.PublicView, ball position: SIMD3<Float>) {
+    private func updateZone(client: BaseballClient, view: Baseball.PublicView, ball position: SIMD3<Float>,
+                            now: Double) {
         let hit = view.phase == .play ? view.hit : nil
         Self.setEnabled(zoneFrame, Self.usesPitchCamera(view: view, hit: hit))
         // The pitcher sees their target while aiming and through the flight; everyone sees where it was aimed once
@@ -638,6 +691,7 @@ final class SpoonBallScene {
         if let aim {
             target.position = [Float(aim.x) * Self.zoneScale, Self.zoneY + Float(aim.y) * Self.zoneScale, 0.05]
         }
+        updateReticle(client: client, view: view, hit: hit, now: now)
 
         // The approach ring: on the zone at the ball's side and height, closing onto the ball's size as it arrives.
         let depth = 1 - position.z / Self.releaseZ
@@ -652,11 +706,55 @@ final class SpoonBallScene {
         }
     }
 
+    /// The spoon ring: mine while I bat (following my thumb, frozen where I swung), and everyone's view of the
+    /// batter's swing spot once the call is in. Sized to what the spoon reaches at the loaded power.
+    private func updateReticle(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
+                               now: Double) {
+        var spot: Vec2?
+        var power = 0.5
+        var loading = false
+        let mine = view.batter == client.me && !view.finished
+        if mine, view.phase == .aim || view.phase == .pitch {
+            if let swing = client.mySwing {
+                spot = Vec2(swing.x ?? 0, swing.height)
+                power = swing.power
+            } else {
+                spot = Vec2(client.batX, client.batHeight)
+                if let p = client.chargePower(at: now) {
+                    power = p
+                    loading = true
+                }
+            }
+        } else if view.phase == .play, hit == nil, let swing = view.swing, let x = swing.x {
+            spot = Vec2(x, swing.height)
+            power = swing.power
+        }
+        Self.setEnabled(reticle, spot != nil)
+        guard let spot else { return }
+        let scale = Float(Baseball.reachScale(power: power))
+        let rx = Float(Baseball.reachWidth) * scale * Self.zoneScale
+        let ry = Float(Baseball.reachWindow) * scale * Self.zoneScale
+        reticle.position = [Float(spot.x) * Self.zoneScale, Self.zoneY + Float(spot.y) * Self.zoneScale, 0.15]
+        reticleOval.scale = [rx, ry, 1]
+        Self.setEnabled(reticleHot, loading || client.mySwing != nil && mine)
+        // The power arc: 270 degrees from bottom-left over the top to bottom-right, just outside the oval.
+        let showArc = mine && (loading || client.mySwing != nil)
+        let lit = showArc ? Int((Double(Self.powerBeadCount) * (power - BaseballClient.minimumPower)
+            / (1 - BaseballClient.minimumPower)).rounded(.up)) : 0
+        for (k, bead) in powerBeads.enumerated() {
+            Self.setEnabled(bead, showArc)
+            guard showArc else { continue }
+            let a = (225 - 270 * Float(k) / Float(Self.powerBeadCount - 1)) * .pi / 180
+            bead.position = [cos(a) * (rx + 0.28), sin(a) * (ry + 0.28), 0.02]
+            Self.setEnabled(powerBeadsLit[k], k < max(1, lit))
+        }
+    }
+
     // MARK: Camera
 
-    /// Tabletop grammar: field of view 38-45 degrees. The pitch view sits up behind the plate, a little to the
-    /// first-base side, looking down about 12 degrees (it frames the strike zone and the whole flight, not the
-    /// table); the play and between-innings views look down at 35-55 degrees.
+    /// Tabletop grammar: field of view 38-45 degrees. The pitch view is the batter's eye, behind and just above
+    /// the batter's shoulder looking out at the pitcher about 10 degrees down (it frames the strike zone and the
+    /// whole flight, not the table); the play and between-innings views look down at 35-55 degrees.
     private func updateCamera(view: Baseball.PublicView, hit: Baseball.HitRecord?, ball: SIMD3<Float>,
                               playTime: Double, delta: Double) {
         var eye: SIMD3<Float>, look: SIMD3<Float>, fov: Float

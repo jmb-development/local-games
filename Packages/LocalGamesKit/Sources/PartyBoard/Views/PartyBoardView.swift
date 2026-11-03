@@ -23,12 +23,18 @@ extension PartyBoard: GameUI {
 /// corner. The results come back upright.
 struct PartyBoardView: View {
     let context: GameViewContext<PartyBoard>
+    /// The 3D board, built once for the whole match and shown again after every minigame and bake-off.
+    /// (`Board3DScene.init` is trivial: this default is re-evaluated on parent updates; entities come lazily.)
+    @State private var boardScene = Board3DScene()
 
     var body: some View {
         let view = context.publicView
         let orientation = PartyBoard.screenOrientation(phase: view.phase, mini: view.mini?.kind)
         Group {
-            if orientation.isLandscape {
+            if section(view.phase) == 0 {
+                BoardStage(context: context, scene: boardScene)
+                    .transition(.opacity)
+            } else if orientation.isLandscape {
                 table(view)
                     .overlay(alignment: .topTrailing) {
                         if view.phase == .miniPlay, let s = view.secs {
@@ -46,13 +52,6 @@ struct PartyBoardView: View {
                     }
                 } table: {
                     table(view)
-                }
-                .safeAreaBar(edge: .bottom) {
-                    if showsBoardBar(view.phase) {
-                        BoardActionBar(context: context)
-                            .padding(.horizontal, 16)
-                            .padding(.bottom, 8)
-                    }
                 }
             }
         }
@@ -73,7 +72,7 @@ struct PartyBoardView: View {
     private func content(_ view: PartyBoard.PublicView) -> some View {
         switch view.phase {
         case .roll, .moving, .fork, .duel, .event:
-            BoardScreen(context: context)
+            BoardStage(context: context, scene: boardScene)
         case .miniIntro, .miniPlay, .miniResults:
             MinigameScreen(context: context)
         case .bakeOff, .bakeResults:
@@ -93,7 +92,6 @@ struct PartyBoardView: View {
         }
     }
 
-    private func showsBoardBar(_ phase: PartyBoard.Phase) -> Bool { section(phase) == 0 }
 }
 
 /// Round counter, what's happening, and the countdown.
@@ -116,7 +114,7 @@ struct PartyHeader: View {
                         .transition(.scale.combined(with: .opacity))
                         .id(t)
                 }
-                TurnBanner(text: status, isMyTurn: isMine, tint: Color(paletteIndex: 5), systemImage: symbol)
+                TurnBanner(text: status, isMyTurn: isMine, tint: AppTheme.Accent.terracotta, systemImage: symbol)
             }
             .frame(maxWidth: .infinity)
             .animation(.snappy, value: turnPlayer)
@@ -160,7 +158,7 @@ struct PartyHeader: View {
     private var status: String {
         switch view.phase {
         case .roll: return view.turn == me ? "Your turn: roll the die!" : "\(turnName) is rolling"
-        case .moving: return view.turn == me ? "Hop, hop, hop" : "\(turnName) is moving"
+        case .moving: return view.turn == me ? "You are moving" : "\(turnName) is moving"
         case .fork: return view.turn == me ? "Pick a path!" : "\(turnName) is picking a path"
         case .duel: return view.turn == me ? "Pick a rival!" : "\(turnName) is picking a rival"
         case .event:
@@ -201,7 +199,7 @@ struct PartyBackdrop: View {
             case .miniIntro, .miniPlay, .miniResults: return Color(paletteIndex: kind?.paletteIndex ?? 5)
             case .bakeOff, .bakeResults: return Color(paletteIndex: 7)
             case .awards, .finished: return PartyColors.gold
-            default: return PartyColors.tableLight
+            default: return KitchenPalette.wall.color
             }
         }()
         LinearGradient(colors: [tint.opacity(strength), tint.opacity(strength * 0.4)], startPoint: .top,

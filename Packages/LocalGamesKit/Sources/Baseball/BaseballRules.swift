@@ -11,35 +11,134 @@ extension Baseball {
         public var quality: Double
         /// Seconds late (+) or early (-) against the moment the ball crossed the plate.
         public var timing: Double
-        /// Bat height minus ball height (zone units): + means the spoon was over the ball (grounder).
+        /// Spoon height minus ball height (zone units): + means the spoon was over the ball (grounder).
         public var under: Double
+        /// Spoon ring minus ball, side to side (zone units).
+        public var side: Double
         public var power: Double
     }
 
-    /// Half-width of the timing window (seconds) at a gentle swing; a full-power swing narrows it.
-    public static let timingWindow = 0.2
-    /// How far (zone units) the spoon's middle may be from the ball and still touch it.
-    public static let reachWindow = 0.5
-    /// The spoon covers the plate out to this far (zone units) side to side.
+    /// Half-width of the timing window (seconds) for a medium swing at a 1 second pitch. Slower pitches get a
+    /// wider window, faster ones a narrower one, and a full-power swing narrows it a little.
+    public static let timingWindow = 0.21
+    /// Half-height and half-width (zone units) of the spoon ring at medium power: the ball has to cross inside
+    /// this oval to be hit. A full-power swing shrinks it a little.
+    public static let reachWindow = 0.55
+    public static let reachWidth = 0.85
+    /// An older phone's swing (no side position) covers the plate out to this far (zone units) side to side.
     public static let plateReach = 1.5
 
-    /// Timing window for a swing of this power.
-    public static func timingWindow(power: Double) -> Double {
-        timingWindow * (1.15 - 0.3 * min(max(power, 0), 1))
+    /// Timing window for a swing of this power at a pitch taking `flight` seconds from hand to plate.
+    public static func timingWindow(power: Double, flight: Double = 1) -> Double {
+        timingWindow * (0.45 + 0.55 * flight) * (1.15 - 0.3 * min(max(power, 0), 1))
+    }
+
+    /// How much the spoon ring shrinks with power (1 at medium power).
+    public static func reachScale(power: Double) -> Double {
+        1.12 - 0.24 * min(max(power, 0), 1)
     }
 
     /// The contact a swing makes with a pitch, or nil for a miss. Pure and deterministic: the batter's phone uses
     /// it for the instant pop, the host to resolve the play, and both get the same answer.
     public static func contact(pitch: PitchRecord, swing: Swing) -> Contact? {
-        let window = timingWindow(power: swing.power)
+        let window = timingWindow(power: swing.power, flight: pitch.flight)
         let late = swing.time - pitch.plateTime
         let under = swing.height - pitch.y
-        guard abs(late) <= window, abs(under) <= reachWindow, abs(pitch.x) <= plateReach else { return nil }
-        let timingScore = 1 - abs(late) / window
-        let heightScore = 1 - abs(under) / reachWindow
+        let scale = reachScale(power: swing.power)
+        let side: Double
+        if let x = swing.x {
+            side = x - pitch.x
+        } else {
+            guard abs(pitch.x) <= plateReach else { return nil }
+            side = 0
+        }
+        let reach = ((under / (reachWindow * scale)) * (under / (reachWindow * scale))
+            + (side / (reachWidth * scale)) * (side / (reachWidth * scale))).squareRoot()
+        guard abs(late) <= window, reach <= 1 else { return nil }
+        // Forgiving near the middle, falling off toward the edges of the window and the ring.
+        let timingScore = 1 - pow(abs(late) / window, 1.5)
+        let reachScore = 1 - pow(reach, 1.5)
         // Both have to be decent: the geometric mean punishes a big miss on either.
-        let quality = (timingScore * heightScore).squareRoot()
-        return Contact(quality: quality, timing: late, under: under, power: swing.power)
+        let quality = (timingScore * reachScore).squareRoot()
+        return Contact(quality: quality, timing: late, under: under, side: side, power: swing.power)
+    }
+
+    /// What the batter is told after a swing: how the timing was and where the spoon was against the ball.
+    public struct SwingReport: Sendable, Hashable {
+        public enum Timing: String, Sendable, Hashable {
+            case wayEarly, early, justEarly, onTime, justLate, late, wayLate
+
+            public var title: String {
+                switch self {
+                case .wayEarly: return "Way early"
+                case .early: return "Early"
+                case .justEarly: return "Just early"
+                case .onTime: return "On time"
+                case .justLate: return "Just late"
+                case .late: return "Late"
+                case .wayLate: return "Way late"
+                }
+            }
+
+            public var isOnTime: Bool { self == .onTime }
+        }
+
+        public enum Spot: String, Sendable, Hashable {
+            case onIt, littleHigh, high, littleLow, low, littleLeft, left, littleRight, right
+
+            /// Where the spoon was compared with the ball (screen directions: the camera is behind the plate).
+            public var title: String {
+                switch self {
+                case .onIt: return "Spoon on the ball"
+                case .littleHigh: return "Spoon a bit high"
+                case .high: return "Spoon too high"
+                case .littleLow: return "Spoon a bit low"
+                case .low: return "Spoon too low"
+                case .littleLeft: return "Spoon a bit left"
+                case .left: return "Spoon too far left"
+                case .littleRight: return "Spoon a bit right"
+                case .right: return "Spoon too far right"
+                }
+            }
+        }
+
+        public var timing: Timing
+        public var spot: Spot
+        /// Contact made at all.
+        public var hit: Bool
+
+        /// One short line, e.g. "Just late, spoon a bit low".
+        public var line: String {
+            spot == .onIt && timing == .onTime ? "On time, spoon on the ball"
+                : "\(timing.title), \(spot.title.prefix(1).lowercased() + spot.title.dropFirst())"
+        }
+    }
+
+    public static func swingReport(pitch: PitchRecord, swing: Swing) -> SwingReport {
+        let window = timingWindow(power: swing.power, flight: pitch.flight)
+        let late = (swing.time - pitch.plateTime) / window
+        let timing: SwingReport.Timing
+        switch late {
+        case ..<(-1.6): timing = .wayEarly
+        case ..<(-0.55): timing = .early
+        case ..<(-0.25): timing = .justEarly
+        case ...0.25: timing = .onTime
+        case ...0.55: timing = .justLate
+        case ...1.6: timing = .late
+        default: timing = .wayLate
+        }
+        let scale = reachScale(power: swing.power)
+        let dy = (swing.height - pitch.y) / (reachWindow * scale)
+        let dx = swing.x.map { ($0 - pitch.x) / (reachWidth * scale) } ?? 0
+        let spot: SwingReport.Spot
+        if (dx * dx + dy * dy).squareRoot() <= 0.4 {
+            spot = .onIt
+        } else if abs(dy) >= abs(dx) {
+            spot = dy > 0 ? (dy > 1 ? .high : .littleHigh) : (dy < -1 ? .low : .littleLow)
+        } else {
+            spot = dx > 0 ? (dx > 1 ? .right : .littleRight) : (dx < -1 ? .left : .littleLeft)
+        }
+        return SwingReport(timing: timing, spot: spot, hit: contact(pitch: pitch, swing: swing) != nil)
     }
 }
 
@@ -68,7 +167,7 @@ extension Baseball {
         // Spoon over the ball: on the ground. Under it: in the air. Square: a liner.
         let launch = min(max(14 - c.under / reachWindow * 40 + Double.random(in: -5...5, using: &rng), -12), 70)
         // Early swings pull the ball to left field, late ones push it to right.
-        let window = timingWindow(power: c.power)
+        let window = timingWindow(power: c.power, flight: pitch.flight)
         let spray = c.timing / window * 52 + Double.random(in: -7...7, using: &rng)
         let isFoul = abs(spray) > foulAngle || c.quality < 0.1 || (launch > 62 && c.quality < 0.35)
         return BattedBall(speed: speed, launch: launch, spray: spray, isFoul: isFoul)

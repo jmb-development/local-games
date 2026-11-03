@@ -34,21 +34,18 @@ struct BoardActionBar: View {
             context.send(.roll)
         } label: {
             Label("Roll the die", systemImage: "dice.fill")
-                .font(.title2.weight(.heavy))
-                .fontDesign(.rounded)
-                .frame(maxWidth: .infinity, minHeight: 64)
+                .textRole(.bigButton)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .symbolEffect(.bounce, value: context.publicView.rollSeq)
         }
-        .buttonStyle(.glassProminent)
-        .tint(Color(paletteIndex: 5))
+        .buttonStyle(.bigPrimary)
         .accessibilityHint(Text("Rolls one die and moves your character"))
     }
 
     private func forkButtons(_ options: [Int], from: Int) -> some View {
         VStack(spacing: 8) {
-            Text("Which way?")
-                .font(.headline.weight(.heavy))
-                .fontDesign(.rounded)
+            Text("Which way? Pick a path or tap its ringed space")
+                .textRole(.cardTitle)
             GlassEffectContainer(spacing: 10) {
                 HStack(spacing: 10) {
                     ForEach(Array(options.enumerated()), id: \.offset) { index, next in
@@ -56,8 +53,6 @@ struct BoardActionBar: View {
                             context.send(.path(index))
                         } label: {
                             VStack(spacing: 4) {
-                                Image(systemName: index == 0 ? "arrow.up.left" : "arrow.up.right")
-                                    .font(.title3.weight(.bold))
                                 Text(Board.optionTitle(from: from, to: next))
                                     .font(.headline.weight(.heavy))
                                     .multilineTextAlignment(.center)
@@ -67,7 +62,7 @@ struct BoardActionBar: View {
                                     .foregroundStyle(.secondary)
                             }
                             .fontDesign(.rounded)
-                            .frame(maxWidth: .infinity, minHeight: 92)
+                            .frame(maxWidth: .infinity, minHeight: 76)
                             .padding(.horizontal, 6)
                         }
                         .buttonStyle(.glass)

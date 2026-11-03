@@ -147,6 +147,120 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertNil(B.contact(pitch: wide, swing: B.Swing(pitch: 1, time: wide.plateTime, height: 0, power: 0.5)))
     }
 
+    // MARK: Wind-up grades
+
+    func testWindUpGradesShapeThePitch() throws {
+        var perfectMiss = 0.0, wildMiss = 0.0, hangingFromMiddle = 0.0, aimFromMiddle = 0.0
+        for seed in 1...30 as ClosedRange<UInt64> {
+            let kind = B.PitchKind.swirl
+            func throwIt(_ release: Double) throws -> B.PitchRecord {
+                var sim = Table(playerCount: 2, seed: seed)
+                try sim.send(.pitch(BaseballClient.aim(kind: kind, target: Vec2(0.9, -0.9), release: release)),
+                             as: sim[1])
+                return try XCTUnwrap(sim.state.pitch)
+            }
+            let perfect = try throwIt(kind.sweetSpot)
+            XCTAssertEqual(perfect.grade, .perfect)
+            XCTAssertLessThan(perfect.plateTime, B.windup + kind.flight, "a perfect pitch is quicker")
+            perfectMiss += hypot(perfect.x - 0.9, perfect.y + 0.9)
+            let wild = try throwIt(1)
+            XCTAssertEqual(wild.grade, .wild)
+            wildMiss += hypot(wild.x - 0.9, wild.y + 0.9)
+            let hanging = try throwIt(0.2)
+            XCTAssertEqual(hanging.grade, .hanging)
+            XCTAssertGreaterThan(hanging.plateTime, B.windup + kind.flight, "a hanging pitch is slow")
+            hangingFromMiddle += hypot(hanging.x, hanging.y)
+            aimFromMiddle += hypot(0.9, 0.9)
+        }
+        XCTAssertLessThan(perfectMiss / 30, 0.08)
+        XCTAssertGreaterThan(wildMiss / 30, 0.9)
+        XCTAssertLessThan(hangingFromMiddle, aimFromMiddle * 0.75, "a hanging pitch drifts toward the middle")
+    }
+
+    func testWindUpValidation() throws {
+        var sim = Table(playerCount: 2, seed: 1)
+        XCTAssertThrowsError(try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1, release: 1.5)), as: sim[1]))
+        XCTAssertThrowsError(try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1, release: .nan)), as: sim[1]))
+        XCTAssertEqual(sim.state.phase, .aim)
+    }
+
+    /// The breaking pitches bend more off a perfect wind-up and hardly at all when hanging.
+    func testBreakFollowsTheGrade() {
+        func bend(_ grade: B.PitchGrade) -> Double {
+            let p = B.PitchRecord(number: 1, kind: .swirl, x: 0.5, y: 0, aimX: 0.5, aimY: 0, grade: grade)
+            return abs(B.pitchPoint(p, at: B.windup + p.flight / 2).x - 0.5 * 0.5 - B.releasePoint.x * 0.5)
+        }
+        XCTAssertGreaterThan(bend(.perfect), bend(.good))
+        XCTAssertGreaterThan(bend(.good), bend(.hanging))
+    }
+
+    // MARK: Spoon ring
+
+    func testSpoonRingReachIsAnOval() {
+        let p = B.PitchRecord(number: 1, kind: .swirl, x: 0.2, y: 0.1, aimX: 0, aimY: 0)
+        func hit(dx: Double, dy: Double, power: Double = 0.5) -> B.Contact? {
+            B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: p.y + dy, power: power, x: p.x + dx))
+        }
+        XCTAssertEqual(hit(dx: 0, dy: 0)?.quality ?? 0, 1, accuracy: 1e-9)
+        XCTAssertNotNil(hit(dx: 0.8, dy: 0), "wide side to side")
+        XCTAssertNil(hit(dx: 0, dy: 0.6), "shorter up and down")
+        XCTAssertNil(hit(dx: 0.6, dy: 0.4), "outside the oval")
+        XCTAssertNotNil(hit(dx: 0.8, dy: 0, power: 0))
+        XCTAssertNil(hit(dx: 0.8, dy: 0, power: 1), "a full swing has a smaller ring")
+        // Without a side position (an older phone) the spoon covers the plate.
+        XCTAssertNotNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: p.y, power: 0.5)))
+    }
+
+    func testSwingReportSaysWhatHappened() {
+        let p = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)
+        func report(late: Double, x: Double = 0, y: Double = 0) -> B.SwingReport {
+            B.swingReport(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime + late, height: y, power: 0.5, x: x))
+        }
+        let window = B.timingWindow(power: 0.5, flight: p.flight)
+        XCTAssertEqual(report(late: 0).timing, .onTime)
+        XCTAssertEqual(report(late: 0).spot, .onIt)
+        XCTAssertEqual(report(late: 0).line, "On time, spoon on the ball")
+        XCTAssertEqual(report(late: 0.4 * window).timing, .justLate)
+        XCTAssertEqual(report(late: -0.8 * window).timing, .early)
+        XCTAssertEqual(report(late: -3 * window).timing, .wayEarly)
+        XCTAssertEqual(report(late: 0, y: -0.4).spot, .littleLow)
+        XCTAssertEqual(report(late: 0, y: 0.9).spot, .high)
+        XCTAssertEqual(report(late: 0, x: 1.2).spot, .right)
+        XCTAssertEqual(report(late: 0.4 * window, y: -0.3).line, "Just late, spoon a bit low")
+        XCTAssertFalse(report(late: 0, y: 0.9).hit)
+    }
+
+    /// A casual player (up to about a sixth of a second off, and a third of the zone off) connects most of the
+    /// time on a slow pitch; on a perfect Sizzler the same player makes solid contact clearly less often, and a
+    /// beginner misses it more.
+    func testCasualPlayerConnectsOnSlowPitches() {
+        var rng = GameRNG(seed: 8)
+        func rates(_ kind: B.PitchKind, _ grade: B.PitchGrade, timing: Double, spot: Double) -> (Double, Double) {
+            var hits = 0, solid = 0
+            for _ in 0..<2000 {
+                let x = Double.random(in: -0.8...0.8, using: &rng), y = Double.random(in: -0.8...0.8, using: &rng)
+                let p = B.PitchRecord(number: 1, kind: kind, x: x, y: y, aimX: x, aimY: y, grade: grade)
+                let swing = B.Swing(pitch: 1, time: p.plateTime + Double.random(in: -timing...timing, using: &rng),
+                                    height: y + Double.random(in: -spot...spot, using: &rng),
+                                    power: Double.random(in: 0.4...1, using: &rng),
+                                    x: x + Double.random(in: -spot...spot, using: &rng))
+                guard let c = B.contact(pitch: p, swing: swing) else { continue }
+                hits += 1
+                if c.quality >= 0.6 { solid += 1 }
+            }
+            return (Double(hits) / 2000, Double(solid) / 2000)
+        }
+        let slow = rates(.simmer, .good, timing: 0.15, spot: 0.35)
+        let fast = rates(.sizzler, .perfect, timing: 0.15, spot: 0.35)
+        let beginnerSlow = rates(.simmer, .good, timing: 0.25, spot: 0.5)
+        let beginnerFast = rates(.sizzler, .perfect, timing: 0.25, spot: 0.5)
+        print("Spoon Ball casual contact/solid: Simmer \(slow), perfect Sizzler \(fast); beginner \(beginnerSlow), \(beginnerFast)")
+        XCTAssertGreaterThan(slow.0, 0.85)
+        XCTAssertLessThan(fast.1, slow.1 - 0.1)
+        XCTAssertGreaterThan(beginnerSlow.0, 0.6)
+        XCTAssertLessThan(beginnerFast.0, beginnerSlow.0 - 0.1)
+    }
+
     // MARK: Validation
 
     func testSwingValidationRejectsImpossibleTiming() throws {
@@ -163,6 +277,8 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertThrowsError(try sim.send(.swing(B.Swing(pitch: p.number, time: 0.3, height: 0, power: 1.5)),
                                           as: sim[0]))
         XCTAssertThrowsError(try sim.send(.swing(B.Swing(pitch: p.number, time: 0.3, height: 9, power: 0.5)),
+                                          as: sim[0]))
+        XCTAssertThrowsError(try sim.send(.swing(B.Swing(pitch: p.number, time: 0.3, height: 0, power: 0.5, x: 7)),
                                           as: sim[0]))
         // Taking before the ball could have arrived is impossible too.
         XCTAssertThrowsError(try sim.send(.take(p.number), as: sim[0]))

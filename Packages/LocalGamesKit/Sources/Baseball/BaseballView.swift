@@ -16,8 +16,9 @@ extension Baseball: GameUI {
 import SwiftUI
 
 /// The whole match in landscape: the 3D tabletop diamond full-bleed, the scoreboard (top-trailing, clear of the
-/// app's Leave capsule), who is up (top centre), the umpire's call in the middle, and my controls: the spoon slider
-/// and swing pad when I bat, the pitch picker and aim pad when I pitch.
+/// app's Leave capsule), who is up (top centre), the umpire's call in the middle, notes on the pitch and the swing
+/// at the bottom, and my controls: the spoon-ring pad and swing dial when I bat, the pitch picker, aim pad and
+/// wind-up gauge when I pitch.
 struct SpoonBallView: View {
     let context: GameViewContext<Baseball>
     @State private var client: BaseballClient
@@ -25,6 +26,7 @@ struct SpoonBallView: View {
     /// Haptic triggers.
     @State private var contacts = 0
     @State private var whiffs = 0
+    @State private var thrown = 0
 
     init(context: GameViewContext<Baseball>) {
         self.context = context
@@ -42,10 +44,16 @@ struct SpoonBallView: View {
             SpoonBallHUD(view: view, client: client, clock: clock, me: context.me, players: context.players)
 
             if client.isBatting && (view.phase == .aim || view.phase == .pitch) {
-                BattingControls(client: client, isLive: view.phase == .pitch, onSwing: swing)
+                BattingControls(client: client, clock: clock, isLive: view.phase == .pitch,
+                                onPress: { client.beginCharge(at: clock.now()) },
+                                onRelease: releaseSwing,
+                                onAccessibleSwing: { send(client.swing(power: 0.6, at: clock.now())) })
                     .transition(.opacity)
             } else if client.isPitching && view.phase == .aim {
-                PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds, onThrow: throwPitch)
+                PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds,
+                                 onPress: { client.beginWindUp(at: clock.now()) },
+                                 onRelease: throwPitch,
+                                 onAccessibleThrow: accessibleThrow)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -57,27 +65,49 @@ struct SpoonBallView: View {
             client.resetAimIfNeeded()
         }
         .task {
-            // A pitch I let go by: tell the host as soon as it has passed on my screen.
+            // A pitch I let go by: tell the host as soon as it has passed on my screen. A wind-up held to the top
+            // boils over and throws itself.
             while !Task.isCancelled {
                 if let take = client.takeIfPassed(at: clock.now()) { context.send(take) }
-                try? await Task.sleep(for: .milliseconds(40))
+                if let wild = client.throwIfBoiledOver(at: clock.now()) {
+                    context.send(wild)
+                    thrown += 1
+                }
+                try? await Task.sleep(for: .milliseconds(20))
             }
         }
         // Ball contact is a light tap (heavy is kept for big moments); a miss is softer still.
         .sensoryFeedback(.impact(weight: .light, intensity: 1), trigger: contacts)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.4), trigger: whiffs)
         .sensoryFeedback(.selection, trigger: client.isBatting && view.phase == .pitch ? view.pitchNumber : 0)
+        .sensoryFeedback(.impact(weight: .medium), trigger: thrown)
     }
 
-    private func swing(length: Double, duration: Double) {
-        guard let action = client.swing(length: length, duration: duration, at: clock.now()) else { return }
+    private func releaseSwing() {
+        send(client.releaseSwing(at: clock.now()))
+    }
+
+    private func send(_ action: Baseball.Action?) {
+        guard let action else { return }
         context.send(action)
-        if client.myContact != nil { contacts += 1 } else { whiffs += 1 }
+        if case .swing = action {
+            if client.myContact != nil { contacts += 1 } else { whiffs += 1 }
+        }
     }
 
     private func throwPitch() {
         guard let action = client.throwPitch(at: clock.now()) else { return }
         context.send(action)
+        thrown += 1
+    }
+
+    /// VoiceOver: a Good release on the current target.
+    private func accessibleThrow() {
+        guard client.isPitching, context.publicView.phase == .aim, let target = client.aimTarget else { return }
+        let kind = client.pitchKind
+        context.send(.pitch(BaseballClient.aim(kind: kind, target: target,
+                                               release: kind.sweetSpot + (kind.perfectBand + kind.goodBand) / 2)))
+        thrown += 1
     }
 
     private func accessibilitySummary(_ view: Baseball.PublicView) -> String {
@@ -136,6 +166,12 @@ struct SpoonBallHUD: View {
             }
             .padding(.top, 6)
             .padding(.horizontal, AppTheme.Spacing.s)
+
+            VStack {
+                SwingAndPitchNotes(view: view, client: client, clock: clock, me: me)
+                Spacer()
+            }
+            .padding(.top, 64)
 
             switch view.phase {
             case .play:
@@ -376,6 +412,76 @@ private struct CallBanner: View {
             if hit.runs > 0 { sub = hit.runs == 1 ? "1 run scores" : "\(hit.runs) runs score" }
             return (hit.kind.title, sub, hit.kind.isHit ? batting : pitching)
         case nil: return ("", nil, batting)
+        }
+    }
+}
+
+/// Short notes under the top pill: how the pitch came out of the wind-up (from the throw on, for everyone; the
+/// pitcher sees it at once) and, after a swing, how it was timed and where the spoon was (at once on the batter's
+/// phone, for everyone once the call is in).
+private struct SwingAndPitchNotes: View {
+    let view: Baseball.PublicView
+    let client: BaseballClient
+    let clock: SystemClock
+    let me: PlayerID
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            if let pitch = view.pitch, let grade = pitch.grade, view.phase == .pitch || view.phase == .play {
+                Note(icon: pitch.kind.symbol, text: "\(pitch.kind.title): \(grade.title)", fill: fill(for: grade))
+            }
+            if let report {
+                Note(icon: report.hit ? "checkmark.circle.fill" : "xmark.circle.fill", text: report.line,
+                     fill: report.timing.isOnTime && report.spot == .onIt ? DesignTokens.Accent.sage.light : nil)
+            }
+        }
+        .animation(AppTheme.Motion.state, value: view.pitch?.number)
+        .animation(AppTheme.Motion.state, value: report)
+        .allowsHitTesting(false)
+    }
+
+    private var report: Baseball.SwingReport? {
+        if view.batter == me, view.phase == .pitch || view.phase == .play, let mine = client.myReport { return mine }
+        guard view.phase == .play, let pitch = view.pitch, let swing = view.swing else { return nil }
+        return Baseball.swingReport(pitch: pitch, swing: swing)
+    }
+
+    /// Perfect is sage, Good butter, a miss plain glass (the words carry it too).
+    private func fill(for grade: Baseball.PitchGrade) -> HexColor? {
+        switch grade {
+        case .perfect: return DesignTokens.Accent.sage.light
+        case .good: return DesignTokens.Accent.butter.light
+        case .hanging, .wild: return nil
+        }
+    }
+
+    private struct Note: View {
+        let icon: String
+        let text: String
+        let fill: HexColor?
+
+        var body: some View {
+            let label = Label(text, systemImage: icon)
+                .font(.subheadline.weight(.bold))
+                .fontDesign(.rounded)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .padding(.vertical, 6)
+            Group {
+                if let fill {
+                    label
+                        .foregroundStyle(DesignTokens.label(on: fill).color)
+                        .background(fill.color, in: .capsule)
+                        .elevation(.contact)
+                } else {
+                    label
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .hudGlass()
+                }
+            }
+            .frame(maxWidth: 300)
+            .transition(.scale(scale: 0.9).combined(with: .opacity))
         }
     }
 }

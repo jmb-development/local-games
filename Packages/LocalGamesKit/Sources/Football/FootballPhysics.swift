@@ -7,13 +7,61 @@ public enum FootballPhysics {
     public static let steerThreshold: Double = 0.15
 
     /// Moves one figurine for `h` simulated seconds under `stick` (no lunge, no stun), keeping it on the board.
-    public static func move(position p: inout Vec2, velocity v: inout Vec2, stick: Vec2, carrying: Bool, h: Double) {
-        let control = carrying ? Football.carrierControl : 1
+    /// `sprint` runs harder (`Football.sprintBoost`).
+    public static func move(position p: inout Vec2, velocity v: inout Vec2, stick: Vec2, carrying: Bool, h: Double,
+                            sprint: Bool = false) {
+        let control = (carrying ? Football.carrierControl : 1) * (sprint ? Football.sprintBoost : 1)
         v += stick.clamped(length: 1) * (Football.accel * control * h)
         v *= exp(-Football.friction * h)
         v = v.clamped(length: Football.maxSpeed)
         p += v * h
         keepOnBoard(&p, &v)
+    }
+
+    /// True when a figurine with this stick and stamina sprints: the stick out at (nearly) its rim, stamina left,
+    /// and not waiting to get its breath back.
+    public static func isSprinting(stick: Vec2, stamina: Double, winded: Bool) -> Bool {
+        stick.isFinite && stick.length >= Football.sprintStick && stamina > 0 && !winded
+    }
+
+    /// Stamina after `h` simulated seconds: draining while sprinting, refilling otherwise (twice as fast with the
+    /// stick at rest). Running dry leaves the figurine winded until it refills to `Football.windedUntil`.
+    public static func updateStamina(_ stamina: inout Double, winded: inout Bool, sprinting: Bool, resting: Bool,
+                                     h: Double) {
+        guard h > 0, h.isFinite else { return }
+        if sprinting {
+            stamina = max(0, stamina - h / Football.sprintSeconds)
+            if stamina <= 0 { winded = true }
+        } else {
+            stamina = min(1, stamina + h / Football.recoverSeconds * (resting ? 2 : 1))
+            if winded && stamina >= Football.windedUntil { winded = false }
+        }
+    }
+
+    /// The heading for a dive from `from` aimed roughly at `aim` (radians) at a fast ball at `ball` (rolling
+    /// or flying with `velocity`, `z` high) coming its way: toward the first point on the ball's path the dive can
+    /// reach in time, if that point is within `Football.tackleAssistAngle * 1.4` of the aim (or any heading when
+    /// `aim` is nil). `nil` otherwise: the ball is too slow, too high, going away, or out of reach.
+    public static func assistedDive(from: Vec2, aim: Double?, ball: Vec2, z: Double, velocity: Vec2) -> Double? {
+        guard from.isFinite, ball.isFinite, velocity.isFinite, z.isFinite,
+              velocity.length > Football.blockSpeed, z < Football.diveReachHeight + 20 else { return nil }
+        guard (from - ball).dot(velocity) > 0 else { return nil }   // coming my way
+        let reach = Football.grabDistance + Football.diveReachExtra
+        var t = 0.0
+        while t <= Football.lungeSeconds + 0.15 {
+            let p = ball + velocity * t
+            let travel = Football.lungeSpeed * min(t, Football.lungeSeconds)
+            let d = p.distance(to: from)
+            if d - reach <= travel {
+                let heading = d > 0.5 ? (p - from).angle : (aim ?? 0)
+                if let aim, abs(AngleMath.shortestDifference(from: aim, to: heading)) > Football.tackleAssistAngle * 1.4 {
+                    return nil
+                }
+                return heading
+            }
+            t += 1.0 / 60
+        }
+        return nil
     }
 
     /// Pushes a figurine back inside the rim, cancelling its speed into the wall.

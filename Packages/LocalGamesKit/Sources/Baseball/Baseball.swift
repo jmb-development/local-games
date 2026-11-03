@@ -7,11 +7,12 @@ import RealtimeKit
 ///
 /// Two teams (seats alternate: Tomatoes are seats 0 and 2, Basils seats 1 and 3) take turns at bat for
 /// `innings` innings. One pitch at a time:
-/// 1. **Aim** (`Phase.aim`): the pitcher picks a pitch, places a target and stops the closing ring; the client sends
-///    `.pitch(Aim)` with its own accuracy. The host drifts the target by the inaccuracy (its RNG) and releases.
+/// 1. **Aim** (`Phase.aim`): the pitcher picks a pitch, places a target and holds the wind-up gauge, letting go in
+///    its band; the client sends `.pitch(Aim)` with the needle's position. The host grades it (Perfect, Good,
+///    hanging, wild), drifts the target by the miss (its RNG) and releases.
 /// 2. **Pitch** (`Phase.pitch`): every phone animates the same deterministic flight (`PitchRecord`) from when the
 ///    view arrived. The **batter's phone judges contact** against its own touch timing (latency-free on a call) and
-///    sends `.swing(Swing)` with the raw inputs: seconds since the pitch arrived, bat height and power. The host
+///    sends `.swing(Swing)` with the raw inputs: seconds since the pitch arrived, the spoon ring's spot and power. The host
 ///    checks the timing is possible (not ahead of what it has simulated, not stale), recomputes the same contact
 ///    with `contact(pitch:swing:)` and resolves the play. A batter who lets it go sends `.take`; the host also
 ///    times out a silent batter.
@@ -114,12 +115,40 @@ public enum Baseball: GameDefinition {
             }
         }
 
-        /// Seconds per closing of the aim ring (the skill check): faster pitches close faster.
-        public var ringPeriod: Double {
+        /// The wind-up gauge (the pitching skill check): hold to heat it up, release inside the band. Seconds for
+        /// the needle to climb from cold to the top (where it boils over into a wild pitch); faster pitches heat
+        /// up faster.
+        public var chargeSeconds: Double {
             switch self {
-            case .sizzler: return 0.85
+            case .sizzler: return 0.9
             case .swirl: return 1.05
-            case .simmer: return 1.25
+            case .simmer: return 1.2
+            }
+        }
+
+        /// Centre of the gauge's Perfect band (0 cold ... 1 boiling over). Faster pitches need more heat.
+        public var sweetSpot: Double {
+            switch self {
+            case .sizzler: return 0.78
+            case .swirl: return 0.7
+            case .simmer: return 0.62
+            }
+        }
+
+        /// Half-widths of the Perfect band and of the Good band around it: faster pitches have narrower bands.
+        public var perfectBand: Double {
+            switch self {
+            case .sizzler: return 0.05
+            case .swirl: return 0.065
+            case .simmer: return 0.08
+            }
+        }
+
+        public var goodBand: Double {
+            switch self {
+            case .sizzler: return 0.13
+            case .swirl: return 0.15
+            case .simmer: return 0.18
             }
         }
 
@@ -133,21 +162,91 @@ public enum Baseball: GameDefinition {
         }
     }
 
+    /// How well the pitcher released the wind-up gauge, judged by the host from `Aim.release`.
+    public enum PitchGrade: String, Codable, Sendable, Hashable {
+        /// Inside the Perfect band: right on target, a little faster, more break.
+        case perfect = "p"
+        /// Inside the Good band: close to target.
+        case good = "g"
+        /// Let go too early (not enough heat): slow and flat, and it drifts toward the middle of the zone.
+        case hanging = "h"
+        /// Held too long (boiling over): it sails well off target.
+        case wild = "w"
+
+        public var title: String {
+            switch self {
+            case .perfect: return "Perfect"
+            case .good: return "Good"
+            case .hanging: return "Off: hanging"
+            case .wild: return "Off: wild"
+            }
+        }
+
+        /// Flight time and break multipliers.
+        public var flightScale: Double {
+            switch self {
+            case .perfect: return 0.9
+            case .good: return 1.0
+            case .hanging: return 1.18
+            case .wild: return 0.97
+            }
+        }
+
+        public var breakScale: Double {
+            switch self {
+            case .perfect: return 1.3
+            case .good: return 1.0
+            case .hanging: return 0.35
+            case .wild: return 1.0
+            }
+        }
+    }
+
     /// The pitcher's choice: pitch type, target (strike-zone units: the zone is -1...1 on both axes, +y up) and the
-    /// skill-check accuracy (0...1) measured on the pitcher's phone.
+    /// skill check. `release` is where the wind-up gauge's needle stood when the pitcher let go (0...1), judged by
+    /// the host; `accuracy` (0...1) is the older ring measure, used only when `release` is missing (a pitch thrown
+    /// for a pitcher who ran out of time).
     public struct Aim: Codable, Sendable, Hashable {
         public var kind: PitchKind
         public var x: Double
         public var y: Double
         public var accuracy: Double
-        enum CodingKeys: String, CodingKey { case kind = "k", x, y, accuracy = "a" }
+        public var release: Double?
+        enum CodingKeys: String, CodingKey { case kind = "k", x, y, accuracy = "a", release = "r" }
 
-        public init(kind: PitchKind, x: Double, y: Double, accuracy: Double) {
+        public init(kind: PitchKind, x: Double, y: Double, accuracy: Double, release: Double? = nil) {
             self.kind = kind
             self.x = x
             self.y = y
             self.accuracy = accuracy
+            self.release = release.map { Baseball.round($0, 3) }
         }
+    }
+
+    /// The needle on the wind-up gauge after holding for `held` seconds (0 cold ... 1 boiling over). It climbs
+    /// slowly at first and faster near the top, so the hotter bands of the faster pitches are harder to catch.
+    public static func gaugeNeedle(held: Double, kind: PitchKind) -> Double {
+        let u = min(max(held / kind.chargeSeconds, 0), 1)
+        return pow(u, 1.5)
+    }
+
+    /// The grade for letting go of the gauge at `release`.
+    public static func pitchGrade(release: Double, kind: PitchKind) -> PitchGrade {
+        let off = release - kind.sweetSpot
+        if abs(off) <= kind.perfectBand { return .perfect }
+        if abs(off) <= kind.goodBand { return .good }
+        return off < 0 ? .hanging : .wild
+    }
+
+    /// Execution (0...1) for letting go at `release`: 1 across the Perfect band, falling through the Good band to
+    /// 0.55 at its edge, then on toward 0.
+    public static func pitchExecution(release: Double, kind: PitchKind) -> Double {
+        let off = abs(release - kind.sweetSpot)
+        if off <= kind.perfectBand { return 1 }
+        if off <= kind.goodBand {
+            return 1 - 0.45 * (off - kind.perfectBand) / (kind.goodBand - kind.perfectBand)
+        }
+        return max(0, 0.55 - 0.55 * (off - kind.goodBand) / 0.3)
     }
 
     /// A released pitch, enough for every phone to animate the same flight: where it crosses the plate (`x`, `y`
@@ -161,38 +260,50 @@ public enum Baseball: GameDefinition {
         /// Where the pitcher aimed (for the target marker).
         public var aimX: Double
         public var aimY: Double
-        enum CodingKeys: String, CodingKey { case number = "n", kind = "k", x, y, aimX = "ax", aimY = "ay" }
+        /// How the wind-up went (nil for a pitch thrown for a pitcher who ran out of time).
+        public var grade: PitchGrade?
+        enum CodingKeys: String, CodingKey { case number = "n", kind = "k", x, y, aimX = "ax", aimY = "ay", grade = "g" }
 
-        public init(number: Int, kind: PitchKind, x: Double, y: Double, aimX: Double, aimY: Double) {
+        public init(number: Int, kind: PitchKind, x: Double, y: Double, aimX: Double, aimY: Double,
+                    grade: PitchGrade? = nil) {
             self.number = number
             self.kind = kind
             self.x = x
             self.y = y
             self.aimX = aimX
             self.aimY = aimY
+            self.grade = grade
         }
 
+        /// Seconds from release to the plate (a perfect wind-up is quicker, a hanging one slower).
+        public var flight: Double { kind.flight * (grade?.flightScale ?? 1) }
+        /// How much it bends on the way (a Swirl's sweep, a Simmer's float).
+        public var breakScale: Double { grade?.breakScale ?? 1 }
         /// Seconds from the pitch view arriving to the ball crossing the plate.
-        public var plateTime: Double { Baseball.windup + kind.flight }
+        public var plateTime: Double { Baseball.windup + flight }
         /// Inside the strike zone (the ball touching the zone counts).
         public var isStrike: Bool { Baseball.isStrike(x: x, y: y) }
     }
 
-    /// The batter's swing, measured on their phone: `time` seconds after the pitch view arrived, bat `height`
-    /// (zone units, like `PitchRecord.y`) and `power` (0...1, from the swipe).
+    /// The batter's swing, measured on their phone: `time` seconds after the pitch view arrived (the moment the
+    /// thumb let go), where the spoon's sweet spot was on the zone (`x`, `height`, zone units like `PitchRecord`)
+    /// and `power` (0...1, how long the swing was charged). `x` nil means the spoon covered the plate side to
+    /// side (an older phone).
     public struct Swing: Codable, Sendable, Hashable {
         public var pitch: Int
         public var time: Double
         public var height: Double
         public var power: Double
-        enum CodingKeys: String, CodingKey { case pitch = "n", time = "t", height = "h", power = "p" }
+        public var x: Double?
+        enum CodingKeys: String, CodingKey { case pitch = "n", time = "t", height = "h", power = "p", x }
 
         /// Values are rounded (ms / thousandths) so the batter's preview and the host compute the same contact.
-        public init(pitch: Int, time: Double, height: Double, power: Double) {
+        public init(pitch: Int, time: Double, height: Double, power: Double, x: Double? = nil) {
             self.pitch = pitch
             self.time = Baseball.round(time, 3)
             self.height = Baseball.round(height, 3)
             self.power = Baseball.round(power, 3)
+            self.x = x.map { Baseball.round($0, 3) }
         }
     }
 
@@ -336,13 +447,16 @@ public enum Baseball: GameDefinition {
         Two teams take turns at bat for 3 innings. Players alternate seats: with 2 players it is one on one, with \
         3 or 4 it is two teams. Computer players can fill in.
 
-        Batting: slide your thumb up and down on the left half of the screen to line the spoon up with the pitch. \
-        Swipe up on the right half to swing. When you swipe sets your timing, and a longer, faster swipe hits \
-        harder (but a big swing has to be timed a little better). Leave a pitch outside the box alone for a ball.
+        Batting: drag your thumb on the left half of the screen to move the spoon ring over the strike zone and \
+        line it up with where the tomato will cross. Press and hold the right half to load up the swing (the power \
+        arc fills), and let go to swing: the moment you let go is your timing. More power hits harder, but the \
+        ring gets a little smaller. After each swing you see if you were early, late or on time, and where the \
+        spoon was. Leave a pitch outside the box alone for a ball.
 
-        Pitching: pick a Sizzler (fast, straight), a Swirl (curls in sideways) or a Simmer (slow, drops late). Tap \
-        the strike zone to aim, then tap Throw when the closing ring meets your target. The closer the ring, the \
-        closer the tomato lands to your spot.
+        Pitching: pick a Sizzler (fast, straight), a Swirl (curls in sideways) or a Simmer (slow, drops late), \
+        then tap the strike zone to aim. Hold the wind-up button: the needle climbs the gauge. Let go in the green \
+        band for a Perfect pitch (faster, more curl, right on target) or in the yellow for a Good one. Let go too \
+        soon and it hangs over the middle; hold too long and it goes wild. Faster pitches have smaller bands.
 
         Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. The \
         fielders and runners take care of themselves. Most runs after 3 innings wins.
@@ -443,6 +557,9 @@ public enum Baseball: GameDefinition {
               abs(aim.x) <= aimLimit, abs(aim.y) <= aimLimit, (0...1).contains(aim.accuracy) else {
             throw GameError("That pitch is off the table")
         }
+        if let release = aim.release {
+            guard release.isFinite, (0...1).contains(release) else { throw GameError("That wind-up didn't make sense") }
+        }
     }
 
     /// The pitch a batter action refers to, if the sender is the batter and that pitch is live.
@@ -462,6 +579,9 @@ public enum Baseball: GameDefinition {
               abs(swing.height) <= batLimit, (0...1).contains(swing.power) else {
             throw GameError("That swing didn't make sense")
         }
+        if let x = swing.x {
+            guard x.isFinite, abs(x) <= batLimit else { throw GameError("That swing didn't make sense") }
+        }
         let elapsed = phaseElapsed(state)
         guard swing.time >= 0, swing.time <= elapsed + timingTolerance else {
             throw GameError("That swing didn't line up with the pitch")
@@ -477,14 +597,40 @@ public enum Baseball: GameDefinition {
     // MARK: Pitch and swing
 
     static func throwPitch(_ state: inout State, _ aim: Aim) -> [GameEffect] {
-        let drift = (0.06 + 0.95 * pow(1 - aim.accuracy, 1.3)) * aim.kind.driftScale
+        var grade: PitchGrade?
+        var accuracy = aim.accuracy
+        var centre = Vec2(aim.x, aim.y)
+        var isWild = false
+        if let release = aim.release {
+            // The host judges the wind-up from the raw needle position.
+            let g = pitchGrade(release: release, kind: aim.kind)
+            grade = g
+            accuracy = pitchExecution(release: release, kind: aim.kind)
+            switch g {
+            case .hanging:
+                // Not enough heat: it sags toward the heart of the zone, a gift for the batter.
+                let pull = min(0.75, 0.35 + 0.6 * (aim.kind.sweetSpot - aim.kind.goodBand - release))
+                centre = Vec2.lerp(centre, Vec2(0, 0.1), pull)
+            case .wild:
+                isWild = true
+            case .perfect, .good:
+                break
+            }
+        }
         let angle = Double.random(in: 0..<(2 * .pi), using: &state.rng)
-        let distance = drift * Double.random(in: 0.55...1, using: &state.rng)
-        let x = min(max(aim.x + cos(angle) * distance, -pitchLimit), pitchLimit)
-        let y = min(max(aim.y + sin(angle) * distance, -pitchLimit), pitchLimit)
+        let distance: Double
+        if isWild {
+            // Boiled over: always well off the spot, sometimes right out of the zone.
+            distance = (0.75 + 0.6 * (1 - accuracy)) * aim.kind.driftScale * Double.random(in: 0.8...1.15, using: &state.rng)
+        } else {
+            let drift = (0.05 + 0.95 * pow(1 - accuracy, 1.3)) * aim.kind.driftScale
+            distance = drift * Double.random(in: 0.55...1, using: &state.rng)
+        }
+        let x = min(max(centre.x + cos(angle) * distance, -pitchLimit), pitchLimit)
+        let y = min(max(centre.y + sin(angle) * distance, -pitchLimit), pitchLimit)
         state.pitchNumber += 1
         state.pitch = PitchRecord(number: state.pitchNumber, kind: aim.kind, x: round(x, 2), y: round(y, 2),
-                                  aimX: round(aim.x, 2), aimY: round(aim.y, 2))
+                                  aimX: round(aim.x, 2), aimY: round(aim.y, 2), grade: grade)
         state.call = nil
         state.hit = nil
         state.swing = nil

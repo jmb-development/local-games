@@ -99,7 +99,7 @@ struct PerkDuelView: View {
             // The thumb zones: the left half walks, the right half aims and flicks (below the top HUD band).
             HStack(spacing: 0) {
                 MoveStick(value: $stick, tint: myTint, restFromBottom: 96, restFromSide: 112)
-                AimPad(aim: $aimDrag, held: $aimHeld, tint: myTint, restFromBottom: 96, restFromSide: 112)
+                AimPad(aim: $aimDrag, held: $aimHeld, markTint: myMark, restFromBottom: 96, restFromSide: 112)
             }
             .padding(.top, topBand)
             .allowsHitTesting(fighting)
@@ -135,7 +135,7 @@ struct PerkDuelView: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
                 }
-                DodgeButton(wait: canRoll ? mine?.dodgeWait : 1, tint: myTint, isEnabled: fighting, action: dodge)
+                DodgeButton(wait: canRoll ? mine?.dodgeWait : 1, tint: myTint, ringTint: myMark, isEnabled: fighting, action: dodge)
                     .disabled(!fighting)
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.hudSpace)) } action: { dodgeBox = $0 }
@@ -176,6 +176,8 @@ struct PerkDuelView: View {
 
     private var myColorIndex: Int { context.player(context.me)?.colorIndex ?? 1 }
     private var myTint: Color { Color(buttonPaletteIndex: myColorIndex) }
+    /// My colour for rings and arrows on glass, readable in light and dark mode.
+    private var myMark: Color { DuelPalette.playerMarkColor(index: myColorIndex) }
 
     private func canFight(_ view: PerkDuel.PublicView) -> Bool {
         (view.phase == .countdown || view.phase == .combat) && (view.fighter(context.me)?.alive ?? false)

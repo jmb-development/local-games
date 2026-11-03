@@ -101,7 +101,7 @@ struct DuelMinimap: View {
                 ForEach(players) { p in
                     Image(systemName: PlayerTint.markSymbol(forIndex: p.colorIndex))
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Color(paletteIndex: p.colorIndex, shade: .deep))
+                        .foregroundStyle(DuelPalette.playerMarkOnCloth(index: p.colorIndex).color)
                         .tag(p.id)
                 }
             }
@@ -148,8 +148,10 @@ struct DuelMinimap: View {
         for f in view.fighters where f.alive && (f.id == me || !f.isHidden) {
             let p = f.position * s
             if f.id == me {
-                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)),
-                         with: .color(KitchenPalette.chalk.color))
+                // A chalk disc with an ink rim (chalk alone vanishes on the linen cloth).
+                let disc = CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)
+                ctx.fill(Path(ellipseIn: disc), with: .color(KitchenPalette.chalk.color))
+                ctx.stroke(Path(ellipseIn: disc), with: .color(DuelPalette.tableInk.color.opacity(0.8)), lineWidth: 1)
             }
             if let mark = ctx.resolveSymbol(id: f.id) {
                 ctx.draw(mark, at: p.cgPoint, anchor: .center)
@@ -173,20 +175,21 @@ struct ScoreChip: View {
                     .opacity(fighter.alive ? 1 : 0.45)
                     .overlay {
                         if isMe {
-                            Circle().strokeBorder(Color(paletteIndex: player.colorIndex, shade: .deep), lineWidth: 2)
+                            Circle().strokeBorder(DuelPalette.playerMarkColor(index: player.colorIndex), lineWidth: 2)
                                 .padding(-3)
                         }
                     }
             }
             WinPips(wins: fighter.wins, target: winsToTake,
-                    color: player.map { Color(adaptivePaletteIndex: $0.colorIndex) } ?? AppTheme.Ink.tertiary)
+                    color: player.map { DuelPalette.playerMarkColor(index: $0.colorIndex) } ?? AppTheme.Ink.secondary)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(isMe ? "You" : (player?.name ?? "Player")): \(fighter.wins) of \(winsToTake) round wins"))
     }
 }
 
-/// Dots toward the win target.
+/// Dots toward the win target: a filled dot per win in the player's mark colour, a hollow ink ring per win still
+/// needed (readable on light and dark glass, and not by colour alone).
 struct WinPips: View {
     let wins: Int
     let target: Int
@@ -197,7 +200,10 @@ struct WinPips: View {
         HStack(spacing: 3) {
             ForEach(0..<max(target, 1), id: \.self) { i in
                 Circle()
-                    .fill(i < wins ? color : AppTheme.Ink.tertiary.opacity(0.3))
+                    .fill(i < wins ? color : Color.clear)
+                    .overlay {
+                        if i >= wins { Circle().strokeBorder(AppTheme.Ink.secondary, lineWidth: 1.25) }
+                    }
                     .frame(width: size, height: size)
             }
         }
@@ -220,7 +226,7 @@ struct HealthChip: View {
                 .contentTransition(.numericText(value: Double(hp)))
             if shields > 0 {
                 Image(systemName: "circle.circle")
-                    .foregroundStyle(DuelColors.bubble)
+                    .foregroundStyle(DuelPalette.bubble.color)
             }
         }
         .foregroundStyle(AppTheme.Ink.primary)

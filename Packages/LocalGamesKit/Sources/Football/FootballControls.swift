@@ -17,10 +17,14 @@ struct FootballControls: View, Equatable {
     let slowReady: Bool
     /// Tackle works now (otherwise it shows a ring running down to ready).
     let tackleReady: Bool
+    /// A shot is coming my way: Tackle reads "Dive".
+    let diveReady: Bool
     let charge: FootballMatchView.ChargeState?
     let chargeFraction: () -> Double
     /// 0…1 of the Tackle wait still to run.
     let tackleWait: () -> Double
+    /// My sprint stamina and whether I ran dry (nil: no sprinting on this host), drawn round the stick.
+    let stamina: () -> (value: Double, winded: Bool)?
     let onPass: () -> Void
     let onTackle: () -> Void
     let onSwitch: () -> Void
@@ -33,13 +37,15 @@ struct FootballControls: View, Equatable {
     static func == (a: FootballControls, b: FootballControls) -> Bool {
         a.hasBall == b.hasBall && a.canSwitch == b.canSwitch && a.isEnabled == b.isEnabled && a.team == b.team
             && a.slowReady == b.slowReady && a.tackleReady == b.tackleReady && a.charge == b.charge
+            && a.diveReady == b.diveReady
     }
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottomTrailing) {
                 HStack(spacing: 0) {
-                    FootballStickZone(stick: $stick, tint: FootballColors.teamsDeep[team], isEnabled: isEnabled)
+                    FootballStickZone(stick: $stick, tint: FootballColors.teamsDeep[team], isEnabled: isEnabled,
+                                      stamina: stamina)
                         .frame(width: geo.size.width * 0.5)
                         .padding(.top, AppChromeClearance.top)
                     Spacer(minLength: 0)
@@ -82,8 +88,9 @@ struct FootballControls: View, Equatable {
                             isCharging: charge != nil, charge: chargeFraction,
                             onBegan: onShootBegan, onMoved: onShootMoved, onEnded: onShootEnded)
             } else {
-                ActionButton(title: "Tackle", symbol: "figure.soccer", size: 108, team: team,
-                             isEnabled: isEnabled, isReady: tackleReady, wait: tackleWait, action: onTackle)
+                ActionButton(title: diveReady ? "Dive" : "Tackle", symbol: diveReady ? "figure.fall" : "figure.soccer",
+                             size: 108, team: team, isEnabled: isEnabled, isReady: tackleReady, wait: tackleWait,
+                             action: onTackle)
             }
         }
     }
@@ -106,6 +113,7 @@ private struct FootballStickZone: View {
     @Binding var stick: Vec2
     let tint: Color
     let isEnabled: Bool
+    let stamina: () -> (value: Double, winded: Bool)?
     @GestureState private var touch: StickTouch? = nil
 
     var body: some View {
@@ -116,9 +124,9 @@ private struct FootballStickZone: View {
                     .fill(.clear)
                     .contentShape(.rect)
                 if let touch {
-                    StickVisual(origin: touch.origin, knob: knob(touch), tint: tint, isActive: true)
+                    StickVisual(origin: touch.origin, knob: knob(touch), tint: tint, isActive: true, stamina: stamina)
                 } else {
-                    StickVisual(origin: rest, knob: rest, tint: tint, isActive: false)
+                    StickVisual(origin: rest, knob: rest, tint: tint, isActive: false, stamina: stamina)
                 }
             }
             .gesture(
@@ -137,7 +145,7 @@ private struct FootballStickZone: View {
         }
         .accessibilityElement()
         .accessibilityLabel(Text("Run stick"))
-        .accessibilityHint(Text("Drag anywhere on the left half of the screen to run that way"))
+        .accessibilityHint(Text("Drag anywhere on the left half of the screen to run that way. Drag right out to the edge to sprint"))
     }
 
     private func knob(_ t: StickTouch) -> CGPoint {
@@ -151,6 +159,7 @@ private struct StickVisual: View {
     let knob: CGPoint
     let tint: Color
     let isActive: Bool
+    let stamina: () -> (value: Double, winded: Bool)?
 
     var body: some View {
         let ring = CGFloat(FootballStick.travel * 2 + 20)
@@ -160,6 +169,24 @@ private struct StickVisual: View {
                 .frame(width: ring, height: ring)
                 .hudGlass(in: Circle())
                 .position(origin)
+            // Sprint stamina round the rim: the team colour draining as I sprint, a dashed tomato arc while I get
+            // my breath back (shape as well as colour).
+            TimelineView(.animation(minimumInterval: 1.0 / 20)) { _ in
+                if let st = stamina() {
+                    ZStack {
+                        Circle()
+                            .stroke(AppTheme.Ink.secondary.opacity(0.25), lineWidth: 5)
+                        Circle()
+                            .trim(from: 0, to: max(0.001, st.value))
+                            .stroke(st.winded ? FootballColors.tomato : tint,
+                                    style: StrokeStyle(lineWidth: 5, lineCap: .round, dash: st.winded ? [5, 5] : []))
+                            .rotationEffect(.degrees(-90))
+                    }
+                    .frame(width: ring + 6, height: ring + 6)
+                    .opacity(st.value > 0.995 && !st.winded ? 0.45 : 1)
+                    .position(origin)
+                }
+            }
             Image(systemName: isActive ? "circle.fill" : "arrow.up.and.down.and.arrow.left.and.right")
                 .font(.system(size: isActive ? 14 : 20, weight: .bold))
                 .foregroundStyle(isActive ? AppTheme.Ink.onFill.opacity(0.6) : AppTheme.Ink.primary)
