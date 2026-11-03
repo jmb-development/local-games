@@ -8,6 +8,9 @@ import GameCore
 public struct BubbleGum: Minigame {
     static let kind = MinigameKind.bubbleGum
     public static let popGap: ClosedRange<Double> = 0.3...0.75
+    /// A hold shorter than this is a slip of the finger, not a bubble: it is refused and the player presses
+    /// again (phones don't even send it). Far below the earliest wobble, so it never blocks a real bubble.
+    public static let minHold = 0.15
 
     public var wobbleAt: Double
     /// Hidden from everyone until the results.
@@ -30,7 +33,8 @@ public struct BubbleGum: Minigame {
         guard order.contains(player) else { throw GameError("You're not in this minigame") }
         guard case let .mark(index, hold) = input, index == 0 else { throw GameError("Hold, then let go") }
         guard holds[player] == nil else { throw GameError("You already blew your bubble") }
-        holds[player] = MiniMath.hundredths(max(0, hold))
+        guard hold >= Self.minHold else { throw GameError("Hold it down to blow, then let go") }
+        holds[player] = MiniMath.hundredths(hold)
     }
 
     mutating func remove(_ player: PlayerID) {

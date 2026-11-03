@@ -127,7 +127,7 @@ final class PerkDuelPerkTests: XCTestCase {
         var s = combatState(at: [Vec2(40, 200), Vec2(280, 40)], perks: [[.rubberBand]])
         s.layout = 0      // breakfast: a cereal box in the middle
         s.mirror = false
-        flick(&s, 0, at: PerkDuel.Arena.center)
+        flick(&s, 0, at: PerkDuel.Arena.standard.center)
         simulate(&s, 12)
         let shot = try! XCTUnwrap(s.shots.first)
         XCTAssertLessThan(shot.vel.x, 0)

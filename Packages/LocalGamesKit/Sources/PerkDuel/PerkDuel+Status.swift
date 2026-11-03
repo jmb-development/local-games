@@ -133,7 +133,7 @@ extension PerkDuel {
         guard !stats.shoveImmune else { return false }
         let wanted = state.fighters[i].pos + dir.normalized * px
         var p = wanted
-        Arena.resolve(&p, radius: stats.radius, obstacles: state.blockers)
+        state.arena.resolve(&p, radius: stats.radius, obstacles: state.blockers)
         state.fighters[i].pos = p
         return p.distance(to: wanted) > 0.5
     }

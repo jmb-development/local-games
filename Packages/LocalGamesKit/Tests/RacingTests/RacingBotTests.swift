@@ -243,6 +243,8 @@ final class RacingBotTests: XCTestCase {
         let arena = BotArena<Racing>(players: players,
                                      seats: [players[1].id: .bot(.easy), players[2].id: .bot(.expert)],
                                      seed: Self.seed(forTrack: 2))
+        try arena.send(.choose(.random), as: human)
+        XCTAssertEqual(arena.state.phase, .countdown, "the only person's vote settles it")
         let track = RaceTracks.track(arena.state.trackID)
         var seq = 0
         while !arena.isOver, arena.now < 400 {

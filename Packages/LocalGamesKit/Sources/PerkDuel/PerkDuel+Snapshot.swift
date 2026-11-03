@@ -242,15 +242,20 @@ extension PerkDuel {
         public var objects: [Mark]
         public var roundWinner: PlayerID?
         public var matchWinner: PlayerID?
+        /// Players the match started with, which sizes the table (sent only when it isn't 2, so a two-player
+        /// snapshot is byte-for-byte what it was).
+        public var tableSeats: Int = 2
 
         enum CodingKeys: String, CodingKey {
             case tick = "t", phase = "ph", phaseTime = "pt", round = "rd", roundTime = "rt", zone = "z", layout = "ly",
                  mirror = "mr", winsToTake = "wt", fighters = "f", shots = "s", slicks = "k", pops = "e",
-                 objects = "fx", roundWinner = "lw", matchWinner = "mw"
+                 objects = "fx", roundWinner = "lw", matchWinner = "mw", tableSeats = "n"
         }
 
         public func fighter(_ id: PlayerID) -> FighterView? { fighters.first { $0.id == id } }
-        public var obstacles: [Obstacle] { Arena.obstacles(layout: layout, mirror: mirror) }
+        /// This match's table.
+        public var arena: Arena { Arena(players: tableSeats) }
+        public var obstacles: [Obstacle] { arena.obstacles(layout: layout, mirror: mirror) }
         /// Clutter plus cutting boards (what bots and prediction should treat as solid).
         public var blockers: [Obstacle] {
             obstacles + objects.compactMap { o in
@@ -270,7 +275,8 @@ extension PerkDuel {
         public init(tick: Int, phase: Phase, phaseTime: Double, round: Int, roundTime: Double, zone: Double?,
                     layout: Int, mirror: Bool, winsToTake: Int, fighters: [FighterView], seatList: [Int],
                     shots: [ShotView], slicks: [Mark], pops: [Mark], objects: [Mark] = [], roundWinner: PlayerID?,
-                    matchWinner: PlayerID?) {
+                    matchWinner: PlayerID?, tableSeats: Int = 2) {
+            self.tableSeats = tableSeats
             self.tick = tick; self.phase = phase; self.phaseTime = phaseTime; self.round = round
             self.roundTime = roundTime; self.zone = zone; self.layout = layout; self.mirror = mirror
             self.winsToTake = winsToTake; self.fighters = fighters; self.seatList = seatList; self.shots = shots
@@ -302,6 +308,7 @@ extension PerkDuel {
             objects = try c.decodeIfPresent([Mark].self, forKey: .objects) ?? []
             roundWinner = try c.decodeIfPresent(PlayerID.self, forKey: .roundWinner)
             matchWinner = try c.decodeIfPresent(PlayerID.self, forKey: .matchWinner)
+            tableSeats = try c.decodeIfPresent(Int.self, forKey: .tableSeats) ?? 2
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -325,6 +332,7 @@ extension PerkDuel {
             if !objects.isEmpty { try c.encode(objects, forKey: .objects) }
             try c.encodeIfPresent(roundWinner, forKey: .roundWinner)
             try c.encodeIfPresent(matchWinner, forKey: .matchWinner)
+            if tableSeats != 2 { try c.encode(tableSeats, forKey: .tableSeats) }
         }
     }
 
@@ -418,7 +426,7 @@ extension PerkDuel {
         }
         let timed: Bool = [.countdown, .roundOver, .picking, .matchOver].contains(state.phase)
         let t = state.roundTime
-        let zone = state.phase == .combat && t > Tuning.zoneStart ? round1(Arena.zoneRadius(atRoundTime: t)) : nil
+        let zone = state.phase == .combat && t > Tuning.zoneStart ? round1(state.arena.zoneRadius(atRoundTime: t)) : nil
         return PublicView(
             tick: state.clock.tick, phase: state.phase,
             phaseTime: timed ? round1(Double(max(0, state.phaseSteps)) * Tuning.dt) : 0,
@@ -435,7 +443,7 @@ extension PerkDuel {
             objects: state.objects.suffix(Tuning.maxObjects).map {
                 Mark(x: whole($0.pos.x), y: whole($0.pos.y), kind: $0.kind.rawValue, data: $0.owner)
             },
-            roundWinner: state.lastRoundWinner, matchWinner: state.matchWinner)
+            roundWinner: state.lastRoundWinner, matchWinner: state.matchWinner, tableSeats: state.startedWith)
     }
 
     /// The peas a snapshot carries: all of them up to `Tuning.maxShotsSent`, else the ones nearest to any

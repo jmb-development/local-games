@@ -120,9 +120,10 @@ public extension GameInfo {
         "splat-pack": 4,   // purple
         "reflex": 6,       // teal
         "memory-match": 2, // green
-        "maze-chase": 5,   // orange
         "chess": 1,        // blue
         "tic-tac-toe": 0,  // red (not blue: it sits right under Chess when the grid is one column)
+        "baseball": 2,     // green
+        "football": 6,     // teal
     ]
 
     /// This game's palette index for its card, detail sheet and buttons: from `accentIndices`, or for a game not

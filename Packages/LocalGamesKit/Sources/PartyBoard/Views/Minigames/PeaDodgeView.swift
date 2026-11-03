@@ -12,7 +12,7 @@ struct PeaDodgeView: View {
 
     var body: some View {
         let mine = view.bodies.first { $0.id == me }
-        VStack(spacing: 12) {
+        ArenaStage(tint: Color(paletteIndex: 2), send: send) {
             HStack(spacing: 4) {
                 ForEach(0..<PeaDodge.lives, id: \.self) { i in
                     Image(systemName: i < (mine?.lives ?? 0) ? "heart.fill" : "heart")
@@ -26,33 +26,27 @@ struct PeaDodgeView: View {
             .padding(.vertical, 8)
             .glassEffect(.regular, in: .capsule)
             .sensoryFeedback(.impact(weight: .heavy), trigger: mine?.lives ?? 0)
-            GeometryReader { geo in
-                let side = min(geo.size.width, geo.size.height)
-                let map = ArenaMapper(side: side, half: PeaDodge.half)
-                ZStack {
-                    Gingham()
-                        .clipShape(.rect(cornerRadius: 18))
-                    ForEach(view.peas, id: \.id) { pea in
-                        Circle()
-                            .fill(Color(paletteIndex: 2).gradient)
-                            .overlay { Circle().fill(.white.opacity(0.5)).frame(width: 4, height: 4).offset(x: -2, y: -2) }
-                            .frame(width: map.length(PeaDodge.peaRadius) * 2, height: map.length(PeaDodge.peaRadius) * 2)
-                            .position(map.point(pea.x, pea.y))
-                            .animation(.linear(duration: 0.06), value: pea.x)
-                            .animation(.linear(duration: 0.06), value: pea.y)
-                    }
-                    ForEach(view.bodies, id: \.id) { b in
-                        ArenaPiece(player: partyPlayer(b.id, in: players),
-                                   diameter: map.length(PeaDodge.bodyRadius) * 2.3,
-                                   at: map.point(b.x, b.y), isMe: b.id == me, faded: b.lives == 0,
-                                   flashing: b.safe)
-                    }
+        } arena: { side in
+            let map = ArenaMapper(side: side, half: PeaDodge.half)
+            ZStack {
+                Gingham()
+                    .clipShape(.rect(cornerRadius: 18))
+                ForEach(view.peas, id: \.id) { pea in
+                    Circle()
+                        .fill(Color(paletteIndex: 2).gradient)
+                        .overlay { Circle().fill(.white.opacity(0.5)).frame(width: 4, height: 4).offset(x: -2, y: -2) }
+                        .frame(width: map.length(PeaDodge.peaRadius) * 2, height: map.length(PeaDodge.peaRadius) * 2)
+                        .position(map.point(pea.x, pea.y))
+                        .animation(.linear(duration: 0.06), value: pea.x)
+                        .animation(.linear(duration: 0.06), value: pea.y)
                 }
-                .frame(width: side, height: side)
-                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                ForEach(view.bodies, id: \.id) { b in
+                    ArenaPiece(player: partyPlayer(b.id, in: players),
+                               diameter: map.length(PeaDodge.drawnRadius) * 2.3,
+                               at: map.point(b.x, b.y), isMe: b.id == me, faded: b.lives == 0,
+                               flashing: b.safe)
+                }
             }
-            .padding(.horizontal, 12)
-            ArenaControls(tint: Color(paletteIndex: 2), send: send)
         }
     }
 }

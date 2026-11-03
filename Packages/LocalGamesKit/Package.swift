@@ -58,18 +58,22 @@ targets += game("WhoSaidIt", [], exclude: ["README.md"])
 targets += game("PartyBoard", ["RealtimeKit"])
 targets += game("Bumper", ["RealtimeKit"])
 targets += game("PerkDuel", ["RealtimeKit"])
+targets += game("Baseball", ["RealtimeKit"])
+targets += game("Football", ["RealtimeKit"])
 
 // MARK: Catalog — the list of every game the app offers.
 targets += [
     .target(name: "GameCatalog", dependencies: [
         "GameCore", "TicTacToe", "CrazyEights", "Cheat", "HoldEm",
-        "Werewolf", "Racing", "MemoryMatch", "Reflex", "MazeChase", "Chess",
+        "Werewolf", "Racing", "MemoryMatch", "Reflex", "Chess",
         "Sketch",
         "Minefield",
         "WhoSaidIt",
         "PartyBoard",
         "Bumper",
         "PerkDuel",
+        "Baseball",
+        "Football",
     ]),
     .testTarget(name: "GameCatalogTests", dependencies: ["GameCatalog"]),
 ]

@@ -85,7 +85,7 @@ final class RacingFuzzTests: XCTestCase {
     /// One fuzz run. `skill` is the chance a car is driven by the autopilot (so races also end by finishing).
     @discardableResult
     private func fuzz(seed: UInt64, players: Int, skill: Double, leaveRate: Double) throws -> GameSimulator<Racing> {
-        var sim = GameSimulator<Racing>(playerCount: players, seed: seed)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: players, seed: seed)
         var rng = FuzzRNG(seed &+ UInt64(players) &* 977)
         let track = RaceTracks.track(sim.state.trackID)
         let strangers = [PlayerID("stranger"), PlayerID(""), PlayerID("p99")]
@@ -181,7 +181,7 @@ final class RacingFuzzTests: XCTestCase {
         enum Moment: CaseIterable { case start, countdown, racing, closing }
         for players in 1...6 {
             for moment in Moment.allCases {
-                var sim = GameSimulator<Racing>(playerCount: players, seed: seed(forTrack: .classic(players % 3)))
+                var sim = GameSimulator<Racing>.quickRace(playerCount: players, seed: seed(forTrack: .classic(players % 3)))
                 switch moment {
                 case .start: break
                 case .countdown: try sim.step(45)
@@ -217,7 +217,7 @@ final class RacingFuzzTests: XCTestCase {
 
     func testOnlyTheRealWinnerGetsTheWinBuzzWhenTheRaceEndsByDeparture() throws {
         // Everyone still racing has finished when the last straggler leaves: no extra "success" for seat 0.
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: seed(forTrack: 1))
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: seed(forTrack: 1))
         try sim.skipCountdown()
         try sim.autodrive([sim[0], sim[1]], maxSteps: 30 * 200, until: { $0.cars.filter(\.isFinished).count == 2 })
         let before = sim.effects.count
@@ -227,12 +227,12 @@ final class RacingFuzzTests: XCTestCase {
         XCTAssertFalse(newEffects.contains { if case .haptic(.success, _) = $0 { return true }; return false },
                        "finishers already got their buzz when they crossed the line")
         // Last player standing (nobody finished) gets the win buzz.
-        var duel = GameSimulator<Racing>(playerCount: 2, seed: 4)
+        var duel = GameSimulator<Racing>.quickRace(playerCount: 2, seed: 4)
         try duel.skipCountdown()
         try duel.playerLeft(duel[0])
         XCTAssertTrue(duel.effects.contains(.haptic(.success, players: [duel[1]])))
         // A finisher who left still wins; the survivor (2nd) gets no win buzz.
-        var trio = GameSimulator<Racing>(playerCount: 3, seed: seed(forTrack: 0))
+        var trio = GameSimulator<Racing>.quickRace(playerCount: 3, seed: seed(forTrack: 0))
         try trio.skipCountdown()
         try trio.autodrive(until: { $0.cars.contains(where: \.isFinished) })
         let winner = trio.state.racers.first { $0.finishTime != nil }!.id
@@ -248,7 +248,7 @@ final class RacingFuzzTests: XCTestCase {
 
     func testTenMinuteSafetyNetEndsAnIdleRace() throws {
         for players in [1, 3] {
-            var sim = GameSimulator<Racing>(playerCount: players, seed: 5)
+            var sim = GameSimulator<Racing>.quickRace(playerCount: players, seed: 5)
             try sim.skipCountdown()
             // Nobody touches anything: inputs expire, cars sit still.
             while !sim.isOver { try sim.tick(Racing.dt * 5) }
@@ -262,7 +262,7 @@ final class RacingFuzzTests: XCTestCase {
     }
 
     func testClosingCountdownTicksDownInTheView() throws {
-        var sim = GameSimulator<Racing>(playerCount: 2, seed: seed(forTrack: 0))
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: seed(forTrack: 0))
         try sim.skipCountdown()
         try sim.autodrive([sim[0]], until: { $0.cars.contains(where: \.isFinished) })
         XCTAssertEqual(sim.publicView().closing, 20)
@@ -277,7 +277,7 @@ final class RacingFuzzTests: XCTestCase {
     }
 
     func testLongStallDuringCountdownNeverSkipsGo() throws {
-        var sim = GameSimulator<Racing>(playerCount: 2, seed: 3)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: 3)
         for _ in 0..<17 { try sim.tick(10) }   // 85 steps, capped at 5 per tick
         XCTAssertEqual(sim.publicView().phase, .countdown)
         try sim.tick(10)
@@ -288,7 +288,7 @@ final class RacingFuzzTests: XCTestCase {
     // MARK: Input ordering and identity
 
     func testRestartedInputNumberingIsAcceptedButLateCopiesAreNot() throws {
-        var sim = GameSimulator<Racing>(playerCount: 2, seed: 4)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: 4)
         try sim.skipCountdown()
         let me = sim[0]
         try sim.send(.input(steer: 0, throttle: 1, seq: 500), as: me)
@@ -313,20 +313,20 @@ final class RacingFuzzTests: XCTestCase {
     func testRebuiltClientContinuesNumberingFromTheHostsAck() {
         let client = RaceClient(me: PlayerID("p1"))
         client.receive(Racing.PrivateView(bestLap: nil, place: 1, ack: 812), at: 0)
-        guard case let .input(_, _, seq, _)? = client.action(for: CarInput(steer: 0, throttle: 1), at: 0.01) else {
+        guard case let .input(_, _, seq, _, _)? = client.action(for: CarInput(steer: 0, throttle: 1), at: 0.01) else {
             return XCTFail("expected an action")
         }
         XCTAssertEqual(seq, 813)
         // An older ack (a re-sent view) never moves numbering backwards.
         client.receive(Racing.PrivateView(bestLap: nil, place: 1, ack: 3), at: 0.02)
-        guard case let .input(_, _, next, _)? = client.action(for: CarInput(steer: 1, throttle: 1), at: 0.03) else {
+        guard case let .input(_, _, next, _, _)? = client.action(for: CarInput(steer: 1, throttle: 1), at: 0.03) else {
             return XCTFail("expected an action")
         }
         XCTAssertEqual(next, 814)
     }
 
     func testInputsFromStrangersAndDepartedPlayersAreRejectedWithoutSideEffects() throws {
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: 9)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: 9)
         try sim.skipCountdown()
         try sim.playerLeft(sim[1])
         let before = sim.state
@@ -343,7 +343,7 @@ final class RacingFuzzTests: XCTestCase {
     }
 
     func testFinishedDriversInputsAreHarmless() throws {
-        var sim = GameSimulator<Racing>(playerCount: 2, seed: seed(forTrack: 2))
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: seed(forTrack: 2))
         try sim.skipCountdown()
         try sim.autodrive([sim[0]], until: { $0.cars.contains(where: \.isFinished) })
         let done = sim[0]
@@ -362,7 +362,7 @@ final class RacingFuzzTests: XCTestCase {
     /// Hidden information in this game is each player's raw controls, input numbering, RNG and inactivity
     /// bookkeeping. None of it may reach the public view, and A's private view must not change with B's inputs.
     func testPrivateViewsNeverCarryOtherPlayersSecrets() throws {
-        var sim = GameSimulator<Racing>(playerCount: 4, seed: 12)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 4, seed: 12)
         try sim.skipCountdown()
         try sim.autodrive(maxSteps: 90)
         let a = sim[0], b = sim[1]
@@ -385,7 +385,7 @@ final class RacingFuzzTests: XCTestCase {
     // MARK: Cost
 
     func testReducerStepIsCheapForSixCars() throws {
-        var sim = GameSimulator<Racing>(playerCount: 6, seed: 2)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 6, seed: 2)
         try sim.skipCountdown()
         var state = sim.state
         let start = Date()

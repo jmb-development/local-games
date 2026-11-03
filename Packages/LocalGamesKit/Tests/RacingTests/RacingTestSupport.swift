@@ -13,6 +13,18 @@ func autopilot(_ car: Racing.CarView, track: Track, lookAhead: Double = 110) -> 
 }
 
 extension GameSimulator where G == Racing {
+    /// A match where everyone votes "Random" at once: a single race on the seed's random circuit, exactly as a
+    /// match started before there was a setup vote (no random numbers are drawn for a unanimous vote).
+    static func quickRace(players: [PlayerInfo], seed: UInt64 = 42) -> GameSimulator<Racing> {
+        var sim = GameSimulator<Racing>(players: players, seed: seed)
+        for id in sim.ids where sim.state.phase == .setup { try! sim.send(.choose(.random), as: id) }
+        return sim
+    }
+
+    static func quickRace(playerCount: Int, seed: UInt64 = 42) -> GameSimulator<Racing> {
+        quickRace(players: .sample(playerCount), seed: seed)
+    }
+
     /// One 1/30 s tick.
     mutating func step(_ count: Int = 1) throws {
         for _ in 0..<count { try tick(Racing.dt) }
@@ -62,4 +74,11 @@ func makeState(players: Int = 2, trackID: RaceTrackID = 0) -> Racing.State {
 func seed(forTrack id: RaceTrackID) -> UInt64 {
     for seed in UInt64(1)...2000 where Racing.initialState(players: .sample(1), seed: seed).trackID == id { return seed }
     fatalError("no seed picks track \(id)")
+}
+
+/// `Racing.initialState` with everyone having voted "Random" (the countdown of a single race).
+func quickState(players: Int, seed: UInt64) -> Racing.State {
+    var s = Racing.initialState(players: .sample(players), seed: seed)
+    for r in s.racers where s.phase == .setup { _ = try! Racing.reduce(&s, .action(.choose(.random), from: r.id)) }
+    return s
 }

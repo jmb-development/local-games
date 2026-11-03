@@ -32,7 +32,8 @@ import RealtimeKit
 //
 // A round: each player in seat order rolls one die (tap), moves (choosing a path at forks), and the space
 // resolves. Then everyone plays a minigame together; placement pays crumbs. Minigames are drawn at random
-// without repeats until the pool of ten is used up.
+// without repeats until the pool of fifteen is used up (so a twelve-round match never repeats one), and never
+// two of the same style back to back when the bag allows it.
 //
 // Idle players never stall the table: an unrolled die rolls itself after `rollTimeout`, forks and duels pick
 // automatically, bids default to zero, and minigames simply end on their clock.
@@ -93,8 +94,10 @@ public enum PartyBoard: GameDefinition {
     /// Each hop of a piece.
     public static let stepTime: TimeInterval = 0.22
     public static let eventShow: TimeInterval = 1.8
-    public static let miniIntroSeconds: TimeInterval = 4.5
-    public static let miniResultsSeconds: TimeInterval = 5
+    /// Long enough to read a new game's how-to before the 3-2-1.
+    public static let miniIntroSeconds: TimeInterval = 5.5
+    /// Long enough to find yourself in the placings while the table chats about it.
+    public static let miniResultsSeconds: TimeInterval = 6.5
     public static let bakeResultsSeconds: TimeInterval = 4.5
     public static let awardsSeconds: TimeInterval = 8
     /// Extra host time after a non-real-time minigame's visible clock runs out, so the phones' last taps arrive
@@ -121,7 +124,7 @@ public enum PartyBoard: GameDefinition {
 
         Fortune Cookies hide a surprise. The Lazy Susan swaps you with a random player. At a Salt & Pepper Standoff you pick a rival, both roll, and the higher roll takes 5 crumbs. The Toaster pops you across the table.
 
-        After everyone has moved, all players play a minigame together: grab crumbs, shove rivals off a shrinking plate, dodge rolling peas, flip pancakes, stop a hidden egg timer, slide an ice cube, count sprinkles, remember a shopping list, whisk like mad or blow the biggest bubble. First place earns 10 crumbs, then 6, 4, 3, 2, 1.
+        After everyone has moved, all players play a minigame together: grab crumbs, shove rivals off a shrinking plate, dodge rolling peas, flip pancakes, stop a hidden egg timer, slide an ice cube, count sprinkles, remember a shopping list, whisk like mad, blow the biggest bubble, win a team noodle tug, flick cookies onto a plate, trace icing on a cake, tap popping popcorn or repeat the spice jars. First place earns 10 crumbs, then 6, 4, 3, 2, 1.
 
         Bake-offs after rounds 4 and 8: everyone secretly bids crumbs and the highest bid wins a Golden Spoon (only the winner pays). After round 12 the Grand Bake-off is worth two spoons.
 
@@ -217,6 +220,8 @@ public enum PartyBoard: GameDefinition {
         public var jar: Int = PartyBoard.startingJar
         // Minigames.
         public var miniBag: [MinigameKind] = []
+        /// Every minigame played so far this match, oldest first (`drawMinigame` steers away from recent ones).
+        public var miniHistory: [MinigameKind] = []
         public var miniSeq = 0
         public var mini: MiniState?
         public var miniStart: TimeInterval = 0
@@ -257,8 +262,12 @@ public enum PartyBoard: GameDefinition {
         case mark(Int, t: Double)
         /// Choice minigames: option/cell `index`, `t` seconds after play went live on this phone.
         case answer(Int, t: Double)
-        /// Whisk Race: my total taps so far (batched).
+        /// Whisk Race, Noodle Tug: my total taps so far (batched).
         case taps(Int)
+        /// Cookie Flick: throw cookie `index` with this flick (x across, y away from me; length 0…1).
+        case fling(Int, x: Double, y: Double)
+        /// Icing Trace: one finger stroke, flattened `[x0, y0, x1, y1, …]` in hundredths of the cake (0…100).
+        case trace([Int])
     }
 
     // MARK: - Views

@@ -152,7 +152,7 @@ final class TrackGeneratorTests: XCTestCase {
 
     func testStateAndViewRoundTripWithAGeneratedTrack() throws {
         let seed = Self.matchSeeds(generated: 1)[0]
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: seed)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: seed)
         XCTAssertTrue(sim.state.trackID.isGenerated)
         try sim.skipCountdown()
         try sim.autodrive(maxSteps: 60)

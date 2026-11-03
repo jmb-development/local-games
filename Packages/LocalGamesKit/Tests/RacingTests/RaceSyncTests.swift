@@ -61,7 +61,7 @@ final class RaceSyncTests: XCTestCase {
                                difficulty: local.difficulty, theme: local.theme, halfWidth: local.halfWidth + 10,
                                points: local.points.map { $0 + Vec2(5, -3) }, pads: local.pads, boxes: local.boxes)
         XCTAssertNotEqual(host.key, local.key)
-        var state = Racing.initialState(players: .sample(2), seed: 3)
+        var state = quickState(players: 2, seed: 3)
         state.circuit = host
         let me = state.racers[0].id
         let client = RaceClient(me: me)
@@ -95,7 +95,7 @@ final class RaceSyncTests: XCTestCase {
     }
 
     func testCircuitPiecesKeepComingDuringTheRace() throws {
-        var state = Racing.initialState(players: .sample(2), seed: 8)
+        var state = quickState(players: 2, seed: 8)
         let count = state.circuit.chunks.count
         var seen = Set<Int>()
         try step(&state, Racing.countdownSteps + 1)
@@ -203,14 +203,14 @@ final class RaceSyncTests: XCTestCase {
         let client = RaceClient(me: me)
         client.useItem()
         let first = try XCTUnwrap(client.action(for: CarInput(steer: 0, throttle: 1), at: 0))
-        guard case let .input(_, _, seq, uses) = first else { return XCTFail() }
+        guard case let .input(_, _, seq, uses, _) = first else { return XCTFail() }
         XCTAssertEqual(seq, 1, "numbering restarted")
         XCTAssertNil(uses, "no count until it knows the host's")
         _ = try Racing.reduce(&s, .action(first, from: me))
         XCTAssertEqual(s.racers[0].usesSeen, 5, "nothing reset")
         client.receive(Racing.privateView(s, for: me), at: 0.03)
         let second = try XCTUnwrap(client.action(for: CarInput(steer: 0, throttle: 1), at: 0.04), "sent at once")
-        guard case let .input(_, _, _, caughtUp) = second else { return XCTFail() }
+        guard case let .input(_, _, _, caughtUp, _) = second else { return XCTFail() }
         XCTAssertEqual(caughtUp, 6, "the host's 5 plus the tap")
         _ = try Racing.reduce(&s, .action(second, from: me))
         try step(&s)

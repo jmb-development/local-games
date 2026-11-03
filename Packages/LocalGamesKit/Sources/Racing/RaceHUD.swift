@@ -3,9 +3,10 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Everything drawn over the track: lap / place / time, my place (tap for the whole order), the minimap with the
-/// tilt switch under it, the 3-2-1-GO countdown with a short how-to, "what just happened" flashes, "Ava corked Ben"
-/// toasts, coaching hints, and the finish card.
+/// Everything drawn over the track, laid out for a phone held sideways: one slim row along the top (lap / place /
+/// time and my place, clear of the Leave capsule in the top-leading corner; the tilt switch and the minimap at the
+/// top-trailing corner), the 3-2-1-GO countdown with a short how-to, "what just happened" flashes, "Ava corked
+/// Ben" toasts, coaching hints between the two thumbs' controls at the bottom, and the finish card.
 struct RaceHUD: View {
     let context: GameViewContext<Racing>
     /// The circuit being raced (nil for the moment before the first snapshot).
@@ -26,34 +27,31 @@ struct RaceHUD: View {
 
     private var closingTotal: Double { Double(Racing.closingSteps) * Racing.dt }
 
-    /// Clears the steer arrows and Brake at the bottom of the screen (see `RaceControls`).
-    private static let aboveControls: CGFloat = 140
-    /// The same with the item button stacked above Brake.
-    private static let aboveControlsWithItems: CGFloat = 225
+    /// The countdown tip and coaching hints sit at the bottom between the two thumbs' controls (`RaceControls`),
+    /// no wider than this.
+    private static let bottomWidth: CGFloat = 340
 
     var body: some View {
         let view = context.publicView
         let mine = view.car(context.me)
-        VStack(spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 8) {
-                    StatusPanel(view: view, mine: mine, isSolo: context.isSolo, bestLap: context.privateView.bestLap)
-                    if !context.isSolo { PlacePill(view: view, me: context.me, players: context.players) }
-                }
+        VStack(spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                // The game's Leave capsule floats in the top-leading corner.
+                Color.clear.frame(width: GameChrome.landscapeCorner.width - 8, height: 1)
+                StatusPanel(view: view, mine: mine, isSolo: context.isSolo, bestLap: context.privateView.bestLap)
+                if !context.isSolo { PlacePill(view: view, me: context.me, players: context.players) }
                 Spacer(minLength: 0)
-                VStack(alignment: .trailing, spacing: 8) {
-                    if let circuit {
-                        RaceMinimap(circuit: circuit, view: view, me: context.me, players: context.players, side: 92)
-                    }
-                    if tiltAvailable && mine?.isFinished != true {
-                        RaceTiltSwitch(tiltOn: $tiltOn, tint: tint, onTint: onTint)
-                    }
+                if tiltAvailable && mine?.isFinished != true {
+                    RaceTiltSwitch(tiltOn: $tiltOn, tint: tint, onTint: onTint)
+                }
+                if let circuit {
+                    RaceMinimap(circuit: circuit, view: view, me: context.me, players: context.players, side: 84)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 8)
             .padding(.top, 4)
             if view.phase == .countdown, let circuit {
-                TrackCard(circuit: circuit)
+                TrackCard(circuit: circuit, cup: view.cup)
                     .transition(.opacity)
             }
             if let hitToast {
@@ -75,11 +73,13 @@ struct RaceHUD: View {
             Spacer()
             if view.phase == .countdown {
                 CountdownTip(tiltOn: tiltOn)
-                    .padding(.bottom, view.noItems == true ? Self.aboveControls : Self.aboveControlsWithItems)
+                    .frame(maxWidth: Self.bottomWidth)
+                    .padding(.bottom, 8)
                     .transition(.opacity)
             } else if let hint {
                 HintBubble(hint: hint)
-                    .padding(.bottom, view.noItems == true ? Self.aboveControls : Self.aboveControlsWithItems)
+                    .frame(maxWidth: Self.bottomWidth)
+                    .padding(.bottom, 8)
                     .transition(.opacity)
                     .id(hint)
             }
@@ -206,8 +206,8 @@ private struct StatusPanel: View {
                     .accessibilityLabel(Text("Hurry! \(Int(closing.rounded(.up))) seconds left to finish"))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
         .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         .accessibilityElement(children: .combine)
     }
@@ -363,10 +363,18 @@ private struct HitToast: View {
 /// count down.
 private struct TrackCard: View {
     let circuit: RaceCircuit
+    /// The cup this race is part of (nil for a single race).
+    var cup: Racing.CupView? = nil
 
     var body: some View {
         let info = circuit
         VStack(spacing: 2) {
+            if let cup, let name = cup.cup?.name {
+                Text("\(name) · Race \(cup.race + 1) of \(cup.cup?.tracks.count ?? RaceCups.racesPerCup)")
+                    .font(.caption.weight(.heavy))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+            }
             Label(info.name, systemImage: info.symbol)
                 .font(.title3.weight(.heavy))
             Text("\(info.difficultyLabel) track")
@@ -380,7 +388,15 @@ private struct TrackCard: View {
         .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         .padding(.horizontal, 16)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(info.name), \(info.difficultyLabel.lowercased()) track"))
+        .accessibilityLabel(Text(spoken))
+    }
+}
+
+extension TrackCard {
+    private var spoken: String {
+        let track = "\(circuit.name), \(circuit.difficultyLabel.lowercased()) track"
+        guard let cup, let name = cup.cup?.name else { return track }
+        return "\(name), race \(cup.race + 1) of \(cup.cup?.tracks.count ?? RaceCups.racesPerCup). \(track)"
     }
 }
 
@@ -390,12 +406,13 @@ private struct CountdownNumber: View {
 
     var body: some View {
         Text("\(max(1, seconds))")
-            .font(.system(size: 120, weight: .black, design: .rounded))
+            .font(.system(size: 104, weight: .black, design: .rounded))
             .foregroundStyle(.white)
             .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
             .contentTransition(.numericText(countsDown: true))
             .animation(.snappy, value: seconds)
             .accessibilityLabel(Text("Starting in \(max(1, seconds))"))
+            .offset(y: 24)   // below the track card in a short, sideways screen
     }
 }
 
@@ -405,9 +422,9 @@ private struct CountdownTip: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            Text(tiltOn ? "Tilt your phone to steer" : "Hold the arrows to steer")
+            Text(tiltOn ? "Tilt your phone to steer" : "Left thumb steers with the arrows")
                 .font(.headline)
-            Text("Kart drives itself — hold Brake to slow down")
+            Text("Hold Drift while you turn to slide, let go to zoom")
                 .font(.subheadline.weight(.semibold))
             Text("Hold Brake now and let go at GO for a rocket start!")
                 .font(.footnote.weight(.semibold))
@@ -415,10 +432,9 @@ private struct CountdownTip: View {
         }
         .fontDesign(.rounded)
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
         .accessibilityElement(children: .combine)
     }
 }
@@ -445,7 +461,30 @@ private struct FinishCard: View {
     var finishers: [Finisher] = []
 
     var body: some View {
-        VStack(spacing: 12) {
+        // Side by side, so it fits a phone held sideways: my result on the left, everyone home so far on the right.
+        HStack(alignment: .center, spacing: 20) {
+            summary
+            if finishers.count > 1 {
+                VStack(spacing: 6) {
+                    ForEach(Array(finishers.enumerated()), id: \.element.id) { index, finisher in
+                        finisherRow(finisher, place: index + 1)
+                    }
+                }
+                .frame(width: 220)
+                .animation(.snappy, value: finishers.map(\.id))
+            }
+        }
+        .fontDesign(.rounded)
+        .multilineTextAlignment(.center)
+        .padding(20)
+        .frame(maxWidth: 560)
+        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .padding(.horizontal, 16)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var summary: some View {
+        VStack(spacing: 10) {
             icon
                 .accessibilityHidden(true)
             VStack(spacing: 4) {
@@ -464,15 +503,6 @@ private struct FinishCard: View {
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
-            if finishers.count > 1 {
-                VStack(spacing: 6) {
-                    ForEach(Array(finishers.enumerated()), id: \.element.id) { index, finisher in
-                        finisherRow(finisher, place: index + 1)
-                    }
-                }
-                .padding(.top, 2)
-                .animation(.snappy, value: finishers.map(\.id))
-            }
             if let closing {
                 HStack(spacing: 12) {
                     CountdownRing(remaining: closing, total: closingTotal, size: 40)
@@ -482,13 +512,7 @@ private struct FinishCard: View {
                 .padding(.top, 4)
             }
         }
-        .fontDesign(.rounded)
-        .multilineTextAlignment(.center)
-        .padding(24)
-        .frame(maxWidth: 320)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .combine)
+        .frame(minWidth: 200)
     }
 
     private func finisherRow(_ finisher: Finisher, place: Int) -> some View {
@@ -513,15 +537,15 @@ private struct FinishCard: View {
     @ViewBuilder
     private var icon: some View {
         if isSolo {
-            Image(systemName: "stopwatch.fill").font(.system(size: 52, weight: .semibold))
+            Image(systemName: "stopwatch.fill").font(.system(size: 44, weight: .semibold))
         } else if place == 1 {
             Image(systemName: "trophy.fill")
-                .font(.system(size: 52, weight: .semibold))
+                .font(.system(size: 44, weight: .semibold))
                 .foregroundStyle(Color(red: 0.96, green: 0.75, blue: 0.16))
         } else if let medal = Medal(rawValue: place) {
-            MedalView(medal, size: 52)
+            MedalView(medal, size: 44)
         } else {
-            Image(systemName: "flag.checkered").font(.system(size: 52, weight: .semibold))
+            Image(systemName: "flag.checkered").font(.system(size: 44, weight: .semibold))
         }
     }
 }

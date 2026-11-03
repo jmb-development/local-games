@@ -7,7 +7,8 @@ import RealtimeKit
 /// host-only (see `RaceSimulation` and `RaceItems`); their effects reach the client through the `KartState` in the
 /// snapshot.
 public enum RacePhysics {
-    /// Arcade tuning: 0 → 240 in ~1.4 s, ~170°/s at full lock, gentle enough for young drivers.
+    /// Arcade tuning: ~170°/s at full lock when slow, gentle enough for young drivers. With the grip and
+    /// acceleration curves below: 0 → 216 (90%) in ~1.4 s, 0 → 240 in ~1.7 s, ~146°/s at full lock at 240.
     public static let params = CarParams(maxSpeed: 240, acceleration: 170, brake: 480, turnRate: 3.0, drag: 90,
                                          maxReverseSpeed: 80, fullTurnSpeed: 60)
     /// Collision radius of a car.
@@ -18,6 +19,68 @@ public enum RacePhysics {
     public static let offTrackDrag: Double = 420
     /// Width of the grass strip beyond the road edge; an invisible wall stops cars beyond it.
     public static let grassWidth: Double = 70
+
+    // MARK: Grip and momentum
+    //
+    // The car model itself (`CarModel`) turns at the same rate at any speed and accelerates evenly all the way
+    // to top speed, which let every corner be taken flat out. These two curves give the kart a little weight:
+    // fast karts run wider (so a lift, a dab of brake or a drift through the tightest bends pays off), and the
+    // last stretch to top speed takes a moment (so a bump, the grass or a spin-out costs real time, and boosts,
+    // which are exempt, matter more).
+
+    /// Full grip (turn rate) up to this speed (units/s)...
+    public static let gripFadeFrom: Double = 140
+    /// ...then the turn rate drops by this share for every unit/s above it (15% less at the 240 top speed)...
+    public static let gripFadePerSpeed: Double = 0.0015
+    /// ...but never by more than this (reached at ~273 units/s, so boosting keeps 80% of the grip).
+    public static let maxGripLoss: Double = 0.2
+    /// Acceleration is full up to this share of the kart's current top speed...
+    public static let accelTaperFrom: Double = 0.5
+    /// ...and eases down linearly to this share of it at top speed (not while boosting).
+    public static let accelAtTop: Double = 0.5
+
+    /// The share of the full turn rate a kart has at `speed` (1 when slow, 0.85 at 240, 0.8 from ~273).
+    public static func grip(atSpeed speed: Double) -> Double {
+        guard speed.isFinite else { return 1 }
+        return 1 - min(maxGripLoss, max(0, abs(speed) - gripFadeFrom) * gripFadePerSpeed)
+    }
+
+    /// The turn rate (rad/s at full lock) of kart `kart` at `speed`. A Toaster Rocket keeps the grip it would have
+    /// at normal top speed (it is the comeback item, so it should stay easy to steer).
+    public static func turnRate(atSpeed speed: Double, kart: KartState = .none) -> Double {
+        let gripSpeed = kart.rocket > 0 ? min(abs(speed), params.maxSpeed) : speed
+        return RaceKart.params(for: kart).turnRate * grip(atSpeed: gripSpeed)
+    }
+
+    /// The share of the full acceleration a kart has at `speed` when its top speed is `top`.
+    public static func accelerationScale(speed: Double, top: Double) -> Double {
+        guard speed.isFinite, top > 0 else { return 1 }
+        let x = (speed / top - accelTaperFrom) / (1 - accelTaperFrom)
+        return 1 - (1 - accelAtTop) * min(max(x, 0), 1)
+    }
+
+    /// The car tuning for kart `kart` moving at `speed`: `RaceKart.params(for:)` with the grip and acceleration
+    /// curves applied. Everything that moves a kart (the step, the client's between-step render) goes through it.
+    public static func tuning(speed: Double, kart: KartState) -> CarParams {
+        var p = RaceKart.params(for: kart)
+        p.turnRate = turnRate(atSpeed: speed, kart: kart)
+        if !kart.isBoosting { p.acceleration *= accelerationScale(speed: speed, top: p.maxSpeed) }
+        return p
+    }
+
+    /// The fastest steady speed (no boost) round a bend of `curvature` (1 / radius) at full lock: the speed at
+    /// which the grip-limited turn rate just matches it. `.infinity` for a straight.
+    public static func cornerSpeed(curvature: Double) -> Double {
+        guard curvature > 1e-9, curvature.isFinite else { return .infinity }
+        // `turnRate(v) - v * curvature` falls as v rises: bisect for where it crosses zero.
+        var lo = 0.0, hi = max(params.turnRate / curvature, 1)
+        if params.turnRate * grip(atSpeed: hi) - hi * curvature > 0 { return hi }
+        for _ in 0..<40 {
+            let mid = (lo + hi) / 2
+            if params.turnRate * grip(atSpeed: mid) - mid * curvature > 0 { lo = mid } else { hi = mid }
+        }
+        return lo
+    }
 
     /// Result of the plain `step` (no kart extras).
     public struct Output: Hashable, Sendable {
@@ -39,6 +102,12 @@ public enum RacePhysics {
         public var padHit: Bool
         /// A drift was let go this step and gave a mini-boost of this tier (0 = none).
         public var driftBoost: Int
+        /// The kart flew off a spoon ramp this step.
+        public var launched = false
+        /// The kart came down from a jump this step.
+        public var landed = false
+        /// The kart bounced off a meatball this step.
+        public var bonked = false
     }
 
     /// How many segments either side of the hint the projection searches (≈ 300+ units of road).
@@ -49,23 +118,37 @@ public enum RacePhysics {
     /// Advances one plain car by `dt` seconds: `CarModel` driving, then the off-road speed cap and the outer wall
     /// (no drifting, boosts or pads). `segment` is last step's nearest segment (use `nil` for a fresh full search).
     public static func step(_ car: CarState, input: CarInput, track: Track, segment: Int?, dt: Double) -> Output {
-        let out = kartStep(car, kart: .none, input: input, track: track, pads: [], segment: segment, dt: dt)
+        let out = kartStep(car, kart: .none, input: input, drift: false, track: track, pads: [], features: [],
+                           segment: segment, dt: dt)
         return Output(car: out.car, segment: out.segment, offTrack: out.offTrack)
     }
 
-    /// Advances one kart by `dt` seconds on `course` (its boost pads included).
-    public static func step(_ car: CarState, kart: KartState, input: CarInput, course: RaceCourse, segment: Int?,
-                            dt: Double) -> KartOutput {
-        kartStep(car, kart: kart, input: input, track: course.track, pads: course.pads, segment: segment, dt: dt)
+    /// Advances one kart by `dt` seconds on `course` (its boost pads included). `drift` is the Drift button:
+    /// held while turning at speed it starts a drift, and letting go of it ends one (see `RaceKart`).
+    public static func step(_ car: CarState, kart: KartState, input: CarInput, drift: Bool = false,
+                            course: RaceCourse, segment: Int?, dt: Double) -> KartOutput {
+        kartStep(car, kart: kart, input: input, drift: drift, track: course.track, pads: course.pads,
+                 features: course.obstacles, segment: segment, dt: dt)
     }
 
     /// The kart step. In order: the rocket start window, driving with the kart's current tuning (boosts, syrup,
-    /// drift), the spin-out slowdown and nose swing, bump wobble, knockback, the grass and the wall, the boost and
-    /// syrup timers, the drift (start, build, let go for a mini-boost) and the boost pads.
-    static func kartStep(_ car: CarState, kart: KartState, input rawInput: CarInput, track: Track, pads: [BoostPad],
-                         segment: Int?, dt: Double) -> KartOutput {
+    /// drift, a butter slick's slip) or flying straight on in the air, the spin-out slowdown and nose swing, bump
+    /// wobble, knockback, the grass (not in the air), steaks and meatballs, the wall, the boost and syrup timers,
+    /// the drift (start, build, let go for a mini-boost; frozen in the air), boost pads and butter, spoon ramp
+    /// take-offs and landings.
+    static func kartStep(_ car: CarState, kart: KartState, input rawInput: CarInput, drift driftHeld: Bool,
+                         track: Track, pads: [BoostPad], features: [CourseFeature], segment: Int?,
+                         dt: Double) -> KartOutput {
         var k = kart
         var input = rawInput
+        let wasAir = k.air > 0
+        // What the kart is sitting on as the step starts (nothing while flying).
+        var onButter = false, onSteak = false
+        if !wasAir {
+            for f in features where f.covers(car.position) {
+                if f.kind == .butter { onButter = true } else if f.kind == .steak { onSteak = true }
+            }
+        }
         // Rocket start: let go of the brake just after "GO".
         if k.launch > 0 {
             if input.throttle > 0 {
@@ -81,12 +164,22 @@ public enum RacePhysics {
             k.drift = 0
             k.driftSide = 0
         }
-        var next = CarModel.step(car, input: input, params: RaceKart.params(for: k), dt: dt)
+        var next: CarState
+        if wasAir {
+            // In the air: on in a straight line at the take-off speed, whatever the controls say.
+            next = car
+            next.position += car.forward * (car.speed * dt)
+        } else {
+            var tuned = tuning(speed: car.speed, kart: k)
+            if onButter { tuned.turnRate *= RaceKart.butterGrip }
+            next = CarModel.step(car, input: RaceKart.effectiveInput(input, kart: k), params: tuned, dt: dt)
+        }
         if !next.position.isFinite || !next.speed.isFinite || !next.heading.isFinite {
             // Never let a bad number escape into a snapshot: put the car back on the road, stopped.
             let proj = track.closestPoint(to: car.position.isFinite ? car.position : .zero)
             let pose = track.pose(atDistance: proj.distanceAlong)
-            return KartOutput(car: CarState(position: pose.position, heading: pose.heading, speed: 0), kart: .none,
+            return KartOutput(car: CarState(position: pose.position, heading: pose.heading, speed: 0),
+                              kart: KartState(build: k.build),
                               segment: proj.segmentIndex, offTrack: false, padHit: false, driftBoost: 0)
         }
         if k.spin > 0 {
@@ -110,12 +203,38 @@ public enum RacePhysics {
 
         let proj = project(next.position, track: track, segment: segment)
         let offTrack = proj.distance > track.halfWidth
-        if offTrack {
+        if offTrack && !wasAir {
             let cap = params.maxSpeed * offTrackSpeedFactor
             if next.speed > cap {
                 next.speed = max(cap, next.speed - offTrackDrag * dt)
             } else if next.speed < -cap {
                 next.speed = min(-cap, next.speed + offTrackDrag * dt)
+            }
+        }
+        // A steak is chewy going (a Toaster Rocket doesn't notice).
+        if onSteak && k.rocket == 0 {
+            let cap = params.maxSpeed * RaceKart.steakSpeedFactor
+            if next.speed > cap { next.speed = max(cap, next.speed - RaceKart.steakDrag * dt) }
+        }
+        // Meatballs: bonk and bounce off (flying karts sail over them). The bounce is all knockback, so
+        // the nose and the chase camera never snap round.
+        var bonked = false
+        if !wasAir {
+            let reach = CourseFeature.meatballRadius + carRadius
+            for f in features where f.kind == .meatball {
+                let away = next.position - f.center
+                let gap2 = away.lengthSquared
+                guard gap2 < reach * reach else { continue }
+                let normal = gap2 > 1e-9 ? away.normalized : next.forward * -1
+                next.position = f.center + normal * reach
+                let into = (next.forward * next.speed + k.push).dot(normal)
+                guard into < 0 else { continue }
+                let headOn = abs(next.forward.dot(normal))
+                next.speed *= 1 - RaceKart.meatballSpeedLoss * headOn
+                var push = k.push + normal * (-into * RaceKart.meatballBounce)
+                if push.length > RaceKart.maxPush { push = push.normalized * RaceKart.maxPush }
+                k.push = push.isFinite ? push : .zero
+                bonked = true
             }
         }
         // Invisible wall at the far edge of the grass: push back and lose speed in proportion to how head-on it was;
@@ -134,13 +253,17 @@ public enum RacePhysics {
         if k.rocket > 0 { k.rocket -= 1 }
         if k.sticky > 0 { k.sticky -= 1 }
 
-        // Drift: steer hard at speed to start one, keep the steering over to that side to build charge, and
-        // straighten up (or turn the other way) to let it go for a mini-boost.
+        // Drift: hold Drift while turning at speed to start one, keep holding it to build charge, and let go of it
+        // for a mini-boost. Braking, the grass, a spin-out or slowing right down ends it too (no boost off the road).
+        // In the air the drift is frozen: it neither builds nor ends until the kart is back down.
         var released = 0
         let side = input.steer > 0 ? 1 : (input.steer < 0 ? -1 : 0)
-        let canDrift = k.spin == 0 && !offTrack && input.throttle > 0 && next.speed >= RaceKart.driftMinSpeed
-        if k.driftSide != 0 {
-            if canDrift && side == k.driftSide && abs(input.steer) >= RaceKart.driftHoldSteer {
+        let canDrift = driftHeld && k.spin == 0 && !offTrack && input.throttle > 0
+            && next.speed >= RaceKart.driftMinSpeed
+        if wasAir {
+            // frozen
+        } else if k.driftSide != 0 {
+            if canDrift {
                 k.drift += 1
             } else {
                 let tier = k.driftTier
@@ -151,18 +274,69 @@ public enum RacePhysics {
                 k.drift = 0
                 k.driftSide = 0
             }
-        } else if canDrift && abs(input.steer) >= RaceKart.driftStartSteer {
+        } else if canDrift && side != 0 && abs(input.steer) >= RaceKart.driftStartSteer {
             k.driftSide = side
             k.drift = 1
         }
 
         var padHit = false
-        if !offTrack, !pads.isEmpty, pads.contains(where: { $0.contains(next.position) }) {
+        if !wasAir, !offTrack, !pads.isEmpty, pads.contains(where: { $0.contains(next.position) }) {
             padHit = k.boost < RaceKart.padBoostSteps - 1
             k.boost = max(k.boost, RaceKart.padBoostSteps)
         }
-        return KartOutput(car: next, kart: k, segment: proj.segmentIndex, offTrack: offTrack, padHit: padHit,
-                          driftBoost: released)
+        if onButter && !offTrack {
+            padHit = padHit || k.boost < RaceKart.butterBoostSteps - 1
+            k.boost = max(k.boost, RaceKart.butterBoostSteps)
+        }
+
+        // Spoon ramps: rolling off a lip at speed takes off; a flight counts down to the landing.
+        var launched = false, landed = false
+        if wasAir {
+            k.air -= 1
+            if k.air <= 0 {
+                k.air = 0
+                k.airSteps = 0
+                landed = true
+                if !offTrack { k.boost = max(k.boost, RaceKart.landingBoostSteps) }
+            }
+        } else if next.speed >= RaceKart.rampMinSpeed {
+            for f in features where f.kind == .ramp {
+                let lip = CourseFeature.rampHalfLength
+                let before = f.local(car.position), after = f.local(next.position)
+                guard before.x < lip, after.x >= lip, before.x > -lip - 20, abs(after.y) <= CourseFeature.rampHalfWidth,
+                      next.forward.dot(Vec2(angle: f.heading)) > 0.3 else { continue }
+                // The spoon's handle guides the take-off: a crooked kart is straightened half way (a little at most).
+                let error = AngleMath.shortestDifference(from: next.heading, to: f.heading)
+                let fix = min(max(error * RaceKart.rampGuide, -RaceKart.rampGuideMax), RaceKart.rampGuideMax)
+                next.heading = AngleMath.wrap(next.heading + fix)
+                let steps = RaceKart.flightSteps(speed: next.speed)
+                k.air = steps
+                k.airSteps = steps
+                launched = true
+                break
+            }
+        }
+        var out = KartOutput(car: next, kart: k, segment: proj.segmentIndex, offTrack: offTrack, padHit: padHit,
+                             driftBoost: released)
+        out.launched = launched
+        out.landed = landed
+        out.bonked = bonked
+        return out
+    }
+
+    /// Moves a kart `dt` seconds on between simulation steps for drawing: like the step's driving (straight on
+    /// while it is in the air), without the course.
+    public static func coast(_ car: CarState, kart: KartState, input: CarInput, dt: Double) -> CarState {
+        var next: CarState
+        if kart.isAirborne {
+            next = car
+            next.position += car.forward * (car.speed * dt)
+        } else {
+            next = CarModel.step(car, input: kart.spin > 0 ? .none : RaceKart.effectiveInput(input, kart: kart),
+                                 params: tuning(speed: car.speed, kart: kart), dt: dt)
+        }
+        next.position += kart.push * dt
+        return next
     }
 
     /// The heading change for one step of a wobble with `left` steps to go.

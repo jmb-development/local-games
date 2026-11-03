@@ -7,12 +7,16 @@ import RealtimeKit
 extension Racing.Racer {
     /// Still on the track and racing (not finished, not gone): only these karts bump, pick up boxes and get hit.
     var collides: Bool { !hasLeft && finishTime == nil }
+    /// Flying off a spoon ramp: sails over other karts, marbles and corks.
+    var isAirborne: Bool { kart.air > 0 }
+    /// High enough in the air to fly over an item box.
+    var isAboveBoxes: Bool { kart.airHeight() > 22 }
 
-    /// How heavy the kart is in a bump: boosting karts are heavier, shielded ones heavier still, and a Toaster
-    /// Rocket shoves everything aside.
+    /// How heavy the kart is in a bump: its build sets the base (`KartBuild.massFactor`), boosting karts are
+    /// heavier, shielded ones heavier still, and a Toaster Rocket shoves everything aside.
     var bumpMass: Double {
         if kart.rocket > 0 { return 5 }
-        var m = 1.0
+        var m = kart.build.massFactor
         if shield > 0 { m *= 2 }
         if kart.boost > 0 { m *= 1.6 }
         return m
@@ -33,7 +37,8 @@ enum RaceSimulation {
 
     static func step(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
         switch s.phase {
-        case .finished:
+        case .finished, .setup, .standings:
+            // Nothing moves before the first race or between cup races (`Racing.reduce` runs those timers).
             return
         case .countdown:
             s.countdownSteps -= 1
@@ -56,7 +61,7 @@ enum RaceSimulation {
                 let now = s.raceSteps
                 s.hits.removeAll { now - $0.step >= Racing.hitEventSteps }
             }
-            drive(&s, course: course)
+            drive(&s, course: course, effects: &effects)
             collide(&s, effects: &effects)
             RaceItems.step(&s, course: course, effects: &effects)
             countLaps(&s, track: course.track, effects: &effects)
@@ -65,19 +70,25 @@ enum RaceSimulation {
     }
 
     /// Moves every kart with its latest input (neutral once it is a second old; finished karts coast).
-    static func drive(_ s: inout Racing.State, course: RaceCourse) {
+    static func drive(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
         for i in s.racers.indices where !s.racers[i].hasLeft {
             var r = s.racers[i]
-            if r.inputAge >= Racing.inputTimeoutSteps { r.input = .none }
+            if r.inputAge >= Racing.inputTimeoutSteps {
+                r.input = .none
+                r.driftHeld = false
+            }
             r.inputAge += 1
-            let input = r.finishTime == nil ? r.input : .none
-            let out = RacePhysics.step(r.car, kart: r.kart, input: input, course: course, segment: r.segment,
-                                       dt: Racing.dt)
+            let racing = r.finishTime == nil
+            let out = RacePhysics.step(r.car, kart: r.kart, input: racing ? r.input : .none,
+                                       drift: racing && r.driftHeld, course: course, segment: r.segment, dt: Racing.dt)
             r.car = out.car
             r.kart = out.kart
             r.segment = out.segment
             r.offTrack = out.offTrack
             if r.bumpCooldown > 0 { r.bumpCooldown -= 1 }
+            if racing && !r.isBot && (out.landed || out.bonked) {
+                effects.append(.haptic(out.bonked ? .medium : .light, players: [r.id]))
+            }
             s.racers[i] = r
         }
     }
@@ -94,6 +105,8 @@ enum RaceSimulation {
         // Plain index loops: no per-step allocation.
         for ia in 0..<(n - 1) where s.racers[ia].collides {
             for ib in (ia + 1)..<n where s.racers[ib].collides {
+                // A kart in the air sails over everyone on the ground (two in the air never meet either).
+                guard !s.racers[ia].isAirborne && !s.racers[ib].isAirborne else { continue }
                 var pa = s.racers[ia].car.position, pb = s.racers[ib].car.position
                 let ma = s.racers[ia].bumpMass, mb = s.racers[ib].bumpMass
                 guard let contact = Collision.resolveCircles(&pa, radiusA: radius, massA: ma, &pb, radiusB: radius,

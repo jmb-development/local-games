@@ -104,3 +104,96 @@ public extension GameInfo {
         return nil
     }
 }
+
+/// The home screen's sections, top to bottom. Membership is by game id, so it lives here (not in each game) and
+/// is easy to rearrange. Unknown ids land in `.more`. `.labs` holds experimental games, hidden unless the player
+/// turns on "Show experimental games".
+public enum HomeSection: String, CaseIterable, Sendable, Hashable, Identifiable {
+    case featured
+    case cardsAndTable
+    case call
+    case quick
+    case more
+    case labs
+
+    public var id: String { rawValue }
+
+    /// The section heading.
+    public var title: String {
+        switch self {
+        case .featured: return "Featured"
+        case .cardsAndTable: return "Card & table games"
+        case .call: return "Call games"
+        case .quick: return "Quick games"
+        case .more: return "More games"
+        case .labs: return "Labs"
+        }
+    }
+
+    /// SF Symbol shown beside the heading.
+    public var symbol: String {
+        switch self {
+        case .featured: return "star.fill"
+        case .cardsAndTable: return "suit.spade.fill"
+        case .call: return "phone.fill"
+        case .quick: return "bolt.fill"
+        case .more: return "square.grid.2x2.fill"
+        case .labs: return "flask.fill"
+        }
+    }
+
+    /// One line under the heading, or `nil`.
+    public var subtitle: String? {
+        switch self {
+        case .labs: return "Still being tested. Expect rough edges."
+        default: return nil
+        }
+    }
+
+    /// The game ids in this section, in display order (`.more` is whatever no other section names).
+    public var gameIDs: [String] {
+        switch self {
+        case .featured: return ["racing", "splat-pack", "party-board", "bumper", "baseball", "football"]
+        case .cardsAndTable: return ["crazy-eights", "cheat", "hold-em", "chess"]
+        case .call: return ["sketch", "who-said-it", "minefield"]
+        case .quick: return ["reflex", "memory-match", "tic-tac-toe"]
+        case .more: return []
+        case .labs: return ["werewolf"]
+        }
+    }
+
+    /// Ids of experimental games (the Labs section).
+    public static let experimentalIDs: Set<String> = Set(HomeSection.labs.gameIDs)
+
+    /// The section a game id belongs to.
+    public static func section(for id: String) -> HomeSection {
+        allCases.first { $0.gameIDs.contains(id) } ?? .more
+    }
+
+    /// `games` grouped into non-empty sections in display order, each in its listed order (unknown games keep
+    /// their catalog order in `.more`). Labs appears only when `showExperimental` is on.
+    public static func group(_ games: [AnyGame], showExperimental: Bool) -> [HomeSectionGroup] {
+        allCases.compactMap { section in
+            if section == .labs && !showExperimental { return nil }
+            let members: [AnyGame]
+            if section == .more {
+                members = games.filter { Self.section(for: $0.id) == .more }
+            } else {
+                members = section.gameIDs.compactMap { id in games.first { $0.id == id } }
+            }
+            return members.isEmpty ? nil : HomeSectionGroup(section: section, games: members)
+        }
+    }
+}
+
+/// One Home section and its games.
+public struct HomeSectionGroup: Identifiable {
+    public var section: HomeSection
+    public var games: [AnyGame]
+    public var id: HomeSection { section }
+}
+
+public extension GameInfo {
+    /// True for games still being tested; they're hidden from Home and hosting unless experimental games are on.
+    var isExperimental: Bool { HomeSection.experimentalIDs.contains(id) }
+}

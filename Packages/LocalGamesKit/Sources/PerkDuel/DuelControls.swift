@@ -4,9 +4,11 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// Twin-stick controls sized for thumbs: a move stick on the left, the dodge button in the middle with the bowl
-/// (ammo) under it, and a big aim pad on the right — drag from where you touch to aim and flick while held; a tap
-/// flicks at the nearest rival.
+/// Twin-stick controls sized for thumbs: the left part of the strip is a floating move stick (it centres wherever
+/// the thumb lands), the dodge button sits in the middle with the bowl (ammo) under it, and the right part is a
+/// floating aim stick — touch to flick (a tap flicks at the nearest rival), drag from where you touched to aim.
+/// Both sticks keep tracking their thumb anywhere on screen once it is down, and each is its own view with its
+/// own gesture, so two thumbs work at once.
 struct DuelControls: View {
     @Binding var stick: Vec2
     @Binding var aim: Vec2?
@@ -21,22 +23,24 @@ struct DuelControls: View {
     let onDodge: () -> Void
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 0) {
             MoveStick(value: $stick, tint: tint)
-            Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             VStack(spacing: 10) {
                 DodgeButton(wait: dodgeWait, tint: tint, onTint: onTint, isEnabled: isEnabled, action: onDodge)
                 AmmoBowl(ammo: ammo, magazine: magazine, reload: reload)
             }
+            .frame(width: 92)
             .padding(.bottom, 8)
-            Spacer(minLength: 0)
             AimPad(aim: $aim, held: $firing, tint: tint)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 14)
         .padding(.top, 6)
         .padding(.bottom, 4)
         .frame(height: 168)
         .allowsHitTesting(isEnabled)
+        // A thumb sliding down to the bottom edge mustn't trigger the home gesture mid-fight.
+        .defersSystemGestures(on: .bottom)
         .onChange(of: isEnabled) { _, enabled in
             if !enabled {
                 stick = .zero
@@ -47,119 +51,181 @@ struct DuelControls: View {
     }
 }
 
-/// A virtual joystick: the knob follows the thumb inside the ring and springs back when it lifts. The value
-/// resets by itself when the touch ends or is cancelled.
+/// One thumb on a floating stick: where it landed (the centre, trailing the thumb past full travel), where it
+/// is now, and (aim stick) the last aim this touch made.
+struct DuelStickTouch: Equatable {
+    var origin: CGPoint
+    var location: CGPoint
+    var aimed: Vec2?
+
+    /// The next state for a drag; the centre starts where the thumb landed.
+    static func next(_ state: DuelStickTouch?, start: CGPoint, location: CGPoint) -> DuelStickTouch {
+        let from = state.map { Vec2($0.origin) } ?? Vec2(start)
+        let origin = DuelStick.followedOrigin(origin: from, touch: Vec2(location))
+        let aimed = DuelStick.heldAim(origin: origin, touch: Vec2(location), previous: state?.aimed)
+        return DuelStickTouch(origin: origin.cgPoint, location: location, aimed: aimed)
+    }
+
+    /// Where to draw the knob: under the thumb, held inside the ring.
+    var knob: CGPoint {
+        let offset = (Vec2(location) - Vec2(origin)).clamped(length: DuelStick.travel)
+        return (Vec2(origin) + offset).cgPoint
+    }
+}
+
+/// The left part of the strip: a floating move stick. The value resets by itself when the touch ends or is
+/// cancelled (gesture state), so the figure can never get stuck walking.
 struct MoveStick: View {
     @Binding var value: Vec2
     let tint: Color
-    @GestureState private var touch: CGPoint? = nil
-    private let size: CGFloat = 140
-    private var radius: CGFloat { size / 2 - 22 }
+    /// Where the ring rests, in points up from the zone's bottom edge (nil: the zone's centre). A landscape rail
+    /// is a tall zone with the resting ring low, under the thumb.
+    var restFromBottom: CGFloat? = nil
+    @GestureState private var touch: DuelStickTouch? = nil
 
     var body: some View {
+        GeometryReader { geo in
+            let rest = CGPoint(x: geo.size.width / 2,
+                               y: restFromBottom.map { max(geo.size.height - $0, geo.size.height / 2) } ?? geo.size.height / 2)
+            ZStack {
+                Rectangle()
+                    .fill(.clear)
+                    .contentShape(.rect)
+                DuelStickRing(origin: touch?.origin ?? rest, knob: touch?.knob ?? rest, tint: tint,
+                              isActive: touch != nil)
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($touch) { drag, state, _ in
+                        state = DuelStickTouch.next(state, start: drag.startLocation, location: drag.location)
+                    }
+            )
+        }
+        .onChange(of: touch) { _, t in
+            let v = t.map { DuelStick.vector(origin: Vec2($0.origin), touch: Vec2($0.location)) } ?? .zero
+            if v != value { value = v }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(Text("Move stick"))
+        .accessibilityHint(Text("Drag anywhere on the lower left to walk your figure around the table"))
+    }
+}
+
+/// A floating stick's look: a glass ring with a dashed inner ring, the knob under the thumb, and (while pushed)
+/// a chevron on the rim pointing the way, which stays visible round the thumb.
+private struct DuelStickRing: View {
+    let origin: CGPoint
+    let knob: CGPoint
+    let tint: Color
+    let isActive: Bool
+
+    var body: some View {
+        let ring = CGFloat(DuelStick.travel * 2 + 24)
+        let offset = Vec2(Double(knob.x - origin.x), Double(knob.y - origin.y))
+        let push = DuelStick.response(offset.length / DuelStick.travel)
         ZStack {
             Circle()
                 .fill(.clear)
+                .frame(width: ring, height: ring)
                 .glassEffect(.regular, in: .circle)
-            Circle()
-                .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 2, dash: [5, 6]))
-                .padding(18)
+                .overlay {
+                    Circle()
+                        .strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 2, dash: [5, 6]))
+                        .padding(18)
+                }
+                .position(origin)
+            if isActive && push > 0 {
+                Image(systemName: "chevron.compact.up")
+                    .font(.system(size: 24, weight: .heavy))
+                    .foregroundStyle(tint)
+                    .scaleEffect(0.7 + 0.5 * push)
+                    .rotationEffect(.radians(offset.angle + .pi / 2))
+                    .position((Vec2(origin) + offset.normalized * Double(ring / 2 + 4)).cgPoint)
+            }
             Circle()
                 .fill(tint)
                 .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 3))
                 .frame(width: 52, height: 52)
                 .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
-                .offset(x: CGFloat(value.x) * radius, y: CGFloat(value.y) * radius)
-                .animation(.spring(response: 0.18, dampingFraction: 0.7), value: value)
+                .position(knob)
         }
-        .frame(width: size, height: size)
-        .contentShape(.circle)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .updating($touch) { drag, state, _ in state = drag.location }
-        )
-        .onChange(of: touch) { _, point in
-            guard let point else {
-                value = .zero
-                return
-            }
-            let offset = Vec2(Double(point.x - size / 2), Double(point.y - size / 2)) / Double(radius)
-            let clamped = offset.clamped(length: 1)
-            // A small dead zone so a resting thumb doesn't drift.
-            value = clamped.length < 0.12 ? .zero : Vec2(Self.quantize(clamped.x), Self.quantize(clamped.y))
-        }
-        .accessibilityElement()
-        .accessibilityLabel(Text("Move stick"))
-        .accessibilityHint(Text("Drag to walk your figure around the table"))
+        .opacity(isActive ? 1 : 0.7)
+        .allowsHitTesting(false)
+        .animation(.spring(response: 0.18, dampingFraction: 0.7), value: isActive)
     }
-
-    /// Steps of 0.05 so tiny wobbles don't count as new input.
-    static func quantize(_ v: Double) -> Double { (v * 20).rounded() / 20 }
 }
 
-/// The right-hand pad: touching flicks; dragging from the touch point aims that way (an arrow shows where).
+/// The right part of the strip: a floating aim stick. Touching flicks; dragging from the touch point aims that
+/// way (an arrow on the ring and a guide line on the table show where). A tap aims at the nearest rival; once a
+/// touch has aimed by hand it keeps that aim until the thumb lifts, so easing back to the centre never snaps it.
 struct AimPad: View {
     @Binding var aim: Vec2?
     @Binding var held: Bool
     let tint: Color
-    /// Where the finger went down and where it is now.
-    @GestureState private var drag: AimDrag? = nil
-    private let size: CGFloat = 150
-    /// Points the finger must move before the drag aims (shorter is a tap: auto-aim).
-    private let aimThreshold: Double = 12
-
-    struct AimDrag: Equatable {
-        var start: CGPoint
-        var now: CGPoint
-    }
+    /// Where the pad rests, in points up from the zone's bottom edge (nil: the zone's centre).
+    var restFromBottom: CGFloat? = nil
+    @GestureState private var touch: DuelStickTouch? = nil
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(held ? AnyShapeStyle(tint.opacity(0.35)) : AnyShapeStyle(Color.clear))
-                .glassEffect(.regular.interactive(), in: .circle)
-            if let aim {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 40, weight: .black))
-                    .foregroundStyle(tint)
-                    .rotationEffect(.radians(aim.angle + .pi / 2))
+        GeometryReader { geo in
+            let rest = CGPoint(x: geo.size.width / 2,
+                               y: restFromBottom.map { max(geo.size.height - $0, geo.size.height / 2) } ?? geo.size.height / 2)
+            let ring = CGFloat(DuelStick.travel * 2 + 24)
+            ZStack {
+                Rectangle()
+                    .fill(.clear)
+                    .contentShape(.rect)
+                if let touch {
+                    ZStack {
+                        Circle()
+                            .fill(tint.opacity(0.3))
+                            .glassEffect(.regular, in: .circle)
+                        if let aimed = touch.aimed {
+                            // The arrow sits at the top of a ring-sized frame, which turns about its centre.
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 30, weight: .black))
+                                .foregroundStyle(tint)
+                                .padding(.top, 8)
+                                .frame(width: ring, height: ring, alignment: .top)
+                                .rotationEffect(.radians(aimed.angle + .pi / 2))
+                        } else {
+                            Image(systemName: "scope")
+                                .font(.system(size: 26, weight: .bold))
+                                .foregroundStyle(tint)
+                                .offset(y: -ring / 2 + 22)
+                        }
+                    }
+                    .frame(width: ring, height: ring)
+                    .position(touch.origin)
+                    .allowsHitTesting(false)
                     .transition(.opacity)
-            } else {
-                VStack(spacing: 2) {
-                    Image(systemName: "scope")
-                        .font(.system(size: 34, weight: .bold))
-                    Text(held ? "Flick!" : "Aim + flick")
-                        .font(.caption.weight(.heavy))
-                        .fontDesign(.rounded)
+                } else {
+                    VStack(spacing: 2) {
+                        Image(systemName: "scope")
+                            .font(.system(size: 34, weight: .bold))
+                        Text("Aim + flick")
+                            .font(.caption.weight(.heavy))
+                            .fontDesign(.rounded)
+                    }
+                    .foregroundStyle(Color.secondary)
+                    .frame(width: 140, height: 140)
+                    .glassEffect(.regular, in: .circle)
+                    .position(rest)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
                 }
-                .foregroundStyle(held ? tint : Color.secondary)
             }
+            .animation(.snappy(duration: 0.15), value: touch == nil)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($touch) { drag, state, _ in
+                        state = DuelStickTouch.next(state, start: drag.startLocation, location: drag.location)
+                    }
+            )
         }
-        .frame(width: size, height: size)
-        .contentShape(.circle)
-        .scaleEffect(held ? 0.96 : 1)
-        .animation(.snappy(duration: 0.15), value: held)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .updating($drag) { value, state, _ in
-                    state = AimDrag(start: value.startLocation, now: value.location)
-                }
-        )
-        .onChange(of: drag) { _, d in
-            guard let d else {
-                held = false
-                aim = nil
-                return
-            }
-            held = true
-            let v = Vec2(Double(d.now.x - d.start.x), Double(d.now.y - d.start.y))
-            if v.length >= aimThreshold {
-                // Round the angle a little so a steady finger doesn't resend every frame.
-                let angle = (v.angle * 64 / (2 * .pi)).rounded() * (2 * .pi) / 64
-                aim = Vec2(angle: angle)
-            } else if aim != nil && v.length < aimThreshold / 2 {
-                aim = nil
-            }
+        .onChange(of: touch) { _, t in
+            if held != (t != nil) { held = t != nil }
+            if aim != t?.aimed { aim = t?.aimed }
         }
         .sensoryFeedback(.impact(weight: .light), trigger: held) { _, new in new }
         .accessibilityElement()

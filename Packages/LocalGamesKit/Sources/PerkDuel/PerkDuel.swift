@@ -361,7 +361,9 @@ public enum PerkDuel: GameDefinition {
         public var startedWith: Int
         public var endedByDepartures = false
 
-        public var obstacles: [Obstacle] { Arena.obstacles(layout: layout, mirror: mirror) }
+        /// This match's table (sized by how many players it started with).
+        public var arena: Arena { Arena(players: startedWith) }
+        public var obstacles: [Obstacle] { arena.obstacles(layout: layout, mirror: mirror) }
         /// Clutter plus table objects that block fighters and peas (cutting boards), in array order.
         public var blockers: [Obstacle] { obstacles + objects.compactMap(\.obstacle) }
         public var roundTime: Double { Double(roundSteps) * Tuning.dt }

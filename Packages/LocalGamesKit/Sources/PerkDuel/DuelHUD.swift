@@ -26,17 +26,7 @@ struct DuelHUD: View {
                         }
                     }
                     .scrollClipDisabled()
-                    Button {
-                        autoFlick.toggle()
-                    } label: {
-                        Image(systemName: autoFlick ? "scope" : "hand.tap.fill")
-                            .frame(width: 24, height: 24)
-                            .contentTransition(.symbolEffect(.replace))
-                    }
-                    .buttonStyle(.glass)
-                    .accessibilityLabel(Text("Auto-flick"))
-                    .accessibilityValue(Text(autoFlick ? "On" : "Off"))
-                    .accessibilityHint(Text("Flick at the nearest rival you can see while you move with one thumb"))
+                    AutoFlickToggle(autoFlick: $autoFlick)
                 }
             }
             HStack(spacing: 8) {
@@ -81,6 +71,72 @@ struct DuelHUD: View {
         case .picking: return "sparkles"
         case .matchOver, .finished: return "trophy.fill"
         }
+    }
+}
+
+/// The auto-flick switch: flick at the nearest rival in sight while moving with one thumb.
+struct AutoFlickToggle: View {
+    @Binding var autoFlick: Bool
+
+    var body: some View {
+        Button {
+            autoFlick.toggle()
+        } label: {
+            Image(systemName: autoFlick ? "scope" : "hand.tap.fill")
+                .frame(width: 24, height: 24)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.glass)
+        .accessibilityLabel(Text("Auto-flick"))
+        .accessibilityValue(Text(autoFlick ? "On" : "Off"))
+        .accessibilityHint(Text("Flick at the nearest rival you can see while you move with one thumb"))
+    }
+}
+
+/// Landscape: everyone's round wins as a compact column on the left rail, under the app's Leave capsule.
+struct DuelScoreRail: View {
+    let view: PerkDuel.PublicView
+    let me: PlayerID
+    let players: [PlayerInfo]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(view.fighters) { f in
+                ScoreChip(fighter: f, player: players.first(where: { $0.id == f.id }),
+                          winsToTake: view.winsToTake, isMe: f.id == me)
+            }
+        }
+        .animation(.snappy, value: view.fighters.map(\.wins))
+    }
+}
+
+/// Landscape: what's happening, as a small glass card at the top of the right rail (no full-width banner).
+struct DuelStatusChip: View {
+    let view: PerkDuel.PublicView
+    let me: PlayerID
+    let players: [PlayerInfo]
+
+    var body: some View {
+        let text = PerkDuel.statusText(view, me: me) { id in players.first(where: { $0.id == id })?.name ?? "Someone" }
+        let urgent = view.phase == .combat && (view.zone != nil || view.fighter(me)?.alive == false)
+        Label {
+            Text(text)
+                .lineLimit(3)
+                .minimumScaleFactor(0.85)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: urgent ? "exclamationmark.triangle.fill" : "circle.hexagongrid.fill")
+                .foregroundStyle(urgent ? Color.orange : Color.secondary)
+        }
+        .font(.footnote.weight(.bold))
+        .fontDesign(.rounded)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+        .contentTransition(.opacity)
+        .animation(.snappy, value: text)
+        .accessibilityElement(children: .combine)
     }
 }
 

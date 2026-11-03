@@ -18,6 +18,8 @@ public enum RaceInterpolation {
             c.y = Easing.lerp(ca.y, cb.y, t)
             c.heading = AngleMath.lerpAngle(ca.heading, cb.heading, t)
             c.speed = Easing.lerp(ca.speed, cb.speed, t)
+            let ha = ca.kart.airHeight(), hb = cb.kart.airHeight()
+            if ha > 0 || hb > 0 { c.airLift = Easing.lerp(ha, hb, t) }
             return c
         }
         // Corks fly at up to ~600 units/s: drawn straight from 30 Hz snapshots they visibly hop. The host keeps
@@ -104,8 +106,9 @@ public struct SteerRamp: Sendable {
     public static let releaseTime: Double = 0.1
     /// Seconds from full lock back to straight when the other side is pressed (it then presses that way).
     public static let switchTime: Double = 0.06
-    /// Full lock is trimmed to this fraction at top speed...
-    public static let highSpeedLock: Double = 0.85
+    /// Full lock is trimmed to this fraction at top speed (it was 0.85 before the kart physics itself lost grip
+    /// at speed, `RacePhysics.grip`; the two together still leave a wider circle than before)...
+    public static let highSpeedLock: Double = 0.9
     /// ...starting from this speed (units/s), easing in linearly up to `RacePhysics.params.maxSpeed`.
     public static let trimFromSpeed: Double = 120
 
@@ -228,14 +231,17 @@ public struct RaceInputSender: Sendable {
 
     /// The "use item" press count sent last.
     public private(set) var lastUses = 0
+    /// The Drift button as sent last.
+    public private(set) var lastDrift = false
 
-    /// Returns true (and remembers it) when `input` (with `uses` item presses so far) should be sent at `now`: a
-    /// new press always goes out at once.
-    public mutating func shouldSend(_ input: CarInput, uses: Int = 0, at now: Double) -> Bool {
+    /// Returns true (and remembers it) when `input` (with `uses` item presses so far, and the Drift button held or
+    /// not) should be sent at `now`: a new press, or the Drift button going down or up, always goes out at once.
+    public mutating func shouldSend(_ input: CarInput, uses: Int = 0, drift: Bool = false, at now: Double) -> Bool {
         let changed = lastSent.map { abs($0.steer - input.steer) > 0.02 || abs($0.throttle - input.throttle) > 0.02 } ?? true
-        guard changed || uses != lastUses || now - lastTime >= Self.heartbeat else { return false }
+        guard changed || uses != lastUses || drift != lastDrift || now - lastTime >= Self.heartbeat else { return false }
         lastSent = input
         lastUses = uses
+        lastDrift = drift
         lastTime = now
         return true
     }
@@ -425,17 +431,19 @@ public final class RaceClient {
 
     /// Records an input about to be sent and returns its `seq`.
     @discardableResult
-    public func recordInput(_ input: CarInput, at time: Double) -> Int {
-        predictor.record(input, at: time)
+    public func recordInput(_ input: CarInput, drift: Bool = false, at time: Double) -> Int {
+        predictor.record(input, drift: drift, at: time)
     }
 
-    /// The action to send for the controls held at `time`, or `nil` when nothing needs sending yet (unchanged and
-    /// sent less than `RaceInputSender.heartbeat` ago). Call it on every control change and from a ~30 Hz loop.
-    public func action(for input: CarInput, at time: Double) -> Racing.Action? {
+    /// The action to send for the controls held at `time` (`drift`: the Drift button is held), or `nil` when
+    /// nothing needs sending yet (unchanged and sent less than `RaceInputSender.heartbeat` ago). Call it on every
+    /// control change and from a ~30 Hz loop.
+    public func action(for input: CarInput, drift: Bool = false, at time: Double) -> Racing.Action? {
         let uses = itemsSynced ? itemPresses : 0
-        guard sender.shouldSend(input, uses: uses, at: time) else { return nil }
-        let seq = recordInput(input, at: time)
-        return .input(steer: input.steer, throttle: input.throttle, seq: seq, uses: uses > 0 ? uses : nil)
+        guard sender.shouldSend(input, uses: uses, drift: drift, at: time) else { return nil }
+        let seq = recordInput(input, drift: drift, at: time)
+        return .input(steer: input.steer, throttle: input.throttle, seq: seq, uses: uses > 0 ? uses : nil,
+                      drift: drift ? true : nil)
     }
 
     /// Button steering eased through `SteerRamp` and trimmed at speed (`SteerRamp.lockScale`, using my predicted
@@ -498,6 +506,7 @@ public final class RaceClient {
                     view.cars[idx].speed = p.speed
                     // Sparks and flames follow my thumb at once, not a round trip later.
                     view.cars[idx].kart = predictor.kart
+                    view.cars[idx].airLift = predictor.airHeight(at: time)
                 }
             }
             focus = view.cars[idx]

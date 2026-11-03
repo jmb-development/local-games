@@ -8,6 +8,8 @@ import RealtimeKit
 /// (three big cards for me, the scoreboard while the others choose) and the match-over card.
 struct DuelOverlay: View {
     let context: GameViewContext<PerkDuel>
+    /// Landscape: cards scroll when the short screen can't hold them, and the perk pick lays its cards side by side.
+    var isLandscape = false
 
     var body: some View {
         let view = context.publicView
@@ -19,21 +21,24 @@ struct DuelOverlay: View {
             case .combat:
                 EmptyView()
             case .roundOver:
-                OverlayCard {
-                    RoundResultHeader(view: view, me: context.me, players: context.players,
-                                      name: { context.name($0) })
-                    Scoreboard(view: view, me: context.me, players: context.players)
+                FitsOrScrolls {
+                    OverlayCard {
+                        RoundResultHeader(view: view, me: context.me, players: context.players,
+                                          name: { context.name($0) })
+                        Scoreboard(view: view, me: context.me, players: context.players)
+                    }
                 }
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             case .picking:
                 if !context.privateView.offer.isEmpty {
                     PerkPickPanel(offer: context.privateView.offer, picksLeft: context.privateView.picksLeft,
-                                  view: view, me: context.me,
+                                  view: view, me: context.me, isLandscape: isLandscape,
                                   tint: Color(buttonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)) { perk in
                         context.send(.pick(perk))
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else {
+                    FitsOrScrolls {
                     OverlayCard {
                         HStack {
                             Label("Perk time", systemImage: "sparkles")
@@ -45,15 +50,36 @@ struct DuelOverlay: View {
                         }
                         Scoreboard(view: view, me: context.me, players: context.players)
                     }
+                    }
                     .transition(.opacity)
                 }
             case .matchOver, .finished:
-                MatchOverCard(view: view, me: context.me, players: context.players)
-                    .transition(.scale.combined(with: .opacity))
+                FitsOrScrolls {
+                    MatchOverCard(view: view, me: context.me, players: context.players)
+                }
+                .transition(.scale.combined(with: .opacity))
             }
         }
         .animation(.smooth, value: view.phase)
         .animation(.smooth, value: context.privateView.offer)
+    }
+}
+
+/// The content as it is when it fits the height it is given, else the same content in a scroll view (a short
+/// landscape screen with four players' perks).
+struct FitsOrScrolls<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView {
+                content
+                    .padding(.vertical, 8)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+        }
     }
 }
 
@@ -229,6 +255,8 @@ struct PerkPickPanel: View {
     let picksLeft: Int
     let view: PerkDuel.PublicView
     let me: PlayerID
+    /// Landscape: the cards stand side by side as tall tiles under a one-line header.
+    var isLandscape = false
     let tint: Color
     let onPick: (PerkDuel.Perk) -> Void
     @State private var chosen: PerkDuel.Perk?
@@ -236,8 +264,64 @@ struct PerkPickPanel: View {
     private var compact: Bool { offer.count > 3 || picksLeft > 1 }
 
     var body: some View {
+        if isLandscape { wide } else { tall }
+    }
+
+    /// Landscape: header row (title, my perks, timer), then the offer as side-by-side tiles.
+    private var wide: some View {
         let mine = view.fighter(me)
-        VStack(spacing: compact ? 8 : 12) {
+        return VStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(picksLeft > 1 ? "Pick \(picksLeft)" : (compact ? "Pick 1 more" : "Pick a perk"))
+                        .font(.title3.weight(.black))
+                        .fontDesign(.rounded)
+                        .contentTransition(.numericText())
+                    Text(compact ? "Your Rain Check came in." : "It lasts for the rest of the match.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .fixedSize()
+                if let mine, !mine.perks.isEmpty {
+                    PerkChips(perks: mine.perks)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Spacer(minLength: 0)
+                }
+                CountdownRing(remaining: view.phaseTime, total: Double(PerkDuel.Tuning.pickSteps) * PerkDuel.Tuning.dt,
+                              size: 40, tint: tint)
+            }
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(offer) { perk in
+                    button(perk, mine: mine, vertical: true)
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .padding(12)
+        .frame(maxWidth: 760)
+        .glassEffect(.regular, in: .rect(cornerRadius: 28))
+        .padding(.horizontal, 12)
+        .sensoryFeedback(.success, trigger: chosen)
+        .onChange(of: offer) { _, _ in chosen = nil }
+    }
+
+    private func button(_ perk: PerkDuel.Perk, mine: PerkDuel.FighterView?, vertical: Bool) -> some View {
+        Button {
+            guard chosen == nil else { return }
+            chosen = perk
+            onPick(perk)
+        } label: {
+            PerkCard(perk: perk, isChosen: chosen == perk, tint: tint,
+                     held: mine?.perks.filter { $0 == perk }.count ?? 0, compact: compact, vertical: vertical)
+        }
+        .buttonStyle(.plain)
+        .disabled(chosen != nil && chosen != perk)
+    }
+
+    private var tall: some View {
+        let mine = view.fighter(me)
+        return VStack(spacing: compact ? 8 : 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(picksLeft > 1 ? "Pick \(picksLeft)" : (compact ? "Pick 1 more" : "Pick a perk"))
@@ -254,16 +338,7 @@ struct PerkPickPanel: View {
                               size: 46, tint: tint)
             }
             ForEach(offer) { perk in
-                Button {
-                    guard chosen == nil else { return }
-                    chosen = perk
-                    onPick(perk)
-                } label: {
-                    PerkCard(perk: perk, isChosen: chosen == perk, tint: tint,
-                             held: mine?.perks.filter { $0 == perk }.count ?? 0, compact: compact)
-                }
-                .buttonStyle(.plain)
-                .disabled(chosen != nil && chosen != perk)
+                button(perk, mine: mine, vertical: false)
             }
             if let mine, !mine.perks.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {

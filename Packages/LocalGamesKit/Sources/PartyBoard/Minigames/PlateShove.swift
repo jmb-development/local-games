@@ -21,6 +21,10 @@ public struct PlateShove: Minigame {
     public static let dashMass = 2.5
     public static let dashHeavy = 0.35
     public static let restitution = 1.05
+    /// A stick at least this long aims Dash. Low on purpose: the phone's stick already has a dead zone and a
+    /// gentle curve (`PartyStick`), so even a deliberate small push arrives short (about 0.04 at 20% of the
+    /// stick's travel), and any push that reaches the host was meant.
+    public static let dashAimThreshold = 0.01
 
     public var order: [PlayerID]
     public var bodies: [PlayerID: Mover]
@@ -52,7 +56,7 @@ public struct PlateShove: Minigame {
         case let .stick(s, seq): bodies[player]?.setStick(s, seq: seq)
         case .dash:
             guard elapsed >= (dashReadyAt[player] ?? 0), var m = bodies[player] else { return }
-            let dir = m.stick.length > 0.1 ? m.stick.normalized : (m.v.length > 1 ? m.v.normalized : -m.p.normalized)
+            let dir = m.stick.length > Self.dashAimThreshold ? m.stick.normalized : (m.v.length > 1 ? m.v.normalized : -m.p.normalized)
             m.v += dir * Self.dashSpeed
             m.v = m.v.clamped(length: Self.dashSpeed * 1.2)
             bodies[player] = m

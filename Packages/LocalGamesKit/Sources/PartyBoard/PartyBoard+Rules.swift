@@ -112,6 +112,19 @@ extension PartyBoard {
         case let .taps(n):
             guard state.phase == .miniPlay else { return try lateTap(state) }
             return try miniInput(&state, .taps(n), from: player)
+
+        case let .fling(index, x, y):
+            guard x.isFinite, y.isFinite, abs(x) <= 1.5, abs(y) <= 1.5 else { throw GameError("Bad flick") }
+            guard state.phase == .miniPlay else { return try lateTap(state) }
+            return try miniInput(&state, .fling(index, Vec2(x, y)), from: player)
+
+        case let .trace(flat):
+            guard flat.count % 2 == 0, flat.count <= 2 * IcingTrace.maxPoints else { throw GameError("Bad stroke") }
+            guard state.phase == .miniPlay else { return try lateTap(state) }
+            let points = stride(from: 0, to: flat.count, by: 2).map {
+                Vec2(Double(flat[$0]) / 100, Double(flat[$0 + 1]) / 100)
+            }
+            return try miniInput(&state, .trace(points), from: player)
         }
     }
 

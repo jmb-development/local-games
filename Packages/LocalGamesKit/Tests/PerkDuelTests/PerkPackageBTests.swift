@@ -254,12 +254,12 @@ final class PerkPackageBTests: XCTestCase {
         // Find a piece of clutter with free space on both sides along x.
         var found: (layout: Int, o: PerkDuel.Obstacle, start: Vec2, end: Vec2)?
         search: for layout in 0..<PerkDuel.Arena.layoutCount {
-            let obstacles = PerkDuel.Arena.obstacles(layout: layout, mirror: false)
+            let obstacles = PerkDuel.Arena.standard.obstacles(layout: layout, mirror: false)
             for o in obstacles where o.center.y > 100 && o.center.y < 300 && !o.isCapsule {
                 let extent = o.isCircle ? o.radius : o.half.x
                 let start = Vec2(o.center.x - extent - 12, o.center.y)
                 let end = Vec2(o.center.x + extent + 20, o.center.y)
-                guard start.x > 10, end.x < PerkDuel.Arena.width - 10 else { continue }
+                guard start.x > 10, end.x < PerkDuel.Arena.standard.width - 10 else { continue }
                 let others = obstacles.filter { $0.center != o.center }
                 if PerkDuel.Arena.clearLine(start, end, inflate: 6, obstacles: others) {
                     found = (layout, o, start, end)

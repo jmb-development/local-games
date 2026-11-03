@@ -18,19 +18,25 @@ struct BumperControls: View {
     let cooldown: () -> Double
     let onBonk: () -> Void
 
-    /// Keeps the controls clear of the scoreboard strip.
+    /// Portrait: keeps the controls clear of the scoreboard strip.
     private static let topClearance: CGFloat = 110
 
     var body: some View {
         GeometryReader { geo in
+            // Landscape: the pan fills the middle, the stick rests in the left rail and Bonk in the right one, and
+            // only the app's Leave capsule (top-leading) and the score card (top-trailing) need clearing.
+            let wide = geo.size.width > geo.size.height
+            let top = wide ? GameChrome.landscapeCorner.height : Self.topClearance
             HStack(spacing: 0) {
-                StickZone(stick: $stick, tint: tint, onTint: onTint, isEnabled: isEnabled)
+                StickZone(stick: $stick, tint: tint, onTint: onTint, isEnabled: isEnabled, isLandscape: wide)
                     .frame(width: geo.size.width / 2)
                 BonkZone(tint: tint, onTint: onTint, isEnabled: isEnabled, cooldown: cooldown, onBonk: onBonk)
                     .frame(width: geo.size.width / 2)
             }
+            .padding(.top, top)
         }
-        .padding(.top, Self.topClearance)
+        // A thumb sliding down to the bottom edge mustn't trigger the home gesture mid-fight.
+        .defersSystemGestures(on: .bottom)
     }
 }
 
@@ -47,11 +53,15 @@ private struct StickZone: View {
     let tint: Color
     let onTint: Color
     let isEnabled: Bool
+    /// Landscape: the resting ring sits further into the rail and lower, clear of the pan.
+    var isLandscape = false
     @GestureState private var touch: StickTouch? = nil
 
     var body: some View {
         GeometryReader { geo in
-            let rest = CGPoint(x: min(110, geo.size.width / 2), y: max(80, geo.size.height - 130))
+            let rest = isLandscape
+                ? CGPoint(x: min(96, geo.size.width / 2), y: max(96, geo.size.height - 110))
+                : CGPoint(x: min(120, geo.size.width / 2), y: max(96, geo.size.height - 140))
             ZStack {
                 Rectangle()
                     .fill(.clear)
@@ -87,7 +97,9 @@ private struct StickZone: View {
     }
 }
 
-/// The stick's ring and knob. At rest it sits faintly in the corner as a hint of where to put a thumb.
+/// The stick's ring and knob. At rest it sits faintly in the corner as a hint of where to put a thumb. While held,
+/// a chevron rides the rim in the push direction and grows with the push: the knob itself is under the thumb, the
+/// rim marker peeks out round it.
 private struct StickVisual: View {
     let origin: CGPoint
     let knob: CGPoint
@@ -97,12 +109,22 @@ private struct StickVisual: View {
 
     var body: some View {
         let ring = CGFloat(Joystick.travel * 2 + 24)
+        let offset = Vec2(Double(knob.x - origin.x), Double(knob.y - origin.y))
+        let push = Joystick.response(offset.length / Joystick.travel)
         ZStack {
             Circle()
                 .fill(.clear)
                 .frame(width: ring, height: ring)
                 .glassEffect(.regular, in: .circle)
                 .position(origin)
+            if isActive && push > 0 {
+                Image(systemName: "chevron.compact.up")
+                    .font(.system(size: 26, weight: .heavy))
+                    .foregroundStyle(tint)
+                    .scaleEffect(0.7 + 0.5 * push)
+                    .rotationEffect(.radians(offset.angle + .pi / 2))
+                    .position((Vec2(origin) + offset.normalized * Double(ring / 2 + 4)).cgPoint)
+            }
             Image(systemName: isActive ? "circle.fill" : "arrow.up.and.down.and.arrow.left.and.right")
                 .font(.system(size: isActive ? 14 : 22, weight: .bold))
                 .foregroundStyle(isActive ? onTint.opacity(0.6) : Color.primary)

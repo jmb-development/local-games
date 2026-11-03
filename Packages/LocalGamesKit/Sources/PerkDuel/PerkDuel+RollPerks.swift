@@ -256,8 +256,8 @@ extension PerkDuel {
             }
             let blockers = state.blockers
             var a = state.fighters[j].pos, b = state.fighters[i].pos
-            Arena.resolve(&a, radius: state.fighters[i].stats.radius, obstacles: blockers)
-            Arena.resolve(&b, radius: state.fighters[j].stats.radius, obstacles: blockers)
+            state.arena.resolve(&a, radius: state.fighters[i].stats.radius, obstacles: blockers)
+            state.arena.resolve(&b, radius: state.fighters[j].stats.radius, obstacles: blockers)
             state.fighters[i].pos = a
             state.fighters[j].pos = b
             state.fighters[i].vel = .zero
@@ -278,7 +278,7 @@ extension PerkDuel {
             var t = 1.0
             while t <= total {
                 let p = start + dir * t
-                if Arena.isBlocked(p, radius: stats.radius, obstacles: blockers) { break }
+                if state.arena.isBlocked(p, radius: stats.radius, obstacles: blockers) { break }
                 landed = p
                 t += 1
             }
@@ -383,7 +383,7 @@ extension PerkDuel {
             // Decoys stay on the table.
             for k in state.objects.indices where state.objects[k].kind == .decoy {
                 var p = state.objects[k].pos
-                Arena.resolve(&p, radius: state.objects[k].radius, obstacles: state.obstacles)
+                state.arena.resolve(&p, radius: state.objects[k].radius, obstacles: state.obstacles)
                 if p != state.objects[k].pos {
                     state.objects[k].pos = p
                     state.objects[k].vel = .zero
@@ -430,7 +430,7 @@ extension PerkDuel {
             // Plate Swap: only when the rival is nearer the zone edge than the bot.
             if p.has(.plateSwap), d <= swapRange,
                abs(AngleMath.shortestDifference(from: scene.me.aim, to: (t.position - me).angle)) <= swapCone,
-               t.position.distance(to: Arena.center) > me.distance(to: Arena.center) + 10 {
+               t.position.distance(to: scene.view.arena.center) > me.distance(to: scene.view.arena.center) + 10 {
                 return true
             }
             if p.has(.saladSpinner) && d < 80 { return true }

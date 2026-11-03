@@ -87,7 +87,7 @@ final class RacingRaceTests: XCTestCase {
 
     func testFullRacesFinishForSeveralSeedsAndPlayerCounts() throws {
         for (trackID, players) in [(0, 2), (1, 3), (2, 6), (1, 1)] as [(RaceTrackID, Int)] {
-            var sim = GameSimulator<Racing>(playerCount: players, seed: seed(forTrack: trackID))
+            var sim = GameSimulator<Racing>.quickRace(playerCount: players, seed: seed(forTrack: trackID))
             XCTAssertEqual(sim.publicView().trackID, trackID)
             try sim.skipCountdown()
             try sim.autodrive(maxSteps: 30 * 240)
@@ -125,7 +125,7 @@ final class RacingRaceTests: XCTestCase {
     }
 
     func testStragglersGetTwentySecondsThenRankByLapsAndProgress() throws {
-        var sim = GameSimulator<Racing>(playerCount: 4, seed: seed(forTrack: 0))
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 4, seed: seed(forTrack: 0))
         let fast = sim[0], slow = sim[1], idle = sim[2], back = sim[3]
         try sim.skipCountdown()
         // Only the fast car and the slow car drive; the slow one stops after a while.
@@ -165,7 +165,7 @@ final class RacingRaceTests: XCTestCase {
     }
 
     func testPlacesFollowTheRaceOrder() throws {
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: seed(forTrack: 2))
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: seed(forTrack: 2))
         try sim.skipCountdown()
         try sim.autodrive([sim[2]], maxSteps: 30 * 6)   // only the back-row car drives
         XCTAssertEqual(sim.publicView().car(sim[2])?.place, 1)
@@ -176,7 +176,7 @@ final class RacingRaceTests: XCTestCase {
     // MARK: Players leaving
 
     func testLeavingDuringCountdownKeepsTheRaceGoing() throws {
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: 2)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: 2)
         try sim.step(10)
         try sim.playerLeft(sim[1])
         XCTAssertNil(sim.result)
@@ -192,7 +192,7 @@ final class RacingRaceTests: XCTestCase {
     }
 
     func testLastPlayerStandingWinsImmediately() throws {
-        var sim = GameSimulator<Racing>(playerCount: 2, seed: 2)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: 2)
         try sim.skipCountdown()
         try sim.autodrive(maxSteps: 60)
         try sim.playerLeft(sim[0])
@@ -206,7 +206,7 @@ final class RacingRaceTests: XCTestCase {
     }
 
     func testLeavingAfterSomeoneFinishedEndsWhenTheRestAreDone() throws {
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: seed(forTrack: 0))
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: seed(forTrack: 0))
         try sim.skipCountdown()
         // Everyone drives until the first car finishes.
         try sim.autodrive(until: { $0.cars.contains { $0.isFinished } })
@@ -225,7 +225,7 @@ final class RacingRaceTests: XCTestCase {
     }
 
     func testRemainingFinishersEndTheRaceWhenAStragglerLeaves() throws {
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: seed(forTrack: 1))
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: seed(forTrack: 1))
         try sim.skipCountdown()
         try sim.autodrive([sim[0], sim[1]], maxSteps: 30 * 200, until: { v in
             v.cars.filter(\.isFinished).count == 2
@@ -238,7 +238,7 @@ final class RacingRaceTests: XCTestCase {
     }
 
     func testSoloPlayerLeaving() throws {
-        var sim = GameSimulator<Racing>(playerCount: 1, seed: 2)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 1, seed: 2)
         try sim.skipCountdown()
         try sim.playerLeft(sim[0])
         let result = try XCTUnwrap(sim.result)
@@ -248,7 +248,7 @@ final class RacingRaceTests: XCTestCase {
     }
 
     func testUnknownOrRepeatedLeaveIsIgnored() throws {
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: 2)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: 2)
         try sim.playerLeft(PlayerID("ghost"))
         try sim.playerLeft(sim[0])
         let effects = sim.effects.count

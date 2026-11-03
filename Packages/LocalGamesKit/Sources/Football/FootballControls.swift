@@ -1,0 +1,340 @@
+#if os(iOS)
+import SwiftUI
+import GameCore
+import AppUI
+import RealtimeKit
+
+/// Thumb controls for landscape: a floating stick anywhere on the left half (clear of the top-leading menu
+/// capsule and the scoreboard), and context buttons in the lower right. With the ball: Shoot (hold and drag to
+/// aim, release to shoot) and Pass. Without: Tackle and, when the computer runs my teammate, Switch.
+struct FootballControls: View {
+    @Binding var stick: Vec2
+    let hasBall: Bool
+    let canSwitch: Bool
+    let isEnabled: Bool
+    let team: Int
+    /// The shared slow motion is ready for me (Shoot shows a small badge when it is).
+    let slowReady: Bool
+    let charge: FootballMatchView.ChargeState?
+    let chargeFraction: () -> Double
+    let onPass: () -> Void
+    let onTackle: () -> Void
+    let onSwitch: () -> Void
+    let onShootBegan: () -> Void
+    let onShootMoved: (CGSize) -> Void
+    let onShootEnded: () -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .bottomTrailing) {
+                HStack(spacing: 0) {
+                    FootballStickZone(stick: $stick, tint: FootballColors.teams[team], isEnabled: isEnabled)
+                        .frame(width: geo.size.width * 0.5)
+                        .padding(.top, AppChromeClearance.top)
+                    Spacer(minLength: 0)
+                }
+                if let charge {
+                    AimPad(team: team, u: charge.u, v: charge.v, charge: chargeFraction)
+                        .frame(width: 170, height: 170)
+                        .position(x: geo.size.width * 0.62, y: geo.size.height * 0.48)
+                        .transition(.scale(scale: 0.7).combined(with: .opacity))
+                        .allowsHitTesting(false)
+                }
+                buttons
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 18)
+            }
+        }
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hasBall)
+        .animation(.spring(response: 0.25, dampingFraction: 0.8), value: charge != nil)
+        .defersSystemGestures(on: .all)
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        HStack(alignment: .bottom, spacing: 14) {
+            VStack {
+                if hasBall {
+                    ActionButton(title: "Pass", symbol: "arrow.turn.up.right", size: 78, tint: FootballColors.teams[team],
+                                 isEnabled: isEnabled && charge == nil, action: onPass)
+                } else if canSwitch {
+                    ActionButton(title: "Switch", symbol: "arrow.left.arrow.right", size: 78,
+                                 tint: FootballColors.teams[team], isEnabled: isEnabled, action: onSwitch)
+                }
+            }
+            .padding(.bottom, 54)
+            if hasBall {
+                ShootButton(tint: FootballColors.teams[team], isEnabled: isEnabled, slowReady: slowReady,
+                            isCharging: charge != nil, charge: chargeFraction,
+                            onBegan: onShootBegan, onMoved: onShootMoved, onEnded: onShootEnded)
+            } else {
+                ActionButton(title: "Tackle", symbol: "figure.soccer", size: 108, tint: FootballColors.teams[team],
+                             isEnabled: isEnabled, action: onTackle)
+            }
+        }
+    }
+}
+
+/// Space kept free at the top for the menu capsule (`GameChrome.landscapeCorner`) and the scoreboard.
+enum AppChromeClearance {
+    static let top: CGFloat = max(GameChrome.landscapeCorner.height, 64)
+}
+
+/// Where the thumb went down (the stick's centre, trailing the thumb past full travel) and where it is now.
+private struct StickTouch: Equatable {
+    var origin: CGPoint
+    var location: CGPoint
+}
+
+/// The left half: drag anywhere. The gesture state resets by itself when the touch ends or is cancelled, so the
+/// figurine never keeps running on its own.
+private struct FootballStickZone: View {
+    @Binding var stick: Vec2
+    let tint: Color
+    let isEnabled: Bool
+    @GestureState private var touch: StickTouch? = nil
+
+    var body: some View {
+        GeometryReader { geo in
+            let rest = CGPoint(x: min(110, geo.size.width / 2), y: max(80, geo.size.height - 90))
+            ZStack {
+                Rectangle()
+                    .fill(.clear)
+                    .contentShape(.rect)
+                if let touch {
+                    StickVisual(origin: touch.origin, knob: knob(touch), tint: tint, isActive: true)
+                } else {
+                    StickVisual(origin: rest, knob: rest, tint: tint, isActive: false)
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($touch) { value, state, _ in
+                        let start = state?.origin ?? value.startLocation
+                        let origin = FootballStick.followedOrigin(origin: Vec2(start), touch: Vec2(value.location))
+                        state = StickTouch(origin: origin.cgPoint, location: value.location)
+                    }
+            )
+        }
+        .opacity(isEnabled ? 1 : 0.55)
+        .onChange(of: touch) { _, now in
+            let v = now.map { FootballStick.vector(origin: Vec2($0.origin), touch: Vec2($0.location)) } ?? .zero
+            if v != stick { stick = v }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(Text("Run stick"))
+        .accessibilityHint(Text("Drag anywhere on the left half of the screen to run that way"))
+    }
+
+    private func knob(_ t: StickTouch) -> CGPoint {
+        let offset = (Vec2(t.location) - Vec2(t.origin)).clamped(length: FootballStick.travel)
+        return (Vec2(t.origin) + offset).cgPoint
+    }
+}
+
+private struct StickVisual: View {
+    let origin: CGPoint
+    let knob: CGPoint
+    let tint: Color
+    let isActive: Bool
+
+    var body: some View {
+        let ring = CGFloat(FootballStick.travel * 2 + 20)
+        ZStack {
+            Circle()
+                .fill(.clear)
+                .frame(width: ring, height: ring)
+                .glassEffect(.regular, in: .circle)
+                .position(origin)
+            Image(systemName: isActive ? "circle.fill" : "arrow.up.and.down.and.arrow.left.and.right")
+                .font(.system(size: isActive ? 14 : 20, weight: .bold))
+                .foregroundStyle(isActive ? Color.black.opacity(0.55) : Color.primary)
+                .frame(width: 58, height: 58)
+                .glassEffect(isActive ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
+                .position(knob)
+        }
+        .opacity(isActive ? 1 : 0.6)
+        .allowsHitTesting(false)
+        .animation(.spring(response: 0.18, dampingFraction: 0.7), value: isActive)
+    }
+}
+
+/// A round glass button that fires on touch-down (fast enough for a lunge).
+private struct ActionButton: View {
+    let title: String
+    let symbol: String
+    let size: CGFloat
+    let tint: Color
+    let isEnabled: Bool
+    let action: () -> Void
+    @GestureState private var pressed = false
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.28, weight: .bold))
+            Text(title)
+                .font(.system(size: size * 0.16, weight: .heavy, design: .rounded))
+        }
+        .foregroundStyle(isEnabled ? Color.black : Color.primary.opacity(0.6))
+        .frame(width: size, height: size)
+        .glassEffect(isEnabled ? Glass.regular.tint(tint).interactive() : Glass.regular, in: .circle)
+        .scaleEffect(pressed ? 0.9 : 1)
+        .opacity(isEnabled ? 1 : 0.55)
+        .contentShape(.circle)
+        .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true })
+        .onChange(of: pressed) { _, now in
+            if now && isEnabled { action() }
+        }
+        .animation(.spring(response: 0.2, dampingFraction: 0.6), value: pressed)
+        .accessibilityElement()
+        .accessibilityLabel(Text(title))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { if isEnabled { action() } }
+    }
+}
+
+/// Shoot: hold to charge (slow motion when ready), drag to aim, release to shoot. A ring fills with power.
+private struct ShootButton: View {
+    let tint: Color
+    let isEnabled: Bool
+    let slowReady: Bool
+    let isCharging: Bool
+    let charge: () -> Double
+    let onBegan: () -> Void
+    let onMoved: (CGSize) -> Void
+    let onEnded: () -> Void
+    @State private var began = false
+    /// True while a finger is down. It resets by itself when iOS cancels the touch (no `onEnded` then), which
+    /// ends the charge too, so a cancelled hold can't swallow the next press.
+    @GestureState private var isDown = false
+
+    private let size: CGFloat = 112
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isCharging)) { _ in
+            let power = isCharging ? charge() : 0
+            ZStack {
+                VStack(spacing: 2) {
+                    Image(systemName: "scope")
+                        .font(.system(size: 32, weight: .bold))
+                    Text(isCharging ? "Aim" : "Shoot")
+                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                }
+                .foregroundStyle(isEnabled ? Color.black : Color.primary.opacity(0.6))
+                .frame(width: size, height: size)
+                .glassEffect(isEnabled ? Glass.regular.tint(tint).interactive() : Glass.regular, in: .circle)
+                Circle()
+                    .trim(from: 0, to: power)
+                    .stroke(Color.white, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: size + 12, height: size + 12)
+                    .opacity(isCharging ? 1 : 0)
+                if slowReady && !isCharging {
+                    Image(systemName: "tortoise.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.black)
+                        .padding(6)
+                        .background(Circle().fill(.white))
+                        .offset(x: size * 0.36, y: -size * 0.36)
+                        .accessibilityHidden(true)
+                }
+            }
+            .scaleEffect(isCharging ? 0.94 : 1)
+        }
+        .opacity(isEnabled ? 1 : 0.55)
+        .contentShape(.circle)
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($isDown) { _, state, _ in state = true }
+                .onChanged { value in
+                    guard isEnabled else { return }
+                    if !began {
+                        began = true
+                        onBegan()
+                    }
+                    onMoved(value.translation)
+                }
+                .onEnded { _ in
+                    if began { onEnded() }
+                    began = false
+                }
+        )
+        .onChange(of: isDown) { _, down in
+            if !down && began {
+                began = false
+                onEnded()
+            }
+        }
+        .onDisappear {
+            if began { onEnded() }
+            began = false
+        }
+        .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isCharging)
+        .accessibilityElement()
+        .accessibilityLabel(Text("Shoot"))
+        .accessibilityHint(Text("Hold to slow time and aim by dragging, then let go to shoot"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction {
+            onBegan()
+            onEnded()
+        }
+    }
+}
+
+/// The mug's mouth as the shooter sees it: the rim in the defending team's colour, coffee-dark inside, the board
+/// cutting across the bottom, and the reticle where the shot is aimed (white when on target).
+struct AimPad: View {
+    let team: Int
+    let u: Double
+    let v: Double
+    let charge: () -> Double
+
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            let r = side * 0.36   // the rim radius in points; aim 1 = the rim minus the ball
+            let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            let floorV = (Football.ballRadius - Football.goalCenterHeight) / (Football.goalRadius - Football.ballRadius)
+            let floorY = center.y - CGFloat(floorV) * r
+            let reticle = CGPoint(x: center.x + CGFloat(u) * r, y: center.y - CGFloat(v) * r)
+            let onTarget = FootballAimPad.isOnTarget(u: u, v: v)
+            ZStack {
+                Circle()
+                    .fill(FootballColors.coffee)
+                    .frame(width: r * 2, height: r * 2)
+                    .position(center)
+                Circle()
+                    .strokeBorder(FootballColors.teams[1 - team], lineWidth: 10)
+                    .frame(width: r * 2 + 20, height: r * 2 + 20)
+                    .position(center)
+                Rectangle()
+                    .fill(Color(red: 0.86, green: 0.7, blue: 0.5))
+                    .frame(width: side, height: max(0, geo.size.height - floorY))
+                    .position(x: center.x, y: floorY + max(0, geo.size.height - floorY) / 2)
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                    ZStack {
+                        Circle()
+                            .stroke(onTarget ? Color.white : Color.red, lineWidth: 3)
+                            .frame(width: 26, height: 26)
+                        Circle()
+                            .trim(from: 0, to: charge())
+                            .stroke(onTarget ? Color.white : Color.red, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 38, height: 38)
+                        Circle()
+                            .fill(FootballColors.tomato)
+                            .frame(width: 12, height: 12)
+                    }
+                    .position(reticle)
+                }
+            }
+            .clipShape(.rect(cornerRadius: 18))
+        }
+        .padding(8)
+        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .accessibilityElement()
+        .accessibilityLabel(Text(FootballAimPad.isOnTarget(u: u, v: v) ? "Aiming at the mug" : "Aiming wide"))
+    }
+}
+#endif

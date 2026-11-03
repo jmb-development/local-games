@@ -29,7 +29,7 @@ enum RollCanvas: DuelCanvasLayer {
     /// While a yank pop is up, the gingham slides along the yank direction.
     static func drawYank(_ ctx: inout GraphicsContext, _ scene: DuelScene) {
         guard let pop = scene.view.pops.last(where: { $0.kind == PerkDuel.PopKind.yank.rawValue }) else { return }
-        let w = PerkDuel.Arena.width, h = PerkDuel.Arena.height
+        let w = scene.view.arena.width, h = scene.view.arena.height
         let dir = Vec2(angle: Double(pop.data ?? 0) * .pi / 180)
         let band = 20.0, period = band * 2
         let slide = (scene.time * 220).truncatingRemainder(dividingBy: period)
@@ -109,7 +109,7 @@ enum RollCanvas: DuelCanvasLayer {
             c.fill(Path(ellipseIn: CGRect(x: tip.x - 3.5, y: tip.y - 3.5, width: 7, height: 7)), with: .color(Color(white: 0.7)))
             c.fill(Path(ellipseIn: body), with: .color(color))
             let face = body.insetBy(dx: DuelRenderer.ringWidth, dy: DuelRenderer.ringWidth)
-            if let id = owner?.id, face.width > 0, let avatar = ctx.resolveSymbol(id: id) { c.draw(avatar, in: face) }
+            if let id = owner?.id, face.width > 0, let avatar = ctx.resolveSymbol(id: id) { DuelRenderer.drawUpright(&c, avatar, in: face) }
             c.stroke(Path(ellipseIn: body), with: .color(.white), lineWidth: 1.5)
             c.stroke(Path(ellipseIn: body.insetBy(dx: -3, dy: -3)), with: .color(color.opacity(0.8)), lineWidth: 1.5)
         }

@@ -78,8 +78,11 @@ struct DuelArenaView: View {
     let clock: SystemClock
     let me: PlayerID
     let players: [PlayerInfo]
+    /// Drawn a quarter turn clockwise (landscape; see `DuelTableLayout`).
+    var quarterTurn = false
 
     var body: some View {
+        let quarterTurn = self.quarterTurn
         TimelineView(.animation) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
@@ -87,7 +90,8 @@ struct DuelArenaView: View {
                     ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(DuelColors.cloth))
                     return
                 }
-                DuelRenderer.draw(&ctx, size: size, view: frame, me: me, players: players, time: time)
+                DuelRenderer.draw(&ctx, size: size, view: frame, me: me, players: players, time: time,
+                                  aimGuide: client.showsAimGuide, quarterTurn: quarterTurn)
             } symbols: {
                 ForEach(players) { player in
                     PlayerAvatarView(player: player, size: DuelRenderer.avatarSymbolSize)
@@ -110,16 +114,22 @@ enum DuelRenderer {
                                                       GroundCanvas.self, RareCanvas.self]
 
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, view: PerkDuel.PublicView, me: PlayerID,
-                     players: [PlayerInfo], time: Double) {
-        let scale = Double(size.width) / PerkDuel.Arena.width
+                     players: [PlayerInfo], time: Double, aimGuide: Bool = false, quarterTurn: Bool = false) {
+        let layout = DuelTableLayout(arena: Vec2(view.arena.width, view.arena.height), quarterTurn: quarterTurn)
+        let scale = layout.scale(drawnWidth: Double(size.width))
         var world = ctx
+        if quarterTurn {
+            // World (x, y) lands at ((H - y) * scale, x * scale): the table turned a quarter clockwise.
+            world.translateBy(x: size.width, y: 0)
+            world.rotate(by: .radians(layout.rotation))
+        }
         world.scaleBy(x: scale, y: scale)
         let colors = seatColors(view: view, players: players)
         let scene = DuelScene(view: view, me: me, mySeat: view.seat(of: me), players: players, seatColors: colors,
                               time: time)
         func layer(_ l: DuelLayer) { for p in layers { p.draw(l, &world, scene) } }
 
-        drawCloth(&world)
+        drawCloth(&world, arena: view.arena)
         drawZone(&world, view: view)
         layer(.cloth)
         for slick in view.slicks {
@@ -140,6 +150,9 @@ enum DuelRenderer {
         }
         layer(.splats)
         layer(.summons)
+        if aimGuide, let mine = view.fighter(me), mine.alive, view.phase == .combat {
+            drawAimGuide(&world, mine, color: colorOf(mine), arena: view.arena, blockers: view.blockers)
+        }
         let living = scene.seated.filter { $0.fighter.alive }.sorted { a, b in a.fighter.id != me && b.fighter.id == me }
         for (f, seat) in living {
             let isMe = f.id == me
@@ -173,7 +186,8 @@ enum DuelRenderer {
         // Names and health bars stay upright in screen space (none for hidden rivals).
         for f in view.fighters where f.alive && !(f.isHidden && f.id != me) {
             let player = players.first(where: { $0.id == f.id })
-            drawLabel(&ctx, f, scale: scale, name: f.id == me ? nil : player?.name)
+            let centre = layout.toScreen(f.position, scale: scale)
+            drawLabel(&ctx, f, at: centre.cgPoint, scale: scale, name: f.id == me ? nil : player?.name)
         }
     }
 
@@ -215,8 +229,8 @@ enum DuelRenderer {
     }
 
     /// A gingham tablecloth.
-    static func drawCloth(_ ctx: inout GraphicsContext) {
-        let w = PerkDuel.Arena.width, h = PerkDuel.Arena.height
+    static func drawCloth(_ ctx: inout GraphicsContext, arena: PerkDuel.Arena) {
+        let w = arena.width, h = arena.height
         ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)), with: .color(DuelColors.cloth))
         var stripes = Path()
         let band = 20.0
@@ -236,9 +250,9 @@ enum DuelRenderer {
     /// Outside the safe circle the cloth darkens; a dashed ring marks the edge.
     static func drawZone(_ ctx: inout GraphicsContext, view: PerkDuel.PublicView) {
         guard let r = view.zone else { return }
-        let c = PerkDuel.Arena.center
+        let c = view.arena.center
         let circle = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-        var outside = Path(CGRect(x: 0, y: 0, width: PerkDuel.Arena.width, height: PerkDuel.Arena.height))
+        var outside = Path(CGRect(x: 0, y: 0, width: view.arena.width, height: view.arena.height))
         outside.addEllipse(in: circle)
         let wilting = view.roundTime >= PerkDuel.Tuning.zoneEnd
         ctx.fill(outside, with: .color(Color(red: 0.25, green: 0.15, blue: 0.3).opacity(0.35)), style: FillStyle(eoFill: true))
@@ -305,6 +319,31 @@ enum DuelRenderer {
         }
     }
 
+    /// While my aim thumb is down: a dashed line from my figure along my aim, out to my peas' range or the first
+    /// piece of clutter, so the aim reads on the table rather than under the thumb.
+    static func drawAimGuide(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, color: Color,
+                             arena: PerkDuel.Arena, blockers: [PerkDuel.Obstacle]) {
+        let stats = PerkDuel.Stats(perks: f.build)
+        let dir = Vec2(angle: f.aim)
+        let start = f.position + dir * (f.radius + 9)
+        let reach = min(stats.shotSpeed * stats.shotLife, 170)
+        var length = 0.0
+        while length < reach {
+            let next = min(length + 6, reach)
+            let probe = start + dir * next
+            if !arena.bounds.contains(probe)
+                || !PerkDuel.Arena.clearLine(start + dir * length, probe, inflate: 1, obstacles: blockers) { break }
+            length = next
+        }
+        guard length > 4 else { return }
+        var line = Path()
+        line.move(to: start.cgPoint)
+        line.addLine(to: (start + dir * length).cgPoint)
+        ctx.stroke(line, with: .color(color.opacity(0.6)), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [5, 5]))
+        let end = start + dir * length
+        ctx.fill(Path(ellipseIn: CGRect(x: end.x - 3, y: end.y - 3, width: 6, height: 6)), with: .color(color.opacity(0.75)))
+    }
+
     /// A figure: the player's avatar (upright) in a ring of their colour, a spoon pointing along the aim, and
     /// rings for syrup, soap bubbles and (mine) a ground ring. Rolling fades it; a knocked-out figure is a splat.
     static func drawFighter(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, color: Color,
@@ -340,7 +379,7 @@ enum DuelRenderer {
 
         c.fill(Path(ellipseIn: body), with: .color(color))
         let face = body.insetBy(dx: ringWidth, dy: ringWidth)
-        if let avatar, face.width > 0 { c.draw(avatar, in: face) }
+        if let avatar, face.width > 0 { drawUpright(&c, avatar, in: face) }
         c.stroke(Path(ellipseIn: body), with: .color(.white), lineWidth: isMe ? 3 : 1.5)
         if f.isSlowed {
             c.stroke(Path(ellipseIn: body.insetBy(dx: -2, dy: -2)), with: .color(DuelColors.syrup.opacity(0.8)),
@@ -389,9 +428,26 @@ enum DuelRenderer {
         }
     }
 
-    /// Health bar (and name for rivals) above a fighter, drawn in screen points so it stays crisp.
-    static func drawLabel(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, scale: Double, name: String?) {
-        let top = CGPoint(x: f.x * scale, y: (f.y - f.radius - 8) * scale)
+    /// Draws an avatar upright in `rect` (world units) even when the table is drawn turned: the context's own
+    /// rotation is undone about the rect's centre.
+    static func drawUpright(_ ctx: inout GraphicsContext, _ symbol: GraphicsContext.ResolvedSymbol, in rect: CGRect) {
+        let t = ctx.transform
+        let angle = atan2(Double(t.b), Double(t.a))
+        guard abs(angle) > 1e-3 else {
+            ctx.draw(symbol, in: rect)
+            return
+        }
+        var c = ctx
+        c.translateBy(x: rect.midX, y: rect.midY)
+        c.rotate(by: .radians(-angle))
+        c.draw(symbol, in: CGRect(x: -rect.width / 2, y: -rect.height / 2, width: rect.width, height: rect.height))
+    }
+
+    /// Health bar (and name for rivals) above a fighter drawn at `centre` (screen points), so it stays crisp and
+    /// upright whichever way the table is drawn.
+    static func drawLabel(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, at centre: CGPoint, scale: Double,
+                          name: String?) {
+        let top = CGPoint(x: centre.x, y: centre.y - CGFloat((f.radius + 8) * scale))
         let width: CGFloat = 34, height: CGFloat = 5
         let frac = f.maxHP > 0 ? min(max(Double(f.hp) / Double(f.maxHP), 0), 1) : 0
         let back = CGRect(x: top.x - width / 2, y: top.y - height, width: width, height: height)

@@ -704,7 +704,7 @@ class Checker:
             "CFBundleDevelopmentRegion": "$(DEVELOPMENT_LANGUAGE)",
             "LSRequiresIPhoneOS": True,
             "NSLocalNetworkUsageDescription": LOCAL_NETWORK_TEXT,
-            "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
+            "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"],
             # A plain launch screen in the LaunchBackground color (light and dark), so dark mode doesn't flash white.
             "UILaunchScreen": {"UIColorName": "LaunchBackground"},
             "UIApplicationSceneManifest": {"UIApplicationSupportsMultipleScenes": False},

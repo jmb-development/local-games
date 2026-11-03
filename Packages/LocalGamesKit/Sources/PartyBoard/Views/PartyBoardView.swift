@@ -17,32 +17,56 @@ extension PartyBoard: GameUI {
 /// The whole Placemat Party screen. Top: the score strip and a round/phase header. Middle: the tabletop board,
 /// or the current minigame, bake-off or awards. Bottom (Liquid Glass bar): what I can do now (roll, pick a path,
 /// pick a rival) or my secret recipe while others play.
+///
+/// The stick minigames (`MinigameKind.prefersLandscape`) turn the phone sideways from their intro card to the
+/// end of play: the strip and header give way to the whole screen, with only the minigame clock in the top-trailing
+/// corner. The results come back upright.
 struct PartyBoardView: View {
     let context: GameViewContext<PartyBoard>
 
     var body: some View {
         let view = context.publicView
-        GameScaffold {
-            VStack(spacing: 4) {
-                PartyStrip(seats: view.seats, players: context.players, turn: view.turn, me: context.me)
-                PartyHeader(view: view, players: context.players, me: context.me)
-            }
-        } table: {
-            content(view)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                .id(section(view.phase))
-        }
-        .safeAreaBar(edge: .bottom) {
-            if showsBoardBar(view.phase) {
-                BoardActionBar(context: context)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+        let orientation = PartyBoard.screenOrientation(phase: view.phase, mini: view.mini?.kind)
+        Group {
+            if orientation.isLandscape {
+                table(view)
+                    .overlay(alignment: .topTrailing) {
+                        if view.phase == .miniPlay, let s = view.secs {
+                            SecondsChip(seconds: s)
+                                .padding(.top, 6)
+                                .padding(.trailing, 8)
+                                .transition(.opacity)
+                        }
+                    }
+            } else {
+                GameScaffold {
+                    VStack(spacing: 4) {
+                        PartyStrip(seats: view.seats, players: context.players, turn: view.turn, me: context.me)
+                        PartyHeader(view: view, players: context.players, me: context.me)
+                    }
+                } table: {
+                    table(view)
+                }
+                .safeAreaBar(edge: .bottom) {
+                    if showsBoardBar(view.phase) {
+                        BoardActionBar(context: context)
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                    }
+                }
             }
         }
         .background { PartyBackdrop(phase: view.phase, kind: view.mini?.kind) }
         .animation(.spring(response: 0.45, dampingFraction: 0.85), value: section(view.phase))
         .sensoryFeedback(.impact(weight: .medium), trigger: view.turn == context.me && view.phase == .roll)
+        .gameOrientation(orientation)
+    }
+
+    private func table(_ view: PartyBoard.PublicView) -> some View {
+        content(view)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            .id(section(view.phase))
     }
 
     @ViewBuilder

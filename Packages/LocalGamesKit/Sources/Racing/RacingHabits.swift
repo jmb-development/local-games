@@ -85,7 +85,8 @@ public struct RacingHabitTracker: Sendable {
     public static let slowest = 0.25
 
     public mutating func observe(_ view: Racing.PublicView) {
-        guard view.phase != .countdown else { return }
+        // Only racing counts (not the countdown, the race being picked or the cup standings).
+        guard view.phase == .racing || view.phase == .finished else { return }
         if course?.id != view.trackID {
             let line = RaceLine.line(view.trackID)
             course = (view.trackID, line.idealLapTime, RaceDifficultyBucket(RaceTracks.info(view.trackID).stats))

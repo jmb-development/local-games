@@ -20,7 +20,7 @@ final class RacingGameTests: XCTestCase {
         let tracks = Set((1...200).map { Racing.initialState(players: .sample(2), seed: UInt64($0)).trackID })
         XCTAssertTrue(tracks.isSuperset(of: RaceTracks.all.map(\.id)), "every classic gets picked by some seed")
         XCTAssertTrue(tracks.contains(where: \.isGenerated), "and so do generated circuits")
-        let sim = GameSimulator<Racing>(playerCount: 6, seed: 5)
+        let sim = GameSimulator<Racing>.quickRace(playerCount: 6, seed: 5)
         let view = sim.publicView()
         XCTAssertEqual(view.phase, .countdown)
         XCTAssertEqual(view.countdown, 3)
@@ -32,7 +32,7 @@ final class RacingGameTests: XCTestCase {
     // MARK: Countdown
 
     func testCountdownBecomesRacingAfter90Ticks() throws {
-        var sim = GameSimulator<Racing>(playerCount: 2, seed: 3)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: 3)
         let start = sim.publicView().cars
         try sim.send(.input(steer: 0, throttle: 1), as: sim[0])
         try sim.step(89)
@@ -47,7 +47,7 @@ final class RacingGameTests: XCTestCase {
     }
 
     func testTicksUseFixedStepsAndCapBacklog() throws {
-        var sim = GameSimulator<Racing>(playerCount: 1, seed: 3)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 1, seed: 3)
         try sim.tick(Racing.dt / 2)
         XCTAssertEqual(sim.publicView().tick, 0)
         try sim.tick(Racing.dt / 2)
@@ -62,7 +62,7 @@ final class RacingGameTests: XCTestCase {
     // MARK: Driving
 
     func testCarsAccelerateTurnAndStayBounded() throws {
-        var sim = GameSimulator<Racing>(playerCount: 2, seed: seed(forTrack: 0))
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: seed(forTrack: 0))
         try sim.skipCountdown()
         let a = sim[0], b = sim[1]
         let h0 = sim.racer(a).car.heading
@@ -88,7 +88,7 @@ final class RacingGameTests: XCTestCase {
     }
 
     func testBrakeAndReverse() throws {
-        var sim = GameSimulator<Racing>(playerCount: 1, seed: 2)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 1, seed: 2)
         try sim.skipCountdown()
         for _ in 0..<30 { try sim.send(.input(steer: 0, throttle: 1), as: sim[0]); try sim.step() }
         let fast = sim.racer(sim[0]).car.speed
@@ -245,7 +245,7 @@ final class RacingGameTests: XCTestCase {
     }
 
     func testCarsOnTheGridNeverOverlap() throws {
-        var sim = GameSimulator<Racing>(playerCount: 6, seed: 9)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 6, seed: 9)
         try sim.skipCountdown()
         for _ in 0..<60 {
             for id in sim.ids { try sim.send(.input(steer: 0, throttle: 1), as: id) }
@@ -260,7 +260,7 @@ final class RacingGameTests: XCTestCase {
     // MARK: Input validation and expiry
 
     func testIllegalActions() throws {
-        var sim = GameSimulator<Racing>(playerCount: 2, seed: 4)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: 4)
         XCTAssertThrowsError(try sim.send(.input(steer: 0, throttle: 1), as: PlayerID("stranger"))) {
             XCTAssertEqual(($0 as? GameError)?.message, "You're not driving in this race")
         }
@@ -276,13 +276,13 @@ final class RacingGameTests: XCTestCase {
     }
 
     func testDepartedPlayerCannotDrive() throws {
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: 4)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: 4)
         try sim.playerLeft(sim[2])
         XCTAssertThrowsError(try sim.send(.input(steer: 0, throttle: 1), as: sim[2]))
     }
 
     func testInputsAreClampedAndStaleOnesIgnored() throws {
-        var sim = GameSimulator<Racing>(playerCount: 1, seed: 4)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 1, seed: 4)
         try sim.send(.input(steer: 5, throttle: -9, seq: 4), as: sim[0])
         XCTAssertEqual(sim.racer(sim[0]).input, CarInput(steer: 1, throttle: -1))
         XCTAssertEqual(sim.privateView(for: sim[0]).ack, 4)
@@ -295,7 +295,7 @@ final class RacingGameTests: XCTestCase {
     }
 
     func testInputsExpireAfterOneSecondOfSilence() throws {
-        var sim = GameSimulator<Racing>(playerCount: 1, seed: 4)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 1, seed: 4)
         try sim.skipCountdown()
         try sim.send(.input(steer: 1, throttle: 1), as: sim[0])
         try sim.step(Racing.inputTimeoutSteps)
@@ -313,7 +313,7 @@ final class RacingGameTests: XCTestCase {
     // MARK: Codable and views
 
     func testCodableRoundTripAndViewDecoding() throws {
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: 8)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: 8)
         try sim.skipCountdown()
         try sim.autodrive(maxSteps: 100)
         let decoded = try sim.codableRoundTrip()
@@ -328,7 +328,7 @@ final class RacingGameTests: XCTestCase {
 
     func testPublicViewForSixCarsIsUnder1point5KB() throws {
         let long = (0..<6).map { PlayerInfo(id: PlayerID("Player-\($0)-8F3A2C9E1B"), name: "Racer \($0)", colorIndex: $0) }
-        var sim = GameSimulator<Racing>(players: long, seed: 11)
+        var sim = GameSimulator<Racing>.quickRace(players: long, seed: 11)
         try sim.skipCountdown()
         try sim.autodrive(maxSteps: 400)
         let pub = sim.publicView()
@@ -346,7 +346,7 @@ final class RacingGameTests: XCTestCase {
     /// Nothing secret should leak: no player's raw controls, RNG state or input bookkeeping, and the public view is
     /// the same bytes for everyone. A private view only describes its own player.
     func testNoInformationLeak() throws {
-        var sim = GameSimulator<Racing>(playerCount: 3, seed: 8)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 3, seed: 8)
         try sim.skipCountdown()
         try sim.send(.input(steer: 0.731, throttle: 0.917, seq: 98_765), as: sim[1])
         try sim.step()
@@ -365,7 +365,7 @@ final class RacingGameTests: XCTestCase {
 
     func testSimulationIsDeterministic() throws {
         func run() throws -> Racing.State {
-            var sim = GameSimulator<Racing>(playerCount: 4, seed: 21)
+            var sim = GameSimulator<Racing>.quickRace(playerCount: 4, seed: 21)
             try sim.skipCountdown()
             for step in 0..<600 {
                 for (i, id) in sim.ids.enumerated() {

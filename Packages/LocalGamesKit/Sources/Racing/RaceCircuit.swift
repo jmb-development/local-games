@@ -41,13 +41,16 @@ public struct RaceCircuit: Sendable, Hashable {
     public let points: [Vec2]
     public let pads: [Spot]
     public let boxes: [Spot]
+    /// The kitchen set pieces on the road: spoon ramps, butter slicks, steaks, meatballs and bread loaf hills
+    /// (`RaceFeatures`). Empty on circuits from hosts that predate them.
+    public let features: [RaceFeature]
     /// A checksum of everything above (sent with every chunk, so pieces of two circuits are never mixed).
     public let key: Int
     /// The circuit cut up for the wire (built once).
     public let chunks: [Chunk]
 
     public init(id: RaceTrackID, name: String, symbol: String, difficulty: Double, theme: RaceTheme,
-                halfWidth: Double, points: [Vec2], pads: [Spot], boxes: [Spot]) {
+                halfWidth: Double, points: [Vec2], pads: [Spot], boxes: [Spot], features: [RaceFeature] = []) {
         let name = String(name.prefix(Self.maxText)), symbol = String(symbol.prefix(Self.maxText))
         let difficulty = difficulty.isFinite ? (min(max(difficulty, 0), 1) * 100).rounded() / 100 : 0
         let theme = theme.quantized
@@ -57,7 +60,8 @@ public struct RaceCircuit: Sendable, Hashable {
                         halfWidth: Self.tenths(halfWidth), pointCount: points.count)
         let spots = [pads.count] + Self.spotInts(pads) + Self.spotInts(boxes)
         let pointInts = points.flatMap { [Self.tenths($0.x), Self.tenths($0.y)] }
-        let key = Self.checksum(meta: meta, spots: spots, points: pointInts)
+        let featureInts = Self.featureInts(features)
+        let key = Self.checksum(meta: meta, spots: spots, points: pointInts, features: featureInts)
         self.id = id
         self.name = name
         self.symbol = symbol
@@ -67,8 +71,9 @@ public struct RaceCircuit: Sendable, Hashable {
         self.points = points
         self.pads = pads
         self.boxes = boxes
+        self.features = features
         self.key = key
-        self.chunks = Self.cut(key: key, meta: meta, spots: spots, points: pointInts)
+        self.chunks = Self.cut(key: key, meta: meta, spots: spots, points: pointInts, features: featureInts)
     }
 
     /// "Easy", "Medium" or "Tricky".
@@ -79,7 +84,7 @@ public struct RaceCircuit: Sendable, Hashable {
     public static func == (a: RaceCircuit, b: RaceCircuit) -> Bool {
         a.key == b.key && a.id == b.id && a.halfWidth == b.halfWidth && a.points == b.points && a.pads == b.pads
             && a.boxes == b.boxes && a.name == b.name && a.symbol == b.symbol && a.theme == b.theme
-            && a.difficulty == b.difficulty
+            && a.difficulty == b.difficulty && a.features == b.features
     }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(key) }
@@ -106,10 +111,11 @@ public struct RaceCircuit: Sendable, Hashable {
         let points = info.track.centerline.points.map { Vec2(quantized($0.x), quantized($0.y)) }
         let track = Track(points, halfWidth: quantized(info.track.halfWidth))
         let placed = RaceCourse(id: info.id, track: track)
+        let pads = placed.pads.map { Spot(distance: $0.distance, lateral: $0.lateral) }
+        let boxes = placed.boxes.map { Spot(distance: $0.distance, lateral: $0.lateral) }
         return RaceCircuit(id: info.id, name: info.name, symbol: info.symbol, difficulty: info.stats.difficulty,
-                           theme: info.theme, halfWidth: track.halfWidth, points: points,
-                           pads: placed.pads.map { Spot(distance: $0.distance, lateral: $0.lateral) },
-                           boxes: placed.boxes.map { Spot(distance: $0.distance, lateral: $0.lateral) })
+                           theme: info.theme, halfWidth: track.halfWidth, points: points, pads: pads, boxes: boxes,
+                           features: RaceFeatures.place(id: info.id, track: track, pads: pads, boxes: boxes))
     }
 
     // MARK: Received copies
@@ -146,6 +152,14 @@ public struct RaceCircuit: Sendable, Hashable {
         spots.flatMap { [tenths($0.distance), tenths($0.lateral)] }
     }
 
+    /// `[kind, distance, lateral, ...]`, distances in tenths.
+    static func featureInts(_ features: [RaceFeature]) -> [Int] {
+        features.flatMap { [$0.rawKind, tenths($0.distance), tenths($0.lateral)] }
+    }
+
+    /// Most set pieces a circuit carries (a corrupt or hostile chunk can't make a phone place thousands).
+    static let maxFeatures = 40
+
     /// The first chunk: everything but the geometry.
     public struct Meta: Codable, Equatable, Sendable {
         public var id: RaceTrackID
@@ -166,18 +180,25 @@ public struct RaceCircuit: Sendable, Hashable {
     /// One piece of a circuit. Chunk 0 carries `meta`; chunk 1 the pads and boxes (`[padCount, d, l, d, l, ...]`
     /// in tenths, pads first); the rest carry `pointsPerChunk` centreline points each (`[x, y, dx, dy, ...]` in
     /// tenths: the first point absolute, then each relative to the one before, which keeps the numbers short).
+    /// A circuit with kitchen set pieces adds one last chunk carrying only `features` (`[kind, d, l, ...]`, in
+    /// tenths). A phone that predates set pieces can't make that chunk add up and keeps racing on its own build
+    /// of the track (which has none either), so nothing needs a version bump.
     public struct Chunk: Codable, Equatable, Sendable {
         public var key: Int
         public var index: Int
         public var count: Int
         public var meta: Meta?
         public var data: [Int]?
+        /// The set pieces (only on the features chunk).
+        public var features: [Int]? = nil
 
-        enum CodingKeys: String, CodingKey { case key = "k", index = "i", count = "n", meta = "m", data = "d" }
+        enum CodingKeys: String, CodingKey {
+            case key = "k", index = "i", count = "n", meta = "m", data = "d", features = "f"
+        }
     }
 
     /// A 32-bit FNV-1a checksum of every number and string of the circuit.
-    static func checksum(meta: Meta, spots: [Int], points: [Int]) -> Int {
+    static func checksum(meta: Meta, spots: [Int], points: [Int], features: [Int] = []) -> Int {
         var h: UInt32 = 2_166_136_261
         func mixInt(_ v: Int) {
             var x = UInt64(bitPattern: Int64(v))
@@ -199,13 +220,18 @@ public struct RaceCircuit: Sendable, Hashable {
         mixInt(meta.pointCount)
         for v in spots { mixInt(v) }
         for v in points { mixInt(v) }
+        // Only circuits that have set pieces mix them in, so a circuit without any keeps its old checksum.
+        if !features.isEmpty {
+            mixInt(-2)
+            for v in features { mixInt(v) }
+        }
         return Int(h)
     }
 
-    static func cut(key: Int, meta: Meta, spots: [Int], points: [Int]) -> [Chunk] {
+    static func cut(key: Int, meta: Meta, spots: [Int], points: [Int], features: [Int] = []) -> [Chunk] {
         let perChunk = pointsPerChunk * 2
         let pointChunks = (points.count + perChunk - 1) / perChunk
-        let count = 2 + pointChunks
+        let count = 2 + pointChunks + (features.isEmpty ? 0 : 1)
         var chunks = [Chunk(key: key, index: 0, count: count, meta: meta, data: nil),
                       Chunk(key: key, index: 1, count: count, meta: nil, data: spots)]
         for c in 0..<pointChunks {
@@ -222,6 +248,9 @@ public struct RaceCircuit: Sendable, Hashable {
             }
             chunks.append(Chunk(key: key, index: 2 + c, count: count, meta: nil, data: data))
         }
+        if !features.isEmpty {
+            chunks.append(Chunk(key: key, index: count - 1, count: count, meta: nil, data: nil, features: features))
+        }
         return chunks
     }
 
@@ -237,9 +266,13 @@ public struct RaceCircuit: Sendable, Hashable {
         guard byIndex.allSatisfy({ $0 != nil }), let meta = byIndex[0]?.meta, let spots = byIndex[1]?.data,
               let padCount = spots.first, padCount >= 0, spots.count % 2 == 1, padCount * 2 <= spots.count - 1,
               meta.pointCount >= 3 else { return nil }
+        let featureChunks = byIndex.filter { $0?.features != nil }
+        guard featureChunks.count <= 1, byIndex[0]?.features == nil, byIndex[1]?.features == nil else { return nil }
+        let featureData = featureChunks.first??.features ?? []
+        guard featureData.count % 3 == 0, featureData.count / 3 <= Self.maxFeatures else { return nil }
         var points: [Vec2] = []
         points.reserveCapacity(meta.pointCount)
-        for c in byIndex.dropFirst(2) {
+        for c in byIndex.dropFirst(2) where c?.features == nil {
             guard let data = c?.data, data.count % 2 == 0 else { return nil }
             var x = 0, y = 0
             for i in stride(from: 0, to: data.count, by: 2) {
@@ -261,7 +294,11 @@ public struct RaceCircuit: Sendable, Hashable {
         let padEnd = body.startIndex + padCount * 2
         self.init(id: meta.id, name: meta.name, symbol: meta.symbol, difficulty: meta.difficulty,
                   theme: RaceTheme(wireInts: meta.theme), halfWidth: Double(meta.halfWidth) / 10, points: points,
-                  pads: makeSpots(body[body.startIndex..<padEnd]), boxes: makeSpots(body[padEnd...]))
+                  pads: makeSpots(body[body.startIndex..<padEnd]), boxes: makeSpots(body[padEnd...]),
+                  features: stride(from: 0, to: featureData.count, by: 3).map {
+                      RaceFeature(rawKind: featureData[$0], distance: Double(featureData[$0 + 1]) / 10,
+                                  lateral: Double(featureData[$0 + 2]) / 10)
+                  })
         guard key == first.key else { return nil }
     }
 }

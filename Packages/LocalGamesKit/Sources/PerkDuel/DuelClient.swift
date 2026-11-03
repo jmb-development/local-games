@@ -6,6 +6,9 @@ import RealtimeKit
 /// host treats a second of silence as hands off). Numbers every send.
 public struct DuelInputSender: Sendable {
     public static let heartbeat: Double = 0.1
+    /// Smallest move-stick change (per axis) worth sending: small, because the response curve puts slow, precise
+    /// walking in the first few hundredths.
+    public static let moveStep: Double = 0.015
     public private(set) var lastSent: PerkDuel.DuelInput?
     public private(set) var lastTime: Double = -.infinity
     public private(set) var seq = 0
@@ -16,8 +19,10 @@ public struct DuelInputSender: Sendable {
     public mutating func action(for input: PerkDuel.DuelInput, at now: Double) -> PerkDuel.Action? {
         let changed: Bool
         if let last = lastSent {
-            changed = last.fire != input.fire || last.dodges != input.dodges
-                || abs(last.mx - input.mx) > 0.03 || abs(last.my - input.my) > 0.03
+            // Starting to walk and stopping always go at once, however small the push.
+            let wasStill = last.mx == 0 && last.my == 0, isStill = input.mx == 0 && input.my == 0
+            changed = last.fire != input.fire || last.dodges != input.dodges || wasStill != isStill
+                || abs(last.mx - input.mx) > Self.moveStep || abs(last.my - input.my) > Self.moveStep
                 || abs(last.ax - input.ax) > 0.02 || abs(last.ay - input.ay) > 0.02
         } else {
             changed = true
@@ -45,6 +50,8 @@ public final class DuelClient {
     /// Where I'm aiming (nil = leave the aim as it is).
     public var aim: Vec2?
     public var fire = false
+    /// The aim thumb is down: the table draws an aim guide from my figure along `aim`.
+    public var showsAimGuide = false
     private var predicted: Vec2?
     private var lastFrame: Double?
     /// Perk lists by seat from the last non-combat snapshot (combat snapshots leave them out).
@@ -112,7 +119,7 @@ public final class DuelClient {
                 p += move.clamped(length: 1) * (speed * dt)
                 p += (target - p) * min(1, Self.correction * dt)
             }
-            PerkDuel.Arena.resolve(&p, radius: stats.radius, obstacles: latest.blockers)
+            latest.arena.resolve(&p, radius: stats.radius, obstacles: latest.blockers)
             predicted = p
             view.fighters[idx].x = p.x
             view.fighters[idx].y = p.y
@@ -230,5 +237,96 @@ extension PerkDuel {
             guard let w = view.matchWinner else { return "Match over" }
             return w == me ? "You take the table!" : "\(names(w)) takes the table!"
         }
+    }
+}
+
+/// The floating thumb sticks' maths (move and aim), plain Swift so it is tested off the phone. Wherever a thumb
+/// lands is that stick's centre; dragging away from it pushes, and past full travel the centre trails the thumb
+/// so reversing responds at once. The same feel as Bumper Pan's `Joystick` and the Placemat Party minigames'
+/// `PartyStick`: a small dead zone, then a curve that is gentle near the centre (slow, precise steps) and
+/// reaches full speed only near the rim. Points in screen space (y down), the table's orientation too.
+public enum DuelStick {
+    /// Drag distance (points) for a full push.
+    public static let travel: Double = 64
+    /// Pushes shorter than this share of `travel` count as no push.
+    public static let deadZone: Double = 0.1
+    /// Share of the response that is linear; the rest is quadratic.
+    public static let linearShare: Double = 0.3
+    /// Points the aim thumb must move from where it landed before the drag aims (shorter is a tap: auto-aim).
+    public static let aimThreshold: Double = 14
+
+    /// Strength (0…1) for a raw deflection `length` (0…1 of travel, longer is clamped).
+    public static func response(_ length: Double) -> Double {
+        guard length.isFinite, length > deadZone else { return 0 }
+        let t = (min(length, 1) - deadZone) / (1 - deadZone)
+        return linearShare * t + (1 - linearShare) * t * t
+    }
+
+    /// The move stick (length 0…1) for a thumb at `touch` on a stick centred at `origin`.
+    public static func vector(origin: Vec2, touch: Vec2, travel: Double = travel) -> Vec2 {
+        guard origin.isFinite, touch.isFinite, travel > 0 else { return .zero }
+        let d = (touch - origin) / travel
+        let len = d.length
+        let strength = response(len)
+        guard strength > 0 else { return .zero }
+        return d / len * strength
+    }
+
+    /// The stick's centre after the thumb moved to `touch` (trails the thumb past full travel).
+    public static func followedOrigin(origin: Vec2, touch: Vec2, travel: Double = travel) -> Vec2 {
+        let d = touch - origin
+        let len = d.length
+        guard len > travel, len.isFinite else { return origin }
+        return touch - d / len * travel
+    }
+
+    /// The aim (a unit vector) for the aim thumb at `touch` on a stick centred at `origin`, or nil while it is
+    /// within `aimThreshold` of the centre. No angle snapping: the input sender already skips changes under ~1°.
+    public static func aim(origin: Vec2, touch: Vec2) -> Vec2? {
+        guard origin.isFinite, touch.isFinite else { return nil }
+        let d = touch - origin
+        guard d.length >= aimThreshold else { return nil }
+        return d.normalized
+    }
+
+    /// The aim to hold for one touch: a fresh drag direction when there is one, else the last one this touch made
+    /// (a thumb easing back toward the centre keeps its aim instead of snapping to the nearest rival), else nil
+    /// (a tap: auto-aim).
+    public static func heldAim(origin: Vec2, touch: Vec2, previous: Vec2?) -> Vec2? {
+        aim(origin: origin, touch: touch) ?? previous
+    }
+}
+
+extension PerkDuel {
+    /// Gentle aim assist: half-angle a hand-aimed flick bends toward a rival (radians, about 8°).
+    public static let aimAssistCone: Double = 0.14
+    /// How much of the gap to that rival the assist closes at most (0…1, when nearly on target; less toward the
+    /// cone's edge). Never all of it, so it doesn't fight the thumb.
+    public static let aimAssistStrength: Double = 0.5
+
+    /// `aim` (a unit vector the player is steering) nudged toward the rival closest to that line when one stands
+    /// in plain sight, in range and within `aimAssistCone`. Unchanged otherwise, and inside a rival's Pepper
+    /// Sneeze cloud (the sneeze spoils aim help, as it does the tap-aim snap).
+    public static func assistedAim(_ aim: Vec2, _ view: PublicView, me: PlayerID, from position: Vec2? = nil) -> Vec2 {
+        guard aim.isFinite, aim.lengthSquared > 1e-9, let mine = view.fighter(me) else { return aim }
+        let pos = position ?? mine.position
+        if inRivalPepperCloud(view, me: me, at: pos) { return aim }
+        let stats = Stats(perks: mine.build)
+        let range = stats.shotSpeed * stats.shotLife
+        let heading = aim.angle
+        var best: (gap: Double, target: Vec2)?
+        for rival in view.fighters where rival.id != me && rival.alive && !rival.isHidden {
+            let to = rival.position - pos
+            let dist = to.length
+            guard dist > 1, dist <= range else { continue }
+            let gap = AngleMath.shortestDifference(from: heading, to: to.angle)
+            guard abs(gap) <= aimAssistCone, abs(gap) < abs(best?.gap ?? .infinity),
+                  Arena.clearLine(pos, rival.position, inflate: 2, obstacles: view.blockers) else { continue }
+            best = (gap, rival.position)
+        }
+        guard let best else { return aim }
+        // The pull fades out toward the cone's edge, so sweeping the thumb across a rival never jumps.
+        let edge = best.gap / aimAssistCone
+        return Vec2(angle: heading + best.gap * aimAssistStrength * (1 - edge * edge))
     }
 }
