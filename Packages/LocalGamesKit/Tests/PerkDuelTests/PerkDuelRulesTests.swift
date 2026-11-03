@@ -36,11 +36,6 @@ final class PerkDuelRulesTests: XCTestCase {
                 for spawn in PerkDuel.Arena.standard.spawns {
                     XCTAssertFalse(PerkDuel.Arena.standard.isBlocked(spawn, radius: 12, obstacles: obstacles), "layout \(layout)")
                 }
-                // The open strips along the top and bottom used by the tests stay clear.
-                for x in stride(from: 30.0, through: 290, by: 10) {
-                    XCTAssertFalse(PerkDuel.Arena.standard.isBlocked(Vec2(x, 40), radius: 14, obstacles: obstacles))
-                    XCTAssertFalse(PerkDuel.Arena.standard.isBlocked(Vec2(x, 360), radius: 14, obstacles: obstacles))
-                }
             }
         }
     }
@@ -102,9 +97,8 @@ final class PerkDuelRulesTests: XCTestCase {
 
     func testSafeZoneHurtsOutsideOnly() {
         var s = combatState(at: [Vec2(20, 20), PerkDuel.Arena.standard.center])
-        s.layout = 2   // tea time: the centre is open
-        s.roundSteps = Int(22 * 30)
-        XCTAssertLessThan(PerkDuel.Arena.standard.zoneRadius(atRoundTime: 22), 160)
+        s.roundSteps = Int(26 * 30)
+        XCTAssertLessThan(PerkDuel.Arena.standard.zoneRadius(atRoundTime: 26), 200)
         simulate(&s, 30)
         XCTAssertLessThan(s.f(0).hp, 100 - PerkDuel.Tuning.zoneDPS * 0.9)
         XCTAssertEqual(s.f(1).hp, 100)
@@ -191,23 +185,23 @@ final class PerkDuelRulesTests: XCTestCase {
     }
 
     func testClutterBlocksPeas() {
-        var s = combatState(at: [Vec2(40, 200), Vec2(280, 200)])
+        var s = combatState(at: [Vec2(330, 200), Vec2(510, 200)])
         s.layout = 0      // a cereal box in the middle
         s.mirror = false
-        flick(&s, 0, at: Vec2(280, 200))
+        flick(&s, 0, at: Vec2(510, 200))
         simulate(&s, 40)
         XCTAssertEqual(s.f(1).hp, 100)
-        XCTAssertFalse(PerkDuel.Arena.clearLine(Vec2(40, 200), Vec2(280, 200), obstacles: s.obstacles))
+        XCTAssertFalse(PerkDuel.Arena.clearLine(Vec2(330, 200), Vec2(510, 200), obstacles: s.obstacles))
         XCTAssertTrue(PerkDuel.Arena.clearLine(topLeft, topRight, obstacles: s.obstacles))
     }
 
     func testFightersCantWalkThroughClutterOrOffTheTable() {
-        var s = combatState(at: [Vec2(40, 200), Vec2(280, 40)])
-        s.layout = 0
+        var s = combatState(at: [Vec2(300, 200), Vec2(280, 40)])
+        s.layout = 0      // the cereal box spans x 400...440
         s.mirror = false
         control(&s, 0, move: Vec2(1, 0))
         simulate(&s, 90)
-        XCTAssertLessThanOrEqual(s.f(0).pos.x, 142 - 12 + 0.5)
+        XCTAssertLessThanOrEqual(s.f(0).pos.x, 400 - 12 + 0.5)
         control(&s, 0, move: Vec2(-1, 0))
         simulate(&s, 90)
         XCTAssertGreaterThanOrEqual(s.f(0).pos.x, 12 - 1e-9)

@@ -45,42 +45,13 @@ struct RaceWorld3DView: View {
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { wide in
             scene.isWide = wide
         }
-        .background(Race3DScene.Palette.sky)
-    }
-}
-
-extension UIColor {
-    /// A theme colour from the platform-free game logic.
-    convenience init(race rgb: RaceRGB, alpha: CGFloat = 1) {
-        self.init(red: rgb.r, green: rgb.g, blue: rgb.b, alpha: alpha)
+        .background(KitchenPalette.wall.color)
     }
 }
 
 /// Owns the RealityKit entities and moves them every rendered frame.
 @MainActor
 final class Race3DScene {
-    enum Palette {
-        static let sky = Color(red: 0.55, green: 0.78, blue: 0.95)
-        static let glass = UIColor(white: 0.12, alpha: 1)
-        static let tyre = UIColor(white: 0.08, alpha: 1)
-        static let pad = UIColor(red: 1, green: 0.55, blue: 0.12, alpha: 1)
-        static let padArrow = UIColor(red: 1, green: 0.95, blue: 0.6, alpha: 1)
-        static let gift = UIColor(red: 0.98, green: 0.42, blue: 0.62, alpha: 1)
-        static let marble = UIColor(red: 0.35, green: 0.6, blue: 0.98, alpha: 1)
-        static let cork = UIColor(red: 0.78, green: 0.58, blue: 0.36, alpha: 1)
-        static let syrup = UIColor(red: 0.86, green: 0.52, blue: 0.12, alpha: 1)
-        static let shield = UIColor(red: 0.45, green: 0.95, blue: 0.85, alpha: 1)
-        static let flame = UIColor(red: 1, green: 0.55, blue: 0.1, alpha: 1)
-        static let rocketFlame = UIColor(red: 1, green: 0.3, blue: 0.15, alpha: 1)
-        /// The golden crust down the sides of a bread loaf hill.
-        static let crust = UIColor(red: 0.8, green: 0.52, blue: 0.25, alpha: 1)
-        /// Drift sparks: still charging, then blue, orange and purple.
-        static let sparks: [UIColor] = [
-            UIColor(white: 1, alpha: 1), UIColor(red: 0.3, green: 0.65, blue: 1, alpha: 1),
-            UIColor(red: 1, green: 0.6, blue: 0.15, alpha: 1), UIColor(red: 0.8, green: 0.4, blue: 1, alpha: 1),
-        ]
-    }
-
     /// Chase camera: distance behind the car, height above it, and how far ahead of it the camera looks.
     /// High and close enough that my car and both kerbs stay in frame on a narrow portrait screen.
     static let cameraBack: Float = 70
@@ -129,7 +100,8 @@ final class Race3DScene {
     var displayTime: Double = 0
 
     private lazy var camera = PerspectiveCamera()
-    private var sky: ModelEntity?
+    /// The sky dome of the circuit on show (rebuilt with the circuit, in its warmed sky colours).
+    private var sky: Entity?
     private var isSetUp = false
     private var trackEntity: Entity?
     /// `RaceCircuit.key` of the circuit built (a different layout of the same track id is rebuilt too).
@@ -180,8 +152,12 @@ final class Race3DScene {
         let sparks: [Entity]
         let shield: Entity
         let syrup: Entity
-        /// The parts it was built from (a kart rebuilt between races is remade).
+        /// The soft contact shadow, kept on the road under the kart when it leaves the ground.
+        let contact: Entity
+        /// The parts it was built from and the colour it was painted (a kart rebuilt between races, or built
+        /// before its driver's colour arrived, is remade).
         let build: KartBuild
+        let colorIndex: Int?
         /// The avatar-and-name sign above another player's kart (always facing the camera).
         var badge: ModelEntity?
         var badgeLook: BadgeLook?
@@ -190,10 +166,17 @@ final class Race3DScene {
     /// Free on purpose (see `RaceWorld3DView.scene`); `setUp()` does the real work.
     init() {}
 
-    /// The sky dome mesh, generated once per app.
-    private static let skyMesh = MeshResource.generateSphere(radius: 8000)
+    /// Sky dome radius (inside the camera's far plane) and the ground's half size.
+    private static let skyRadius: Float = 8000
 
-    /// Adds the camera, sun, sky and the item pools. Runs once, from the `RealityView` make closure.
+    /// The kitchen light: fixed in the world (a chase camera turns all the time, and shadows swinging round the
+    /// karts on every bend would read as the sun moving), from about where the old sun stood, the key 45 degrees up.
+    private static let lightYaw: Float = 1.6
+    /// Shadow range around the camera, like the old sun's 600.
+    private static let shadowSpan: Float = 460
+
+    /// Adds the camera, the kitchen lighting rig and the item pools. Runs once, from the `RealityView` make
+    /// closure. The sky comes with the first circuit.
     func setUp() {
         guard !isSetUp else { return }
         isSetUp = true
@@ -203,23 +186,17 @@ final class Race3DScene {
         camera.camera.fieldOfViewInDegrees = Self.baseFOV
         root.addChild(camera)
 
-        let sun = DirectionalLight()
-        sun.light.intensity = 4000
-        sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: 600, depthBias: 2)
-        sun.look(at: .zero, from: [300, 800, 200], relativeTo: nil)
-        root.addChild(sun)
-
-        let sky = ModelEntity(mesh: Self.skyMesh, materials: [Self.skyMaterial(RaceTheme.meadow.sky)])
-        root.addChild(sky)
-        self.sky = sky
+        // Warm window key (the only shadow caster), cool fill and the generated image-based light.
+        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: Self.shadowSpan, cameraYaw: Self.lightYaw)
 
         let marbleMesh = MeshResource.generateSphere(radius: 7)
-        let marbleMaterial = SimpleMaterial(color: Palette.marble, roughness: 0.1, isMetallic: false)
+        let marbleMaterial = KitchenMaterial.enamel(tint: RaceLook.marble)
         let corkMesh = MeshResource.generateCylinder(height: 16, radius: 5)
-        let corkMaterial = SimpleMaterial(color: Palette.cork, roughness: 0.9, isMetallic: false)
+        let corkMaterial = KitchenMaterial.matteFood(RaceLook.cork)
         let dropMesh = MeshResource.generateSphere(radius: 8)
         let ringMesh = MeshResource.generateCylinder(height: 0.4, radius: 1)
-        let syrupMaterial = SimpleMaterial(color: Palette.syrup, roughness: 0.2, isMetallic: false)
+        let syrupMaterial = KitchenMaterial.glazedFood(KitchenPalette.syrup, opacity: 0.85)
+        let ringMaterial = KitchenMaterial.unlit(KitchenPalette.syrup, opacity: 0.45)
         for _ in 0..<Self.poolSize {
             let marble = ModelEntity(mesh: marbleMesh, materials: [marbleMaterial])
             marble.isEnabled = false
@@ -237,9 +214,9 @@ final class Race3DScene {
 
             let syrup = Entity()
             let drop = ModelEntity(mesh: dropMesh, materials: [syrupMaterial])
-            let ring = ModelEntity(mesh: ringMesh, materials: [UnlitMaterial(color: Palette.syrup)])
+            let ring = ModelEntity(mesh: ringMesh, materials: [ringMaterial])
             ring.position = [0, Self.padY, 0]
-            ring.components.set(OpacityComponent(opacity: 0.45))
+            ring.components.set(DynamicLightShadowComponent(castsShadow: false))
             syrup.addChild(drop)
             syrup.addChild(ring)
             syrup.isEnabled = false
@@ -264,7 +241,11 @@ final class Race3DScene {
             trackEntity = entity
             boxes = Self.makeBoxes(frame.course, in: entity)
             boxBase = frame.course.boxes.map { Float(frame.course.roadHeight(atDistance: $0.distance)) }
-            sky?.model?.materials = [Self.skyMaterial(frame.circuit.theme.sky)]
+            sky?.removeFromParent()
+            let dome = RaceLook.skyDome(frame.circuit.theme, radius: Self.skyRadius)
+            dome.position = Self.world(Self.centre(of: frame.course.track), y: 0)
+            root.addChild(dome)
+            sky = dome
             builtCircuit = frame.circuit.key
             roadHints = [:]
             lastDrawn = [:]
@@ -274,11 +255,14 @@ final class Race3DScene {
         var seen = Set<PlayerID>()
         for car in view.cars {
             seen.insert(car.id)
-            if let old = cars[car.id], old.build != car.kartBuild {
+            let colorIndex = players.first(where: { $0.id == car.id })?.colorIndex
+            // Repaint only when a colour is actually known: a driver who left mid-race keeps their kart's paint.
+            if let old = cars[car.id],
+               old.build != car.kartBuild || (colorIndex != nil && old.colorIndex != colorIndex) {
                 old.root.removeFromParent()
                 cars[car.id] = nil
             }
-            let rig = cars[car.id] ?? makeCar(for: car.id, build: car.kartBuild)
+            let rig = cars[car.id] ?? makeCar(for: car.id, build: car.kartBuild, colorIndex: colorIndex)
             // On the road, up a hill or a spoon ramp, or flying off one.
             let height = groundHeight(for: car.id, at: car.position, course: course) + car.height
             rig.root.position = Self.world(car.position, y: Self.roadY + Float(height))
@@ -288,6 +272,11 @@ final class Race3DScene {
             if rig.root.components[OpacityComponent.self]?.opacity != opacity {
                 rig.root.components.set(OpacityComponent(opacity: opacity))
             }
+            // The contact shadow stays on the road and spreads and fades a little as the kart leaves it.
+            let air = Float(max(car.height, 0))
+            rig.contact.position.y = 0.2 - air
+            let spread = KitchenProps.contactShadowScale(height: air, unit: 1)
+            rig.contact.scale = [spread, 1, spread * 0.7]
             Self.dress(rig, car: car, time: time)
         }
         for (id, rig) in cars where !seen.contains(id) {
@@ -407,40 +396,40 @@ final class Race3DScene {
 
     static func rotation(heading: Double) -> simd_quatf { simd_quatf(angle: Float(-heading), axis: [0, 1, 0]) }
 
-    private static func skyMaterial(_ rgb: RaceRGB) -> UnlitMaterial {
-        var material = UnlitMaterial(color: UIColor(race: rgb))
-        material.faceCulling = .front   // seen from inside
-        return material
+    /// The middle of the circuit's bounding box (where the ground, sky and horizon are centred).
+    static func centre(of track: Track) -> Vec2 {
+        guard let bounds = track.bounds else { return Vec2(0, 0) }
+        return (bounds.min + bounds.max) * 0.5
     }
 
     // MARK: Cars
 
-    private func makeCar(for id: PlayerID, build: KartBuild) -> CarRig {
-        let color = players.first(where: { $0.id == id }).map { UIColor(Color(player: $0)) } ?? .gray
-        let paint = SimpleMaterial(color: color, roughness: 0.35, isMetallic: false)
+    private func makeCar(for id: PlayerID, build: KartBuild, colorIndex: Int?) -> CarRig {
         let car = Entity()
         let chassis = Entity()
         car.addChild(chassis)
         // The model's forward is +x, like a 2D car at heading 0: the driver's kitchen kart in their colour.
-        let top = KartModel.addParts(to: chassis, build: build, paint: paint)
+        let top = KartModel.addParts(to: chassis, build: build, colorIndex: colorIndex ?? 0)
 
         // Boost flames out of the back (a cone pointing backwards along -x).
-        func flame(_ color: UIColor, length: Float, radius: Float) -> Entity {
-            let cone = ModelEntity(mesh: .generateCone(height: length, radius: radius), materials: [UnlitMaterial(color: color)])
+        func flame(_ color: HexColor, length: Float, radius: Float) -> Entity {
+            let cone = ModelEntity(mesh: .generateCone(height: length, radius: radius),
+                                   materials: [KitchenMaterial.unlit(color)])
             cone.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])   // tip toward -x
             cone.position = [-13 - length / 2, 5, 0]
+            cone.components.set(DynamicLightShadowComponent(castsShadow: false))
             cone.isEnabled = false
             chassis.addChild(cone)
             return cone
         }
-        let boostFlame = flame(Palette.flame, length: 14, radius: 4)
-        let rocketFlame = flame(Palette.rocketFlame, length: 26, radius: 6)
+        let boostFlame = flame(RaceLook.flame, length: 14, radius: 4)
+        let rocketFlame = flame(RaceLook.rocketFlame, length: 26, radius: 6)
 
         // Drift sparks at both back wheels, one set per charge colour.
-        let sparkMesh = MeshResource.generateBox(size: 2.6)
-        let sparks = Palette.sparks.map { color -> Entity in
+        let sparkMesh = Self.sparkMesh
+        let sparks = RaceLook.sparks.map { color -> Entity in
             let set = Entity()
-            let material = UnlitMaterial(color: color)
+            let material = KitchenMaterial.unlit(color)
             for z in [-8.5, 8.5] as [Float] {
                 for k in 0..<3 {
                     let s = ModelEntity(mesh: sparkMesh, materials: [material])
@@ -448,40 +437,49 @@ final class Race3DScene {
                     set.addChild(s)
                 }
             }
+            set.components.set(DynamicLightShadowComponent(castsShadow: false))
             set.isEnabled = false
             chassis.addChild(set)
             return set
         }
 
-        let shield = ModelEntity(mesh: .generateSphere(radius: 19),
-                                 materials: [SimpleMaterial(color: Palette.shield, roughness: 0.1, isMetallic: false)])
+        let shield = ModelEntity(mesh: Self.shieldMesh, materials: [KitchenMaterial.enamel(tint: RaceLook.shield)])
         shield.position = [0, 7, 0]
         shield.components.set(OpacityComponent(opacity: 0.3))
+        shield.components.set(DynamicLightShadowComponent(castsShadow: false))
         shield.isEnabled = false
         car.addChild(shield)
 
         let syrup = ModelEntity(mesh: .generateBox(width: 18, height: 1.5, depth: 13, cornerRadius: 0.7),
-                                materials: [SimpleMaterial(color: Palette.syrup, roughness: 0.15, isMetallic: false)])
+                                materials: [KitchenMaterial.glazedFood(KitchenPalette.syrup, opacity: 0.85)])
         syrup.position = [0, top + 0.8, 0]
         syrup.isEnabled = false
         chassis.addChild(syrup)
 
+        let contact = KitchenProps.contactShadow(radius: 17)
+        car.addChild(contact)
+
         root.addChild(car)
         let rig = CarRig(root: car, chassis: chassis, flame: boostFlame, rocketFlame: rocketFlame, sparks: sparks,
-                         shield: shield, syrup: syrup, build: build)
+                         shield: shield, syrup: syrup, contact: contact, build: build,
+                         colorIndex: colorIndex)
         cars[id] = rig
         updateBadge(for: id)
         return cars[id] ?? rig
     }
 
+    private static let sparkMesh = MeshResource.generateBox(size: 2.6)
+    private static let shieldMesh = MeshResource.generateSphere(radius: 19)
+
     // MARK: Name signs
 
-    /// Sign size in world units (a kart is 26 long) and how high above the road it floats.
-    private static let badgeSize: (width: Float, height: Float) = (34, 24)
-    private static let badgeHeight: Float = 34
+    /// Sign height in world units (a kart is 26 long; the sign is three times as wide) and how high above the road
+    /// it floats.
+    private static let badgeSize: Float = 12
+    private static let badgeHeight: Float = 32
 
-    /// Puts (or refreshes) the avatar-and-name sign over another player's kart; my own kart never gets one.
-    /// The picture is drawn once per look and only redrawn when the player's avatar, name or colour changes.
+    /// Puts (or refreshes) the cream name card over another player's kart (avatar on their colour, name, shape
+    /// mark); my own kart never gets one. Redrawn only when the player's avatar, name or colour changes.
     private func updateBadge(for id: PlayerID) {
         guard var rig = cars[id] else { return }
         guard id != me, let player = players.first(where: { $0.id == id }) else {
@@ -493,49 +491,13 @@ final class Race3DScene {
         }
         let look = BadgeLook(player)
         guard look != rig.badgeLook else { return }
-        guard let texture = Self.badgeTexture(player) else { return }
-        var material = UnlitMaterial()
-        material.color = .init(tint: .white, texture: .init(texture))
-        material.blending = .transparent(opacity: .init(floatLiteral: 1))
-        if let badge = rig.badge {
-            badge.model?.materials = [material]
-        } else {
-            let badge = ModelEntity(mesh: Self.badgeMesh, materials: [material])
-            badge.position = [0, Self.badgeHeight, 0]
-            badge.components.set(BillboardComponent())
-            badge.components.set(DynamicLightShadowComponent(castsShadow: false))
-            rig.root.addChild(badge)
-            rig.badge = badge
-        }
+        guard let badge = KitchenProps.nameBadge(for: player, height: Self.badgeSize) else { return }
+        rig.badge?.removeFromParent()
+        badge.position = [0, Self.badgeHeight, 0]
+        rig.root.addChild(badge)
+        rig.badge = badge
         rig.badgeLook = look
         cars[id] = rig
-    }
-
-    private static let badgeMesh = MeshResource.generatePlane(width: badgeSize.width, height: badgeSize.height)
-
-    /// The sign's picture: the player's avatar over their name in a pill of their colour (no glass: it is a
-    /// texture, drawn once).
-    private static func badgeTexture(_ player: PlayerInfo) -> TextureResource? {
-        let fill = Color(buttonPaletteIndex: player.colorIndex)
-        let content = VStack(spacing: 4) {
-            PlayerAvatarView(player: player, size: 84)
-                .shadow(color: .black.opacity(0.35), radius: 3, y: 2)
-            Text(player.name)
-                .font(.system(size: 26, weight: .heavy, design: .rounded))
-                .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: player.colorIndex))
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(fill))
-                .overlay(Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 2))
-                .frame(maxWidth: 196)
-        }
-        .frame(width: 204, height: 144)
-        let renderer = ImageRenderer(content: content)
-        renderer.scale = 2
-        guard let image = renderer.cgImage else { return nil }
-        return try? TextureResource.generate(from: image, options: .init(semantic: .color))
     }
 
     /// Shows a kart's drift, boost, spin, shield and syrup.
@@ -587,47 +549,61 @@ final class Race3DScene {
 
         func add(_ mesh: MeshResource?, _ material: any RealityKit.Material) {
             guard let mesh else { return }
-            entity.addChild(ModelEntity(mesh: mesh, materials: [material]))
-        }
-        func lit(_ c: UIColor, roughness: Float = 0.9) -> SimpleMaterial {
-            SimpleMaterial(color: c, roughness: .float(roughness), isMetallic: false)
+            let e = ModelEntity(mesh: mesh, materials: [material])
+            e.components.set(DynamicLightShadowComponent(castsShadow: false))
+            entity.addChild(e)
         }
 
-        // Ground.
-        let ground = ModelEntity(mesh: .generatePlane(width: 16000, depth: 16000),
-                                 materials: [lit(UIColor(race: theme.ground))])
-        if let bounds = track.bounds { ground.position = world((bounds.min + bounds.max) * 0.5, y: 0) }
-        entity.addChild(ground)
-        // A wide band of the theme's second ground colour along the road (the tablecloth, tiles or lawn edge).
-        add(strip(points, rights, from: -wall - 60, to: wall + 60, y: 0.1, heights: hs, segments: { $0.isMultiple(of: 2) }),
-            lit(UIColor(race: theme.groundAlt)))
+        // The table: one big cloth (gingham, tiles or linen in the theme's colours) with world-space UVs, so the
+        // pattern runs on under the raised loaf of a hill without a seam, melting into the sky at the horizon.
+        let mid = centre(of: track)
+        let uv = RaceLook.uvScale(theme)
+        let ground = RaceLook.ground(theme)
+        let half = skyRadius
+        let c = SIMD2<Float>(Float(mid.x), Float(mid.y))
+        let corners: [SIMD3<Float>] = [[c.x - half, 0, c.y - half], [c.x + half, 0, c.y - half],
+                                       [c.x - half, 0, c.y + half], [c.x + half, 0, c.y + half]]
+        var groundIdx: [UInt32] = []
+        appendUpward(&groundIdx, corners, 0, 1, 2)
+        appendUpward(&groundIdx, corners, 1, 3, 2)
+        add(mesh(corners, groundIdx, normal: [0, 1, 0], uvScale: uv), ground)
+        if let veil = RaceLook.horizonVeil(centre: c, inner: half * 0.55, outer: half, y: 4,
+                                           colour: RaceLook.horizon(theme)) {
+            entity.addChild(veil)
+        }
+        let band: (from: Double, to: Double) = (-wall - 60, wall + 60)
+        if theme.pattern == .stripes {
+            // Mown bands of the theme's second ground colour along the road.
+            add(strip(points, rights, from: band.from, to: band.to, y: 0.1, heights: hs, segments: { $0.isMultiple(of: 2) }),
+                KitchenMaterial.matteFood(RaceLook.safe(theme.groundAlt)))
+        }
         if let hs {
-            // Over a hill the band's other stripes are lifted too (the flat ground can't show through), and the
-            // raised loaf gets golden crust sides down to the table.
-            add(strip(points, rights, from: -wall - 60, to: wall + 60, y: 0.05, heights: hs,
-                      segments: { !$0.isMultiple(of: 2) && raised($0) }),
-                lit(UIColor(race: theme.ground)))
-            var crust = SimpleMaterial(color: Palette.crust, roughness: 0.85, isMetallic: false)
-            crust.faceCulling = .none
+            // Over a hill the cloth is lifted too (the flat ground can't show through), and the raised loaf gets
+            // golden crust sides down to the table.
+            let striped = theme.pattern == .stripes
+            add(strip(points, rights, from: band.from, to: band.to, y: 0.05, heights: hs,
+                      segments: { (!striped || !$0.isMultiple(of: 2)) && raised($0) }, uvScale: uv),
+                striped ? KitchenMaterial.matteFood(RaceLook.safe(theme.ground)) : ground)
+            let crust = RaceLook.doubleSided(KitchenPalette.crust, glossy: false)
             for side in [-1.0, 1.0] {
                 add(wallMesh(points, rights, offset: side * (wall + 60), height: 0, heights: hs, from: 0, only: raised),
                     crust)
             }
         }
 
-        add(strip(points, rights, from: -hw, to: hw, y: roadY, heights: hs), lit(UIColor(race: theme.road), roughness: 0.75))
+        add(strip(points, rights, from: -hw, to: hw, y: roadY, heights: hs),
+            KitchenMaterial.matteFood(RaceLook.safe(theme.road)))
         for side in [-1.0, 1.0] {
             let a = side * hw, b = side * (hw + 9)
             add(strip(points, rights, from: a, to: b, y: kerbY, heights: hs, segments: { $0.isMultiple(of: 2) }),
-                lit(UIColor(race: theme.kerb)))
+                KitchenMaterial.toyPaint(RaceLook.safe(theme.kerb)))
             add(strip(points, rights, from: a, to: b, y: kerbY, heights: hs, segments: { !$0.isMultiple(of: 2) }),
-                lit(UIColor(race: theme.kerbAlt)))
+                KitchenMaterial.toyPaint(RaceLook.safe(theme.kerbAlt)))
         }
         add(strip(points, rights, from: -2, to: 2, y: paintY, heights: hs, segments: { $0.isMultiple(of: 2) }),
-            UnlitMaterial(color: UIColor(white: 1, alpha: 0.8)))
+            KitchenMaterial.chalk(opacity: 0.8))
 
-        var barrierMaterial = SimpleMaterial(color: UIColor(race: theme.barrier), roughness: 0.6, isMetallic: false)
-        barrierMaterial.faceCulling = .none
+        let barrierMaterial = RaceLook.doubleSided(RaceLook.safe(theme.barrier), glossy: true)
         for side in [-1.0, 1.0] {
             add(wallMesh(points, rights, offset: side * wall, height: 9, heights: hs), barrierMaterial)
         }
@@ -637,11 +613,12 @@ final class Race3DScene {
             entity3D.position.y += Float(course.roadHeight(atDistance: pad.distance))
             entity.addChild(entity3D)
         }
-        let kitchen = KitchenMeshes()
+        let kitchen = TrackKit()
         for feature in course.obstacles {
             let piece = makeFeature(feature, meshes: kitchen)
             piece.position = world(feature.center, y: Float(course.roadHeight(atDistance: feature.distance)))
             piece.orientation = rotation(heading: feature.heading)
+            KitchenProps.castsShadows(piece, false)
             entity.addChild(piece)
         }
         entity.addChild(startLine(track))
@@ -652,25 +629,24 @@ final class Race3DScene {
 
     // MARK: Kitchen set pieces
 
-    /// Meshes and materials shared by every kitchen piece and garnish of a circuit (built once per circuit).
+    /// Meshes and materials shared by every kitchen set piece of a circuit: the kitchen kit's cached recipes
+    /// (wood, glazed butter, matte meat, brushed steel...) on a few unit meshes stretched to size.
     @MainActor
-    private struct KitchenMeshes {
-        let wood = SimpleMaterial(color: UIColor(red: 0.86, green: 0.63, blue: 0.38, alpha: 1), roughness: 0.7, isMetallic: false)
-        let woodDark = SimpleMaterial(color: UIColor(red: 0.55, green: 0.34, blue: 0.18, alpha: 1), roughness: 0.8, isMetallic: false)
-        let stripe = UnlitMaterial(color: UIColor(red: 1, green: 0.85, blue: 0.2, alpha: 1))
-        let butter = SimpleMaterial(color: UIColor(red: 1, green: 0.89, blue: 0.42, alpha: 1), roughness: 0.15, isMetallic: false)
-        let butterShine = UnlitMaterial(color: UIColor(red: 1, green: 0.97, blue: 0.75, alpha: 1))
-        let steak = SimpleMaterial(color: UIColor(red: 0.62, green: 0.24, blue: 0.19, alpha: 1), roughness: 0.75, isMetallic: false)
-        let grill = SimpleMaterial(color: UIColor(red: 0.26, green: 0.11, blue: 0.08, alpha: 1), roughness: 0.9, isMetallic: false)
-        let fat = SimpleMaterial(color: UIColor(red: 0.98, green: 0.92, blue: 0.82, alpha: 1), roughness: 0.6, isMetallic: false)
-        let meatball = SimpleMaterial(color: UIColor(red: 0.5, green: 0.29, blue: 0.18, alpha: 1), roughness: 0.95, isMetallic: false)
-        let herb = SimpleMaterial(color: UIColor(red: 0.3, green: 0.66, blue: 0.26, alpha: 1), roughness: 0.8, isMetallic: false)
-        let steel = SimpleMaterial(color: UIColor(red: 0.84, green: 0.86, blue: 0.9, alpha: 1), roughness: 0.25, isMetallic: true)
-        let broccoli = SimpleMaterial(color: UIColor(red: 0.2, green: 0.55, blue: 0.22, alpha: 1), roughness: 0.85, isMetallic: false)
-        let stalk = SimpleMaterial(color: UIColor(red: 0.64, green: 0.82, blue: 0.46, alpha: 1), roughness: 0.7, isMetallic: false)
-        let carrot = SimpleMaterial(color: UIColor(red: 0.98, green: 0.55, blue: 0.14, alpha: 1), roughness: 0.6, isMetallic: false)
-        let pea = SimpleMaterial(color: UIColor(red: 0.47, green: 0.8, blue: 0.3, alpha: 1), roughness: 0.4, isMetallic: false)
-        let cheese = SimpleMaterial(color: UIColor(red: 1, green: 0.82, blue: 0.35, alpha: 1), roughness: 0.6, isMetallic: false)
+    private struct TrackKit {
+        let wood = KitchenMaterial.wood(.light)
+        let woodDark = KitchenMaterial.wood(.dark)
+        /// The ramp's chevrons: unlit butter, readable from the chase camera.
+        let stripe = KitchenMaterial.unlit(KitchenPalette.butter)
+        let butter = KitchenMaterial.glazedFood(KitchenPalette.butter)
+        let butterShine = KitchenMaterial.chalk(opacity: 0.85)
+        let steak = KitchenMaterial.matteFood(HexColor(0x9E3D30))
+        let grill = KitchenMaterial.matteFood(KitchenPalette.chocolate)
+        let fat = KitchenMaterial.matteFood(HexColor(0xF6E9D4))
+        let meatball = KitchenMaterial.matteFood(HexColor(0x7F4A2E))
+        let herb = KitchenMaterial.matteFood(KitchenPalette.leaf)
+        let steel = KitchenMaterial.steelBrushed
+        let carrot = KitchenMaterial.matteFood(HexColor(0xE9782F))
+        let cheese = KitchenMaterial.matteFood(HexColor(0xF2C45A))
 
         let box = MeshResource.generateBox(size: 1)
         let roundBox = MeshResource.generateBox(size: 1, cornerRadius: 0.12)
@@ -692,7 +668,7 @@ final class Race3DScene {
     }
 
     /// A spoon ramp, a butter slick, a steak or a meatball, in its own frame (+x along the road, y up).
-    private static func makeFeature(_ f: CourseFeature, meshes m: KitchenMeshes) -> Entity {
+    private static func makeFeature(_ f: CourseFeature, meshes m: TrackKit) -> Entity {
         let e = Entity()
         let half = f.halfSize
         let l = Float(half.length), w = Float(half.width)
@@ -744,7 +720,7 @@ final class Race3DScene {
     /// One or two giant butter knives laid across the road high overhead, resting on cheese blocks either side:
     /// a bridge to drive under (scenery only), on straight road away from ramps and hills, placed the same on
     /// every phone.
-    private static func addKnifeBridges(to entity: Entity, course: RaceCourse, meshes m: KitchenMeshes) {
+    private static func addKnifeBridges(to entity: Entity, course: RaceCourse, meshes m: TrackKit) {
         let track = course.track
         let length = track.length
         guard length > 2400 else { return }
@@ -778,14 +754,14 @@ final class Race3DScene {
         }
     }
 
-    /// A glowing orange pad with three arrows pointing the way.
+    /// A glowing orange pad with three chalk arrows pointing the way.
     static func makePad(_ pad: BoostPad) -> Entity {
         let entity = Entity()
         let l = Float(BoostPad.halfLength), w = Float(BoostPad.halfWidth)
         let base = ModelEntity(mesh: .generateBox(width: l * 2, height: 0.4, depth: w * 2, cornerRadius: 0.2),
-                               materials: [UnlitMaterial(color: Palette.pad)])
+                               materials: [KitchenMaterial.unlit(RaceLook.pad)])
         entity.addChild(base)
-        let arrowMaterial = UnlitMaterial(color: Palette.padArrow)
+        let arrowMaterial = KitchenMaterial.chalk(opacity: 1)
         let bar = MeshResource.generateBox(width: 14, height: 0.5, depth: 3)
         for k in 0..<3 {
             let x = -l + 14 + Float(k) * 16
@@ -798,16 +774,17 @@ final class Race3DScene {
         }
         entity.position = world(pad.center, y: padY)
         entity.orientation = rotation(heading: pad.heading)
+        KitchenProps.castsShadows(entity, false)
         return entity
     }
 
-    /// The gift-wrapped sugar cubes (enabled and spun in `update`).
+    /// The gift-wrapped cubes, pink glaze with a cream ribbon (enabled and spun in `update`).
     static func makeBoxes(_ course: RaceCourse, in parent: Entity) -> [Entity] {
         let cube = MeshResource.generateBox(size: 16, cornerRadius: 2)
         let ribbonA = MeshResource.generateBox(width: 16.6, height: 16.6, depth: 3.5)
         let ribbonB = MeshResource.generateBox(width: 3.5, height: 16.6, depth: 16.6)
-        let paper = SimpleMaterial(color: Palette.gift, roughness: 0.4, isMetallic: false)
-        let ribbon = SimpleMaterial(color: .white, roughness: 0.3, isMetallic: false)
+        let paper = KitchenMaterial.ceramic(tint: RaceLook.gift)
+        let ribbon = KitchenMaterial.enamel(tint: KitchenPalette.chalk)
         return course.boxes.map { spot in
             let box = Entity()
             box.addChild(ModelEntity(mesh: cube, materials: [paper]))
@@ -820,9 +797,10 @@ final class Race3DScene {
     }
 
     /// An upward-facing ribbon between lateral offsets `from` and `to` along the closed centreline, keeping only
-    /// the segments `segments` accepts.
+    /// the segments `segments` accepts. With `uvScale`, it carries world-space texture coordinates (x and z times
+    /// `uvScale`), so a tiled cloth lines up with the ground's.
     static func strip(_ points: [Vec2], _ rights: [Vec2], from: Double, to: Double, y: Float, heights: [Float]? = nil,
-                      segments: (Int) -> Bool = { _ in true }) -> MeshResource? {
+                      segments: (Int) -> Bool = { _ in true }, uvScale: Float? = nil) -> MeshResource? {
         let n = points.count
         var positions: [SIMD3<Float>] = []
         var indices: [UInt32] = []
@@ -835,7 +813,7 @@ final class Race3DScene {
             appendUpward(&indices, positions, base, base + 1, base + 2)
             appendUpward(&indices, positions, base + 1, base + 3, base + 2)
         }
-        return mesh(positions, indices, normal: [0, 1, 0])
+        return mesh(positions, indices, normal: [0, 1, 0], uvScale: uvScale)
     }
 
     /// A vertical fence along lateral offset `offset` (rendered double-sided).
@@ -888,24 +866,26 @@ final class Race3DScene {
         }
         let line = Entity()
         if let m = mesh(black, blackIdx, normal: [0, 1, 0]) {
-            line.addChild(ModelEntity(mesh: m, materials: [UnlitMaterial(color: .black)]))
+            line.addChild(ModelEntity(mesh: m, materials: [KitchenMaterial.unlit(KitchenPalette.rubber)]))
         }
         if let m = mesh(white, whiteIdx, normal: [0, 1, 0]) {
-            line.addChild(ModelEntity(mesh: m, materials: [UnlitMaterial(color: .white)]))
+            line.addChild(ModelEntity(mesh: m, materials: [KitchenMaterial.unlit(KitchenPalette.chalk)]))
         }
+        KitchenProps.castsShadows(line, false)
         return line
     }
 
     /// Scatters the theme's giant props beyond the barriers (deterministically per circuit), never on or near any
-    /// part of the road: broccoli trees, mugs, toy blocks, books, bath bubbles or lollipops, with kitchen garnish
-    /// (carrots, peas, giant cutlery) mixed in everywhere.
+    /// part of the road: broccoli, mugs and teacups, toy blocks, books, bath bubbles or lollipops, with kitchen
+    /// garnish (carrots, peas, tomatoes, cookies, lemons, plates, bowls and giant cutlery) mixed in everywhere.
+    /// Crockery, food and cutlery are the shared kitchen kit's props, so they match every other game's table; theme
+    /// colours on props are softened toward cream so no prop wears a player's colour at full strength.
     private static func addProps(to entity: Entity, course: RaceCourse, theme: RaceTheme, seed: Int,
-                                 kitchen: KitchenMeshes) {
+                                 kitchen: TrackKit) {
         let track = course.track
         var rng = SplitMix(seed: UInt64(bitPattern: Int64(seed) &+ 1) &* 0x9E37_79B9)
-        let main = SimpleMaterial(color: UIColor(race: theme.prop), roughness: 0.6, isMetallic: false)
-        let accent = SimpleMaterial(color: UIColor(race: theme.propAlt), roughness: 0.7, isMetallic: false)
-        let third = SimpleMaterial(color: UIColor(race: theme.barrier), roughness: 0.6, isMetallic: false)
+        let colours = PropColours(main: RaceLook.softened(theme.prop), accent: RaceLook.softened(theme.propAlt),
+                                  third: RaceLook.softened(theme.barrier))
         let meshes = PropMeshes()
         let keepOut = track.halfWidth + RacePhysics.grassWidth + 25
         var distance = 0.0
@@ -922,26 +902,31 @@ final class Race3DScene {
                 // About a third of the scenery is kitchen garnish: carrots, peas and giant cutlery.
                 let prop = garnish < 0.34
                     ? makeGarnish(kitchen, pick: pick)
-                    : makeProp(theme.props, meshes: meshes, main: main, accent: accent, third: third, pick: pick,
-                               kitchen: kitchen)
+                    : makeProp(theme.props, meshes: meshes, colours: colours, pick: pick)
                 // On a hill's raised loaf, stand on top of it.
                 let onLoaf = near.distance < track.halfWidth + RacePhysics.grassWidth + 60
                 prop.position = world(p, y: onLoaf ? Float(course.roadHeight(atDistance: near.distanceAlong)) : 0)
                 prop.scale = [scale, scale, scale]
                 prop.orientation = simd_quatf(angle: Float(rng.next() * 6.28), axis: [0, 1, 0])
-                // Dozens of props sit outside the sun's shadow range anyway; skip them in the shadow pass.
-                prop.components.set(DynamicLightShadowComponent(castsShadow: false))
+                // Static set dressing never casts (only moving heroes do), which also keeps the shadow pass cheap.
+                KitchenProps.castsShadows(prop, false)
                 entity.addChild(prop)
             }
             distance += 70
         }
     }
 
-    /// Meshes shared by every prop of a circuit.
+    /// A circuit's three softened prop colours.
+    private struct PropColours {
+        let main: HexColor
+        let accent: HexColor
+        let third: HexColor
+        var all: [HexColor] { [main, accent, third] }
+    }
+
+    /// Meshes shared by every theme prop of a circuit.
     @MainActor
     private struct PropMeshes {
-        let mug = MeshResource.generateCylinder(height: 26, radius: 12)
-        let handle = MeshResource.generateBox(width: 4, height: 14, depth: 10, cornerRadius: 2)
         let block = MeshResource.generateBox(size: 18, cornerRadius: 1.5)
         let book = MeshResource.generateBox(width: 6, height: 34, depth: 24, cornerRadius: 0.8)
         let bubble = MeshResource.generateSphere(radius: 12)
@@ -949,76 +934,85 @@ final class Race3DScene {
         let candy = MeshResource.generateSphere(radius: 10)
     }
 
-    /// A carrot standing on end, a pile of peas, or a giant fork, spoon or knife stood in the table.
-    private static func makeGarnish(_ m: KitchenMeshes, pick: Double) -> Entity {
-        let g = Entity()
-        switch Int(pick * 5) {
+    /// Giant scale for the kitchen kit's props (`unit` = scene units per cm): a mug about as tall as a kart is
+    /// long. Each prop is built once per unit and then cloned, so keep these few and fixed; size varies by scale.
+    private enum PropUnit {
+        static let crockery: Float = 2.8
+        static let cutlery: Float = 3.6
+        static let food: Float = 5
+    }
+
+    /// A carrot standing on end, a pile of peas, a cherry tomato, a cookie, a lemon, a plate, a bowl, or a giant
+    /// fork, spoon or knife lying on the cloth.
+    private static func makeGarnish(_ m: TrackKit, pick: Double) -> Entity {
+        switch Int(pick * 10) {
         case 0:
+            let g = Entity()
             part(m.cone, m.carrot, size: [8, 40, 8], at: [0, 20, 0], in: g)
             for k in 0..<3 {
                 part(m.box, m.herb, size: [2, 12, 4], at: [0, 44, 0], in: g,
                      turn: simd_quatf(angle: Float(k) * 0.9 - 0.9, axis: [1, 0, 0]))
             }
+            return g
         case 1:
-            for k in 0..<5 {
-                let a = Float(k) * 1.26
-                part(m.sphere, m.pea, size: [6, 6, 6], at: [cos(a) * 8, 5, sin(a) * 8], in: g)
+            let g = Entity()
+            for k in 0..<6 {
+                let pea = KitchenProps.pea(unit: 13)
+                if k < 5 {
+                    let a = Float(k) * 1.26
+                    pea.position = [cos(a) * 8, 0, sin(a) * 8]
+                } else {
+                    pea.position = [0, 8, 0]
+                }
+                g.addChild(pea)
             }
-            part(m.sphere, m.pea, size: [6, 6, 6], at: [0, 13, 0], in: g)
-        case 2:
-            // A fork, tines up.
-            part(m.roundBox, m.steel, size: [4, 40, 6], at: [0, 20, 0], in: g)
-            part(m.roundBox, m.steel, size: [4, 4, 18], at: [0, 42, 0], in: g)
-            for k in 0..<4 {
-                part(m.box, m.steel, size: [2, 14, 2], at: [0, 50, -7.5 + Float(k) * 5], in: g)
-            }
-        case 3:
-            // A spoon, bowl up.
-            part(m.roundBox, m.steel, size: [4, 36, 5], at: [0, 18, 0], in: g)
-            part(m.sphere, m.steel, size: [4, 12, 8], at: [0, 46, 0], in: g)
-        default:
-            // A knife, blade up.
-            part(m.roundBox, m.woodDark, size: [5, 18, 6], at: [0, 9, 0], in: g)
-            part(m.roundBox, m.steel, size: [2, 34, 9], at: [0, 35, 1.5], in: g)
+            return g
+        case 2: return KitchenProps.fork(unit: PropUnit.cutlery)
+        case 3: return KitchenProps.spoon(unit: PropUnit.cutlery)
+        case 4: return KitchenProps.knife(unit: PropUnit.cutlery)
+        case 5: return KitchenProps.cherryTomato(unit: 7)
+        case 6: return KitchenProps.cookie(unit: PropUnit.food)
+        case 7: return KitchenProps.lemon(unit: PropUnit.food)
+        case 8: return KitchenProps.plate(unit: PropUnit.crockery + 0.4)
+        default: return KitchenProps.bowl(unit: PropUnit.crockery)
         }
-        return g
     }
 
-    private static func makeProp(_ style: RaceTheme.Props, meshes m: PropMeshes, main: SimpleMaterial,
-                                 accent: SimpleMaterial, third: SimpleMaterial, pick: Double,
-                                 kitchen k: KitchenMeshes) -> Entity {
+    private static func makeProp(_ style: RaceTheme.Props, meshes m: PropMeshes, colours: PropColours,
+                                 pick: Double) -> Entity {
         let prop = Entity()
-        func put(_ mesh: MeshResource, _ material: SimpleMaterial, _ position: SIMD3<Float>) {
+        func put(_ mesh: MeshResource, _ material: any RealityKit.Material, _ position: SIMD3<Float>) {
             let e = ModelEntity(mesh: mesh, materials: [material])
             e.position = position
             prop.addChild(e)
         }
         switch style {
         case .trees:
-            // Broccoli trees: a pale stalk and a cluster of florets.
-            part(k.cylinder, k.stalk, size: [4, 22, 4], at: [0, 11, 0], in: prop)
-            part(k.sphere, k.broccoli, size: [12, 10, 12], at: [0, 28, 0], in: prop)
-            part(k.sphere, k.broccoli, size: [9, 8, 9], at: [9, 24, 4], in: prop)
-            part(k.sphere, k.broccoli, size: [9, 8, 9], at: [-7, 25, -6], in: prop)
+            // Giant broccoli.
+            return KitchenProps.broccoli(unit: PropUnit.crockery)
         case .cups:
-            put(m.mug, pick < 0.5 ? main : accent, [0, 13, 0])
-            put(m.handle, pick < 0.5 ? main : accent, [14, 13, 0])
+            // Mugs and teacups in cream or the theme's glaze.
+            let glaze = pick < 0.5 ? KitchenPalette.ceramic : (pick < 0.75 ? colours.main : colours.accent)
+            return Int(pick * 8).isMultiple(of: 2)
+                ? KitchenProps.mug(unit: PropUnit.crockery, tint: glaze)
+                : KitchenProps.teacup(unit: PropUnit.crockery, tint: glaze)
         case .blocks:
-            let materials = [main, accent, third]
-            put(m.block, materials[Int(pick * 3) % 3], [0, 9, 0])
-            put(m.block, materials[(Int(pick * 3) + 1) % 3], [3, 27, 2])
-            if pick > 0.5 { put(m.block, materials[(Int(pick * 3) + 2) % 3], [-1, 45, -1]) }
+            // Painted wooden toy blocks.
+            let paints = colours.all.map { KitchenMaterial.toyPaint($0) }
+            put(m.block, paints[Int(pick * 3) % 3], [0, 9, 0])
+            put(m.block, paints[(Int(pick * 3) + 1) % 3], [3, 27, 2])
+            if pick > 0.5 { put(m.block, paints[(Int(pick * 3) + 2) % 3], [-1, 45, -1]) }
         case .books:
-            let materials = [main, accent, third]
-            for k in 0..<4 { put(m.book, materials[(k + Int(pick * 3)) % 3], [Float(k) * 6.5, 17, 0]) }
+            let covers = colours.all.map { KitchenMaterial.matteFood($0) }
+            for k in 0..<4 { put(m.book, covers[(k + Int(pick * 3)) % 3], [Float(k) * 6.5, 17, 0]) }
         case .bubbles:
-            put(m.bubble, main, [0, 12, 0])
-            put(m.bubble, main, [14, 8, 6])
-            put(m.bubble, accent, [-6, 24, -4])
+            put(m.bubble, KitchenMaterial.ceramic(tint: colours.main), [0, 12, 0])
+            put(m.bubble, KitchenMaterial.ceramic(tint: colours.main), [14, 8, 6])
+            put(m.bubble, KitchenMaterial.ceramic(tint: colours.accent), [-6, 24, -4])
             prop.components.set(OpacityComponent(opacity: 0.75))
         case .candy:
-            put(m.stick, SimpleMaterial(color: .white, roughness: 0.5, isMetallic: false), [0, 13, 0])
-            put(m.candy, pick < 0.5 ? main : accent, [0, 30, 0])
+            put(m.stick, KitchenMaterial.ceramic(tint: KitchenPalette.chalk), [0, 13, 0])
+            put(m.candy, KitchenMaterial.glazedFood(pick < 0.5 ? colours.main : colours.accent), [0, 30, 0])
         }
         return prop
     }
@@ -1033,11 +1027,15 @@ final class Race3DScene {
         indices += normal.y >= 0 ? [a, b, c] : [a, c, b]
     }
 
-    private static func mesh(_ positions: [SIMD3<Float>], _ indices: [UInt32], normal: SIMD3<Float>?) -> MeshResource? {
+    private static func mesh(_ positions: [SIMD3<Float>], _ indices: [UInt32], normal: SIMD3<Float>?,
+                             uvScale: Float? = nil) -> MeshResource? {
         guard !positions.isEmpty, !indices.isEmpty else { return nil }
         var descriptor = MeshDescriptor()
         descriptor.positions = MeshBuffers.Positions(positions)
         if let normal { descriptor.normals = MeshBuffers.Normals(Array(repeating: normal, count: positions.count)) }
+        if let uvScale {
+            descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(positions.map { SIMD2<Float>($0.x, $0.z) * uvScale })
+        }
         descriptor.primitives = .triangles(indices)
         return try? MeshResource.generate(from: [descriptor])
     }

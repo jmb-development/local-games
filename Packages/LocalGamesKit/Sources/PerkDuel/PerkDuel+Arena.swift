@@ -10,6 +10,7 @@ extension PerkDuel {
         case saltShaker, pepperMill, mug, cerealBox, butterDish, juiceCarton, napkinHolder, sugarBowl
         /// A Cutting Board perk's board (a table object, never in a layout).
         case cuttingBoard
+        case plateStack, glass, cakeStand, teapot, toastRack, jamJar, picnicBasket, flask, jug, giftBox
 
         public var name: String {
             switch self {
@@ -22,6 +23,16 @@ extension PerkDuel {
             case .napkinHolder: return "Napkin holder"
             case .sugarBowl: return "Sugar bowl"
             case .cuttingBoard: return "Cutting board"
+            case .plateStack: return "Stack of plates"
+            case .glass: return "Glass"
+            case .cakeStand: return "Cake stand"
+            case .teapot: return "Teapot"
+            case .toastRack: return "Toast rack"
+            case .jamJar: return "Jam jar"
+            case .picnicBasket: return "Picnic basket"
+            case .flask: return "Flask"
+            case .jug: return "Jug"
+            case .giftBox: return "Present"
             }
         }
     }
@@ -127,15 +138,29 @@ extension PerkDuel {
         }
     }
 
-    /// The table: a rectangle with one of a few clutter layouts per round. Its size is fixed for a match and
-    /// grows with the number of players the match started with, so four figures have room to move: 320 × 400
-    /// for two, 10% bigger each way for three, 20% for four. The clutter and the start corners spread out with
-    /// it (pieces keep their size); the figures, peas and their speeds don't change. Host and phones derive it
-    /// from the starting count (`State.startedWith`, `PublicView.tableSeats`), so it never drifts mid-match.
+    /// The three tables a match moves between, one per round (see `Arena.layouts`).
+    public enum TableTheme: Int, CaseIterable, Sendable {
+        case breakfast, picnic, party
+
+        public var name: String {
+            switch self {
+            case .breakfast: return "Breakfast table"
+            case .picnic: return "Picnic blanket"
+            case .party: return "Birthday party"
+            }
+        }
+    }
+
+    /// The table: a wide, landscape rectangle, bigger than the screen (the camera follows your own figure), with
+    /// one of a few clutter layouts per round. Its size is fixed for a match and grows with the number of players
+    /// the match started with: 840 x 480 for two, 10% bigger each way for three, 20% for four. The clutter and the
+    /// start corners spread out with it (pieces keep their size); the figures, peas and their speeds don't change.
+    /// Host and phones derive it from the starting count (`State.startedWith`, `PublicView.tableSeats`) and the
+    /// layout number, so it never drifts mid-match and nothing new goes on the wire.
     public struct Arena: Hashable, Sendable {
         /// The two-player table.
-        public static let baseWidth: Double = 320
-        public static let baseHeight: Double = 400
+        public static let baseWidth: Double = 840
+        public static let baseHeight: Double = 480
         /// The two-player table (also the size for one player in tests).
         public static let standard = Arena(players: 2)
 
@@ -165,28 +190,62 @@ extension PerkDuel {
         public var center: Vec2 { Vec2(width / 2, height / 2) }
         public var bounds: AABB { AABB(min: .zero, max: Vec2(width, height)) }
 
-        /// Start spots in seat order for a round: opposite corners first, so a duel starts far apart.
+        /// Start spots in seat order for a round: opposite corners first, so a duel starts far apart (each pair
+        /// mirrors through the centre, and a left-right mirror swaps the pairs, so every layout is fair).
         public var spawns: [Vec2] { Self.baseSpawns.map { $0 * spread } }
-        static let baseSpawns: [Vec2] = [Vec2(48, 56), Vec2(272, 344), Vec2(272, 56), Vec2(48, 344)]
+        static let baseSpawns: [Vec2] = [Vec2(90, 100), Vec2(750, 380), Vec2(750, 100), Vec2(90, 380)]
+
+        /// Layout number with no clutter at all (tests only; never chosen in play).
+        static let bareLayout = -1
+
+        /// Arrangements per table theme.
+        public static let arrangements = 2
 
         /// Each layout lists half of its clutter; the rest is the same pieces mirrored through the centre, so
-        /// every layout is fair from opposite corners. Pieces exactly at the centre are not doubled.
+        /// every layout is fair from opposite corners. Pieces exactly at the centre are not doubled. Layout `n`
+        /// is theme `n / arrangements`. Every piece leaves a gap of at least two big figures or none at all, and
+        /// keeps clear of the start corners.
         static let halfLayouts: [[Obstacle]] = [
-            // Breakfast
-            [.rect(.cerealBox, 160, 200, 18, 36), .circle(.mug, 80, 150, 18), .circle(.saltShaker, 235, 112, 9)],
-            // Dinner
-            [.rect(.butterDish, 160, 200, 40, 14), .circle(.pepperMill, 100, 112, 11), .rect(.juiceCarton, 240, 150, 14, 14)],
-            // Tea time
-            [.circle(.mug, 108, 200, 20), .circle(.sugarBowl, 160, 118, 14)],
-            // Picnic
-            [.rect(.napkinHolder, 100, 172, 8, 30), .circle(.saltShaker, 200, 92, 9), .circle(.pepperMill, 160, 200, 11)],
-            // Cluttered
-            [.rect(.cerealBox, 90, 122, 30, 14), .circle(.mug, 230, 152, 16), .circle(.saltShaker, 160, 200, 10)],
+            // Breakfast table A: a cereal box in the middle, mugs, a toast rack, plate stacks.
+            [.rect(.cerealBox, 420, 240, 20, 44), .circle(.mug, 250, 140, 18), .rect(.toastRack, 240, 340, 32, 12),
+             .circle(.plateStack, 420, 80, 24), .circle(.saltShaker, 330, 250, 9), .circle(.jamJar, 140, 240, 13)],
+            // Breakfast table B: the butter dish across the middle, a teapot, a juice carton.
+            [.rect(.butterDish, 420, 240, 42, 16), .circle(.teapot, 290, 150, 22), .rect(.cerealBox, 200, 300, 16, 36),
+             .rect(.juiceCarton, 570, 90, 15, 15), .circle(.mug, 420, 380, 17), .circle(.pepperMill, 110, 220, 11)],
+            // Picnic blanket A: the basket in the middle, a flask, plates, glasses.
+            [.rect(.picnicBasket, 420, 240, 46, 28), .circle(.flask, 260, 120, 14), .circle(.plateStack, 270, 340, 24),
+             .circle(.glass, 150, 250, 11), .rect(.napkinHolder, 420, 80, 30, 8), .circle(.jug, 560, 250, 18)],
+            // Picnic blanket B: a stack of plates in the middle, two baskets, a jug.
+            [.circle(.plateStack, 420, 240, 28), .rect(.picnicBasket, 270, 170, 40, 24), .circle(.flask, 420, 100, 14),
+             .circle(.glass, 180, 320, 11), .circle(.jug, 570, 110, 18), .rect(.napkinHolder, 130, 200, 8, 28)],
+            // Birthday party A: the cake on its stand in the middle, presents, cups, plates.
+            [.circle(.cakeStand, 420, 240, 48), .rect(.giftBox, 250, 130, 24, 24), .circle(.glass, 290, 330, 11),
+             .rect(.giftBox, 150, 300, 16, 16), .circle(.plateStack, 420, 70, 22), .circle(.glass, 210, 220, 11)],
+            // Birthday party B: a present in the middle, two cakes, cups and plates.
+            [.rect(.giftBox, 420, 240, 30, 30), .circle(.cakeStand, 250, 250, 40), .circle(.glass, 420, 110, 11),
+             .circle(.glass, 330, 370, 11), .circle(.plateStack, 160, 140, 22), .rect(.giftBox, 560, 60, 18, 18)],
         ]
 
         public static var layoutCount: Int { halfLayouts.count }
 
-        public static let layoutNames = ["Breakfast", "Dinner", "Tea Time", "Picnic", "Cluttered"]
+        /// The table theme of a layout number (wrapped).
+        public static func theme(layout: Int) -> TableTheme {
+            let i = ((layout % layoutCount) + layoutCount) % layoutCount
+            return TableTheme(rawValue: i / arrangements) ?? .breakfast
+        }
+
+        /// The layout number for a theme and arrangement.
+        public static func layout(theme: TableTheme, arrangement: Int) -> Int {
+            theme.rawValue * arrangements + ((arrangement % arrangements) + arrangements) % arrangements
+        }
+
+        /// The layout for round `round` of a match whose first table is theme `firstTheme` (a seeded roll): each
+        /// round moves on to the next table, so a match visits all three. `arrangement` picks within the table.
+        public static func layout(round: Int, firstTheme: Int, arrangement: Int) -> Int {
+            let count = TableTheme.allCases.count
+            let theme = TableTheme(rawValue: (((firstTheme + max(round, 1) - 1) % count) + count) % count) ?? .breakfast
+            return layout(theme: theme, arrangement: arrangement)
+        }
 
         /// Every layout in full on the two-player table.
         private static let baseBuilt: [[Obstacle]] = halfLayouts.map { half in
@@ -216,6 +275,7 @@ extension PerkDuel {
 
         /// The clutter for a layout number (wrapped) and mirror flag.
         public func obstacles(layout: Int, mirror: Bool) -> [Obstacle] {
+            if layout == Self.bareLayout { return [] }
             let built = Self.builtBySpread[spread] ?? buildLayouts()
             let i = ((layout % built.plain.count) + built.plain.count) % built.plain.count
             return mirror ? built.flipped[i] : built.plain[i]

@@ -41,12 +41,15 @@ struct DuelOverlay: View {
                     FitsOrScrolls {
                     OverlayCard {
                         HStack {
-                            Label("Perk time", systemImage: "sparkles")
-                                .font(.title3.weight(.heavy))
-                                .fontDesign(.rounded)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Perk break").textRole(.eyebrow)
+                                Text("The others are picking")
+                                    .textRole(.cardTitle)
+                                    .foregroundStyle(AppTheme.Ink.primary)
+                            }
                             Spacer()
                             CountdownRing(remaining: view.phaseTime, total: Double(PerkDuel.Tuning.pickSteps) * PerkDuel.Tuning.dt,
-                                          size: 40)
+                                          size: 40, tint: AppTheme.Accent.terracotta)
                         }
                         Scoreboard(view: view, me: context.me, players: context.players)
                     }
@@ -60,8 +63,8 @@ struct DuelOverlay: View {
                 .transition(.scale.combined(with: .opacity))
             }
         }
-        .animation(.smooth, value: view.phase)
-        .animation(.smooth, value: context.privateView.offer)
+        .animation(AppTheme.Motion.screen, value: view.phase)
+        .animation(AppTheme.Motion.screen, value: context.privateView.offer)
     }
 }
 
@@ -83,39 +86,39 @@ struct FitsOrScrolls<Content: View>: View {
     }
 }
 
-/// A glass card centred over the table.
+/// A cream crockery card set down over the table (content is never glass).
 struct OverlayCard<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
             content
         }
-        .padding(16)
-        .frame(maxWidth: 420)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
-        .padding(.horizontal, 16)
+        .padding(AppTheme.Spacing.m)
+        .frame(maxWidth: 440)
+        .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
+        .padding(.horizontal, AppTheme.Spacing.m)
     }
 }
 
-/// "3, 2, 1" before a round, with the round number and layout name.
+/// "3, 2, 1" before a round: the chalk-edged ink numeral straight on the table (no glass), with the round and
+/// which table it is on a small cream label under it.
 struct CountdownBadge: View {
     let view: PerkDuel.PublicView
 
     var body: some View {
         let number = max(1, Int(view.phaseTime.rounded(.up)))
-        VStack(spacing: 4) {
-            Text("\(number)")
-                .font(.system(size: 72, weight: .black, design: .rounded))
-                .contentTransition(.numericText(value: Double(number)))
-            Text("Round \(view.round) · \(PerkDuel.Arena.layoutNames[view.layout % PerkDuel.Arena.layoutNames.count])")
-                .font(.headline.weight(.heavy))
-                .fontDesign(.rounded)
+        VStack(spacing: AppTheme.Spacing.xs) {
+            CountdownNumeral("\(number)")
+            Text("Round \(view.round) · \(PerkDuel.Arena.theme(layout: view.layout).name)")
+                .textRole(.chip)
+                .foregroundStyle(AppTheme.Ink.onFill)
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .padding(.vertical, AppTheme.Spacing.xxs + 2)
+                .background(KitchenPalette.chalk.color.opacity(0.92), in: .capsule)
+                .elevation(.contact)
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 14)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-        .animation(.snappy, value: number)
+        .animation(AppTheme.Motion.setDown, value: number)
         .allowsHitTesting(false)
     }
 }
@@ -137,13 +140,13 @@ struct RoundResultHeader: View {
                     .accessibilityHidden(true)
             }
             Text(title)
-                .font(.title3.weight(.heavy))
-                .fontDesign(.rounded)
+                .textRole(.displaySmall)
+                .foregroundStyle(AppTheme.Ink.primary)
         }
     }
 
     private var title: String {
-        guard let w = view.roundWinner else { return "Splat-tie in round \(view.round)!" }
+        guard let w = view.roundWinner else { return "Round \(view.round) is a tie" }
         return w == me ? "You win round \(view.round)!" : "\(name(w)) wins round \(view.round)!"
     }
 }
@@ -160,13 +163,17 @@ struct Scoreboard: View {
                 let player = players.first(where: { $0.id == f.id })
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
-                        if let player { PlayerAvatarView(player: player, size: 30) }
+                        if let player {
+                            PlayerAvatarView(player: player, size: 30)
+                                .playerMark(colorIndex: player.colorIndex, avatarSize: 30)
+                        }
                         Text(f.id == me ? "You" : (player?.name ?? "Player"))
-                            .font(.headline)
-                            .fontDesign(.rounded)
+                            .textRole(.cardTitle)
+                            .foregroundStyle(AppTheme.Ink.primary)
                             .lineLimit(1)
                         WinPips(wins: f.wins, target: view.winsToTake,
-                                color: player.map { Color(player: $0) } ?? .gray, size: 9)
+                                color: player.map { Color(adaptivePaletteIndex: $0.colorIndex) } ?? AppTheme.Ink.tertiary,
+                                size: 9)
                         Spacer(minLength: 4)
                         status(f)
                     }
@@ -185,19 +192,20 @@ struct Scoreboard: View {
             if f.isChoosing {
                 Label("Choosing", systemImage: "ellipsis")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .symbolEffect(.pulse)
             } else if let p = f.picked {
                 Label(p.title, systemImage: "checkmark.circle.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(AppTheme.Accent.sage)
                     .lineLimit(1)
             } else if f.id == view.roundWinner {
                 Label("Round winner", systemImage: "flag.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
             }
         } else if f.id == view.roundWinner {
-            Image(systemName: "flag.fill").foregroundStyle(.orange)
+            Image(systemName: "flag.fill").foregroundStyle(AppTheme.Accent.terracotta)
         }
     }
 }
@@ -222,9 +230,11 @@ struct PerkChips: View {
                         Text(item.count > 1 ? "\(item.perk.title) x\(item.count)" : item.perk.title)
                     }
                     .font(.caption2.weight(.bold))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
-                    .background(Capsule().fill(Color.secondary.opacity(0.15)))
+                    .background(Capsule().fill(AppTheme.Surface.oat))
                     .overlay {
                         if item.perk.rarity >= .rare {
                             Capsule().strokeBorder(PerkStyle.rarityColor(item.perk.rarity), lineWidth: 1.5)
@@ -274,12 +284,12 @@ struct PerkPickPanel: View {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(picksLeft > 1 ? "Pick \(picksLeft)" : (compact ? "Pick 1 more" : "Pick a perk"))
-                        .font(.title3.weight(.black))
-                        .fontDesign(.rounded)
+                        .textRole(.displaySmall)
+                        .foregroundStyle(AppTheme.Ink.primary)
                         .contentTransition(.numericText())
                     Text(compact ? "Your Rain Check came in." : "It lasts for the rest of the match.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                 }
                 .fixedSize()
                 if let mine, !mine.perks.isEmpty {
@@ -298,10 +308,10 @@ struct PerkPickPanel: View {
             }
             .frame(maxHeight: .infinity)
         }
-        .padding(12)
+        .padding(AppTheme.Spacing.s)
         .frame(maxWidth: 760)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-        .padding(.horizontal, 12)
+        .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
+        .padding(.horizontal, AppTheme.Spacing.s)
         .sensoryFeedback(.success, trigger: chosen)
         .onChange(of: offer) { _, _ in chosen = nil }
     }
@@ -325,13 +335,12 @@ struct PerkPickPanel: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(picksLeft > 1 ? "Pick \(picksLeft)" : (compact ? "Pick 1 more" : "Pick a perk"))
-                        .font(.title2.weight(.black))
-                        .fontDesign(.rounded)
+                        .textRole(.display)
+                        .foregroundStyle(AppTheme.Ink.primary)
                         .contentTransition(.numericText())
                     Text(compact ? "Your Rain Check came in. Perks last for the rest of the match."
                                  : "It lasts for the rest of the match.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .textRole(.secondary)
                 }
                 Spacer()
                 CountdownRing(remaining: view.phaseTime, total: Double(PerkDuel.Tuning.pickSteps) * PerkDuel.Tuning.dt,
@@ -343,17 +352,16 @@ struct PerkPickPanel: View {
             if let mine, !mine.perks.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Your perks")
-                        .font(.caption.weight(.heavy))
-                        .foregroundStyle(.secondary)
+                        .textRole(.eyebrow)
                     PerkChips(perks: mine.perks)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(compact ? 12 : 16)
+        .padding(compact ? AppTheme.Spacing.s : AppTheme.Spacing.m)
         .frame(maxWidth: 440)
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-        .padding(.horizontal, 12)
+        .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
+        .padding(.horizontal, AppTheme.Spacing.s)
         .sensoryFeedback(.success, trigger: chosen)
         .onChange(of: offer) { _, _ in chosen = nil }
     }
@@ -372,19 +380,20 @@ struct MatchOverCard: View {
                 if let w = view.matchWinner, let player = players.first(where: { $0.id == w }) {
                     HStack(spacing: 12) {
                         PlayerAvatarView(player: player, size: 64, isHighlighted: true)
+                            .playerMark(colorIndex: player.colorIndex, avatarSize: 64)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(w == me ? "You take the table!" : "\(player.name) takes the table!")
-                                .font(.title2.weight(.black))
-                                .fontDesign(.rounded)
+                            Text(w == me ? "You take the table" : "\(player.name) takes the table")
+                                .textRole(.display)
+                                .foregroundStyle(AppTheme.Ink.primary)
                             Label("\(view.fighter(w)?.wins ?? view.winsToTake) round wins", systemImage: "trophy.fill")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AppTheme.Ink.secondary)
                         }
                     }
                 } else {
                     Text("Match over")
-                        .font(.title2.weight(.black))
-                        .fontDesign(.rounded)
+                        .textRole(.display)
+                        .foregroundStyle(AppTheme.Ink.primary)
                 }
                 Scoreboard(view: view, me: me, players: players)
             }

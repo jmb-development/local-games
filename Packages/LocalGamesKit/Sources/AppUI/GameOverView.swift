@@ -13,6 +13,9 @@ struct GameOverView: View {
     let result: GameResult
     @State private var confirmingLeave = false
     @State private var appeared = false
+    /// How many standings rows have landed (from last place up).
+    @State private var revealed = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var host: HostSession? { session as? HostSession }
     /// The level/record change, for a vs-computer match of this game.
@@ -26,45 +29,46 @@ struct GameOverView: View {
         let roster = model.rosterForStandings(lobby: session.lobby.players)
         let rows = StandingsFormatter.rows(for: result, players: roster, me: session.me.id)
         let iWon = rows.contains { $0.isMe && $0.isWinner }
+        let hasWinner = rows.contains { $0.isWinner } && rows.count > 1
         ScrollView {
-            VStack(spacing: 20) {
-                Image(systemName: game.info.symbol)
-                    .font(.system(size: 52, weight: .semibold))
-                    .foregroundStyle(AppTheme.color(for: game.info).gradient)
-                    .accessibilityHidden(true)
-                Text(StandingsFormatter.headline(for: result, players: roster, rows: rows))
-                    .font(.largeTitle.weight(.heavy))
-                    .fontDesign(.rounded)
-                    .multilineTextAlignment(.center)
-                if let summary = StandingsFormatter.subtitle(rows) {
-                    Text(summary)
-                        .font(.title3.weight(.semibold))
-                        .fontDesign(.rounded)
-                        .foregroundStyle(.secondary)
-                }
+            VStack(spacing: AppTheme.Spacing.l) {
+                headlineCard(roster: roster, rows: rows, hasWinner: hasWinner)
                 if let outcome = computerOutcome {
                     ComputerOutcomeCard(outcome: outcome)
                         .frame(maxWidth: 420)
                 }
                 if rows.count >= 3 {
                     let podium = StandingsFormatter.podium(rows)
-                    PodiumView(rows: podium)
+                    PodiumView(rows: podium, isShown: { isShown($0, in: rows) })
                         .padding(.top, AppTheme.Spacing.xs)
                     let onPodium = Set(podium.map(\.id))
                     VStack(spacing: AppTheme.Spacing.xs) {
-                        ForEach(rows.filter { !onPodium.contains($0.id) }) { row in StandingRowView(row: row) }
+                        ForEach(rows.filter { !onPodium.contains($0.id) }) { row in
+                            StandingRowView(row: row)
+                                .landing(isShown(row, in: rows))
+                        }
                     }
+                    .frame(maxWidth: 520)
                 } else {
                     VStack(spacing: AppTheme.Spacing.xs) {
-                        ForEach(rows) { row in StandingRowView(row: row) }
+                        ForEach(rows) { row in
+                            StandingRowView(row: row)
+                                .landing(isShown(row, in: rows))
+                        }
                     }
+                    .frame(maxWidth: 520)
                 }
             }
             .padding(AppTheme.Spacing.l)
         }
         .background { AppBackground() }
         .overlay {
-            if iWon { ConfettiView(seed: UInt64(truncatingIfNeeded: result.headline.count &+ rows.count)) }
+            if iWon && revealed >= rows.count {
+                let me = rows.first { $0.isMe }
+                ConfettiView(count: 24, seed: UInt64(truncatingIfNeeded: result.headline.count &+ rows.count),
+                             colors: [Color(paletteIndex: me?.colorIndex ?? 0), AppTheme.Accent.butter,
+                                      KitchenPalette.chalk.color])
+            }
         }
         .navigationTitle("Results")
         .navigationBarTitleDisplayMode(.inline)
@@ -82,6 +86,64 @@ struct GameOverView: View {
         }
         .sensoryFeedback(iWon ? SensoryFeedback.success : SensoryFeedback.impact(weight: .medium), trigger: appeared)
         .onAppear { appeared = true }
+        // Standings land last place first, the winner last, 150 ms apart (all at once under Reduce Motion).
+        .task(id: rows.count) { await reveal(count: rows.count) }
+    }
+
+    /// The serif result line on a cream card, with a butter rim when someone won.
+    private func headlineCard(roster: [PlayerInfo], rows: [StandingRow], hasWinner: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
+        return VStack(spacing: AppTheme.Spacing.s) {
+            SaucerTile(systemImage: game.info.symbol, tint: AppTheme.color(for: game.info), size: 64)
+            VStack(spacing: AppTheme.Spacing.xxs) {
+                Text(game.info.title).textRole(.eyebrow)
+                Text(StandingsFormatter.headline(for: result, players: roster, rows: rows))
+                    .textRole(.displayLarge)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                if let summary = StandingsFormatter.subtitle(rows) {
+                    Text(summary)
+                        .font(.title3.weight(.semibold))
+                        .fontDesign(.rounded)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+        }
+        .padding(.horizontal, AppTheme.Spacing.l)
+        .padding(.vertical, AppTheme.Spacing.l)
+        .frame(maxWidth: 520)
+        .background(AppTheme.Surface.card, in: shape)
+        .overlay(alignment: .top) {
+            if hasWinner {
+                Rectangle().fill(AppTheme.Accent.butter).frame(height: 6).accessibilityHidden(true)
+            }
+        }
+        .clipShape(shape)
+        .glazeFinish(shape)
+        .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+        .elevation(.resting)
+    }
+
+    /// True once `row` has landed. Rows land from the bottom of the standings up.
+    private func isShown(_ row: StandingRow, in rows: [StandingRow]) -> Bool {
+        guard let index = rows.firstIndex(where: { $0.id == row.id }) else { return true }
+        return rows.count - 1 - index < revealed
+    }
+
+    private func reveal(count: Int) async {
+        if reduceMotion || revealed >= count {
+            revealed = count
+            return
+        }
+        // A beat for the headline, then each row.
+        try? await Task.sleep(for: .milliseconds(250))
+        while revealed < count {
+            if Task.isCancelled { revealed = count; return }
+            withAnimation(AppTheme.Motion.setDown) { revealed += 1 }
+            try? await Task.sleep(for: .milliseconds(150))
+        }
     }
 
     /// Same wording as leaving mid-game, so the two dialogs match.
@@ -103,7 +165,8 @@ struct GameOverView: View {
                 if let reason = host.startBlockedReason {
                     Text(reason)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .multilineTextAlignment(.center)
                 }
                 GlassEffectContainer(spacing: AppTheme.Spacing.s) {
                     // Side by side when both labels fit on one line, stacked otherwise (small phones, big text).
@@ -116,19 +179,9 @@ struct GameOverView: View {
             .padding(.horizontal, AppTheme.Spacing.gutter)
             .padding(.vertical, AppTheme.Spacing.xs)
         } else {
-            HStack(spacing: AppTheme.Spacing.s) {
-                ProgressView()
-                Text("Waiting for \(session.lobby.host?.name ?? "the host") to start the next round\u{2026}")
-                    .font(.subheadline.weight(.semibold))
-                    .fontDesign(.rounded)
-                    .multilineTextAlignment(.leading)
-            }
-            .padding(.horizontal, AppTheme.Spacing.l)
-            .padding(.vertical, AppTheme.Spacing.s)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.horizontal, AppTheme.Spacing.gutter)
-            .padding(.vertical, AppTheme.Spacing.xs)
+            WaitingCapsule(text: "Waiting for \(session.lobby.host?.name ?? "the host") to start the next round\u{2026}")
+                .padding(.horizontal, AppTheme.Spacing.gutter)
+                .padding(.vertical, AppTheme.Spacing.xs)
         }
     }
 
@@ -140,7 +193,7 @@ struct GameOverView: View {
             Label(host.isVsComputer ? "Rematch" : "Play again", systemImage: "arrow.clockwise")
                 .fixedSize()
         }
-        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
+        .buttonStyle(.bigPrimary)
         .disabled(!host.canStart)
         if isSolo {
             Button {
@@ -162,48 +215,67 @@ struct GameOverView: View {
     }
 }
 
-/// Top three on blocks of different heights: 2nd, 1st, 3rd from left to right.
+/// Top three on cream blocks of different heights (2nd, 1st, 3rd from left to right), each with a rim band in the
+/// player's colour and their mark, so the order reads without colour.
 private struct PodiumView: View {
     let rows: [StandingRow]
+    let isShown: (StandingRow) -> Bool
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 10) {
+        HStack(alignment: .bottom, spacing: AppTheme.Spacing.xs) {
             ForEach(rows) { row in
                 VStack(spacing: 6) {
                     PlayerAvatarView(player: row.playerInfo, size: row.rank == 1 ? 72 : 56, isHighlighted: row.rank == 1)
-                    Text(row.name)
+                        .playerMark(colorIndex: row.colorIndex, avatarSize: row.rank == 1 ? 72 : 56)
+                    Text(row.isMe ? "\(row.name) (you)" : row.name)
                         .font(.subheadline.weight(.bold))
                         .fontDesign(.rounded)
+                        .foregroundStyle(AppTheme.Ink.primary)
                         .lineLimit(1)
-                    // The game's own line ("1:42.3", "3 bonk-offs") so the podium says why, not just who.
+                        .minimumScaleFactor(0.8)
+                    // The game's own line ("1:42.3", "3 knock-outs") so the podium says why, not just who.
                     if let detail = row.detail {
                         Text(detail)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.Ink.secondary)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
                             .minimumScaleFactor(0.8)
                     }
-                    VStack(spacing: 2) {
-                        if let medal = row.medal {
-                            MedalView(medal, size: 30)
-                        } else {
-                            Text(row.rankText).font(.title.weight(.bold)).fontDesign(.rounded)
-                        }
-                        if let score = row.scoreText {
-                            Text(score).font(.caption.weight(.bold)).monospacedDigit()
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: blockHeight(row.rank))
-                    .background(Color(paletteIndex: row.colorIndex).gradient.opacity(0.35),
-                                in: .rect(topLeadingRadius: AppTheme.Radius.small, topTrailingRadius: AppTheme.Radius.small))
+                    block(row)
                 }
                 .frame(maxWidth: .infinity)
+                .landing(isShown(row))
                 .accessibilityElement(children: .combine)
             }
         }
         .frame(maxWidth: 420)
+    }
+
+    private func block(_ row: StandingRow) -> some View {
+        let shape = UnevenRoundedRectangle(topLeadingRadius: AppTheme.Radius.small, topTrailingRadius: AppTheme.Radius.small,
+                                           style: .continuous)
+        return VStack(spacing: 2) {
+            if let medal = row.medal {
+                MedalView(medal, size: 30)
+            } else {
+                Text(row.rankText).textRole(.hudNumeral).foregroundStyle(AppTheme.Ink.primary)
+            }
+            if let score = row.scoreText {
+                Text(score)
+                    .textRole(.badge)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: blockHeight(row.rank))
+        .background(row.rank == 1 ? AppTheme.Surface.raised : AppTheme.Surface.card, in: shape)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Color(adaptivePaletteIndex: row.colorIndex)).frame(height: 4).accessibilityHidden(true)
+        }
+        .clipShape(shape)
+        .overlay { shape.stroke(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+        .elevation(.resting)
     }
 
     private func blockHeight(_ rank: Int) -> CGFloat {
@@ -215,49 +287,58 @@ private struct PodiumView: View {
     }
 }
 
-/// One line of the full standings.
+/// One line of the full standings: a cream tile; this player's own row gets the 2 pt outline in their colour.
 private struct StandingRowView: View {
     let row: StandingRow
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: AppTheme.Spacing.s) {
             Text(row.rankText)
-                .font(.headline)
+                .font(.headline.weight(.bold))
+                .fontDesign(.rounded)
                 .monospacedDigit()
-                .frame(minWidth: 44, alignment: .leading)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .frame(minWidth: 40, alignment: .leading)
             PlayerAvatarView(player: row.playerInfo, size: 40)
+                .playerMark(colorIndex: row.colorIndex, avatarSize: 40)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(row.isMe ? "\(row.name) (you)" : row.name)
-                        .font(.headline)
-                        .fontDesign(.rounded)
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
                     if row.isBot {
                         Image(systemName: "cpu")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.Ink.secondary)
                             .accessibilityLabel(Text("Computer player"))
                     }
                 }
                 if let detail = row.detail {
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(detail).font(.subheadline).foregroundStyle(AppTheme.Ink.secondary)
                 }
             }
             Spacer(minLength: 0)
             if let score = row.scoreText {
-                Text(score).font(.headline).monospacedDigit()
+                Text(score)
+                    .font(.headline.weight(.bold))
+                    .fontDesign(.rounded)
+                    .monospacedDigit()
+                    .foregroundStyle(AppTheme.Ink.primary)
             }
         }
         .padding(AppTheme.Spacing.s)
-        // A solid tinted panel (content, not a control), stronger for this player's own row.
-        .background {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
-                .fill(Color(.secondarySystemGroupedBackground))
-                .overlay {
-                    RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
-                        .fill(Color(paletteIndex: row.colorIndex).opacity(row.isMe ? 0.25 : 0.08))
-                }
-        }
+        .cardSurface(radius: AppTheme.Radius.tile, raised: row.isMe)
+        .selectionOutline(row.isMe ? Color(buttonPaletteIndex: row.colorIndex) : nil, radius: AppTheme.Radius.tile)
+        .padding(.horizontal, AppTheme.Spacing.xxs)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private extension View {
+    /// Hidden and 12 pt low until `shown`, then set down in place.
+    func landing(_ shown: Bool) -> some View {
+        opacity(shown ? 1 : 0)
+            .offset(y: shown ? 0 : AppTheme.Motion.entranceRise)
     }
 }
 #endif

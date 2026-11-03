@@ -16,6 +16,7 @@ struct LobbyView: View {
     /// The host has been alone for a while: offer Local Network help (a denied permission is silent).
     @State private var aloneForAWhile = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How long a host waits alone before the lobby suggests the Local Network setting.
     static let aloneHelpDelay: Duration = .seconds(20)
@@ -30,51 +31,56 @@ struct LobbyView: View {
                 Section {
                     SharePlayBadge()
                         .frame(maxWidth: .infinity)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
             }
             if let host, let error = host.transport.lastError {
                 Section {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline.weight(.semibold))
+                    InfoCard(systemImage: "exclamationmark.triangle.fill", tint: AppTheme.Accent.tomato, title: error)
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
             }
             if waitingForFriends, aloneForAWhile {
                 Section {
                     LocalNetworkHelpCard(title: "Friends can't find your game?")
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
             }
             Section {
                 gameRow
+                    .shellListRow(horizontal: AppTheme.Spacing.xxs)
             } header: {
-                Text("Game")
+                EyebrowHeader("Game")
             }
             Section {
                 ForEach(lobby.players) { player in
                     playerRow(player)
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
+                        .transition(.opacity.combined(with: .offset(y: 12)))
+                }
+                ForEach(0..<openSeats, id: \.self) { i in
+                    EmptySeatWell(text: i == 0 ? openSeatText : "Open seat", waiting: i == 0)
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
                 if let host, canOfferBots(host) {
                     addBotMenu(host)
-                }
-                if waitingForFriends {
-                    WaitingForFriendsRow()
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
             } header: {
-                Text(LobbyText.playerCount(lobby, game: session.selectedGame?.info))
+                EyebrowHeader(LobbyText.playerCount(lobby, game: session.selectedGame?.info))
             } footer: {
-                if host != nil && lobby.players.count < lobby.maxPlayers && model.isOnSharePlay {
-                    Text("Everyone on the call can join from the SharePlay prompt, or by tapping SharePlay at the top of FaceTime.")
-                } else if host != nil && lobby.players.count < lobby.maxPlayers {
-                    Text("Friends nearby can tap Join and pick \u{201C}\(lobby.sessionName)\u{201D}.")
+                if let invite = inviteSteps {
+                    InviteHint(steps: invite)
+                        .padding(.top, AppTheme.Spacing.xs)
                 }
             }
         }
+        .listStyle(.insetGrouped)
+        .listSectionSpacing(AppTheme.Spacing.m)
+        .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         .background { AppBackground() }
-        .animation(.snappy, value: lobby.players)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: lobby.players)
         .navigationTitle(lobby.sessionName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -133,6 +139,28 @@ struct LobbyView: View {
     /// The host is the only person here, nearby (not on a FaceTime call), in a lobby others can join.
     private var waitingForFriends: Bool {
         host != nil && !model.isOnSharePlay && lobby.maxPlayers > 1 && humanCount == 1 && host?.isVsComputer != true
+    }
+
+    /// Empty seats to draw: the players the chosen game still needs, or one while the host waits alone.
+    private var openSeats: Int {
+        guard !lobby.isGameInProgress, host?.isVsComputer != true else { return 0 }
+        let missing = max(0, (session.selectedGame?.info.minPlayers ?? 0) - lobby.players.count)
+        let seats = max(missing, waitingForFriends ? 1 : 0)
+        return min(seats, max(0, lobby.maxPlayers - lobby.players.count), 4)
+    }
+
+    private var openSeatText: String {
+        waitingForFriends || host != nil ? "Waiting for friends to join\u{2026}" : "Waiting for more players\u{2026}"
+    }
+
+    /// For the host while seats are free: how the others get in.
+    private var inviteSteps: [String]? {
+        guard host != nil, host?.isVsComputer != true, lobby.players.count < lobby.maxPlayers else { return nil }
+        if model.isOnSharePlay {
+            return ["Everyone on the call can join from the SharePlay prompt, or by tapping SharePlay at the top of FaceTime."]
+        }
+        return ["Friends nearby open KTG and tap Join.",
+                "They pick \u{201C}\(lobby.sessionName)\u{201D} from the list."]
     }
 
     @ViewBuilder
@@ -199,64 +227,78 @@ struct LobbyView: View {
                 Button(row.title, systemImage: row.symbol) { host.addBot(skill: row.skill) }
             }
         } label: {
-            Label("Add computer player", systemImage: "cpu")
-                .font(.headline)
-                .fontDesign(.rounded)
-                .frame(minHeight: 44)
+            HStack(spacing: AppTheme.Spacing.s) {
+                Image(systemName: "cpu")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 44, height: 44)
+                    .background(AppTheme.Surface.card.opacity(0.6), in: .circle)
+                Text("Add computer player")
+                    .font(.subheadline.weight(.semibold))
+                Spacer(minLength: 0)
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.bold))
+            }
+            .foregroundStyle(AppTheme.Ink.primary)
+            .padding(AppTheme.Spacing.s)
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+            .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
         }
+        .buttonStyle(.pressable)
     }
 
     @ViewBuilder
     private var gameRow: some View {
         if let game = session.selectedGame {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                HStack(spacing: AppTheme.Spacing.s) {
-                    Image(systemName: game.info.symbol)
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(AppTheme.color(for: game.info).gradient)
-                        .frame(width: 60, height: 60)
-                        .background(AppTheme.color(for: game.info).gradient.opacity(0.25),
-                                    in: .rect(cornerRadius: AppTheme.Radius.small))
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(game.info.title).font(.headline).fontDesign(.rounded)
-                        Text(game.info.tagline).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                        InfoPill(text: game.info.playersText, systemImage: "person.2.fill")
-                    }
-                    Spacer(minLength: 0)
-                }
-                GlassEffectContainer(spacing: AppTheme.Spacing.xs) {
-                    // One line normally; stacked at accessibility text sizes so labels never break.
-                    let layout = dynamicTypeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xs))
-                        : AnyLayout(HStackLayout(spacing: AppTheme.Spacing.xs))
-                    layout { gameButtons(game) }
-                        .labelStyle(.titleAndIcon)
-                        .controlSize(.large)
-                        .font(.subheadline.weight(.semibold))
-                        .fontDesign(.rounded)
-                        .lineLimit(1)
-                }
+                GameSummaryRow(info: game.info, saucerSize: 56)
+                // One line normally; stacked at accessibility text sizes so labels never break.
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xs))
+                    : AnyLayout(HStackLayout(spacing: AppTheme.Spacing.xs))
+                layout { gameButtons(game) }
+                    .labelStyle(.titleAndIcon)
+                    .lineLimit(1)
             }
-            .padding(.vertical, 4)
+            .padding(AppTheme.Spacing.s)
+            .cardSurface(radius: AppTheme.Radius.tile)
+            .id(game.id)
+            .transition(.opacity.combined(with: .offset(y: 8)))
         } else if host != nil {
             // The big button at the bottom is the one way to pick; this row just says where things stand.
-            Label("No game yet", systemImage: "square.grid.2x2")
-                .foregroundStyle(.secondary)
+            emptyGame(text: "No game yet. Choose one below.", symbol: "square.grid.2x2")
         } else {
-            Label("\(hostName) is choosing a game\u{2026}", systemImage: "hourglass")
-                .foregroundStyle(.secondary)
+            emptyGame(text: "\(hostName) is choosing a game\u{2026}", symbol: "hourglass")
         }
+    }
+
+    private func emptyGame(text: String, symbol: String) -> some View {
+        HStack(spacing: AppTheme.Spacing.s) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .symbolEffect(.pulse, options: .repeating, isActive: host == nil && !reduceMotion)
+                .frame(width: 56, height: 56)
+                .background(AppTheme.Surface.card.opacity(0.6), in: .circle)
+            Text(text)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(AppTheme.Spacing.s)
+        .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private func gameButtons(_ game: AnyGame) -> some View {
         Button("How to play", systemImage: "questionmark.circle") { showingRules = true }
-            .buttonStyle(.glass)
+            .buttonStyle(.capsuleSecondary)
             .fixedSize(horizontal: true, vertical: false)
         if host != nil {
             Button("Change", systemImage: "arrow.left.arrow.right") { pickingGame = true }
-                .buttonStyle(.glass)
+                .buttonStyle(.capsuleSecondary)
                 .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel(Text("Change game"))
         }
@@ -272,13 +314,17 @@ struct LobbyView: View {
                     } label: {
                         Label("Choose a game", systemImage: "square.grid.2x2")
                     }
-                    .buttonStyle(.bigPrimary(tint: AppTheme.accent))
+                    .buttonStyle(.bigPrimary)
                 } else {
+                    // The reason sits above the button, never inside it.
                     if let reason = host.startBlockedReason {
                         Text(reason)
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.Ink.secondary)
                             .multilineTextAlignment(.center)
+                            .padding(.horizontal, AppTheme.Spacing.s)
+                            .padding(.vertical, AppTheme.Spacing.xxs)
+                            .background(AppTheme.Surface.base.opacity(0.9), in: .capsule)
                             .id(reason)
                             .transition(.opacity)
                     }
@@ -287,26 +333,17 @@ struct LobbyView: View {
                     } label: {
                         Label("Start", systemImage: "play.fill")
                     }
-                    .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
+                    .buttonStyle(.bigPrimary)
                     .disabled(!host.canStart)
                 }
             } else {
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(LobbyText.clientWaiting(lobby, game: session.selectedGame?.info))
-                        .font(.subheadline.weight(.semibold))
-                        .fontDesign(.rounded)
-                        .multilineTextAlignment(.leading)
-                }
-                .padding(.horizontal, AppTheme.Spacing.l)
-                .padding(.vertical, AppTheme.Spacing.s)
-                .frame(maxWidth: .infinity, minHeight: 56)
-                .glassEffect(.regular, in: .capsule)
+                WaitingCapsule(text: LobbyText.clientWaiting(lobby, game: session.selectedGame?.info))
             }
         }
-        .animation(.snappy, value: host?.startBlockedReason)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: host?.startBlockedReason)
         .padding(.horizontal, AppTheme.Spacing.gutter)
         .padding(.vertical, AppTheme.Spacing.xs)
+        .sensoryFeedback(trigger: host?.canStart == true) { old, new in !old && new ? SensoryFeedback.selection : nil }
     }
 }
 
@@ -318,20 +355,26 @@ private struct SkillOption: Identifiable {
     var id: String { title }
 }
 
-/// Shown while the host waits alone nearby: a small radar and a plain line.
-private struct WaitingForFriendsRow: View {
+/// Under the players, for the host: the steps the others follow to get in.
+private struct InviteHint: View {
+    let steps: [String]
+
     var body: some View {
-        HStack(spacing: AppTheme.Spacing.s) {
-            RadarView()
-                .scaleEffect(0.3)
-                .frame(width: 66, height: 66)
-            Text("Waiting for friends to join\u{2026}")
-                .font(.subheadline.weight(.semibold))
-                .fontDesign(.rounded)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            Text("How friends join").textRole(.eyebrow)
+            if steps.count == 1 {
+                Text(steps[0])
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                    StepRow(number: i + 1, text: step)
+                }
+            }
         }
-        .accessibilityElement(children: .combine)
+        .textCase(nil)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -351,29 +394,58 @@ private struct LobbyPlayerRow: View {
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
-            PlayerAvatarView(player: player, size: 48)
+            PlayerAvatarView(player: player, size: 44)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: 44)
             VStack(alignment: .leading, spacing: 2) {
-                Text(player.name).font(.headline).fontDesign(.rounded)
-                if isMe { Text("You").font(.caption.weight(.semibold)).foregroundStyle(Color(player: player)) }
-                if player.isBot {
-                    Text(skillOptions.isEmpty ? (skillLabel.map { "Computer \u{00B7} \($0)" } ?? "Computer") : "Computer")
+                HStack(spacing: AppTheme.Spacing.xxs) {
+                    Text(player.name)
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .lineLimit(1)
+                    if isHost {
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(AppTheme.Accent.butter)
+                            .frame(width: 20, height: 20)
+                            .background(AppTheme.Ink.onFill, in: .circle)
+                            .accessibilityLabel(Text("Host"))
+                    }
+                }
+                if let caption {
+                    Text(caption)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                 }
             }
             Spacer(minLength: 0)
             if player.isBot, !skillOptions.isEmpty {
                 skillMenu
             }
-            if isHost {
-                Image(systemName: "crown.fill")
-                    .foregroundStyle(Color(paletteIndex: 3))
-                    .font(.title3)
-                    .accessibilityLabel(Text("Host"))
+            if isMe {
+                Text("You")
+                    .textRole(.badge)
+                    .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: player.colorIndex))
+                    .padding(.horizontal, AppTheme.Spacing.xs)
+                    .padding(.vertical, 3)
+                    .background(Color(buttonPaletteIndex: player.colorIndex), in: .capsule)
             }
         }
-        .padding(.vertical, 4)
+        .padding(AppTheme.Spacing.s)
+        .cardSurface(radius: AppTheme.Radius.tile, elevation: nil)
+        .selectionOutline(isMe ? Color(buttonPaletteIndex: player.colorIndex) : nil, radius: AppTheme.Radius.tile)
         .accessibilityElement(children: skillOptions.isEmpty ? .combine : .contain)
+    }
+
+    /// "Host", "Computer · Hard", "Computer" (the host has the difficulty menu instead), with the colour name.
+    private var caption: String? {
+        var parts: [String] = []
+        if player.isBot {
+            parts.append(skillOptions.isEmpty ? (skillLabel.map { "Computer \u{00B7} \($0)" } ?? "Computer") : "Computer")
+        } else if isHost {
+            parts.append("Host")
+        }
+        parts.append(PlayerTint.name(forIndex: player.colorIndex))
+        return parts.joined(separator: " \u{00B7} ")
     }
 
     private var skillMenu: some View {
@@ -392,14 +464,18 @@ private struct LobbyPlayerRow: View {
                     .font(.caption.weight(.bold))
                     .imageScale(.small)
             }
-            .font(.subheadline.weight(.semibold))
-            .fontDesign(.rounded)
+            .textRole(.chip)
+            .foregroundStyle(AppTheme.Ink.primary)
             .lineLimit(1)
-            .frame(minHeight: 32)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .frame(minHeight: 36)
+            .background(AppTheme.Surface.oat, in: .capsule)
+            // 36 pt capsule, 44 pt hit area.
+            .padding(.vertical, AppTheme.Spacing.xxs)
+            .contentShape(.rect)
         }
         .menuStyle(.button)
-        .buttonStyle(.glass)
-        .controlSize(.regular)
+        .buttonStyle(.pressable)
         .fixedSize()
         .accessibilityLabel(Text("Difficulty, \(skillLabel ?? "Medium")"))
     }
@@ -417,29 +493,46 @@ struct GamePickerSheet: View {
     var body: some View {
         NavigationStack {
             List(games) { game in
+                let problem = game.info.playerCountProblem(playerCount)
+                let selected = game.id == selectedID
                 Button {
                     onSelect(game.id)
                     dismiss()
                 } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: game.info.symbol)
-                            .font(.system(size: 26, weight: .semibold))
-                            .foregroundStyle(AppTheme.color(for: game.info))
-                            .frame(width: 40)
+                    HStack(spacing: AppTheme.Spacing.s) {
+                        SaucerTile(systemImage: game.info.symbol, tint: AppTheme.color(for: game.info), size: 44)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(game.info.title).font(.headline).fontDesign(.rounded).foregroundStyle(Color.primary)
-                            Text(game.info.playerCountProblem(playerCount) ?? game.info.playersText)
-                                .font(.subheadline)
-                                .foregroundStyle(game.info.playerCountProblem(playerCount) == nil ? Color.secondary : Color.orange)
+                            Text(game.info.title)
+                                .textRole(.cardTitle)
+                                .foregroundStyle(AppTheme.Ink.primary)
+                            Label {
+                                Text(problem ?? game.info.playersText)
+                            } icon: {
+                                Image(systemName: problem == nil ? "person.2.fill" : "person.badge.clock")
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(problem == nil ? AppTheme.Ink.secondary : AppTheme.Accent.terracotta)
                         }
                         Spacer(minLength: 0)
-                        if game.id == selectedID {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(AppTheme.accent).font(.title2)
+                        if selected {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(AppTheme.Accent.terracotta)
+                                .accessibilityHidden(true)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(AppTheme.Spacing.s)
+                    .cardSurface(radius: AppTheme.Radius.tile, raised: selected, elevation: nil)
+                    .selectionOutline(selected ? AppTheme.Accent.terracotta : nil, radius: AppTheme.Radius.tile)
+                    .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
                 }
+                .buttonStyle(.pressable)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .shellListRow()
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background { AppBackground() }
             .navigationTitle("Pick a game")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -449,6 +542,7 @@ struct GamePickerSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 #endif

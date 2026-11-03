@@ -55,7 +55,7 @@ struct RaceHUD: View {
                     .transition(.opacity)
             }
             if let hitToast {
-                HitToast(hit: hitToast, players: context.players, me: context.me)
+                HitToast(hit: hitToast, players: context.players, me: context.me, tint: tint)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .id(hitToast.id)
             }
@@ -66,7 +66,7 @@ struct RaceHUD: View {
                     .foregroundStyle(onTint)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
-                    .glassEffect(.regular.tint(tint.opacity(0.8)), in: .capsule)
+                    .hudGlass(tint: tint.opacity(0.85))
                     .transition(.scale.combined(with: .opacity))
                     .id(flashID)
             }
@@ -141,11 +141,8 @@ struct RaceHUD: View {
         if view.phase == .countdown {
             CountdownNumber(seconds: Int(view.countdown.rounded(.up)))
         } else if view.phase == .racing, view.raceTime < 1, mine?.isFinished == false {
-            Text("GO!")
-                .font(.system(size: 96, weight: .black, design: .rounded))
-                .foregroundStyle(Color(paletteIndex: 2))
-                .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-                .transition(.scale(scale: 1.6).combined(with: .opacity))
+            CountdownNumeral("Go")
+                .transition(.scale(scale: 1.3).combined(with: .opacity))
         } else if let mine, let time = mine.finishTime {
             let othersRacing = view.cars.contains(where: { !$0.isFinished })
             let ahead = view.cars.first { $0.place == mine.place - 1 }?.finishTime
@@ -172,20 +169,27 @@ private struct HintBubble: View {
     let hint: RaceHint
 
     var body: some View {
-        let index = hint == .wrongWay ? 0 : 3
-        Label(hint.text, systemImage: hint.symbol)
+        // Wrong way is the one urgent hint: tomato glass with a white label. Off-road coaching stays untinted.
+        let urgent = hint == .wrongWay
+        Label {
+            Text(hint.text)
+        } icon: {
+            Image(systemName: hint.symbol)
+                .foregroundStyle(urgent ? AppTheme.Label.onTomato : AppTheme.Accent.terracotta)
+        }
             .font(.headline)
             .fontDesign(.rounded)
-            .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: index))
+            .foregroundStyle(urgent ? AppTheme.Label.onTomato : AppTheme.Ink.primary)
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .glassEffect(.regular.tint(Color(buttonPaletteIndex: index).opacity(0.85)), in: .capsule)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, AppTheme.Spacing.m)
+            .padding(.vertical, AppTheme.Spacing.xs)
+            .hudGlass(tint: urgent ? AppTheme.Accent.tomato.opacity(0.85) : nil)
+            .padding(.horizontal, AppTheme.Spacing.m)
     }
 }
 
-/// Lap, place and race time in a glass panel. "Hurry!" ring once someone has finished.
+/// My place (big, heavy rounded), then "LAP 2 / 3" over the race time, on one glass panel. In a time trial, the
+/// best lap instead of a place. A "Hurry!" ring once someone has finished.
 private struct StatusPanel: View {
     let view: Racing.PublicView
     let mine: Racing.CarView?
@@ -194,37 +198,49 @@ private struct StatusPanel: View {
     let bestLap: Double?
 
     var body: some View {
-        HStack(spacing: 12) {
-            stat("LAP", "\(min((mine?.lap ?? 0) + 1, view.laps))/\(view.laps)", rolls: true)
-            if !isSolo, let mine { stat("PLACE", RaceFormat.ordinal(mine.place), rolls: true) }
-            // Whole seconds, swapped plainly: hundredths ticking past are just noise while driving.
-            stat("TIME", RaceFormat.clock(mine?.finishTime ?? view.raceTime), rolls: false)
-            if isSolo, let bestLap { stat("BEST", RaceFormat.time(bestLap), rolls: false) }
+        HStack(spacing: AppTheme.Spacing.s) {
+            if !isSolo, let mine {
+                Text(RaceFormat.ordinal(mine.place))
+                    .font(.largeTitle.weight(.heavy))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: mine.place)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Lap \(min((mine?.lap ?? 0) + 1, view.laps)) / \(view.laps)")
+                    .font(.caption.weight(.bold))
+                    .monospacedDigit()
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: mine?.lap)
+                // Whole seconds, swapped plainly: hundredths ticking past are just noise while driving.
+                Text(RaceFormat.clock(mine?.finishTime ?? view.raceTime))
+                    .font(.title3.weight(.heavy))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                if isSolo, let bestLap {
+                    Text("Best \(RaceFormat.time(bestLap))")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                }
+            }
             if let closing = view.closing, mine?.isFinished == false {
                 CountdownRing(remaining: closing, total: Double(Racing.closingSteps) * Racing.dt, size: 36,
-                              tint: Color(paletteIndex: 5))
+                              tint: AppTheme.Accent.terracotta)
                     .accessibilityLabel(Text("Hurry! \(Int(closing.rounded(.up))) seconds left to finish"))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
-        .accessibilityElement(children: .combine)
-    }
-
-    private func stat(_ title: String, _ value: String, rolls: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.caption2.weight(.heavy))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.title3.weight(.bold).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .contentTransition(rolls ? .numericText() : .identity)
-                .animation(rolls ? .snappy : nil, value: value)
-        }
         .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.xxs + 2)
+        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -250,7 +266,7 @@ private struct PlacePill: View {
                         .lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                 }
                 if expanded {
@@ -265,14 +281,14 @@ private struct PlacePill: View {
                 }
             }
             .fontDesign(.rounded)
-            .foregroundStyle(Color.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .foregroundStyle(AppTheme.Ink.primary)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.vertical, AppTheme.Spacing.xs)
             .frame(minHeight: 44)
-            .contentShape(.rect(cornerRadius: AppTheme.Radius.card))
+            .contentShape(.rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: AppTheme.Radius.card))
+        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous), interactive: true)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: order.map(\.id))
         .accessibilityLabel(Text(spokenOrder(order)))
         .accessibilityHint(Text(expanded ? "Hides the race order" : "Shows the race order"))
@@ -318,6 +334,8 @@ private struct HitToast: View {
     let hit: Racing.HitView
     let players: [PlayerInfo]
     let me: PlayerID
+    /// My deep colour: the toast is tinted with it (lightly) only when the hit is about me.
+    let tint: Color
 
     var body: some View {
         let text = Racing.hitText(hit) { id in players.first(where: { $0.id == id })?.name }
@@ -327,7 +345,7 @@ private struct HitToast: View {
                 PlayerAvatarView(player: shooter, size: 30)
                 Image(systemName: symbol)
                     .font(.footnote.weight(.heavy))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
             }
             if let victim = players.first(where: { $0.id == hit.to }) {
                 PlayerAvatarView(player: victim, size: 30)
@@ -338,11 +356,12 @@ private struct HitToast: View {
                 .minimumScaleFactor(0.8)
         }
         .fontDesign(.rounded)
-        .padding(.leading, 8)
-        .padding(.trailing, 16)
-        .padding(.vertical, 6)
-        .glassEffect(involvesMe ? Glass.regular.tint(Color(buttonPaletteIndex: 0).opacity(0.35)) : Glass.regular, in: .capsule)
-        .padding(.horizontal, 16)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(.leading, AppTheme.Spacing.xs)
+        .padding(.trailing, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.xxs + 2)
+        .hudGlass(tint: involvesMe ? tint.opacity(0.3) : nil)
+        .padding(.horizontal, AppTheme.Spacing.m)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(text))
     }
@@ -371,21 +390,23 @@ private struct TrackCard: View {
         VStack(spacing: 2) {
             if let cup, let name = cup.cup?.name {
                 Text("\(name) · Race \(cup.race + 1) of \(cup.cup?.tracks.count ?? RaceCups.racesPerCup)")
-                    .font(.caption.weight(.heavy))
-                    .foregroundStyle(.secondary)
+                    .font(.caption.weight(.bold))
                     .textCase(.uppercase)
+                    .tracking(0.6)
+                    .foregroundStyle(AppTheme.Ink.secondary)
             }
             Label(info.name, systemImage: info.symbol)
-                .font(.title3.weight(.heavy))
+                .font(.title3.weight(.bold))
             Text("\(info.difficultyLabel) track")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
         }
         .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .padding(.horizontal, AppTheme.Spacing.l)
+        .padding(.vertical, AppTheme.Spacing.s)
+        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .padding(.horizontal, 16)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(spoken))
@@ -405,12 +426,8 @@ private struct CountdownNumber: View {
     let seconds: Int
 
     var body: some View {
-        Text("\(max(1, seconds))")
-            .font(.system(size: 104, weight: .black, design: .rounded))
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
-            .contentTransition(.numericText(countsDown: true))
-            .animation(.snappy, value: seconds)
+        CountdownNumeral("\(max(1, seconds))")
+            .animation(AppTheme.Motion.state, value: seconds)
             .accessibilityLabel(Text("Starting in \(max(1, seconds))"))
             .offset(y: 24)   // below the track card in a short, sideways screen
     }
@@ -426,15 +443,16 @@ private struct CountdownTip: View {
                 .font(.headline)
             Text("Hold Drift while you turn to slide, let go to zoom")
                 .font(.subheadline.weight(.semibold))
-            Text("Hold Brake now and let go at GO for a rocket start!")
+            Text("Hold Brake now and let go at Go for a rocket start")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
         }
         .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
         .multilineTextAlignment(.center)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.s)
+        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
@@ -475,11 +493,13 @@ private struct FinishCard: View {
             }
         }
         .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
         .multilineTextAlignment(.center)
-        .padding(20)
+        .padding(AppTheme.Spacing.l)
         .frame(maxWidth: 560)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
-        .padding(.horizontal, 16)
+        // A result pop-up is content, not chrome: an opaque cream card, lifted off the table.
+        .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
+        .padding(.horizontal, AppTheme.Spacing.m)
         .accessibilityElement(children: .combine)
     }
 
@@ -488,12 +508,13 @@ private struct FinishCard: View {
             icon
                 .accessibilityHidden(true)
             VStack(spacing: 4) {
+                // The one serif moment on screen.
                 Text(RaceFormat.finishTitle(place: place, isSolo: isSolo))
-                    .font(.title.weight(.heavy))
+                    .textRole(.display)
                 if let cheer = RaceFormat.finishCheer(place: place, isSolo: isSolo, gapToCarAhead: gapToCarAhead) {
                     Text(cheer)
                         .font(.headline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                 }
             }
             Text("Time \(RaceFormat.time(time))")
@@ -501,11 +522,11 @@ private struct FinishCard: View {
             if let bestLap {
                 Text("Best lap \(RaceFormat.time(bestLap))")
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
             }
             if let closing {
-                HStack(spacing: 12) {
-                    CountdownRing(remaining: closing, total: closingTotal, size: 40)
+                HStack(spacing: AppTheme.Spacing.s) {
+                    CountdownRing(remaining: closing, total: closingTotal, size: 40, tint: AppTheme.Accent.terracotta)
                     Text("Waiting for the others…")
                         .font(.subheadline.weight(.semibold))
                 }
@@ -518,8 +539,8 @@ private struct FinishCard: View {
     private func finisherRow(_ finisher: Finisher, place: Int) -> some View {
         HStack(spacing: 8) {
             Text("\(place)")
-                .font(.caption.weight(.heavy).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .textRole(.badge)
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .frame(width: 16)
             PlayerAvatarView(player: finisher.player, size: 26, isHighlighted: finisher.isMe)
             Text(finisher.isMe ? "You" : finisher.player.name)
@@ -537,15 +558,21 @@ private struct FinishCard: View {
     @ViewBuilder
     private var icon: some View {
         if isSolo {
-            Image(systemName: "stopwatch.fill").font(.system(size: 44, weight: .semibold))
+            Image(systemName: "stopwatch.fill")
+                .font(.system(size: 44, weight: .semibold))
+                .foregroundStyle(AppTheme.Accent.terracotta)
+                .symbolEffect(.bounce, value: time)
         } else if place == 1 {
             Image(systemName: "trophy.fill")
                 .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(Color(red: 0.96, green: 0.75, blue: 0.16))
+                .foregroundStyle(AppTheme.Accent.butter)
+                .symbolEffect(.bounce, value: time)
         } else if let medal = Medal(rawValue: place) {
             MedalView(medal, size: 44)
         } else {
-            Image(systemName: "flag.checkered").font(.system(size: 44, weight: .semibold))
+            Image(systemName: "flag.checkered")
+                .font(.system(size: 44, weight: .semibold))
+                .foregroundStyle(AppTheme.Ink.secondary)
         }
     }
 }

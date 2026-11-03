@@ -454,8 +454,6 @@ final class PerkDuelFoundationTests: XCTestCase {
 
     func testShoveIsADirectMoveAndResolvesAgainstClutter() {
         var s = combatState(at: [topLeft, Vec2(160, 100)])
-        s.layout = 0
-        s.mirror = false
         let start = s.f(1).pos
         XCTAssertFalse(PerkDuel.shove(&s, 1, Vec2(1, 0), 12))
         XCTAssertEqual(s.f(1).pos.x, start.x + 12, accuracy: 1e-9)

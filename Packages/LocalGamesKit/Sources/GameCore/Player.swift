@@ -109,17 +109,20 @@ public enum PlayerAvatar {
 }
 
 /// Shared colour palette so every game shows the same colour for the same player.
-/// Values are (red, green, blue) in 0...1. AppUI turns these into SwiftUI `Color`s.
+/// Values are (red, green, blue) in 0...1: the "bright" player colours of docs/ART_DIRECTION.md 2c (light mode,
+/// also used by every 3D scene). Chosen for colour-blind separation: closest simulated ΔE76 is 18 (deuteranopia),
+/// 19 (protanopia) and 15 (tritanopia). Indices, order and names never change (they are on the wire).
+/// AppUI turns these into SwiftUI `Color`s and adds the deep / dark-mode variants (`PlayerTint`).
 public enum PlayerPalette {
     public static let colors: [(r: Double, g: Double, b: Double)] = [
-        (0.91, 0.30, 0.24), // red
-        (0.20, 0.60, 0.86), // blue
-        (0.18, 0.80, 0.44), // green
-        (0.95, 0.77, 0.06), // yellow
-        (0.61, 0.35, 0.71), // purple
-        (0.90, 0.49, 0.13), // orange
-        (0.10, 0.74, 0.61), // teal
-        (0.93, 0.44, 0.69), // pink
+        (0xDB / 255.0, 0x3B / 255.0, 0x36 / 255.0), // red     #DB3B36
+        (0x3F / 255.0, 0x78 / 255.0, 0xDB / 255.0), // blue    #3F78DB
+        (0x3A / 255.0, 0x9A / 255.0, 0x55 / 255.0), // green   #3A9A55
+        (0xF9 / 255.0, 0xBD / 255.0, 0x1F / 255.0), // yellow  #F9BD1F
+        (0x65 / 255.0, 0x33 / 255.0, 0x99 / 255.0), // purple  #653399
+        (0xEE / 255.0, 0x74 / 255.0, 0x24 / 255.0), // orange  #EE7424
+        (0x4F / 255.0, 0xCD / 255.0, 0xDC / 255.0), // teal    #4FCDDC
+        (0xEB / 255.0, 0x64 / 255.0, 0xAA / 255.0), // pink    #EB64AA
     ]
     public static var count: Int { colors.count }
 }

@@ -73,13 +73,108 @@ public final class DuelClient {
 
     public var latest: PerkDuel.PublicView? { buffer.latestSnapshot }
 
+    /// Paint left where peas burst (phone-side only).
+    public private(set) var stains = DuelStains()
+    /// Local time each seat last lost health, for the hit flash.
+    public private(set) var hurtAt: [Int: Double] = [:]
+    /// Times my own figure has lost health this match (a haptic trigger).
+    public private(set) var myHits = 0
+    /// The view onto the table, eased frame to frame (see `DuelCamera`).
+    public private(set) var camera: DuelCamera?
+    /// The screen size (points) the camera last framed, for the minimap's view box.
+    public private(set) var cameraScreen: Vec2?
+    private var previousView: PerkDuel.PublicView?
+    private var cameraRound = -1
+    private var lastCameraTime: Double?
+
+    /// How long a figure flashes after a hit (seconds).
+    public static let flashTime: Double = 0.18
+    /// A health drop this big in one snapshot counts as a hit even with no pop beside the figure.
+    static let bigDrop = 15
+    /// How far from a figure's edge a damage pop can land and still be the blow that hurt it (splashes, mines).
+    static let blowReach: Double = 60
+
+    /// Pop kinds that mark something hurting a figure (not shields, walls, blinks, swaps and the like).
+    static func isBlow(_ kind: Int) -> Bool {
+        guard let popKind = PerkDuel.PopKind(rawValue: kind) else { return false }
+        switch popKind {
+        case .shield, .wall, .rewind, .yank, .blink, .swap, .drop, .parry: return false
+        default: return true
+        }
+    }
+
     /// A new snapshot arrived at local time `time`.
     public func receive(_ view: PerkDuel.PublicView, at time: Double) {
         if let newest = buffer.latest, view.tick < newest.tick - 300 {
             buffer.removeAll()   // a new match restarted the step counter
             predicted = nil
+            previousView = nil
+            hurtAt = [:]
         }
-        buffer.insert(perkCache.update(view), tick: view.tick, receivedAt: time)
+        let resolved = perkCache.update(view)
+        // A late copy has nothing new for the paint or the hit flash.
+        if previousView.map({ view.tick > $0.tick }) ?? true {
+            noteHits(resolved, at: time)
+            stains.absorb(resolved, previous: previousView, at: time)
+            previousView = resolved
+        }
+        buffer.insert(resolved, tick: view.tick, receivedAt: time)
+    }
+
+    /// Flash strength 0...1 for the figure in `seat` at local time `time`.
+    public func flash(seat: Int, at time: Double) -> Double {
+        guard let t = hurtAt[seat] else { return 0 }
+        let age = time - t
+        return age >= 0 && age < Self.flashTime ? 1 - age / Self.flashTime : 0
+    }
+
+    private func noteHits(_ view: PerkDuel.PublicView, at time: Double) {
+        guard let previous = previousView, previous.round == view.round, view.phase == .combat else { return }
+        let before = Dictionary(zip(previous.seatList, previous.fighters), uniquingKeysWith: { a, _ in a })
+        // Only a blow counts (a pea, splash, mine...): a new damage pop by the figure, or a big drop at once. The
+        // circle, wilting and burning tick health down every snapshot and must not flash or buzz each time.
+        let blows = view.pops.filter { !previous.pops.contains($0) && Self.isBlow($0.kind) }
+        for (f, seat) in zip(view.fighters, view.seatList) {
+            guard let old = before[seat], f.hp < old.hp, old.alive else { continue }
+            let reach = f.radius + Self.blowReach
+            let struck = old.hp - f.hp >= Self.bigDrop
+                || blows.contains { $0.position.distanceSquared(to: f.position) <= reach * reach }
+            guard struck else { continue }
+            hurtAt[seat] = time
+            if f.id == me { myHits += 1 }
+        }
+    }
+
+    /// The camera for a frame at local time `time` on a `screen`-sized view: it follows my figure (leading
+    /// toward my aim while I aim, else toward my walk); once I'm out, it drifts to the nearest figure still
+    /// standing. A new round cuts straight to my start spot.
+    public func cameraFrame(_ view: PerkDuel.PublicView, screen: Vec2, at time: Double) -> DuelCamera {
+        let dt = lastCameraTime.map { min(max(time - $0, 0), 0.25) } ?? 0
+        lastCameraTime = time
+        if view.round != cameraRound {
+            camera = nil
+            cameraRound = view.round
+        }
+        let arena = Vec2(view.arena.width, view.arena.height)
+        let mine = view.fighter(me)
+        let focus: Vec2
+        var lookMove = Vec2.zero
+        var lookAim: Vec2?
+        if let mine, mine.alive {
+            focus = mine.position
+            lookMove = move
+            if showsAimGuide { lookAim = Vec2(angle: mine.aim) }
+        } else {
+            let from = camera?.center ?? mine?.position ?? view.arena.center
+            focus = view.fighters.filter(\.alive).min {
+                $0.position.distanceSquared(to: from) < $1.position.distanceSquared(to: from)
+            }?.position ?? from
+        }
+        let next = DuelCamera.next(from: camera?.center, focus: focus, move: lookMove, aim: lookAim, screen: screen,
+                                   arena: arena, dt: dt)
+        camera = next
+        cameraScreen = screen
+        return next
     }
 
     public func pressDodge() { dodges += 1 }
@@ -218,14 +313,14 @@ extension PerkDuel {
     public static func statusText(_ view: PublicView, me: PlayerID, names: (PlayerID) -> String) -> String {
         switch view.phase {
         case .countdown:
-            return "Round \(view.round) — get ready!"
+            return "Round \(view.round): \(Arena.theme(layout: view.layout).name)"
         case .combat:
-            if let mine = view.fighter(me), !mine.alive { return "Splatted! Watch the others finish." }
-            if view.roundTime >= Tuning.zoneEnd { return "Everyone's wilting — finish it!" }
-            if view.zone != nil { return "The tablecloth is folding in — stay in the circle!" }
+            if let mine = view.fighter(me), !mine.alive { return "You're out. Watch the others finish." }
+            if view.roundTime >= Tuning.zoneEnd { return "Everyone is wilting" }
+            if view.zone != nil { return "Stay inside the circle" }
             return "Round \(view.round)"
         case .roundOver:
-            guard let w = view.roundWinner else { return "Splat-tie! Nobody wins this round." }
+            guard let w = view.roundWinner else { return "A tie. Nobody wins this round." }
             return w == me ? "You win the round!" : "\(names(w)) wins the round!"
         case .picking:
             if let mine = view.fighter(me) {

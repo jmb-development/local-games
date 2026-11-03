@@ -3,7 +3,8 @@ import SwiftUI
 import GameCore
 
 /// Name the game (defaults to "<name>'s game"), optionally pick which one, then start hosting. On a FaceTime
-/// call the main button plays over FaceTime instead, and "Host for phones nearby" sits under it.
+/// call the main button plays over FaceTime instead, and "Host for phones nearby" sits under it. A short
+/// "how friends join" card says what to tell the others.
 struct HostSetupView: View {
     let model: AppModel
     let gameID: String?
@@ -11,8 +12,10 @@ struct HostSetupView: View {
     @State private var chosenGameID: String?
     @State private var didLoad = false
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var multiplayerGames: [AnyGame] { model.visibleGames.filter { $0.info.supportsMultiplayer } }
+    private var isInCall: Bool { sharePlay?.isInCall == true }
 
     var body: some View {
         Form {
@@ -20,70 +23,104 @@ struct HostSetupView: View {
                 TextField("Name", text: $sessionName)
                     .font(.title3.weight(.semibold))
                     .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)
+                    .creamListRow()
             } header: {
-                Text("Name")
+                EyebrowHeader("Name")
             } footer: {
                 Text("Friends see this name when they tap Join.")
+                    .foregroundStyle(AppTheme.Ink.secondary)
             }
             Section {
-                Picker("Game", selection: $chosenGameID) {
+                Picker(selection: $chosenGameID) {
                     Text("Decide in the lobby").tag(String?.none)
                     ForEach(multiplayerGames) { game in
                         Label(game.info.title, systemImage: game.info.symbol).tag(String?.some(game.id))
                     }
+                } label: {
+                    Text("Game").foregroundStyle(AppTheme.Ink.primary)
                 }
                 .pickerStyle(.navigationLink)
+                .creamListRow()
                 if let game = model.game(id: chosenGameID) {
-                    Label(game.info.playersText, systemImage: "person.2.fill")
-                        .foregroundStyle(.secondary)
+                    GameSummaryRow(info: game.info, saucerSize: 48)
+                        .padding(.vertical, AppTheme.Spacing.xxs)
+                        .creamListRow()
                 }
+            } header: {
+                EyebrowHeader("Game")
             }
             Section {
-                if let sharePlay, sharePlay.isInCall {
-                    Label("Everyone on your FaceTime call can join, wherever they are.", systemImage: "shareplay")
-                } else {
-                    Label("Keep phones close, with Wi-Fi or Bluetooth turned on.", systemImage: "wave.3.right")
-                    Label("No internet needed.", systemImage: "wifi.slash")
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    if isInCall {
+                        StepRow(number: 1, text: "Tap Play on FaceTime below.", systemImage: "shareplay")
+                        StepRow(number: 2, text: "Everyone on your call gets a prompt to join, wherever they are.")
+                        StepRow(number: 3, text: "When they're in, tap Start.")
+                    } else {
+                        StepRow(number: 1, text: "Tap Start hosting below.", systemImage: "antenna.radiowaves.left.and.right")
+                        StepRow(number: 2, text: "Friends nearby open KTG, tap Join and pick \u{201C}\(displayName)\u{201D}.",
+                                systemImage: "person.badge.plus")
+                        StepRow(number: 3, text: "When everyone's in, tap Start.")
+                    }
+                }
+                .padding(.vertical, AppTheme.Spacing.xxs)
+                .creamListRow()
+                if !isInCall {
+                    Label("Keep phones close with Wi-Fi or Bluetooth on. No internet needed.", systemImage: "wave.3.right")
+                        .creamListRow()
                     Label("Playing with someone far away? Start a FaceTime call first, then come back here.",
                           systemImage: "video.fill")
+                        .creamListRow()
                 }
+            } header: {
+                EyebrowHeader("How friends join")
             }
             .font(.subheadline)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppTheme.Ink.secondary)
         }
         .scrollContentBackground(.hidden)
         .background { AppBackground() }
+        .tint(AppTheme.accent)
         .navigationTitle("Host a game")
         .safeAreaBar(edge: .bottom) {
-            VStack(spacing: 12) {
-                // On a FaceTime call: everyone on the call can join, wherever they are.
-                if let sharePlay, sharePlay.isInCall {
-                    Button {
-                        Task { await sharePlay.startOnCall(sessionName: sessionName, gameID: chosenGameID) }
-                    } label: {
-                        Label(sharePlay.isStarting ? "Starting\u{2026}" : "Play on FaceTime", systemImage: "shareplay")
+            GlassEffectContainer(spacing: AppTheme.Spacing.s) {
+                VStack(spacing: AppTheme.Spacing.s) {
+                    // On a FaceTime call: everyone on the call can join, wherever they are.
+                    if let sharePlay, sharePlay.isInCall {
+                        Button {
+                            Task { await sharePlay.startOnCall(sessionName: sessionName, gameID: chosenGameID) }
+                        } label: {
+                            Label(sharePlay.isStarting ? "Starting\u{2026}" : "Play on FaceTime", systemImage: "shareplay")
+                        }
+                        .buttonStyle(.bigPrimary(tint: AppTheme.Accent.sage))
+                        .disabled(sharePlay.isStarting)
+                        hostButton("Host for phones nearby")
+                            .buttonStyle(.bigSecondary)
+                    } else {
+                        hostButton("Start hosting")
+                            .buttonStyle(.bigPrimary)
                     }
-                    .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
-                    .disabled(sharePlay.isStarting)
-                    hostButton("Host for phones nearby")
-                        .buttonStyle(.bigSecondary)
-                } else {
-                    hostButton("Start hosting")
-                        .buttonStyle(.bigPrimary)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.vertical, AppTheme.Spacing.xs)
         }
-        .animation(.snappy, value: sharePlay?.isInCall)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: chosenGameID)
         .onAppear {
             guard !didLoad else { return }
             didLoad = true
             sessionName = model.profile.defaultSessionName
             chosenGameID = model.game(id: gameID)?.info.supportsMultiplayer == true ? gameID : nil
         }
+    }
+
+    /// The name friends will see in their Join list (the default if the field is empty).
+    private var displayName: String {
+        let trimmed = sessionName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? model.profile.defaultSessionName : trimmed
     }
 
     private func hostButton(_ title: String) -> some View {

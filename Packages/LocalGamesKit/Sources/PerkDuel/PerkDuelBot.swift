@@ -31,6 +31,10 @@ public struct PerkDuelBot: GameBot {
     private var pickPlan: PickPlan?
     /// Perk lists by seat, from non-combat snapshots.
     private var perkCache = PerkDuel.PerkCache()
+    /// The way round clutter on this round's table (rebuilt when the layout changes).
+    private var nav: (key: [Int], grid: PerkDuel.NavGrid)?
+    /// The last way-finding step and when it was worked out (re-planned every few ticks).
+    private var navStep: (tick: Int, dir: Vec2?)?
 
     private struct PickPlan: Sendable {
         var round: Int
@@ -186,7 +190,12 @@ public struct PerkDuelBot: GameBot {
         var bestScore = -Double.infinity
         let towardTarget = dist > 0 ? toTarget / dist : Vec2.zero
         let rangeError = min(max((dist - preferred) / 60, -1), 1)
-        let want = towardTarget * rangeError + towardTarget.perpendicular * (strafe * 0.7)
+        var want = towardTarget * rangeError + towardTarget.perpendicular * (strafe * 0.7)
+        // Out of sight behind clutter on the big table: head round it along the coarse grid instead of pressing
+        // into the basket.
+        if !clear && dist > 70, let step = wayRound(view, from: pos, to: target.position) {
+            want = step * 1.3 + towardTarget.perpendicular * (strafe * 0.2)
+        }
         let hazards = hazardSpots(view, mySeat: mySeat)
         for k in 0...16 {
             let dir = k == 16 ? Vec2.zero : Vec2(angle: Double(k) * .pi / 8)
@@ -227,6 +236,20 @@ public struct PerkDuelBot: GameBot {
         }
 
         return PerkDuel.DuelInput(move: best, aim: aim, fire: fire, dodges: dodges)
+    }
+
+    /// A unit step along the shortest way from `from` to `to` round this table's clutter (nil when the grid
+    /// finds none). The grid is built once per layout and the step re-planned every 6 ticks.
+    private mutating func wayRound(_ view: PerkDuel.PublicView, from: Vec2, to: Vec2) -> Vec2? {
+        let key = [view.tableSeats, view.layout, view.mirror ? 1 : 0]
+        if nav?.key != key {
+            nav = (key, PerkDuel.NavGrid(arena: view.arena, obstacles: view.obstacles, radius: 14))
+            navStep = nil
+        }
+        if let cached = navStep, view.tick - cached.tick < 6, view.tick >= cached.tick { return cached.dir }
+        let dir = nav?.grid.step(from: from, toward: to)
+        navStep = (view.tick, dir)
+        return dir
     }
 
     /// Rivals' armed mines (30 px), whirlpools (70 px) and garlic auras to keep out of.

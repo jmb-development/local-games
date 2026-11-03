@@ -24,13 +24,12 @@ struct KartGarage: View {
 
     var body: some View {
         let build = KartBuild(code: savedBuild) ?? .standard
-        let color = myColor
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
             HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
-                KartPreview(build: build, color: color)
+                KartPreview(build: build, colorIndex: colorIndex)
                     .frame(width: 112, height: 70)
                     .accessibilityHidden(true)
-                KartStatBars(stats: build.stats, tint: color)
+                KartStatBars(stats: build.stats, tint: Color(buttonPaletteIndex: colorIndex))
             }
             ForEach(KartPart.Slot.allCases, id: \.self) { slot in
                 partRow(slot, build: build)
@@ -46,22 +45,22 @@ struct KartGarage: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Text(slot.title)
-                    .font(.caption.weight(.heavy))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
+                    .textRole(.eyebrow)
                 Text(picked.blurb)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
                     ForEach(KartParts.parts(slot)) { part in
-                        PartChip(part: part, isPicked: part == picked, tint: Color(buttonPaletteIndex: colorIndex),
-                                 onTint: Color.readableLabel(onButtonPaletteIndex: colorIndex)) {
+                        ChipButton(part.name, systemImage: part.symbol, isSelected: part == picked,
+                                   tint: Color(buttonPaletteIndex: colorIndex),
+                                   selectedLabel: Color.readableLabel(onButtonPaletteIndex: colorIndex)) {
                             pick(build.with(slot, part.index))
                         }
+                        .accessibilityLabel(Text("\(part.name). \(part.blurb)"))
                     }
                 }
                 .padding(.vertical, 2)
@@ -77,16 +76,14 @@ struct KartGarage: View {
         if !others.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("On the grid")
-                    .font(.caption.weight(.heavy))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
+                    .textRole(.eyebrow)
                 ScrollView(.horizontal) {
                     HStack(spacing: AppTheme.Spacing.s) {
                         ForEach(others) { car in
                             if let player = context.player(car.id) {
                                 VStack(spacing: 2) {
                                     ZStack(alignment: .topLeading) {
-                                        KartPreview(build: car.kartBuild, color: Color(player: player))
+                                        KartPreview(build: car.kartBuild, colorIndex: player.colorIndex)
                                             .frame(width: 64, height: 40)
                                         PlayerAvatarView(player: player, size: 20)
                                             .offset(x: -4, y: -6)
@@ -119,32 +116,6 @@ struct KartGarage: View {
     }
 
     private var colorIndex: Int { context.player(context.me)?.colorIndex ?? 1 }
-    private var myColor: Color { Color(paletteIndex: colorIndex) }
-}
-
-/// One part to pick: its symbol and name in a glass capsule, filled with my colour when picked.
-private struct PartChip: View {
-    let part: KartPart
-    let isPicked: Bool
-    let tint: Color
-    let onTint: Color
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(part.name, systemImage: part.symbol)
-                .font(.footnote.weight(.bold))
-                .lineLimit(1)
-                .foregroundStyle(isPicked ? onTint : Color.primary)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 36)
-                .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(isPicked ? Glass.regular.tint(tint).interactive() : Glass.regular.interactive(), in: .capsule)
-        .accessibilityLabel(Text("\(part.name). \(part.blurb)"))
-        .accessibilityAddTraits(isPicked ? .isSelected : [])
-    }
 }
 
 /// Speed, pickup, grip and weight as short bars around a middle mark: longer than the mark is better than the
@@ -160,9 +131,10 @@ struct KartStatBars: View {
                     Image(systemName: KartStats.symbols[index])
                         .font(.caption2.weight(.bold))
                         .frame(width: 16)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                     Text(pair.0)
-                        .font(.caption2.weight(.heavy))
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(AppTheme.Ink.primary)
                         .frame(width: 46, alignment: .leading)
                     bar(pips: pair.1)
                 }
@@ -180,7 +152,7 @@ struct KartStatBars: View {
         return HStack(spacing: 2) {
             ForEach(0..<6, id: \.self) { i in
                 Capsule()
-                    .fill(i < filled ? (i >= 3 ? tint : Color.primary.opacity(0.55)) : Color.primary.opacity(0.12))
+                    .fill(i < filled ? (i >= 3 ? tint : AppTheme.Ink.tertiary) : AppTheme.Surface.oat)
                     .frame(width: 12, height: 7)
             }
         }
@@ -197,13 +169,16 @@ struct KartStatBars: View {
     }
 }
 
-/// A side-on drawing of a kart (facing right) in `color`: its body, two of its wheels and its topping. The same
+/// A side-on drawing of a kart (facing right) in a player's colours: its body as a lacquered toy piece (`toyFill`:
+/// bright paint, top gloss, deep edge), two of its wheels and its topping, all in the kitchen palette. The same
 /// shapes the 3D karts are built from, so a kart is recognisable on the vote screen and on the track.
 struct KartPreview: View {
     let build: KartBuild
-    let color: Color
+    let colorIndex: Int
 
     var body: some View {
+        let color = Color(paletteIndex: colorIndex)
+        let deep = Color(buttonPaletteIndex: colorIndex)
         Canvas { ctx, size in
             let w = Double(size.width), h = Double(size.height)
             // Unit box: the kart is drawn in a 100 x 62 space, scaled to fit.
@@ -213,24 +188,27 @@ struct KartPreview: View {
                 CGRect(x: ox + x * s, y: oy + y * s, width: width * s, height: height * s)
             }
             func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
-            let outline = GraphicsContext.Shading.color(.black.opacity(0.35))
-            let paint = GraphicsContext.Shading.color(color)
-            let white = GraphicsContext.Shading.color(.white)
+            let outline = GraphicsContext.Shading.color(KitchenPalette.contact.color.opacity(0.35))
+            let white = GraphicsContext.Shading.color(KitchenPalette.ceramic.color)
+            let steel = KitchenPalette.steel.color, brushed = KitchenPalette.steelBrushed.color
+            let rubber = KitchenPalette.rubber.color
+            /// The body: lacquered toy paint with its deep edge, no drop shadow (the drawing sits in a card).
+            func paintBody(_ path: Path) { ctx.toyFill(path, colour: color, deep: deep, lift: 0) }
 
             // Topping behind the body first (spoon spoiler, whisk), so the body overlaps their stems.
             switch build.topping {
             case 1:
                 ctx.stroke(Path { $0.move(to: p(14, 30)); $0.addLine(to: p(8, 10)) },
-                           with: .color(Color(white: 0.75)), lineWidth: 3 * s)
+                           with: .color(brushed), lineWidth: 3 * s)
                 let bowl = Path(ellipseIn: r(-2, 4, 18, 9))
-                ctx.fill(bowl, with: .color(Color(white: 0.85)))
+                ctx.fill(bowl, with: .color(steel))
                 ctx.stroke(bowl, with: outline, lineWidth: 1)
             case 2:
                 ctx.stroke(Path { $0.move(to: p(16, 30)); $0.addLine(to: p(12, 16)) },
-                           with: .color(Color(white: 0.6)), lineWidth: 3 * s)
+                           with: .color(KitchenPalette.woodDark.color), lineWidth: 3 * s)
                 for k in 0..<3 {
                     let loop = Path(ellipseIn: r(4 + Double(k) * 2.5, 0, 12 - Double(k) * 5 + 4, 18))
-                    ctx.stroke(loop, with: .color(Color(white: 0.8)), lineWidth: 1.6 * s)
+                    ctx.stroke(loop, with: .color(steel), lineWidth: 1.6 * s)
                 }
             default: break
             }
@@ -240,17 +218,16 @@ struct KartPreview: View {
             switch build.body {
             case 1:   // Toaster: a tall rounded box with two slots and a slice of toast popping up.
                 let toast = Path(roundedRect: r(40, 4, 20, 16), cornerRadius: 4 * s)
-                ctx.fill(toast, with: .color(Color(red: 0.86, green: 0.62, blue: 0.32)))
+                ctx.fill(toast, with: .color(KitchenPalette.crust.color))
                 ctx.stroke(toast, with: outline, lineWidth: 1)
-                let body = Path(roundedRect: r(14, 12, 72, 34), cornerRadius: 9 * s)
-                ctx.fill(body, with: paint)
-                ctx.stroke(body, with: outline, lineWidth: 1.2)
-                ctx.fill(Path(roundedRect: r(28, 15, 26, 3), cornerRadius: 1.5 * s), with: .color(.black.opacity(0.5)))
-                ctx.fill(Path(roundedRect: r(58, 15, 18, 3), cornerRadius: 1.5 * s), with: .color(.black.opacity(0.5)))
-                ctx.fill(Path(roundedRect: r(80, 24, 8, 4), cornerRadius: 2 * s), with: .color(Color(white: 0.3)))
+                paintBody(Path(roundedRect: r(14, 12, 72, 34), cornerRadius: 9 * s))
+                ctx.fill(Path(roundedRect: r(20, 11, 60, 3), cornerRadius: 1.5 * s), with: .color(brushed))
+                ctx.fill(Path(roundedRect: r(28, 11.5, 26, 2), cornerRadius: 1 * s), with: .color(rubber.opacity(0.7)))
+                ctx.fill(Path(roundedRect: r(58, 11.5, 18, 2), cornerRadius: 1 * s), with: .color(rubber.opacity(0.7)))
+                ctx.fill(Path(roundedRect: r(80, 24, 8, 4), cornerRadius: 2 * s), with: .color(deep))
                 top = 12
             case 2:   // Teacup: a bowl on a saucer, handle at the back.
-                ctx.stroke(Path(ellipseIn: r(10, 20, 16, 16)), with: paint, lineWidth: 4 * s)
+                ctx.stroke(Path(ellipseIn: r(10, 20, 16, 16)), with: .color(deep), lineWidth: 4 * s)
                 let cup = Path { path in
                     path.move(to: p(20, 16))
                     path.addLine(to: p(80, 16))
@@ -258,9 +235,8 @@ struct KartPreview: View {
                     path.addLine(to: p(36, 44))
                     path.addQuadCurve(to: p(20, 16), control: p(20, 42))
                 }
-                ctx.fill(cup, with: paint)
-                ctx.stroke(cup, with: outline, lineWidth: 1.2)
-                ctx.fill(Path(ellipseIn: r(20, 13, 60, 7)), with: .color(Color(red: 0.62, green: 0.38, blue: 0.2)))
+                paintBody(cup)
+                ctx.fill(Path(ellipseIn: r(20, 13, 60, 7)), with: .color(KitchenPalette.syrup.color))
                 let saucer = Path(roundedRect: r(14, 43, 72, 4), cornerRadius: 2 * s)
                 ctx.fill(saucer, with: white)
                 ctx.stroke(saucer, with: outline, lineWidth: 1)
@@ -274,11 +250,10 @@ struct KartPreview: View {
                     path.addLine(to: p(28, 44))
                     path.addQuadCurve(to: p(12, 22), control: p(12, 42))
                 }
-                ctx.fill(hull, with: paint)
-                ctx.stroke(hull, with: outline, lineWidth: 1.2)
+                paintBody(hull)
                 ctx.stroke(Path { $0.addArc(center: p(14, 30), radius: 8 * s, startAngle: .degrees(100),
                                             endAngle: .degrees(260), clockwise: false) },
-                           with: paint, lineWidth: 3.5 * s)
+                           with: .color(deep), lineWidth: 3.5 * s)
                 top = 22
             case 4:   // Butter Dish: a flat plate with a domed lid and a knob.
                 let lid = Path { path in
@@ -288,8 +263,7 @@ struct KartPreview: View {
                     path.addLine(to: p(82, 40))
                     path.closeSubpath()
                 }
-                ctx.fill(lid, with: paint)
-                ctx.stroke(lid, with: outline, lineWidth: 1.2)
+                paintBody(lid)
                 ctx.fill(Path(ellipseIn: r(45, 9, 10, 7)), with: white)
                 let plate = Path(roundedRect: r(8, 39, 84, 6), cornerRadius: 3 * s)
                 ctx.fill(plate, with: white)
@@ -301,12 +275,10 @@ struct KartPreview: View {
                     path.addLine(to: p(38, 8))
                     path.addLine(to: p(62, 8))
                     path.addLine(to: p(64, 18))
-                }, with: .color(Color(white: 0.55)), lineWidth: 3 * s)
-                let body = Path(roundedRect: r(12, 16, 76, 30), cornerRadius: 5 * s)
-                ctx.fill(body, with: paint)
-                ctx.stroke(body, with: outline, lineWidth: 1.2)
-                ctx.fill(Path(r(12, 27, 76, 3)), with: .color(.black.opacity(0.2)))
-                ctx.fill(Path(roundedRect: r(46, 25, 8, 6), cornerRadius: 1.5 * s), with: .color(Color(white: 0.75)))
+                }, with: .color(rubber), lineWidth: 3 * s)
+                paintBody(Path(roundedRect: r(12, 16, 76, 30), cornerRadius: 5 * s))
+                ctx.fill(Path(r(12.5, 27, 75, 3)), with: .color(deep))
+                ctx.fill(Path(roundedRect: r(46, 25, 8, 6), cornerRadius: 1.5 * s), with: .color(steel))
                 top = 16
             }
 
@@ -314,14 +286,14 @@ struct KartPreview: View {
             switch build.topping {
             case 0:   // Cherry on top.
                 ctx.stroke(Path { $0.move(to: p(52, top - 6)); $0.addQuadCurve(to: p(58, top - 16), control: p(52, top - 14)) },
-                           with: .color(Color(red: 0.2, green: 0.55, blue: 0.2)), lineWidth: 1.6 * s)
-                ctx.fill(Path(ellipseIn: r(45, top - 9, 11, 11)), with: .color(Color(red: 0.86, green: 0.1, blue: 0.18)))
-                ctx.fill(Path(ellipseIn: r(47.5, top - 7, 3, 3)), with: .color(.white.opacity(0.7)))
+                           with: .color(KitchenPalette.leaf.color), lineWidth: 1.6 * s)
+                ctx.fill(Path(ellipseIn: r(45, top - 9, 11, 11)), with: .color(KitchenPalette.tomato.color))
+                ctx.fill(Path(ellipseIn: r(47.5, top - 7, 3, 3)), with: .color(KitchenPalette.chalk.color.opacity(0.7)))
             case 3:   // Pot lid bumper at the front.
                 let lid = Path(roundedRect: r(88, 18, 6, 30), cornerRadius: 3 * s)
-                ctx.fill(lid, with: .color(Color(white: 0.7)))
+                ctx.fill(lid, with: .color(brushed))
                 ctx.stroke(lid, with: outline, lineWidth: 1)
-                ctx.fill(Path(ellipseIn: r(93, 29, 5, 8)), with: .color(Color(white: 0.35)))
+                ctx.fill(Path(ellipseIn: r(93, 29, 5, 8)), with: .color(KitchenPalette.woodDark.color))
             default: break
             }
 
@@ -330,20 +302,21 @@ struct KartPreview: View {
                 let wheel = r(x - 9, 41, 18, 18)
                 switch build.wheels {
                 case 1:   // Cookies with chocolate chips.
-                    ctx.fill(Path(ellipseIn: wheel), with: .color(Color(red: 0.86, green: 0.66, blue: 0.4)))
+                    ctx.fill(Path(ellipseIn: wheel), with: .color(KitchenPalette.cookie.color))
                     for (dx, dy) in [(4.0, 5.0), (10.0, 4.0), (7.0, 11.0), (12.0, 10.0)] {
                         ctx.fill(Path(ellipseIn: r(x - 9 + dx, 41 + dy, 3, 3)),
-                                 with: .color(Color(red: 0.32, green: 0.18, blue: 0.1)))
+                                 with: .color(KitchenPalette.chocolate.color))
                     }
                 case 2:   // Meatballs.
-                    ctx.fill(Path(ellipseIn: wheel), with: .color(Color(red: 0.5, green: 0.26, blue: 0.16)))
-                    ctx.fill(Path(ellipseIn: r(x - 5, 44, 5, 4)), with: .color(.white.opacity(0.25)))
-                case 3:   // Pink donuts.
-                    ctx.fill(Path(ellipseIn: wheel), with: .color(Color(red: 0.98, green: 0.55, blue: 0.72)))
-                    ctx.fill(Path(ellipseIn: r(x - 4, 46, 8, 8)), with: .color(Color(red: 0.35, green: 0.22, blue: 0.15)))
+                    ctx.fill(Path(ellipseIn: wheel), with: .color(HexColor(0x7A4630).color))
+                    ctx.fill(Path(ellipseIn: r(x - 5, 44, 5, 4)), with: .color(KitchenPalette.chalk.color.opacity(0.25)))
+                case 3:   // Donuts: a baked ring with pink icing.
+                    ctx.fill(Path(ellipseIn: wheel), with: .color(KitchenPalette.crust.color))
+                    ctx.fill(Path(ellipseIn: r(x - 8, 42, 16, 16)), with: .color(KitchenPalette.glazes[2].color))
+                    ctx.fill(Path(ellipseIn: r(x - 4, 46, 8, 8)), with: .color(KitchenPalette.chocolate.color))
                 default:  // Bottle caps.
-                    ctx.fill(Path(ellipseIn: wheel), with: .color(Color(red: 0.85, green: 0.15, blue: 0.15)))
-                    ctx.fill(Path(ellipseIn: r(x - 5, 45, 10, 10)), with: .color(Color(white: 0.9)))
+                    ctx.fill(Path(ellipseIn: wheel), with: .color(KitchenPalette.tomato.color))
+                    ctx.fill(Path(ellipseIn: r(x - 5, 45, 10, 10)), with: .color(steel))
                 }
                 ctx.stroke(Path(ellipseIn: wheel), with: outline, lineWidth: 1)
             }

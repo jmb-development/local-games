@@ -153,7 +153,7 @@ private struct AvatarPainter {
         let path = headPath(head)
         // Contact shadow on the neck and shirt, then the head itself.
         var shadowed = ctx
-        shadowed.addFilter(.shadow(color: .black.opacity(0.28), radius: u(0.03), x: 0, y: u(0.025)))
+        shadowed.addFilter(.shadow(color: DesignTokens.shadowWarm.color.opacity(0.28), radius: u(0.03), x: 0, y: u(0.025)))
         shadowed.fill(path, with: shaded(skin, in: head, light: 0.20, dark: 0.16))
         // Specular highlight: the vinyl-toy sheen.
         let hl = CGRect(x: head.minX + head.width * 0.16, y: head.minY + head.height * 0.10,

@@ -519,7 +519,7 @@ enum FootballSimulation {
         guard F.timeLeft(s) <= 0 else { return }
         if s.scores[0] == s.scores[1] && !s.overtime {
             s.overtime = true
-            effects.append(.announce("Level! Next goal wins"))
+            effects.append(.announce("Level. Next goal wins"))
             return
         }
         cancelAim(&s)

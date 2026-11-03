@@ -104,15 +104,13 @@ final class GameHelpersTests: XCTestCase {
     }
 
     func testControlLabelsAreDarkOnlyOnLightTints() {
-        // Bright palette: black text on yellow, green and teal; white on the rest.
+        // Bright palette: ink on yellow and teal; white on the rest (green now takes white).
         let dark = Set((0..<PlayerPalette.count).filter { PlayerTint(index: $0).prefersDarkLabel })
-        XCTAssertEqual(dark, [2, 3, 6])
-        // The deeper control fills for green, teal and orange take white text; yellow stays dark.
-        XCTAssertFalse(PlayerTint(buttonIndex: 2).prefersDarkLabel)
-        XCTAssertFalse(PlayerTint(buttonIndex: 6).prefersDarkLabel)
-        XCTAssertFalse(PlayerTint(buttonIndex: 5).prefersDarkLabel)
-        XCTAssertTrue(PlayerTint(buttonIndex: 3).prefersDarkLabel)
-        XCTAssertEqual(PlayerTint(buttonIndex: 1), PlayerTint(index: 1), "blue is unchanged")
+        XCTAssertEqual(dark, [3, 6])
+        // Deep control fills: only yellow takes ink.
+        let deepDark = Set((0..<PlayerPalette.count).filter { PlayerTint(buttonIndex: $0).prefersDarkLabel })
+        XCTAssertEqual(deepDark, [3])
+        XCTAssertEqual(PlayerTint(buttonIndex: 4), PlayerTint(index: 4), "purple's deep fill is its bright colour")
         // Every control fill reaches at least 3:1 with its label (WCAG large text).
         for i in 0..<PlayerPalette.count {
             let t = PlayerTint(buttonIndex: i)

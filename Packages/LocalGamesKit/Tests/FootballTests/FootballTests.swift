@@ -395,7 +395,7 @@ final class FootballTests: XCTestCase {
         s.played = F.matchSeconds - 0.01
         let effects = try tick(&s)
         XCTAssertTrue(s.overtime)
-        XCTAssertTrue(effects.contains(.announce("Level! Next goal wins")))
+        XCTAssertTrue(effects.contains(.announce("Level. Next goal wins")))
         XCTAssertEqual(s.phase, .play)
         s.played = F.matchSeconds + F.overtimeSeconds - 0.01
         try tick(&s)
@@ -403,7 +403,7 @@ final class FootballTests: XCTestCase {
         try tick(&s, F.fullTimeSteps)
         let result = try XCTUnwrap(F.result(s))
         XCTAssertEqual(result.standings.map(\.rank), [1, 1])
-        XCTAssertEqual(result.headline, "A 0-0 draw!")
+        XCTAssertEqual(result.headline, "A 0-0 draw")
     }
 
     func testGoldenGoalWinsAtOnce() throws {
@@ -420,7 +420,7 @@ final class FootballTests: XCTestCase {
         XCTAssertEqual(result.standings.first?.playerID, id(1))
         XCTAssertEqual(result.standings.first?.rank, 1)
         XCTAssertEqual(result.standings.last?.rank, 2)
-        XCTAssertEqual(result.headline, "Team Mustard wins 1-0!")
+        XCTAssertEqual(result.headline, "Team Mustard wins 1-0")
     }
 
     func testFirstToFiveWins() throws {

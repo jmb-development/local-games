@@ -49,7 +49,7 @@ struct SpoonBallView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .background(SpoonBallScene.Palette.backdrop)
+        .background(SpoonBallScene.backdrop)
         .gameOrientation(.landscape)
         .animation(.smooth(duration: 0.3), value: view.phase)
         .onChange(of: context.updateCount, initial: true) { _, _ in
@@ -63,8 +63,9 @@ struct SpoonBallView: View {
                 try? await Task.sleep(for: .milliseconds(40))
             }
         }
-        .sensoryFeedback(.impact(weight: .heavy, intensity: 1), trigger: contacts)
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: whiffs)
+        // Ball contact is a light tap (heavy is kept for big moments); a miss is softer still.
+        .sensoryFeedback(.impact(weight: .light, intensity: 1), trigger: contacts)
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.4), trigger: whiffs)
         .sensoryFeedback(.selection, trigger: client.isBatting && view.phase == .pitch ? view.pitchNumber : 0)
     }
 
@@ -92,10 +93,26 @@ struct SpoonBallView: View {
 
 // MARK: - HUD
 
-/// Team colours for 2D overlays (they match the figures on the field).
+/// Team colours and marks for 2D overlays (they match the figurines on the field): Tomatoes and Basils from
+/// `TeamColor.spoonBall`. Text never sits in a team colour; the team shows as its mark in the deep colour.
 enum SpoonBallColors {
-    static func team(_ index: Int) -> Color {
-        index == 0 ? Color(red: 0.93, green: 0.36, blue: 0.18) : Color(red: 0.16, green: 0.56, blue: 0.34)
+    static func style(_ team: Int) -> TeamStyle { TeamColor.spoonBall[min(max(team, 0), 1)] }
+    /// The deep team colour (fills, marks).
+    static func team(_ index: Int) -> Color { style(index).deep.color }
+}
+
+/// A team's mark (circle for Tomatoes, leaf for Basils) in its deep colour: the non-colour team cue.
+struct TeamMark: View {
+    let team: Int
+    var size: CGFloat = 12
+
+    var body: some View {
+        Image(systemName: SpoonBallColors.style(team).markSymbol)
+            .font(.system(size: size * 0.62, weight: .bold))
+            .foregroundStyle(SpoonBallColors.team(team))
+            .frame(width: size, height: size)
+            .background(KitchenPalette.chalk.color, in: .circle)
+            .accessibilityHidden(true)
     }
 }
 
@@ -109,23 +126,23 @@ struct SpoonBallHUD: View {
     var body: some View {
         ZStack {
             VStack {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
                     Spacer(minLength: GameChrome.landscapeCorner.width)
                     UpNextPill(view: view, me: me, players: players)
-                    Spacer(minLength: 12)
+                    Spacer(minLength: AppTheme.Spacing.s)
                     Scoreboard(view: view)
                 }
                 Spacer()
             }
             .padding(.top, 6)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, AppTheme.Spacing.s)
 
             switch view.phase {
             case .play:
                 CallBanner(view: view, client: client, clock: clock, me: me)
             case .switchSides:
                 SwitchSidesCard(view: view, me: me, players: players)
-                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
             default:
                 EmptyView()
             }
@@ -140,37 +157,41 @@ private struct UpNextPill: View {
     let players: [PlayerInfo]
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: AppTheme.Spacing.s) {
             if let batter = view.batter, let player = players.first(where: { $0.id == batter }) {
                 role(player, label: batter == me ? "Your swing" : "At bat", team: view.battingTeam)
             }
             Text("vs")
-                .font(.caption.weight(.heavy))
-                .foregroundStyle(.secondary)
+                .textRole(.eyebrow)
             if let pitcher = view.pitcher, let player = players.first(where: { $0.id == pitcher }) {
                 role(player, label: pitcher == me ? "Your pitch" : "Pitching", team: view.pitchingTeam)
             }
         }
-        .padding(.horizontal, 12)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(.horizontal, AppTheme.Spacing.s)
         .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
-        .animation(.smooth, value: view.batter)
-        .animation(.smooth, value: view.pitcher)
+        .hudGlass()
+        .animation(AppTheme.Motion.state, value: view.batter)
+        .animation(AppTheme.Motion.state, value: view.pitcher)
     }
 
     private func role(_ player: PlayerInfo, label: String, team: Int) -> some View {
         HStack(spacing: 6) {
             PlayerAvatarView(player: player, size: 30, isHighlighted: player.id == me)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: 30)
             VStack(alignment: .leading, spacing: 0) {
                 Text(player.id == me ? "You" : player.name)
                     .font(.subheadline.weight(.bold))
+                    .fontDesign(.rounded)
                     .lineLimit(1)
-                Text(label)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(SpoonBallColors.team(team))
+                HStack(spacing: 3) {
+                    TeamMark(team: team, size: 11)
+                    Text(label)
+                        .textRole(.hudCaption)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                }
             }
         }
-        .fontDesign(.rounded)
     }
 }
 
@@ -179,25 +200,25 @@ private struct Scoreboard: View {
     let view: Baseball.PublicView
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: AppTheme.Spacing.s) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(0..<2, id: \.self) { team in
                     HStack(spacing: 6) {
-                        Circle()
-                            .fill(SpoonBallColors.team(team))
-                            .frame(width: 10, height: 10)
+                        TeamMark(team: team, size: 14)
                         Text(Baseball.teamNames[team])
-                            .font(.caption.weight(.bold))
+                            .textRole(.hudCaption)
                             .frame(width: 62, alignment: .leading)
                         Text("\(view.runs[team])")
                             .font(.headline.weight(.heavy).monospacedDigit())
+                            .fontDesign(.rounded)
                             .contentTransition(.numericText())
-                        if view.battingTeam == team && !view.finished {
-                            Image(systemName: "fork.knife")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(SpoonBallColors.team(team))
-                                .accessibilityLabel(Text("at bat"))
-                        }
+                        // At bat: a butter dot (the current-turn colour).
+                        Circle()
+                            .fill(AppTheme.Accent.butter)
+                            .overlay { Circle().strokeBorder(AppTheme.Ink.primary.opacity(0.25), lineWidth: 0.5) }
+                            .frame(width: 7, height: 7)
+                            .opacity(view.battingTeam == team && !view.finished ? 1 : 0)
+                            .accessibilityHidden(true)
                     }
                 }
             }
@@ -205,29 +226,34 @@ private struct Scoreboard: View {
                 HStack(spacing: 2) {
                     Image(systemName: view.half == 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
                         .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(AppTheme.Ink.secondary)
                     Text("\(view.inning)")
                         .font(.headline.weight(.heavy).monospacedDigit())
+                        .fontDesign(.rounded)
                 }
                 BasesDiamond(bases: view.bases)
                     .frame(width: 30, height: 22)
             }
             VStack(alignment: .leading, spacing: 3) {
-                CountDots(label: "B", filled: view.balls, total: Baseball.ballsForWalk - 1, color: Color(paletteIndex: 2))
-                CountDots(label: "S", filled: view.strikes, total: Baseball.strikesForOut - 1, color: Color(paletteIndex: 3))
-                CountDots(label: "O", filled: view.outs, total: Baseball.outsPerHalf - 1, color: Color(paletteIndex: 0))
+                CountDots(label: "B", filled: view.balls, total: Baseball.ballsForWalk - 1, color: AppTheme.Accent.sage)
+                CountDots(label: "S", filled: view.strikes, total: Baseball.strikesForOut - 1,
+                          color: AppTheme.Accent.butter)
+                CountDots(label: "O", filled: view.outs, total: Baseball.outsPerHalf - 1, color: AppTheme.Accent.tomato)
             }
         }
-        .fontDesign(.rounded)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
-        .animation(.snappy, value: view.runs)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .padding(.vertical, AppTheme.Spacing.xs)
+        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .animation(AppTheme.Motion.state, value: view.runs)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(Baseball.teamNames[0]) \(view.runs[0]), \(Baseball.teamNames[1]) \(view.runs[1]), "
+                                 + (view.finished ? "" : "\(Baseball.teamNames[view.battingTeam]) at bat, ")
                                  + "inning \(view.inning), \(view.balls) and \(view.strikes), \(view.outs) out"))
     }
 }
 
+/// A count row: its letter, then filled dots (with a hairline so butter reads on light glass).
 private struct CountDots: View {
     let label: String
     let filled: Int
@@ -237,18 +263,22 @@ private struct CountDots: View {
     var body: some View {
         HStack(spacing: 3) {
             Text(label)
-                .font(.caption2.weight(.heavy))
+                .font(.caption2.weight(.bold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .frame(width: 10)
             ForEach(0..<total, id: \.self) { i in
                 Circle()
-                    .fill(i < filled ? color : Color.secondary.opacity(0.25))
+                    .fill(i < filled ? color : AppTheme.Surface.oat)
+                    .overlay { Circle().strokeBorder(AppTheme.Line.hairline, lineWidth: 1) }
                     .frame(width: 8, height: 8)
             }
         }
+        .animation(AppTheme.Motion.state, value: filled)
     }
 }
 
-/// Three little bases: filled when a runner is on.
+/// Three little bases: butter when a runner is on, oat when empty.
 private struct BasesDiamond: View {
     let bases: Int
 
@@ -260,52 +290,61 @@ private struct BasesDiamond: View {
                 let on = bases & (1 << (base - 1)) != 0
                 let center: CGPoint = base == 1 ? CGPoint(x: w - s / 2 - 1, y: h - s / 2 - 1)
                     : base == 2 ? CGPoint(x: w / 2, y: s / 2 + 1) : CGPoint(x: s / 2 + 1, y: h - s / 2 - 1)
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(on ? Color(paletteIndex: 3) : Color.secondary.opacity(0.25))
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(on ? AppTheme.Accent.butter : AppTheme.Surface.oat)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .strokeBorder(on ? AppTheme.Ink.primary.opacity(0.35) : AppTheme.Line.hairline, lineWidth: 1)
+                    }
                     .frame(width: s * 0.72, height: s * 0.72)
                     .rotationEffect(.degrees(45))
                     .position(center)
             }
         }
-        .animation(.snappy, value: bases)
+        .animation(AppTheme.Motion.state, value: bases)
     }
 }
 
-/// The call in big friendly letters. A ball in play waits until it lands (or is caught) to say what it was.
+/// The call, set down in the middle: big ink letters with a chalk edge, and a small capsule (team or accent fill)
+/// for the count or the runs. A ball in play waits until it lands (or is caught) to say what it was.
 private struct CallBanner: View {
     let view: Baseball.PublicView
     let client: BaseballClient
     let clock: SystemClock
     let me: PlayerID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
             let t = client.playTime(at: clock.now())
-            let (text, sub, color) = content
+            let (text, sub, fill) = content
             let reveal = revealTime
             if t >= reveal, !text.isEmpty {
-                let pop = min(1, (t - reveal) / 0.18)
-                VStack(spacing: 4) {
-                    Text(text)
-                        .font(.system(size: isBig ? 64 : 46, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .shadow(color: color.opacity(0.9), radius: 0, x: 0, y: 4)
-                        .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
+                let pop = min(1, (t - reveal) / 0.22)
+                VStack(spacing: AppTheme.Spacing.xs) {
+                    ChalkEdgedText(text: text, size: isBig ? 60 : 44)
                     if let sub {
                         Text(sub)
-                            .font(.headline.weight(.bold))
-                            .fontDesign(.rounded)
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
-                            .background(color, in: .capsule)
+                            .textRole(.cardTitle)
+                            .foregroundStyle(DesignTokens.label(on: fill).color)
+                            .padding(.horizontal, AppTheme.Spacing.s)
+                            .padding(.vertical, AppTheme.Spacing.xxs)
+                            .background(fill.color, in: .capsule)
+                            .elevation(.contact)
                     }
                 }
-                .scaleEffect(0.6 + 0.4 * pop + (isBig ? 0.08 * sin(t * 8) : 0))
+                .scaleEffect(reduceMotion ? 1 : Self.setDown(pop))
                 .opacity(pop)
                 .allowsHitTesting(false)
             }
         }
+    }
+
+    /// A set-down curve: rises to 1 with one small overshoot.
+    private static func setDown(_ p: Double) -> Double {
+        let c = 1.6
+        let x = p - 1
+        return 0.82 + 0.18 * (1 + (c + 1) * x * x * x + c * x * x)
     }
 
     private var isBig: Bool { view.hit?.kind == .homeRun || view.call == .strikeout || view.call == .walk }
@@ -316,18 +355,19 @@ private struct CallBanner: View {
         return hit.kind.isHit ? max(0.5, min(hit.hang, hit.fieldTime)) : max(0.5, hit.hang > 0 ? hit.hang : hit.fieldTime)
     }
 
-    private var content: (String, String?, Color) {
-        let batting = SpoonBallColors.team(view.battingTeam)
-        let pitching = SpoonBallColors.team(view.pitchingTeam)
+    private var content: (String, String?, HexColor) {
+        let batting = SpoonBallColors.style(view.battingTeam).deep
+        let pitching = SpoonBallColors.style(view.pitchingTeam).deep
         var quality: String?
         if let contact = view.contact {
-            if contact >= 90 { quality = "Sweet spot!" } else if contact >= 70 { quality = "Solid contact" }
+            if contact >= 90 { quality = "Sweet spot" } else if contact >= 70 { quality = "Solid contact" }
         }
+        let count = "\(view.balls) and \(view.strikes)"
         switch view.call {
-        case .ball: return ("Ball", "\(view.balls) and \(view.strikes)", Color(paletteIndex: 2))
-        case .strike: return ("Strike", "\(view.balls) and \(view.strikes)", pitching)
-        case .whiff: return ("Swing and a miss", "\(view.balls) and \(view.strikes)", pitching)
-        case .foul: return ("Foul ball", "\(view.balls) and \(view.strikes)", Color(paletteIndex: 5))
+        case .ball: return ("Ball", count, DesignTokens.Accent.sage.light)
+        case .strike: return ("Strike", count, pitching)
+        case .whiff: return ("Swing and a miss", count, pitching)
+        case .foul: return ("Foul ball", count, DesignTokens.Accent.terracotta.light)
         case .walk: return ("Walk", "Take your base", batting)
         case .strikeout: return ("Strikeout", nil, pitching)
         case .inPlay:
@@ -340,35 +380,56 @@ private struct CallBanner: View {
     }
 }
 
-/// Between half-innings: who bats now, with the line score.
+/// Heavy rounded ink with a 1 pt chalk edge and a warm shadow (the countdown look, at any size), so it reads over
+/// the cloth, the board and the sky.
+private struct ChalkEdgedText: View {
+    let text: String
+    let size: CGFloat
+
+    var body: some View {
+        let font = Font.system(size: size, weight: .heavy, design: .rounded)
+        ZStack {
+            ForEach(0..<8, id: \.self) { k in
+                let a = Double(k) * .pi / 4
+                Text(text).font(font).foregroundStyle(KitchenPalette.chalk.color)
+                    .offset(x: 1.5 * cos(a), y: 1.5 * sin(a))
+            }
+            Text(text).font(font).foregroundStyle(AppTheme.Ink.onFill)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.6)
+        .compositingGroup()
+        .shadow(color: AppTheme.Shadow.warm.opacity(0.4), radius: 4, y: 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(text))
+    }
+}
+
+/// Between half-innings: who bats now, with the line score, on a cream card.
 private struct SwitchSidesCard: View {
     let view: Baseball.PublicView
     let me: PlayerID
     let players: [PlayerInfo]
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: AppTheme.Spacing.s) {
             Text("Switch sides")
-                .font(.title.weight(.black))
-            HStack(spacing: 8) {
-                Circle().fill(SpoonBallColors.team(view.battingTeam)).frame(width: 14, height: 14)
+                .textRole(.display)
+                .foregroundStyle(AppTheme.Ink.primary)
+            HStack(spacing: AppTheme.Spacing.xs) {
+                TeamMark(team: view.battingTeam, size: 18)
                 Text("\(Baseball.teamNames[view.battingTeam]) bat")
-                    .font(.headline.weight(.bold))
-                if view.team(of: me) == view.battingTeam {
-                    Text("Your turn to swing")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                } else if view.team(of: me) != nil {
-                    Text("Your turn to pitch")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    .textRole(.cardTitle)
+                if let mine = view.team(of: me) {
+                    Text(mine == view.battingTeam ? "Your turn to swing" : "Your turn to pitch")
+                        .textRole(.secondary)
                 }
             }
+            .foregroundStyle(AppTheme.Ink.primary)
             LineScore(view: view)
         }
-        .fontDesign(.rounded)
-        .padding(20)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .padding(AppTheme.Spacing.l)
+        .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
     }
 }
 
@@ -381,26 +442,30 @@ private struct LineScore: View {
             GridRow {
                 Text("")
                 ForEach(1...innings, id: \.self) { i in
-                    Text("\(i)").font(.caption.weight(.bold)).foregroundStyle(.secondary)
+                    Text("\(i)").textRole(.badge).foregroundStyle(AppTheme.Ink.secondary)
                 }
-                Text("R").font(.caption.weight(.heavy))
+                Text("R").textRole(.badge).foregroundStyle(AppTheme.Ink.secondary)
             }
             ForEach(0..<2, id: \.self) { team in
                 GridRow {
-                    Text(Baseball.teamNames[team])
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(SpoonBallColors.team(team))
-                        .gridColumnAlignment(.leading)
+                    HStack(spacing: 4) {
+                        TeamMark(team: team, size: 12)
+                        Text(Baseball.teamNames[team]).textRole(.badge)
+                    }
+                    .gridColumnAlignment(.leading)
                     ForEach(1...innings, id: \.self) { i in
                         let index = 2 * (i - 1) + team
                         Text(index < view.line.count ? "\(view.line[index])" : "-")
                             .font(.callout.monospacedDigit())
+                            .fontDesign(.rounded)
                     }
                     Text("\(view.runs[team])")
                         .font(.callout.weight(.heavy).monospacedDigit())
+                        .fontDesign(.rounded)
                 }
             }
         }
+        .foregroundStyle(AppTheme.Ink.primary)
     }
 }
 #endif

@@ -134,51 +134,54 @@ final class SharePlayController {
     }
 }
 
-/// Home's "You're on FaceTime" card, shown only while this phone is on a call: one big Play on FaceTime button
-/// that starts SharePlay for everyone on the call. Off a call there is no card at all; the only way to start
-/// SharePlay is from a live call.
+/// Home's "You're on FaceTime" card, shown only while this phone is on a call: one Play on FaceTime button that
+/// starts SharePlay for everyone on the call. Off a call there is no card at all; the only way to start SharePlay
+/// is from a live call. A cream card (content, not glass) with the sage button as Home's call-to-action.
 struct SharePlayCard: View {
     let controller: SharePlayController
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("You're on FaceTime", systemImage: "shareplay")
-                .font(.headline)
-                .fontDesign(.rounded)
-            Text("Start a game and everyone on the call can jump in. Catch up while you play.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
+                SaucerTile(systemImage: "shareplay", tint: AppTheme.Accent.sage, size: 44)
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                    Text("You're on FaceTime")
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                    Text("Start a game and everyone on the call can join, wherever they are. Each person needs KTG.")
+                        .textRole(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Button {
                 Task { await controller.startOnCall() }
             } label: {
                 Label(controller.isStarting ? "Starting\u{2026}" : "Play on FaceTime", systemImage: "shareplay")
+                    .contentTransition(.opacity)
             }
-            .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
+            .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.sage, label: AppTheme.Label.onSage, fullWidth: true))
             .disabled(controller.isStarting)
             Text("Or tap any game below to start it for everyone.")
                 .font(.footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .frame(maxWidth: .infinity)
                 .multilineTextAlignment(.center)
         }
-        .padding(16)
+        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Color(paletteIndex: 2).opacity(0.18)), in: .rect(cornerRadius: AppTheme.Radius.card))
-        .padding(.horizontal, 16)
+        .cardSurface()
     }
 }
 
-/// "On FaceTime" capsule shown in a lobby played over SharePlay.
+/// "On FaceTime" capsule shown in a lobby played over SharePlay: a solid sage capsule.
 struct SharePlayBadge: View {
     var body: some View {
         Label("On FaceTime", systemImage: "shareplay")
-            .font(.subheadline.weight(.semibold))
-            .fontDesign(.rounded)
-            .foregroundStyle(.readableLabel(on: Color(buttonPaletteIndex: 2)))
-            .padding(.horizontal, 12)
+            .textRole(.chip)
+            .foregroundStyle(AppTheme.Label.onSage)
+            .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.vertical, 6)
-            .background(Color(buttonPaletteIndex: 2).gradient, in: .capsule)
+            .background(AppTheme.Accent.sage, in: .capsule)
             .accessibilityLabel(Text("Playing over FaceTime with SharePlay"))
     }
 }

@@ -4,17 +4,20 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// Fixed colours of the tabletop (a table looks the same day or night; the HUD uses glass on top).
+/// Fixed colours of the tabletop (a table looks the same day or night; the HUD uses glass on top). Kitchen
+/// palette tones: linen, gingham, leaf-green peas, butter, cool duck-egg for bubbles and frost.
 enum DuelColors {
-    static let cloth = Color(red: 0.98, green: 0.95, blue: 0.88)
-    static let check = Color(red: 0.89, green: 0.33, blue: 0.30).opacity(0.16)
-    static let pea = Color(red: 0.42, green: 0.75, blue: 0.27)
-    static let butter = Color(red: 1.0, green: 0.86, blue: 0.35)
-    static let shadow = Color.black.opacity(0.18)
-    static let bubble = Color(red: 0.55, green: 0.85, blue: 1.0)
-    static let syrup = Color(red: 0.65, green: 0.38, blue: 0.12)
-    static let burn = Color(red: 1.0, green: 0.48, blue: 0.1)
-    static let frost = Color(red: 0.75, green: 0.9, blue: 1.0)
+    static let cloth = KitchenPalette.linen.color
+    static let check = KitchenPalette.ginghamCheck.color.opacity(KitchenPalette.ginghamOpacity2D)
+    static let pea = KitchenPalette.leaf.color
+    static let butter = KitchenPalette.butter.color
+    static let shadow = KitchenPalette.contact.color.opacity(0.2)
+    static let bubble = HexColor(0x8CCFD8).color
+    static let syrup = KitchenPalette.syrup.color
+    static let burn = KitchenPalette.tomato.mixed(with: KitchenPalette.butter, amount: 0.35).color
+    static let frost = HexColor(0xCFE7EC).color
+    static let chalk = KitchenPalette.chalk.color
+    static let ink = KitchenPalette.contact.color
 }
 
 /// Back-to-front drawing layers a perk package can draw into (spec §5.2).
@@ -70,28 +73,32 @@ extension DuelCanvasLayer {
     static func drawPop(_ ctx: inout GraphicsContext, _ pop: PerkDuel.Mark, _ scene: DuelScene) -> Bool { false }
 }
 
-/// The tabletop, redrawn every display frame from the client's interpolated (and, for me, predicted) scene.
-/// Every figure wears its player's avatar: the avatars are `Canvas` symbols (laid out once, tagged by player id),
-/// so a frame only stamps them.
+/// The tabletop, redrawn every display frame from the client's interpolated (and, for me, predicted) scene,
+/// through the follow camera: the table is bigger than the screen, so this is a window onto it that glides with
+/// my figure. Every figure wears its player's avatar: the avatars are `Canvas` symbols (laid out once, tagged by
+/// player id), so a frame only stamps them.
 struct DuelArenaView: View {
     let client: DuelClient
     let clock: SystemClock
     let me: PlayerID
     let players: [PlayerInfo]
-    /// Drawn a quarter turn clockwise (landscape; see `DuelTableLayout`).
-    var quarterTurn = false
+    /// The screen's safe-area insets (the canvas itself runs edge to edge), so edge markers stay clear of the
+    /// Dynamic Island and the rounded corners.
+    var safeInsets = EdgeInsets()
 
     var body: some View {
-        let quarterTurn = self.quarterTurn
         TimelineView(.animation) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
-                guard let frame = client.frame(at: clock.now()) else {
-                    ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(DuelColors.cloth))
+                let now = clock.now()
+                guard let frame = client.frame(at: now) else {
+                    ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(TablePaint.wood))
                     return
                 }
+                let camera = client.cameraFrame(frame, screen: Vec2(size), at: now)
                 DuelRenderer.draw(&ctx, size: size, view: frame, me: me, players: players, time: time,
-                                  aimGuide: client.showsAimGuide, quarterTurn: quarterTurn)
+                                  aimGuide: client.showsAimGuide, camera: camera, stains: client.stains.items,
+                                  stainTime: now, flash: { client.flash(seat: $0, at: now) }, safeInsets: safeInsets)
             } symbols: {
                 ForEach(players) { player in
                     PlayerAvatarView(player: player, size: DuelRenderer.avatarSymbolSize)
@@ -114,39 +121,48 @@ enum DuelRenderer {
                                                       GroundCanvas.self, RareCanvas.self]
 
     static func draw(_ ctx: inout GraphicsContext, size: CGSize, view: PerkDuel.PublicView, me: PlayerID,
-                     players: [PlayerInfo], time: Double, aimGuide: Bool = false, quarterTurn: Bool = false) {
-        let layout = DuelTableLayout(arena: Vec2(view.arena.width, view.arena.height), quarterTurn: quarterTurn)
-        let scale = layout.scale(drawnWidth: Double(size.width))
+                     players: [PlayerInfo], time: Double, aimGuide: Bool = false, camera: DuelCamera,
+                     stains: [DuelStains.Stain] = [], stainTime: Double = 0, flash: (Int) -> Double = { _ in 0 },
+                     safeInsets: EdgeInsets = EdgeInsets()) {
+        let screen = Vec2(size)
+        let scale = camera.scale
         var world = ctx
-        if quarterTurn {
-            // World (x, y) lands at ((H - y) * scale, x * scale): the table turned a quarter clockwise.
-            world.translateBy(x: size.width, y: 0)
-            world.rotate(by: .radians(layout.rotation))
-        }
+        world.translateBy(x: size.width / 2, y: size.height / 2)
         world.scaleBy(x: scale, y: scale)
+        world.translateBy(x: -camera.center.x, y: -camera.center.y)
+        let visible = camera.visibleRect(screen: screen, pad: 8)
         let colors = seatColors(view: view, players: players)
         let scene = DuelScene(view: view, me: me, mySeat: view.seat(of: me), players: players, seatColors: colors,
                               time: time)
         func layer(_ l: DuelLayer) { for p in layers { p.draw(l, &world, scene) } }
 
-        drawCloth(&world, arena: view.arena)
+        drawWood(&world, visible: visible)
+        drawCloth(&world, arena: view.arena, theme: PerkDuel.Arena.theme(layout: view.layout), visible: visible)
+        drawStains(&world, stains, colors: colors, time: stainTime, visible: visible)
         drawZone(&world, view: view)
         layer(.cloth)
         for slick in view.slicks {
             let r = PerkDuel.Tuning.slickRadius
-            world.fill(Path(ellipseIn: CGRect(x: slick.x - r, y: slick.y - r * 0.8, width: r * 2, height: r * 1.6)),
-                       with: .color(DuelColors.butter.opacity(0.55)))
+            let rect = CGRect(x: slick.x - r, y: slick.y - r * 0.8, width: r * 2, height: r * 1.6)
+            world.fill(Path(ellipseIn: rect), with: .color(DuelColors.butter.opacity(0.6)))
+            world.fill(Path(ellipseIn: rect.insetBy(dx: r * 0.5, dy: r * 0.45).offsetBy(dx: -r * 0.2, dy: -r * 0.2)),
+                       with: .color(.white.opacity(0.35)))
         }
         layer(.ground)
-        for obstacle in view.obstacles { drawObstacle(&world, obstacle) }
+        for obstacle in view.obstacles where obstacle.center.x > visible.min.x - 80 && obstacle.center.x < visible.max.x + 80
+            && obstacle.center.y > visible.min.y - 80 && obstacle.center.y < visible.max.y + 80 {
+            drawObstacle(&world, obstacle)
+        }
         layer(.clutter)
 
-        func colorOf(_ f: PerkDuel.FighterView) -> Color {
-            players.first(where: { $0.id == f.id }).map { Color(player: $0) } ?? .gray
+        func playerOf(_ f: PerkDuel.FighterView) -> PlayerInfo? { players.first(where: { $0.id == f.id }) }
+        func colorOf(_ f: PerkDuel.FighterView) -> Color { playerOf(f).map { Color(player: $0) } ?? DuelColors.pea }
+        func deepOf(_ f: PerkDuel.FighterView) -> Color {
+            playerOf(f).map { Color(buttonPaletteIndex: $0.colorIndex) } ?? DuelColors.ink
         }
         // Splats under the living, me on top.
         for f in view.fighters where !f.alive {
-            drawFighter(&world, f, color: colorOf(f), avatar: nil, isMe: f.id == me, time: time)
+            drawFighter(&world, f, color: colorOf(f), deep: deepOf(f), avatar: nil, isMe: f.id == me, time: time)
         }
         layer(.splats)
         layer(.summons)
@@ -160,19 +176,18 @@ enum DuelRenderer {
             let opacity = f.isHidden ? (isMe ? 0.5 : 0.15) : 1
             var c = world
             c.opacity = opacity
-            drawFighter(&c, f, color: colorOf(f), avatar: world.resolveSymbol(id: f.id), isMe: isMe, time: time)
+            drawFighter(&c, f, color: colorOf(f), deep: deepOf(f), avatar: world.resolveSymbol(id: f.id), isMe: isMe,
+                        time: time, flash: flash(seat))
             drawStatuses(&c, f, time: time)
             for p in layers { p.drawOnFighter(&c, f, seat: seat, scene) }
         }
         layer(.aboveFighters)
         for shot in view.shots {
+            guard shot.x > visible.min.x - 20, shot.x < visible.max.x + 20,
+                  shot.y > visible.min.y - 20, shot.y < visible.max.y + 20 else { continue }
             let color = colors[shot.owner] ?? DuelColors.pea
             if shot.kind != 0, layers.contains(where: { $0.drawShot(&world, shot, color: color, scene) }) { continue }
-            let r = shot.radius
-            let rect = CGRect(x: shot.x - r, y: shot.y - r, width: r * 2, height: r * 2)
-            world.fill(Path(ellipseIn: rect.offsetBy(dx: 1, dy: 1.5)), with: .color(DuelColors.shadow))
-            world.fill(Path(ellipseIn: rect), with: .color(shot.shotKind == .soggy ? color.opacity(0.45) : color))
-            world.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.9)), lineWidth: 1)
+            drawPea(&world, shot, color: color)
         }
         layer(.afterShots)
         for pop in view.pops {
@@ -183,12 +198,57 @@ enum DuelRenderer {
             }
         }
 
-        // Names and health bars stay upright in screen space (none for hidden rivals).
+        // Names and health bars stay crisp in screen space (none for hidden rivals).
         for f in view.fighters where f.alive && !(f.isHidden && f.id != me) {
-            let player = players.first(where: { $0.id == f.id })
-            let centre = layout.toScreen(f.position, scale: scale)
-            drawLabel(&ctx, f, at: centre.cgPoint, scale: scale, name: f.id == me ? nil : player?.name)
+            let centre = camera.toScreen(f.position, screen: screen)
+            guard centre.x > -60, centre.y > -60, centre.x < screen.x + 60, centre.y < screen.y + 60 else { continue }
+            drawLabel(&ctx, f, at: centre.cgPoint, scale: scale, name: f.id == me ? nil : playerOf(f)?.name)
         }
+        // Rivals off the screen: a small marker on the edge pointing their way, placed inside the safe area so
+        // the Dynamic Island and the corners never hide it.
+        let safeOrigin = Vec2(Double(safeInsets.leading), Double(safeInsets.top))
+        let safeSize = Vec2(max(screen.x - Double(safeInsets.leading + safeInsets.trailing), 1),
+                            max(screen.y - Double(safeInsets.top + safeInsets.bottom), 1))
+        for f in view.fighters where f.alive && f.id != me && !f.isHidden {
+            let at = camera.toScreen(f.position, screen: screen)
+            guard DuelCamera.edgeMarker(screenPoint: at, screen: screen, inset: 26,
+                                        slack: f.radius * scale * 0.5) != nil,
+                  let placed = DuelCamera.edgeMarker(screenPoint: at - safeOrigin, screen: safeSize, inset: 22)
+            else { continue }
+            let marker = (position: placed.position + safeOrigin, angle: (at - screen / 2).angle)
+            drawEdgeMarker(&ctx, marker, color: colorOf(f), deep: deepOf(f), avatar: ctx.resolveSymbol(id: f.id))
+        }
+    }
+
+    /// A pea: a glossy toy bead in the shooter's colour with a deep edge and a small contact shadow.
+    static func drawPea(_ ctx: inout GraphicsContext, _ shot: PerkDuel.ShotView, color: Color) {
+        let r = shot.radius
+        let rect = CGRect(x: shot.x - r, y: shot.y - r, width: r * 2, height: r * 2)
+        ctx.fill(Path(ellipseIn: rect.offsetBy(dx: 1, dy: 2)), with: .color(DuelColors.shadow))
+        let soggy = shot.shotKind == .soggy
+        ctx.fill(Path(ellipseIn: rect), with: .color(soggy ? color.opacity(0.45) : color))
+        ctx.fill(Path(ellipseIn: CGRect(x: shot.x - r * 0.55, y: shot.y - r * 0.65, width: r * 0.7, height: r * 0.55)),
+                 with: .color(.white.opacity(0.55)))
+        ctx.stroke(Path(ellipseIn: rect), with: .color(DuelColors.chalk.opacity(0.9)), lineWidth: 1)
+    }
+
+    /// An off-screen rival: a cream disc with their avatar and a coloured ring, and a chevron toward them.
+    static func drawEdgeMarker(_ ctx: inout GraphicsContext, _ marker: (position: Vec2, angle: Double), color: Color,
+                               deep: Color, avatar: GraphicsContext.ResolvedSymbol?) {
+        let p = marker.position
+        let r = 13.0
+        var arrow = Path()
+        let tip = p + Vec2(angle: marker.angle, length: r + 9)
+        arrow.move(to: tip.cgPoint)
+        arrow.addLine(to: (p + Vec2(angle: marker.angle + 0.55, length: r + 1)).cgPoint)
+        arrow.addLine(to: (p + Vec2(angle: marker.angle - 0.55, length: r + 1)).cgPoint)
+        arrow.closeSubpath()
+        ctx.fill(arrow, with: .color(deep))
+        let disc = CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
+        ctx.fill(Path(ellipseIn: disc.offsetBy(dx: 0, dy: 2)), with: .color(DuelColors.shadow))
+        ctx.fill(Path(ellipseIn: disc), with: .color(color))
+        if let avatar { ctx.draw(avatar, in: disc.insetBy(dx: 2.5, dy: 2.5)) }
+        ctx.stroke(Path(ellipseIn: disc), with: .color(deep), lineWidth: 2)
     }
 
     /// Foundation statuses on a figure: burn (orange ring and embers), frozen (pale blue rounded square),
@@ -228,26 +288,7 @@ enum DuelRenderer {
         return out
     }
 
-    /// A gingham tablecloth.
-    static func drawCloth(_ ctx: inout GraphicsContext, arena: PerkDuel.Arena) {
-        let w = arena.width, h = arena.height
-        ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: h)), with: .color(DuelColors.cloth))
-        var stripes = Path()
-        let band = 20.0
-        var x = 0.0
-        while x < w {
-            stripes.addRect(CGRect(x: x, y: 0, width: band, height: h))
-            x += band * 2
-        }
-        var y = 0.0
-        while y < h {
-            stripes.addRect(CGRect(x: 0, y: y, width: w, height: band))
-            y += band * 2
-        }
-        ctx.fill(stripes, with: .color(DuelColors.check))
-    }
-
-    /// Outside the safe circle the cloth darkens; a dashed ring marks the edge.
+    /// Outside the safe circle the cloth darkens; a dashed chalk ring marks the edge (tomato once everyone wilts).
     static func drawZone(_ ctx: inout GraphicsContext, view: PerkDuel.PublicView) {
         guard let r = view.zone else { return }
         let c = view.arena.center
@@ -255,78 +296,19 @@ enum DuelRenderer {
         var outside = Path(CGRect(x: 0, y: 0, width: view.arena.width, height: view.arena.height))
         outside.addEllipse(in: circle)
         let wilting = view.roundTime >= PerkDuel.Tuning.zoneEnd
-        ctx.fill(outside, with: .color(Color(red: 0.25, green: 0.15, blue: 0.3).opacity(0.35)), style: FillStyle(eoFill: true))
-        ctx.stroke(Path(ellipseIn: circle), with: .color(wilting ? .red.opacity(0.8) : .white.opacity(0.9)),
-                   style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
+        ctx.fill(outside, with: .color(DuelColors.ink.opacity(0.3)), style: FillStyle(eoFill: true))
+        ctx.stroke(Path(ellipseIn: circle), with: .color(wilting ? KitchenPalette.tomato.color : DuelColors.chalk),
+                   style: StrokeStyle(lineWidth: AppTheme.Stroke.chalk + 1, lineCap: .round, dash: [10, 7]))
     }
 
-    static func drawObstacle(_ ctx: inout GraphicsContext, _ o: PerkDuel.Obstacle) {
-        let c = o.center
-        if o.isCircle {
-            let r = o.radius
-            let rect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-            ctx.fill(Path(ellipseIn: rect.offsetBy(dx: 3, dy: 4)), with: .color(DuelColors.shadow))
-            switch o.kind {
-            case .saltShaker:
-                ctx.fill(Path(ellipseIn: rect), with: .color(Color(white: 0.97)))
-                ctx.stroke(Path(ellipseIn: rect), with: .color(Color(white: 0.7)), lineWidth: 1.5)
-                for k in 0..<5 {
-                    let p = c + Vec2(angle: Double(k) * 2 * .pi / 5, length: r * 0.45)
-                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - 1.2, y: p.y - 1.2, width: 2.4, height: 2.4)),
-                             with: .color(Color(white: 0.45)))
-                }
-            case .pepperMill:
-                ctx.fill(Path(ellipseIn: rect), with: .color(Color(red: 0.36, green: 0.22, blue: 0.13)))
-                ctx.fill(Path(ellipseIn: rect.insetBy(dx: r * 0.45, dy: r * 0.45)),
-                         with: .color(Color(red: 0.75, green: 0.6, blue: 0.4)))
-            case .mug:
-                let handle = CGRect(x: c.x + r * 0.7, y: c.y - r * 0.35, width: r * 0.7, height: r * 0.7)
-                ctx.stroke(Path(ellipseIn: handle), with: .color(Color(red: 0.25, green: 0.55, blue: 0.85)), lineWidth: 4)
-                ctx.fill(Path(ellipseIn: rect), with: .color(Color(red: 0.25, green: 0.55, blue: 0.85)))
-                ctx.fill(Path(ellipseIn: rect.insetBy(dx: 3.5, dy: 3.5)), with: .color(Color(red: 0.45, green: 0.28, blue: 0.16)))
-                ctx.fill(Path(ellipseIn: rect.insetBy(dx: r * 0.55, dy: r * 0.55).offsetBy(dx: -r * 0.2, dy: -r * 0.2)),
-                         with: .color(.white.opacity(0.35)))
-            case .sugarBowl:
-                ctx.fill(Path(ellipseIn: rect), with: .color(Color(red: 0.8, green: 0.9, blue: 0.98)))
-                ctx.fill(Path(ellipseIn: rect.insetBy(dx: 3, dy: 3)), with: .color(.white))
-                ctx.stroke(Path(ellipseIn: rect), with: .color(Color(red: 0.45, green: 0.6, blue: 0.85)), lineWidth: 2)
-            default:
-                ctx.fill(Path(ellipseIn: rect), with: .color(.gray))
-            }
-        } else {
-            let rect = CGRect(x: c.x - o.half.x, y: c.y - o.half.y, width: o.half.x * 2, height: o.half.y * 2)
-            let shape = Path(roundedRect: rect, cornerRadius: 3)
-            ctx.fill(Path(roundedRect: rect.offsetBy(dx: 3, dy: 4), cornerRadius: 3), with: .color(DuelColors.shadow))
-            switch o.kind {
-            case .cerealBox:
-                ctx.fill(shape, with: .color(Color(red: 0.98, green: 0.62, blue: 0.15)))
-                let band = rect.insetBy(dx: rect.width * 0.18, dy: rect.height * 0.3)
-                ctx.fill(Path(roundedRect: band, cornerRadius: 3), with: .color(Color(red: 0.9, green: 0.2, blue: 0.25)))
-                ctx.fill(Path(ellipseIn: CGRect(x: c.x - 4, y: c.y - 4, width: 8, height: 8)), with: .color(.yellow))
-            case .butterDish:
-                ctx.fill(Path(roundedRect: rect.insetBy(dx: -4, dy: -4), cornerRadius: 8), with: .color(.white))
-                ctx.fill(shape, with: .color(DuelColors.butter))
-            case .juiceCarton:
-                ctx.fill(shape, with: .color(.white))
-                ctx.fill(Path(rect.insetBy(dx: 0, dy: rect.height * 0.3)), with: .color(Color(red: 0.3, green: 0.75, blue: 0.3)))
-                ctx.stroke(shape, with: .color(Color(white: 0.75)), lineWidth: 1)
-            case .napkinHolder:
-                ctx.fill(shape, with: .color(Color(red: 0.62, green: 0.42, blue: 0.24)))
-                ctx.fill(Path(rect.insetBy(dx: rect.width * 0.3, dy: 3)), with: .color(.white))
-            default:
-                ctx.fill(shape, with: .color(.gray))
-            }
-        }
-    }
-
-    /// While my aim thumb is down: a dashed line from my figure along my aim, out to my peas' range or the first
-    /// piece of clutter, so the aim reads on the table rather than under the thumb.
+    /// While my aim thumb is down: a chalk-dashed line from my figure along my aim, out to my peas' range or the
+    /// first piece of clutter, so the aim reads on the table rather than under the thumb.
     static func drawAimGuide(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, color: Color,
                              arena: PerkDuel.Arena, blockers: [PerkDuel.Obstacle]) {
         let stats = PerkDuel.Stats(perks: f.build)
         let dir = Vec2(angle: f.aim)
         let start = f.position + dir * (f.radius + 9)
-        let reach = min(stats.shotSpeed * stats.shotLife, 170)
+        let reach = min(stats.shotSpeed * stats.shotLife, 260)
         var length = 0.0
         while length < reach {
             let next = min(length + 6, reach)
@@ -339,48 +321,66 @@ enum DuelRenderer {
         var line = Path()
         line.move(to: start.cgPoint)
         line.addLine(to: (start + dir * length).cgPoint)
-        ctx.stroke(line, with: .color(color.opacity(0.6)), style: StrokeStyle(lineWidth: 2, lineCap: .round, dash: [5, 5]))
+        ctx.stroke(line, with: .color(DuelColors.chalk.opacity(0.9)),
+                   style: StrokeStyle(lineWidth: 4.5, lineCap: .round, dash: [6, 7]))
+        ctx.stroke(line, with: .color(color.opacity(0.85)),
+                   style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: [6, 7]))
         let end = start + dir * length
-        ctx.fill(Path(ellipseIn: CGRect(x: end.x - 3, y: end.y - 3, width: 6, height: 6)), with: .color(color.opacity(0.75)))
+        ctx.fill(Path(ellipseIn: CGRect(x: end.x - 4, y: end.y - 4, width: 8, height: 8)), with: .color(DuelColors.chalk))
+        ctx.fill(Path(ellipseIn: CGRect(x: end.x - 2.5, y: end.y - 2.5, width: 5, height: 5)), with: .color(color))
     }
 
-    /// A figure: the player's avatar (upright) in a ring of their colour, a spoon pointing along the aim, and
-    /// rings for syrup, soap bubbles and (mine) a ground ring. Rolling fades it; a knocked-out figure is a splat.
-    static func drawFighter(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, color: Color,
-                            avatar: GraphicsContext.ResolvedSymbol?, isMe: Bool, time: Double) {
-        let r = f.radius
+    /// A figure: a lacquered toy disc in the player's colour (deep edge, glossy top, warm contact shadow) with
+    /// their avatar upright on it, a wooden spoon pointing along the aim, and rings for syrup, soap bubbles and
+    /// (mine) a chalk ground ring. Rolling fades it; a hit flashes it cream and squashes it for a moment; a
+    /// knocked-out figure is a flat splat.
+    static func drawFighter(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, color: Color, deep: Color,
+                            avatar: GraphicsContext.ResolvedSymbol?, isMe: Bool, time: Double, flash: Double = 0) {
         let p = f.position
+        let r = f.radius * (1 + 0.1 * flash)
         let body = CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)
         guard f.alive else {
             // A flat splat where the figure was knocked over.
             var splat = Path()
-            for k in 0..<8 {
-                let a = Double(k) * .pi / 4
-                let len = r * (k.isMultiple(of: 2) ? 1.3 : 0.8)
+            for k in 0..<10 {
+                let a = Double(k) * .pi / 5
+                let len = f.radius * (k.isMultiple(of: 2) ? 1.35 : 0.8)
                 let q = p + Vec2(angle: a, length: len)
                 if k == 0 { splat.move(to: q.cgPoint) } else { splat.addLine(to: q.cgPoint) }
             }
             splat.closeSubpath()
-            ctx.fill(splat, with: .color(color.opacity(0.35)))
+            ctx.fill(splat, with: .color(color.opacity(0.45)))
+            ctx.stroke(splat, with: .color(deep.opacity(0.4)), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
             return
         }
         var c = ctx
-        if f.isDodging { c.opacity = 0.55 }
-        c.fill(Path(ellipseIn: body.offsetBy(dx: 2, dy: 3)), with: .color(DuelColors.shadow))
+        if f.isDodging { c.opacity *= 0.55 }
+        if isMe {
+            // A chalk ring on the cloth so I can always find myself.
+            let ring = body.insetBy(dx: -6, dy: -6)
+            c.stroke(Path(ellipseIn: ring), with: .color(DuelColors.chalk.opacity(0.95)), lineWidth: 4)
+            c.stroke(Path(ellipseIn: ring), with: .color(color.opacity(0.7)), lineWidth: 2)
+        }
 
-        // The flicker: a little spoon pointing along the aim.
+        // The flicker: a little wooden spoon pointing along the aim.
         let dir = Vec2(angle: f.aim)
         let tip = p + dir * (r + 7)
-        var spoon = Path()
-        spoon.move(to: (p + dir * r * 0.4).cgPoint)
-        spoon.addLine(to: tip.cgPoint)
-        c.stroke(spoon, with: .color(Color(white: 0.55)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
-        c.fill(Path(ellipseIn: CGRect(x: tip.x - 3.5, y: tip.y - 3.5, width: 7, height: 7)), with: .color(Color(white: 0.7)))
+        var handle = Path()
+        handle.move(to: (p + dir * r * 0.4).cgPoint)
+        handle.addLine(to: tip.cgPoint)
+        c.stroke(handle, with: .color(TablePaint.woodEdge), style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
+        c.stroke(handle, with: .color(TablePaint.wood), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+        let bowl = CGRect(x: tip.x - 4, y: tip.y - 4, width: 8, height: 8)
+        c.fill(Path(ellipseIn: bowl), with: .color(TablePaint.wood))
+        c.stroke(Path(ellipseIn: bowl), with: .color(TablePaint.woodEdge), lineWidth: 1)
 
-        c.fill(Path(ellipseIn: body), with: .color(color))
+        c.toyFill(Path(ellipseIn: body), colour: color, deep: deep, lift: 1.2)
         let face = body.insetBy(dx: ringWidth, dy: ringWidth)
         if let avatar, face.width > 0 { drawUpright(&c, avatar, in: face) }
-        c.stroke(Path(ellipseIn: body), with: .color(.white), lineWidth: isMe ? 3 : 1.5)
+        c.stroke(Path(ellipseIn: body), with: .color(deep), lineWidth: isMe ? 2.5 : 1.5)
+        if flash > 0 {
+            c.fill(Path(ellipseIn: body), with: .color(DuelColors.chalk.opacity(0.75 * flash)))
+        }
         if f.isSlowed {
             c.stroke(Path(ellipseIn: body.insetBy(dx: -2, dy: -2)), with: .color(DuelColors.syrup.opacity(0.8)),
                      style: StrokeStyle(lineWidth: 2.5, dash: [3, 3]))
@@ -392,10 +392,6 @@ enum DuelRenderer {
             c.fill(Path(ellipseIn: bubble), with: .color(DuelColors.bubble.opacity(0.18)))
             c.stroke(Path(ellipseIn: bubble), with: .color(DuelColors.bubble.opacity(0.9)), lineWidth: 1.5)
         }
-        if isMe {
-            // A soft ground ring so I can always find myself.
-            c.stroke(Path(ellipseIn: body.insetBy(dx: -5, dy: -5)), with: .color(color.opacity(0.45)), lineWidth: 2)
-        }
     }
 
     static func drawPop(_ ctx: inout GraphicsContext, _ pop: PerkDuel.Mark) {
@@ -404,27 +400,35 @@ enum DuelRenderer {
             ctx.stroke(Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2)),
                        with: .color(color), lineWidth: width)
         }
-        switch PerkDuel.PopKind(rawValue: pop.kind) ?? .hit {
-        case .hit:
-            ring(7, .white, 2.5)
-        case .splash:
-            ring(30, Color.yellow.opacity(0.8), 3)
-            ctx.fill(Path(ellipseIn: CGRect(x: p.x - 10, y: p.y - 10, width: 20, height: 20)), with: .color(.white.opacity(0.7)))
-        case .shield:
-            ring(14, DuelColors.bubble, 3)
-        case .wall:
-            ctx.fill(Path(ellipseIn: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)), with: .color(Color(white: 0.6, opacity: 0.6)))
-        case .knockout:
+        func burst(_ inner: Double, _ outer: Double, _ points: Int, _ color: Color) {
             var star = Path()
-            for k in 0..<12 {
-                let len = k.isMultiple(of: 2) ? 22.0 : 9.0
-                let q = p + Vec2(angle: Double(k) * .pi / 6, length: len)
+            for k in 0..<(points * 2) {
+                let len = k.isMultiple(of: 2) ? outer : inner
+                let q = p + Vec2(angle: Double(k) * .pi / Double(points) + 0.2, length: len)
                 if k == 0 { star.move(to: q.cgPoint) } else { star.addLine(to: q.cgPoint) }
             }
             star.closeSubpath()
-            ctx.fill(star, with: .color(.white.opacity(0.85)))
+            ctx.fill(star, with: .color(color))
+        }
+        switch PerkDuel.PopKind(rawValue: pop.kind) ?? .hit {
+        case .hit:
+            // A clear hit: a chalk burst with an ink edge, readable on any cloth or figure.
+            burst(5, 12, 6, DuelColors.chalk.opacity(0.95))
+            ring(12, DuelColors.ink.opacity(0.35), 1.5)
+        case .splash:
+            ring(30, DuelColors.butter.opacity(0.9), 3)
+            ctx.fill(Path(ellipseIn: CGRect(x: p.x - 10, y: p.y - 10, width: 20, height: 20)),
+                     with: .color(DuelColors.chalk.opacity(0.7)))
+        case .shield:
+            ring(14, DuelColors.bubble, 3)
+        case .wall:
+            ctx.fill(Path(ellipseIn: CGRect(x: p.x - 3.5, y: p.y - 3.5, width: 7, height: 7)),
+                     with: .color(DuelColors.chalk.opacity(0.8)))
+        case .knockout:
+            burst(9, 24, 6, DuelColors.chalk.opacity(0.9))
+            ring(26, DuelColors.ink.opacity(0.3), 2)
         default:
-            ring(7, .white, 2.5)   // perk pops are drawn by their package
+            ring(7, DuelColors.chalk, 2.5)   // perk pops are drawn by their package
         }
     }
 
@@ -444,20 +448,26 @@ enum DuelRenderer {
     }
 
     /// Health bar (and name for rivals) above a fighter drawn at `centre` (screen points), so it stays crisp and
-    /// upright whichever way the table is drawn.
+    /// upright: a cream pill with a hairline, the bar in leaf, butter or tomato as health drops.
     static func drawLabel(_ ctx: inout GraphicsContext, _ f: PerkDuel.FighterView, at centre: CGPoint, scale: Double,
                           name: String?) {
-        let top = CGPoint(x: centre.x, y: centre.y - CGFloat((f.radius + 8) * scale))
-        let width: CGFloat = 34, height: CGFloat = 5
+        let top = CGPoint(x: centre.x, y: centre.y - CGFloat((f.radius + 9) * scale))
+        let width: CGFloat = 36, height: CGFloat = 6
         let frac = f.maxHP > 0 ? min(max(Double(f.hp) / Double(f.maxHP), 0), 1) : 0
         let back = CGRect(x: top.x - width / 2, y: top.y - height, width: width, height: height)
-        ctx.fill(Path(roundedRect: back, cornerRadius: 2.5), with: .color(.black.opacity(0.35)))
-        let barColor: Color = frac > 0.5 ? .green : (frac > 0.25 ? .yellow : .red)
-        ctx.fill(Path(roundedRect: CGRect(x: back.minX, y: back.minY, width: width * CGFloat(frac), height: height), cornerRadius: 2.5),
+        ctx.fill(Path(roundedRect: back.insetBy(dx: -1.5, dy: -1.5), cornerRadius: 4.5), with: .color(DuelColors.chalk))
+        ctx.fill(Path(roundedRect: back, cornerRadius: 3), with: .color(KitchenPalette.contact.color.opacity(0.18)))
+        let barColor = frac > 0.5 ? KitchenPalette.leaf.color : (frac > 0.25 ? KitchenPalette.butter.color : KitchenPalette.tomato.color)
+        ctx.fill(Path(roundedRect: CGRect(x: back.minX, y: back.minY, width: width * CGFloat(frac), height: height), cornerRadius: 3),
                  with: .color(barColor))
         guard let name, !name.isEmpty else { return }
-        let text = ctx.resolve(Text(name).font(.caption2.weight(.bold)).foregroundStyle(Color.black.opacity(0.75)))
-        ctx.draw(text, at: CGPoint(x: top.x, y: back.minY - 8), anchor: .center)
+        let text = ctx.resolve(Text(name).font(.caption2.weight(.bold)).fontDesign(.rounded)
+            .foregroundStyle(AppTheme.Ink.onFill))
+        let measured = text.measure(in: CGSize(width: 140, height: 30))
+        let pill = CGRect(x: top.x - measured.width / 2 - 5, y: back.minY - 4 - measured.height,
+                          width: measured.width + 10, height: measured.height)
+        ctx.fill(Path(roundedRect: pill, cornerRadius: pill.height / 2), with: .color(DuelColors.chalk.opacity(0.85)))
+        ctx.draw(text, at: CGPoint(x: pill.midX, y: pill.midY), anchor: .center)
     }
 }
 #endif

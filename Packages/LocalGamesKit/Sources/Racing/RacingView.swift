@@ -78,7 +78,7 @@ struct RacingView: View {
             let hint = view.phase == .racing ? myCar.flatMap { client.hint(for: $0) } : nil
             let countingDown = view.phase == .countdown
             if view.phase == .standings, let cup = view.cup {
-                Color.black.opacity(0.25)
+                AppTheme.Shadow.warm.opacity(0.3)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
                 ScrollView {

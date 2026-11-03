@@ -124,7 +124,7 @@ final class PerkDuelPerkTests: XCTestCase {
     }
 
     func testRubberBandBouncesOffClutter() {
-        var s = combatState(at: [Vec2(40, 200), Vec2(280, 40)], perks: [[.rubberBand]])
+        var s = combatState(at: [Vec2(360, 160), Vec2(280, 40)], perks: [[.rubberBand]])
         s.layout = 0      // breakfast: a cereal box in the middle
         s.mirror = false
         flick(&s, 0, at: PerkDuel.Arena.standard.center)
