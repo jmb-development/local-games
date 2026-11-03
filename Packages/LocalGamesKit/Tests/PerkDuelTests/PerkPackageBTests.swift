@@ -209,7 +209,7 @@ final class PerkPackageBTests: XCTestCase {
         XCTAssertTrue(PerkDuel.publicView(d).fighters[0].has(Flag.sitting))
         flick(&d, 0, at: topRight)
         XCTAssertEqual(d.shots.last?.damage ?? 0, 27, accuracy: 1e-9)
-        XCTAssertEqual(d.shots.last?.vel.length ?? 0, 360, accuracy: 1e-6)
+        XCTAssertEqual(d.shots.last?.vel.length ?? 0, PerkDuel.Tuning.shotSpeed * 1.2, accuracy: 1e-6)
         control(&d, 0, move: Vec2(1, 0))
         simulate(&d, 2)
         XCTAssertFalse(PerkDuel.publicView(d).fighters[0].has(Flag.sitting), "moving stands you up")
@@ -235,7 +235,7 @@ final class PerkPackageBTests: XCTestCase {
 
     func testCroutonCrumbleFansOutAtTheEdge() {
         var s = combatState(at: [topLeft, bottomLeft], perks: [[.croutonCrumble]])
-        addPea(&s, owner: 0, at: Vec2(280, 40), vel: Vec2(300, 0))
+        addPea(&s, owner: 0, at: Vec2(PerkDuel.Arena.standard.width - 40, 40), vel: Vec2(300, 0))
         var crumbs: [PerkDuel.Shot] = []
         for _ in 0..<6 {
             simulate(&s)

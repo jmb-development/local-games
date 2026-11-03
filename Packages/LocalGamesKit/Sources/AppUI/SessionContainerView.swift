@@ -40,8 +40,8 @@ struct SessionContainerView: View {
         .onChange(of: session.phase) { _, phase in
             if let runtime = phase.runtime { model.remember(runtime.players) }
         }
-        .animation(.smooth, value: session.phase.kind)
-        .animation(.smooth, value: active.client?.isReconnecting)
+        .animation(AppTheme.Motion.screen, value: session.phase.kind)
+        .animation(AppTheme.Motion.screen, value: active.client?.isReconnecting)
     }
 
     @ViewBuilder
@@ -76,13 +76,17 @@ private struct JoiningView: View {
     var body: some View {
         VStack(spacing: AppTheme.Spacing.l) {
             RadarView()
-            Text(title)
-                .font(.title2.weight(.bold))
-                .fontDesign(.rounded)
-                .multilineTextAlignment(.center)
+            VStack(spacing: AppTheme.Spacing.xs) {
+                Text(title)
+                    .textRole(.display)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .multilineTextAlignment(.center)
+                Text("The lobby opens as soon as you're in.")
+                    .textRole(.secondary)
+                    .multilineTextAlignment(.center)
+            }
             Button("Cancel", action: onCancel)
-                .buttonStyle(.bigSecondary)
-                .frame(maxWidth: 240)
+                .buttonStyle(.capsuleSecondary)
         }
         .padding(AppTheme.Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -100,29 +104,35 @@ private struct ReconnectingOverlay: View {
     let hostName: String?
     let isOnSharePlay: Bool
     let onLeave: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.m) {
-            ProgressView()
-                .controlSize(.large)
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(AppTheme.Accent.terracotta)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                .frame(width: 64, height: 64)
+                .background(AppTheme.Surface.oat, in: .circle)
             Text("Reconnecting to \(hostName ?? "the host")\u{2026}")
                 .font(.title3.weight(.bold))
                 .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
             Text(isOnSharePlay ? "Keep this app open and stay on the FaceTime call."
                                : "Keep this app open and stay close to \(hostName ?? "the host").")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .textRole(.secondary)
                 .multilineTextAlignment(.center)
             Button("Leave", action: onLeave)
-                .buttonStyle(.bigSecondary)
-                .frame(maxWidth: 240)
+                .buttonStyle(.capsuleSecondary)
         }
         .padding(AppTheme.Spacing.xl)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.sheet))
+        .frame(maxWidth: 360)
+        .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
         .padding(AppTheme.Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.black.opacity(0.35))
+        // A warm scrim, never black.
+        .background(KitchenPalette.contact.color.opacity(0.35))
         .contentShape(.rect)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
@@ -135,15 +145,16 @@ private struct StartingView: View {
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.m) {
-            Image(systemName: game?.info.symbol ?? "gamecontroller.fill")
-                .font(.system(size: 60, weight: .semibold))
-                .foregroundStyle(game.map { AppTheme.color(for: $0.info) } ?? Color.accentColor)
-                .accessibilityHidden(true)
+            SaucerTile(systemImage: game?.info.symbol ?? "gamecontroller.fill",
+                       tint: game.map { AppTheme.color(for: $0.info) } ?? AppTheme.accent, size: 112)
             Text("Starting \(game?.info.title ?? "the game")\u{2026}")
-                .font(.title2.weight(.bold))
-                .fontDesign(.rounded)
+                .textRole(.display)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .multilineTextAlignment(.center)
             ProgressView()
+                .tint(AppTheme.Ink.secondary)
         }
+        .padding(AppTheme.Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
     }
@@ -197,17 +208,30 @@ private struct DisconnectedView: View {
     let onClose: () -> Void
 
     var body: some View {
-        ContentUnavailableView {
-            Label(ending.title, systemImage: ending.symbol)
-        } description: {
-            if let subtitle = ending.subtitle { Text(subtitle) }
-        } actions: {
+        VStack(spacing: AppTheme.Spacing.m) {
+            SaucerTile(systemImage: ending.symbol, tint: AppTheme.Ink.secondary, size: 88)
+            VStack(spacing: AppTheme.Spacing.xs) {
+                Text(ending.title)
+                    .textRole(.display)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                if let subtitle = ending.subtitle {
+                    Text(subtitle)
+                        .font(.body)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Button(action: onClose) {
                 Label("Back to home", systemImage: "house.fill")
             }
-            .buttonStyle(.bigPrimary)
-            .frame(maxWidth: 280)
+            .buttonStyle(.capsulePrimary)
+            .padding(.top, AppTheme.Spacing.xs)
         }
+        .padding(AppTheme.Spacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
     }
 }

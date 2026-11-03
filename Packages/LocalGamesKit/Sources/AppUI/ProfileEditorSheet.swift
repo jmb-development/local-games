@@ -46,48 +46,37 @@ struct ProfileEditorSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 24) {
-                    PlayerAvatarView(player: preview, size: 148)
-                        .padding(.top, 12)
-                        .overlay(alignment: .bottomTrailing) {
-                            Button {
-                                look = AvatarLook.random()
-                                picks += 1
-                            } label: {
-                                Image(systemName: "shuffle")
-                                    .font(.title3.weight(.bold))
-                                    .frame(width: 30, height: 30)
-                            }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.circle)
-                            .offset(x: 18, y: 4)
-                            .accessibilityLabel(Text("Shuffle character"))
-                        }
-                        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: look)
-                    VStack(spacing: 8) {
+                VStack(spacing: AppTheme.Spacing.xl) {
+                    if isWelcome { welcomeIntro }
+                    avatarPreview
+                    VStack(spacing: AppTheme.Spacing.xs) {
                         if isWelcome {
                             Text("What should friends call you?")
-                                .font(.title3.weight(.bold))
-                                .fontDesign(.rounded)
+                                .textRole(.cardTitle)
+                                .foregroundStyle(AppTheme.Ink.primary)
                                 .multilineTextAlignment(.center)
                         }
                         nameField
-                        if !isWelcome {
-                            Text("Friends see this name when you play together.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
+                        Text(isWelcome ? "You can change this any time from Home."
+                                       : "Friends see this name when you play together.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.Ink.secondary)
+                            .multilineTextAlignment(.center)
                     }
                     AvatarBuilder(look: $look, colorIndex: colorIndex) { picks += 1 }
+                        .padding(AppTheme.Spacing.m)
+                        .cardSurface(elevation: nil)
                     colorRow
+                        .padding(AppTheme.Spacing.m)
+                        .cardSurface(elevation: nil)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
+                .padding(.horizontal, AppTheme.Spacing.l)
+                .padding(.bottom, AppTheme.Spacing.xl)
             }
             .scrollDismissesKeyboard(.interactively)
             .background { AppBackground() }
-            .navigationTitle(isWelcome ? "Welcome!" : "Your player")
+            .tint(AppTheme.accent)
+            .navigationTitle(isWelcome ? "Welcome" : "Your player")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if isWelcome {
@@ -119,11 +108,57 @@ struct ProfileEditorSheet: View {
         .onAppear { if isWelcome { nameFocused = true } }
     }
 
+    /// First launch: what KTG is, in one serif line and one plain one.
+    private var welcomeIntro: some View {
+        VStack(spacing: AppTheme.Spacing.xs) {
+            Text("Kitchen Table Games").textRole(.eyebrow)
+            Text("Games to play together")
+                .textRole(.display)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .multilineTextAlignment(.center)
+            Text("Party games for friends in the same room or on a FaceTime call. Everyone plays on their own phone.")
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, AppTheme.Spacing.m)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var avatarPreview: some View {
+        let size: CGFloat = isWelcome ? 120 : 148
+        return PlayerAvatarView(player: preview, size: size)
+            .playerMark(colorIndex: colorIndex, avatarSize: size)
+            .padding(.top, isWelcome ? 0 : AppTheme.Spacing.s)
+            .overlay(alignment: .bottomLeading) {
+                Button {
+                    look = AvatarLook.random()
+                    picks += 1
+                } label: {
+                    Image(systemName: "shuffle")
+                        .font(.headline.weight(.bold))
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .frame(width: 44, height: 44)
+                        .background(AppTheme.Surface.card, in: .circle)
+                        .glazeFinish(Circle())
+                        .overlay { Circle().strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+                        .elevation(.contact)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.pressable)
+                .offset(x: -14, y: 4)
+                .accessibilityLabel(Text("Shuffle character"))
+            }
+            .animation(AppTheme.Motion.hop, value: look)
+    }
+
     private var nameField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: AppTheme.Spacing.xs) {
             TextField(isWelcome ? model.profile.name : "Your name", text: $name)
                 .font(.title2.weight(.bold))
                 .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
                 .textInputAutocapitalization(.words)
                 .autocorrectionDisabled()
@@ -137,48 +172,65 @@ struct ProfileEditorSheet: View {
                 picks += 1
             } label: {
                 Image(systemName: "dice.fill")
-                    .font(.title2)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(AppTheme.Ink.primary)
                     .symbolEffect(.bounce, value: picks)
+                    .frame(width: 44, height: 44)
+                    .background(AppTheme.Surface.oat, in: .circle)
+                    .contentShape(.circle)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.pressable)
             .accessibilityLabel(Text("Random name"))
         }
-        .padding(.leading, 16)
+        .padding(.leading, AppTheme.Spacing.m)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .background(AppTheme.Surface.card, in: .capsule)
+        .overlay {
+            Capsule().strokeBorder(nameFocused ? AppTheme.Accent.terracotta : AppTheme.Line.hairline,
+                                   lineWidth: nameFocused ? AppTheme.Stroke.selected : AppTheme.Stroke.hairline)
+        }
+        .animation(AppTheme.Motion.state, value: nameFocused)
     }
 
+    /// The eight player colours, each with its shape mark so the choice never rests on colour alone.
     private var colorRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Favorite color").font(.headline).fontDesign(.rounded)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            Text("Favorite color").textRole(.eyebrow)
             HStack(spacing: 0) {
                 ForEach(0..<PlayerPalette.count, id: \.self) { i in
+                    let selected = colorIndex == i
                     Button {
                         colorIndex = i
                         picks += 1
                     } label: {
                         Circle()
-                            .fill(Color(paletteIndex: i).gradient)
+                            .fill(Color(adaptivePaletteIndex: i))
                             .frame(width: 34, height: 34)
+                            .glazeFinish(Circle())
                             .overlay {
-                                if colorIndex == i {
-                                    Image(systemName: "checkmark")
-                                        .font(.headline.weight(.heavy))
-                                        .foregroundStyle(Color.readableText(onPaletteIndex: i))
-                                }
+                                Image(systemName: PlayerTint.markSymbol(forIndex: i))
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(Color.readableText(onPaletteIndex: i).opacity(selected ? 1 : 0.7))
+                                    .symbolEffect(.bounce, value: selected)
+                            }
+                            .overlay {
+                                Circle()
+                                    .strokeBorder(selected ? AppTheme.Ink.primary : .clear, lineWidth: AppTheme.Stroke.selected)
+                                    .padding(-4)
                             }
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(.rect)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .accessibilityLabel(Text(PlayerTint.name(forIndex: i)))
-                    .accessibilityAddTraits(colorIndex == i ? .isSelected : [])
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
+            .animation(AppTheme.Motion.state, value: colorIndex)
             Text("If someone else already has it, the host picks another for you.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
         }
     }
 }

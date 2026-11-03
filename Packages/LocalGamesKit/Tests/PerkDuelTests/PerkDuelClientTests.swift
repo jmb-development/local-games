@@ -59,7 +59,7 @@ final class PerkDuelClientTests: XCTestCase {
     }
 
     func testAutoAimPrefersARivalInSight() {
-        var s = combatState(at: [Vec2(40, 200), Vec2(280, 200), Vec2(40, 360)])
+        var s = combatState(at: [Vec2(300, 240), Vec2(540, 240), Vec2(300, 400)])
         s.layout = 0      // the cereal box hides seat 1
         s.mirror = false
         let view = PerkDuel.publicView(s)
@@ -115,8 +115,6 @@ final class PerkDuelClientTests: XCTestCase {
 
     func testAimAssistNudgesButNeverSnaps() {
         var s = combatState(at: [Vec2(40, 350), Vec2(200, 350)])
-        s.layout = 2
-        s.mirror = false
         let view = PerkDuel.publicView(s)
         let me = s.f(0).id
         // On target stays on target.
@@ -138,15 +136,18 @@ final class PerkDuelClientTests: XCTestCase {
     // MARK: Table size
 
     func testTheTableGrowsWithThePlayersAMatchStartedWith() throws {
-        XCTAssertEqual(PerkDuel.Arena(players: 2).width, 320)
-        XCTAssertEqual(PerkDuel.Arena(players: 2).height, 400)
-        XCTAssertEqual(PerkDuel.Arena(players: 3).width, 352, accuracy: 1e-9)
-        XCTAssertEqual(PerkDuel.Arena(players: 4).width, 384, accuracy: 1e-9)
-        XCTAssertEqual(PerkDuel.Arena(players: 4).height, 480, accuracy: 1e-9)
-        // Same shape, so the phone's fit-to-screen keeps working.
+        XCTAssertEqual(PerkDuel.Arena(players: 2).width, 840)
+        XCTAssertEqual(PerkDuel.Arena(players: 2).height, 480)
+        XCTAssertEqual(PerkDuel.Arena(players: 3).width, 924, accuracy: 1e-9)
+        XCTAssertEqual(PerkDuel.Arena(players: 4).width, 1008, accuracy: 1e-9)
+        XCTAssertEqual(PerkDuel.Arena(players: 4).height, 576, accuracy: 1e-9)
+        // Landscape-shaped at every size, and bigger than a phone's view of it.
         for n in 2...4 {
             let a = PerkDuel.Arena(players: n)
-            XCTAssertEqual(a.width / a.height, 0.8, accuracy: 1e-9)
+            XCTAssertEqual(a.width / a.height, 1.75, accuracy: 1e-9)
+            let view = DuelCamera.visible(screen: Vec2(852, 393), scale: DuelCamera.scale(screen: Vec2(852, 393)))
+            XCTAssertGreaterThan(a.width, view.x * 1.2)
+            XCTAssertGreaterThan(a.height, view.y * 1.2)
         }
         for n in 2...4 {
             let arena = PerkDuel.Arena(players: n)
@@ -170,7 +171,7 @@ final class PerkDuelClientTests: XCTestCase {
         let closest = four.fighters.indices.flatMap { a in
             four.fighters.indices.filter { $0 > a }.map { four.fighters[a].pos.distance(to: four.fighters[$0].pos) }
         }.min()!
-        XCTAssertGreaterThan(closest, 224 * 1.15)
+        XCTAssertGreaterThan(closest, 300)
     }
 
     func testTheTableSizeTravelsCompactly() throws {
@@ -184,7 +185,7 @@ final class PerkDuelClientTests: XCTestCase {
         // Someone leaving doesn't shrink the table mid-match.
         var s = PerkDuel.initialState(players: .sample(4), seed: 1)
         _ = try PerkDuel.reduce(&s, .playerLeft(s.fighters[3].id))
-        XCTAssertEqual(PerkDuel.publicView(s).arena.width, 384, accuracy: 1e-9)
+        XCTAssertEqual(PerkDuel.publicView(s).arena.width, 1008, accuracy: 1e-9)
     }
 
     func testFourPlayerMatchesStayDeterministic() throws {

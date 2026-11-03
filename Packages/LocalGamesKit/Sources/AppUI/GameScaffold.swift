@@ -49,7 +49,8 @@ public extension GameScaffold where Hand == EmptyView {
     }
 }
 
-/// The local player's hand: a `CardFanView` on a Liquid Glass shelf, with an optional caption and action button.
+/// The local player's hand: a `CardFanView` on a cream shelf (cards are content, so no glass), with an optional
+/// caption and action button.
 ///
 ///     HandView(cards: hand, selected: picked, actionTitle: "Play", actionEnabled: !picked.isEmpty,
 ///              onAction: play) { card in picked = HandSelection.toggle(card, in: picked) }
@@ -94,16 +95,14 @@ public struct HandView: View {
         VStack(spacing: AppTheme.Spacing.xs) {
             if let title {
                 Text(title)
-                    .font(.caption.weight(.bold))
-                    .fontDesign(.rounded)
-                    .foregroundStyle(.secondary)
+                    .textRole(.eyebrow)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AppTheme.Spacing.gutter)
             }
             if cards.isEmpty {
                 Text("No cards")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .frame(height: size.height)
             } else {
                 CardFanView(cards: cards, selected: selected, disabled: disabled, size: size, onTap: onTap)
@@ -116,7 +115,7 @@ public struct HandView: View {
             }
         }
         .padding(.vertical, AppTheme.Spacing.s)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .cardSurface(radius: AppTheme.Radius.card)
         .padding(.horizontal, AppTheme.Spacing.xs)
         .padding(.bottom, AppTheme.Spacing.xs / 2)
     }

@@ -1,0 +1,393 @@
+# KTG Art Direction: Warm Kitchen
+
+The working spec for how KTG looks, moves and feels. It is built on the "Warm Kitchen" proposal, with the toy-figure
+and silhouette rules from "Toybox" and the restraint, scale and accessibility rules from "Clean Kitchen" folded in.
+When this file and older code or comments disagree, this file wins. `ARCHITECTURE.md`'s "bright, kid-friendly palette"
+line is superseded by it.
+
+## 1. Principles
+
+1. **Kitchen through objects, light and material, never words.** Copy stays plain ("Host", "Start", "Lap 2 of 3",
+   "You won"). No puns, no food verbs, no renamed games, no mascots, no faces on objects, no emoji.
+2. **Players own the saturated colour.** Shell and set dressing are cream, wood, steel and muted glaze, so a player's
+   colour is always the loudest thing on screen.
+3. **Glass is the window, everything else is crockery.** Liquid Glass only for chrome floating over content. Content
+   (cards, rows, boards, pieces) is opaque.
+4. **Set down, not thrown.** Motion has weight: short travel, soft settle, one small overshoot.
+5. **Readable first.** Every piece reads as a 32 pt silhouette, colour is never the only cue, text meets 4.5:1.
+6. **Code-built.** SwiftUI shapes, Canvas, CoreGraphics-generated textures, RealityKit primitives and lathe meshes.
+   No bundled image files.
+7. **One of each per screen.** At most one pattern, one serif moment per region, one tinted primary action.
+
+## 2. Colour tokens
+
+All tokens live in `AppUI/Theme.swift` as dynamic colours: `Color(UIColor { $0.userInterfaceStyle == .dark ? d : l })`.
+Dark mode is "the same kitchen with the lamp on": warm browns, no pure black, no cool greys.
+
+### 2a. Neutrals
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `AppTheme.Surface.base` | #F6EFE3 | #1C1714 | Screen background, launch background (replaces `AppBackground` blobs) |
+| `AppTheme.Surface.card` | #FFFAF2 | #29211C | Cards, list rows, panels |
+| `AppTheme.Surface.raised` | #FFFDF8 | #342B25 | Selected card, popovers, tiles on a card |
+| `AppTheme.Surface.oat` | #EDE3D3 | #3D332C | Chips, pills, inactive segments, wells, empty seats |
+| `AppTheme.Line.hairline` | #E0D2BE | #4D4138 | 1 pt strokes, separators |
+| `AppTheme.Ink.primary` | #2B211C | #F5ECDF | Text (13.7:1 / 15.2:1) |
+| `AppTheme.Ink.secondary` | #6E6158 | #BFAF9E | Secondary text (5.2:1 / 8.3:1) |
+| `AppTheme.Ink.tertiary` | #8F8175 | #8F8175 | Captions, disabled only; never body |
+| `AppTheme.Shadow.warm` | #5A3A22 | (none, use elevation) | Base of every 2D shadow |
+
+Under Increase Contrast, `Ink.secondary` maps to `Ink.primary` and `Line.hairline` darkens to `Ink.tertiary`.
+
+### 2b. Brand accents (never player colours)
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `AppTheme.Accent.terracotta` | #B9503A | #E4805F | App accent and `AccentColor.colorset`; primary Host/Start. White label in light (4.9:1), ink label in dark |
+| `AppTheme.Accent.sage` | #4F7D5C | #8DB89A | Ready / success / "Play on FaceTime" (replaces `buttonPaletteIndex: 2`) |
+| `AppTheme.Accent.butter` | #EDC25A | #EDC25A | Current-turn glow, winner, featured badge. Fill only, ink text |
+| `AppTheme.Accent.duckEgg` | #7FB7BE | #7FB7BE | Info, ice/frost effects. Fill only |
+| `AppTheme.Accent.tomato` | #B83B2E | #E86A5A | Destructive, errors |
+
+Game card tints keep `GameInfo.accentIndex` into the player palette (no data change). A game's colour appears only in
+its symbol and a 4 pt rim band on its card, never as a full card fill.
+
+### 2c. Player palette
+
+Drop-in RGB change to `PlayerPalette.colors` and `PlayerTint(buttonIndex:)`. Indices, order, names and wire format are
+unchanged; index 6 keeps the name "Teal". Values chosen for the best measured colour-blind separation of the three
+proposals (closest ΔE: deuteranopia 18, protanopia 19, tritanopia 15; today 8 / 17 / 6).
+
+| idx | Name | Bright (avatars, 3D paint, rings) | Bright dark-mode | Deep (button/chip fill) | Label on deep | Mark |
+|---|---|---|---|---|---|---|
+| 0 | Red | #DB3B36 | #EC5650 | #C0352F | white | `circle.fill` |
+| 1 | Blue | #3F78DB | #6FA0F2 | #2F62C4 | white | `square.fill` |
+| 2 | Green | #3A9A55 | #45A862 | #2B7A43 | white | `triangle.fill` |
+| 3 | Yellow | #F9BD1F | #F9C33A | #D9A520 | ink | `diamond.fill` |
+| 4 | Purple | #653399 | #7E4CC6 | #653399 | white | `star.fill` |
+| 5 | Orange | #EE7424 | #F58540 | #B9561A | white | `hexagon.fill` |
+| 6 | Teal | #4FCDDC | #5FD6E3 | #12808C | white | `seal.fill` |
+| 7 | Pink | #EB64AA | #F07AB8 | #C23C80 | white | `heart.fill` |
+
+- **Label rule.** `PlayerTint.darkLabelThreshold` (0.36) stays. Only Yellow deep takes ink. Bright Yellow, Teal and
+  Pink prefer ink; bright Green now takes white (update that one `AppUITests` assertion).
+- **Marks.** `PlayerTint.markSymbol(forIndex:)` next to `names`. Shown at 9-12 pt bottom-trailing on avatars, in
+  `PlayerStrip`, scoreboards, results rows and 3D name badges; minimap dots are drawn as the mark shape. On tiny pieces
+  (pellets, board tokens) show marks only when `accessibilityDifferentiateWithoutColor` is on.
+- **Assignment.** `LobbyState.freeColorIndex(preferred:)` keeps a free preferred colour; otherwise it picks the free
+  index with the largest minimum simulated ΔE to colours already taken (host-only, no wire change). Add a
+  `PlayerTintTests` case asserting the first four picks stay ≥ 35 ΔE apart under all three simulations.
+- **3D** uses the light-mode bright set always (3D never goes dark). Rings and ground markers stay `UnlitMaterial`.
+
+### 2d. Team pairs (one app-wide convention)
+
+| Game | Team A | Team B | Extra cue (required) |
+|---|---|---|---|
+| Table Kickabout | Mint #34BFCB | Mustard #F9BD1F | Mustard figures get a cream collar band |
+| Spoon Ball | Tomatoes #DB3B36 | Basils leaf #7BCB6E (team-only token `TeamColor.basil`) | Basils figures get a cream torso band; Tomatoes solid |
+
+Replaces Spoon Ball's orange/dark-green pair (worst case in review).
+
+### 2e. Kitchen material palette (`KitchenPalette`, AppUI)
+
+Replaces `SpoonBallScene.Palette`, `FootballWorld3D.Palette`, `Race3DScene.Palette`, `DuelColors`, `PartyColors` hexes.
+
+| Token | Hex | Token | Hex |
+|---|---|---|---|
+| `linen` | #F4ECDD | `tomato` | #D8402E |
+| `ginghamCheck` | tomato or #2E5FA6 at 10% (2D) / 55% (3D texture) | `leaf` | #79B54A |
+| `woodLight` | #C08A5A | `butter` | #F6D66B |
+| `woodDark` | #8A5A36 | `crust` | #C98A45 |
+| `woodRaw` | #DCC3A0 | `cookie` | #D49A55 |
+| `ceramic` | #F7F0E4 | `syrup` | #A5621E |
+| `glazes` | #F2C14E, #7FB2E8, #F4A3B8, #9ED8B4 | `chocolate` | #4A2C1C |
+| `steel` | #D9DCE0 | `rubber` | #2C2623 |
+| `wall` (3D backdrop) | #F3E6D2 | `wallZenith` | #E9D6BC |
+| `chalk` | #FBF8F2 | `contact` | #3A2618 |
+
+No #FFFFFF or #000000 in any world: white is `chalk`, black is `rubber`. Props never use a player hex at full
+saturation; glazes are pastel so a mug never reads as a piece unless it is a team goal.
+
+## 3. Typography
+
+System fonts, Dynamic Type text styles only.
+
+| Role | Style | Design / weight |
+|---|---|---|
+| Display (Home greeting, game title on detail sheet, winner line, Home section headings) | `.largeTitle` / `.title` / `.title3` | `.serif` (New York) `.semibold`, ≥ 20 pt, `.minimumScaleFactor(0.8)`, 2 lines max |
+| Featured card title | `.title3` | serif `.semibold` |
+| Grid card title, player names | `.headline` | `.rounded` `.bold` |
+| Big buttons | `.title3` | `.rounded` `.bold` (keep `BigButtonBody`) |
+| Chips, pills, badges | `.subheadline` / `.caption` | `.rounded` `.semibold` / `.bold`, `.monospacedDigit()` |
+| Eyebrow ("PLAYERS", "LAP") | `.caption2` | SF Pro `.semibold`, uppercase, `.tracking(0.6)`, `Ink.secondary` |
+| Body, rules, taglines, footers | `.body` / `.subheadline` | default SF Pro regular (drop `.rounded` from body copy) |
+| HUD numerals (score, lap, place, timer) | `.title2`-`.largeTitle` | `.rounded` `.heavy`, `.monospacedDigit()`, `.contentTransition(.numericText())` |
+| Countdown | `.system(size: 88, weight: .black, design: .rounded)` | the only `.black` in the app |
+
+Rules: serif marks moments, never controls, numbers, HUD or body; max 2 serif elements per screen. Shell text never
+goes above `.bold`. No italics. Smallest HUD text `.caption` (12 pt), `.semibold` or heavier on glass.
+
+## 4. Spacing, radii, strokes, shadows
+
+**Spacing** (`AppTheme.Spacing`): keep xs 8, s 12, m 16, l 20, xl 24, gutter 16; add `xxs` 4, `xxl` 32, `xxxl` 48.
+Home sections are 32 apart; content inside a card uses 12. Glass sits ≥ 8 pt from screen and safe-area edges.
+
+**Radii** (`AppTheme.Radius`, always `style: .continuous`):
+
+| Token | Value | Use |
+|---|---|---|
+| `tiny` (new) | 6 | Swatches, score cells, badges inside pills |
+| `small` | 12 | Pills, icon tiles, chips |
+| `tile` (new) | 18 | Lobby rows, avatar tiles, HUD panels |
+| `card` | 24 | Game cards, panels, result cards |
+| `sheet` | 32 | Sheets, goal/result pop-up cards |
+
+Capsule means "you can press this": every pressable control is a capsule or circle. Nested shapes are concentric
+(`ConcentricRectangle()` in a `.containerShape`, or inner = outer - padding, min 6).
+
+**Strokes.** Cards 1 pt `Line.hairline` (replaces the 1.5 pt tint at 0.45). Selected / "you" / your-turn: 2 pt in the
+player's deep colour, offset 2 pt. Canvas outlines 1.5 pt, dashed paths and chalk lines 2.5 pt, round caps and joins.
+
+**Shadows** (light mode only; dark mode uses `Surface.raised` for elevation):
+
+| Token | Value | Use |
+|---|---|---|
+| `AppTheme.Elevation.resting` | `Shadow.warm` 0.10 r1 y1 + 0.08 r14 y6 | Cards on `Surface.base` |
+| `AppTheme.Elevation.lifted` | `Shadow.warm` 0.16 r20 y12 | Dragged card, card in hand, pop-up card |
+| `AppTheme.Elevation.contact` | `Shadow.warm` 0.18 r3 y2 | 2D pieces sitting on a table |
+
+Never black shadows, never coloured glows except the current-turn avatar (`Accent.butter` 0.6, radius size/4).
+Glass adds no shadow of its own.
+
+**`GlazeFinish` modifier** (cards, icon tiles, 2D pieces): `LinearGradient(white 0.55 -> clear, top -> 35%)` at 0.5
+opacity (0.08 dark) plus a 0.5 pt inner top highlight. No noise or grain on shell cards.
+
+**Patterns.** Gingham (check at 8-10% on linen) and tea-towel stripe (two 3 pt terracotta bands at 0.5, 10 pt apart,
+40 pt wide header rule). Only as large, low-contrast backgrounds or rules, never behind text smaller than `.headline`.
+Turned off under Increase Contrast and Reduce Transparency.
+
+## 5. Components
+
+- **Game card.** `Surface.card`, radius 24, hairline, `Elevation.resting`, `GlazeFinish`. Icon on a "saucer" tile
+  (top-leading, 56 pt grid / 72 pt featured): circular `Surface.card` disc with glaze, hairline and a small foot shadow;
+  symbol `.hierarchical` in the game colour at 0.5 of the tile. Game colour also as a 4 pt rim band on the bottom edge.
+  Title, 2-line tagline in `Ink.secondary`, meta pills in `Surface.oat`. Featured 260 pt wide.
+- **Buttons.** Capsules. Primary: deep fill or `.glassProminent` tinted terracotta / game deep, white label (ink on
+  yellow). Secondary: untinted glass or `Surface.oat`. Press scale 0.96 with `Motion.press`. Disabled reason sits as
+  `.footnote` `Ink.secondary` above the button, never inside it.
+- **Chips.** `Surface.oat` capsules with ink text; selected = terracotta fill, white text, `.bounce` on tap. Home
+  category chips may be a glass row in a `GlassEffectContainer(spacing: 8)` (selected chip is the only tinted glass).
+- **Lobby rows.** `Surface.card` tiles, radius 18, hairline, 8 pt apart, no list separators. 44 pt avatar disc in
+  bright colour with mark badge; name `.headline` rounded; host `crown.fill` in butter on an ink circle; bots `cpu`
+  beside the name; "you" row gets the 2 pt deep stroke. Empty seat: `Surface.oat` well, dashed 1 pt hairline,
+  `person.badge.plus`.
+- **Results.** Standings land last place first, winner last (150 ms gap); winner line in serif on a `Surface.card`
+  with butter accent. Celebration: 18-24 paper-cut circles and rectangles in winner colour, butter and cream that fall,
+  settle on the bottom edge and fade after 1.2 s.
+- **Toasts.** Untinted glass capsule, slides 8 pt and fades, auto-dismiss 1.6 s. Tinted with my deep colour at 0.3 only
+  when it is about me.
+
+### 5a. HUD overlays (landscape)
+
+- Top-leading: the existing glass Leave/menu capsule (keep the 120×60 inset clear).
+- Top-centre: one glass score/status capsule. Team or player halves may use `.regular.tint(deep.opacity(0.85))` with
+  white heavy-rounded numerals. Clock in an inset with `.monospacedDigit()`.
+- Top-trailing: minimap or round info on glass.
+- Bottom corners: controls as 72-78 pt circles (108 pt for the main action). Untinted glass with ink symbols, or a
+  painted disc in the player's deep colour with a white symbol; never pastel-tinted glass.
+- Max five HUD groups on screen. Nothing in the centre 50% of the play area except momentary moments (goal card,
+  countdown).
+- Countdown: no glass; ink numeral with a 1 pt chalk outline and `Shadow.warm` 0.45 r4 y2.
+- Portrait HUDs follow the same rules with groups stacked top and bottom.
+
+### 5b. Liquid Glass rules
+
+| Glass | Never glass |
+|---|---|
+| Home Host/Join `safeAreaBar`, lobby Start bar, in-game Leave capsule, HUD capsules, toasts, reconnect pill, category chips, system bars and sheets | Game cards, lobby rows, game tile, playing cards, board spaces, dice, results podium, anything on the table |
+
+- `.regular.interactive()` for tappable, `.regular` for read-only. Never `.clear` over game scenes or tables.
+- Tint only one primary action per screen (plus a selected chip and "about me" state). Never tint with butter, duck-egg
+  or pastels.
+- `GlassEffectContainer(spacing: 12)` whenever two glass elements are within 24 pt. Never glass on glass.
+- Lobby Start bar morphs "Waiting for 1 more" -> "Start" with `glassEffectID(_:in:)`.
+- Reduce Transparency: glass falls back to `Surface.card`; verify contrast there.
+
+## 6. Iconography
+
+- SF Symbols only, `.fill` for on state, outline for off. Never `.multicolor`, never `.foregroundStyle(x.gradient)`
+  (remove existing gradient symbols).
+- Game icons `.hierarchical` in game colour, `.semibold`. Player marks `.palette(white, deep)` or single deep colour,
+  `.bold`. Toolbar `.monochrome` ink `.medium`. HUD `.monochrome` white or ink per glass contrast, `.bold`.
+- Weight matches adjacent text. Timers and meters use `variableValue` (`timer`, `hourglass`, boost, charge).
+- Kitchen symbols only where they honestly name the thing (`fork.knife`, `cup.and.saucer.fill`, `frying.pan.fill`,
+  `carrot.fill`). `cpu` stays for computer players. Remove the decorative five-symbol row in `HomeHeader`.
+- Effects: `.bounce` once per discrete event (your tap, a join, a pickup); `.drawOn` for checks and first-appearing
+  result symbols; `.replace.downUp` for toggles; `.pulse` only while waiting on someone. No idle loops on Home.
+
+## 7. Motion and haptics
+
+`AppTheme.Motion`:
+
+| Token | Value | Use |
+|---|---|---|
+| `press` | `.snappy(duration: 0.2)`, scale 0.96 | All buttons and tiles |
+| `state` | `.snappy(duration: 0.28)` | Control state |
+| `setDown` | `.spring(response: 0.42, dampingFraction: 0.74)` | Card dealt, piece placed, row inserted, goal card |
+| `hop` | `.spring(response: 0.28, dampingFraction: 0.62)` | Pieces moving space to space |
+| `screen` | `.smooth(duration: 0.45)` | Sheets, results reveal, layout changes |
+| `land` | 80 ms squash to y 0.88, x/z 1.06, then `setDown` back | 3D landing, impacts, die stop, mug on goal |
+
+- Entrances: 12 pt rise + fade, 40 ms stagger, cap 6 items. Current turn: butter glow or a 2° rock (1.6 s), not both.
+- 3D: critically damped camera lerp (existing `k` pattern). Impacts squash, never shake; max 0.5° roll. Racing speed
+  FOV kick capped at +6°.
+- Reduce Motion: moves and scales become ≤ 0.2 s cross-fades, rock and stagger off, no FOV kick, no squash.
+
+Haptics via existing `HapticKind` (no new wire cases), max one per 80 ms, never from a tick loop, only for events about
+me: `light` selection, join, my tap on a piece, ball contact; `medium` something set down, collision involving me;
+`heavy` goal against me, KO, race finish (sparingly); `success` I won; `warning` rejected move; `error` disconnected.
+
+## 8. 3D kitchen kit
+
+Lives in `Sources/AppUI/Kitchen/` (all `#if os(iOS)`, `import RealityKit`; no `Package.swift` change):
+`KitchenMaterials.swift`, `KitchenLighting.swift`, `KitchenProps.swift`, `KitchenTextures.swift`. Every builder takes
+`unit: Float` = the size of 1 cm in that scene (Spoon Ball ≈ 0.01, Racing/Kickabout ≈ 1), because world scales differ.
+Games keep their own geometry but take materials, lights and props from here.
+
+### 8a. Materials (`KitchenMaterial`, `PhysicallyBasedMaterial`, cached `static let`, never per frame)
+
+| Recipe | baseColor | rough | metal | clearcoat / ccRough | Notes |
+|---|---|---|---|---|---|
+| `ceramic(tint:)` mugs, plates, bowls | tint or `ceramic` | 0.35 | 0 | 0.8 / 0.08 | specular 0.5 |
+| `stoneware` foot rings, pots | #E8DCCB / #C9714F | 0.85 | 0 | 0 | |
+| `toyPaint(player)` figures, kart bodies, pucks | player bright | 0.5 | 0 | 0.6 / 0.2 | Signature lacquered-toy look |
+| `toyPaintDeep(player)` bases, trims | player deep | 0.6 | 0 | 0.4 / 0.3 | |
+| `enamel(tint:)` mark pins, numbers, kettle | tint | 0.3 | 0 | 1.0 / 0.05 | |
+| `wood(.light/.dark/.raw)` boards, spoons, table | `woodLight` / `woodDark` / `woodRaw` | 0.6 | 0 | 0.2 / 0.4 | optional grain texture |
+| `linen(tint:)` / `gingham(check:)` | `linen` / texture | 0.95 | 0 | 0 | sheen white ~0.3 |
+| `steel` / `steelBrushed` | #D9DCE0 / #C8CBD0 | 0.22 / 0.4 | 1 | 0 | needs IBL |
+| `glazedFood(_:)` tomato, butter, jam | food hex | 0.25 | 0 | 0.8 / 0.1 | jam/syrup opacity 0.85 |
+| `matteFood(_:)` crust, cookie, pea | food hex | 0.85 | 0 | 0 | |
+| `rubber` tyres | `rubber` | 0.75 | 0 | 0 | |
+| `glass` jars, windscreen | #E9F2F2 @ 0.35 | 0.05 | 0 | 1.0 / 0 | `.transparent`; max 2 layers; not in Racing hot path |
+| `chalk` lines, pads, rings, decals | `chalk` @ 0.92 | Unlit | | | `UnlitMaterial`, no shadow |
+| `contactShadow` | `contact` @ 0.22 | Unlit | | | radial-falloff alpha texture |
+
+All recipes go through one factory that can return a `SimpleMaterial` equivalent (`KitchenMaterial.lite = true`) if
+PBR misbehaves or a scene runs hot.
+
+### 8b. Lighting rig: `KitchenLighting.install(on root: Entity, unit: Float, focus: SIMD3<Float>, span: Float, cameraYaw: Float)`
+
+- **Key** `DirectionalLight`: colour #FFE6C4, intensity 3000, azimuth 35° to camera-left, elevation 45°, so shadows
+  fall right and away. `Shadow(maximumDistance: span * 1.3, depthBias: 1.5)`. The only shadow caster.
+- **Fill** `DirectionalLight`, no shadow: #D7E3F2, intensity 800, opposite azimuth, elevation 22°. Cool fill keeps
+  warm scenes from going muddy.
+- **IBL**: 128×64 equirect `CGImage` drawn at runtime (top `wall` with a #FFF3DD window patch at the key azimuth,
+  bottom #8A6A4E table bounce) -> `EnvironmentResource` -> `ImageBasedLightComponent` on root plus
+  `ImageBasedLightReceiverComponent` on model roots, exponent ~0.3. **New API here: verify the iOS 26 initialisers
+  on device first.** Fallback: key + fill only, fill to 1300, ceramic roughness to 0.45.
+- **Shadows**: only moving heroes (figures, karts, ball, die) cast; static props and decals
+  `DynamicLightShadowComponent(castsShadow: false)`. Every moving hero also gets `contactShadow(radius:)` scaled by
+  1/(1 + height × 0.02).
+- 3D scenes never switch to dark mode; only the SwiftUI chrome does.
+
+### 8c. Textures (`KitchenTextures`)
+
+256×256 `CGImage` drawn once with CoreGraphics, cached, `TextureResource` (semantic `.color`, mipmaps): gingham,
+linen weave, wood grain (sine-perturbed bands), tea-towel stripe, radial contact falloff, vertical sky gradient. No
+normal maps. Tile with `textureCoordinateTransform.scale`. One textured cloth plane replaces many stripe entities.
+
+### 8d. Camera, background, haze
+
+- **Tabletop** grammar (Spoon Ball, Kickabout, any 3D board): vertical FOV 38-45°, elevation 35-55°, never below 25°.
+- **Chase** grammar (Racing): existing wide FOV, never below 18° elevation.
+- Every scene: unlit gradient sky dome `wall` (horizon) -> `wallZenith`, and a matching SwiftUI `.background(wall)` so
+  letterboxing never flashes. Racing outdoor themes keep their sky, warmed 10% toward #FFE0B8.
+- Haze (no fog in RealityKit): props beyond 60% of far distance lerp up to 35% toward the horizon at build time
+  (`tinted(towardHorizon:)`); the cloth/ground fades to `wall` over its outer 35% via texture. No hard horizon edge.
+
+### 8e. Prop list (`KitchenProps`, each `(unit:, tint:) -> Entity`)
+
+One shared `lathe(profile: [SIMD2<Float>], segments: 24)` mesh builder plus `generateBox(cornerRadius:)`, cylinder,
+sphere, cone and the existing `ring()`.
+
+- **Crockery**: mug (lathe + torus-segment handle), teacup + saucer, bowl, plate with rim (lathe), jug, egg cup,
+  butter dish.
+- **Wood**: chopping board (rounded box, end-grain edge, handle hole), wooden spoon (ellipsoid bowl + capsule handle),
+  rolling pin, bread board.
+- **Cloth**: `tableTop(span, cloth: .linen | .gingham(colour) | .wood)`, folded tea towel (bent boxes), placemat
+  (rounded box, stripe border), napkin.
+- **Metal**: fork, knife, spoon (extruded profiles), toaster, kettle, frying pan (lathe + handle), colander.
+- **Food**: cherry tomato with stem, pea, lemon, cookie with chips, cracker, bread loaf/slice, sugar cube, jam jar.
+- **Play pieces**: `figure(paint:deep:mark:look:)` peg figurine: deep base disc (1.4× body) carrying the enamel mark
+  pin, capsule body in `toyPaint`, sphere head in avatar skin at 0.85× body width, ~2.5 heads tall, two `rubber` unlit
+  dot eyes, no mouth. `die(face:)`. `playerMarker(index:)`: the mark shape as an unlit ground decal (replaces plain
+  rings).
+- **Utility**: `contactShadow(radius:)`; name badge restyled to a `Surface.card` cream card with hairline, avatar disc
+  in player colour.
+
+Rules: one hero colour per prop at most; everything else cream, wood or steel. Silhouette rule: recognisable as a
+solid 32 pt silhouette, at most 3 primitives per readable part, no detail under 6% of object height. Optional outline
+(inverted hull, scale 1.03-1.04, `rubber` unlit, `faceCulling = .front`) for figures, karts, ball and goal mugs only,
+off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
+
+## 9. Per-game notes
+
+- **Racing.** Toaster-bodied karts in `toyPaint` with a `steelBrushed` toaster shell and enamel mark on the roof,
+  cookie wheels in `matteFood(cookie)`. Kitchen tracks dress the verges with `KitchenProps` (shadowless, hazed).
+  Migrate `RaceTheme` / `KitchenMeshes` onto shared props so cookie, tomato and board match every game. Heaviest scene:
+  `lite` materials allowed, no `glass` material, outlines only if frame time allows. HUD: place in heavy rounded
+  `.largeTitle`, "LAP 2 / 3" eyebrow, minimap with mark-shaped dots.
+- **Spoon Ball.** Tablecloth diamond on gingham, chalk baselines, plate bases, wooden-spoon bat in `wood(.light)`,
+  tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required torso band. Backdrop moves to `wall`.
+- **Table Kickabout.** Chopping-board pitch (`wood`, chalk lines) on gingham cloth (replaces cool #D6E3F7 table and
+  #E6EDFA backdrop). Goal mugs `ceramic` in team colours with a `ceramic` lip. Mint / Mustard figurines, mark-shaped
+  ground markers. Goal: mug `land` squash, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
+  `setDown`, clears after 1.4 s; `heavy` for the conceding side's own player only, `medium` for scorers.
+- **Splat Pack** (2D `DuelCanvas`). Tablecloth arena in `KitchenPalette` (linen + 10% gingham). Pellets and players
+  drawn with `toyFill`. Splats use player bright colour at 0.85 with soft edges; never cover marks or names. Perk
+  rarity uses tiers of ink/terracotta/butter, not new hues.
+- **Placemat Party** (2D `BoardScreen`). Placemats and plates as board spaces with `GlazeFinish`; tokens via `toyFill`
+  with `hop`. Shelf labels plain text. Minigames inherit the same table and HUD rules.
+- **Bumper Pan** (2D Canvas). Frying pan in `castIron`-dark #2E2D2C with a warmer rim highlight; heat shown as a
+  terracotta-to-butter radial glow shrinking with the usable area; butter patch in `butter` at 0.6 with a soft sheen
+  line. Pucks are `toyFill` discs in player bright with a deep rim and the avatar; cast iron pickup dark matte, jelly
+  pickup translucent glaze.
+- **Card games** (Crazy Eights, Cheat, Hold'em, Memory, others using `Cards.CardView`). Table: `linen` (Hold'em may
+  use a deep felt green #2F6B4F as its one exception). Cards are cream card stock #FFFDF8 with hairline, radius
+  `tiny`-to-`small` scaled to card size, `Elevation.contact` at rest and `lifted` when held. Red suits use
+  `Accent.tomato`, black suits `Ink.primary`. Deal and play with `setDown`. Chips/stacks in muted glazes, not player
+  colours, except the player's own seat ring.
+
+### 9a. 2D helper: `GraphicsContext.toyFill(_ path:, colour:, deep:, lift:)`
+
+Draws (1) contact shadow (offset y = 2 × lift, blur 3, `Shadow.warm` 0.18), (2) fill, (3) top highlight (white 0.35 ->
+0 over top 40%, clipped), (4) 1.5 pt edge in the deep colour. Used by every 2D table game for pieces.
+
+## 10. Accessibility checklist
+
+Text ≥ 4.5:1 (large bold ≥ 3:1); never colour alone (marks, team bands, text labels); Dynamic Type everywhere;
+Reduce Motion, Reduce Transparency, Increase Contrast and Differentiate Without Colour all honoured; HUD readable at 50%
+screen brightness and with a FaceTime PiP covering a corner; test all 8 player colours side by side in each 3D scene.
+
+## 11. DON'Ts
+
+- No puns, food wordplay, chef/cook verbs, renamed games or cute copy. Plain sentences in errors and empty states.
+- No emoji anywhere, including toasts, names and debug-visible strings. SF Symbols only.
+- No mascots, no faces on objects or food (avatars and figurines only).
+- No bundled images, textures or icon files; everything is code-drawn.
+- No names or looks borrowed from commercial games.
+- No clutter: one pattern per screen, max five HUD groups, one hero colour per prop, no idle decorative loops.
+- No pure #000/#FFF in worlds, no black shadows in 2D, no coloured glows (except current turn), no gradients on
+  symbols, no `.multicolor`, no `.clear` glass over scenes, no glass on glass, no glass content.
+- No `.black`/`.heavy` in shell text (HUD numerals and countdown only).
+- No wire/protocol version bumps for any of this; colours, marks and assignment are local or host-only.
+
+## 12. Order of work
+
+1. Tokens in `Theme.swift`, `PlayerPalette` values, `PlayerTint.markSymbol`, assignment in `LobbyState`, colorsets,
+   CVD test.
+2. Shell: Home, Lobby, Game Over, cards, buttons, glass rules.
+3. `AppUI/Kitchen/` kit, adopted first in Table Kickabout as the reference, then Spoon Ball, then Racing.
+4. 2D: `toyFill`, `KitchenPalette` swap in Splat Pack, Placemat Party, Bumper Pan, then card games.

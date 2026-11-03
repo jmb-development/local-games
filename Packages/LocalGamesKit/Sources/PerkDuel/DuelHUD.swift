@@ -4,72 +4,55 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// The top zone: everyone's round wins (avatar + pips toward the target), my health, the auto-flick switch and a
-/// banner saying what's happening.
-struct DuelHUD: View {
+/// Top-centre: one glass capsule with everyone's round wins (avatar with shape mark, pips toward the target),
+/// and a short status line under it while something needs saying (the table, the circle, being out).
+struct DuelScoreBar: View {
     let view: PerkDuel.PublicView
     let me: PlayerID
     let players: [PlayerInfo]
-    @Binding var autoFlick: Bool
-    @ScaledMetric(relativeTo: .headline) private var bannerHeight: CGFloat = 52
 
     var body: some View {
-        VStack(spacing: 6) {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 6) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(view.fighters) { f in
-                                ScoreChip(fighter: f, player: players.first(where: { $0.id == f.id }),
-                                          winsToTake: view.winsToTake, isMe: f.id == me)
-                            }
-                        }
-                    }
-                    .scrollClipDisabled()
-                    AutoFlickToggle(autoFlick: $autoFlick)
+        let status = statusLine
+        VStack(spacing: AppTheme.Spacing.xxs) {
+            HStack(spacing: AppTheme.Spacing.s) {
+                ForEach(view.fighters) { f in
+                    ScoreChip(fighter: f, player: players.first(where: { $0.id == f.id }),
+                              winsToTake: view.winsToTake, isMe: f.id == me)
                 }
             }
-            HStack(spacing: 8) {
-                let text = PerkDuel.statusText(view, me: me, names: name)
-                TurnBanner(text: text, isMyTurn: isMyMoment, tint: myTint, systemImage: symbol)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: bannerHeight)
-                    .animation(.snappy, value: text)
-                if let mine = view.fighter(me), mine.alive, view.phase == .combat || view.phase == .countdown {
-                    HealthChip(hp: mine.hp, maxHP: mine.maxHP, shields: mine.shields)
-                        .transition(.scale.combined(with: .opacity))
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.vertical, AppTheme.Spacing.xxs + 2)
+            .hudGlass()
+            if let status {
+                Label {
+                    Text(status.text)
+                } icon: {
+                    Image(systemName: status.symbol)
+                        .foregroundStyle(status.urgent ? AppTheme.Accent.tomato : AppTheme.Ink.secondary)
                 }
+                .font(.caption.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .padding(.vertical, AppTheme.Spacing.xxs)
+                .hudGlass()
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
-        .animation(.snappy, value: view.phase)
+        .animation(AppTheme.Motion.state, value: status?.text)
+        .animation(AppTheme.Motion.state, value: view.fighters.map(\.wins))
     }
 
-    private func name(_ id: PlayerID) -> String { players.first(where: { $0.id == id })?.name ?? "Someone" }
-
-    private var myTint: Color {
-        Color(buttonPaletteIndex: players.first(where: { $0.id == me })?.colorIndex ?? 1)
-    }
-
-    private var isMyMoment: Bool {
+    /// What the line under the scores says, if anything (combat only: the countdown and the cards say the rest).
+    private var statusLine: (text: String, symbol: String, urgent: Bool)? {
         switch view.phase {
-        case .combat: return view.fighter(me)?.alive ?? false
-        case .picking: return view.fighter(me)?.isChoosing ?? false
-        case .roundOver: return view.roundWinner == me
-        case .matchOver, .finished: return view.matchWinner == me
-        case .countdown: return false
-        }
-    }
-
-    private var symbol: String {
-        switch view.phase {
-        case .countdown: return "timer"
-        case .combat: return view.zone != nil ? "exclamationmark.triangle.fill" : "circle.hexagongrid.fill"
-        case .roundOver: return "flag.fill"
-        case .picking: return "sparkles"
-        case .matchOver, .finished: return "trophy.fill"
+        case .combat:
+            if let mine = view.fighter(me), !mine.alive { return ("You're out. Watch the others finish.", "eye", false) }
+            if view.roundTime >= PerkDuel.Tuning.zoneEnd { return ("Everyone is wilting", "exclamationmark.triangle.fill", true) }
+            if view.zone != nil { return ("Stay inside the circle", "circle.dashed", true) }
+            return nil
+        default:
+            return nil
         }
     }
 }
@@ -82,65 +65,100 @@ struct AutoFlickToggle: View {
         Button {
             autoFlick.toggle()
         } label: {
-            Image(systemName: autoFlick ? "scope" : "hand.tap.fill")
-                .frame(width: 24, height: 24)
-                .contentTransition(.symbolEffect(.replace))
+            Image(systemName: autoFlick ? "scope" : "hand.tap")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(autoFlick ? AppTheme.Label.onSage : AppTheme.Ink.primary)
+                .frame(width: 44, height: 44)
+                .contentTransition(.symbolEffect(.replace.downUp))
+                .hudGlass(in: Circle(), interactive: true, tint: autoFlick ? AppTheme.Accent.sage : nil)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.pressable)
         .accessibilityLabel(Text("Auto-flick"))
         .accessibilityValue(Text(autoFlick ? "On" : "Off"))
         .accessibilityHint(Text("Flick at the nearest rival you can see while you move with one thumb"))
     }
 }
 
-/// Landscape: everyone's round wins as a compact column on the left rail, under the app's Leave capsule.
-struct DuelScoreRail: View {
-    let view: PerkDuel.PublicView
+/// The whole table in the top-trailing corner: the cloth in its theme colour, clutter as soft silhouettes, the
+/// safe circle, every figure as its player's shape mark in their colour (me with a ring), and a frame for what my
+/// screen shows. Redrawn a dozen times a second (cheap: a few dozen shapes).
+struct DuelMinimap: View {
+    let client: DuelClient
+    let clock: SystemClock
     let me: PlayerID
     let players: [PlayerInfo]
+    var width: CGFloat = 132
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(view.fighters) { f in
-                ScoreChip(fighter: f, player: players.first(where: { $0.id == f.id }),
-                          winsToTake: view.winsToTake, isMe: f.id == me)
+        TimelineView(.periodic(from: .now, by: 1.0 / 12)) { _ in
+            let frame = client.frame(at: clock.now())
+            let arena = frame?.arena ?? PerkDuel.Arena.standard
+            let height = width * CGFloat(arena.height / arena.width)
+            Canvas { ctx, size in
+                guard let view = frame else { return }
+                draw(&ctx, size: size, view: view)
+            } symbols: {
+                ForEach(players) { p in
+                    Image(systemName: PlayerTint.markSymbol(forIndex: p.colorIndex))
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color(paletteIndex: p.colorIndex, shade: .deep))
+                        .tag(p.id)
+                }
+            }
+            .frame(width: width, height: height)
+            .clipShape(.rect(cornerRadius: AppTheme.Radius.tiny, style: .continuous))
+            .padding(AppTheme.Spacing.xxs + 1)
+            .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func draw(_ ctx: inout GraphicsContext, size: CGSize, view: PerkDuel.PublicView) {
+        let arena = view.arena
+        let s = Double(size.width) / arena.width
+        let theme = PerkDuel.Arena.theme(layout: view.layout)
+        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(TablePaint.cloth(theme).base))
+        if theme != .party {
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(TablePaint.cloth(theme).check.opacity(0.08)))
+        }
+        var clutter = Path()
+        for o in view.obstacles {
+            let c = o.center * s
+            if o.isCircle {
+                let r = max(o.radius * s, 1.5)
+                clutter.addEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+            } else {
+                clutter.addRect(CGRect(x: c.x - o.half.x * s, y: c.y - o.half.y * s, width: o.half.x * 2 * s,
+                                       height: o.half.y * 2 * s))
             }
         }
-        .animation(.snappy, value: view.fighters.map(\.wins))
-    }
-}
-
-/// Landscape: what's happening, as a small glass card at the top of the right rail (no full-width banner).
-struct DuelStatusChip: View {
-    let view: PerkDuel.PublicView
-    let me: PlayerID
-    let players: [PlayerInfo]
-
-    var body: some View {
-        let text = PerkDuel.statusText(view, me: me) { id in players.first(where: { $0.id == id })?.name ?? "Someone" }
-        let urgent = view.phase == .combat && (view.zone != nil || view.fighter(me)?.alive == false)
-        Label {
-            Text(text)
-                .lineLimit(3)
-                .minimumScaleFactor(0.85)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: urgent ? "exclamationmark.triangle.fill" : "circle.hexagongrid.fill")
-                .foregroundStyle(urgent ? Color.orange : Color.secondary)
+        ctx.fill(clutter, with: .color(KitchenPalette.contact.color.opacity(0.35)))
+        if let zone = view.zone {
+            let c = arena.center * s, r = zone * s
+            ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
+                       with: .color(KitchenPalette.tomato.color.opacity(0.8)), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
         }
-        .font(.footnote.weight(.bold))
-        .fontDesign(.rounded)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .glassEffect(.regular, in: .rect(cornerRadius: 14))
-        .contentTransition(.opacity)
-        .animation(.snappy, value: text)
-        .accessibilityElement(children: .combine)
+        if let camera = client.camera, let screenSize = client.cameraScreen {
+            let r = camera.visibleRect(screen: screenSize)
+            let rect = CGRect(x: r.min.x * s, y: r.min.y * s, width: (r.max.x - r.min.x) * s, height: (r.max.y - r.min.y) * s)
+            ctx.stroke(Path(roundedRect: rect, cornerRadius: 2), with: .color(KitchenPalette.contact.color.opacity(0.55)),
+                       lineWidth: 1)
+        }
+        for f in view.fighters where f.alive && (f.id == me || !f.isHidden) {
+            let p = f.position * s
+            if f.id == me {
+                ctx.fill(Path(ellipseIn: CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)),
+                         with: .color(KitchenPalette.chalk.color))
+            }
+            if let mark = ctx.resolveSymbol(id: f.id) {
+                ctx.draw(mark, at: p.cgPoint, anchor: .center)
+            }
+        }
     }
 }
 
-/// A player's avatar with a pip per round win needed (filled = won).
+/// A player's avatar (with their shape mark, so colour is never the only cue) and a pip per round win needed.
 struct ScoreChip: View {
     let fighter: PerkDuel.FighterView
     let player: PlayerInfo?
@@ -148,20 +166,20 @@ struct ScoreChip: View {
     let isMe: Bool
 
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: AppTheme.Spacing.xxs + 1) {
             if let player {
-                PlayerAvatarView(player: player, size: 26)
+                PlayerAvatarView(player: player, size: 24)
+                    .playerMark(colorIndex: player.colorIndex, avatarSize: 24)
                     .opacity(fighter.alive ? 1 : 0.45)
+                    .overlay {
+                        if isMe {
+                            Circle().strokeBorder(Color(paletteIndex: player.colorIndex, shade: .deep), lineWidth: 2)
+                                .padding(-3)
+                        }
+                    }
             }
             WinPips(wins: fighter.wins, target: winsToTake,
-                    color: player.map { Color(player: $0) } ?? .gray)
-        }
-        .padding(.leading, 4)
-        .padding(.trailing, 9)
-        .padding(.vertical, 4)
-        .glassEffect(.regular, in: .capsule)
-        .overlay {
-            if isMe { Capsule().strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.5) }
+                    color: player.map { Color(adaptivePaletteIndex: $0.colorIndex) } ?? AppTheme.Ink.tertiary)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(isMe ? "You" : (player?.name ?? "Player")): \(fighter.wins) of \(winsToTake) round wins"))
@@ -173,44 +191,43 @@ struct WinPips: View {
     let wins: Int
     let target: Int
     let color: Color
-    var size: CGFloat = 8
+    var size: CGFloat = 7
 
     var body: some View {
         HStack(spacing: 3) {
             ForEach(0..<max(target, 1), id: \.self) { i in
                 Circle()
-                    .fill(i < wins ? color : Color.secondary.opacity(0.25))
+                    .fill(i < wins ? color : AppTheme.Ink.tertiary.opacity(0.3))
                     .frame(width: size, height: size)
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.6), value: wins)
+        .animation(AppTheme.Motion.setDown, value: wins)
     }
 }
 
-/// My health (and soap bubbles) as a compact chip.
+/// My health (and soap bubbles) as a compact glass chip.
 struct HealthChip: View {
     let hp: Int
     let maxHP: Int
     let shields: Int
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: AppTheme.Spacing.xxs) {
             Image(systemName: "heart.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(AppTheme.Accent.tomato)
             Text("\(hp)")
-                .monospacedDigit()
+                .textRole(.hudNumeral)
                 .contentTransition(.numericText(value: Double(hp)))
             if shields > 0 {
-                Image(systemName: "bubbles.and.sparkles.fill")
+                Image(systemName: "circle.circle")
                     .foregroundStyle(DuelColors.bubble)
             }
         }
-        .font(.headline.weight(.heavy))
-        .fontDesign(.rounded)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .glassEffect(.regular, in: .capsule)
-        .animation(.snappy, value: hp)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .padding(.vertical, AppTheme.Spacing.xs)
+        .hudGlass()
+        .animation(AppTheme.Motion.state, value: hp)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Health \(hp) of \(maxHP)"))
     }

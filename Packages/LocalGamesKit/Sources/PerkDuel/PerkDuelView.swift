@@ -15,17 +15,20 @@ extension PerkDuel: GameUI {
 #if os(iOS)
 import SwiftUI
 
-/// The Splat Pack screen, played in landscape: the tabletop (redrawn every display frame from interpolated
-/// snapshots, my figure predicted from my stick) drawn a quarter turn so the portrait-shaped table fills the
-/// screen's height (`DuelTableLayout`: a view-only turn, the simulation is untouched), with a thumb rail either
-/// side: scores and the move stick on the left, status, health, pea bowl, dodge and the aim stick on the right.
-/// The perk pick, the between-round scoreboard and the match-over card float over everything. While the phone is
-/// still turning (a portrait-shaped view) it falls back to the stacked portrait layout.
+/// The Splat Pack screen, played in landscape. The table is wider and taller than the screen, so the canvas
+/// fills the whole screen edge to edge and a follow camera glides with my figure (`DuelCamera`); rivals off the
+/// screen show as markers on its edge, and the minimap in the corner shows the whole table.
+///
+/// HUD (Warm Kitchen landscape rules, five groups at most): the app's Leave capsule top-leading; one glass score
+/// capsule top-centre with a short status line under it; the minimap and auto-flick switch top-trailing; the
+/// move stick bottom-left (anywhere on the left half); and bottom-right the aim stick (anywhere on the right half)
+/// with the dodge button, health and pea bowl beside it. Nothing sits in the middle of the play area except the
+/// countdown and the between-round cards, which float over everything.
 ///
 /// Toasts (round winners, players leaving, rejected picks) and the host's haptics are shown by the app shell.
 struct PerkDuelView: View {
     let context: GameViewContext<PerkDuel>
-    /// Snapshot buffer, prediction and input sender. A plain class, mutated every frame without view updates.
+    /// Snapshot buffer, prediction, camera and input sender. A plain class, mutated every frame without view updates.
     @State private var client: DuelClient
     /// The left stick, length 0...1.
     @State private var stick: Vec2 = .zero
@@ -34,6 +37,8 @@ struct PerkDuelView: View {
     /// A thumb is on the aim stick: flick.
     @State private var aimHeld = false
     @State private var dodgePresses = 0
+    /// Times my figure has been hit (for a light haptic, only about me).
+    @State private var myHits = 0
     @AppStorage("splatPack.autoFlick") private var autoFlick = false
     private let clock = SystemClock()
 
@@ -42,20 +47,15 @@ struct PerkDuelView: View {
         _client = State(initialValue: DuelClient(me: context.me, seatPlayers: context.players.map(\.id)))
     }
 
-    /// The table is drawn turned (landscape), so stick drags are turned back into world directions.
-    @State private var tableTurned = false
-
     var body: some View {
         GeometryReader { geo in
             // Laid out from the real geometry: the window animates between orientations.
-            if geo.size.width > geo.size.height {
-                landscape(size: geo.size)
-            } else {
-                portrait
-            }
+            screen(size: geo.size, insets: geo.safeAreaInsets)
         }
+        .background(TablePaint.wood.ignoresSafeArea())
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, at: clock.now())
+            if client.myHits != myHits { myHits = client.myHits }
         }
         .onChange(of: stick) { _, _ in pushInput() }
         .onChange(of: aimDrag) { _, _ in pushInput() }
@@ -68,108 +68,76 @@ struct PerkDuelView: View {
             }
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: dodgePresses)
+        .sensoryFeedback(.impact(weight: .light), trigger: myHits)
         .sensoryFeedback(.selection, trigger: countdownNumber(client.resolved(context.publicView)))
         .gameOrientation(.landscape)
     }
 
-    /// Portrait (only while the phone is still turning): score strip and banner on top, the table, the sticks.
-    private var portrait: some View {
+    private func screen(size: CGSize, insets: EdgeInsets) -> some View {
         // Combat snapshots leave player ids and perk lists out; the client remembers them per seat.
         let view = client.resolved(context.publicView)
         let mine = view.fighter(context.me)
         let canRoll = mine.map { PerkDuel.Stats(perks: $0.build).canRoll } ?? true
-        return GameScaffold {
-            DuelHUD(view: view, me: context.me, players: context.players, autoFlick: $autoFlick)
-        } table: {
-            ZStack {
-                table(view, quarterTurn: false)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                DuelOverlay(context: context)
-            }
-        } hand: {
-            DuelControls(stick: $stick, aim: $aimDrag, firing: $aimHeld,
-                         ammo: mine?.ammo ?? 0, magazine: mine?.magazine ?? PerkDuel.Tuning.magazine,
-                         reload: mine?.reload, dodgeWait: canRoll ? mine?.dodgeWait : 1,
-                         tint: myTint, onTint: myTintText,
-                         isEnabled: canFight(view), onDodge: dodge)
-            .opacity(view.phase == .picking || view.phase == .matchOver ? 0.4 : 1)
-        }
-        .onAppear { tableTurned = false }
-    }
-
-    /// Landscape: the turned table as tall as the screen, a thumb rail on each side. Left: the scores (under the
-    /// app's Leave capsule) and the move stick. Right: status, health, auto-flick, the pea bowl, dodge and the aim
-    /// stick. Cards (round over, perk pick, match over) float over everything.
-    private func landscape(size: CGSize) -> some View {
-        let view = client.resolved(context.publicView)
-        let mine = view.fighter(context.me)
-        let canRoll = mine.map { PerkDuel.Stats(perks: $0.build).canRoll } ?? true
-        let layout = DuelLandscapeLayout(screen: Vec2(size), arena: Vec2(view.arena.width, view.arena.height))
-        let rail = CGFloat(layout.rail)
         let fighting = canFight(view)
         let dimmed = view.phase == .picking || view.phase == .matchOver
-        let corner = GameChrome.landscapeCorner.height
+        let corner = GameChrome.landscapeCorner
+        let topBand: CGFloat = corner.height + 8
         return ZStack {
-            table(view, quarterTurn: layout.table.quarterTurn)
-                .frame(width: CGFloat(layout.tableSize.x), height: CGFloat(layout.tableSize.y))
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            DuelArenaView(client: client, clock: clock, me: context.me, players: context.players, safeInsets: insets)
+                .ignoresSafeArea()
+                .accessibilityElement()
+                .accessibilityLabel(Text(accessibilitySummary(view)))
 
-            // The thumb zones: each whole rail (below the app's corner capsule on the left).
+            // The thumb zones: the left half walks, the right half aims and flicks (below the top HUD band).
             HStack(spacing: 0) {
-                // Rests low enough that its ring clears four players' score chips above it.
-                MoveStick(value: $stick, tint: myTint, restFromBottom: 84)
-                    .padding(.top, corner)
-                    .frame(width: rail)
-                Spacer(minLength: 0)
-                AimPad(aim: $aimDrag, held: $aimHeld, tint: myTint, restFromBottom: 92)
-                    .padding(.top, 150)
-                    .frame(width: rail)
+                MoveStick(value: $stick, tint: myTint, restFromBottom: 96, restFromSide: 112)
+                AimPad(aim: $aimDrag, held: $aimHeld, tint: myTint, restFromBottom: 96, restFromSide: 112)
             }
+            .padding(.top, topBand)
             .allowsHitTesting(fighting)
-            .opacity(dimmed ? 0.4 : 1)
-            .defersSystemGestures(on: .bottom)
+            .opacity(dimmed ? 0.35 : 1)
+            .defersSystemGestures(on: .all)
 
-            HStack(alignment: .top, spacing: 0) {
-                DuelScoreRail(view: view, me: context.me, players: context.players)
-                    .padding(.top, corner + 2)
-                    .padding(.leading, 8)
-                    .frame(width: rail, alignment: .topLeading)
+            // Top band: score capsule (centre), minimap and auto-flick (trailing).
+            HStack(alignment: .top, spacing: AppTheme.Spacing.xs) {
+                Color.clear.frame(width: corner.width, height: 1)
+                Spacer(minLength: 0)
+                DuelScoreBar(view: view, me: context.me, players: context.players)
                     .allowsHitTesting(false)
                 Spacer(minLength: 0)
-                VStack(alignment: .trailing, spacing: 8) {
-                    DuelStatusChip(view: view, me: context.me, players: context.players)
-                        .allowsHitTesting(false)
-                    HStack(spacing: 6) {
-                        if let mine, mine.alive, view.phase == .combat || view.phase == .countdown {
-                            HealthChip(hp: mine.hp, maxHP: mine.maxHP, shields: mine.shields)
-                                .allowsHitTesting(false)
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                        AutoFlickToggle(autoFlick: $autoFlick)
-                    }
-                    HStack(spacing: 4) {
-                        AmmoBowl(ammo: mine?.ammo ?? 0, magazine: mine?.magazine ?? PerkDuel.Tuning.magazine,
-                                 reload: mine?.reload)
-                            .allowsHitTesting(false)
-                        DodgeButton(wait: canRoll ? mine?.dodgeWait : 1, tint: myTint, onTint: myTintText,
-                                    isEnabled: fighting, action: dodge)
-                            .disabled(!fighting)
-                    }
-                    .opacity(dimmed ? 0.4 : 1)
+                VStack(alignment: .trailing, spacing: AppTheme.Spacing.xs) {
+                    DuelMinimap(client: client, clock: clock, me: context.me, players: context.players)
+                    AutoFlickToggle(autoFlick: $autoFlick)
                 }
-                .padding(.top, 4)
-                .padding(.trailing, 6)
-                .frame(width: max(rail, 160), alignment: .topTrailing)
+                .frame(width: corner.width + 40, alignment: .topTrailing)
             }
+            .padding(.horizontal, AppTheme.Spacing.xs)
+            .padding(.top, AppTheme.Spacing.xxs)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .animation(.snappy, value: view.phase)
 
-            DuelOverlay(context: context, isLandscape: true)
-                .padding(.top, corner)
-                .padding(.bottom, 6)
+            // Bottom-right cluster: health and pea bowl over the dodge button, beside the aim stick's resting ring.
+            VStack(alignment: .trailing, spacing: AppTheme.Spacing.xs) {
+                if let mine, mine.alive, view.phase == .combat || view.phase == .countdown {
+                    HStack(spacing: AppTheme.Spacing.xs) {
+                        HealthChip(hp: mine.hp, maxHP: mine.maxHP, shields: mine.shields)
+                        AmmoBowl(ammo: mine.ammo, magazine: mine.magazine, reload: mine.reload)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+                DodgeButton(wait: canRoll ? mine?.dodgeWait : 1, tint: myTint, isEnabled: fighting, action: dodge)
+                    .disabled(!fighting)
+            }
+            .padding(.trailing, 112 + 70 + AppTheme.Spacing.s)
+            .padding(.bottom, AppTheme.Spacing.m)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .opacity(dimmed ? 0.35 : 1)
+            .animation(AppTheme.Motion.state, value: view.phase)
+
+            DuelOverlay(context: context, isLandscape: size.width > size.height)
+                .padding(.top, topBand - 12)
+                .padding(.bottom, AppTheme.Spacing.xs)
         }
-        .onChange(of: layout.table.quarterTurn, initial: true) { _, turned in tableTurned = turned }
         .onChange(of: fighting) { _, now in
             if !now {
                 stick = .zero
@@ -177,18 +145,6 @@ struct PerkDuelView: View {
                 aimHeld = false
             }
         }
-    }
-
-    /// The tabletop, drawn upright or turned.
-    private func table(_ view: PerkDuel.PublicView, quarterTurn: Bool) -> some View {
-        let layout = DuelTableLayout(arena: Vec2(view.arena.width, view.arena.height), quarterTurn: quarterTurn)
-        return DuelArenaView(client: client, clock: clock, me: context.me, players: context.players,
-                             quarterTurn: quarterTurn)
-            .aspectRatio(layout.aspect, contentMode: .fit)
-            .clipShape(.rect(cornerRadius: 22))
-            .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
-            .accessibilityElement()
-            .accessibilityLabel(Text(accessibilitySummary(view)))
     }
 
     private func dodge() {
@@ -199,22 +155,20 @@ struct PerkDuelView: View {
 
     private var myColorIndex: Int { context.player(context.me)?.colorIndex ?? 1 }
     private var myTint: Color { Color(buttonPaletteIndex: myColorIndex) }
-    private var myTintText: Color { Color.readableLabel(onButtonPaletteIndex: myColorIndex) }
 
     private func canFight(_ view: PerkDuel.PublicView) -> Bool {
         (view.phase == .countdown || view.phase == .combat) && (view.fighter(context.me)?.alive ?? false)
     }
 
     /// Works out aim and fire from the pads (and auto-aim), then sends if anything changed or a heartbeat is due.
+    /// The table is drawn upright, so the sticks' screen directions are table directions.
     private func pushInput() {
         let view = client.resolved(context.publicView)
         guard view.phase != .finished, view.fighter(context.me) != nil else { return }
         let now = clock.now()
         // Aim from where my figure is drawn right now, so auto-aim matches what I see.
         let drawn = client.frame(at: now)?.fighter(context.me)?.position
-        // The sticks are read in screen space; a turned table needs them turned back into world directions.
-        let table = DuelTableLayout(arena: Vec2(view.arena.width, view.arena.height), quarterTurn: tableTurned)
-        var aim = aimDrag.map { table.worldDirection($0) }
+        var aim = aimDrag
         var fire = aimHeld
         if let hand = aim {
             aim = PerkDuel.assistedAim(hand, view, me: context.me, from: drawn)   // a gentle nudge, never a snap
@@ -228,7 +182,7 @@ struct PerkDuelView: View {
             fire = true
         }
         let fighting = canFight(view)
-        client.move = fighting ? table.worldDirection(stick) : .zero
+        client.move = fighting ? stick : .zero
         if let aim, aim.lengthSquared > 1e-6 { client.aim = aim }
         client.fire = fighting && fire
         client.showsAimGuide = fighting && aimHeld
@@ -240,9 +194,10 @@ struct PerkDuelView: View {
     }
 
     private func accessibilitySummary(_ view: PerkDuel.PublicView) -> String {
-        guard let mine = view.fighter(context.me) else { return "Kitchen table arena" }
-        let state = mine.alive ? "\(mine.hp) health, \(mine.ammo) peas" : "splatted"
-        return "Kitchen table arena, round \(view.round). You have \(mine.wins) round wins, \(state)."
+        let table = PerkDuel.Arena.theme(layout: view.layout).name
+        guard let mine = view.fighter(context.me) else { return table }
+        let state = mine.alive ? "\(mine.hp) health, \(mine.ammo) peas" : "out this round"
+        return "\(table), round \(view.round). You have \(mine.wins) round wins, \(state)."
     }
 }
 #endif

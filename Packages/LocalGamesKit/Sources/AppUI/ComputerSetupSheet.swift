@@ -24,7 +24,7 @@ struct ComputerSetupSheet: View {
 
     private var support: BotSupport? { game.info.botSupport }
     private var record: ComputerRecord { model.computerRecord(gameID: game.id) }
-    private var tint: Color { AppTheme.color(for: game.info) }
+    private var tint: Color { AppTheme.Accent.terracotta }
 
     var body: some View {
         NavigationStack {
@@ -44,11 +44,12 @@ struct ComputerSetupSheet: View {
                                     .contentTransition(.numericText())
                             } icon: {
                                 Image(systemName: "cpu")
-                                    .foregroundStyle(tint)
+                                    .foregroundStyle(AppTheme.Ink.secondary)
                             }
                         }
+                        .creamListRow()
                     } header: {
-                        Text("Opponents")
+                        EyebrowHeader("Opponents")
                     }
                 }
                 Section {
@@ -56,9 +57,10 @@ struct ComputerSetupSheet: View {
                         DifficultyRow(option: option, record: record, isSelected: option == difficulty, tint: tint) {
                             difficulty = option
                         }
+                        .creamListRow()
                     }
                 } header: {
-                    Text("Difficulty")
+                    EyebrowHeader("Difficulty")
                 } footer: {
                     if support?.adaptsLevel == false {
                         Text("Computer players can be on your team here, so the difficulty stays where you set it.")
@@ -66,11 +68,13 @@ struct ComputerSetupSheet: View {
                 }
                 Section {
                     LabeledContent("Record", value: record.summary)
+                        .creamListRow()
                     if support?.adaptsLevel != false {
                         LabeledContent("Adaptive computer level", value: "Level \(record.displayLevel) of 20")
+                            .creamListRow()
                     }
                 } header: {
-                    Text("You vs the computer")
+                    EyebrowHeader("You vs the computer")
                 }
                 if game.habitLearner != nil {
                     learningSection
@@ -78,6 +82,7 @@ struct ComputerSetupSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background { AppBackground() }
+            .tint(AppTheme.accent)
             .navigationTitle("vs Computer")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -91,13 +96,14 @@ struct ComputerSetupSheet: View {
                 } label: {
                     Label("Start", systemImage: "play.fill")
                 }
-                .buttonStyle(.bigPrimary(tint: AppTheme.buttonColor(for: game.info)))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .buttonStyle(.bigPrimary)
+                .padding(.horizontal, AppTheme.Spacing.gutter)
+                .padding(.vertical, AppTheme.Spacing.xs)
             }
             .sensoryFeedback(.selection, trigger: difficulty)
             .sensoryFeedback(.selection, trigger: opponents)
-            .animation(.snappy, value: opponents)
+            .animation(AppTheme.Motion.state, value: opponents)
+            .animation(AppTheme.Motion.state, value: difficulty)
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
@@ -108,41 +114,38 @@ struct ComputerSetupSheet: View {
         let matches = model.learnedMatches(gameID: game.id)
         return Section {
             LabeledContent("Learned from", value: matches == 0 ? "No games yet" : "\(matches) game\(matches == 1 ? "" : "s")")
+                .creamListRow()
             Button("Reset what the computer has learned about you", systemImage: "arrow.counterclockwise", role: .destructive) {
                 confirmingReset = true
             }
             .disabled(matches == 0)
+            .creamListRow()
             .confirmationDialog("Forget your playing style?", isPresented: $confirmingReset, titleVisibility: .visible) {
                 Button("Reset", role: .destructive) { model.resetLearnedHabits(gameID: game.id) }
             } message: {
                 Text("The computer starts over learning how you play \(game.info.title).")
             }
         } header: {
-            Text("Your style")
+            EyebrowHeader("Your style")
         } footer: {
             Text("The computer picks up on how you play from what anyone at the table could see, and stronger computer players use it against you. It stays on this phone.")
         }
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
-            Image(systemName: game.info.symbol)
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(tint.gradient)
-                .frame(width: 60, height: 60)
-                .background(tint.gradient.opacity(0.25), in: .rect(cornerRadius: AppTheme.Radius.small))
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: AppTheme.Spacing.s) {
+            SaucerTile(systemImage: game.info.symbol, tint: AppTheme.color(for: game.info), size: 64)
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                 Text(game.info.title)
-                    .font(.title2.weight(.bold))
-                    .fontDesign(.rounded)
+                    .textRole(.displaySmall)
+                    .foregroundStyle(AppTheme.Ink.primary)
                 Label("Just you and the computer. Works offline.", systemImage: "iphone")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .textRole(.secondary)
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, AppTheme.Spacing.xxs)
+        .padding(.horizontal, AppTheme.Spacing.xxs)
     }
 }
 
@@ -159,23 +162,23 @@ private struct DifficultyRow: View {
             HStack(spacing: 14) {
                 Image(systemName: option.symbol)
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(isSelected ? tint : Color.secondary)
+                    .foregroundStyle(isSelected ? tint : AppTheme.Ink.secondary)
+                    .symbolEffect(.bounce, value: isSelected)
                     .frame(width: 32)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.title)
-                        .font(.headline)
-                        .fontDesign(.rounded)
-                        .foregroundStyle(Color.primary)
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
                     Text(subtitle)
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                 }
                 Spacer(minLength: 0)
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(tint)
-                }
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(isSelected ? tint : AppTheme.Ink.tertiary)
+                    .contentTransition(.symbolEffect(.replace.downUp))
+                    .accessibilityHidden(true)
             }
             .padding(.vertical, 4)
             .contentShape(.rect)
@@ -203,22 +206,19 @@ struct ComputerOutcomeCard: View {
         VStack(spacing: 10) {
             if outcome.difficulty == .adaptive {
                 Text("Computer level")
-                    .font(.caption.weight(.semibold))
-                    .textCase(.uppercase)
-                    .foregroundStyle(.secondary)
+                    .textRole(.eyebrow)
                     .accessibilityHidden(true)
                 HStack(spacing: 10) {
                     levelPill(outcome.before.displayLevel, current: false)
                     Image(systemName: arrowSymbol)
                         .font(.title3.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                     levelPill(outcome.after.displayLevel, current: true)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("Computer level: \(outcome.levelText ?? "")"))
                 Text(caption)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .textRole(.secondary)
                     .multilineTextAlignment(.center)
             } else {
                 Label("\(outcome.difficulty.title) computer", systemImage: outcome.difficulty.symbol)
@@ -228,16 +228,17 @@ struct ComputerOutcomeCard: View {
             Label(outcome.after.summary, systemImage: "chart.bar.fill")
                 .font(.subheadline.weight(.semibold))
                 .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
             if let insight = outcome.learningInsight {
                 Label(insight, systemImage: "brain")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .multilineTextAlignment(.center)
             }
         }
-        .padding(16)
+        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .cardSurface()
     }
 
     private var arrowSymbol: String {
@@ -247,7 +248,7 @@ struct ComputerOutcomeCard: View {
 
     private var caption: String {
         let a = outcome.before.displayLevel, b = outcome.after.displayLevel
-        if b > a + 1 { return "Nice! The computer will play tougher." }
+        if b > a + 1 { return "The computer will play tougher next time." }
         if b > a { return "The computer will play a touch tougher." }
         if b < a - 1 { return "The computer will go easier next time." }
         if b < a { return "The computer will go a touch easier next time." }
@@ -256,14 +257,13 @@ struct ComputerOutcomeCard: View {
 
     private func levelPill(_ level: Int, current: Bool) -> some View {
         Text("Level \(level)")
-            .font(.headline.weight(.heavy))
+            .font(.headline.weight(.bold))
             .fontDesign(.rounded)
             .monospacedDigit()
-            .foregroundStyle(current ? Color.white : Color.primary)
+            .foregroundStyle(current ? AppTheme.Label.onTerracotta : AppTheme.Ink.primary)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(current ? AnyShapeStyle(AppTheme.accent.gradient) : AnyShapeStyle(Color.secondary.opacity(0.15)),
-                        in: .capsule)
+            .background(current ? AppTheme.Accent.terracotta : AppTheme.Surface.oat, in: .capsule)
     }
 }
 #endif

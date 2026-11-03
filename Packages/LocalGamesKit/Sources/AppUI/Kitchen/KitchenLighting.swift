@@ -1,0 +1,185 @@
+#if os(iOS)
+import CoreGraphics
+import RealityKit
+import UIKit
+
+/// The standard kitchen lighting rig (docs/ART_DIRECTION.md 8b): a warm key "window" light (the only shadow caster),
+/// a cool fill, and a generated image-based light so glaze and steel have something to reflect.
+///
+///     let rig = KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 900, cameraYaw: 0)
+///     // a camera that orbits: rig.aim(cameraYaw: yaw)  (cheap; call when the yaw changes noticeably)
+///
+/// `cameraYaw` is the horizontal direction from `focus` to the camera, in radians: 0 = the camera sits on the +Z
+/// side looking toward -Z (RealityKit's default), pi/2 = on the +X side. The key comes from 35 degrees to the
+/// camera's left at 45 degrees up, so shadows fall right and away from the viewer.
+///
+/// 3D scenes never switch to dark mode; only the SwiftUI chrome does.
+@MainActor
+public enum KitchenLighting {
+    /// Key light colour, intensity (lux), azimuth to camera-left and elevation (degrees).
+    public static let keyIntensity: Float = 3000
+    /// Fill light intensity with image-based light; `fillIntensityNoIBL` without.
+    public static let fillIntensity: Float = 800
+    /// Fill intensity when the image-based light is off or failed.
+    public static let fillIntensityNoIBL: Float = 1300
+    /// Key azimuth, degrees to the camera's left.
+    public static let keyAzimuth: Float = 35
+    /// Key elevation, degrees.
+    public static let keyElevation: Float = 45
+    /// Fill elevation, degrees (opposite azimuth to the key).
+    public static let fillElevation: Float = 22
+    /// Image-based light intensity exponent.
+    public static let iblExponent: Float = 0.3
+
+    /// Set false to skip the generated image-based light (key + fill only, fill raised to 1300, ceramic roughness
+    /// 0.45). The IBL initialisers are new; verify on device before relying on them.
+    public static var usesImageBasedLight = true
+
+    /// The installed lights.
+    @MainActor
+    public final class Rig {
+        /// The warm key light (casts shadows).
+        public let key: DirectionalLight
+        /// The cool fill light (no shadows).
+        public let fill: DirectionalLight
+        /// The entity carrying `ImageBasedLightComponent`, or nil without IBL.
+        public let environment: Entity?
+        /// Where the lights aim.
+        public var focus: SIMD3<Float>
+        /// Scene size used for shadow range and light placement.
+        public let span: Float
+
+        init(key: DirectionalLight, fill: DirectionalLight, environment: Entity?, focus: SIMD3<Float>, span: Float) {
+            self.key = key
+            self.fill = fill
+            self.environment = environment
+            self.focus = focus
+            self.span = span
+        }
+
+        /// Re-aims key and fill for a camera at `cameraYaw` (radians, see `KitchenLighting`).
+        public func aim(cameraYaw: Float) {
+            KitchenLighting.place(key, yaw: cameraYaw - KitchenLighting.radians(KitchenLighting.keyAzimuth),
+                                  elevation: KitchenLighting.keyElevation, focus: focus, distance: span)
+            KitchenLighting.place(fill, yaw: cameraYaw - KitchenLighting.radians(KitchenLighting.keyAzimuth) + .pi,
+                                  elevation: KitchenLighting.fillElevation, focus: focus, distance: span)
+        }
+
+        /// Makes `entity`'s hierarchy receive the image-based light (no-op without IBL). `install` already does
+        /// this for `root`; call it for model roots that live outside `root`.
+        public func receive(_ entity: Entity) {
+            guard let environment else { return }
+            entity.components.set(ImageBasedLightReceiverComponent(imageBasedLight: environment))
+        }
+    }
+
+    /// Adds key, fill and (when available) the image-based light to `root` and returns the rig.
+    /// - Parameters:
+    ///   - unit: the size of 1 cm in this scene (Spoon Ball about 0.01, Racing / Kickabout about 1).
+    ///   - focus: the point the lights aim at (the middle of the table).
+    ///   - span: about the size of the play area in scene units (shadow range is `span * 1.3`).
+    ///   - cameraYaw: the camera's horizontal direction from `focus` (radians).
+    @discardableResult
+    public static func install(on root: Entity, unit: Float, focus: SIMD3<Float>, span: Float, cameraYaw: Float) -> Rig {
+        let key = DirectionalLight()
+        key.name = "KitchenKeyLight"
+        key.light.color = KitchenPalette.keyLight.uiColor
+        key.light.intensity = keyIntensity
+        key.shadow = DirectionalLightComponent.Shadow(maximumDistance: max(span * 1.3, unit * 10), depthBias: 1.5)
+        root.addChild(key)
+
+        let fill = DirectionalLight()
+        fill.name = "KitchenFillLight"
+        fill.light.color = KitchenPalette.fillLight.uiColor
+        fill.light.intensity = fillIntensity
+        root.addChild(fill)
+
+        var environment: Entity?
+        if usesImageBasedLight, let resource = environmentResource(cameraYaw: cameraYaw) {
+            let ibl = Entity()
+            ibl.name = "KitchenEnvironment"
+            ibl.components.set(ImageBasedLightComponent(source: .single(resource), intensityExponent: iblExponent))
+            root.addChild(ibl)
+            root.components.set(ImageBasedLightReceiverComponent(imageBasedLight: ibl))
+            environment = ibl
+        } else {
+            fill.light.intensity = fillIntensityNoIBL
+            if KitchenMaterial.ceramicRoughness < 0.45 {
+                KitchenMaterial.ceramicRoughness = 0.45
+            }
+        }
+
+        let rig = Rig(key: key, fill: fill, environment: environment, focus: focus, span: max(span, unit))
+        rig.aim(cameraYaw: cameraYaw)
+        return rig
+    }
+
+    // MARK: Environment
+
+    private static var environmentCache: [Int: EnvironmentResource] = [:]
+
+    /// The generated environment: a 128 x 64 equirectangular image with the `wall` colours overhead, a bright
+    /// `window` patch at the key light's direction and the warm `tableBounce` below the horizon. Cached per 15
+    /// degrees of camera yaw. Nil if creation fails.
+    public static func environmentResource(cameraYaw: Float) -> EnvironmentResource? {
+        let bucket = Int((radiansToDegrees(cameraYaw) / 15).rounded())
+        if let hit = environmentCache[bucket] { return hit }
+        guard let image = environmentImage(keyYaw: Float(bucket) * radians(15) - radians(keyAzimuth)),
+              let resource = try? EnvironmentResource(equirectangular: image, withName: "KitchenEnvironment\(bucket)")
+        else { return nil }
+        environmentCache[bucket] = resource
+        return resource
+    }
+
+    /// The environment image (exposed for previews and tests on device).
+    public static func environmentImage(keyYaw: Float) -> CGImage? {
+        let w = 128, h = 64
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let W = CGFloat(w), H = CGFloat(h)
+        // CoreGraphics origin is bottom-left: y = H is the zenith row, y = 0 the nadir.
+        let sky = [KitchenPalette.wall.uiColor.cgColor, KitchenPalette.wallZenith.uiColor.cgColor] as CFArray
+        if let g = CGGradient(colorsSpace: nil, colors: sky, locations: [0, 1]) {
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: 0, y: H / 2, width: W, height: H / 2))
+            ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: H / 2), end: CGPoint(x: 0, y: H), options: [])
+            ctx.restoreGState()
+        }
+        let ground = [KitchenPalette.tableBounce.uiColor.cgColor,
+                      KitchenPalette.tableBounce.mixed(with: KitchenPalette.chocolate, amount: 0.4).uiColor.cgColor] as CFArray
+        if let g = CGGradient(colorsSpace: nil, colors: ground, locations: [0, 1]) {
+            ctx.saveGState()
+            ctx.clip(to: CGRect(x: 0, y: 0, width: W, height: H / 2))
+            ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: H / 2), end: CGPoint(x: 0, y: 0), options: [])
+            ctx.restoreGState()
+        }
+        // The window: a soft bright patch at the key's direction, 45 degrees up. Longitude 0 (u = 0.5) is taken as
+        // -Z; verify on device and adjust `keyYaw` if highlights sit on the wrong side.
+        var u = 0.5 + CGFloat(keyYaw) / (2 * .pi)
+        u -= floor(u)
+        let centre = CGPoint(x: u * W, y: H * 0.75)
+        let window = [KitchenPalette.window.uiColor(alpha: 1).cgColor, KitchenPalette.window.uiColor(alpha: 0).cgColor] as CFArray
+        if let g = CGGradient(colorsSpace: nil, colors: window, locations: [0, 1]) {
+            for dx in [-W, 0, W] {   // wrap around the seam
+                let c = CGPoint(x: centre.x + dx, y: centre.y)
+                ctx.drawRadialGradient(g, startCenter: c, startRadius: 0, endCenter: c, endRadius: H * 0.28, options: [])
+            }
+        }
+        return ctx.makeImage()
+    }
+
+    // MARK: Helpers
+
+    static func radians(_ degrees: Float) -> Float { degrees * .pi / 180 }
+    static func radiansToDegrees(_ r: Float) -> Float { r * 180 / .pi }
+
+    /// Places a directional light on the sphere around `focus` (horizontal direction `yaw`, `elevation` degrees
+    /// up) and points it at `focus`.
+    static func place(_ light: DirectionalLight, yaw: Float, elevation: Float, focus: SIMD3<Float>, distance: Float) {
+        let e = radians(elevation)
+        let dir = SIMD3<Float>(sin(yaw) * cos(e), sin(e), cos(yaw) * cos(e))
+        light.look(at: focus, from: focus + dir * distance, relativeTo: light.parent)
+    }
+}
+#endif

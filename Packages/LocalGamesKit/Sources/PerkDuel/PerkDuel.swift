@@ -21,8 +21,8 @@ public enum PerkDuel: GameDefinition {
         public static let fighterRadius: Double = 12
         public static let minFighterRadius: Double = 7
         public static let baseHP: Double = 100
-        public static let moveSpeed: Double = 120
-        public static let maxMoveSpeed: Double = 220
+        public static let moveSpeed: Double = 140
+        public static let maxMoveSpeed: Double = 250
         /// How quickly movement reaches the stick's speed (per second), and on butter.
         public static let accel: Double = 18
         public static let slickAccel: Double = 2.5
@@ -31,11 +31,11 @@ public enum PerkDuel: GameDefinition {
         public static let damage: Double = 20
         public static let fireInterval: Double = 0.28
         public static let minFireInterval: Double = 0.08
-        public static let shotSpeed: Double = 300
-        public static let maxShotSpeed: Double = 620
+        public static let shotSpeed: Double = 330
+        public static let maxShotSpeed: Double = 660
         public static let shotRadius: Double = 4
         public static let maxShotRadius: Double = 13
-        public static let shotLife: Double = 1.1
+        public static let shotLife: Double = 1.15
         public static let magazine = 6
         public static let maxMagazine = 18
         public static let reloadTime: Double = 1.4
@@ -54,12 +54,15 @@ public enum PerkDuel: GameDefinition {
         public static let splitSpread: Double = 0.28
         public static let splitDamage: Double = 0.6
         public static let splitRadius: Double = 0.8
-        public static let homingRange: Double = 170
+        public static let homingRange: Double = 190
+
+        // Pace for the wide table (840 x 480 for two): a little quicker on foot and a longer flick than on the
+        // old portrait table, so rivals still find each other within a few seconds of the start.
 
         /// Safe zone: starts shrinking at `zoneStart` s and is smallest at `zoneEnd` s; outside it hurts.
         public static let zoneStart: Double = 15
-        public static let zoneEnd: Double = 28
-        public static let zoneMinRadius: Double = 36
+        public static let zoneEnd: Double = 30
+        public static let zoneMinRadius: Double = 48
         public static let zoneDPS: Double = 18
         /// After `zoneEnd` everyone spoils: this much damage per second, growing by `spoilRamp` every second.
         public static let spoilDPS: Double = 8
@@ -382,7 +385,7 @@ public enum PerkDuel: GameDefinition {
 
         Move with the stick on the left. Drag on the right side to aim — you flick peas while your finger is down. A quick tap flicks toward the nearest rival. Your bowl holds 6 peas, then you reload by yourself. Tap the roll button to dodge: you can't be hit while rolling.
 
-        Hide behind mugs, cereal boxes and salt shakers — peas can't go through them. After a while the tablecloth starts folding in: stay inside the bright circle or you'll take damage. Hang on too long and everyone starts to wilt, so every round ends.
+        The table is bigger than your screen: the view follows your figure, the map in the corner shows the whole table, and arrows at the edge point to rivals out of sight. Each round moves to the next table: breakfast, picnic or birthday party. Hide behind mugs, plates, baskets and presents — peas can't go through them. After a while the tablecloth starts folding in: stay inside the bright circle or you'll take damage. Hang on too long and everyone starts to wilt, so every round ends.
 
         After each round, everyone who didn't win picks one of three perks. Cards are common, uncommon, rare or, from the second break, legendary; trade-offs are strong with a catch. Perks last for the whole match and stack, so builds get wild: bouncing peas, burning hot sauce, mines, whirlpools, soap bubbles, butter trails and more. You have 15 seconds to choose, or one is picked for you.
 

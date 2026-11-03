@@ -28,7 +28,7 @@ struct FootballControls: View {
         GeometryReader { geo in
             ZStack(alignment: .bottomTrailing) {
                 HStack(spacing: 0) {
-                    FootballStickZone(stick: $stick, tint: FootballColors.teams[team], isEnabled: isEnabled)
+                    FootballStickZone(stick: $stick, tint: FootballColors.teamsDeep[team], isEnabled: isEnabled)
                         .frame(width: geo.size.width * 0.5)
                         .padding(.top, AppChromeClearance.top)
                     Spacer(minLength: 0)
@@ -55,20 +55,20 @@ struct FootballControls: View {
         HStack(alignment: .bottom, spacing: 14) {
             VStack {
                 if hasBall {
-                    ActionButton(title: "Pass", symbol: "arrow.turn.up.right", size: 78, tint: FootballColors.teams[team],
+                    ActionButton(title: "Pass", symbol: "arrow.turn.up.right", size: 78, team: team,
                                  isEnabled: isEnabled && charge == nil, action: onPass)
                 } else if canSwitch {
                     ActionButton(title: "Switch", symbol: "arrow.left.arrow.right", size: 78,
-                                 tint: FootballColors.teams[team], isEnabled: isEnabled, action: onSwitch)
+                                 team: team, isEnabled: isEnabled, action: onSwitch)
                 }
             }
             .padding(.bottom, 54)
             if hasBall {
-                ShootButton(tint: FootballColors.teams[team], isEnabled: isEnabled, slowReady: slowReady,
+                ShootButton(team: team, isEnabled: isEnabled, slowReady: slowReady,
                             isCharging: charge != nil, charge: chargeFraction,
                             onBegan: onShootBegan, onMoved: onShootMoved, onEnded: onShootEnded)
             } else {
-                ActionButton(title: "Tackle", symbol: "figure.soccer", size: 108, tint: FootballColors.teams[team],
+                ActionButton(title: "Tackle", symbol: "figure.soccer", size: 108, team: team,
                              isEnabled: isEnabled, action: onTackle)
             }
         }
@@ -144,13 +144,13 @@ private struct StickVisual: View {
             Circle()
                 .fill(.clear)
                 .frame(width: ring, height: ring)
-                .glassEffect(.regular, in: .circle)
+                .hudGlass(in: Circle())
                 .position(origin)
             Image(systemName: isActive ? "circle.fill" : "arrow.up.and.down.and.arrow.left.and.right")
                 .font(.system(size: isActive ? 14 : 20, weight: .bold))
-                .foregroundStyle(isActive ? Color.black.opacity(0.55) : Color.primary)
+                .foregroundStyle(isActive ? AppTheme.Ink.onFill.opacity(0.6) : AppTheme.Ink.primary)
                 .frame(width: 58, height: 58)
-                .glassEffect(isActive ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
+                .hudGlass(in: Circle(), tint: isActive ? tint : nil)
                 .position(knob)
         }
         .opacity(isActive ? 1 : 0.6)
@@ -164,7 +164,7 @@ private struct ActionButton: View {
     let title: String
     let symbol: String
     let size: CGFloat
-    let tint: Color
+    let team: Int
     let isEnabled: Bool
     let action: () -> Void
     @GestureState private var pressed = false
@@ -174,12 +174,12 @@ private struct ActionButton: View {
             Image(systemName: symbol)
                 .font(.system(size: size * 0.28, weight: .bold))
             Text(title)
-                .font(.system(size: size * 0.16, weight: .heavy, design: .rounded))
+                .font(.system(size: size * 0.16, weight: .bold, design: .rounded))
         }
-        .foregroundStyle(isEnabled ? Color.black : Color.primary.opacity(0.6))
+        .foregroundStyle(isEnabled ? FootballColors.onDeep[team] : AppTheme.Ink.secondary)
         .frame(width: size, height: size)
-        .glassEffect(isEnabled ? Glass.regular.tint(tint).interactive() : Glass.regular, in: .circle)
-        .scaleEffect(pressed ? 0.9 : 1)
+        .hudGlass(in: Circle(), interactive: isEnabled, tint: isEnabled ? FootballColors.teamsDeep[team] : nil)
+        .scaleEffect(pressed ? AppTheme.Motion.pressScale : 1)
         .opacity(isEnabled ? 1 : 0.55)
         .contentShape(.circle)
         .gesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true })
@@ -196,7 +196,7 @@ private struct ActionButton: View {
 
 /// Shoot: hold to charge (slow motion when ready), drag to aim, release to shoot. A ring fills with power.
 private struct ShootButton: View {
-    let tint: Color
+    let team: Int
     let isEnabled: Bool
     let slowReady: Bool
     let isCharging: Bool
@@ -219,23 +219,25 @@ private struct ShootButton: View {
                     Image(systemName: "scope")
                         .font(.system(size: 32, weight: .bold))
                     Text(isCharging ? "Aim" : "Shoot")
-                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
                 }
-                .foregroundStyle(isEnabled ? Color.black : Color.primary.opacity(0.6))
+                .foregroundStyle(isEnabled ? FootballColors.onDeep[team] : AppTheme.Ink.secondary)
                 .frame(width: size, height: size)
-                .glassEffect(isEnabled ? Glass.regular.tint(tint).interactive() : Glass.regular, in: .circle)
+                .hudGlass(in: Circle(), interactive: isEnabled, tint: isEnabled ? FootballColors.teamsDeep[team] : nil)
                 Circle()
                     .trim(from: 0, to: power)
-                    .stroke(Color.white, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .stroke(KitchenPalette.chalk.color, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .shadow(color: AppTheme.Shadow.warm.opacity(0.3), radius: 2, y: 1)
                     .rotationEffect(.degrees(-90))
                     .frame(width: size + 12, height: size + 12)
                     .opacity(isCharging ? 1 : 0)
                 if slowReady && !isCharging {
                     Image(systemName: "tortoise.fill")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(AppTheme.Ink.onFill)
                         .padding(6)
-                        .background(Circle().fill(.white))
+                        .background(KitchenPalette.chalk.color, in: .circle)
+                        .overlay { Circle().strokeBorder(KitchenPalette.butter.color, lineWidth: 1.5) }
                         .offset(x: size * 0.36, y: -size * 0.36)
                         .accessibilityHidden(true)
                 }
@@ -283,7 +285,8 @@ private struct ShootButton: View {
 }
 
 /// The mug's mouth as the shooter sees it: the rim in the defending team's colour, coffee-dark inside, the board
-/// cutting across the bottom, and the reticle where the shot is aimed (white when on target).
+/// cutting across the bottom, and the reticle where the shot is aimed (a solid chalk ring when on target, a dashed
+/// tomato ring when wide, so the shape changes too).
 struct AimPad: View {
     let team: Int
     let u: Double
@@ -309,30 +312,33 @@ struct AimPad: View {
                     .frame(width: r * 2 + 20, height: r * 2 + 20)
                     .position(center)
                 Rectangle()
-                    .fill(Color(red: 0.86, green: 0.7, blue: 0.5))
+                    .fill(KitchenPalette.woodLight.color)
                     .frame(width: side, height: max(0, geo.size.height - floorY))
                     .position(x: center.x, y: floorY + max(0, geo.size.height - floorY) / 2)
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
                     ZStack {
                         Circle()
-                            .stroke(onTarget ? Color.white : Color.red, lineWidth: 3)
+                            .stroke(onTarget ? KitchenPalette.chalk.color : FootballColors.tomato,
+                                    style: StrokeStyle(lineWidth: 3, dash: onTarget ? [] : [4, 3]))
                             .frame(width: 26, height: 26)
                         Circle()
                             .trim(from: 0, to: charge())
-                            .stroke(onTarget ? Color.white : Color.red, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                            .stroke(onTarget ? KitchenPalette.chalk.color : FootballColors.tomato,
+                                    style: StrokeStyle(lineWidth: 4, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                             .frame(width: 38, height: 38)
                         Circle()
                             .fill(FootballColors.tomato)
+                            .overlay { Circle().strokeBorder(KitchenPalette.chalk.color, lineWidth: 1.5) }
                             .frame(width: 12, height: 12)
                     }
                     .position(reticle)
                 }
             }
-            .clipShape(.rect(cornerRadius: 18))
+            .clipShape(.rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         }
-        .padding(8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
+        .padding(AppTheme.Spacing.xs)
+        .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
         .accessibilityElement()
         .accessibilityLabel(Text(FootballAimPad.isOnTarget(u: u, v: v) ? "Aiming at the mug" : "Aiming wide"))
     }

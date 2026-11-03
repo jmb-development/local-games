@@ -70,12 +70,12 @@ public struct LobbyState: Codable, Hashable, Sendable {
     /// True when no more players may join.
     public var isFull: Bool { players.count >= maxPlayers }
 
-    /// A palette index nobody uses yet: `preferred` if free, else the lowest free index
-    /// (wrapping around if every colour is taken).
+    /// A palette index nobody uses yet: `preferred` if free, else the free colour easiest to tell apart from
+    /// those taken (`PaletteVision.mostDistinctFreeIndex`), wrapping around if every colour is taken.
     public func freeColorIndex(preferred: Int?) -> Int {
         let used = Set(players.map(\.colorIndex))
         if let p = preferred, (0..<PlayerPalette.count).contains(p), !used.contains(p) { return p }
-        if let free = (0..<PlayerPalette.count).first(where: { !used.contains($0) }) { return free }
+        if let free = PaletteVision.mostDistinctFreeIndex(taken: used) { return free }
         return players.count % PlayerPalette.count
     }
 }

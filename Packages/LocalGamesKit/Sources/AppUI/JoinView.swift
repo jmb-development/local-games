@@ -18,6 +18,7 @@ struct JoinView: View {
                                    onJoin: join, onRetry: retry, onCancel: cancel)
             } else {
                 ProgressView()
+                    .tint(AppTheme.Ink.secondary)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -98,6 +99,7 @@ private struct JoinBrowserContent: View {
     /// Nothing found for a while: likely Local Network access was denied, which MultipeerConnectivity reports
     /// as silence rather than an error.
     @State private var searchIsSlow = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How long to look before suggesting the Local Network setting.
     static let slowSearchDelay: Duration = .seconds(10)
@@ -105,48 +107,46 @@ private struct JoinBrowserContent: View {
     var body: some View {
         let hosts = JoinFlow.sorted(browser.discoveredHosts)
         ScrollView {
-            VStack(spacing: 16) {
+            VStack(spacing: AppTheme.Spacing.m) {
                 if isInCall { faceTimeCard }
                 if let error = browser.lastError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .padding(AppTheme.Spacing.m)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .glassEffect(.regular.tint(Color(paletteIndex: 5).opacity(0.3)), in: .rect(cornerRadius: AppTheme.Radius.card))
+                    InfoCard(systemImage: "exclamationmark.triangle.fill", tint: AppTheme.Accent.tomato, title: error)
+                        .transition(.opacity)
                 }
                 if let message = flow.failureMessage {
                     failureCard(message)
+                        .transition(.opacity.combined(with: .offset(y: 8)))
                 }
                 if hosts.isEmpty {
-                    VStack(spacing: 16) {
-                        RadarView()
-                        Text("Looking for games nearby…")
-                            .font(.title3.weight(.bold))
-                            .fontDesign(.rounded)
-                        Text("Ask a friend to tap Host on their phone. Keep phones close with Wi-Fi or Bluetooth on.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 40)
+                    searching
                     // On a FaceTime call the card above is the help; Local Network settings are beside the point.
                     if searchIsSlow, !isInCall {
                         LocalNetworkHelpCard(title: "Can't see anyone?")
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            .transition(.opacity.combined(with: .offset(y: 12)))
                     }
                 } else {
-                    ForEach(hosts) { host in
-                        HostRow(host: host, isConnecting: flow.isConnecting && flow.host == host,
-                                isDisabled: flow.isConnecting && flow.host != host) { onJoin(host) }
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                        Text(hosts.count == 1 ? "1 game nearby" : "\(hosts.count) games nearby")
+                            .textRole(.eyebrow)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.leading, AppTheme.Spacing.xxs)
+                        ForEach(hosts) { host in
+                            HostRow(host: host, isConnecting: flow.isConnecting && flow.host == host,
+                                    isDisabled: flow.isConnecting && flow.host != host) { onJoin(host) }
+                                .transition(.opacity.combined(with: .offset(y: 12)))
+                        }
                     }
                 }
             }
-            .padding(16)
-            .animation(.snappy, value: hosts)
-            .animation(.snappy, value: searchIsSlow)
-            .animation(.snappy, value: isInCall)
+            .padding(AppTheme.Spacing.gutter)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: hosts)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: searchIsSlow)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: flow.failureMessage)
         }
         .safeAreaBar(edge: .bottom) { joiningBar }
+        // A light tap when a game shows up, so you can look up from the phone and back.
+        .sensoryFeedback(trigger: hosts.count) { old, new in new > old ? SensoryFeedback.impact(weight: .light) : nil }
         .task(id: hosts.isEmpty) {
             searchIsSlow = false
             guard hosts.isEmpty else { return }
@@ -157,54 +157,81 @@ private struct JoinBrowserContent: View {
 
     private var isInCall: Bool { sharePlay?.isInCall == true }
 
+    /// Nobody found yet: the radar, a plain line, and what the friend has to do.
+    private var searching: some View {
+        VStack(spacing: AppTheme.Spacing.m) {
+            RadarView()
+            VStack(spacing: AppTheme.Spacing.xs) {
+                Text("Looking for games nearby")
+                    .textRole(.displaySmall)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .multilineTextAlignment(.center)
+                Text("Games hosted on phones close to you show up here.")
+                    .textRole(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                StepRow(number: 1, text: "Ask a friend to open KTG and tap Host.", systemImage: "antenna.radiowaves.left.and.right")
+                StepRow(number: 2, text: "Keep your phones close, with Wi-Fi or Bluetooth on.", systemImage: "wave.3.right")
+                StepRow(number: 3, text: "Tap their game when it appears.", systemImage: "hand.tap.fill")
+            }
+            .padding(AppTheme.Spacing.m)
+            .cardSurface()
+            if !isInCall {
+                Label("Far apart? Start a FaceTime call. The host can then play over the call instead.",
+                      systemImage: "video.fill")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AppTheme.Spacing.xxs)
+            }
+        }
+        .padding(.top, AppTheme.Spacing.l)
+    }
+
     /// On a FaceTime call, joining happens from the call itself, not from this screen.
     private var faceTimeCard: some View {
-        Label {
-            Text("On a FaceTime call? You don't need this screen. Ask the host to tap Play on FaceTime, then tap Join at the top of your call.")
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: "shareplay")
-        }
-        .font(.subheadline.weight(.semibold))
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Color(paletteIndex: 2).opacity(0.18)), in: .rect(cornerRadius: AppTheme.Radius.card))
-        .transition(.move(edge: .top).combined(with: .opacity))
+        InfoCard(systemImage: "shareplay", tint: AppTheme.Accent.sage, title: "On a FaceTime call?",
+                 message: "You don't need this screen. Ask the host to tap Play on FaceTime, then tap Join at the top of your call.")
+            .transition(.opacity.combined(with: .offset(y: -8)))
     }
 
     @ViewBuilder
     private var joiningBar: some View {
         if flow.isConnecting, let host = flow.host {
-            HStack(spacing: 12) {
+            HStack(spacing: AppTheme.Spacing.s) {
                 ProgressView()
-                Text("Joining \(host.sessionName)…")
+                    .tint(AppTheme.Ink.secondary)
+                Text("Joining \(host.sessionName)\u{2026}")
                     .font(.subheadline.weight(.semibold))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
                     .lineLimit(2)
                 Spacer(minLength: 0)
-                Button("Cancel", action: onCancel).buttonStyle(.glass)
+                Button("Cancel", action: onCancel)
+                    .buttonStyle(.capsuleSecondary)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.leading, AppTheme.Spacing.m)
+            .padding(.trailing, AppTheme.Spacing.xs)
+            .padding(.vertical, AppTheme.Spacing.xs)
+            .hudGlass()
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.vertical, AppTheme.Spacing.xs)
+            .transition(.opacity.combined(with: .offset(y: 8)))
         }
     }
 
     private func failureCard(_ message: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(message, systemImage: "wifi.exclamationmark")
-                .font(.subheadline.weight(.semibold))
-            HStack(spacing: 10) {
+        InfoCard(systemImage: "wifi.exclamationmark", tint: AppTheme.Accent.tomato, title: message) {
+            HStack(spacing: AppTheme.Spacing.xs) {
                 Button("Try again", systemImage: "arrow.clockwise", action: onRetry)
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.capsulePrimary)
                 Button("Pick another", action: onCancel)
-                    .buttonStyle(.glass)
+                    .buttonStyle(.capsuleSecondary)
             }
         }
-        .padding(AppTheme.Spacing.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Color(paletteIndex: 0).opacity(0.2)), in: .rect(cornerRadius: AppTheme.Radius.card))
     }
 }
 
@@ -215,24 +242,17 @@ struct LocalNetworkHelpCard: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: "wifi.exclamationmark")
-                .font(.subheadline.weight(.semibold))
-            Text("Turn on Settings > Privacy & Security > Local Network > KTG, and keep Wi-Fi and Bluetooth on. Phones should be close together.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        InfoCard(systemImage: "wifi.exclamationmark", tint: AppTheme.Accent.duckEgg, title: title,
+                 message: "Turn on Settings > Privacy & Security > Local Network > KTG, and keep Wi-Fi and Bluetooth on. Phones should be close together.") {
             Button("Open Settings", systemImage: "gear") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.capsuleSecondary)
         }
-        .padding(AppTheme.Spacing.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular.tint(Color(paletteIndex: 5).opacity(0.2)), in: .rect(cornerRadius: AppTheme.Radius.card))
     }
 }
 
+/// A hosted game nearby: a cream tile with a saucer, the game's name, who hosts it and a Join capsule.
 private struct HostRow: View {
     let host: DiscoveredHost
     let isConnecting: Bool
@@ -241,63 +261,74 @@ private struct HostRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: AppTheme.Spacing.m) {
-                Image(systemName: "gamecontroller.fill")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(Color(paletteIndex: 1))
-                    .frame(width: 52, height: 52)
-                    .background(Color(paletteIndex: 1).gradient.opacity(0.3), in: .circle)
+            HStack(spacing: AppTheme.Spacing.s) {
+                SaucerTile(systemImage: "person.2.fill", tint: AppTheme.Accent.terracotta, size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(host.sessionName)
-                        .font(.headline)
-                        .fontDesign(.rounded)
-                        .foregroundStyle(Color.primary)
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .lineLimit(2)
                     Text("Hosted by \(host.peer.displayName)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .textRole(.secondary)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if isConnecting {
                     ProgressView()
+                        .tint(AppTheme.Ink.secondary)
                 } else {
-                    Image(systemName: "chevron.right.circle.fill")
-                        .font(.title2)
-                        .foregroundStyle(AppTheme.accent)
+                    Text("Join")
+                        .font(.subheadline.weight(.bold))
+                        .fontDesign(.rounded)
+                        .foregroundStyle(AppTheme.Label.onTerracotta)
+                        .padding(.horizontal, AppTheme.Spacing.s)
+                        .frame(minHeight: 32)
+                        .background(AppTheme.Accent.terracotta, in: .capsule)
                 }
             }
-            .padding(AppTheme.Spacing.m)
+            .padding(AppTheme.Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect(cornerRadius: AppTheme.Radius.card))
+            .cardSurface(radius: AppTheme.Radius.tile, raised: isConnecting)
+            .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: AppTheme.Radius.card))
+        .buttonStyle(.pressable)
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.5 : 1)
         .accessibilityLabel(Text("Join \(host.sessionName), hosted by \(host.peer.displayName)"))
     }
 }
 
-/// Expanding rings around an antenna while searching.
+/// Expanding rings around an antenna while searching: terracotta hairline rings spreading from a cream saucer.
+/// Still under Reduce Motion.
 struct RadarView: View {
     @State private var expanding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            ForEach(0..<3, id: \.self) { i in
+            if !reduceMotion {
+                ForEach(0..<3, id: \.self) { i in
+                    Circle()
+                        .stroke(AppTheme.Accent.terracotta.opacity(0.45), lineWidth: 2)
+                        .scaleEffect(expanding ? 1 : 0.4)
+                        .opacity(expanding ? 0 : 0.9)
+                        .animation(Animation.easeOut(duration: 2.4).repeatForever(autoreverses: false)
+                            .delay(Double(i) * 0.8), value: expanding)
+                }
+            } else {
                 Circle()
-                    .stroke(AppTheme.accent.opacity(0.5), lineWidth: 3)
-                    .scaleEffect(expanding ? 1 : 0.25)
-                    .opacity(expanding ? 0 : 0.9)
-                    .animation(reduceMotion ? nil : Animation.easeOut(duration: 2.4).repeatForever(autoreverses: false)
-                        .delay(Double(i) * 0.8), value: expanding)
+                    .stroke(AppTheme.Line.hairline, lineWidth: 2)
+                    .frame(width: 150, height: 150)
             }
             Image(systemName: "antenna.radiowaves.left.and.right")
-                .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(AppTheme.accent)
+                .font(.system(size: 40, weight: .semibold))
+                .foregroundStyle(AppTheme.Accent.terracotta)
                 .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 96, height: 96)
-                .glassEffect(.regular, in: .circle)
+                .background(AppTheme.Surface.card, in: .circle)
+                .glazeFinish(Circle())
+                .overlay { Circle().strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+                .elevation(.resting)
         }
         .frame(width: 220, height: 220)
         .onAppear { expanding = true }

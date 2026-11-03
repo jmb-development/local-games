@@ -618,7 +618,7 @@ public enum Baseball: GameDefinition {
         if walkOff {
             closeHalf(&state)
             finish(&state)
-            return [.announce("Walk-off! The \(teamNames[1]) win")]
+            return [.announce("Walk-off. The \(teamNames[1]) win")]
         }
         if state.outs >= outsPerHalf || state.halfRuns >= runLimit {
             return endHalf(&state)

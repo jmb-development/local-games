@@ -22,6 +22,7 @@ struct GameContainerView: View {
     @State private var isWide = false
     /// Shown when iOS has not rotated to the requested orientation after a moment.
     @State private var showingRotateHint = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var host: HostSession? { session as? HostSession }
     private var isSolo: Bool { session.isOffline }
@@ -93,9 +94,9 @@ struct GameContainerView: View {
             .toolbar(isLandscape ? .hidden : .visible, for: .navigationBar)
             .statusBarHidden(isLandscape)
             .persistentSystemOverlays(isLandscape ? .hidden : .automatic)
-            .animation(.snappy, value: awayText)
-            .animation(.snappy, value: isLandscape)
-            .animation(.snappy, value: showingRotateHint)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: awayText)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isLandscape)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: showingRotateHint)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -104,13 +105,16 @@ struct GameContainerView: View {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 6) {
                         Image(systemName: game.info.symbol)
+                            .symbolRenderingMode(.hierarchical)
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(AppTheme.color(for: game.info))
                         Text(game.info.title)
-                            .font(.headline)
-                            .fontDesign(.rounded)
+                            .textRole(.cardTitle)
+                            .foregroundStyle(AppTheme.Ink.primary)
                             .lineLimit(1)
                     }
                     .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button("How to play", systemImage: "questionmark.circle") { showingRules = true }
@@ -172,19 +176,25 @@ struct GameContainerView: View {
 }
 
 /// The game container's controls in landscape: Leave, and a menu with How to play and (host) End this round, in one
-/// small glass capsule. Fits inside `GameChrome.landscapeCorner`.
+/// small interactive glass capsule with ink symbols (a cream capsule under Reduce Transparency). Fits inside
+/// `GameChrome.landscapeCorner`.
 private struct LandscapeControls: View {
     let onLeave: () -> Void
     let onRules: () -> Void
     let onEndRound: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             Button(action: onLeave) {
                 Image(systemName: "xmark")
                     .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .accessibilityLabel("Leave")
+            Rectangle()
+                .fill(AppTheme.Line.hairline)
+                .frame(width: 1, height: 20)
+                .accessibilityHidden(true)
             Menu {
                 Button("How to play", systemImage: "questionmark.circle", action: onRules)
                 if let onEndRound {
@@ -193,19 +203,22 @@ private struct LandscapeControls: View {
             } label: {
                 Image(systemName: "ellipsis")
                     .frame(width: 44, height: 44)
+                    .contentShape(.rect)
             }
             .accessibilityLabel("Game options")
         }
-        .font(.body.weight(.semibold))
-        .foregroundStyle(.primary)
-        .padding(.horizontal, 4)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .font(.body.weight(.bold))
+        .foregroundStyle(AppTheme.Ink.primary)
+        .buttonStyle(.plain)
+        .padding(.horizontal, AppTheme.Spacing.xxs)
+        .hudGlass(interactive: true)
     }
 }
 
-/// A glass pill under the toolbar while the table waits for someone to come back.
+/// A glass pill under the toolbar (top-centre in landscape) while the table waits for someone to come back.
 private struct AwayPill: View {
     let text: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Label {
@@ -214,13 +227,16 @@ private struct AwayPill: View {
                 .transition(.opacity)
         } icon: {
             Image(systemName: "wifi.exclamationmark")
+                .foregroundStyle(AppTheme.Accent.terracotta)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
         }
         .font(.subheadline.weight(.semibold))
         .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.m)
         .padding(.vertical, AppTheme.Spacing.xs)
         .frame(minHeight: 44)
-        .glassEffect(.regular, in: .capsule)
+        .hudGlass()
         .accessibilityElement(children: .combine)
     }
 }

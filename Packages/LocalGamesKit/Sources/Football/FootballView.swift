@@ -17,15 +17,23 @@ extension Football: GameUI {
 #if os(iOS)
 import SwiftUI
 
-/// Team colours: Mint and Mustard.
+/// Team colours: Mint and Mustard (`TeamColor.kickabout`). Mustard figures also wear a cream collar band, and
+/// the HUD pairs each team with its shape mark, so colour is never the only cue.
 enum FootballColors {
-    static let teams: [Color] = [Color(red: 0.30, green: 0.80, blue: 0.66), Color(red: 0.97, green: 0.74, blue: 0.16)]
-    static let teamsDeep: [Color] = [Color(red: 0.10, green: 0.55, blue: 0.45), Color(red: 0.78, green: 0.52, blue: 0.0)]
-    /// Text that reads on each team colour.
-    static let onTeam: [Color] = [.black, .black]
-    static let coffee = Color(red: 0.33, green: 0.2, blue: 0.12)
-    static let tomato = Color(red: 0.93, green: 0.24, blue: 0.16)
-    static let backdrop = Color(red: 0.9, green: 0.93, blue: 0.98)
+    static func style(_ team: Int) -> TeamStyle { TeamColor.kickabout[min(max(team, 0), 1)] }
+    /// Figure paint, goal mugs, the team's half of the HUD.
+    static let teams: [Color] = TeamColor.kickabout.map(\.bright.color)
+    /// Filled controls and team chips.
+    static let teamsDeep: [Color] = TeamColor.kickabout.map(\.deep.color)
+    /// Text that reads on each team's deep colour.
+    static let onDeep: [Color] = TeamColor.kickabout.map(\.label.color)
+    /// Text that reads on each team's bright colour.
+    static let onTeam: [Color] = TeamColor.kickabout.map { DesignTokens.label(on: $0.bright).color }
+    /// The inside of a mug, as drawn on the aim pad.
+    static let coffee = KitchenPalette.chocolate.color
+    static let tomato = KitchenPalette.tomato.color
+    /// The kitchen wall behind the 3D board, so letterboxing never flashes.
+    static let backdrop = KitchenPalette.wall.color
 }
 
 /// The match screen: the 3D board (others interpolated, my figurine predicted) behind the scoreboard and cards,
@@ -104,6 +112,19 @@ struct FootballMatchView: View {
         }
         .sensoryFeedback(.selection, trigger: countdownNumber(view))
         .sensoryFeedback(.impact(weight: .light), trigger: presses)
+        .sensoryFeedback(trigger: goalCount(view)) { _, now in goalFeedback(now, view: view, myTeam: myTeam) }
+    }
+
+    /// Goals so far while a goal card is up (0 otherwise), so each goal triggers its haptic once.
+    private func goalCount(_ view: Football.PublicView) -> Int {
+        view.phase == .goal ? view.scores.reduce(0, +) : 0
+    }
+
+    /// Haptics only for goals about me: heavy when my team concedes, medium when I scored.
+    private func goalFeedback(_ count: Int, view: Football.PublicView, myTeam: Int?) -> SensoryFeedback? {
+        guard count > 0, let goal = view.lastGoal, let myTeam else { return nil }
+        if goal.team != myTeam { return .impact(weight: .heavy) }
+        return goal.scorer == context.me ? .impact(weight: .medium) : nil
     }
 
     private func pushInput() {
@@ -175,7 +196,7 @@ struct FootballMatchView: View {
     }
 
     private func accessibilitySummary(_ view: Football.PublicView, myTeam: Int?) -> String {
-        var parts = ["Table football. Mint \(view.scores[0]), Mustard \(view.scores[1])"]
+        var parts = ["Table Kickabout. Mint \(view.scores[0]), Mustard \(view.scores[1])"]
         if let myTeam { parts.append("you play for \(Football.teamNames[myTeam])") }
         if let mine = view.figure(controlledBy: context.me) {
             if view.ball.owner == mine { parts.append("you have the ball") }
@@ -188,13 +209,13 @@ struct FootballMatchView: View {
     }
 }
 
-/// A soft, cool glow round the edges while the shared slow motion is on.
+/// A soft warm shade round the edges while the shared slow motion is on (fades only, no movement).
 private struct SlowMotionVignette: View {
     let isOn: Bool
 
     var body: some View {
-        RadialGradient(colors: [.clear, Color(red: 0.55, green: 0.75, blue: 1).opacity(0.45)],
-                       center: .center, startRadius: 160, endRadius: 520)
+        RadialGradient(colors: [.clear, AppTheme.Shadow.warm.opacity(0.32)],
+                       center: .center, startRadius: 180, endRadius: 560)
             .opacity(isOn ? 1 : 0)
             .animation(.easeInOut(duration: 0.2), value: isOn)
     }

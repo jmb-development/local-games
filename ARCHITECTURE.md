@@ -97,7 +97,7 @@ Don't put the full deck in a public view; put counts.
 
 ## Shared UI conventions (AppUI)
 
-iOS 26+, SwiftUI only, portrait phones (action games may go landscape, see below), Liquid Glass accents on a bright, kid-friendly palette. One screen template for all turn-based games:
+iOS 26+, SwiftUI only, portrait phones (action games may go landscape, see below), in the Warm Kitchen design system (see "Design system" below; glass only on floating chrome). One screen template for all turn-based games:
 
 - **Top strip** `PlayerStrip`: every player's avatar/name/colour, a badge (card count, score, chips…), and a highlight
   on whose turn it is.
@@ -134,6 +134,49 @@ else { MinigameView().gameOrientation(.landscape) }              // ...landscape
   (`GeometryReader` / `onGeometryChange`) since rotation animates.
 - If iOS has not rotated 1.5 s after a request (it normally does at once), a "Turn your phone sideways" pill shows.
 - Pure rules (`GameOrientation.resolved/combine/matches`) are tested in `AppUITests/GameOrientationTests`.
+
+## Design system (AppUI, "Warm Kitchen")
+
+The spec is `docs/ART_DIRECTION.md` (it wins over older code and comments). Warm linen / walnut screens, cream
+crockery cards, terracotta accent, a serif only for big moments, glass only on floating controls, player colours chosen
+for colour-blind separation plus a shape mark per player, and 3D tables lit by a warm window key and a cool fill.
+No puns, no emoji, no mascots, no bundled images: everything is drawn in code.
+
+- **Tokens, platform independent** (`AppUI/DesignTokens.swift`, unit-tested in `AppUITests/DesignTokensTests`):
+  `HexColor` (0xRRGGBB, `luminance`, `contrast(with:)`, `mixed(with:amount:)`, `tinted(towardHorizon:)`),
+  `ThemeColor` (light / dark / Increase Contrast), `DesignTokens.Surface/Line/Ink/Accent` raw values,
+  `DesignTokens.label(on:)`, `KitchenPalette` (world colours: linen, gingham, woods, ceramic, glazes, steel, wall,
+  chalk, contact, foods, rubber...), `TeamColor` / `TeamStyle` (Kickabout Mint / Mustard, Spoon Ball Tomatoes / Basils,
+  with the required cream band), `AppTheme.Spacing` (xxs 4 ... xxxl 48, gutter 16), `AppTheme.Radius` (tiny 6, small 12,
+  tile 18, card 24, sheet 32), `AppTheme.Stroke`, `AppTheme.Elevation` (.resting / .lifted / .contact),
+  `AppTheme.Motion` numbers, `AppTheme.TabletopCamera`, `AppTheme.HUD`.
+- **SwiftUI** (`Theme.swift`, `KitchenStyle.swift`, `ButtonStyles.swift`): `AppTheme.Surface.base/card/raised/oat`,
+  `AppTheme.Line.hairline`, `AppTheme.Ink.primary/secondary/tertiary/onFill`, `AppTheme.Shadow.warm`,
+  `AppTheme.Accent.terracotta/sage/butter/duckEgg/tomato`, `AppTheme.Label.onTerracotta/...`, `AppTheme.accent`
+  (terracotta), `AppTheme.Motion.press/state/setDown/hop/screen/land` + `resolved(_:reduceMotion:)`,
+  `HexColor.color/uiColor`, `ThemeColor.color`; `.textRole(_:)` (display serif, cardTitle, eyebrow, hudNumeral,
+  countdown...), `.elevation(_:)`, `GlazeFinish` / `.glazeFinish(_:)`, `.cardSurface(...)`, `.selectionOutline(_:)`,
+  `SaucerTile`, `SectionHeader`, `ChipButton`, `InfoPill`, `.hudGlass(...)` (Reduce Transparency fallback), `HUDPill`,
+  `CountdownNumeral`, `PlayerMarkBadge` / `PlayerMarkSymbol` / `.playerMark(colorIndex:avatarSize:)`, `GinghamPattern`,
+  `TeaTowelRule`, `GraphicsContext.toyFill(_:colour:deep:lift:)`; button styles `.bigPrimary` / `.bigSecondary`
+  (floating glass), `.capsulePrimary` / `.capsuleSecondary` (opaque, inside content), `.pressable`, `.hudControl(...)`.
+  `AppBackground` is now plain `Surface.base`.
+- **Player colours** (`PlayerTint.swift`, values in GameCore `PlayerPalette`): same 8 indices and names;
+  `PlayerTint(index:shade:)` with `.bright` / `.brightDark` / `.deep`, `PlayerTint(buttonIndex:)` = deep,
+  `PlayerTint.markSymbol(forIndex:)` (circle, square, triangle, diamond, star, hexagon, seal, heart),
+  `Color(adaptivePaletteIndex:)` for the shell (3D keeps `Color(paletteIndex:)`). GameCore `PaletteVision`
+  simulates colour blindness and `mostDistinctFreeIndex(taken:)` picks the free colour easiest to tell apart (for the
+  host's colour assignment).
+- **3D kitchen kit** (`AppUI/Kitchen/`, iOS only, RealityKit): `KitchenMaterial` (ceramic, stoneware, toyPaint,
+  toyPaintDeep, enamel, wood, linen, gingham, steel, steelBrushed, glazedFood, matteFood, rubber, glass, chalk, unlit,
+  contactShadow; cached; `lite` swaps to `SimpleMaterial`), `KitchenLighting.install(on:unit:focus:span:cameraYaw:)`
+  (warm key #FFE6C4 3000 lux, 35 degrees camera-left, 45 up, only shadow caster; cool fill #D7E3F2 800; generated
+  image-based light with a key + fill fallback), `KitchenTextures` (gingham, linen, wood grain, tea towel, contact
+  falloff, horizon fade, mark decals; `TextureResource(image:withName:options:)`), `KitchenMeshes` (lathe, torus,
+  ring), `KitchenProps` (plate, mug, bowl, teacup, saltShaker, fork, knife, spoon, woodenSpoon, choppingBoard,
+  rollingPin, fryingPan, cherryTomato, pea, lemon, cookie, breadLoaf, broccoli, tableTop, skyDome, figure, die,
+  playerMarker, contactShadow, nameBadge, addOutline, castsShadows). Every builder takes `unit` = 1 cm in that scene.
+  3D scenes never go dark; tabletop cameras use 38-45 degree FOV and 35-55 degree elevation (never below 25).
 
 ## Networking (Sources/Networking)
 

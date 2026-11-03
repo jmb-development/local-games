@@ -6,7 +6,7 @@ import RealtimeKit
 typealias Perk = PerkDuel.Perk
 let dt = PerkDuel.Tuning.dt
 
-/// Spots in the open strip along the top and bottom of every layout (no clutter there).
+/// Spots on the bare table `combatState` sets (no clutter; set `layout` for a real one).
 let topLeft = Vec2(40, 40), topRight = Vec2(280, 40), bottomLeft = Vec2(40, 360), bottomRight = Vec2(280, 360)
 
 /// A state in combat with fighters at the given spots holding the given perks, healed and with full bowls.
@@ -14,6 +14,8 @@ func combatState(at spots: [Vec2] = [topLeft, topRight], perks: [[Perk]] = [], s
     var s = PerkDuel.initialState(players: .sample(spots.count), seed: seed)
     s.phase = .combat
     s.phaseSteps = 0
+    s.layout = PerkDuel.Arena.bareLayout
+    s.mirror = false
     for i in s.fighters.indices {
         s.fighters[i].perks = i < perks.count ? perks[i] : []
         let stats = s.fighters[i].stats

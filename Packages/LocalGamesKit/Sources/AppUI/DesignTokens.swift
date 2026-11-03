@@ -1,0 +1,407 @@
+import Foundation
+import GameCore
+
+// The "Warm Kitchen" design system: the raw token values (docs/ART_DIRECTION.md). Everything in this file is
+// platform independent so the numbers and the contrast maths are unit-tested; the SwiftUI `Color`s, fonts,
+// animations and modifiers built from them live in `Theme.swift` and `KitchenStyle.swift` (iOS only), and the 3D
+// kit in `Kitchen/`.
+
+/// An sRGB colour written as a 24-bit hex number (`HexColor(0xF6EFE3)`), with WCAG luminance and contrast maths.
+/// On iOS use `.color` (SwiftUI) or `.uiColor` (UIKit / RealityKit).
+public struct HexColor: Hashable, Sendable {
+    /// The colour as 0xRRGGBB.
+    public let rgb: UInt32
+
+    /// A colour from 0xRRGGBB.
+    public init(_ rgb: UInt32) { self.rgb = rgb & 0xFFFFFF }
+
+    /// The nearest hex colour to RGB components in 0...1 (clamped).
+    public init(red: Double, green: Double, blue: Double) {
+        func byte(_ v: Double) -> UInt32 { UInt32((min(max(v, 0), 1) * 255).rounded()) }
+        rgb = byte(red) << 16 | byte(green) << 8 | byte(blue)
+    }
+
+    /// Red, 0...1.
+    public var red: Double { Double(rgb >> 16 & 0xFF) / 255 }
+    /// Green, 0...1.
+    public var green: Double { Double(rgb >> 8 & 0xFF) / 255 }
+    /// Blue, 0...1.
+    public var blue: Double { Double(rgb & 0xFF) / 255 }
+
+    /// WCAG relative luminance (0 = black, 1 = white).
+    public var luminance: Double { PlayerTint(red: red, green: green, blue: blue).luminance }
+
+    /// WCAG contrast ratio with `other`, 1...21.
+    public func contrast(with other: HexColor) -> Double {
+        let a = luminance, b = other.luminance
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    /// This colour moved `amount` (0...1) of the way toward `other`, in sRGB. Used for haze
+    /// (`tinted(towardHorizon:)`) and for warming a sky.
+    public func mixed(with other: HexColor, amount: Double) -> HexColor {
+        let t = min(max(amount, 0), 1)
+        return HexColor(red: red + (other.red - red) * t, green: green + (other.green - green) * t,
+                        blue: blue + (other.blue - blue) * t)
+    }
+
+    /// A prop colour hazed toward the 3D backdrop: `distanceFraction` is the prop's distance over the camera's far
+    /// distance. Nothing changes below 0.6; beyond it the colour lerps up to 35% toward `KitchenPalette.wall`.
+    public func tinted(towardHorizon distanceFraction: Double) -> HexColor {
+        let t = min(max((distanceFraction - 0.6) / 0.4, 0), 1) * 0.35
+        return mixed(with: KitchenPalette.wall, amount: t)
+    }
+
+    /// The colour as `PlayerTint` (plain RGB).
+    public var tint: PlayerTint { PlayerTint(red: red, green: green, blue: blue) }
+
+    /// "#RRGGBB".
+    public var hexString: String { String(format: "#%06X", rgb) }
+
+    /// Pure white. Labels on deep fills only; never in a 3D world (use `KitchenPalette.chalk`).
+    public static let white = HexColor(0xFFFFFF)
+}
+
+/// A light/dark pair for the SwiftUI shell, with an optional Increase Contrast override for each.
+public struct ThemeColor: Hashable, Sendable {
+    /// Light-mode value.
+    public let light: HexColor
+    /// Dark-mode value ("the same kitchen with the lamp on").
+    public let dark: HexColor
+    /// Light-mode value under Increase Contrast (nil = `light`).
+    public let lightHighContrast: HexColor?
+    /// Dark-mode value under Increase Contrast (nil = `dark`).
+    public let darkHighContrast: HexColor?
+
+    /// Creates a pair.
+    public init(_ light: UInt32, _ dark: UInt32, highContrast: (light: UInt32, dark: UInt32)? = nil) {
+        self.light = HexColor(light)
+        self.dark = HexColor(dark)
+        lightHighContrast = highContrast.map { HexColor($0.light) }
+        darkHighContrast = highContrast.map { HexColor($0.dark) }
+    }
+
+    /// The value for a colour scheme and contrast setting.
+    public func resolved(dark isDark: Bool, highContrast: Bool = false) -> HexColor {
+        if isDark { return highContrast ? (darkHighContrast ?? dark) : dark }
+        return highContrast ? (lightHighContrast ?? light) : light
+    }
+}
+
+/// The shell's raw colour values. On iOS use the `Color` versions: `AppTheme.Surface.base`, `AppTheme.Ink.primary`…
+public enum DesignTokens {
+    /// Backgrounds, from the screen up.
+    public enum Surface {
+        /// Screen background (linen). Replaces the old `AppBackground` colour blobs.
+        public static let base = ThemeColor(0xF6EFE3, 0x1C1714)
+        /// Cards, list rows, panels (cream crockery).
+        public static let card = ThemeColor(0xFFFAF2, 0x29211C)
+        /// Selected card, popovers, tiles on a card. In dark mode this is how elevation shows.
+        public static let raised = ThemeColor(0xFFFDF8, 0x342B25)
+        /// Chips, pills, inactive segments, wells, empty seats.
+        public static let oat = ThemeColor(0xEDE3D3, 0x3D332C)
+    }
+
+    /// Strokes.
+    public enum Line {
+        /// 1 pt strokes and separators. Darkens to `Ink.tertiary` under Increase Contrast.
+        public static let hairline = ThemeColor(0xE0D2BE, 0x4D4138, highContrast: (0x8F8175, 0x8F8175))
+    }
+
+    /// Text and symbols.
+    public enum Ink {
+        /// Body text (13.7:1 on `Surface.base` light, 15.2:1 dark).
+        public static let primary = ThemeColor(0x2B211C, 0xF5ECDF)
+        /// Secondary text. Becomes `primary` under Increase Contrast.
+        public static let secondary = ThemeColor(0x6E6158, 0xBFAF9E, highContrast: (0x2B211C, 0xF5ECDF))
+        /// Captions and disabled text only; never body copy.
+        public static let tertiary = ThemeColor(0x8F8175, 0x8F8175)
+    }
+
+    /// The base of every 2D shadow (light mode only; dark mode uses `Surface.raised` instead).
+    public static let shadowWarm = HexColor(0x5A3A22)
+
+    /// Brand accents. Never player colours.
+    public enum Accent {
+        /// App accent and AccentColor: primary Host / Start. White label in light, ink label in dark.
+        public static let terracotta = ThemeColor(0xB9503A, 0xE4805F)
+        /// Ready, success, "Play on FaceTime".
+        public static let sage = ThemeColor(0x4F7D5C, 0x8DB89A)
+        /// Current-turn glow, winner, featured badge. Fill only, ink text.
+        public static let butter = ThemeColor(0xEDC25A, 0xEDC25A)
+        /// Info, ice / frost effects. Fill only, ink text.
+        public static let duckEgg = ThemeColor(0x7FB7BE, 0x7FB7BE)
+        /// Destructive actions and errors.
+        public static let tomato = ThemeColor(0xB83B2E, 0xE86A5A)
+    }
+
+    /// True when a label on `fill` should be `Ink.primary` (light) rather than white: whichever has more contrast.
+    public static func prefersInkLabel(on fill: HexColor) -> Bool {
+        fill.contrast(with: Ink.primary.light) > fill.contrast(with: .white)
+    }
+
+    /// The label colour (white or light-mode `Ink.primary`) for text on `fill`.
+    public static func label(on fill: HexColor) -> HexColor { prefersInkLabel(on: fill) ? Ink.primary.light : .white }
+}
+
+/// Fixed colours of the kitchen worlds (3D scenes and 2D tables). Never switch with dark mode. No pure white or
+/// black in any world: white is `chalk`, black is `rubber`.
+public enum KitchenPalette {
+    /// Tablecloth linen.
+    public static let linen = HexColor(0xF4ECDD)
+    /// Blue gingham check (the default cloth check).
+    public static let ginghamBlue = HexColor(0x2E5FA6)
+    /// Red gingham check.
+    public static let ginghamRed = HexColor(0xD8402E)
+    /// The default gingham check colour (`ginghamBlue`).
+    public static let ginghamCheck = ginghamBlue
+    /// Opacity of the check over linen in 2D (Canvas, SwiftUI).
+    public static let ginghamOpacity2D = 0.10
+    /// Opacity of the check over linen in a 3D cloth texture.
+    public static let ginghamOpacity3D = 0.55
+    /// Light wood: boards, spoons.
+    public static let woodLight = HexColor(0xC08A5A)
+    /// Dark wood: rims, handles, table edges.
+    public static let woodDark = HexColor(0x8A5A36)
+    /// Raw / end-grain wood.
+    public static let woodRaw = HexColor(0xDCC3A0)
+    /// Cream crockery.
+    public static let ceramic = HexColor(0xF7F0E4)
+    /// Pastel glazes for crockery: yellow, blue, pink, green. Never a player colour at full saturation.
+    public static let glazes: [HexColor] = [HexColor(0xF2C14E), HexColor(0x7FB2E8), HexColor(0xF4A3B8), HexColor(0x9ED8B4)]
+    /// Polished steel (cutlery, pans).
+    public static let steel = HexColor(0xD9DCE0)
+    /// Brushed steel (toaster shells).
+    public static let steelBrushed = HexColor(0xC8CBD0)
+    /// Unglazed stoneware (foot rings).
+    public static let stoneware = HexColor(0xE8DCCB)
+    /// Terracotta pots.
+    public static let terracottaPot = HexColor(0xC9714F)
+    /// 3D backdrop at the horizon.
+    public static let wall = HexColor(0xF3E6D2)
+    /// 3D backdrop overhead.
+    public static let wallZenith = HexColor(0xE9D6BC)
+    /// Chalk lines, pads, rings, decals; the "white" of every world.
+    public static let chalk = HexColor(0xFBF8F2)
+    /// Contact shadows under pieces (at about 0.22 opacity).
+    public static let contact = HexColor(0x3A2618)
+    /// Tomato.
+    public static let tomato = HexColor(0xD8402E)
+    /// Leaves, stems, herbs.
+    public static let leaf = HexColor(0x79B54A)
+    /// Butter.
+    public static let butter = HexColor(0xF6D66B)
+    /// Bread crust.
+    public static let crust = HexColor(0xC98A45)
+    /// Cookie.
+    public static let cookie = HexColor(0xD49A55)
+    /// Syrup and jam.
+    public static let syrup = HexColor(0xA5621E)
+    /// Chocolate chips, coffee.
+    public static let chocolate = HexColor(0x4A2C1C)
+    /// Tyres and dot eyes; the "black" of every world.
+    public static let rubber = HexColor(0x2C2623)
+    /// Cast-iron pan (Bumper Pan).
+    public static let castIron = HexColor(0x2E2D2C)
+    /// Hold'em's felt (the one table exception).
+    public static let felt = HexColor(0x2F6B4F)
+    /// Playing-card stock.
+    public static let cardStock = HexColor(0xFFFDF8)
+    /// Clear glass (jars, windscreens), used at 0.35 opacity.
+    public static let glass = HexColor(0xE9F2F2)
+    /// Figurine head colour when no avatar skin is given.
+    public static let skin = HexColor(0xF5D9B8)
+    /// Key light colour (warm window light).
+    public static let keyLight = HexColor(0xFFE6C4)
+    /// Fill light colour (cool bounce).
+    public static let fillLight = HexColor(0xD7E3F2)
+    /// The bright window patch in the generated environment light.
+    public static let window = HexColor(0xFFF3DD)
+    /// The warm table bounce at the bottom of the generated environment light.
+    public static let tableBounce = HexColor(0x8A6A4E)
+    /// What outdoor Racing skies are warmed toward (by 10%).
+    public static let skyWarmth = HexColor(0xFFE0B8)
+}
+
+/// One side of a two-team game: colours plus the non-colour cue that tells the teams apart.
+public struct TeamStyle: Hashable, Sendable {
+    /// Spoken / shown team name ("Mint").
+    public let name: String
+    /// Figure paint, goal mugs, HUD halves.
+    public let bright: HexColor
+    /// Bases, trims and filled controls (white label unless `bright` is yellow-ish).
+    public let deep: HexColor
+    /// The required extra cue: a cream (`KitchenPalette.ceramic`) band on this team's figures (collar or torso).
+    public let hasCreamBand: Bool
+    /// SF Symbol shown next to the team name in the HUD and results.
+    public let markSymbol: String
+
+    /// White or ink, whichever reads better on `deep` (at least 3:1, for the heavy HUD numerals).
+    public var label: HexColor { DesignTokens.label(on: deep) }
+}
+
+/// Team colours: one app-wide convention for two-team games (see `TeamStyle`).
+public enum TeamColor {
+    /// Table Kickabout team A.
+    public static let mint = HexColor(0x34BFCB)
+    /// Table Kickabout team B (same yellow as palette index 3).
+    public static let mustard = HexColor(0xF9BD1F)
+    /// Spoon Ball team A (same red as palette index 0).
+    public static let tomato = HexColor(0xDB3B36)
+    /// Spoon Ball team B. A team-only colour, never a player colour.
+    public static let basil = HexColor(0x7BCB6E)
+
+    /// Table Kickabout: Mint (solid) and Mustard (cream collar band).
+    public static let kickabout: [TeamStyle] = [
+        TeamStyle(name: "Mint", bright: mint, deep: HexColor(0x1D8C97), hasCreamBand: false, markSymbol: "circle.fill"),
+        TeamStyle(name: "Mustard", bright: mustard, deep: HexColor(0xD9A520), hasCreamBand: true, markSymbol: "square.fill"),
+    ]
+    /// Spoon Ball: Tomatoes (solid) and Basils (cream torso band).
+    public static let spoonBall: [TeamStyle] = [
+        TeamStyle(name: "Tomatoes", bright: tomato, deep: HexColor(0xC0352F), hasCreamBand: false, markSymbol: "circle.fill"),
+        TeamStyle(name: "Basils", bright: basil, deep: HexColor(0x4E9A43), hasCreamBand: true, markSymbol: "leaf.fill"),
+    ]
+}
+
+/// Shell spacing, radii, elevation and motion. The `Color`s, fonts and animations are added on iOS in `Theme.swift`.
+public enum AppTheme {
+    /// Corner radii, always used with `style: .continuous`. Nested shapes are concentric (inner = outer - padding,
+    /// min `tiny`).
+    public enum Radius {
+        /// 6 pt: swatches, score cells, badges inside pills.
+        public static let tiny: CGFloat = 6
+        /// 12 pt: pills, icon tiles, chips.
+        public static let small: CGFloat = 12
+        /// 18 pt: lobby rows, avatar tiles, HUD panels.
+        public static let tile: CGFloat = 18
+        /// 24 pt: game cards, panels, result cards.
+        public static let card: CGFloat = 24
+        /// 32 pt: sheets, goal / result pop-up cards.
+        public static let sheet: CGFloat = 32
+    }
+
+    /// The spacing scale: every gap and inset comes from these. The side gutter is `gutter` (16).
+    public enum Spacing {
+        /// 4 pt.
+        public static let xxs: CGFloat = 4
+        /// 8 pt. Also the minimum gap between glass and a screen / safe-area edge.
+        public static let xs: CGFloat = 8
+        /// 12 pt: content inside a card.
+        public static let s: CGFloat = 12
+        /// 16 pt.
+        public static let m: CGFloat = 16
+        /// 20 pt.
+        public static let l: CGFloat = 20
+        /// 24 pt.
+        public static let xl: CGFloat = 24
+        /// 32 pt: between Home sections.
+        public static let xxl: CGFloat = 32
+        /// 48 pt.
+        public static let xxxl: CGFloat = 48
+        /// The side gutter between screen edge and content (16 pt).
+        public static let gutter: CGFloat = 16
+    }
+
+    /// Stroke widths.
+    public enum Stroke {
+        /// Card and row outlines (`Line.hairline`).
+        public static let hairline: CGFloat = 1
+        /// Selected / "you" / your-turn outline in the player's deep colour, offset by `selectedOffset`.
+        public static let selected: CGFloat = 2
+        /// Gap between a selected item and its outline.
+        public static let selectedOffset: CGFloat = 2
+        /// Canvas piece outlines.
+        public static let canvasOutline: CGFloat = 1.5
+        /// Dashed paths and chalk lines (round caps and joins).
+        public static let chalk: CGFloat = 2.5
+    }
+
+    /// One drop-shadow layer, always in `DesignTokens.shadowWarm`.
+    public struct ShadowLayer: Hashable, Sendable {
+        /// Opacity of `shadowWarm`.
+        public let opacity: Double
+        /// Blur radius in points.
+        public let radius: CGFloat
+        /// Downward offset in points.
+        public let y: CGFloat
+    }
+
+    /// Shadow depth, light mode only (dark mode shows elevation with `Surface.raised`). Apply on iOS with
+    /// `.elevation(_:)`.
+    public enum Elevation: Hashable, Sendable, CaseIterable {
+        /// Cards resting on `Surface.base`.
+        case resting
+        /// A dragged card, a card in hand, a pop-up card.
+        case lifted
+        /// 2D pieces sitting on a table.
+        case contact
+
+        /// The shadow layers, drawn in order.
+        public var layers: [ShadowLayer] {
+            switch self {
+            case .resting: return [ShadowLayer(opacity: 0.10, radius: 1, y: 1), ShadowLayer(opacity: 0.08, radius: 14, y: 6)]
+            case .lifted: return [ShadowLayer(opacity: 0.16, radius: 20, y: 12)]
+            case .contact: return [ShadowLayer(opacity: 0.18, radius: 3, y: 2)]
+            }
+        }
+    }
+
+    /// Motion numbers. On iOS the matching `Animation`s are `AppTheme.Motion.press`, `.state`, `.setDown`, `.hop`,
+    /// `.screen`, and `.land` is a 3D squash (see `landSquash`).
+    public enum Motion {
+        /// Scale of a pressed button or tile.
+        public static let pressScale: CGFloat = 0.96
+        /// `press` duration (snappy).
+        public static let pressDuration: Double = 0.2
+        /// `state` duration (snappy).
+        public static let stateDuration: Double = 0.28
+        /// `setDown` spring response / damping fraction.
+        public static let setDownSpring: (response: Double, damping: Double) = (0.42, 0.74)
+        /// `hop` spring response / damping fraction.
+        public static let hopSpring: (response: Double, damping: Double) = (0.28, 0.62)
+        /// `screen` duration (smooth).
+        public static let screenDuration: Double = 0.45
+        /// `land`: how long the squash holds before springing back with `setDown`.
+        public static let landDuration: Double = 0.08
+        /// `land`: the squash scale (x, y, z).
+        public static let landSquash: SIMD3<Float> = [1.06, 0.88, 1.06]
+        /// Entrance rise in points (with a fade).
+        public static let entranceRise: CGFloat = 12
+        /// Entrance stagger between items, at most `entranceStaggerCap` items.
+        public static let entranceStagger: Double = 0.04
+        /// How many items get a staggered entrance.
+        public static let entranceStaggerCap = 6
+        /// Under Reduce Motion, moves and scales become cross-fades no longer than this.
+        public static let reducedDuration: Double = 0.2
+        /// Results: gap between standings rows landing (last place first).
+        public static let standingsGap: Double = 0.15
+        /// Toasts auto-dismiss after this long.
+        public static let toastDuration: Double = 1.6
+        /// Minimum gap between two haptics.
+        public static let hapticGap: Double = 0.08
+        /// Most the Racing speed FOV kick may add, in degrees.
+        public static let maxFOVKick: Float = 6
+    }
+
+    /// Tabletop 3D camera limits (Spoon Ball, Kickabout, any 3D board).
+    public enum TabletopCamera {
+        /// Vertical field of view, degrees.
+        public static let fieldOfView: ClosedRange<Float> = 38...45
+        /// Camera elevation above the table, degrees.
+        public static let elevation: ClosedRange<Float> = 35...55
+        /// Never lower than this.
+        public static let minimumElevation: Float = 25
+        /// Chase cameras (Racing) never go below this.
+        public static let minimumChaseElevation: Float = 18
+    }
+
+    /// Landscape HUD rules.
+    public enum HUD {
+        /// Most HUD groups on screen at once.
+        public static let maxGroups = 5
+        /// Control circle diameter range.
+        public static let controlSize: ClosedRange<CGFloat> = 72...78
+        /// The main action's circle diameter.
+        public static let mainActionSize: CGFloat = 108
+    }
+}

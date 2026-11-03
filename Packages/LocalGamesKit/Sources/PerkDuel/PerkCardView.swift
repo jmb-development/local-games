@@ -3,53 +3,81 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Colours for perk rarity and kind (spec §2.6). No emojis anywhere.
+/// Colours for perk rarity and kind (Warm Kitchen: rarity climbs through ink, terracotta and butter rather than
+/// new hues; the kind disc uses the brand accents). No emojis anywhere.
 enum PerkStyle {
-    static let uncommon = Color(red: 0x3F / 255, green: 0xA3 / 255, blue: 0x4D / 255)
-    static let rare = Color(red: 0x2F / 255, green: 0x7D / 255, blue: 0xE1 / 255)
-    static let legendary = Color(red: 0xE3 / 255, green: 0xA2 / 255, blue: 0x1A / 255)
     /// Trade-off downsides.
-    static let downside = Color(red: 0.92, green: 0.33, blue: 0.16)
+    static let downside = AppTheme.Accent.tomato
 
     static func rarityColor(_ r: PerkDuel.Rarity) -> Color {
         switch r {
-        case .common: return Color.secondary
-        case .uncommon: return uncommon
-        case .rare: return rare
-        case .legendary: return legendary
+        case .common: return AppTheme.Ink.tertiary
+        case .uncommon: return AppTheme.Ink.secondary
+        case .rare: return AppTheme.Accent.terracotta
+        case .legendary: return AppTheme.Accent.butter
         }
     }
 
-    /// Border width (0 = no border).
+    /// Border width (hairline for common).
     static func borderWidth(_ r: PerkDuel.Rarity) -> CGFloat {
         switch r {
-        case .common: return 0
-        case .uncommon: return 2
-        case .rare: return 2.5
+        case .common: return AppTheme.Stroke.hairline
+        case .uncommon: return 1.5
+        case .rare: return 2
         case .legendary: return 3
         }
     }
 
-    /// Background wash opacity in the rarity colour.
+    /// Background wash opacity in the rarity colour (legendary cards sit on a warm butter wash).
     static func wash(_ r: PerkDuel.Rarity) -> Double {
         switch r {
-        case .rare: return 0.08
-        case .legendary: return 0.10
+        case .rare: return 0.06
+        case .legendary: return 0.16
         default: return 0
         }
     }
 
+    /// The kind disc's fill and symbol colour.
     static func kindColor(_ k: PerkDuel.PerkKind) -> Color {
         switch k {
-        case .stat: return .orange
-        case .behaviour: return .purple
-        case .tradeoff: return .teal
+        case .stat: return AppTheme.Accent.duckEgg
+        case .behaviour: return AppTheme.Accent.sage
+        case .tradeoff: return AppTheme.Accent.tomato
+        }
+    }
+
+    static func kindSymbolColor(_ k: PerkDuel.PerkKind) -> Color {
+        switch k {
+        case .stat: return AppTheme.Label.onDuckEgg
+        case .behaviour: return AppTheme.Label.onSage
+        case .tradeoff: return AppTheme.Label.onTomato
         }
     }
 }
 
-/// One perk as a big tappable card: kind disc, title with kind chip, rarity label, stack level, blurb and (for
-/// trade-offs) the downside in red-orange. The border and wash show the rarity.
+/// The rarity word: plain ink tiers for common and uncommon, terracotta for rare, an ink-on-butter badge for
+/// legendary.
+struct RarityTag: View {
+    let rarity: PerkDuel.Rarity
+
+    var body: some View {
+        if rarity == .legendary {
+            Text(rarity.label)
+                .textRole(.badge)
+                .foregroundStyle(AppTheme.Label.onButter)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(AppTheme.Accent.butter, in: .capsule)
+        } else {
+            Text(rarity.label)
+                .textRole(.badge)
+                .foregroundStyle(rarity == .common ? AppTheme.Ink.secondary : PerkStyle.rarityColor(rarity))
+        }
+    }
+}
+
+/// One perk as a big tappable crockery card: kind disc, title, rarity, stack level, blurb and (for trade-offs)
+/// the downside in tomato. The border climbs with rarity; the chosen card gets my colour's outline.
 struct PerkCard: View {
     let perk: PerkDuel.Perk
     let isChosen: Bool
@@ -60,35 +88,54 @@ struct PerkCard: View {
     var compact = false
     /// A tall tile (landscape, cards side by side): symbol and rarity on top, then title, blurb and downside.
     var vertical = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var corner: CGFloat { compact ? 16 : 20 }
-    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: corner, style: .continuous) }
+    private var corner: CGFloat { compact ? AppTheme.Radius.small : AppTheme.Radius.tile }
 
     var body: some View {
         if vertical { tile } else { row }
     }
 
+    private var kindDisc: some View {
+        let size: CGFloat = compact ? 34 : 44
+        return Image(systemName: perk.symbol)
+            .font(.system(size: size * 0.45, weight: .semibold))
+            .foregroundStyle(PerkStyle.kindSymbolColor(perk.kind))
+            .frame(width: size, height: size)
+            .background(PerkStyle.kindColor(perk.kind), in: .circle)
+            .glazeFinish(Circle())
+            .accessibilityHidden(true)
+    }
+
+    private var kindChip: some View {
+        Text(perk.kind.label)
+            .textRole(.badge)
+            .foregroundStyle(AppTheme.Ink.primary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(AppTheme.Surface.oat, in: .capsule)
+    }
+
+    @ViewBuilder private var downside: some View {
+        if let downside = perk.downside {
+            Label {
+                Text(downside)
+            } icon: {
+                Image(systemName: "minus.circle.fill")
+            }
+            .font((compact ? Font.caption2 : Font.footnote).weight(.semibold))
+            .foregroundStyle(PerkStyle.downside)
+            .minimumScaleFactor(0.8)
+        }
+    }
+
     private var tile: some View {
-        let rarity = perk.rarity
-        return VStack(alignment: .leading, spacing: compact ? 3 : 5) {
+        VStack(alignment: .leading, spacing: compact ? 3 : 6) {
             HStack(alignment: .top, spacing: 6) {
-                Image(systemName: perk.symbol)
-                    .font(.system(size: compact ? 17 : 22, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: compact ? 34 : 44, height: compact ? 34 : 44)
-                    .background(Circle().fill(PerkStyle.kindColor(perk.kind)))
-                    .accessibilityHidden(true)
+                kindDisc
                 Spacer(minLength: 2)
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(rarity.label)
-                        .font(.caption2.weight(.black))
-                        .foregroundStyle(PerkStyle.rarityColor(rarity))
-                    Text(perk.kind.label)
-                        .font(.caption2.weight(.black))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(PerkStyle.kindColor(perk.kind).opacity(0.18)))
+                VStack(alignment: .trailing, spacing: 4) {
+                    RarityTag(rarity: perk.rarity)
+                    kindChip
                 }
                 if isChosen {
                     Image(systemName: "checkmark.circle.fill")
@@ -98,8 +145,9 @@ struct PerkCard: View {
                 }
             }
             Text(perk.title)
-                .font((compact ? Font.footnote : Font.headline).weight(.heavy))
+                .font((compact ? Font.footnote : Font.headline).weight(.bold))
                 .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
             if held > 0 && perk.maxStacks > 1 {
@@ -107,68 +155,39 @@ struct PerkCard: View {
             }
             Text(perk.blurb)
                 .font(compact ? .caption2 : .footnote)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .minimumScaleFactor(0.8)
-            if let downside = perk.downside {
-                Label {
-                    Text(downside)
-                } icon: {
-                    Image(systemName: "minus.circle.fill")
-                }
-                .font((compact ? Font.caption2 : Font.footnote).weight(.semibold))
-                .foregroundStyle(PerkStyle.downside)
-                .minimumScaleFactor(0.8)
-            }
+            downside
             Spacer(minLength: 0)
         }
-        .padding(compact ? 8 : 11)
+        .padding(compact ? AppTheme.Spacing.xs : AppTheme.Spacing.s)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .modifier(PerkCardChrome(rarity: rarity, isChosen: isChosen, tint: tint, corner: corner,
-                                 reduceMotion: reduceMotion))
+        .modifier(PerkCardChrome(rarity: perk.rarity, isChosen: isChosen, tint: tint, corner: corner))
     }
 
     private var row: some View {
-        let rarity = perk.rarity
-        return HStack(spacing: compact ? 10 : 14) {
-            Image(systemName: perk.symbol)
-                .font(.system(size: compact ? 21 : 28, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: compact ? 42 : 56, height: compact ? 42 : 56)
-                .background(Circle().fill(PerkStyle.kindColor(perk.kind)))
-                .accessibilityHidden(true)
+        HStack(spacing: compact ? 10 : 14) {
+            kindDisc
             VStack(alignment: .leading, spacing: compact ? 2 : 3) {
                 HStack(spacing: 6) {
                     Text(perk.title)
-                        .font((compact ? Font.subheadline : Font.headline).weight(.heavy))
+                        .font((compact ? Font.subheadline : Font.headline).weight(.bold))
                         .fontDesign(.rounded)
+                        .foregroundStyle(AppTheme.Ink.primary)
                         .lineLimit(1)
-                    Text(perk.kind.label)
-                        .font(.caption2.weight(.black))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(PerkStyle.kindColor(perk.kind).opacity(0.18)))
+                    kindChip
                     Spacer(minLength: 4)
-                    Text(rarity.label)
-                        .font(.caption2.weight(.black))
-                        .foregroundStyle(PerkStyle.rarityColor(rarity))
+                    RarityTag(rarity: perk.rarity)
                 }
                 if held > 0 && perk.maxStacks > 1 {
                     StackLevel(held: held, maxStacks: perk.maxStacks, tint: tint)
                 }
                 Text(perk.blurb)
                     .font(compact ? .footnote : .subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let downside = perk.downside {
-                    Label {
-                        Text(downside)
-                    } icon: {
-                        Image(systemName: "minus.circle.fill")
-                    }
-                    .font((compact ? Font.footnote : Font.subheadline).weight(.semibold))
-                    .foregroundStyle(PerkStyle.downside)
+                downside
                     .fixedSize(horizontal: false, vertical: true)
-                }
             }
             if isChosen {
                 Image(systemName: "checkmark.circle.fill")
@@ -179,57 +198,38 @@ struct PerkCard: View {
         }
         .padding(compact ? 9 : 12)
         .frame(maxWidth: .infinity, minHeight: compact ? 68 : 84, alignment: .leading)
-        .modifier(PerkCardChrome(rarity: rarity, isChosen: isChosen, tint: tint, corner: corner,
-                                 reduceMotion: reduceMotion))
+        .modifier(PerkCardChrome(rarity: perk.rarity, isChosen: isChosen, tint: tint, corner: corner))
     }
 }
 
-/// A perk card's background wash, rarity border (a light sweep for legendaries), chosen ring and press feel.
+/// A perk card's crockery: raised cream surface, rarity wash and border, the chosen outline in my colour, and the
+/// set-down feel when chosen.
 private struct PerkCardChrome: ViewModifier {
     let rarity: PerkDuel.Rarity
     let isChosen: Bool
     let tint: Color
     let corner: CGFloat
-    let reduceMotion: Bool
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: corner, style: .continuous) }
 
     func body(content: Content) -> some View {
         content
-        .background {
-            ZStack {
-                shape.fill(Color.primary.opacity(0.06))
-                if PerkStyle.wash(rarity) > 0 { shape.fill(PerkStyle.rarityColor(rarity).opacity(PerkStyle.wash(rarity))) }
+            .background {
+                ZStack {
+                    shape.fill(AppTheme.Surface.raised)
+                    if PerkStyle.wash(rarity) > 0 { shape.fill(PerkStyle.rarityColor(rarity).opacity(PerkStyle.wash(rarity))) }
+                }
             }
-        }
-        .overlay { rarityBorder(rarity) }
-        .overlay {
-            if isChosen { shape.strokeBorder(tint, lineWidth: 3) }
-        }
-        .contentShape(.rect(cornerRadius: corner))
-        .scaleEffect(isChosen ? 1.02 : 1)
-        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: isChosen)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-    }
-
-    @ViewBuilder private func rarityBorder(_ rarity: PerkDuel.Rarity) -> some View {
-        let width = PerkStyle.borderWidth(rarity)
-        if rarity == .legendary && !reduceMotion {
-            // A slow sweep of light round the amber border.
-            TimelineView(.animation) { timeline in
-                let t = timeline.date.timeIntervalSinceReferenceDate
-                let degrees = t.truncatingRemainder(dividingBy: 4) / 4 * 360
-                shape.strokeBorder(
-                    AngularGradient(gradient: Gradient(colors: [PerkStyle.legendary, PerkStyle.legendary.opacity(0.55),
-                                                                Color.white, PerkStyle.legendary]),
-                                    center: .center, angle: .degrees(degrees)),
-                    lineWidth: width)
-            }
-            .allowsHitTesting(false)
-        } else if width > 0 {
-            shape.strokeBorder(PerkStyle.rarityColor(rarity), lineWidth: width)
-        }
+            .glazeFinish(shape)
+            .overlay { shape.strokeBorder(rarity == .common ? AppTheme.Line.hairline : PerkStyle.rarityColor(rarity),
+                                          lineWidth: PerkStyle.borderWidth(rarity)) }
+            .selectionOutline(isChosen ? tint : nil, radius: corner)
+            .elevation(isChosen ? .lifted : .resting)
+            .contentShape(.rect(cornerRadius: corner))
+            .scaleEffect(isChosen ? 1.02 : 1)
+            .animation(AppTheme.Motion.setDown, value: isChosen)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -245,7 +245,7 @@ struct StackLevel: View {
                 Capsule()
                     .fill(k < held ? tint : Color.clear)
                     .overlay {
-                        Capsule().strokeBorder(k == held ? tint : Color.secondary.opacity(k < held ? 0 : 0.35),
+                        Capsule().strokeBorder(k == held ? tint : AppTheme.Ink.tertiary.opacity(k < held ? 0 : 0.5),
                                                lineWidth: 1.5)
                     }
                     .frame(width: 14, height: 5)

@@ -254,7 +254,7 @@ final class PerkPackageDTests: XCTestCase {
         for _ in 0..<4 { Rare.onShotBounce(&s, &shot) }
         XCTAssertEqual(shot.damage, 20 * pow(1.25, 4), accuracy: 1e-9)
         XCTAssertEqual(shot.radius, PerkDuel.Tuning.shotRadius + 3, "radius +3 at most")
-        XCTAssertEqual(shot.vel.length, 300 * pow(1.1, 4), accuracy: 1e-6)
+        XCTAssertEqual(shot.vel.length, PerkDuel.Tuning.shotSpeed * pow(1.1, 4), accuracy: 1e-6)
     }
 
     // MARK: 111 Cling Wrap

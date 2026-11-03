@@ -7,10 +7,14 @@ import RealtimeKit
 extension PerkDuel {
     static let dt = Tuning.dt
 
-    /// Sets the table for the next round: a new layout, everyone healed at a start spot, bowls full.
+    /// Sets the table for the next round: the next table (the first one is a seeded roll; then breakfast,
+    /// picnic and party take turns) in one of its arrangements, everyone healed at a start spot, bowls full.
     static func startRound(_ state: inout State) {
+        let previousTheme = Arena.theme(layout: state.layout).rawValue
         state.round += 1
-        state.layout = state.rng.int(in: 0...(Arena.layoutCount - 1))
+        let firstTheme = state.round == 1 ? state.rng.int(in: 0...(TableTheme.allCases.count - 1)) : previousTheme + 1
+        let arrangement = state.rng.int(in: 0...(Arena.arrangements - 1))
+        state.layout = Arena.layout(round: 1, firstTheme: firstTheme, arrangement: arrangement)
         state.mirror = state.rng.int(in: 0...1) == 1
         state.shots = []
         state.spawned = []
@@ -133,7 +137,7 @@ extension PerkDuel {
             effects.append(.announce("\(name(winner, in: state)) wins round \(state.round)!"))
             effects.append(.haptic(.success, players: [winner]))
         } else {
-            effects.append(.announce("Round \(state.round) is a splat-tie!"))
+            effects.append(.announce("Round \(state.round) is a tie"))
         }
         state.phase = .roundOver
         state.phaseSteps = Tuning.roundOverSteps

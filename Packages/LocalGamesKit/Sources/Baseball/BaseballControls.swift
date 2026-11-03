@@ -111,18 +111,24 @@ private struct SpoonHeightTrack: View {
             let limit = Baseball.batLimit
             let y = { (v: Double) in h / 2 - CGFloat(v / limit) * (h / 2 - 22) }
             ZStack {
-                Capsule()
-                    .fill(.ultraThinMaterial)
+                Color.clear
                     .frame(width: 20)
+                    .hudGlass()
+                // The strike zone's band, in chalk.
                 Capsule()
-                    .fill(Color.white.opacity(0.55))
-                    .frame(width: 20, height: y(-1) - y(1))
+                    .fill(KitchenPalette.chalk.color.opacity(0.7))
+                    .frame(width: 12, height: y(-1) - y(1))
                     .position(x: geo.size.width / 2, y: (y(1) + y(-1)) / 2)
-                Image(systemName: "fork.knife.circle.fill")
-                    .font(.system(size: 40, weight: .semibold))
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color(red: 0.72, green: 0.48, blue: 0.26))
-                    .shadow(color: .black.opacity(0.3), radius: 3, y: 2)
+                // The knob: a wooden disc with a grip.
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(KitchenPalette.woodDark.color)
+                    .frame(width: 40, height: 40)
+                    .background(KitchenPalette.woodLight.mixed(with: KitchenPalette.woodRaw, amount: 0.35).color,
+                                in: .circle)
+                    .overlay { Circle().strokeBorder(KitchenPalette.woodDark.color.opacity(0.6), lineWidth: 1.5) }
+                    .glazeFinish(Circle())
+                    .elevation(.contact)
                     .position(x: geo.size.width / 2, y: y(height))
             }
         }
@@ -136,16 +142,16 @@ private struct SwingHint: View {
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: "arrow.up")
-                .font(.system(size: 34, weight: .black))
+                .font(.system(size: 32, weight: .bold))
                 .symbolEffect(.pulse, isActive: isLive)
             Text(isLive ? "Swipe up to swing" : "Pitch coming")
                 .font(.subheadline.weight(.bold))
         }
         .fontDesign(.rounded)
-        .foregroundStyle(isLive ? Color.primary : Color.secondary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .foregroundStyle(isLive ? AppTheme.Ink.primary : AppTheme.Ink.secondary)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.s)
+        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .opacity(isLive ? 1 : 0.75)
         .accessibilityHidden(true)
     }
@@ -184,13 +190,9 @@ struct PitchingControls: View {
                         onThrow()
                     } label: {
                         Label(client.aimTarget == nil ? "Tap the zone to aim" : "Throw", systemImage: "hand.raised.fill")
-                            .font(.headline.weight(.heavy))
-                            .fontDesign(.rounded)
-                            .frame(width: pad - 16)
-                            .padding(.vertical, 4)
                     }
-                    .buttonStyle(.glassProminent)
-                    .tint(SpoonBallColors.team(client.view?.pitchingTeam ?? 0))
+                    .buttonStyle(.bigPrimary(tint: SpoonBallColors.team(client.view?.pitchingTeam ?? 0)))
+                    .frame(width: pad)
                     .disabled(client.aimTarget == nil)
                 }
             }
@@ -211,31 +213,47 @@ private struct PitchKindButton: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: AppTheme.Spacing.xs + 2) {
                 Image(systemName: kind.symbol)
-                    .font(.title3.weight(.bold))
+                    .font(.title3.weight(.semibold))
+                    .symbolEffect(.bounce, value: isSelected)
                     .frame(width: 28)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(kind.title)
-                        .font(.headline.weight(.heavy))
+                        .textRole(.cardTitle)
                     Text(kind.blurb)
                         .font(.caption2.weight(.semibold))
-                        .opacity(0.8)
+                        .fontDesign(.rounded)
+                        .opacity(0.85)
                 }
                 Spacer(minLength: 0)
             }
-            .fontDesign(.rounded)
+            .foregroundStyle(isSelected ? AppTheme.Label.onTerracotta : AppTheme.Ink.primary)
             .frame(width: 150, alignment: .leading)
-            .padding(.vertical, 2)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.vertical, AppTheme.Spacing.xs)
+            .modifier(PitchKindSurface(isSelected: isSelected))
+            .contentShape(.capsule)
         }
-        .buttonStyle(.glass)
-        .tint(isSelected ? Color(paletteIndex: 1) : nil)
-        .overlay {
-            if isSelected {
-                Capsule().strokeBorder(Color(paletteIndex: 1), lineWidth: 3)
-            }
-        }
+        .buttonStyle(.pressable)
+        .animation(AppTheme.Motion.state, value: isSelected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// A picked pitch is a terracotta capsule (the chip convention); the others are glass.
+private struct PitchKindSurface: ViewModifier {
+    let isSelected: Bool
+
+    func body(content: Content) -> some View {
+        if isSelected {
+            content
+                .background(AppTheme.Accent.terracotta, in: .capsule)
+                .glazeFinish(Capsule())
+                .elevation(.contact)
+        } else {
+            content.hudGlass(interactive: true)
+        }
     }
 }
 
@@ -250,10 +268,10 @@ private struct AimClock: View {
             Label("\(left)", systemImage: "timer")
                 .font(.subheadline.weight(.bold).monospacedDigit())
                 .fontDesign(.rounded)
-                .foregroundStyle(left <= 5 ? Color(paletteIndex: 0) : Color.primary)
-                .padding(.horizontal, 10)
+                .foregroundStyle(left <= 5 ? AppTheme.Accent.tomato : AppTheme.Ink.primary)
+                .padding(.horizontal, AppTheme.Spacing.s)
                 .padding(.vertical, 5)
-                .glassEffect(.regular, in: .capsule)
+                .hudGlass()
                 .accessibilityLabel(Text("\(left) seconds to throw"))
         }
     }
@@ -282,7 +300,7 @@ private struct AimPad: View {
                 client.placeTarget(Vec2(x, y), at: clock.now())
             }
         }
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.card, style: .continuous))
         .accessibilityElement()
         .accessibilityLabel(Text("Aim pad"))
         .accessibilityHint(Text("Tap to place the target"))
@@ -302,8 +320,10 @@ private struct AimPad: View {
         let topLeft = point(Vec2(-zoneEdge, zoneEdge), side: side)
         let bottomRight = point(Vec2(zoneEdge, -zoneEdge), side: side)
         let zone = CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
-        ctx.fill(Path(roundedRect: zone, cornerRadius: 6), with: .color(.white.opacity(0.35)))
-        ctx.stroke(Path(roundedRect: zone, cornerRadius: 6), with: .color(.white), lineWidth: 3)
+        let chalk = KitchenPalette.chalk.color
+        ctx.fill(Path(roundedRect: zone, cornerRadius: 6), with: .color(chalk.opacity(0.4)))
+        ctx.stroke(Path(roundedRect: zone, cornerRadius: 6), with: .color(AppTheme.Ink.primary.opacity(0.55)),
+                   lineWidth: 2.5)
         var grid = Path()
         for i in 1...2 {
             let fx = zone.minX + zone.width * CGFloat(i) / 3
@@ -313,21 +333,29 @@ private struct AimPad: View {
             grid.move(to: CGPoint(x: zone.minX, y: fy))
             grid.addLine(to: CGPoint(x: zone.maxX, y: fy))
         }
-        ctx.stroke(grid, with: .color(.white.opacity(0.6)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+        ctx.stroke(grid, with: .color(AppTheme.Ink.primary.opacity(0.3)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
 
         guard let target = client.aimTarget else { return }
         let center = point(target, side: side)
-        let gold = Color(red: 1, green: 0.8, blue: 0.15)
+        let butter = KitchenPalette.butter.color
         if let start = client.ringStart {
             let size = BaseballClient.ringSize(elapsed: clock.now() - start, period: client.pitchKind.ringPeriod)
             let r = 8 + CGFloat(size) * side * 0.32
             let ring = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r))
             let close = size < 0.15
-            ctx.stroke(ring, with: .color(close ? Color(paletteIndex: 2) : gold), lineWidth: close ? 5 : 3.5)
+            // Butter while closing, sage (and thicker, so it is not colour alone) when the throw is on.
+            if close {
+                ctx.stroke(ring, with: .color(KitchenPalette.chalk.color), lineWidth: 7)
+                ctx.stroke(ring, with: .color(DesignTokens.Accent.sage.light.color), lineWidth: 5)
+            } else {
+                ctx.stroke(ring, with: .color(DesignTokens.shadowWarm.color.opacity(0.35)), lineWidth: 5)
+                ctx.stroke(ring, with: .color(butter), lineWidth: 3.5)
+            }
         }
+        // The target: a little cherry tomato.
         let dot = Path(ellipseIn: CGRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16))
-        ctx.fill(dot, with: .color(Color(red: 0.92, green: 0.12, blue: 0.1)))
-        ctx.stroke(dot, with: .color(.white), lineWidth: 2)
+        ctx.toyFill(dot, colour: KitchenPalette.tomato.color,
+                    deep: KitchenPalette.tomato.mixed(with: KitchenPalette.chocolate, amount: 0.35).color)
     }
 }
 #endif

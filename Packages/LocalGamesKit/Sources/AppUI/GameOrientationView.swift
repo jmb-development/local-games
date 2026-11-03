@@ -105,10 +105,11 @@ struct RotateHint: View {
               systemImage: orientation.isLandscape ? "rotate.right" : "rotate.left")
             .font(.headline)
             .fontDesign(.rounded)
+            .foregroundStyle(AppTheme.Ink.primary)
             .padding(.horizontal, AppTheme.Spacing.m)
             .padding(.vertical, AppTheme.Spacing.s)
             .frame(minHeight: 44)
-            .glassEffect(.regular, in: .capsule)
+            .hudGlass()
             .accessibilityElement(children: .combine)
     }
 }

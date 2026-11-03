@@ -399,7 +399,7 @@ public enum Football: GameDefinition {
     public static let info = GameInfo(
         id: "football",
         title: "Table Kickabout",
-        tagline: "2v2 tabletop football: bop the cherry tomato into the other team's mug!",
+        tagline: "2v2 tabletop football: bop the cherry tomato into the other team's mug.",
         rules: """
         Little peg figurines play two against two on a chopping board. Kick the cherry tomato into the other team's mug, lying on its side at the far end. First to 5 goals wins, or whoever leads after 3 minutes. Level at the end? The next goal wins.
 
@@ -585,7 +585,7 @@ public enum Football: GameDefinition {
     static func headline(_ state: State, winner: Int?) -> String {
         if state.endedByDepartures { return "Everyone left the board" }
         let s = state.scores
-        guard let winner else { return "A \(s[0])-\(s[1]) draw!" }
-        return "Team \(teamNames[winner]) wins \(s[winner])-\(s[1 - winner])!"
+        guard let winner else { return "A \(s[0])-\(s[1]) draw" }
+        return "Team \(teamNames[winner]) wins \(s[winner])-\(s[1 - winner])"
     }
 }

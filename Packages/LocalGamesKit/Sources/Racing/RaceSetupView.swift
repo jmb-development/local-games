@@ -29,8 +29,7 @@ struct RaceSetupView: View {
                     .pickerStyle(.segmented)
                     if showCups {
                         Text("Four races in a row. Points for every finish, most points wins the cup.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .textRole(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: AppTheme.Spacing.s)],
                                   spacing: AppTheme.Spacing.s) {
@@ -53,11 +52,13 @@ struct RaceSetupView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                     Label("Garage", systemImage: "wrench.and.screwdriver.fill")
-                        .font(.headline.weight(.heavy))
+                        .textRole(.cardTitle)
                     KartGarage(context: context, savedBuild: $savedBuild)
                 }
+                .foregroundStyle(AppTheme.Ink.primary)
                 .padding(AppTheme.Spacing.m)
-                .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardSurface()
                 .padding(.vertical, AppTheme.Spacing.xs)
             }
             .scrollIndicators(.hidden)
@@ -65,7 +66,7 @@ struct RaceSetupView: View {
         }
         .padding(.horizontal, AppTheme.Spacing.s)
         .fontDesign(.rounded)
-        .background(Color(race: RaceTheme.meadow.ground).opacity(0.35).ignoresSafeArea())
+        .background(AppTheme.Surface.base.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: myVote)
         .onAppear {
             // Open on the list that holds my vote (a screen rebuilt mid-vote).
@@ -79,10 +80,10 @@ struct RaceSetupView: View {
         HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(context.isSolo ? "Pick your race" : "Vote for a race")
-                    .font(.title2.weight(.heavy))
+                    .textRole(.display)
+                    .foregroundStyle(AppTheme.Ink.primary)
                 Text(context.isSolo ? "Tap a cup or a track to start" : "Most votes wins. Tap again to change your mind.")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .textRole(.secondary)
             }
             Spacer(minLength: 8)
             CountdownRing(remaining: view.countdown, total: timerTotal(view), size: 44, tint: myTint)
@@ -101,8 +102,7 @@ struct RaceSetupView: View {
         ForEach(RaceCups.all) { cup in
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                 Label(cup.name, systemImage: cup.symbol)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .textRole(.eyebrow)
                     .padding(.top, AppTheme.Spacing.xs)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: AppTheme.Spacing.s)],
                           spacing: AppTheme.Spacing.s) {
@@ -143,10 +143,11 @@ struct RaceSetupView: View {
                     .lineLimit(1)
             }
         }
+        .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.m)
         .padding(.vertical, 10)
         .frame(minHeight: 44)
-        .glassEffect(.regular, in: .capsule)
+        .hudGlass()
         .padding(.bottom, AppTheme.Spacing.xs)
         .accessibilityElement(children: .combine)
     }
@@ -186,20 +187,16 @@ private struct VoterStack: View {
     }
 }
 
-/// The card background: glass, ringed in my colour when it is my pick.
+/// The card background: an opaque cream card (raised and outlined in my deep colour when it is my pick).
 private struct ChoiceCardStyle: ViewModifier {
     let isMine: Bool
     let tint: Color
 
     func body(content: Content) -> some View {
         content
-            .contentShape(.rect(cornerRadius: AppTheme.Radius.card))
-            .glassEffect(isMine ? Glass.regular.tint(tint.opacity(0.3)).interactive() : Glass.regular.interactive(),
-                         in: .rect(cornerRadius: AppTheme.Radius.card))
-            .overlay {
-                RoundedRectangle(cornerRadius: AppTheme.Radius.card)
-                    .strokeBorder(tint, lineWidth: isMine ? 3 : 0)
-            }
+            .contentShape(.rect(cornerRadius: AppTheme.Radius.card, style: .continuous))
+            .cardSurface(raised: isMine)
+            .selectionOutline(isMine ? tint : nil)
             .overlay(alignment: .topTrailing) {
                 if isMine {
                     Image(systemName: "checkmark.circle.fill")
@@ -210,7 +207,7 @@ private struct ChoiceCardStyle: ViewModifier {
                         .transition(.scale.combined(with: .opacity))
                 }
             }
-            .animation(.snappy, value: isMine)
+            .animation(AppTheme.Motion.state, value: isMine)
     }
 }
 
@@ -225,17 +222,13 @@ private struct CupChoiceCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                 HStack(spacing: AppTheme.Spacing.s) {
-                    Image(systemName: cup.symbol)
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(tint)
-                        .frame(width: 44, height: 44)
-                        .background(tint.opacity(0.15), in: .rect(cornerRadius: AppTheme.Radius.small))
+                    SaucerTile(systemImage: cup.symbol, tint: AppTheme.accent, size: 48)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(cup.name)
-                            .font(.headline)
+                            .textRole(.cardTitle)
                         Text(cup.blurb)
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.Ink.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 28)
@@ -247,8 +240,8 @@ private struct CupChoiceCard: View {
                             TrackOutline(preview: preview)
                                 .frame(height: 52)
                             Text("\(index + 1)")
-                                .font(.caption2.weight(.heavy))
-                                .foregroundStyle(.secondary)
+                                .textRole(.badge)
+                                .foregroundStyle(AppTheme.Ink.secondary)
                         }
                         .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
@@ -256,7 +249,7 @@ private struct CupChoiceCard: View {
                 }
                 if !voters.isEmpty { VoterStack(voters: voters) }
             }
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(AppTheme.Ink.primary)
             .padding(AppTheme.Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(ChoiceCardStyle(isMine: isMine, tint: tint))
@@ -288,19 +281,20 @@ private struct TrackChoiceCard: View {
                     .frame(maxWidth: .infinity)
                 Text(preview.name)
                     .font(.subheadline.weight(.bold))
+                    .fontDesign(.rounded)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Text(preview.difficultyLabel)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                     Spacer(minLength: 0)
                     VoterStack(voters: voters)
                 }
                 .frame(minHeight: 24)
             }
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(AppTheme.Ink.primary)
             .padding(AppTheme.Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(ChoiceCardStyle(isMine: isMine, tint: tint))
@@ -321,24 +315,20 @@ private struct RandomChoiceCard: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: AppTheme.Spacing.s) {
-                Image(systemName: "dice.fill")
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 44, height: 44)
-                    .background(tint.opacity(0.15), in: .rect(cornerRadius: AppTheme.Radius.small))
+                SaucerTile(systemImage: "dice.fill", tint: AppTheme.accent, size: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Surprise me")
-                        .font(.headline)
+                        .textRole(.cardTitle)
                     Text("One race on any track, maybe a brand-new one")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
                 VoterStack(voters: voters)
                     .padding(.trailing, isMine ? 28 : 0)
             }
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(AppTheme.Ink.primary)
             .padding(AppTheme.Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(ChoiceCardStyle(isMine: isMine, tint: tint))
@@ -366,12 +356,14 @@ struct TrackOutline: View {
                 p.addLines(pts.map(map))
                 p.closeSubpath()
             }
-            ctx.stroke(road, with: .color(.white.opacity(0.9)), style: StrokeStyle(lineWidth: 6, lineJoin: .round))
+            // A hairline rim and a chalk edge round the road colour, so it reads on a cream card in either mode.
+            ctx.stroke(road, with: .color(AppTheme.Line.hairline), style: StrokeStyle(lineWidth: 7, lineJoin: .round))
+            ctx.stroke(road, with: .color(KitchenPalette.chalk.color), style: StrokeStyle(lineWidth: 5.5, lineJoin: .round))
             ctx.stroke(road, with: .color(Color(race: preview.road)), style: StrokeStyle(lineWidth: 3.5, lineJoin: .round))
             let start = map(pts[0])
             let dot = Path(ellipseIn: CGRect(x: start.x - 3.5, y: start.y - 3.5, width: 7, height: 7))
-            ctx.fill(dot, with: .color(.white))
-            ctx.stroke(dot, with: .color(.black), lineWidth: 1.5)
+            ctx.fill(dot, with: .color(KitchenPalette.chalk.color))
+            ctx.stroke(dot, with: .color(KitchenPalette.rubber.color), lineWidth: 1.5)
         }
         .accessibilityHidden(true)
     }
@@ -398,14 +390,12 @@ struct CupStandingsCard: View {
         HStack(alignment: .top, spacing: AppTheme.Spacing.l) {
             VStack(spacing: AppTheme.Spacing.s) {
                 HStack(spacing: AppTheme.Spacing.s) {
-                    Image(systemName: info?.symbol ?? "trophy.fill")
-                        .font(.title2.weight(.semibold))
+                    SaucerTile(systemImage: info?.symbol ?? "trophy.fill", tint: AppTheme.accent, size: 48)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(info?.name ?? "Cup")
-                            .font(.title3.weight(.heavy))
+                            .textRole(.displaySmall)
                         Text("Race \(cup.race + 1) of \(races) done")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
+                            .textRole(.secondary)
                     }
                     Spacer(minLength: 8)
                 }
@@ -418,13 +408,13 @@ struct CupStandingsCard: View {
             }
             .frame(maxWidth: 340)
             VStack(spacing: AppTheme.Spacing.m) {
-                CountdownRing(remaining: view.countdown, total: Double(Racing.standingsSteps) * Racing.dt, size: 44)
+                CountdownRing(remaining: view.countdown, total: Double(Racing.standingsSteps) * Racing.dt, size: 44,
+                              tint: AppTheme.Accent.terracotta)
                 if let next = nextTrack {
                     let preview = RaceCups.preview(next)
                     VStack(spacing: 4) {
                         Text("Next up")
-                            .font(.caption.weight(.heavy))
-                            .foregroundStyle(.secondary)
+                            .textRole(.eyebrow)
                         TrackOutline(preview: preview)
                             .frame(width: 64, height: 64)
                         Text(preview.name)
@@ -433,7 +423,7 @@ struct CupStandingsCard: View {
                             .minimumScaleFactor(0.7)
                         Text("\(preview.difficultyLabel) track")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.Ink.secondary)
                     }
                     .accessibilityElement(children: .combine)
                 }
@@ -441,33 +431,32 @@ struct CupStandingsCard: View {
                     showGarage = true
                 } label: {
                     HStack(spacing: 6) {
-                        KartPreview(build: KartBuild(code: savedBuild) ?? .standard, color: Color(paletteIndex: colorIndex))
+                        KartPreview(build: KartBuild(code: savedBuild) ?? .standard, colorIndex: colorIndex)
                             .frame(width: 40, height: 26)
                         Text("Swap parts")
-                            .font(.subheadline.weight(.bold))
                     }
-                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.capsuleSecondary)
                 Button {
                     context.send(.ready)
                 } label: {
-                    Label(mine?.isReady == true ? "Ready!" : "Next race",
+                    Label(mine?.isReady == true ? "Ready" : "Next race",
                           systemImage: mine?.isReady == true ? "checkmark" : "flag.checkered")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.glassProminent)
-                .tint(myTint)
+                .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.sage, label: AppTheme.Label.onSage, fullWidth: true))
                 .disabled(mine == nil || mine?.isReady == true)
                 .sensoryFeedback(.selection, trigger: mine?.isReady == true)
             }
             .frame(width: 180)
         }
         .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
         .padding(AppTheme.Spacing.l)
         .frame(maxWidth: 600)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        // Standings are content, not chrome: an opaque cream card lifted off the table.
+        .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
         .padding(.horizontal, AppTheme.Spacing.gutter)
         .sheet(isPresented: $showGarage) {
             NavigationStack {
@@ -513,8 +502,8 @@ struct CupStandingsCard: View {
         let name = isMe ? "You" : (player?.name ?? "Player")
         return HStack(spacing: AppTheme.Spacing.xs) {
             Text("\(rank)")
-                .font(.subheadline.weight(.heavy).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .font(.subheadline.weight(.bold).monospacedDigit())
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .frame(width: 18)
             if let player {
                 PlayerAvatarView(player: player, size: 30, isHighlighted: isMe)
@@ -527,17 +516,18 @@ struct CupStandingsCard: View {
                 if score.hasLeft {
                     Text("Left")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                 } else if let place = score.place {
                     Text("\(RaceFormat.ordinal(place)) last race")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                 }
             }
             Spacer(minLength: 4)
             if score.isReady && !score.hasLeft {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color(paletteIndex: 2))
+                    .foregroundStyle(AppTheme.Accent.sage)
+                    .symbolEffect(.bounce, value: score.isReady)
                     .accessibilityLabel(Text("Ready"))
             }
             if solo, let time = score.time {
@@ -546,10 +536,10 @@ struct CupStandingsCard: View {
             } else {
                 if let gained = score.gained {
                     Text("+\(gained)")
-                        .font(.caption.weight(.heavy).monospacedDigit())
+                        .textRole(.badge)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color(paletteIndex: 2).opacity(0.25), in: .capsule)
+                        .background(AppTheme.Accent.sage.opacity(0.2), in: .capsule)
                 }
                 Text(RaceFormat.points(score.points))
                     .font(.subheadline.weight(.bold).monospacedDigit())
@@ -558,10 +548,6 @@ struct CupStandingsCard: View {
             }
         }
         .accessibilityElement(children: .combine)
-    }
-
-    private var myTint: Color {
-        Color(buttonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)
     }
 }
 #endif

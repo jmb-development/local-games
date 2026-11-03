@@ -80,18 +80,14 @@ private struct DriftButton: View {
     let size: CGFloat
     @GestureState private var touching = false
 
-    /// Drift spark colours, the same as the sparks on the kart.
-    static let sparkColors: [Color] = [
-        .white, Color(red: 0.3, green: 0.65, blue: 1), Color(red: 1, green: 0.6, blue: 0.15),
-        Color(red: 0.8, green: 0.4, blue: 1),
-    ]
+    /// Drift spark colours, the same as the sparks on the kart (`RaceLook.sparks`).
+    static let sparkColors: [Color] = RaceLook.sparks.map(\.color)
 
     var body: some View {
         let charged = (tier ?? 0) > 0
         let charge = Self.sparkColors[min(max(tier ?? 0, 0), 3)]
-        let glass: Glass = charged ? Glass.regular.tint(charge.opacity(0.9))
-            : (isPressed ? Glass.regular.tint(tint) : Glass.regular)
-        let label: Color = charged ? .white : (isPressed ? onTint : .primary)
+        let glassTint: Color? = charged ? charge.opacity(0.9) : (isPressed ? tint : nil)
+        let label: Color = charged ? .white : (isPressed ? onTint : AppTheme.Ink.primary)
         VStack(spacing: 2) {
             Image(systemName: "tornado")
                 .font(.system(size: size * 0.32, weight: .bold))
@@ -103,12 +99,11 @@ private struct DriftButton: View {
         .foregroundStyle(label)
         .frame(width: size, height: size)
         .contentShape(.circle)
-        .glassEffect(glass, in: .circle)
+        .hudGlass(in: Circle(), tint: glassTint)
         .overlay {
             if charged {
                 Circle()
                     .strokeBorder(charge, lineWidth: 4)
-                    .shadow(color: charge, radius: 8)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
@@ -158,12 +153,12 @@ private struct ItemButton: View {
                     .minimumScaleFactor(0.6)
             }
             .fontDesign(.rounded)
-            .foregroundStyle(canUse ? onTint : Color.secondary)
+            .foregroundStyle(canUse ? onTint : AppTheme.Ink.secondary)
             .frame(width: 112, height: 64)
-            .contentShape(.rect(cornerRadius: 24))
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .glassEffect(canUse ? Glass.regular.tint(tint).interactive() : Glass.regular, in: .rect(cornerRadius: 24))
+        .hudGlass(interactive: canUse, tint: canUse ? tint : nil)
         .disabled(!canUse)
         .onChange(of: item) { _, _ in usedItem = nil }
         .task(id: usedItem) {
@@ -194,12 +189,12 @@ struct RaceTiltSwitch: View {
         } label: {
             Image(systemName: "iphone.gen3.radiowaves.left.and.right")
                 .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(tiltOn ? onTint : Color.primary)
+                .foregroundStyle(tiltOn ? onTint : AppTheme.Ink.primary)
                 .frame(width: 44, height: 44)
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .glassEffect(tiltOn ? Glass.regular.tint(tint).interactive() : Glass.regular.interactive(), in: .circle)
+        .hudGlass(in: Circle(), interactive: true, tint: tiltOn ? tint : nil)
         .accessibilityLabel(Text("Tilt to steer"))
         .accessibilityValue(Text(tiltOn ? "On" : "Off"))
         .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
@@ -272,9 +267,9 @@ private struct SteerArrow: View {
     var body: some View {
         Image(systemName: systemImage)
             .font(.system(size: size * 0.41, weight: .bold))
-            .foregroundStyle(isPressed ? onTint : Color.primary)
+            .foregroundStyle(isPressed ? onTint : AppTheme.Ink.primary)
             .frame(width: size, height: size)
-            .glassEffect(isPressed ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
+            .hudGlass(in: Circle(), tint: isPressed ? tint : nil)
             .overlay {
                 if isPulsing && !isPressed {
                     PulseRing(color: tint)
@@ -327,10 +322,10 @@ private struct BrakeButton: View {
         Label("Brake", systemImage: "hand.raised.fill")
             .font(.headline.weight(.heavy))
             .fontDesign(.rounded)
-            .foregroundStyle(isPressed ? Color.white : Color.primary)
+            .foregroundStyle(isPressed ? AppTheme.Label.onTomato : AppTheme.Ink.primary)
             .frame(width: 112, height: 60)
             .contentShape(.capsule)
-            .glassEffect(isPressed ? Glass.regular.tint(Color(paletteIndex: 0)) : Glass.regular, in: .capsule)
+            .hudGlass(tint: isPressed ? AppTheme.Accent.tomato : nil)
             .scaleEffect(isPressed ? 0.94 : 1)
             .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
             .gesture(DragGesture(minimumDistance: 0).updating($touching) { _, state, _ in state = true })

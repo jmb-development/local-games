@@ -80,15 +80,18 @@ final class WireMessageTests: XCTestCase {
 }
 
 final class LobbyStateTests: XCTestCase {
-    func testFreeColorIndexPrefersRequestThenLowestFree() {
+    func testFreeColorIndexPrefersRequestThenMostDistinctFree() {
         var lobby = LobbyState(sessionName: "T", hostID: PlayerID("a"), players: [
             PlayerInfo(id: PlayerID("a"), name: "A", colorIndex: 0),
             PlayerInfo(id: PlayerID("b"), name: "B", colorIndex: 2),
         ])
         XCTAssertEqual(lobby.freeColorIndex(preferred: 5), 5)
-        XCTAssertEqual(lobby.freeColorIndex(preferred: 2), 1)
-        XCTAssertEqual(lobby.freeColorIndex(preferred: nil), 1)
-        XCTAssertEqual(lobby.freeColorIndex(preferred: 99), 1)
+        let distinct = PaletteVision.mostDistinctFreeIndex(taken: [0, 2])
+        XCTAssertNotNil(distinct)
+        XCTAssertFalse([0, 2].contains(distinct!))
+        XCTAssertEqual(lobby.freeColorIndex(preferred: 2), distinct)
+        XCTAssertEqual(lobby.freeColorIndex(preferred: nil), distinct)
+        XCTAssertEqual(lobby.freeColorIndex(preferred: 99), distinct)
         lobby.players = (0..<PlayerPalette.count).map { PlayerInfo(id: PlayerID("\($0)"), name: "P", colorIndex: $0) }
         XCTAssertTrue((0..<PlayerPalette.count).contains(lobby.freeColorIndex(preferred: 3)))
     }

@@ -20,7 +20,7 @@ struct AvatarBuilder: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Your character").font(.headline).fontDesign(.rounded)
+            Text("Your character").textRole(.eyebrow)
             Picker("Part", selection: $tab) {
                 ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -43,7 +43,7 @@ struct AvatarBuilder: View {
                 swatches(.shirt, colors: AvatarPalettes.shirts, label: "Shirt color", big: true)
             }
         }
-        .animation(.snappy, value: tab)
+        .animation(AppTheme.Motion.state, value: tab)
     }
 
     /// A grid of thumbnails: my character with each option of `part`.
@@ -59,12 +59,12 @@ struct AvatarBuilder: View {
                         AvatarPortrait(look: with(part, value), colorIndex: colorIndex)
                             .frame(width: 68, height: 68)
                             .overlay {
-                                Circle().strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3)
+                                Circle().strokeBorder(selected ? AppTheme.Accent.terracotta : .clear, lineWidth: 3)
                                     .padding(-4)
                             }
                         Text(names[value])
                             .font(.caption.weight(selected ? .bold : .regular))
-                            .foregroundStyle(selected ? .primary : .secondary)
+                            .foregroundStyle(selected ? AppTheme.Ink.primary : AppTheme.Ink.secondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
@@ -81,7 +81,7 @@ struct AvatarBuilder: View {
     /// A row of color dots for `part`.
     private func swatches(_ part: AvatarLook.Part, colors: [Color], label: String, big: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(AppTheme.Ink.secondary)
             // Even rows: 8 skin or hair colors on one line, 10 shirt colors as two rows of 5.
             let perRow = colors.count > 8 ? (colors.count + 1) / 2 : colors.count
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: perRow), spacing: 8) {
@@ -92,11 +92,12 @@ struct AvatarBuilder: View {
                         onPick()
                     } label: {
                         Circle()
-                            .fill(colors[value].gradient)
+                            .fill(colors[value])
                             .frame(width: big ? 44 : 32, height: big ? 44 : 32)
-                            .overlay { Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1) }
+                            .glazeFinish(Circle())
+                            .overlay { Circle().strokeBorder(AppTheme.Line.hairline, lineWidth: 1) }
                             .overlay {
-                                Circle().strokeBorder(selected ? Color.accentColor : .clear, lineWidth: 3).padding(-4)
+                                Circle().strokeBorder(selected ? AppTheme.Accent.terracotta : .clear, lineWidth: 3).padding(-4)
                             }
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .contentShape(.rect)
