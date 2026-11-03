@@ -21,14 +21,15 @@ extension PerkDuel {
         state.lastRoundWinner = nil
         var present = state.fighters.indices.filter { state.fighters[$0].isPresent }
         if state.round % 2 == 0 { present.reverse() }   // swap corners every round
+        let arena = state.arena
         for (k, i) in present.enumerated() {
             state.fighters[i].borrowed = nil   // Copycat Cook borrows again in `onRoundStart`
             let stats = state.fighters[i].stats
             var f = state.fighters[i]
-            f.pos = Arena.spawns[k % Arena.spawns.count]
-            Arena.resolve(&f.pos, radius: stats.radius, obstacles: state.obstacles)
+            f.pos = arena.spawns[k % arena.spawns.count]
+            arena.resolve(&f.pos, radius: stats.radius, obstacles: state.obstacles)
             f.vel = .zero
-            f.aim = (Arena.center - f.pos).angle
+            f.aim = (arena.center - f.pos).angle
             f.hp = stats.maxHP
             f.ammo = stats.magazine
             f.reload = 0
@@ -172,8 +173,8 @@ extension PerkDuel {
             for b in state.fighters.indices where b > a && state.fighters[b].alive && state.fighters[b].isPresent {
                 var pa = state.fighters[a].pos, pb = state.fighters[b].pos
                 if Collision.resolveCircles(&pa, radiusA: statsList[a].radius, &pb, radiusB: statsList[b].radius) != nil {
-                    Arena.resolve(&pa, radius: statsList[a].radius, obstacles: blockers)
-                    Arena.resolve(&pb, radius: statsList[b].radius, obstacles: blockers)
+                    state.arena.resolve(&pa, radius: statsList[a].radius, obstacles: blockers)
+                    state.arena.resolve(&pb, radius: statsList[b].radius, obstacles: blockers)
                     state.fighters[a].pos = pa
                     state.fighters[b].pos = pb
                 }
@@ -187,10 +188,11 @@ extension PerkDuel {
 
         // Safe zone and wilting.
         let t = state.roundTime
-        let zone = Arena.zoneRadius(atRoundTime: t)
+        let arena = state.arena
+        let zone = arena.zoneRadius(atRoundTime: t)
         for i in state.fighters.indices where state.fighters[i].alive && state.fighters[i].isPresent {
             var dps = 0.0
-            if state.fighters[i].pos.distance(to: Arena.center) > zone {
+            if state.fighters[i].pos.distance(to: arena.center) > zone {
                 dps += perkPackages.reduce(Tuning.zoneDPS) { $0 * $1.zoneFactor(state, i) }
             }
             if t >= Tuning.zoneEnd { dps += Tuning.spoilDPS + Tuning.spoilRamp * (t - Tuning.zoneEnd) }
@@ -335,10 +337,10 @@ extension PerkDuel {
             }
         }
         f.pos += f.vel * dt
-        if let contact = Arena.contact(center: f.pos, radius: stats.radius, obstacles: blockers), contact.depth > 0 {
+        if let contact = state.arena.contact(center: f.pos, radius: stats.radius, obstacles: blockers), contact.depth > 0 {
             f.vel = Collision.bounce(velocity: f.vel, normal: contact.normal, restitution: 0)
         }
-        Arena.resolve(&f.pos, radius: stats.radius, obstacles: blockers)
+        state.arena.resolve(&f.pos, radius: stats.radius, obstacles: blockers)
 
         // Aim and flick.
         let aim = f.input.aim
@@ -507,9 +509,9 @@ extension PerkDuel {
             }
 
             // Clutter, boards and table edges.
-            if let contact = Arena.contact(center: shot.pos, radius: shot.radius, obstacles: obstacles) {
+            if let contact = state.arena.contact(center: shot.pos, radius: shot.radius, obstacles: obstacles) {
                 let isEdge = contact.point.x <= 0 || contact.point.y <= 0
-                    || contact.point.x >= Arena.width || contact.point.y >= Arena.height
+                    || contact.point.x >= state.arena.width || contact.point.y >= state.arena.height
                 if perkPackages.contains(where: { $0.onShotContact(&state, &shot, contact, isEdge: isEdge) }) {
                     continue
                 }

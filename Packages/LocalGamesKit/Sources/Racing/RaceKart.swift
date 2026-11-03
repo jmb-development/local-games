@@ -24,8 +24,18 @@ public struct KartState: Codable, Hashable, Sendable {
     public var push: Vec2 = .zero
     /// Steps left to let go of the brake for a rocket start (set at "GO" for karts holding the brake).
     public var launch: Int = 0
+    /// What the kart is built from (its parts set its top speed, acceleration, grip and bump weight). It rides
+    /// along so the host, the client's prediction and the bots all drive exactly the same kart.
+    public var build: KartBuild = .standard
+    /// Steps left in the air after flying off a spoon ramp (0 = on the ground). No steering or grip up there.
+    public var air: Int = 0
+    /// How many steps the whole flight lasts (set at take-off; 0 on the ground). With `air` it gives the height.
+    public var airSteps: Int = 0
 
     public init() {}
+
+    /// A kart with nothing going on, built from `build`.
+    public init(build: KartBuild) { self.build = build }
 
     /// A kart with nothing going on.
     public static let none = KartState()
@@ -34,27 +44,63 @@ public struct KartState: Codable, Hashable, Sendable {
     public var driftTier: Int { RaceKart.tier(forDrift: drift) }
     /// True while any kind of boost is pushing the kart.
     public var isBoosting: Bool { boost > 0 || rocket > 0 }
+    /// True while flying off a spoon ramp.
+    public var isAirborne: Bool { air > 0 }
+    /// Height above the road (world units), `partial` of a step after this state.
+    public func airHeight(partial: Double = 0) -> Double {
+        RaceKart.airHeight(left: air, total: airSteps, partial: partial)
+    }
 }
 
 /// Kart tuning shared by the physics, the host, the bots and the views.
 public enum RaceKart {
     // MARK: Drift
+    //
+    // A drift is something a player does on purpose: hold the Drift button while turning at speed. A held turn on
+    // its own never drifts (it used to: any hard turn at speed started one within a frame or two, so ordinary
+    // cornering kept sliding and scrubbing speed). With the button held the kart slides round the bend toward the
+    // side it started on, charging blue, orange and purple sparks; the steering then only sets how tight the slide
+    // is (into the bend: tight, hands off: medium, away: wide), so a thumb can stay off the arrows mid-drift. Let
+    // go of Drift to cash the charge in as a mini-boost.
 
-    /// Steering at least this hard (either way) at speed starts a drift.
-    public static let driftStartSteer: Double = 0.7
-    /// A drift keeps going while the steering stays this far over to the same side.
-    public static let driftHoldSteer: Double = 0.3
+    /// Steering at least this hard (either way), with Drift held, at speed starts a drift.
+    public static let driftStartSteer: Double = 0.5
     /// Slowest speed a drift starts or continues at.
     public static let driftMinSpeed: Double = 140
-    /// While drifting the kart turns this much more sharply. Kept at 1 on purpose: a held turn becomes a drift on its
-    /// own, so a tighter drift would push casual thumbs wide (SteeringFeelTests). A drift is about the mini-boost...
-    public static let driftTurnBonus: Double = 1.0
+    /// While drifting the kart turns this much more sharply at full lock than it can on grip alone: the reward for
+    /// committing to a slide (paid for with `driftSpeedFactor`).
+    public static let driftTurnBonus: Double = 1.15
     /// ...but scrubs off speed: its top speed drops to this share (the mini-boost gives it back with interest).
     public static let driftSpeedFactor: Double = 0.88
+    /// Mid-drift, steering `u` (-1...1, positive = into the bend) turns the kart by `driftSteerBase +
+    /// driftSteerRange * u` of full lock toward the bend: 1 into it, 0.55 hands off, 0.1 steering away.
+    public static let driftSteerBase: Double = 0.55
+    public static let driftSteerRange: Double = 0.45
     /// Drift steps needed for each charge tier (blue, orange, purple sparks).
     public static let driftTierSteps: [Int] = [20, 40, 66]
     /// Boost steps given when a drift of each tier is let go.
     public static let driftBoostSteps: [Int] = [12, 21, 30]
+
+    /// The steering the physics applies while drifting toward `side` when the player steers `steer`.
+    public static func driftSteer(_ steer: Double, side: Int) -> Double {
+        guard side != 0, steer.isFinite else { return steer }
+        let into = min(max(steer * Double(side), -1), 1)
+        return Double(side) * (driftSteerBase + driftSteerRange * into)
+    }
+
+    /// The steering a driver should give mid-drift to turn by `wanted` (a steer value, -1...1) while drifting
+    /// toward `side`: the inverse of `driftSteer`, clamped to what the drift allows.
+    public static func steerForDrift(wanted: Double, side: Int) -> Double {
+        guard side != 0, wanted.isFinite else { return wanted }
+        let into = (wanted * Double(side) - driftSteerBase) / driftSteerRange
+        return Double(side) * min(max(into, -1), 1)
+    }
+
+    /// The input the physics drives with for kart `kart`: the drift's steering while sliding, as given otherwise.
+    public static func effectiveInput(_ input: CarInput, kart: KartState) -> CarInput {
+        guard kart.driftSide != 0, kart.spin == 0 else { return input }
+        return CarInput(steer: driftSteer(input.steer, side: kart.driftSide), throttle: input.throttle)
+    }
 
     /// The charge tier (0 none, 1–3) after `steps` of drifting.
     public static func tier(forDrift steps: Int) -> Int {
@@ -82,6 +128,57 @@ public enum RaceKart {
     /// ...and gets this much boost if it does.
     public static let launchBoostSteps = 36
 
+    // MARK: Spoon ramps and the kitchen
+    //
+    // Rolling off a spoon ramp's lip at speed launches the kart: it flies on in a straight line at the speed it took
+    // off with (no steering, no grip, no grass, nothing to bump), for longer the faster it went, and lands where its
+    // momentum takes it. A landing on the road gives a little boost. The flight is a fixed parabola in whole steps
+    // (`air` of `airSteps` left), so the host, the client's prediction and every phone's drawing agree exactly and
+    // the snapshot only needs one small number.
+
+    /// Slowest speed that takes off from a ramp's lip (slower karts just roll over it).
+    public static let rampMinSpeed: Double = 90
+    /// At take-off a crooked kart is turned this share of the way toward the ramp's direction...
+    public static let rampGuide: Double = 0.5
+    /// ...but by no more than this (radians).
+    public static let rampGuideMax: Double = 0.2
+    /// Flight steps per unit/s of take-off speed (22 steps, 0.73 s, at the normal 240 top speed)...
+    public static let airStepsPerSpeed: Double = 0.092
+    /// ...never shorter or longer than these.
+    public static let minAirSteps = 8
+    public static let maxAirSteps = 30
+    /// Gravity in the air (units/s²): a 240 take-off peaks about 50 units up.
+    public static let airGravity: Double = 700
+    /// Boost for landing on the road.
+    public static let landingBoostSteps = 10
+    /// Butter slick: boost while on it and for this long after...
+    public static let butterBoostSteps = 10
+    /// ...but only this share of the grip while on it.
+    public static let butterGrip: Double = 0.75
+    /// Steak: chewy going, top speed capped at this share of the normal top speed (a Toaster Rocket ignores it)...
+    public static let steakSpeedFactor: Double = 0.6
+    /// ...slowing down at this rate (units/s²) when above it.
+    public static let steakDrag: Double = 420
+    /// Meatball bounce: share of the speed into it that bounces back as knockback, and speed lost head on.
+    public static let meatballBounce: Double = 0.9
+    public static let meatballSpeedLoss: Double = 0.45
+
+    /// Flight steps for a take-off at `speed`.
+    public static func flightSteps(speed: Double) -> Int {
+        guard speed.isFinite else { return minAirSteps }
+        return min(max(Int((speed * airStepsPerSpeed).rounded()), minAirSteps), maxAirSteps)
+    }
+
+    /// Height above the road of a kart with `left` of `total` flight steps to go, `partial` of a step later: a
+    /// parabola from the ramp's lip (the lip height eases away over the flight) back down to the road.
+    public static func airHeight(left: Int, total: Int, partial: Double = 0) -> Double {
+        guard total > 0, left > 0 else { return 0 }
+        let t = Double(total)
+        let e = min(max(Double(total - min(left, total)) + (partial.isFinite ? partial : 0), 0), t)
+        let dt = Racing.dt
+        return 0.5 * airGravity * dt * dt * e * (t - e) + CourseFeature.rampLip * (1 - e / t)
+    }
+
     // MARK: Hits and bumps
 
     /// Spin-out length after an item hit (0.8 s).
@@ -103,10 +200,16 @@ public enum RaceKart {
     /// Knockback never exceeds this (units/s).
     public static let maxPush: Double = 260
 
-    /// The car tuning for a kart in state `kart` (boosts raise the top speed, syrup cuts it, drifting turns
-    /// harder).
+    /// The car tuning for a kart in state `kart`: its build's top speed, acceleration and grip, boosts raise the
+    /// top speed (the same for every build), syrup cuts it, drifting turns harder.
     public static func params(for kart: KartState) -> CarParams {
         var p = RacePhysics.params
+        let build = kart.build
+        if build != .standard {
+            p.maxSpeed *= build.speedFactor
+            p.acceleration *= build.accelFactor
+            p.turnRate *= build.gripFactor
+        }
         if kart.rocket > 0 {
             p.maxSpeed = rocketSpeed
             p.acceleration = rocketAcceleration
@@ -238,6 +341,12 @@ public final class RaceCourse: Sendable {
     public let track: Track
     public let pads: [BoostPad]
     public let boxes: [ItemBoxSpot]
+    /// The kitchen set pieces this phone knows how to race on (unknown kinds from a newer host are left out).
+    public let features: [CourseFeature]
+    /// The ones karts can touch (ramps, butter, steaks, meatballs; hills are only scenery).
+    public let obstacles: [CourseFeature]
+    /// The bread loaf hills (scenery).
+    public let hills: [CourseFeature]
     /// The circuit this course was built from (nil for courses placed straight on a track).
     public let circuit: RaceCircuit?
 
@@ -255,6 +364,9 @@ public final class RaceCourse: Sendable {
         let pads = Self.placePads(track, rng: &rng)
         self.pads = pads
         self.boxes = Self.placeBoxes(track, avoiding: pads, rng: &rng)
+        self.features = []
+        self.obstacles = []
+        self.hills = []
         self.circuit = nil
     }
 
@@ -264,7 +376,47 @@ public final class RaceCourse: Sendable {
         self.track = track
         self.pads = []
         self.boxes = []
+        self.features = []
+        self.obstacles = []
+        self.hills = []
         self.circuit = nil
+    }
+
+    /// A course on `track` with exactly these set pieces (and no pads or boxes): for tests and tools.
+    public init(track: Track, features: [RaceFeature]) {
+        self.id = .classic(0)
+        self.track = track
+        self.pads = []
+        self.boxes = []
+        let placed = Self.place(features, on: track)
+        self.features = placed
+        self.obstacles = placed.filter { $0.kind != .hill }
+        self.hills = placed.filter { $0.kind == .hill }
+        self.circuit = nil
+    }
+
+    static func place(_ features: [RaceFeature], on track: Track) -> [CourseFeature] {
+        features.compactMap { f in
+            guard let kind = f.kind else { return nil }
+            let pose = track.pose(atDistance: f.distance, lateralOffset: kind == .hill ? 0 : f.lateral)
+            return CourseFeature(kind: kind, distance: f.distance, lateral: f.lateral, center: pose.position,
+                                 heading: pose.heading)
+        }
+    }
+
+    /// The road's height (bread loaf hills) at centreline distance `d`; 0 on a flat circuit.
+    public func roadHeight(atDistance d: Double) -> Double {
+        guard !hills.isEmpty else { return 0 }
+        let length = track.length
+        return hills.reduce(0) { $0 + $1.hillHeight(atDistance: d, lapLength: length) }
+    }
+
+    /// The height of whatever a grounded kart at `p` (centreline distance `d`) sits on: the road's hills plus a
+    /// spoon ramp's slope.
+    public func groundHeight(at p: Vec2, distance d: Double) -> Double {
+        var h = roadHeight(atDistance: d)
+        for f in obstacles where f.kind == .ramp { h += f.rampHeight(at: p) }
+        return h
     }
 
     /// The course exactly as `circuit` describes it: its road, and its pads and boxes where it puts them.
@@ -280,6 +432,10 @@ public final class RaceCourse: Sendable {
             ItemBoxSpot(distance: spot.distance, lateral: spot.lateral,
                         center: track.pose(atDistance: spot.distance, lateralOffset: spot.lateral).position)
         }
+        let placed = Self.place(circuit.features, on: track)
+        self.features = placed
+        self.obstacles = placed.filter { $0.kind != .hill }
+        self.hills = placed.filter { $0.kind == .hill }
         self.circuit = circuit
     }
 

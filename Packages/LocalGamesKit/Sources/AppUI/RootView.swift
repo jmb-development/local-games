@@ -15,7 +15,8 @@ public struct RootView: View {
         let store = UserDefaultsProfileStore()
         ProfileConfirmation.adoptExistingProfile(hasStoredProfile: store.load() != nil)
         _model = State(initialValue: AppModel(games: games, store: store,
-                                              computerRecords: UserDefaultsComputerRecordStore()))
+                                              computerRecords: UserDefaultsComputerRecordStore(),
+                                              preferences: .standard))
     }
 
     /// Creates the app UI around an existing model (previews, UI tests).
@@ -68,6 +69,8 @@ private struct RootContent: View {
         // which on the host ends the game for everyone. Cleared again when the session closes.
         .onChange(of: model.activeSession?.id, initial: true) { _, id in
             UIApplication.shared.isIdleTimerDisabled = id != nil
+            // Everything outside a running match is portrait; a game left in landscape never leaks back home.
+            if id == nil { OrientationController.shared.apply(.portrait) }
         }
     }
 }

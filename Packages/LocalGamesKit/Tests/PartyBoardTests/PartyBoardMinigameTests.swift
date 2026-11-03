@@ -383,6 +383,35 @@ final class PartyBoardMinigameTests: XCTestCase {
         XCTAssertEqual(final.bubbles.first { $0.player == t[2] }?.popped, true)
     }
 
+    func testBubbleSlipOfTheFingerDoesNotEndYourTurn() throws {
+        var t = Table(players: 2)
+        t.forceMinigame(.bubbleGum)
+        let g = try XCTUnwrap(t.game(BubbleGum.self))
+        XCTAssertLessThan(BubbleGum.minHold, g.wobbleAt, "never blocks a real bubble")
+        t.advance(0.5)
+        XCTAssertThrowsError(try t.send(.mark(0, t: 0), as: t[0]), "a 0 s hold is a slip")
+        XCTAssertThrowsError(try t.send(.mark(0, t: BubbleGum.minHold - 0.05), as: t[0]))
+        XCTAssertNil(t.game(BubbleGum.self)?.holds[t[0]], "nothing banked")
+        XCTAssertEqual(t.privateView(t[0]).mini?.done, false, "still my turn: press again")
+        t.advance(2)
+        try t.send(.mark(0, t: 1.2), as: t[0])
+        XCTAssertEqual(t.game(BubbleGum.self)?.holds[t[0]], 1.2)
+        XCTAssertThrowsError(try t.send(.mark(0, t: 1.5), as: t[0]), "one bubble")
+    }
+
+    func testBubblePressDuringTheIntroIsRefusedNotBanked() throws {
+        var t = Table(players: 2)
+        try t.playToMinigame()
+        t.state.mini = MiniState(kind: .bubbleGum, players: t.state.active, rng: &t.state.rng)
+        XCTAssertEqual(t.state.phase, .miniIntro)
+        XCTAssertThrowsError(try t.send(.mark(0, t: 1), as: t[0]), "wait for GO")
+        t.advance(until: { $0.phase == .miniPlay }, limit: 10)
+        XCTAssertNil(t.game(BubbleGum.self)?.holds[t[0]], "the early press didn't use up the bubble")
+        t.advance(1)
+        try t.send(.mark(0, t: 0.8), as: t[0])
+        XCTAssertEqual(t.game(BubbleGum.self)?.holds[t[0]], 0.8)
+    }
+
     // MARK: All games
 
     func testEveryMinigameFinishesOnItsClockWithIdlePlayers() {
@@ -402,6 +431,6 @@ final class PartyBoardMinigameTests: XCTestCase {
             XCTAssertFalse(kind.symbol.isEmpty)
         }
         XCTAssertGreaterThanOrEqual(MinigameKind.allCases.count, 8)
-        XCTAssertEqual(Set(MinigameKind.allCases.map(\.style)).count, 4, "action, timing, thinking and mashing")
+        XCTAssertEqual(Set(MinigameKind.allCases.map(\.style)).count, 5, "action, timing, thinking, mashing, dexterity")
     }
 }

@@ -21,12 +21,15 @@ import RealtimeKit
 /// - **Karting.** Throttle is scaled to the kart's current top speed, so boosts are used on straights and still
 ///   braked off for corners. From skill 0.4 the bot holds the brake at the end of the countdown and lets go just
 ///   after "GO" (quicker the more skilled it is, always inside the window) for a rocket start; from 0.5 it drifts
-///   through long corners (flicking past the drift threshold, holding the drift while the bend
-///   lasts, straightening up for the mini-boost). Items: from skill 0.4 it waits for the right moment (speed items
+///   through long corners exactly as a person does (holding Drift as it turns in, steering the slide while the
+///   bend lasts, letting go of Drift for the mini-boost as it opens out). Items: from skill 0.4 it waits for the right moment (speed items
 ///   on a clear run, the shield when a cork or syrup is coming or a marble is ahead, a marble when a kart is close
 ///   behind, a cork when one is in range ahead, syrup when not leading); below that it uses whatever it has after
 ///   a moment. From skill 0.3 it steers round marbles like slow traffic. A "use item" press is counted into its
 ///   inputs exactly like a phone's.
+/// - **The kitchen.** From skill 0.3 it steers round steaks and meatballs like slow traffic; from 0.4 it lines up
+///   on spoon ramps when it is going fast enough to fly (and then jumps a steak lying in the landing zone instead
+///   of steering round it). In the air its controls do nothing, exactly as for a person.
 /// - **Knowing the human's pace.** With laps learned in earlier races (`known`, `RacingHabits`), the bot also aims
 ///   its own pace at the person's expected pace on a circuit this twisty: a little slower than them at low skill, a
 ///   little faster at high skill, by at most 10% either way, and only as much as the laps seen make it sure.
@@ -55,7 +58,7 @@ public struct RacingBot: GameBot {
     // Driving memory
     private var segment: Int?
     /// The circuit and its racing line, looked up once per race instead of every tick.
-    private var course: (id: RaceTrackID, track: Track, line: RaceLine)?
+    private var course: (id: RaceTrackID, track: Track, line: RaceLine, obstacles: [CourseFeature])?
     private var goTime: TimeInterval?
     private let startDelay: TimeInterval
     /// How long after "GO" a rocket-starting bot lets go of the brake (well inside `RaceKart.launchWindowSteps`,
@@ -80,6 +83,8 @@ public struct RacingBot: GameBot {
     private var itemPatience: TimeInterval = 0
     /// Ticks in a row the pursuit steering has asked for a firm turn one way (signed).
     private var turnTicks = 0
+    /// The Drift button is held.
+    private var driftHeld = false
 
     private enum Mistake: Sendable {
         /// Ease off the throttle until `until`.
@@ -129,19 +134,30 @@ public struct RacingBot: GameBot {
     var rocketStarts: Bool { skill.level >= 0.4 }
     /// Skilled bots wait for the right moment to use an item; others use it soon, wherever they are.
     var usesItemsWisely: Bool { skill.level >= 0.4 }
-    /// Bots that see marbles steer round them.
+    /// Bots that see marbles steer round them (and round steaks and meatballs).
     var avoidsMarbles: Bool { skill.level >= 0.3 }
+    /// Bots that line up on spoon ramps to fly.
+    var takesRamps: Bool { skill.level >= 0.4 }
+    /// Fast enough at a ramp to fly clean over a steak in its landing zone.
+    static let steakJumpSpeed: Double = 200
 
     // MARK: Driving
 
     public mutating func act(_ ctx: BotContext<Racing>) -> BotDecision<Racing.Action> {
         let view = ctx.publicView
-        guard view.phase != .finished, let car = view.car(me), car.finishTime == nil else { return .wait }
+        guard view.phase == .countdown || view.phase == .racing else {
+            // Picking the race, or the cup standings between races: people decide, the bot just gets ready for
+            // the next start.
+            if view.phase != .finished { resetForNextRace() }
+            return .wait
+        }
+        guard let car = view.car(me), car.finishTime == nil else { return .wait }
         let now = ctx.now
         _ = prepareCourse(view.trackID)   // during the countdown, so a new circuit's line is ready at "GO"
         guard view.phase == .racing else {
             // Hands off during the countdown (holding the brake near the end for a rocket start).
             let brake = rocketStarts && view.countdown <= 1.5
+            driftHeld = false
             return send(CarInput(steer: 0, throttle: brake ? -1 : 0), at: now)
         }
         if goTime == nil { goTime = now }
@@ -252,7 +268,8 @@ public struct RacingBot: GameBot {
             steer = alpha > 0 ? 1 : -1
         } else {
             let curvature = 2 * sin(alpha) / max(toTarget.length, 1)
-            steer = curvature * max(forwardSpeed, params.fullTurnSpeed) / params.turnRate
+            steer = curvature * max(forwardSpeed, params.fullTurnSpeed)
+                / RacePhysics.turnRate(atSpeed: forwardSpeed, kart: car.kart)
         }
         steer = CarInput.clampAxis(steer)
 
@@ -261,10 +278,17 @@ public struct RacingBot: GameBot {
         if steerHistory.count > reactionTicks + 1 { steerHistory.removeFirst(steerHistory.count - reactionTicks - 1) }
         let delayed = steerHistory.first ?? steer
         steerOut += (delayed - steerOut) * skill.scaled(weakest: 0.5, strongest: 1)
-        let steerCommand = drifts ? driftSteer(steerOut, car: car, track: track, at: s) : steerOut
+        let steerCommand: Double
+        if drifts {
+            (steerCommand, driftHeld) = driftSteer(steerOut, car: car, track: track, at: s)
+        } else {
+            steerCommand = steerOut
+            driftHeld = false
+        }
 
         // Stuck: back out, turning the nose toward the target (reversing inverts the steering).
         if let until = reverseUntil {
+            driftHeld = false
             if now < until { return CarInput(steer: reverseSteer, throttle: -1) }
             reverseUntil = nil
             slowSince = now
@@ -275,6 +299,7 @@ public struct RacingBot: GameBot {
                     reverseUntil = now + 0.6 + Double.random(in: 0...0.4, using: &rng)
                     reverseSteer = alpha >= 0 ? -1 : 1
                     slowSince = nil
+                    driftHeld = false
                     return CarInput(steer: reverseSteer, throttle: -1)
                 }
             } else {
@@ -286,7 +311,8 @@ public struct RacingBot: GameBot {
 
         // Throttle toward the target speed.
         let band = rubberBand(car, view: view, lapLength: line.length) * paceScale
-        var corner = min(1, cornerFraction * band)
+        // Its kart's grip moves its corner speeds with it (a grippy build carries more speed through bends).
+        var corner = min(1, cornerFraction * band) * car.kartBuild.gripFactor
         if case .lateBrake = mistake { corner *= 1.3 }
         let anticipate = s + forwardSpeed * dt * 3
         // A boost raises the top speed for a moment: the same throttle share then means more speed, so aim at the
@@ -305,11 +331,12 @@ public struct RacingBot: GameBot {
         return CarInput(steer: steerCommand, throttle: throttle)
     }
 
-    /// Drifting through long corners: when the road ahead keeps turning one way for a good while and the bot is
-    /// already turning firmly that way at speed, it flicks the wheel past the drift threshold to start a drift,
-    /// keeps the steering over to that side while the corner lasts, and straightens up as it ends (letting go for
-    /// the mini-boost).
-    private mutating func driftSteer(_ steer: Double, car: Racing.CarView, track: Track, at s: Double) -> Double {
+    /// Drifting through long corners, with the Drift button like a person: when the road ahead keeps turning one
+    /// way for a good while and the bot is already turning firmly that way at speed, it holds Drift and turns in
+    /// to start the slide, steers the slide (the drift's own steering, `RaceKart.steerForDrift`) while the corner
+    /// lasts, and lets go of Drift as it opens out for the mini-boost. Returns the steering and the Drift button.
+    private mutating func driftSteer(_ steer: Double, car: Racing.CarView, track: Track,
+                                     at s: Double) -> (steer: Double, drift: Bool) {
         let side = steer > 0 ? 1 : (steer < 0 ? -1 : 0)
         if abs(steer) >= 0.18 && side != 0 && (turnTicks == 0 || (turnTicks > 0) == (side > 0)) {
             turnTicks += side
@@ -321,35 +348,54 @@ public struct RacingBot: GameBot {
                                                 to: track.heading(atDistance: s + ahead))
         let kart = car.kart
         if kart.driftSide != 0 {
-            // Keep it going while the corner does; straighten up as it opens out.
+            // Keep it going while the corner does; let go as it opens out.
             let cornerGoesOn = abs(bend) > 0.25 && (bend > 0) == (kart.driftSide > 0)
-            if side == kart.driftSide && abs(steer) >= 0.1 && cornerGoesOn {
-                return Double(kart.driftSide) * max(abs(steer), RaceKart.driftHoldSteer + 0.03)
+            if cornerGoesOn && (car.spin ?? 0) == 0 {
+                return (RaceKart.steerForDrift(wanted: steer, side: kart.driftSide), true)
             }
-            return abs(steer) < RaceKart.driftHoldSteer ? steer : 0
+            return (steer, false)
         }
         let longCorner = abs(bend) > 0.6 && (bend > 0) == (side > 0)
         if longCorner && abs(turnTicks) >= 3 && car.speed >= RaceKart.driftMinSpeed + 10 && (car.spin ?? 0) == 0 {
-            return Double(side) * max(abs(steer), RaceKart.driftStartSteer + 0.02)
+            // Turn in firmly with Drift held: the slide starts on the host this step or the next.
+            return (Double(side) * max(abs(steer), RaceKart.driftStartSteer + 0.05), true)
         }
-        return steer
+        return (steer, false)
     }
 
     /// The circuit and its racing line, looked up once per race.
     private mutating func prepareCourse(_ id: RaceTrackID) -> (track: Track, line: RaceLine) {
         if let course, course.id == id { return (course.track, course.line) }
-        let fresh = (id: id, track: RaceTracks.track(id), line: RaceLine.line(id))
+        let fresh = (id: id, track: RaceTracks.track(id), line: RaceLine.line(id),
+                     obstacles: RaceCourse.course(id).obstacles)
         course = fresh
         segment = nil
         paceScale = Self.paceScale(skill: skill, known: known, bucket: RaceDifficultyBucket(RaceTracks.info(id).stats))
         return (fresh.track, fresh.line)
     }
 
+    /// Forgets everything about the last race (start, line position, mistakes, stuck timers, item timing), so the
+    /// next race of a cup starts afresh. Input numbering and the item press count carry on, like a phone's.
+    private mutating func resetForNextRace() {
+        goTime = nil
+        segment = nil
+        steerHistory = []
+        steerOut = 0
+        dodge = 0
+        mistake = nil
+        slowSince = nil
+        reverseUntil = nil
+        itemSince = nil
+        turnTicks = 0
+        driftHeld = false
+    }
+
     /// Sends `input` when it changed or the heartbeat is due, numbered like a phone's inputs.
     private mutating func send(_ input: CarInput, at now: TimeInterval) -> BotDecision<Racing.Action> {
-        guard sender.shouldSend(input, uses: uses, at: now) else { return .wait }
+        guard sender.shouldSend(input, uses: uses, drift: driftHeld, at: now) else { return .wait }
         seq += 1
-        return .play(.input(steer: input.steer, throttle: input.throttle, seq: seq, uses: uses > 0 ? uses : nil))
+        return .play(.input(steer: input.steer, throttle: input.throttle, seq: seq, uses: uses > 0 ? uses : nil,
+                            drift: driftHeld ? true : nil))
     }
 
     private mutating func updateWander(now: TimeInterval) {
@@ -379,26 +425,55 @@ public struct RacingBot: GameBot {
         var desired = 0.0
         var nearest = Double.infinity
         // Karts ahead, and (for bots that look out for them) marbles lying on the road, which never move.
-        var obstacles: [(position: Vec2, speed: Double, heading: Double)] = []
-        for other in view.cars where other.id != me && other.finishTime == nil {
-            obstacles.append((other.position, other.speed, other.heading))
+        // Karts ahead, and (for bots that look out for them) marbles lying on the road, which never move, and the
+        // steaks and meatballs. `half` is how far each reaches across the road, `long` how far along it.
+        var obstacles: [(position: Vec2, speed: Double, heading: Double, half: Double, long: Double)] = []
+        for other in view.cars where other.id != me && other.finishTime == nil && (other.air ?? 0) == 0 {
+            obstacles.append((other.position, other.speed, other.heading, 11, 0))
+        }
+        let kitchen = course?.obstacles ?? []
+        let ramps = kitchen.filter { $0.kind == .ramp }
+        let flying = (car.air ?? 0) > 0
+        // A ramp to line up on: close ahead, and only when going fast enough to fly.
+        var ramp: CourseFeature?
+        if takesRamps && !flying && car.speed >= RaceKart.rampMinSpeed + 60 {
+            ramp = ramps.first { f in
+                let ahead = (f.center - car.position).dot(forward)
+                return ahead > 40 && ahead < 320 && Vec2(angle: f.heading).dot(forward) > 0.8
+            }
         }
         if avoidsMarbles {
-            for trap in view.traps ?? [] { obstacles.append((trap.position, 0, car.heading)) }
+            for trap in view.traps ?? [] { obstacles.append((trap.position, 0, car.heading, 11, 0)) }
+            for f in kitchen where f.kind == .steak || f.kind == .meatball {
+                // A steak in the landing zone of the ramp being taken at speed is flown over, not steered round.
+                if f.kind == .steak, (ramp != nil || flying), car.speed >= Self.steakJumpSpeed,
+                   ramps.contains(where: { abs($0.lateral - f.lateral) < 1 && f.center.distance(to: $0.center) < 200 }) {
+                    continue
+                }
+                let size = f.halfSize
+                obstacles.append((f.center, 0, f.heading, size.width, size.length))
+            }
         }
+        let edge = RaceTracks.halfWidth - RaceLine.edgeMargin
         for other in obstacles {
             let rel = other.position - car.position
             let ahead = rel.dot(forward)
             let side = rel.dot(right)
             let closing = car.speed - other.speed * cos(AngleMath.shortestDifference(from: car.heading, to: other.heading))
-            let range = (70 + max(0, closing) * 0.6) * sight
-            guard ahead > 0, ahead < range, abs(side) < 28, closing > -5, ahead < nearest else { continue }
+            let range = (70 + max(0, closing) * 0.6) * sight + other.long
+            guard ahead > -other.long, ahead < range, abs(side) < other.half + 17, closing > -5,
+                  ahead < nearest else { continue }
             nearest = ahead
             let theirs = myLateral + side
-            let edge = RaceTracks.halfWidth - RaceLine.edgeMargin
-            var pass = theirs >= 0 ? theirs - 40 : theirs + 40
-            if abs(pass) > edge { pass = theirs >= 0 ? theirs + 40 : theirs - 40 }
+            let clear = other.half + 29
+            var pass = theirs >= 0 ? theirs - clear : theirs + clear
+            if abs(pass) > edge { pass = theirs >= 0 ? theirs + clear : theirs - clear }
             desired = min(max(pass, -edge), edge) - baseLateral
+        }
+        if !nearest.isFinite, let ramp {
+            // Nothing in the way: aim the middle of the kart at the middle of the ramp.
+            desired = min(max(ramp.lateral, -edge), edge) - baseLateral
+            nearest = (ramp.center - car.position).dot(forward)
         }
         dodge += (desired - dodge) * (nearest.isFinite ? 0.15 : 0.05)
     }
@@ -417,8 +492,10 @@ public struct RacingBot: GameBot {
     // MARK: Pace
 
     /// Typical lap pace (ideal lap time / lap time) of a bot at each skill level 0, 0.25, 0.5, 0.75 and 1, measured
-    /// on the classic circuits in solo races (`RacingLearningTests` re-measures it).
-    static let paceBySkill: [Double] = [0.47, 0.6, 0.73, 0.85, 0.99]
+    /// on the classic circuits in solo races, each bot in its own kart (`RacingLearningTests` re-measures it). Was
+    /// [0.47, 0.6, 0.73, 0.85, 0.99] before drifting needed the Drift button (skilled bots now drift only where it
+    /// pays, and get a tighter slide for it).
+    static let paceBySkill: [Double] = [0.48, 0.61, 0.74, 0.88, 1.02]
 
     /// A bot's typical pace at `level`, interpolated from `paceBySkill`.
     public static func typicalPace(level: Double) -> Double {

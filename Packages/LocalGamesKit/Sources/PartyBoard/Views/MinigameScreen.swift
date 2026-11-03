@@ -13,6 +13,7 @@ struct MinigameScreen: View {
     @State private var clock = MiniClock(start: MiniClock.uptime())
     /// The clock was estimated mid-game; re-anchor it when `secs` next changes.
     @State private var calibrating = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         let view = context.publicView
@@ -22,6 +23,8 @@ struct MinigameScreen: View {
                 case .miniIntro:
                     MinigameIntroCard(kind: panel.kind, number: panel.seq, secs: view.secs ?? 0)
                         .padding(16)
+                        // Landscape: clear of the app's Leave capsule in the top-leading corner.
+                        .padding(.top, verticalSizeClass == .compact ? GameChrome.landscapeCorner.height - 16 : 0)
                 case .miniPlay:
                     play(panel)
                 case .miniResults:
@@ -92,6 +95,16 @@ struct MinigameScreen: View {
             WhiskRaceView(view: v, players: context.players, me: context.me, clock: clock, send: send)
         case let .bubbleGum(v)?:
             BubbleGumView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
+        case let .noodleTug(v)?:
+            NoodleTugView(view: v, players: context.players, me: context.me, clock: clock, send: send)
+        case let .cookieFlick(v)?:
+            CookieFlickView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
+        case let .icingTrace(v)?:
+            IcingTraceView(view: v, mine: mine, players: context.players, me: context.me, send: send)
+        case let .popcornPop(v)?:
+            PopcornPopView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
+        case let .spiceRack(v)?:
+            SpiceRackView(view: v, mine: mine, players: context.players, me: context.me, clock: clock, send: send)
         case nil:
             ProgressView().controlSize(.large)
         }
@@ -106,46 +119,19 @@ struct MinigameIntroCard: View {
     @State private var appeared = false
     @State private var wiggle = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Compact height (a phone held sideways): the card lays out side by side.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
         let tint = Color(paletteIndex: kind.paletteIndex)
         let ink = Color.readableText(onPaletteIndex: kind.paletteIndex)
-        VStack(spacing: 18) {
-            Text("MINIGAME \(number)")
-                .font(.headline.weight(.heavy))
-                .tracking(3)
-                .foregroundStyle(ink.opacity(0.85))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(ink.opacity(0.15), in: .capsule)
-            Image(systemName: kind.symbol)
-                .font(.system(size: 104, weight: .bold))
-                .foregroundStyle(ink)
-                .scaleEffect(appeared ? 1 : 0.3)
-                .rotationEffect(.degrees(wiggle ? 7 : -7))
-                .accessibilityHidden(true)
-            Text(kind.title)
-                .font(.system(size: 44, weight: .black))
-                .foregroundStyle(ink)
-                .minimumScaleFactor(0.6)
-                .lineLimit(1)
-            Text(kind.howTo)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(ink.opacity(0.92))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            if secs > 0 && secs <= 3 {
-                Text("\(secs)")
-                    .font(.system(size: 64, weight: .black))
-                    .foregroundStyle(ink)
-                    .contentTransition(.numericText(countsDown: true))
-                    .transition(.scale.combined(with: .opacity))
-            }
+        Group {
+            if verticalSizeClass == .compact { wide(ink: ink) } else { tall(ink: ink) }
         }
         .fontDesign(.rounded)
         .padding(.horizontal, 24)
-        .padding(.vertical, 36)
-        .frame(maxWidth: 640)
+        .padding(.vertical, verticalSizeClass == .compact ? 18 : 36)
+        .frame(maxWidth: verticalSizeClass == .compact ? 720 : 640)
         .background {
             RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
                 .fill(tint.gradient)
@@ -163,6 +149,89 @@ struct MinigameIntroCard: View {
             withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { appeared = true }
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { wiggle = true }
+        }
+    }
+
+    /// Sideways: the symbol on the left, the name, how to play and the 3-2-1 on the right.
+    private func wide(ink: Color) -> some View {
+        HStack(spacing: 24) {
+            VStack(spacing: 12) {
+                badge(ink: ink)
+                symbol(ink: ink, size: 76)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(kind.title)
+                    .font(.system(size: 36, weight: .black))
+                    .foregroundStyle(ink)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                Text(kind.howTo)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(ink.opacity(0.92))
+                    .fixedSize(horizontal: false, vertical: true)
+                if secs > 0 && secs <= 3 {
+                    HStack(spacing: 14) {
+                        Text("\(secs)")
+                            .font(.system(size: 52, weight: .black))
+                            .foregroundStyle(ink)
+                            .contentTransition(.numericText(countsDown: true))
+                        Text("Hands off until GO!")
+                            .font(.headline.weight(.heavy))
+                            .foregroundStyle(ink.opacity(0.85))
+                    }
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func badge(ink: Color) -> some View {
+        Text("MINIGAME \(number)")
+            .font(.headline.weight(.heavy))
+            .tracking(3)
+            .foregroundStyle(ink.opacity(0.85))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(ink.opacity(0.15), in: .capsule)
+            .fixedSize()
+    }
+
+    private func symbol(ink: Color, size: CGFloat) -> some View {
+        Image(systemName: kind.symbol)
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(ink)
+            .scaleEffect(appeared ? 1 : 0.3)
+            .rotationEffect(.degrees(wiggle ? 7 : -7))
+            .accessibilityHidden(true)
+    }
+
+    private func tall(ink: Color) -> some View {
+        VStack(spacing: 18) {
+            badge(ink: ink)
+            symbol(ink: ink, size: 104)
+            Text(kind.title)
+                .font(.system(size: 44, weight: .black))
+                .foregroundStyle(ink)
+                .minimumScaleFactor(0.6)
+                .lineLimit(1)
+            Text(kind.howTo)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(ink.opacity(0.92))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if secs > 0 && secs <= 3 {
+                Text("\(secs)")
+                    .font(.system(size: 64, weight: .black))
+                    .foregroundStyle(ink)
+                    .contentTransition(.numericText(countsDown: true))
+                    .transition(.scale.combined(with: .opacity))
+                // A finger already down when the game appears isn't picked up by it: say so up front.
+                Text("Hands off until GO!")
+                    .font(.headline.weight(.heavy))
+                    .foregroundStyle(ink.opacity(0.85))
+                    .transition(.opacity)
+            }
         }
     }
 }

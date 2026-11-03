@@ -13,8 +13,13 @@ import RealtimeKit
 /// - Timing games: aims at the right moment with a normal error (Pancake 0.45 → 0.04 s, Egg Timer 0.9 → 0.08 s,
 ///   Ice Cube 0.12 → 0.012 s).
 /// - Thinking games: answers right with a probability and speed that rise with skill.
-/// - Mashing: taps 5.5 → 12.5 times a second; Bubble Trouble lets go 0.8 s (level 0) to 0.26 s (expert) after
-///   the wobble starts.
+/// - Mashing: taps 5.5 → 12.5 times a second (Whisk Race, Noodle Tug); Bubble Trouble lets go 0.8 s (level 0)
+///   to 0.26 s (expert) after the wobble starts.
+/// - Cookie Flick: aims each cookie at the plate with an error of 0.09 → 0.012 (a fraction of a full flick).
+/// - Icing Trace: pipes along the line with a hand wobble of 0.06 → 0.012 of the cake, weak bots stopping short.
+/// - Popcorn Pop: reacts 0.65 → 0.3 s after a pop, misses some (25 % → 2 %) and taps burnt ones by mistake
+///   (30 % → 2 %).
+/// - Spice Rack: remembers about 4 → 8 jars (with a little day-to-day wobble) and taps 0.6 → 0.3 s apart.
 struct MiniMemory: Sendable {
     var seq = 0
     var seenAt: TimeInterval = 0
@@ -36,7 +41,7 @@ struct MiniMemory: Sendable {
     var hold = 0.0
     var lastTapSend: TimeInterval = -10
 
-    enum Kind: Sendable { case mark(Int), answer(Int), taps }
+    enum Kind: Sendable { case mark(Int), answer(Int), taps, fling(Int, Vec2), trace([Int]) }
 
     struct Scheduled: Sendable {
         var at: TimeInterval
@@ -66,11 +71,13 @@ extension PartyBoardBot {
         case let .crumbGrab(v): return steer(now: now) { bot in bot.crumbGrabAim(v) }
         case let .plateShove(v): return plateShove(v, now: now)
         case let .peaDodge(v): return steer(now: now) { bot in bot.peaDodgeAim(v, now: now) }
-        case .whiskRace:
-            guard t <= WhiskRace.seconds, now - mini.lastTapSend >= WhiskRace.batchInterval else { return .wait }
+        case .whiskRace, .noodleTug:
+            let seconds = view.isNoodleTug ? NoodleTug.seconds : WhiskRace.seconds
+            guard t <= seconds, now - mini.lastTapSend >= WhiskRace.batchInterval else { return .wait }
             mini.lastTapSend = now
             return .play(.taps(Int(mini.tapRate * t)))
-        case .pancakeFlip, .eggTimer, .iceCubeCurl, .sprinkleCount, .shoppingList, .bubbleGum:
+        case .pancakeFlip, .eggTimer, .iceCubeCurl, .sprinkleCount, .shoppingList, .bubbleGum, .cookieFlick,
+             .icingTrace, .popcornPop, .spiceRack:
             return runSchedule(t: t, ctx)
         }
     }
@@ -124,8 +131,16 @@ extension PartyBoardBot {
             let hold = min(release, BubbleGum.maxHold(wobbleAt: v.wobbleAt))
             plan.append(.init(at: press + hold, kind: .mark(0)))
             mini.hold = hold
-        case .whiskRace:
+        case .whiskRace, .noodleTug:
             mini.tapRate = max(1, MiniMath.gaussian(&rng, mean: skill.scaled(weakest: 5.5, strongest: 12.5), sd: 0.6))
+        case let .cookieFlick(v):
+            plan = planCookieFlick(v)
+        case let .icingTrace(v):
+            plan = planIcingTrace(v)
+        case let .popcornPop(v):
+            plan = planPopcorn(v)
+        case let .spiceRack(v):
+            plan = planSpiceRack(v)
         case .crumbGrab, .plateShove, .peaDodge:
             break
         }
@@ -153,11 +168,99 @@ extension PartyBoardBot {
                 } else {
                     out.append(.answer(i, t: next.at))
                 }
+            case let .fling(i, v):
+                out.append(.fling(i, x: v.x, y: v.y))
+            case let .trace(points):
+                out.append(.trace(points))
             case .taps:
                 break
             }
         }
         return out.isEmpty ? .wait : BotDecision(actions: out)
+    }
+
+    // MARK: - New minigames
+
+    mutating func planCookieFlick(_ v: CookieFlick.View) -> [MiniMemory.Scheduled] {
+        let target = Vec2(Double(v.tx) / 10, Double(v.ty) / 10)
+        let ideal = (target - CookieFlick.start) / CookieFlick.maxTravel
+        let sd = skill.scaled(weakest: 0.09, strongest: 0.012)
+        var plan: [MiniMemory.Scheduled] = []
+        var at = skill.scaled(weakest: 2.2, strongest: 1.2)
+        for k in 0..<CookieFlick.cookies {
+            // Later cookies are a little better aimed (the first one showed how far a pull goes).
+            let learn = k == 0 ? 1.0 : 0.8
+            var flick = ideal + Vec2(MiniMath.gaussian(&rng, sd: sd * 0.6 * learn), MiniMath.gaussian(&rng, sd: sd * learn))
+            if flick.length < 0.05 { flick = ideal }
+            plan.append(.init(at: at, kind: .fling(k, flick.clamped(length: 1))))
+            at += max(0.8, MiniMath.gaussian(&rng, mean: skill.scaled(weakest: 3.0, strongest: 1.8), sd: 0.3))
+        }
+        return plan
+    }
+
+    mutating func planIcingTrace(_ v: IcingTrace.View) -> [MiniMemory.Scheduled] {
+        let line = IcingTrace.resample(v.points, count: 40)
+        let sd = skill.scaled(weakest: 0.06, strongest: 0.012)
+        var plan: [MiniMemory.Scheduled] = []
+        var at = skill.scaled(weakest: 2.0, strongest: 1.0)
+        for _ in 0..<IcingTrace.tries {
+            // Weak bots sometimes lift their finger before the end of the line.
+            let reach = skill.blunders(&rng, weakest: 0.5, strongest: 0.02) ? 0.6 + 0.3 * Double.random(in: 0...1, using: &rng) : 1
+            let used = max(2, Int(Double(line.count) * reach))
+            var drift = Vec2(MiniMath.gaussian(&rng, sd: sd), MiniMath.gaussian(&rng, sd: sd))
+            var flat: [Int] = []
+            for p in line.prefix(used) {
+                drift = drift * 0.7 + Vec2(MiniMath.gaussian(&rng, sd: sd * 0.5), MiniMath.gaussian(&rng, sd: sd * 0.5))
+                let q = p + drift
+                flat += [Int((min(1.1, max(-0.1, q.x)) * 100).rounded()), Int((min(1.1, max(-0.1, q.y)) * 100).rounded())]
+            }
+            plan.append(.init(at: at, kind: .trace(flat)))
+            at += max(1.5, MiniMath.gaussian(&rng, mean: 3.5, sd: 0.5))
+            if at > IcingTrace.seconds - 0.3 { break }
+        }
+        return plan
+    }
+
+    mutating func planPopcorn(_ v: PopcornPop.View) -> [MiniMemory.Scheduled] {
+        var plan: [MiniMemory.Scheduled] = []
+        let reaction = skill.scaled(weakest: 0.65, strongest: 0.3)
+        for (i, pop) in v.pops.enumerated() {
+            if pop.burnt {
+                guard skill.blunders(&rng, weakest: 0.3, strongest: 0.02) else { continue }
+            } else if skill.blunders(&rng, weakest: 0.25, strongest: 0.02) {
+                continue
+            }
+            let delay = max(0.15, MiniMath.gaussian(&rng, mean: reaction, sd: 0.08))
+            guard delay < pop.life else { continue }   // too slow: it dropped back
+            plan.append(.init(at: pop.at + delay, kind: .answer(i)))
+        }
+        return plan
+    }
+
+    mutating func planSpiceRack(_ v: SpiceRack.View) -> [MiniMemory.Scheduled] {
+        var plan: [MiniMemory.Scheduled] = []
+        let span = skill.scaled(weakest: 4, strongest: 8) + MiniMath.gaussian(&rng, sd: 0.7)
+        let gap = skill.scaled(weakest: 0.6, strongest: 0.3)
+        var t = 0.0
+        var length = SpiceRack.startLength
+        while length <= min(SpiceRack.maxLength, v.sequence.count) {
+            t += SpiceRack.showDuration(length: length)
+            // Past its memory span the bot usually slips somewhere in the sequence.
+            let slipAt: Int? = Double(length) > span && Double.random(in: 0..<1, using: &rng) < 0.75
+                ? rng.int(in: 0...(length - 1)) : nil
+            for i in 0..<length {
+                t += max(0.15, MiniMath.gaussian(&rng, mean: gap, sd: 0.06))
+                guard t < SpiceRack.seconds - 0.2 else { return plan }
+                if i == slipAt {
+                    plan.append(.init(at: t, kind: .answer((v.sequence[i] + 1 + rng.int(in: 0...2)) % SpiceRack.jars)))
+                    return plan
+                }
+                plan.append(.init(at: t, kind: .answer(v.sequence[i])))
+            }
+            t += SpiceRack.pause
+            length += 1
+        }
+        return plan
     }
 
     /// The next shelf cell to tap: a remembered list item, or (weak memory) a decoy.
@@ -296,4 +399,8 @@ extension PartyBoardBot {
         }
         return push
     }
+}
+
+extension MiniView {
+    var isNoodleTug: Bool { if case .noodleTug = self { return true } else { return false } }
 }

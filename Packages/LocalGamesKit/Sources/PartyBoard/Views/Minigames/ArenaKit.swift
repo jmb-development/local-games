@@ -48,34 +48,146 @@ struct ArenaPiece: View {
     }
 }
 
-/// The bottom controls of a real-time game: the stick, and an optional action button.
+/// A real-time minigame's whole screen, laid out from the real geometry (the window animates as it turns).
+/// Landscape (how these games are played): the square arena centred and as tall as the screen, the stick resting
+/// in the left rail (under the app's Leave capsule) and, in the right rail, the game's status pill on top and the
+/// action button (if any) at the bottom. Portrait (only while turning): status, arena, then the controls strip.
+struct ArenaStage<Info: View, Arena: View>: View {
+    let tint: Color
+    let send: (PartyBoard.Action) -> Void
+    var actionTitle: String?
+    var actionSymbol = "bolt.fill"
+    var onAction: (() -> Void)?
+    /// Stick and button dimmed and inert (I'm out).
+    var controlsDisabled = false
+    @ViewBuilder let info: () -> Info
+    /// The arena drawn into a square of the given side.
+    @ViewBuilder let arena: (CGFloat) -> Arena
+    /// One sender for both layouts, so its sequence numbers keep rising if the layout flips mid-game (the host
+    /// ignores a stick older than the last one).
+    @State private var sender = StickSender()
+
+    var body: some View {
+        GeometryReader { geo in
+            if ArenaLandscapeLayout.isWide(width: Double(geo.size.width), height: Double(geo.size.height)) {
+                landscape(geo.size)
+            } else {
+                portrait
+            }
+        }
+    }
+
+    private func landscape(_ size: CGSize) -> some View {
+        let layout = ArenaLandscapeLayout(width: Double(size.width), height: Double(size.height))
+        let rail = CGFloat(layout.rail)
+        let side = CGFloat(layout.side)
+        return ZStack {
+            arena(side)
+                .frame(width: side, height: side)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 0) {
+                StickPad(tint: tint, sender: sender, send: send)
+                    .padding(.top, GameChrome.landscapeCorner.height)
+                    .frame(width: rail)
+                    .disabled(controlsDisabled)
+                    .opacity(controlsDisabled ? 0.5 : 1)
+                Spacer(minLength: 0)
+                VStack(spacing: 12) {
+                    info()
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: rail - 12)
+                        .padding(.top, 52)   // under the minigame clock in the top-trailing corner
+                    Spacer(minLength: 0)
+                    if let actionTitle, let onAction {
+                        ArenaActionButton(title: actionTitle, symbol: actionSymbol, tint: tint, action: onAction)
+                            .disabled(controlsDisabled)
+                            .padding(.bottom, 14)
+                    }
+                }
+                .frame(width: rail)
+            }
+        }
+    }
+
+    private var portrait: some View {
+        VStack(spacing: 12) {
+            info()
+            GeometryReader { geo in
+                let side = min(geo.size.width, geo.size.height)
+                arena(side)
+                    .frame(width: side, height: side)
+                    .position(x: geo.size.width / 2, y: geo.size.height / 2)
+            }
+            .padding(.horizontal, 12)
+            ArenaControls(tint: tint, send: send, actionTitle: actionTitle, actionSymbol: actionSymbol,
+                          onAction: onAction, sharedSender: sender)
+                .disabled(controlsDisabled)
+        }
+    }
+}
+
+/// The floating stick, sending its pushes (a release always goes out).
+private struct StickPad: View {
+    let tint: Color
+    let sender: StickSender
+    let send: (PartyBoard.Action) -> Void
+
+    var body: some View {
+        Joystick(tint: tint) { x, y in
+            sender.send(x: x, y: y, force: x == 0 && y == 0, send)
+        }
+    }
+}
+
+/// The big round action button (Dash).
+struct ArenaActionButton: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 30, weight: .black))
+                Text(title).font(.headline.weight(.heavy))
+            }
+            .fontDesign(.rounded)
+            .frame(width: 110, height: 110)
+        }
+        .buttonStyle(.glassProminent)
+        .buttonBorderShape(.circle)
+        .tint(tint)
+    }
+}
+
+/// The bottom controls of a real-time game: a floating stick filling the lower left (the whole strip when there
+/// is no button), and an optional action button on the right.
 struct ArenaControls: View {
     let tint: Color
     let send: (PartyBoard.Action) -> Void
     var actionTitle: String?
     var actionSymbol = "bolt.fill"
     var onAction: (() -> Void)?
-    @State private var sender = StickSender()
+    /// A sender owned by the caller (`ArenaStage`), else this view's own.
+    var sharedSender: StickSender?
+    @State private var ownSender = StickSender()
 
     var body: some View {
-        HStack(spacing: 24) {
+        let sender = sharedSender ?? ownSender
+        HStack(spacing: 16) {
             Joystick(tint: tint) { x, y in
                 sender.send(x: x, y: y, force: x == 0 && y == 0, send)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let actionTitle, let onAction {
-                Button(action: onAction) {
-                    VStack(spacing: 4) {
-                        Image(systemName: actionSymbol).font(.system(size: 30, weight: .black))
-                        Text(actionTitle).font(.headline.weight(.heavy))
-                    }
-                    .fontDesign(.rounded)
-                    .frame(width: 110, height: 110)
-                }
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .tint(tint)
+                ArenaActionButton(title: actionTitle, symbol: actionSymbol, tint: tint, action: onAction)
+                    .padding(.trailing, 12)
             }
         }
+        .frame(height: 176)
         .padding(.bottom, 8)
     }
 }

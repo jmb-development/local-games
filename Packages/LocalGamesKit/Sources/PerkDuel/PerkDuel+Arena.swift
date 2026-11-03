@@ -50,17 +50,25 @@ extension PerkDuel {
             Obstacle(kind: kind, center: Vec2(x, y), radius: 0, half: Vec2(hw, hh))
         }
 
-        /// The same obstacle mirrored through the arena's centre.
-        var pointReflected: Obstacle {
+        /// The same obstacle mirrored through the centre of a `width` × `height` table.
+        func pointReflected(width: Double, height: Double) -> Obstacle {
             var o = self
-            o.center = Vec2(Arena.width - center.x, Arena.height - center.y)
+            o.center = Vec2(width - center.x, height - center.y)
             return o
         }
 
-        /// The same obstacle mirrored left-right.
-        var horizontallyFlipped: Obstacle {
+        /// The same obstacle mirrored left-right on a table `width` wide.
+        func horizontallyFlipped(width: Double) -> Obstacle {
             var o = self
-            o.center = Vec2(Arena.width - center.x, center.y)
+            o.center = Vec2(width - center.x, center.y)
+            return o
+        }
+
+        /// The same obstacle with its position (not its size) scaled from the table's corner: a bigger table
+        /// spreads the same clutter further apart.
+        func spread(_ factor: Double) -> Obstacle {
+            var o = self
+            o.center = center * factor
             return o
         }
 
@@ -119,15 +127,47 @@ extension PerkDuel {
         }
     }
 
-    /// The table: a fixed-size rectangle with one of a few clutter layouts per round.
-    public enum Arena {
-        public static let width: Double = 320
-        public static let height: Double = 400
-        public static var center: Vec2 { Vec2(width / 2, height / 2) }
-        public static var bounds: AABB { AABB(min: .zero, max: Vec2(width, height)) }
+    /// The table: a rectangle with one of a few clutter layouts per round. Its size is fixed for a match and
+    /// grows with the number of players the match started with, so four figures have room to move: 320 × 400
+    /// for two, 10% bigger each way for three, 20% for four. The clutter and the start corners spread out with
+    /// it (pieces keep their size); the figures, peas and their speeds don't change. Host and phones derive it
+    /// from the starting count (`State.startedWith`, `PublicView.tableSeats`), so it never drifts mid-match.
+    public struct Arena: Hashable, Sendable {
+        /// The two-player table.
+        public static let baseWidth: Double = 320
+        public static let baseHeight: Double = 400
+        /// The two-player table (also the size for one player in tests).
+        public static let standard = Arena(players: 2)
+
+        /// How much bigger each way the table is for `players` starting players.
+        public static func spread(players: Int) -> Double {
+            switch players {
+            case ..<3: return 1
+            case 3: return 1.1
+            default: return 1.2
+            }
+        }
+
+        /// Players the match started with (what sizes the table).
+        public let players: Int
+        /// Size relative to the two-player table, each way.
+        public let spread: Double
+        public let width: Double
+        public let height: Double
+
+        public init(players: Int) {
+            self.players = players
+            spread = Self.spread(players: players)
+            width = Self.baseWidth * spread
+            height = Self.baseHeight * spread
+        }
+
+        public var center: Vec2 { Vec2(width / 2, height / 2) }
+        public var bounds: AABB { AABB(min: .zero, max: Vec2(width, height)) }
 
         /// Start spots in seat order for a round: opposite corners first, so a duel starts far apart.
-        public static let spawns: [Vec2] = [Vec2(48, 56), Vec2(272, 344), Vec2(272, 56), Vec2(48, 344)]
+        public var spawns: [Vec2] { Self.baseSpawns.map { $0 * spread } }
+        static let baseSpawns: [Vec2] = [Vec2(48, 56), Vec2(272, 344), Vec2(272, 56), Vec2(48, 344)]
 
         /// Each layout lists half of its clutter; the rest is the same pieces mirrored through the centre, so
         /// every layout is fair from opposite corners. Pieces exactly at the centre are not doubled.
@@ -148,25 +188,41 @@ extension PerkDuel {
 
         public static let layoutNames = ["Breakfast", "Dinner", "Tea Time", "Picnic", "Cluttered"]
 
-        private static let built: [[Obstacle]] = halfLayouts.map { half in
+        /// Every layout in full on the two-player table.
+        private static let baseBuilt: [[Obstacle]] = halfLayouts.map { half in
+            let middle = Vec2(baseWidth / 2, baseHeight / 2)
             var all: [Obstacle] = []
             for o in half {
                 all.append(o)
-                if o.center.distance(to: center) > 0.5 { all.append(o.pointReflected) }
+                if o.center.distance(to: middle) > 0.5 { all.append(o.pointReflected(width: baseWidth, height: baseHeight)) }
             }
             return all
         }
 
-        private static let builtFlipped: [[Obstacle]] = built.map { $0.map(\.horizontallyFlipped) }
+        /// Layouts (plain, mirrored) for each table size, built once.
+        private static let builtBySpread: [Double: (plain: [[Obstacle]], flipped: [[Obstacle]])] = {
+            var out: [Double: (plain: [[Obstacle]], flipped: [[Obstacle]])] = [:]
+            for players in 2...4 {
+                let a = Arena(players: players)
+                out[a.spread] = a.buildLayouts()
+            }
+            return out
+        }()
+
+        private func buildLayouts() -> (plain: [[Obstacle]], flipped: [[Obstacle]]) {
+            let plain = Self.baseBuilt.map { $0.map { $0.spread(spread) } }
+            return (plain, plain.map { $0.map { $0.horizontallyFlipped(width: width) } })
+        }
 
         /// The clutter for a layout number (wrapped) and mirror flag.
-        public static func obstacles(layout: Int, mirror: Bool) -> [Obstacle] {
-            let i = ((layout % built.count) + built.count) % built.count
-            return mirror ? builtFlipped[i] : built[i]
+        public func obstacles(layout: Int, mirror: Bool) -> [Obstacle] {
+            let built = Self.builtBySpread[spread] ?? buildLayouts()
+            let i = ((layout % built.plain.count) + built.plain.count) % built.plain.count
+            return mirror ? built.flipped[i] : built.plain[i]
         }
 
         /// The deepest overlap of a circle with any obstacle or the table edge (normal points back into free space).
-        public static func contact(center c: Vec2, radius r: Double, obstacles: [Obstacle]) -> Contact? {
+        public func contact(center c: Vec2, radius r: Double, obstacles: [Obstacle]) -> Contact? {
             var best: Contact?
             for o in obstacles {
                 if let k = o.contact(center: c, radius: r), k.depth > (best?.depth ?? -1) { best = k }
@@ -182,7 +238,7 @@ extension PerkDuel {
         }
 
         /// Pushes a circle out of the clutter and back onto the table.
-        public static func resolve(_ p: inout Vec2, radius r: Double, obstacles: [Obstacle]) {
+        public func resolve(_ p: inout Vec2, radius r: Double, obstacles: [Obstacle]) {
             for _ in 0..<3 {
                 var moved = false
                 for o in obstacles {
@@ -202,20 +258,21 @@ extension PerkDuel {
         }
 
         /// True when a circle overlaps clutter or hangs off the table.
-        public static func isBlocked(_ p: Vec2, radius r: Double, obstacles: [Obstacle]) -> Bool {
+        public func isBlocked(_ p: Vec2, radius r: Double, obstacles: [Obstacle]) -> Bool {
             if p.x < r || p.y < r || p.x > width - r || p.y > height - r { return true }
             return obstacles.contains { $0.contact(center: p, radius: r) != nil }
         }
 
         // MARK: Safe zone
 
-        /// Radius of the safe circle `seconds` into a round.
-        public static func zoneRadius(atRoundTime seconds: Double) -> Double {
+        /// Radius of the safe circle `seconds` into a round (its smallest size grows with the table too).
+        public func zoneRadius(atRoundTime seconds: Double) -> Double {
             let full = (width * width + height * height).squareRoot() / 2 + 8
+            let smallest = Tuning.zoneMinRadius * spread
             let t = (seconds - Tuning.zoneStart) / (Tuning.zoneEnd - Tuning.zoneStart)
             if t <= 0 { return full }
-            if t >= 1 { return Tuning.zoneMinRadius }
-            return full + (Tuning.zoneMinRadius - full) * t
+            if t >= 1 { return smallest }
+            return full + (smallest - full) * t
         }
     }
 }

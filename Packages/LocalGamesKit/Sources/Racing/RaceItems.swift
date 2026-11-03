@@ -122,7 +122,7 @@ enum RaceItems {
     static func pickUp(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
         if s.boxes.count != course.boxes.count { s.boxes = Array(repeating: 0, count: course.boxes.count) }
         for b in s.boxes.indices where s.boxes[b] > 0 { s.boxes[b] -= 1 }
-        for i in s.racers.indices where s.racers[i].collides {
+        for i in s.racers.indices where s.racers[i].collides && !s.racers[i].isAboveBoxes {
             let p = s.racers[i].car.position
             for b in course.boxes.indices where s.boxes[b] == 0 {
                 guard course.boxes[b].center.distanceSquared(to: p) < ItemBoxSpot.reach * ItemBoxSpot.reach else {
@@ -261,7 +261,7 @@ enum RaceItems {
                     s.traps.remove(at: t)
                     continue shots
                 }
-                for i in s.racers.indices where s.racers[i].collides {
+                for i in s.racers.indices where s.racers[i].collides && !s.racers[i].isAirborne {
                     guard s.racers[i].seat != shot.owner || shot.age > corkOwnerGrace,
                           s.racers[i].car.position.distanceSquared(to: shot.position) < hitReach * hitReach else {
                         continue
@@ -281,7 +281,7 @@ enum RaceItems {
         traps: for var trap in s.traps {
             trap.age += 1
             guard trap.age <= trapLife else { continue }
-            for i in s.racers.indices where s.racers[i].collides {
+            for i in s.racers.indices where s.racers[i].collides && !s.racers[i].isAirborne {
                 guard s.racers[i].seat != trap.owner || trap.age > trapOwnerGrace,
                       s.racers[i].car.position.distanceSquared(to: trap.position) < hitReach * hitReach else { continue }
                 hit(i, in: &s, by: trap.owner, kind: .marble, effects: &effects)

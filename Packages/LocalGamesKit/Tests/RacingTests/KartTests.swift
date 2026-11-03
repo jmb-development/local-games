@@ -1,6 +1,7 @@
 import XCTest
 import GameCore
 import RealtimeKit
+import Networking
 @testable import Racing
 
 /// Kart extras: drifting and mini-boosts, boost pads, the rocket start, items, and prediction staying in step
@@ -10,13 +11,13 @@ final class KartTests: XCTestCase {
     /// leaving the road.
     let open = RaceCourse(bare: Track.oval(center: .zero, radiusX: 300, radiusY: 300, segments: 48, halfWidth: 2000))
 
-    /// Runs `steps` kart steps with a fixed input.
-    private func run(_ car: inout CarState, _ kart: inout KartState, _ input: CarInput, steps: Int,
-                     course: RaceCourse? = nil, segment: inout Int?) -> [RacePhysics.KartOutput] {
+    /// Runs `steps` kart steps with a fixed input (and the Drift button held or not).
+    private func run(_ car: inout CarState, _ kart: inout KartState, _ input: CarInput, drift: Bool = false,
+                     steps: Int, course: RaceCourse? = nil, segment: inout Int?) -> [RacePhysics.KartOutput] {
         var outs: [RacePhysics.KartOutput] = []
         for _ in 0..<steps {
-            let out = RacePhysics.step(car, kart: kart, input: input, course: course ?? open, segment: segment,
-                                       dt: Racing.dt)
+            let out = RacePhysics.step(car, kart: kart, input: input, drift: drift, course: course ?? open,
+                                       segment: segment, dt: Racing.dt)
             car = out.car; kart = out.kart; segment = out.segment
             outs.append(out)
         }
@@ -41,19 +42,23 @@ final class KartTests: XCTestCase {
             var car = CarState(position: Vec2(0, -300), heading: 0, speed: 240)
             var kart = KartState()
             var seg: Int? = nil
-            let hold = run(&car, &kart, CarInput(steer: 0.85, throttle: 1), steps: holdSteps, segment: &seg)
-            XCTAssertEqual(kart.driftSide, 1, "steering hard at speed drifts")
+            let hold = run(&car, &kart, CarInput(steer: 0.85, throttle: 1), drift: true, steps: holdSteps, segment: &seg)
+            XCTAssertEqual(kart.driftSide, 1, "holding Drift while turning at speed drifts")
             XCTAssertEqual(kart.drift, holdSteps)
             XCTAssertEqual(hold.map(\.driftBoost).max(), 0, "no boost while still drifting")
             if holdSteps >= 30 {
                 XCTAssertLessThan(car.speed, 240 * RaceKart.driftSpeedFactor + 25, "a drift scrubs off speed")
             }
-            // Easing off to a gentle steer (still the same side) keeps the drift going.
-            _ = run(&car, &kart, CarInput(steer: 0.4, throttle: 1), steps: 1, segment: &seg)
+            // Hands off the arrows, or even steering the other way, keeps the slide going while Drift is held.
+            _ = run(&car, &kart, CarInput(steer: 0, throttle: 1), drift: true, steps: 1, segment: &seg)
             XCTAssertEqual(kart.driftSide, 1)
+            _ = run(&car, &kart, CarInput(steer: -1, throttle: 1), drift: true, steps: 1, segment: &seg)
+            XCTAssertEqual(kart.driftSide, 1, "steering away only widens the slide")
             let release = run(&car, &kart, CarInput(steer: 0, throttle: 1), steps: 1, segment: &seg)
-            XCTAssertEqual(kart.driftSide, 0, "straightening up lets go")
-            XCTAssertEqual(release[0].driftBoost, tier)
+            XCTAssertEqual(kart.driftSide, 0, "letting go of Drift ends it")
+            let charged = RaceKart.tier(forDrift: holdSteps + 2)
+            XCTAssertEqual(release[0].driftBoost, charged)
+            XCTAssertEqual(charged, tier)
             XCTAssertEqual(kart.boost, tier > 0 ? RaceKart.driftBoostSteps[tier - 1] : 0)
             if tier > 0 {
                 let speedBefore = car.speed
@@ -63,19 +68,59 @@ final class KartTests: XCTestCase {
             }
         }
 
-        // No drift when slow, braking, or on the grass; turning the other way lets go too.
+        // No drift when slow or braking, and none at all without the Drift button.
         var car = CarState(position: Vec2(0, -300), heading: 0, speed: 100)
         var kart = KartState()
         var seg: Int? = nil
-        _ = run(&car, &kart, CarInput(steer: 1, throttle: 0.3), steps: 5, segment: &seg)
+        _ = run(&car, &kart, CarInput(steer: 1, throttle: 0.3), drift: true, steps: 5, segment: &seg)
         XCTAssertEqual(kart.driftSide, 0, "too slow to drift")
         car.speed = 240
-        _ = run(&car, &kart, CarInput(steer: -1, throttle: 1), steps: 30, segment: &seg)
+        _ = run(&car, &kart, CarInput(steer: -1, throttle: 1), drift: true, steps: 30, segment: &seg)
         XCTAssertEqual(kart.driftSide, -1)
-        let flick = run(&car, &kart, CarInput(steer: 1, throttle: 1), steps: 1, segment: &seg)
-        XCTAssertEqual(flick[0].driftBoost, 1, "flicking the other way lets go (and may start a new drift)")
-        _ = run(&car, &kart, CarInput(steer: 1, throttle: -1), steps: 1, segment: &seg)
+        _ = run(&car, &kart, CarInput(steer: 1, throttle: -1), drift: true, steps: 1, segment: &seg)
         XCTAssertEqual(kart.driftSide, 0, "braking ends a drift")
+    }
+
+    /// Ordinary cornering never drifts: a held turn at top speed, for as long as you like, stays a plain turn
+    /// (no speed scrubbed, no sparks, no boost), and the button alone on a straight does nothing either.
+    func testHeldTurnsNeverDriftWithoutTheButton() {
+        var car = CarState(position: Vec2(0, -300), heading: 0, speed: 240)
+        var kart = KartState()
+        var seg: Int? = nil
+        let outs = run(&car, &kart, CarInput(steer: 1, throttle: 1), steps: 120, segment: &seg)
+        XCTAssertEqual(kart.driftSide, 0)
+        XCTAssertEqual(outs.map(\.driftBoost).max(), 0)
+        XCTAssertEqual(kart.boost, 0)
+        _ = run(&car, &kart, CarInput(steer: 0.3, throttle: 1), drift: true, steps: 20, segment: &seg)
+        XCTAssertEqual(kart.driftSide, 0, "a gentle steer with Drift held is not a drift yet")
+        _ = run(&car, &kart, CarInput(steer: 0.6, throttle: 1), drift: true, steps: 1, segment: &seg)
+        XCTAssertEqual(kart.driftSide, 1, "turning in with Drift held starts one")
+    }
+
+    /// Mid-drift the steering sets how tight the slide is, and full lock into the bend turns tighter than the
+    /// kart can on grip alone (the reward for committing to it).
+    func testDriftSteeringSetsTheSlideAndTurnsTighterThanGrip() {
+        XCTAssertEqual(RaceKart.driftSteer(1, side: 1), 1, accuracy: 1e-9)
+        XCTAssertEqual(RaceKart.driftSteer(0, side: -1), -RaceKart.driftSteerBase, accuracy: 1e-9)
+        XCTAssertGreaterThan(RaceKart.driftSteer(-1, side: 1), 0, "steering away still slides toward the bend")
+        for wanted in [-1.0, -0.4, 0.2, 0.7, 1.0] {
+            let raw = RaceKart.steerForDrift(wanted: wanted, side: 1)
+            let back = RaceKart.driftSteer(raw, side: 1)
+            XCTAssertEqual(back, min(max(wanted, RaceKart.driftSteerBase - RaceKart.driftSteerRange), 1), accuracy: 1e-9)
+        }
+        func heading(after steps: Int, drift: Bool) -> Double {
+            var car = CarState(position: Vec2(0, -300), heading: 0, speed: 200)
+            var kart = KartState()
+            var seg: Int? = nil
+            var turned = 0.0
+            for _ in 0..<steps {
+                let before = car.heading
+                _ = run(&car, &kart, CarInput(steer: 1, throttle: 1), drift: drift, steps: 1, segment: &seg)
+                turned += AngleMath.shortestDifference(from: before, to: car.heading)
+            }
+            return turned
+        }
+        XCTAssertGreaterThan(heading(after: 30, drift: true), heading(after: 30, drift: false) * 1.05)
     }
 
     func testDriftOnTheGrassFizzlesWithoutABoost() {
@@ -87,7 +132,8 @@ final class KartTests: XCTestCase {
         kart.drift = 50
         var seg: Int? = nil
         // Steering hard right (toward the right-hand grass) runs off the road mid-drift.
-        let outs = run(&car, &kart, CarInput(steer: 1, throttle: 1), steps: 20, course: course, segment: &seg)
+        let outs = run(&car, &kart, CarInput(steer: 1, throttle: 1), drift: true, steps: 20, course: course,
+                       segment: &seg)
         XCTAssertTrue(outs.contains(where: \.offTrack))
         XCTAssertEqual(kart.driftSide, 0)
         XCTAssertEqual(outs.map(\.driftBoost).max(), 0)
@@ -148,7 +194,7 @@ final class KartTests: XCTestCase {
 
     func testRocketStartForLettingGoOfTheBrakeRightAtGo() throws {
         func launch(brakeAtGo: Bool, letGoAfter: Int) throws -> KartState {
-            var sim = GameSimulator<Racing>(playerCount: 2, seed: 3)
+            var sim = GameSimulator<Racing>.quickRace(playerCount: 2, seed: 3)
             try sim.step(Racing.countdownSteps - 20)
             try sim.send(.input(steer: 0, throttle: brakeAtGo ? -1 : 0, seq: 1), as: sim[0])
             try sim.step(20 + letGoAfter)
@@ -160,7 +206,7 @@ final class KartTests: XCTestCase {
         XCTAssertEqual(try launch(brakeAtGo: true, letGoAfter: 20).boost, 0, "too late")
         XCTAssertEqual(try launch(brakeAtGo: false, letGoAfter: 0).boost, 0, "no brake, no rocket start")
         // Holding the brake through the countdown never moves the kart early.
-        var sim = GameSimulator<Racing>(playerCount: 1, seed: 3)
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 1, seed: 3)
         let grid = sim.publicView().cars
         try sim.send(.input(steer: 0, throttle: -1, seq: 1), as: sim[0])
         try sim.step(Racing.countdownSteps - 1)
@@ -256,19 +302,19 @@ final class KartTests: XCTestCase {
         // The client side: a tap is counted, sent at once, and a rebuilt client continues from the host's echo.
         let client = RaceClient(me: me)
         client.receive(Racing.PrivateView(), at: 0)
-        guard case let .input(_, _, _, none)? = client.action(for: CarInput(steer: 0, throttle: 1), at: 1) else {
+        guard case let .input(_, _, _, none, _)? = client.action(for: CarInput(steer: 0, throttle: 1), at: 1) else {
             return XCTFail()
         }
         XCTAssertNil(none)
         client.useItem()
-        guard case let .input(_, _, _, one)? = client.action(for: CarInput(steer: 0, throttle: 1), at: 1.01) else {
+        guard case let .input(_, _, _, one, _)? = client.action(for: CarInput(steer: 0, throttle: 1), at: 1.01) else {
             return XCTFail("a press goes out straight away, before the heartbeat")
         }
         XCTAssertEqual(one, 1)
         let rebuilt = RaceClient(me: me)
         rebuilt.receive(Racing.PrivateView(ack: 40, uses: 7), at: 0)
         rebuilt.useItem()
-        guard case let .input(_, _, seq, uses)? = rebuilt.action(for: .none, at: 1) else { return XCTFail() }
+        guard case let .input(_, _, seq, uses, _)? = rebuilt.action(for: .none, at: 1) else { return XCTFail() }
         XCTAssertEqual(uses, 8)
         XCTAssertEqual(seq, 41)
     }
@@ -393,16 +439,18 @@ final class KartTests: XCTestCase {
         var hostKart = KartState()
         var hostSeg: Int? = nil
         let dt = Racing.dt
-        // Script: straight over the pad, then a long hard turn (a drift), then let go.
+        // Script: straight over the pad, then a long hard turn with Drift held (a drift), then let go.
         func input(at t: Double) -> CarInput {
             if t < 1.5 { return CarInput(steer: 0, throttle: 1) }
             if t < 3.0 { return CarInput(steer: 0.8, throttle: 1) }
             return CarInput(steer: 0, throttle: 1)
         }
+        func drift(at t: Double) -> Bool { t >= 1.4 && t < 3.0 }
         var t = 0.0
         var sawPad = false, sawDriftBoost = false
         for _ in 0..<120 {
-            let out = RacePhysics.step(host, kart: hostKart, input: input(at: t), course: course, segment: hostSeg, dt: dt)
+            let out = RacePhysics.step(host, kart: hostKart, input: input(at: t), drift: drift(at: t), course: course,
+                                       segment: hostSeg, dt: dt)
             host = out.car; hostKart = out.kart; hostSeg = out.segment
             sawPad = sawPad || out.padHit
             sawDriftBoost = sawDriftBoost || out.driftBoost > 0
@@ -417,18 +465,18 @@ final class KartTests: XCTestCase {
         var seg: Int? = nil
         var time = 0.0
         for _ in 0..<30 {
-            let out = RacePhysics.step(replayHost, kart: replayKart, input: input(at: time), course: course,
-                                       segment: seg, dt: dt)
+            let out = RacePhysics.step(replayHost, kart: replayKart, input: input(at: time), drift: drift(at: time),
+                                       course: course, segment: seg, dt: dt)
             replayHost = out.car; replayKart = out.kart; seg = out.segment
             time += dt
         }
         var p = CarPredictor()
         var tt = 0.0
-        for _ in 0..<30 { p.record(input(at: tt), at: tt); tt += dt }
+        for _ in 0..<30 { p.record(input(at: tt), drift: drift(at: tt), at: tt); tt += dt }
         p.acknowledge(1, at: 0)   // rtt sample 0: no lead
         p.reconcile(server: replayHost, kart: replayKart, at: time, course: course)
         for _ in 30..<120 {
-            p.record(input(at: tt), at: tt)   // inputs arrive as they are made (the history only keeps 1.5 s)
+            p.record(input(at: tt), drift: drift(at: tt), at: tt)   // inputs arrive as made (1.5 s of history)
             tt += dt
             p.advance(to: tt, course: course)
         }
@@ -506,6 +554,7 @@ final class KartTests: XCTestCase {
         let long = (0..<6).map { PlayerInfo(id: PlayerID("Player-\($0)-8F3A2C9E1B"), name: "Racer \($0)", colorIndex: $0) }
         var s = Racing.initialState(players: long, seed: 11)
         s.phase = .racing
+        s.mode = .cup(3)   // the cup tag rides on every view of a cup race too
         s.raceSteps = 3000
         for i in s.racers.indices {
             s.racers[i].car = CarState(position: Vec2(-1234.567 + Double(i), 987.654), heading: -2.345678, speed: 287.654)
@@ -514,6 +563,8 @@ final class KartTests: XCTestCase {
             var k = KartState()
             k.boost = 23; k.rocket = 61; k.spin = 17; k.sticky = 33; k.wobble = 7; k.drift = 55; k.driftSide = -1
             k.push = Vec2(-123.456, 98.765); k.launch = 9
+            k.air = 17; k.airSteps = 28   // every kart mid-flight off a spoon ramp
+            k.build = KartBuild(body: 4, wheels: 3, topping: 3)   // every kart custom-built (3 digits each)
             s.racers[i].kart = k
             s.racers[i].item = .toasterRocket
             s.racers[i].shield = 199
@@ -532,13 +583,57 @@ final class KartTests: XCTestCase {
         XCTAssertEqual(car.kart.driftSide, -1)
         XCTAssertEqual(car.kart.push, Vec2(-123.5, 98.8))
         XCTAssertEqual(car.item, .toasterRocket)
+        XCTAssertEqual(car.kart.build, KartBuild(body: 4, wheels: 3, topping: 3))
         // A quiet kart sends none of the extras.
         var quiet = pub.cars[0]
         quiet.kart = .none
         quiet.item = nil
         quiet.shield = nil
         let json = String(decoding: try GameCoding.encode(quiet), as: UTF8.self)
-        for key in ["\"b\"", "\"sp\"", "\"d\"", "\"kx\"", "\"it\"", "\"sh\""] { XCTAssertFalse(json.contains(key), json) }
+        XCTAssertEqual(car.kart.air, 17)
+        XCTAssertEqual(car.kart.airSteps, 28)
+        for key in ["\"b\"", "\"sp\"", "\"d\"", "\"kx\"", "\"it\"", "\"sh\"", "\"kb\"", "\"a\""] {
+            XCTAssertFalse(json.contains(key), json)
+        }
+        // The busy view above carried whichever circuit chunk was due. Swap in every chunk of every classic and a
+        // spread of generated circuits (road points and the kitchen set pieces included): each still fits.
+        let withoutChunk = pub.circuit == nil ? size : try GameCoding.encode({ var p = pub; p.circuit = nil; return p }()).count
+        var ids: [RaceTrackID] = (0..<RaceTracks.count).map { .classic($0) }
+        ids += (1...20).map { .generated(seed: UInt32($0) &* 2_654_435_761) }
+        var worst = 0
+        for id in ids {
+            for chunk in RaceCircuit.local(id).chunks {
+                var p = pub
+                p.circuit = chunk
+                worst = max(worst, try GameCoding.encode(p).count)
+            }
+        }
+        print("Busiest racing snapshot with any circuit chunk: \(worst) bytes (\(withoutChunk) without one)")
+        // This view is far busier than any real race (every kart flying, spinning, drifting and rocketing at
+        // once), so it is only a ceiling: one that big would go reliably, not be lost.
+        XCTAssertLessThanOrEqual(worst, 2000, "even the impossible worst case stays about 2 KB")
+        let wire = try WireCodec.encode(.publicView(GameCoding.encode(pub), seq: 9_999_999)).count
+        print("Busiest racing snapshot as sent: \(wire) bytes")
+    }
+
+    /// What the host really sends, measured on the wire (the view is base64 inside a JSON envelope, so it costs
+    /// about a third more than its own bytes): six bots deep into a race, with every circuit chunk in turn, fit
+    /// SharePlay's 2 KB unreliable channel.
+    func testSixKartRaceSnapshotsFitTheUnreliableChannelAsSent() throws {
+        let long = (0..<6).map { PlayerInfo(id: PlayerID("Player-\($0)-8F3A2C9E1B"), name: "Racer \($0)", colorIndex: $0) }
+        var sim = GameSimulator<Racing>.quickRace(players: long, seed: 7)
+        for (n, id) in sim.ids.enumerated() { try sim.send(.build(KartBuild.all[(n * 17 + 5) % KartBuild.all.count].code), as: id) }
+        var worst = 0, views = 0
+        try sim.autodrive(maxSteps: 30 * 45) { pub in
+            guard pub.phase == .racing, let data = try? GameCoding.encode(pub),
+                  let wire = try? WireCodec.encode(.publicView(data, seq: 9_999_999)) else { return false }
+            worst = max(worst, wire.count + 2)
+            views += 1
+            return false
+        }
+        print("Six-kart race: biggest snapshot as sent \(worst) bytes over \(views) views")
+        XCTAssertGreaterThan(views, 300, "the race really ran")
+        XCTAssertLessThanOrEqual(worst, 2048, "real race snapshots go unreliably, as they should")
     }
 
     func testOlderPayloadsStillDecode() throws {
@@ -557,7 +652,7 @@ final class KartTests: XCTestCase {
     }
 
     func testStateWithItemsRoundTrips() throws {
-        var sim = GameSimulator<Racing>(playerCount: 4, seed: seed(forTrack: 9))
+        var sim = GameSimulator<Racing>.quickRace(playerCount: 4, seed: seed(forTrack: 9))
         try sim.skipCountdown()
         try sim.autodrive(maxSteps: 900)
         XCTAssertEqual(try sim.codableRoundTrip(), sim.state)

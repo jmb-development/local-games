@@ -21,6 +21,7 @@ Packages/LocalGamesKit/        Swift package — ALL logic, networking and Swift
     CrazyEights/ Cheat/ HoldEm/ Werewolf/ Racing/ MemoryMatch/ Reflex/ MazeChase/   one module per game
     Chess/ WhoSaidIt/ Sketch/ Minefield/              (call games: Who Said It?, Sketch, Minefield)
     PartyBoard/ Bumper/ PerkDuel/                     (Placemat Party board game + minigames, Bumper Pan, Splat Pack)
+    Baseball/ Football/                               (Spoon Ball and Table Kickabout: landscape 3D sports)
     GameCatalog/               `GameCatalog.all: [AnyGame]` — the list the app shows
   Tests/<Target>Tests/         XCTest per module; runs on Linux
 App/                           thin iOS app target (Xcode project) that links LocalGamesKit
@@ -96,7 +97,7 @@ Don't put the full deck in a public view; put counts.
 
 ## Shared UI conventions (AppUI)
 
-iOS 26+, SwiftUI only, portrait phones, Liquid Glass accents on a bright, kid-friendly palette. One screen template for all turn-based games:
+iOS 26+, SwiftUI only, portrait phones (action games may go landscape, see below), Liquid Glass accents on a bright, kid-friendly palette. One screen template for all turn-based games:
 
 - **Top strip** `PlayerStrip`: every player's avatar/name/colour, a badge (card count, score, chips…), and a highlight
   on whose turn it is.
@@ -105,6 +106,34 @@ iOS 26+, SwiftUI only, portrait phones, Liquid Glass accents on a bright, kid-fr
 
 Use `PlayerPalette.colors[player.colorIndex]` for a player's colour everywhere. Cards render with `Cards.CardView`.
 Game views must handle `context.players.count == 1` gracefully where the game supports solo.
+
+### Landscape games (AppUI `GameOrientation.swift`, `GameOrientationView.swift`)
+
+The app is portrait (home, lobby, join, results, card and turn-based games). An action game, or one phase of a game,
+can ask for landscape from **any view at any depth** of its game view:
+
+```swift
+ArenaView(context: context).gameOrientation(.landscape)          // whole match
+if view.phase == .board { BoardView() }                          // portrait board...
+else { MinigameView().gameOrientation(.landscape) }              // ...landscape minigame
+```
+
+- `.gameOrientation(_ : GameOrientation)` (`.portrait` / `.landscape`) sets `GameOrientationPreferenceKey`. The most
+  deeply nested declaration on screen wins; among siblings the later one wins; nothing declared = portrait.
+- `GameContainerView` reads it while the match is playing and calls `OrientationController.shared.apply(_:)`
+  (narrows the mask that `GameOrientationAppDelegate` reports and calls `UIWindowScene.requestGeometryUpdate`).
+  Info.plist allows portrait + both landscapes; the app target installs the delegate with
+  `@UIApplicationDelegateAdaptor`. The container's `onDisappear` and `RootView` (session closed) restore portrait, so
+  results, lobby and home are always portrait.
+- **Chrome in landscape:** the navigation bar and status bar hide and the home indicator auto-hides; Leave plus a
+  menu (How to play, host's End this round) float in a small glass capsule at the top-leading corner of the safe
+  area. Keep important game UI out of `GameChrome.landscapeCorner` (120 x 60 pt from the safe area's top-leading
+  corner). The reconnect pill floats top-centre. Game content gets the rest of the safe area (notch / Dynamic
+  Island side included); extend backgrounds with `.ignoresSafeArea()` yourself.
+- `@Environment(\.gameOrientation)` is the orientation the container applied. Lay out from real geometry
+  (`GeometryReader` / `onGeometryChange`) since rotation animates.
+- If iOS has not rotated 1.5 s after a request (it normally does at once), a "Turn your phone sideways" pill shows.
+- Pure rules (`GameOrientation.resolved/combine/matches`) are tested in `AppUITests/GameOrientationTests`.
 
 ## Networking (Sources/Networking)
 

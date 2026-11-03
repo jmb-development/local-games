@@ -1,0 +1,790 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+/// **Spoon Ball**: baseball on the kitchen table. The bat is a wooden spoon, the ball a cherry tomato, the bases
+/// bottle caps and the pitcher's mound a cookie, on a placemat diamond with a fence of mugs.
+///
+/// Two teams (seats alternate: Tomatoes are seats 0 and 2, Basils seats 1 and 3) take turns at bat for
+/// `innings` innings. One pitch at a time:
+/// 1. **Aim** (`Phase.aim`): the pitcher picks a pitch, places a target and stops the closing ring; the client sends
+///    `.pitch(Aim)` with its own accuracy. The host drifts the target by the inaccuracy (its RNG) and releases.
+/// 2. **Pitch** (`Phase.pitch`): every phone animates the same deterministic flight (`PitchRecord`) from when the
+///    view arrived. The **batter's phone judges contact** against its own touch timing (latency-free on a call) and
+///    sends `.swing(Swing)` with the raw inputs: seconds since the pitch arrived, bat height and power. The host
+///    checks the timing is possible (not ahead of what it has simulated, not stale), recomputes the same contact
+///    with `contact(pitch:swing:)` and resolves the play. A batter who lets it go sends `.take`; the host also
+///    times out a silent batter.
+/// 3. **Play** (`Phase.play`): the result (`HitRecord` or a call) is shown for a moment (the ball-in-play
+///    animation is computed on each phone from the record), then the next pitch or batter.
+/// 4. **Switch sides** after 3 outs or `runLimit` runs in a half-inning.
+///
+/// Real-time host (30 Hz ticks for timers and bots), but the view changes only at events, so it is sent reliably
+/// and only when it changes (no per-tick counters in it).
+public enum Baseball: GameDefinition {
+    // MARK: Timing
+
+    /// Host simulation rate (steps per second), also `info.tickRate`.
+    public static let stepRate: Double = 30
+    /// Seconds per simulation step.
+    public static let dt: Double = 1 / stepRate
+
+    // MARK: Rules
+
+    /// Regulation innings (a short game).
+    public static let innings = 3
+    /// A tie after this many innings stands.
+    public static let maxInnings = 5
+    public static let outsPerHalf = 3
+    /// Balls for a walk and strikes for a strikeout: a quick count keeps at-bats short.
+    public static let ballsForWalk = 4
+    public static let strikesForOut = 3
+    /// A half-inning also ends once the batting team has scored this many runs (keeps blowouts short).
+    public static let runLimit = 5
+
+    /// Seconds the pitcher has to aim before a gentle pitch is thrown for them.
+    public static let aimSeconds: Double = 20
+    /// The pitcher's wind-up before the release (every phone shows it).
+    public static let windup: Double = 0.8
+    /// After the ball reaches the plate the host waits this long for a swing or take before calling a take.
+    public static let takeGrace: Double = 1.6
+    /// A swing may claim up to this much more time than the host has simulated (tick rounding, clock jitter).
+    public static let timingTolerance: Double = 0.12
+    /// A swing claiming a moment more than this long before it reached the host is too stale to count.
+    public static let maxSwingLag: Double = 1.5
+    /// How long a ball/strike call stays up, and the side-switch card.
+    public static let callSeconds: Double = 1.4
+    public static let switchSidesSeconds: Double = 2.8
+
+    // MARK: Types
+
+    public enum Phase: String, Codable, Sendable, Hashable {
+        case aim, pitch, play, switchSides, over
+    }
+
+    /// Original pitch types with a kitchen flavour. Faster pitches are harder to aim (shorter ring, more drift).
+    public enum PitchKind: String, Codable, Sendable, Hashable, CaseIterable {
+        /// Fast and straight.
+        case sizzler
+        /// Sweeps in sideways and curls onto its spot.
+        case swirl
+        /// Slow, floats up and drops late.
+        case simmer
+
+        public var title: String {
+            switch self {
+            case .sizzler: return "Sizzler"
+            case .swirl: return "Swirl"
+            case .simmer: return "Simmer"
+            }
+        }
+
+        public var blurb: String {
+            switch self {
+            case .sizzler: return "Fast and straight"
+            case .swirl: return "Curls in sideways"
+            case .simmer: return "Slow, drops late"
+            }
+        }
+
+        /// SF Symbol for the pitch picker.
+        public var symbol: String {
+            switch self {
+            case .sizzler: return "flame.fill"
+            case .swirl: return "tornado"
+            case .simmer: return "cloud.fill"
+            }
+        }
+
+        /// Seconds from release to the plate.
+        public var flight: Double {
+            switch self {
+            case .sizzler: return 0.8
+            case .swirl: return 1.0
+            case .simmer: return 1.2
+            }
+        }
+
+        /// Multiplies the aim drift.
+        public var driftScale: Double {
+            switch self {
+            case .sizzler: return 1.25
+            case .swirl: return 1.0
+            case .simmer: return 0.8
+            }
+        }
+
+        /// Seconds per closing of the aim ring (the skill check): faster pitches close faster.
+        public var ringPeriod: Double {
+            switch self {
+            case .sizzler: return 0.85
+            case .swirl: return 1.05
+            case .simmer: return 1.25
+            }
+        }
+
+        /// Exit speed multiplier on contact: a fast pitch comes off the spoon faster.
+        public var exitScale: Double {
+            switch self {
+            case .sizzler: return 1.06
+            case .swirl: return 1.0
+            case .simmer: return 0.95
+            }
+        }
+    }
+
+    /// The pitcher's choice: pitch type, target (strike-zone units: the zone is -1...1 on both axes, +y up) and the
+    /// skill-check accuracy (0...1) measured on the pitcher's phone.
+    public struct Aim: Codable, Sendable, Hashable {
+        public var kind: PitchKind
+        public var x: Double
+        public var y: Double
+        public var accuracy: Double
+        enum CodingKeys: String, CodingKey { case kind = "k", x, y, accuracy = "a" }
+
+        public init(kind: PitchKind, x: Double, y: Double, accuracy: Double) {
+            self.kind = kind
+            self.x = x
+            self.y = y
+            self.accuracy = accuracy
+        }
+    }
+
+    /// A released pitch, enough for every phone to animate the same flight: where it crosses the plate (`x`, `y`
+    /// in zone units, after drift) and when (`windup + flight` seconds after the view arrived).
+    public struct PitchRecord: Codable, Sendable, Hashable {
+        /// Pitch number in the match (the swing/take must name it).
+        public var number: Int
+        public var kind: PitchKind
+        public var x: Double
+        public var y: Double
+        /// Where the pitcher aimed (for the target marker).
+        public var aimX: Double
+        public var aimY: Double
+        enum CodingKeys: String, CodingKey { case number = "n", kind = "k", x, y, aimX = "ax", aimY = "ay" }
+
+        public init(number: Int, kind: PitchKind, x: Double, y: Double, aimX: Double, aimY: Double) {
+            self.number = number
+            self.kind = kind
+            self.x = x
+            self.y = y
+            self.aimX = aimX
+            self.aimY = aimY
+        }
+
+        /// Seconds from the pitch view arriving to the ball crossing the plate.
+        public var plateTime: Double { Baseball.windup + kind.flight }
+        /// Inside the strike zone (the ball touching the zone counts).
+        public var isStrike: Bool { Baseball.isStrike(x: x, y: y) }
+    }
+
+    /// The batter's swing, measured on their phone: `time` seconds after the pitch view arrived, bat `height`
+    /// (zone units, like `PitchRecord.y`) and `power` (0...1, from the swipe).
+    public struct Swing: Codable, Sendable, Hashable {
+        public var pitch: Int
+        public var time: Double
+        public var height: Double
+        public var power: Double
+        enum CodingKeys: String, CodingKey { case pitch = "n", time = "t", height = "h", power = "p" }
+
+        /// Values are rounded (ms / thousandths) so the batter's preview and the host compute the same contact.
+        public init(pitch: Int, time: Double, height: Double, power: Double) {
+            self.pitch = pitch
+            self.time = Baseball.round(time, 3)
+            self.height = Baseball.round(height, 3)
+            self.power = Baseball.round(power, 3)
+        }
+    }
+
+    public enum Action: Codable, Sendable, Hashable {
+        /// Pitcher: throw.
+        case pitch(Aim)
+        /// Batter: swing at pitch `Swing.pitch`.
+        case swing(Swing)
+        /// Batter: let pitch `number` go (sent once it has passed on the batter's screen).
+        case take(Int)
+    }
+
+    /// The umpire's call on the last pitch.
+    public enum Call: String, Codable, Sendable, Hashable {
+        case ball, strike, whiff, foul, walk, strikeout, inPlay
+
+        public var title: String {
+            switch self {
+            case .ball: return "Ball"
+            case .strike: return "Strike"
+            case .whiff: return "Swing and a miss"
+            case .foul: return "Foul ball"
+            case .walk: return "Walk"
+            case .strikeout: return "Strikeout"
+            case .inPlay: return "In play"
+            }
+        }
+    }
+
+    /// One player's line for the results screen.
+    public struct BatterStats: Codable, Sendable, Equatable {
+        public var atBats = 0
+        public var hits = 0
+        public var homeRuns = 0
+        public var runsBattedIn = 0
+        public var strikeouts = 0
+        public var pitchingStrikeouts = 0
+        public init() {}
+    }
+
+    public struct State: Codable, Sendable, Equatable {
+        public var rng: GameRNG
+        /// Seat order.
+        public var players: [PlayerID]
+        /// `teams[0]` bats first (Tomatoes), `teams[1]` (Basils) bats in the bottom of each inning.
+        public var teams: [[PlayerID]]
+        public var left: Set<PlayerID> = []
+
+        /// Host steps since the match began and unspent time below one step.
+        public var step = 0
+        public var carry: Double = 0
+        public var phase: Phase = .aim
+        /// Step the current phase began at, and how many steps it lasts (timed phases).
+        public var phaseStep = 0
+        public var phaseSteps = 0
+
+        public var inning = 1
+        /// 0 = top (team 0 bats), 1 = bottom.
+        public var half = 0
+        public var outs = 0
+        public var balls = 0
+        public var strikes = 0
+        /// Runners: bit 0 = first, bit 1 = second, bit 2 = third.
+        public var bases = 0
+        public var runs = [0, 0]
+        public var halfRuns = 0
+        /// Runs per half-inning so far (index `2 * (inning - 1) + half`).
+        public var line: [Int] = []
+        /// Who bats next / pitches next for each team (index into the team's present players, wrapping).
+        public var battingOrder = [0, 0]
+        public var pitchingOrder = [0, 0]
+        public var batter: PlayerID?
+        public var pitcher: PlayerID?
+
+        public var pitchNumber = 0
+        public var pitch: PitchRecord?
+        public var call: Call?
+        public var hit: HitRecord?
+        /// The batter's swing on the last pitch (shown in the replay), if they swung.
+        public var swing: Swing?
+        /// Contact quality of the last swing (0...1), nil for a miss.
+        public var contactQuality: Double?
+        /// The last at-bat ended (walk, strikeout or ball in play): the next batter steps up after the play.
+        public var atBatOver = false
+        public var stats: [PlayerID: BatterStats] = [:]
+        public var finished = false
+    }
+
+    /// What every phone sees. Changes only at events (no per-tick fields), so it is re-sent rarely.
+    public struct PublicView: Codable, Sendable, Equatable {
+        public var phase: Phase
+        public var inning: Int
+        public var half: Int
+        public var outs: Int
+        public var balls: Int
+        public var strikes: Int
+        public var bases: Int
+        public var runs: [Int]
+        public var line: [Int]
+        public var teams: [[PlayerID]]
+        public var batter: PlayerID?
+        public var pitcher: PlayerID?
+        /// Increments with every pitch; the pitch in flight (`.pitch`) or just resolved (`.play`).
+        public var pitchNumber: Int
+        public var pitch: PitchRecord?
+        public var call: Call?
+        public var hit: HitRecord?
+        public var swing: Swing?
+        /// Contact quality in percent, for the pop on everyone's screen.
+        public var contact: Int?
+        /// Seconds the current timed phase lasts from when this view arrived (aim clock, play length).
+        public var phaseSeconds: Double
+        public var finished: Bool
+        enum CodingKeys: String, CodingKey {
+            case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
+            case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
+            case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", phaseSeconds = "ps"
+            case finished = "f"
+        }
+
+        /// Which team (0 or 1) `player` is on, if any.
+        public func team(of player: PlayerID) -> Int? {
+            teams.firstIndex { $0.contains(player) }
+        }
+
+        /// The team at bat.
+        public var battingTeam: Int { half }
+        public var pitchingTeam: Int { 1 - half }
+        public func hasRunner(on base: Int) -> Bool { bases & (1 << (base - 1)) != 0 }
+    }
+
+    public struct PrivateView: Codable, Sendable, Equatable {}
+
+    public static let teamNames = ["Tomatoes", "Basils"]
+
+    public static let info = GameInfo(
+        id: "baseball",
+        title: "Spoon Ball",
+        tagline: "Swing a wooden spoon at cherry tomatoes on a tablecloth diamond.",
+        rules: """
+        Two teams take turns at bat for 3 innings. Players alternate seats: with 2 players it is one on one, with \
+        3 or 4 it is two teams. Computer players can fill in.
+
+        Batting: slide your thumb up and down on the left half of the screen to line the spoon up with the pitch. \
+        Swipe up on the right half to swing. When you swipe sets your timing, and a longer, faster swipe hits \
+        harder (but a big swing has to be timed a little better). Leave a pitch outside the box alone for a ball.
+
+        Pitching: pick a Sizzler (fast, straight), a Swirl (curls in sideways) or a Simmer (slow, drops late). Tap \
+        the strike zone to aim, then tap Throw when the closing ring meets your target. The closer the ring, the \
+        closer the tomato lands to your spot.
+
+        Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. The \
+        fielders and runners take care of themselves. Most runs after 3 innings wins.
+        """,
+        symbol: "baseball.fill",
+        categories: [.realtime, .party, .kids],
+        minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 10,
+        tickRate: Baseball.stepRate)
+
+    // MARK: Setup
+
+    public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
+        let ids = players.map(\.id)
+        let teams = [ids.enumerated().filter { $0.offset % 2 == 0 }.map(\.element),
+                     ids.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)]
+        var state = State(rng: GameRNG(seed: seed), players: ids, teams: teams)
+        if teams.contains(where: \.isEmpty) {
+            state.finished = true
+            state.phase = .over
+            return state
+        }
+        state.batter = nextBatter(&state)
+        state.pitcher = nextPitcher(&state)
+        beginPhase(&state, .aim, seconds: aimSeconds)
+        return state
+    }
+
+    // MARK: Reduce
+
+    public static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
+        switch input {
+        case let .action(action, from: player):
+            guard !state.finished else { throw GameError.gameOver }
+            guard state.players.contains(player), !state.left.contains(player) else { throw GameError.unknownPlayer }
+            switch action {
+            case let .pitch(aim):
+                try validatePitch(state, aim, from: player)
+                return throwPitch(&state, aim)
+            case let .swing(swing):
+                let pitch = try validateBatterAction(state, pitchNumber: swing.pitch, from: player)
+                try validateSwing(state, swing, pitch: pitch)
+                return resolveSwing(&state, swing, pitch: pitch)
+            case let .take(number):
+                let pitch = try validateBatterAction(state, pitchNumber: number, from: player)
+                guard phaseElapsed(state) + timingTolerance >= pitch.plateTime else {
+                    throw GameError("The pitch hasn't reached you yet")
+                }
+                return resolveTake(&state, pitch: pitch)
+            }
+
+        case let .tick(elapsed):
+            guard !state.finished else { return [] }
+            state.carry += max(0, min(elapsed, 0.25))
+            var effects: [GameEffect] = []
+            while state.carry >= dt, !state.finished {
+                state.carry -= dt
+                state.step += 1
+                effects += advanceTimers(&state)
+            }
+            return effects
+
+        case let .playerLeft(player):
+            guard state.players.contains(player), !state.left.contains(player) else { return [] }
+            state.left.insert(player)
+            guard !state.finished else { return [] }
+            if state.teams.contains(where: { present($0, state).isEmpty }) {
+                finish(&state)
+                return []
+            }
+            var restart = false
+            if state.batter == player {
+                state.batter = nextBatter(&state)
+                state.balls = 0
+                state.strikes = 0
+                state.atBatOver = false
+                restart = true
+            }
+            if state.pitcher == player {
+                state.pitcher = nextPitcher(&state)
+                restart = true
+            }
+            if restart, state.phase == .aim || state.phase == .pitch {
+                // The pitch in flight is void; the new pair starts this pitch over.
+                state.pitch = nil
+                state.pitchNumber += 1
+                beginPhase(&state, .aim, seconds: aimSeconds)
+            }
+            return []
+        }
+    }
+
+    // MARK: Validation
+
+    static func validatePitch(_ state: State, _ aim: Aim, from player: PlayerID) throws {
+        guard state.pitcher == player else { throw GameError("It's not your turn to pitch") }
+        guard state.phase == .aim else { throw GameError("Wait for the batter to be ready") }
+        guard aim.x.isFinite, aim.y.isFinite, aim.accuracy.isFinite,
+              abs(aim.x) <= aimLimit, abs(aim.y) <= aimLimit, (0...1).contains(aim.accuracy) else {
+            throw GameError("That pitch is off the table")
+        }
+    }
+
+    /// The pitch a batter action refers to, if the sender is the batter and that pitch is live.
+    static func validateBatterAction(_ state: State, pitchNumber: Int, from player: PlayerID) throws -> PitchRecord {
+        guard state.batter == player else { throw GameError("You're not at bat") }
+        guard state.phase == .pitch, let pitch = state.pitch, pitch.number == pitchNumber else {
+            throw GameError("That pitch is already over")
+        }
+        return pitch
+    }
+
+    /// The swing's claimed moment must be possible: not before the pitch view existed, not later than the host has
+    /// simulated (the pitch reached the batter's phone after the host released it, so their clock is behind), and
+    /// not so long ago that it is stale.
+    static func validateSwing(_ state: State, _ swing: Swing, pitch: PitchRecord) throws {
+        guard swing.time.isFinite, swing.height.isFinite, swing.power.isFinite,
+              abs(swing.height) <= batLimit, (0...1).contains(swing.power) else {
+            throw GameError("That swing didn't make sense")
+        }
+        let elapsed = phaseElapsed(state)
+        guard swing.time >= 0, swing.time <= elapsed + timingTolerance else {
+            throw GameError("That swing didn't line up with the pitch")
+        }
+        guard elapsed - swing.time <= maxSwingLag else {
+            throw GameError("That swing arrived too late")
+        }
+    }
+
+    /// Seconds the host has simulated since the current phase began.
+    static func phaseElapsed(_ state: State) -> Double { Double(state.step - state.phaseStep) * dt }
+
+    // MARK: Pitch and swing
+
+    static func throwPitch(_ state: inout State, _ aim: Aim) -> [GameEffect] {
+        let drift = (0.06 + 0.95 * pow(1 - aim.accuracy, 1.3)) * aim.kind.driftScale
+        let angle = Double.random(in: 0..<(2 * .pi), using: &state.rng)
+        let distance = drift * Double.random(in: 0.55...1, using: &state.rng)
+        let x = min(max(aim.x + cos(angle) * distance, -pitchLimit), pitchLimit)
+        let y = min(max(aim.y + sin(angle) * distance, -pitchLimit), pitchLimit)
+        state.pitchNumber += 1
+        state.pitch = PitchRecord(number: state.pitchNumber, kind: aim.kind, x: round(x, 2), y: round(y, 2),
+                                  aimX: round(aim.x, 2), aimY: round(aim.y, 2))
+        state.call = nil
+        state.hit = nil
+        state.swing = nil
+        state.contactQuality = nil
+        beginPhase(&state, .pitch, seconds: 0)
+        return []
+    }
+
+    static func resolveTake(_ state: inout State, pitch: PitchRecord) -> [GameEffect] {
+        state.swing = nil
+        state.contactQuality = nil
+        if pitch.isStrike {
+            return callStrike(&state, swinging: false)
+        }
+        state.balls += 1
+        if state.balls >= ballsForWalk {
+            state.call = .walk
+            let (bases, runs) = forceAdvance(bases: state.bases)
+            state.bases = bases
+            var effects = score(&state, runs, battedIn: true)
+            state.atBatOver = true
+            effects += [.haptic(.light, players: [])]
+            beginPhase(&state, .play, seconds: callSeconds + 0.4)
+            return effects
+        }
+        state.call = .ball
+        beginPhase(&state, .play, seconds: callSeconds)
+        return []
+    }
+
+    static func callStrike(_ state: inout State, swinging: Bool) -> [GameEffect] {
+        state.strikes += 1
+        if state.strikes >= strikesForOut {
+            state.call = .strikeout
+            if let batter = state.batter {
+                state.stats[batter, default: .init()].strikeouts += 1
+                state.stats[batter, default: .init()].atBats += 1
+            }
+            if let pitcher = state.pitcher { state.stats[pitcher, default: .init()].pitchingStrikeouts += 1 }
+            state.outs += 1
+            state.atBatOver = true
+            beginPhase(&state, .play, seconds: callSeconds + 0.4)
+            return [.haptic(.medium, players: [])]
+        }
+        state.call = swinging ? .whiff : .strike
+        beginPhase(&state, .play, seconds: callSeconds)
+        return []
+    }
+
+    static func resolveSwing(_ state: inout State, _ swing: Swing, pitch: PitchRecord) -> [GameEffect] {
+        state.swing = swing
+        guard let contact = contact(pitch: pitch, swing: swing) else {
+            state.contactQuality = nil
+            return callStrike(&state, swinging: true)
+        }
+        state.contactQuality = contact.quality
+        let ball = battedBall(contact, pitch: pitch, rng: &state.rng)
+        if ball.isFoul {
+            state.call = .foul
+            if state.strikes < strikesForOut - 1 { state.strikes += 1 }
+            beginPhase(&state, .play, seconds: callSeconds + 0.3)
+            return []
+        }
+        let hit = fieldBall(ball, bases: state.bases, outs: state.outs, rng: &state.rng)
+        return applyHit(&state, hit)
+    }
+
+    static func applyHit(_ state: inout State, _ hit: HitRecord) -> [GameEffect] {
+        state.call = .inPlay
+        state.hit = hit
+        state.atBatOver = true
+        state.outs += hit.outs
+        var bases = 0
+        for end in hit.runners where (1...3).contains(end) { bases |= 1 << (end - 1) }
+        state.bases = bases
+        var effects: [GameEffect] = []
+        if let batter = state.batter {
+            state.stats[batter, default: .init()].atBats += 1
+            if hit.kind.isHit { state.stats[batter, default: .init()].hits += 1 }
+            if hit.kind == .homeRun { state.stats[batter, default: .init()].homeRuns += 1 }
+        }
+        // Runs on a play that makes the third out don't count (keeps the rule simple and familiar).
+        if state.outs < outsPerHalf {
+            effects += score(&state, hit.runs, battedIn: true)
+        }
+        if hit.kind == .homeRun {
+            effects.append(.haptic(.success, players: state.teams[state.half]))
+        }
+        beginPhase(&state, .play, seconds: hit.duration)
+        return effects
+    }
+
+    /// Adds runs for the batting team (capped by the run limit) and credits the batter.
+    static func score(_ state: inout State, _ runs: Int, battedIn: Bool) -> [GameEffect] {
+        guard runs > 0 else { return [] }
+        let counted = min(runs, runLimit - state.halfRuns)
+        guard counted > 0 else { return [] }
+        state.runs[state.half] += counted
+        state.halfRuns += counted
+        if battedIn, let batter = state.batter { state.stats[batter, default: .init()].runsBattedIn += counted }
+        return [.haptic(.success, players: state.teams[state.half])]
+    }
+
+    // MARK: Timers and flow
+
+    static func advanceTimers(_ state: inout State) -> [GameEffect] {
+        let elapsed = phaseElapsed(state)
+        switch state.phase {
+        case .aim:
+            guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
+            // The pitcher ran out of time: a gentle pitch down the middle-ish.
+            return throwPitch(&state, Aim(kind: .simmer, x: 0, y: 0, accuracy: 0.4))
+        case .pitch:
+            guard let pitch = state.pitch, elapsed >= pitch.plateTime + takeGrace else { return [] }
+            return resolveTake(&state, pitch: pitch)
+        case .play:
+            guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
+            return afterPlay(&state)
+        case .switchSides:
+            guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
+            beginPhase(&state, .aim, seconds: aimSeconds)
+            return []
+        case .over:
+            return []
+        }
+    }
+
+    /// After a call or a play: the game may be over (walk-off), the half may be over, or the next pitch/batter.
+    static func afterPlay(_ state: inout State) -> [GameEffect] {
+        let walkOff = state.half == 1 && state.inning >= innings && state.runs[1] > state.runs[0]
+        if walkOff {
+            closeHalf(&state)
+            finish(&state)
+            return [.announce("Walk-off! The \(teamNames[1]) win")]
+        }
+        if state.outs >= outsPerHalf || state.halfRuns >= runLimit {
+            return endHalf(&state)
+        }
+        if state.atBatOver {
+            state.batter = nextBatter(&state)
+            state.balls = 0
+            state.strikes = 0
+            state.atBatOver = false
+        }
+        beginPhase(&state, .aim, seconds: aimSeconds)
+        return []
+    }
+
+    static func closeHalf(_ state: inout State) {
+        let index = 2 * (state.inning - 1) + state.half
+        while state.line.count < index { state.line.append(0) }
+        if state.line.count == index { state.line.append(state.halfRuns) }
+    }
+
+    static func endHalf(_ state: inout State) -> [GameEffect] {
+        closeHalf(&state)
+        let lateGame = state.inning >= innings
+        if state.half == 0, lateGame, state.runs[1] > state.runs[0] {
+            finish(&state)
+            return []
+        }
+        if state.half == 1, lateGame, state.runs[0] != state.runs[1] || state.inning >= maxInnings {
+            finish(&state)
+            return []
+        }
+        if state.half == 1 { state.inning += 1 }
+        state.half = 1 - state.half
+        state.outs = 0
+        state.balls = 0
+        state.strikes = 0
+        state.bases = 0
+        state.halfRuns = 0
+        state.atBatOver = false
+        state.pitch = nil
+        state.hit = nil
+        state.swing = nil
+        state.call = nil
+        state.contactQuality = nil
+        state.batter = nextBatter(&state)
+        state.pitcher = nextPitcher(&state)
+        beginPhase(&state, .switchSides, seconds: switchSidesSeconds)
+        return []
+    }
+
+    static func finish(_ state: inout State) {
+        state.finished = true
+        state.phase = .over
+        state.phaseStep = state.step
+        state.phaseSteps = 0
+    }
+
+    static func beginPhase(_ state: inout State, _ phase: Phase, seconds: Double) {
+        state.phase = phase
+        state.phaseStep = state.step
+        state.phaseSteps = Int((seconds * stepRate).rounded())
+    }
+
+    static func present(_ team: [PlayerID], _ state: State) -> [PlayerID] {
+        team.filter { !state.left.contains($0) }
+    }
+
+    /// The batting team's next present batter (advances the order).
+    static func nextBatter(_ state: inout State) -> PlayerID? {
+        let team = present(state.teams[state.half], state)
+        guard !team.isEmpty else { return nil }
+        let id = team[state.battingOrder[state.half] % team.count]
+        state.battingOrder[state.half] += 1
+        return id
+    }
+
+    /// The fielding team's next present pitcher (advances the order).
+    static func nextPitcher(_ state: inout State) -> PlayerID? {
+        let side = 1 - state.half
+        let team = present(state.teams[side], state)
+        guard !team.isEmpty else { return nil }
+        let id = team[state.pitchingOrder[side] % team.count]
+        state.pitchingOrder[side] += 1
+        return id
+    }
+
+    // MARK: Views and result
+
+    public static func publicView(_ state: State) -> PublicView {
+        PublicView(phase: state.phase, inning: state.inning, half: state.half, outs: state.outs, balls: state.balls,
+                   strikes: state.strikes, bases: state.bases, runs: state.runs, line: state.line, teams: state.teams,
+                   batter: state.batter, pitcher: state.pitcher, pitchNumber: state.pitchNumber,
+                   pitch: state.phase == .pitch || state.phase == .play ? state.pitch : nil,
+                   call: state.phase == .play ? state.call : nil,
+                   hit: state.phase == .play ? state.hit : nil,
+                   swing: state.phase == .play ? state.swing : nil,
+                   contact: state.phase == .play ? state.contactQuality.map { Int(($0 * 100).rounded()) } : nil,
+                   phaseSeconds: Double(state.phaseSteps) * dt,
+                   finished: state.finished)
+    }
+
+    public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }
+
+    public static func result(_ state: State) -> GameResult? {
+        guard state.finished else { return nil }
+        let teamPresent = state.teams.map { present($0, state) }
+        // A team with nobody left forfeits.
+        let winner: Int?
+        if teamPresent[0].isEmpty != teamPresent[1].isEmpty {
+            winner = teamPresent[0].isEmpty ? 1 : 0
+        } else if state.runs[0] != state.runs[1] {
+            winner = state.runs[0] > state.runs[1] ? 0 : 1
+        } else {
+            winner = nil
+        }
+        var standings: [PlayerStanding] = []
+        let order = winner.map { [$0, 1 - $0] } ?? [0, 1]
+        for (place, team) in order.enumerated() {
+            let rank = winner == nil ? 1 : place + 1
+            for id in teamPresent[team] {
+                standings.append(PlayerStanding(playerID: id, rank: rank, score: state.runs[team],
+                                                detail: statLine(state.stats[id], team: team)))
+            }
+        }
+        let leavers = state.players.filter { state.left.contains($0) }
+        for id in leavers {
+            let team = state.teams[0].contains(id) ? 0 : 1
+            standings.append(PlayerStanding(playerID: id, rank: (winner == nil ? 1 : 2) + 1,
+                                            score: state.runs[team], detail: "Left the game"))
+        }
+        let high = max(state.runs[0], state.runs[1]), low = min(state.runs[0], state.runs[1])
+        let headline: String
+        if let winner {
+            headline = "The \(teamNames[winner]) win \(state.runs[winner]) to \(state.runs[1 - winner])"
+        } else {
+            headline = "A tie, \(high) to \(low)"
+        }
+        return GameResult(standings: standings, headline: headline, scoreUnit: ScoreUnit("run", "runs"))
+    }
+
+    static func statLine(_ stats: BatterStats?, team: Int) -> String {
+        let s = stats ?? BatterStats()
+        var parts = ["\(s.hits) for \(s.atBats)"]
+        if s.homeRuns > 0 { parts.append(s.homeRuns == 1 ? "1 homer" : "\(s.homeRuns) homers") }
+        if s.runsBattedIn > 0 { parts.append("\(s.runsBattedIn) RBI") }
+        if s.pitchingStrikeouts > 0 { parts.append("\(s.pitchingStrikeouts) K pitching") }
+        return "\(teamNames[team]): " + parts.joined(separator: ", ")
+    }
+
+    // MARK: Helpers
+
+    /// Furthest the pitcher may aim (zone units) and furthest a pitch may drift.
+    public static let aimLimit = 1.6
+    public static let pitchLimit = 1.9
+    /// Highest/lowest the bat can be held.
+    public static let batLimit = 1.6
+
+    public static func isStrike(x: Double, y: Double) -> Bool {
+        abs(x) <= 1 + ballRadius && abs(y) <= 1 + ballRadius
+    }
+
+    /// The ball's radius in zone units.
+    public static let ballRadius = 0.12
+
+    static func round(_ value: Double, _ places: Int) -> Double {
+        let scale = pow(10, Double(places))
+        return (value * scale).rounded() / scale
+    }
+}

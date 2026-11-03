@@ -31,6 +31,9 @@ public enum RaceFormat {
         return "\(whole / 60):" + (secs < 10 ? "0" : "") + "\(secs)"
     }
 
+    /// "1 pt", "12 pts".
+    public static func points(_ n: Int) -> String { n == 1 ? "1 pt" : "\(n) pts" }
+
     /// Finishing within this many seconds of the car ahead counts as "so close".
     public static let closeFinishGap: Double = 2
 

@@ -179,7 +179,7 @@ public struct PerkDuelBot: GameBot {
         // Incoming peas (from the delayed view, velocities from the two newest views).
         let threats = incoming(seen: seen, latest: view, previous: previous, mySeat: mySeat)
         let reloading = mine.reload != nil || mine.ammo == 0
-        let zone = PerkDuel.Arena.zoneRadius(atRoundTime: view.roundTime + 1.5)
+        let zone = view.arena.zoneRadius(atRoundTime: view.roundTime + 1.5)
         let preferred = 120.0 + 30 * skill.level
 
         var best = Vec2.zero
@@ -194,8 +194,8 @@ public struct PerkDuelBot: GameBot {
             var score = dir.dot(want)
             for h in hazards where probe.distance(to: h.center) < h.radius + stats.radius { score -= 1.5 }
             for p in PerkDuel.perkPackages { score += p.botMoveTerm(scene, probe: probe) }
-            if PerkDuel.Arena.isBlocked(probe, radius: stats.radius, obstacles: obstacles) { score -= 3 }
-            let margin = zone - probe.distance(to: PerkDuel.Arena.center)
+            if view.arena.isBlocked(probe, radius: stats.radius, obstacles: obstacles) { score -= 3 }
+            let margin = zone - probe.distance(to: view.arena.center)
             if margin < 30 { score += (margin - 30) / 15 }
             if reloading && skill.level > 0.35
                 && !PerkDuel.Arena.clearLine(probe, target.position, inflate: 0, obstacles: obstacles) {

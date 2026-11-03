@@ -8,15 +8,27 @@ extension PartyBoard {
     // the phones; it ends early when `isFinished`) → results (`miniResultsSeconds`, placement pays crumbs) →
     // a bake-off on bake-off rounds, else the next round.
 
-    /// Draws the next minigame: the bag is a shuffled pool used up without repeats, then refilled (never
-    /// starting the new bag with the game just played).
+    /// How many of the latest minigames a refilled bag keeps for last.
+    static let recentMinigames = 5
+
+    /// Draws the next minigame: the bag is a shuffled pool used up without repeats, then refilled with the
+    /// games played lately moved to the back. From the bag it takes the first game whose style differs from
+    /// the last one's (no two timing games in a row), when there is one.
     static func drawMinigame(_ state: inout State) -> MinigameKind {
+        var history = state.miniHistory
+        if history.isEmpty, let last = state.mini?.kind { history = [last] }
+        let recent = Set(history.suffix(recentMinigames))
         if state.miniBag.isEmpty {
-            var bag = state.rng.shuffled(MinigameKind.allCases)
-            if let last = state.mini?.kind, bag.first == last, bag.count > 1 { bag.swapAt(0, bag.count - 1) }
-            state.miniBag = bag
+            let bag = state.rng.shuffled(MinigameKind.allCases)
+            state.miniBag = bag.filter { !recent.contains($0) } + bag.filter { recent.contains($0) }
         }
-        return state.miniBag.removeFirst()
+        let lastStyle = history.last?.style
+        let index = state.miniBag.firstIndex { $0.style != lastStyle && !recent.contains($0) }
+            ?? state.miniBag.firstIndex { !recent.contains($0) }
+            ?? 0
+        let kind = state.miniBag.remove(at: index)
+        state.miniHistory.append(kind)
+        return kind
     }
 
     static func startMinigame(_ state: inout State) -> [GameEffect] {

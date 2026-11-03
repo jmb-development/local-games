@@ -2,6 +2,7 @@
 import SwiftUI
 import GameCore
 import AppUI
+import RealtimeKit
 
 /// Everything drawn over the arena: the round scoreboard strip, my pickup effect, the 3-2-1 countdown with a
 /// short how-to, "GO!", the "you're out" banner, and the round-over / match-over cards.
@@ -15,9 +16,63 @@ struct BumperHUD: View {
     private static let aboveControls: CGFloat = 190
 
     var body: some View {
+        GeometryReader { geo in
+            // Laid out from the real geometry: the window animates between orientations.
+            if geo.size.width > geo.size.height {
+                landscape(size: geo.size)
+            } else {
+                portrait
+            }
+        }
+    }
+
+    /// Landscape: the pan fills the middle, so the scoreboard is a compact card at the top of the right rail (above
+    /// Bonk), my pickup effect sits on the left rail under the app's Leave capsule, and tips hug the bottom edge.
+    private func landscape(size: CGSize) -> some View {
         let view = context.publicView
         let mine = view.puck(context.me)
-        VStack(spacing: 10) {
+        let rail = CGFloat(BumperCamera.railWidth(viewSize: Vec2(size)))
+        return ZStack {
+            VStack(alignment: .leading, spacing: 8) {
+                if let left = context.privateView.effectLeft, let kind = mine?.effect, view.phase == .fight {
+                    EffectPill(kind: kind, secondsLeft: left)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .padding(.top, GameChrome.landscapeCorner.height + 4)
+            .padding(.leading, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            ScoreCard(view: view, me: context.me, players: context.players)
+                .frame(maxWidth: max(rail - 12, 150))
+                .padding(.top, 4)
+                .padding(.trailing, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+
+            VStack {
+                Spacer()
+                if view.phase == .countdown && view.round == 1 {
+                    HowToTip()
+                        .transition(.opacity)
+                } else if view.phase == .fight, let mine, !mine.isActive {
+                    OutBanner()
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: max(size.width - 2 * rail, 280))
+            .padding(.bottom, 6)
+        }
+        .overlay { center(view, compact: true) }
+        .allowsHitTesting(false)
+        .animation(.smooth, value: view.phase)
+        .animation(.smooth, value: mine?.isActive)
+        .animation(.smooth, value: mine?.effect)
+    }
+
+    private var portrait: some View {
+        let view = context.publicView
+        let mine = view.puck(context.me)
+        return VStack(spacing: 10) {
             ScoreStrip(view: view, me: context.me, players: context.players)
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
@@ -36,14 +91,14 @@ struct BumperHUD: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .overlay { center(view) }
+        .overlay { center(view, compact: false) }
         .animation(.smooth, value: view.phase)
         .animation(.smooth, value: mine?.isActive)
         .animation(.smooth, value: mine?.effect)
     }
 
     @ViewBuilder
-    private func center(_ view: Bumper.PublicView) -> some View {
+    private func center(_ view: Bumper.PublicView, compact: Bool) -> some View {
         switch view.phase {
         case .countdown:
             VStack(spacing: 4) {
@@ -63,7 +118,7 @@ struct BumperHUD: View {
                     .transition(.scale(scale: 1.6).combined(with: .opacity))
             }
         case .roundOver:
-            RoundOverCard(view: view, me: context.me, players: context.players)
+            RoundOverCard(view: view, me: context.me, players: context.players, compact: compact)
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
         case .finished:
             EmptyView()
@@ -130,6 +185,53 @@ private struct ScoreStrip: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("\(isMe ? "You" : player.name): \(puck.wins) of \(winsNeeded) rounds\(isOut ? ", out" : "")"))
         }
+    }
+}
+
+/// Landscape: round, clock and everyone's avatar with round-win pips in a small card on the right rail.
+private struct ScoreCard: View {
+    let view: Bumper.PublicView
+    let me: PlayerID
+    let players: [PlayerInfo]
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text("ROUND \(view.round)")
+                    .font(.caption.weight(.heavy).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                Spacer(minLength: 0)
+                if let left = view.timeLeft {
+                    Label("\(Int(left.rounded(.up)))", systemImage: "stopwatch.fill")
+                        .font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(left <= 10 ? Color(paletteIndex: 0) : Color.primary)
+                        .contentTransition(.numericText(countsDown: true))
+                        .animation(.snappy, value: Int(left.rounded(.up)))
+                        .accessibilityLabel(Text("\(Int(left.rounded(.up))) seconds left in the round"))
+                }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: min(3, max(view.pucks.count, 1))),
+                      spacing: 6) {
+                ForEach(view.pucks) { puck in
+                    if let player = players.first(where: { $0.id == puck.id }) {
+                        let isOut = view.phase == .fight && !puck.isActive
+                        VStack(spacing: 3) {
+                            PlayerAvatarView(player: player, size: 28, isHighlighted: puck.id == me)
+                                .saturation(isOut ? 0 : 1)
+                                .opacity(isOut ? 0.5 : 1)
+                            WinPips(wins: puck.wins, needed: view.winsNeeded, color: Color(player: player), size: 5)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text("\(puck.id == me ? "You" : player.name): \(puck.wins) of \(view.winsNeeded) rounds\(isOut ? ", out" : "")"))
+                    }
+                }
+            }
+        }
+        .fontDesign(.rounded)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
     }
 }
 
@@ -223,6 +325,8 @@ private struct RoundOverCard: View {
     let view: Bumper.PublicView
     let me: PlayerID
     let players: [PlayerInfo]
+    /// Landscape: a smaller headline avatar and tighter rows, so six players fit the short screen.
+    var compact = false
 
     var body: some View {
         let decided = view.matchDecided == true
@@ -230,10 +334,10 @@ private struct RoundOverCard: View {
         let featured = champion ?? view.roundWinner
         ZStack {
             if decided, champion == me { ConfettiView(count: 120, seed: 5) }
-            VStack(spacing: 14) {
+            VStack(spacing: compact ? 8 : 14) {
                 if let featured, let player = players.first(where: { $0.id == featured }) {
                     ZStack(alignment: .topTrailing) {
-                        PlayerAvatarView(player: player, size: 72, isHighlighted: true)
+                        PlayerAvatarView(player: player, size: compact ? 52 : 72, isHighlighted: true)
                         if decided {
                             Image(systemName: "trophy.fill")
                                 .font(.system(size: 28, weight: .semibold))
@@ -251,7 +355,7 @@ private struct RoundOverCard: View {
                 Text(title(featured: featured, decided: decided))
                     .font(.title2.weight(.heavy))
                     .multilineTextAlignment(.center)
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: compact ? 3 : 6) {
                     ForEach(view.pucks.sorted { $0.wins > $1.wins }) { puck in
                         if let player = players.first(where: { $0.id == puck.id }) {
                             HStack(spacing: 8) {
@@ -269,7 +373,7 @@ private struct RoundOverCard: View {
                 }
             }
             .fontDesign(.rounded)
-            .padding(24)
+            .padding(compact ? 16 : 24)
             .frame(maxWidth: 320)
             .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
             .padding(.horizontal, 16)

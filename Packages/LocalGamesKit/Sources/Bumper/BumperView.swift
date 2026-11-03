@@ -8,6 +8,7 @@ extension Bumper: GameUI {
         // One view (and one snapshot buffer, whose tick numbers must only grow) per match.
         BumperView(context: context)
             .id(ObjectIdentifier(context))
+            .gameOrientation(.landscape)
     }
     #endif
 }
@@ -15,9 +16,9 @@ extension Bumper: GameUI {
 #if os(iOS)
 import SwiftUI
 
-/// The arena screen: the frying pan drawn top-down every display frame (others interpolated, my puck predicted),
-/// the scoreboard and round cards on top, and the thumb controls (floating stick on the left half, Bonk on the
-/// right). Toasts (knockouts, round wins, players leaving) and the host's haptics are shown by the app shell.
+/// The arena screen, played in landscape: the frying pan drawn top-down every display frame (others interpolated,
+/// my puck predicted) filling the screen's height, a compact score card and round cards on top, and the thumb
+/// controls (floating stick on the left half, Bonk on the right) resting in the rails either side of the pan. Toasts (knockouts, round wins, players leaving) and the host's haptics are shown by the app shell.
 struct BumperView: View {
     let context: GameViewContext<Bumper>
     /// Snapshot buffer, prediction, input sending and the Bonk cooldown. A plain class: mutated every frame

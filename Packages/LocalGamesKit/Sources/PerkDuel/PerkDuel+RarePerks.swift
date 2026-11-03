@@ -208,7 +208,7 @@ extension PerkDuel.RarePerks {
     /// Opens (or moves) seat `owner`'s whirlpool at `pos`.
     static func openWhirlpool(_ state: inout State, owner: Int, at pos: Vec2) {
         removeOwned(&state, owner: owner) { $0 == .whirlpool }
-        let p = Vec2(min(max(pos.x, 0), PerkDuel.Arena.width), min(max(pos.y, 0), PerkDuel.Arena.height))
+        let p = Vec2(min(max(pos.x, 0), state.arena.width), min(max(pos.y, 0), state.arena.height))
         PerkDuel.addObject(&state, TableObject(kind: .whirlpool, pos: p, owner: owner, life: whirlpoolLife,
                                                radius: whirlpoolRadius))
     }
@@ -264,7 +264,7 @@ extension PerkDuel.RarePerks {
             if holds(state.fighters[i], .sousChef) {
                 let f = state.fighters[i]
                 var p = f.pos + Vec2(angle: f.aim + .pi, length: chefTrail)
-                PerkDuel.Arena.resolve(&p, radius: chefRadius, obstacles: state.blockers)
+                state.arena.resolve(&p, radius: chefRadius, obstacles: state.blockers)
                 PerkDuel.addObject(&state, TableObject(kind: .sousChef, pos: p, owner: f.seat, life: 10_000,
                                                        hp: chefHP, radius: chefRadius, catchesPeas: true))
             }
@@ -399,7 +399,7 @@ extension PerkDuel.RarePerks {
         if c.has(.saltMill) && state.fighters[i].ammo <= 0 {
             removeOwned(&state, owner: f.seat) { $0 == .saltMill }
             var p = f.pos - Vec2(angle: f.aim, length: stats.radius + millRadius + 2)
-            PerkDuel.Arena.resolve(&p, radius: millRadius, obstacles: state.blockers)
+            state.arena.resolve(&p, radius: millRadius, obstacles: state.blockers)
             var mill = TableObject(kind: .saltMill, pos: p, owner: f.seat, life: millLife, hp: millHP,
                                    radius: millRadius, catchesPeas: true)
             mill.data = millEvery
@@ -523,7 +523,7 @@ extension PerkDuel.RarePerks {
         let k = f.rare.historyPos.count < reheatSteps ? 0 : f.rare.historyNext
         let stats = f.stats
         var back = f.rare.historyPos[k]
-        PerkDuel.Arena.resolve(&back, radius: stats.radius, obstacles: state.blockers)
+        state.arena.resolve(&back, radius: stats.radius, obstacles: state.blockers)
         let hp = max(1, min(f.rare.historyHP[k], stats.maxHP * 0.5))
         state.fighters[i].rare.reheatUsed = true
         state.fighters[i].pos = back
@@ -537,8 +537,8 @@ extension PerkDuel.RarePerks {
 
     /// A table point as one small int (x·1000 + y), for a pop's `data`.
     static func packed(_ p: Vec2) -> Int {
-        let x = Int(min(max(p.x, 0), PerkDuel.Arena.width).rounded())
-        let y = Int(min(max(p.y, 0), PerkDuel.Arena.height).rounded())
+        let x = Int(min(max(p.x, 0), 999).rounded())
+        let y = Int(min(max(p.y, 0), 999).rounded())
         return x * 1000 + y
     }
 
@@ -645,7 +645,7 @@ extension PerkDuel.RarePerks {
         let gap = goal - o.pos
         let move = min(stats[o.owner].speed * dt, gap.length)
         var p = o.pos + gap.normalized * move
-        PerkDuel.Arena.resolve(&p, radius: chefRadius, obstacles: state.blockers)
+        state.arena.resolve(&p, radius: chefRadius, obstacles: state.blockers)
         state.objects[k].pos = p
     }
 
@@ -775,8 +775,8 @@ extension PerkDuel.RarePerks {
         let me = scene.me
         // Oven Mitts: cancel the zone-margin term (wilting is the same everywhere).
         if scene.myPerks.has(.ovenMitts) {
-            let zone = PerkDuel.Arena.zoneRadius(atRoundTime: scene.view.roundTime + 1.5)
-            let margin = zone - probe.distance(to: PerkDuel.Arena.center)
+            let zone = scene.view.arena.zoneRadius(atRoundTime: scene.view.roundTime + 1.5)
+            let margin = zone - probe.distance(to: scene.view.arena.center)
             if margin < 30 { score -= (margin - 30) / 15 }
         }
         let rivals = zip(scene.view.fighters, scene.view.seatList).filter { $0.1 != scene.mySeat && $0.0.alive }

@@ -115,6 +115,50 @@ struct HomeView: View {
 
     @ViewBuilder
     private var gameGrid: some View {
+        if model.filter.isEmpty {
+            sectionedGames
+        } else {
+            filteredGrid
+        }
+    }
+
+    /// The unfiltered Home: Featured as a row of big cards, then each section as a grid, then the Labs switch.
+    private var sectionedGames: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            ForEach(model.homeSections) { entry in
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                    SectionHeading(section: entry.section)
+                        .padding(.horizontal, 20)
+                    if entry.section == .featured {
+                        ScrollView(.horizontal) {
+                            LazyHStack(spacing: AppTheme.Spacing.s) {
+                                ForEach(entry.games) { game in
+                                    card(for: game, featured: true)
+                                        .frame(width: dynamicTypeSize.isAccessibilitySize ? 320 : 260)
+                                }
+                            }
+                            .scrollTargetLayout()
+                            .padding(.horizontal, 16)
+                        }
+                        .scrollIndicators(.hidden)
+                        .scrollTargetBehavior(.viewAligned)
+                        .scrollClipDisabled()
+                    } else {
+                        LazyVGrid(columns: columns, spacing: AppTheme.Spacing.s) {
+                            ForEach(entry.games) { game in card(for: game, featured: false) }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
+            }
+            ExperimentalToggle(isOn: $model.showsExperimentalGames)
+                .padding(.horizontal, 16)
+        }
+        .animation(.snappy, value: model.showsExperimentalGames)
+    }
+
+    @ViewBuilder
+    private var filteredGrid: some View {
         let games = model.filteredGames
         if games.isEmpty {
             ContentUnavailableView {
@@ -127,25 +171,27 @@ struct HomeView: View {
             }
         } else {
             LazyVGrid(columns: columns, spacing: AppTheme.Spacing.s) {
-                ForEach(games) { game in
-                    Button {
-                        tapTick += 1
-                        // Browsing for something to play alone: go straight to the computer setup.
-                        if model.filter.wantsComputer(for: game.info) { computerGame = game } else { detailGame = game }
-                    } label: {
-                        GameCardView(info: game.info)
-                    }
-                    .contextMenu {
-                        if game.supportsBots {
-                            Button("Play vs Computer", systemImage: "cpu") { computerGame = game }
-                        }
-                        Button("Details", systemImage: "info.circle") { detailGame = game }
-                    }
-                    .buttonStyle(.plain)
-                }
+                ForEach(games) { game in card(for: game, featured: false) }
             }
             .padding(.horizontal, 16)
         }
+    }
+
+    private func card(for game: AnyGame, featured: Bool) -> some View {
+        Button {
+            tapTick += 1
+            // Browsing for something to play alone: go straight to the computer setup.
+            if model.filter.wantsComputer(for: game.info) { computerGame = game } else { detailGame = game }
+        } label: {
+            GameCardView(info: game.info, featured: featured)
+        }
+        .contextMenu {
+            if game.supportsBots {
+                Button("Play vs Computer", systemImage: "cpu") { computerGame = game }
+            }
+            Button("Details", systemImage: "info.circle") { detailGame = game }
+        }
+        .buttonStyle(.plain)
     }
 
     @ToolbarContentBuilder
@@ -203,6 +249,46 @@ struct HomeView: View {
         }
         .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
         .accessibilityLabel(Text("Join a game"))
+    }
+}
+
+/// A Home section heading: symbol, title and an optional one-line subtitle.
+private struct SectionHeading: View {
+    let section: HomeSection
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(section.title, systemImage: section.symbol)
+                .font(.title3.weight(.bold))
+                .fontDesign(.rounded)
+                .accessibilityAddTraits(.isHeader)
+            if let subtitle = section.subtitle {
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// The switch at the bottom of Home that shows or hides the Labs section.
+private struct ExperimentalToggle: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Label("Show experimental games", systemImage: "flask")
+                    .font(.subheadline.weight(.semibold))
+                    .fontDesign(.rounded)
+                Text("Games that are still being tested appear in Labs.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(AppTheme.Spacing.m)
+        .background(.background.secondary, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .sensoryFeedback(.selection, trigger: isOn)
     }
 }
 

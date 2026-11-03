@@ -25,7 +25,15 @@ final class BumperClientTests: XCTestCase {
         XCTAssertEqual(BumperInputSender.wireStick(Vec2(.nan, 1)), .zero)
         XCTAssertEqual(BumperInputSender.wireStick(Vec2(0.123, -0.987)), Vec2(0.1, -1).clamped(length: 1))
         XCTAssertLessThanOrEqual(BumperInputSender.wireStick(Vec2(3, 4)).length, 1 + 1e-12)
-        XCTAssertEqual(BumperInputSender.wireStick(Vec2(-0.01, 0.02)), .zero)
+        XCTAssertEqual(BumperInputSender.wireStick(Vec2(-0.004, 0.003)), .zero)
+        // Short pushes keep fine steps: slow movement survives the trip.
+        XCTAssertEqual(BumperInputSender.wireStick(Vec2(-0.012, 0.021)), Vec2(-0.01, 0.02))
+        let slow = Joystick.vector(origin: .zero, touch: Vec2(Joystick.travel * 0.15, 0))
+        XCTAssertGreaterThan(BumperInputSender.wireStick(slow).x, 0, "a 15% push isn't rounded away")
+        var sender = BumperInputSender()
+        _ = sender.action(stick: .zero, dash: false, at: 0)
+        XCTAssertNotNil(sender.action(stick: slow, dash: false, at: 0.01), "starting to move goes at once")
+        XCTAssertNotNil(sender.action(stick: .zero, dash: false, at: 0.02), "and so does stopping")
     }
 
     // MARK: Stick
@@ -36,12 +44,32 @@ final class BumperClientTests: XCTestCase {
         XCTAssertEqual(Joystick.vector(origin: o, touch: o + Vec2(Joystick.travel, 0)).x, 1, accuracy: 1e-9)
         XCTAssertEqual(Joystick.vector(origin: o, touch: o + Vec2(0, 5 * Joystick.travel)), Vec2(0, 1))
         let half = Joystick.vector(origin: o, touch: o + Vec2(-Joystick.travel / 2, 0))
-        XCTAssertLessThan(half.x, -0.3)
-        XCTAssertGreaterThan(half.x, -0.5)
+        // Half travel is a gentle push (response curve), not half speed.
+        XCTAssertLessThan(half.x, -0.2)
+        XCTAssertGreaterThan(half.x, -0.35)
         XCTAssertEqual(Joystick.vector(origin: o, touch: Vec2(.nan, 0)), .zero)
         // Dragged past full travel the centre trails the thumb.
         XCTAssertEqual(Joystick.followedOrigin(origin: o, touch: o + Vec2(100, 0)), o + Vec2(100 - Joystick.travel, 0))
         XCTAssertEqual(Joystick.followedOrigin(origin: o, touch: o + Vec2(10, 0)), o)
+    }
+
+    func testJoystickResponseCurveIsFineNearTheCentre() {
+        XCTAssertEqual(Joystick.response(Joystick.deadZone), 0)
+        XCTAssertEqual(Joystick.response(1), 1, accuracy: 1e-12)
+        XCTAssertEqual(Joystick.response(3), 1, accuracy: 1e-12)
+        XCTAssertEqual(Joystick.response(.nan), 0)
+        // Just past the dead zone it starts from 0 (no jump), and a quarter push is slow.
+        XCTAssertLessThan(Joystick.response(Joystick.deadZone + 0.01), 0.01)
+        XCTAssertLessThan(Joystick.response(0.25), 0.1)
+        var last = 0.0
+        for k in 0...100 {
+            let r = Joystick.response(Double(k) / 100)
+            XCTAssertGreaterThanOrEqual(r, last)
+            last = r
+        }
+        // A deliberate push past a third of travel still steers Bonk.
+        let third = Joystick.vector(origin: .zero, touch: Vec2(Joystick.travel / 3, 0))
+        XCTAssertGreaterThan(third.length, BumperPhysics.steerThreshold)
     }
 
     // MARK: Camera
@@ -57,8 +85,32 @@ final class BumperClientTests: XCTestCase {
         XCTAssertLessThan(bottom.y, phone.y * 0.75, "the pan stays clear of the thumbs")
         XCTAssertGreaterThan(Bumper.puckRadius * scale, 12, "pucks are big enough to read")
         XCTAssertEqual(BumperCamera.scale(viewSize: Vec2(0, 0)), 1)
-        // A wide (landscape or iPad) view is limited by its height instead.
-        XCTAssertLessThan(BumperCamera.scale(viewSize: Vec2(1200, 500)) * 2 * Bumper.panRadius, 500 * 0.62 + 1e-9)
+    }
+
+    func testCameraFillsTheHeightInLandscapeAndLeavesThumbRails() {
+        for phone in [Vec2(852, 393), Vec2(667, 375), Vec2(932, 430)] {
+            XCTAssertTrue(BumperCamera.isLandscape(phone))
+            let scale = BumperCamera.scale(viewSize: phone)
+            let top = BumperCamera.toScreen(Vec2(0, -Bumper.panRadius), viewSize: phone)
+            let bottom = BumperCamera.toScreen(Vec2(0, Bumper.panRadius), viewSize: phone)
+            let left = BumperCamera.toScreen(Vec2(-Bumper.panRadius, 0), viewSize: phone)
+            let right = BumperCamera.toScreen(Vec2(Bumper.panRadius, 0), viewSize: phone)
+            XCTAssertGreaterThan(top.y, 0, "the whole pan is on screen")
+            XCTAssertLessThan(bottom.y, phone.y)
+            XCTAssertGreaterThan(bottom.y - top.y, phone.y * 0.85, "the pan fills the height")
+            XCTAssertEqual(left.x + right.x, phone.x, accuracy: 1e-9, "centred")
+            // Each rail holds the resting stick (ring radius travel + 12) or the Bonk button beside the pan.
+            XCTAssertGreaterThan(BumperCamera.railWidth(viewSize: phone), Joystick.travel + 12 + 60)
+            XCTAssertGreaterThan(Bumper.puckRadius * scale, 12, "pucks are big enough to read")
+        }
+        // Landscape draws the pan about as big as portrait's full-width framing (within 5%), but with no strip
+        // above it and the thumbs beside it instead of under it.
+        XCTAssertGreaterThan(BumperCamera.scale(viewSize: Vec2(852, 393)),
+                             BumperCamera.scale(viewSize: Vec2(393, 852)) * 0.95)
+        // A very wide view is limited by the rails, not just the height.
+        let ultraWide = Vec2(600, 500)
+        XCTAssertLessThanOrEqual(BumperCamera.scale(viewSize: ultraWide) * 2 * (Bumper.panRadius + BumperCamera.margin),
+                                 600 * BumperCamera.landscapeWidthShare + 1e-9)
     }
 
     // MARK: Interpolation

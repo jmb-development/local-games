@@ -9,6 +9,9 @@ import GameCatalog
 /// catalog of games the home screen offers.
 @main
 struct LocalGamesApp: App {
+    /// Keeps the app portrait except while a game asks for landscape (`.gameOrientation(.landscape)`).
+    @UIApplicationDelegateAdaptor(GameOrientationAppDelegate.self) private var orientationDelegate
+
     var body: some Scene {
         WindowGroup {
             RootView(games: GameCatalog.all)

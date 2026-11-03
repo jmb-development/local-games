@@ -12,7 +12,7 @@ struct HostSetupView: View {
     @State private var didLoad = false
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
 
-    private var multiplayerGames: [AnyGame] { model.games.filter { $0.info.supportsMultiplayer } }
+    private var multiplayerGames: [AnyGame] { model.visibleGames.filter { $0.info.supportsMultiplayer } }
 
     var body: some View {
         Form {

@@ -58,14 +58,78 @@ struct PerkCard: View {
     var held: Int = 0
     /// Smaller cards for a five-card Rain Check break.
     var compact = false
+    /// A tall tile (landscape, cards side by side): symbol and rarity on top, then title, blurb and downside.
+    var vertical = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var corner: CGFloat { compact ? 16 : 20 }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: corner, style: .continuous) }
 
     var body: some View {
+        if vertical { tile } else { row }
+    }
+
+    private var tile: some View {
         let rarity = perk.rarity
-        HStack(spacing: compact ? 10 : 14) {
+        return VStack(alignment: .leading, spacing: compact ? 3 : 5) {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: perk.symbol)
+                    .font(.system(size: compact ? 17 : 22, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: compact ? 34 : 44, height: compact ? 34 : 44)
+                    .background(Circle().fill(PerkStyle.kindColor(perk.kind)))
+                    .accessibilityHidden(true)
+                Spacer(minLength: 2)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(rarity.label)
+                        .font(.caption2.weight(.black))
+                        .foregroundStyle(PerkStyle.rarityColor(rarity))
+                    Text(perk.kind.label)
+                        .font(.caption2.weight(.black))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(PerkStyle.kindColor(perk.kind).opacity(0.18)))
+                }
+                if isChosen {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(tint)
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            Text(perk.title)
+                .font((compact ? Font.footnote : Font.headline).weight(.heavy))
+                .fontDesign(.rounded)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            if held > 0 && perk.maxStacks > 1 {
+                StackLevel(held: held, maxStacks: perk.maxStacks, tint: tint)
+            }
+            Text(perk.blurb)
+                .font(compact ? .caption2 : .footnote)
+                .foregroundStyle(.secondary)
+                .minimumScaleFactor(0.8)
+            if let downside = perk.downside {
+                Label {
+                    Text(downside)
+                } icon: {
+                    Image(systemName: "minus.circle.fill")
+                }
+                .font((compact ? Font.caption2 : Font.footnote).weight(.semibold))
+                .foregroundStyle(PerkStyle.downside)
+                .minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(compact ? 8 : 11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .modifier(PerkCardChrome(rarity: rarity, isChosen: isChosen, tint: tint, corner: corner,
+                                 reduceMotion: reduceMotion))
+    }
+
+    private var row: some View {
+        let rarity = perk.rarity
+        return HStack(spacing: compact ? 10 : 14) {
             Image(systemName: perk.symbol)
                 .font(.system(size: compact ? 21 : 28, weight: .bold))
                 .foregroundStyle(.white)
@@ -115,6 +179,23 @@ struct PerkCard: View {
         }
         .padding(compact ? 9 : 12)
         .frame(maxWidth: .infinity, minHeight: compact ? 68 : 84, alignment: .leading)
+        .modifier(PerkCardChrome(rarity: rarity, isChosen: isChosen, tint: tint, corner: corner,
+                                 reduceMotion: reduceMotion))
+    }
+}
+
+/// A perk card's background wash, rarity border (a light sweep for legendaries), chosen ring and press feel.
+private struct PerkCardChrome: ViewModifier {
+    let rarity: PerkDuel.Rarity
+    let isChosen: Bool
+    let tint: Color
+    let corner: CGFloat
+    let reduceMotion: Bool
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: corner, style: .continuous) }
+
+    func body(content: Content) -> some View {
+        content
         .background {
             ZStack {
                 shape.fill(Color.primary.opacity(0.06))

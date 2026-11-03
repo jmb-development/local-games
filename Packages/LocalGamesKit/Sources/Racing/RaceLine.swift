@@ -17,7 +17,8 @@ public struct RaceLine: Sendable {
     public let normals: [Vec2]
     /// Racing-line offset from the centreline at each sample (positive = right of travel).
     public let offsets: [Double]
-    /// Fastest speed (units/s) at each sample: the car's turn rate around the racing line's curvature, lowered
+    /// Fastest speed (units/s) at each sample: the car's grip-limited turn rate around the racing line's curvature
+    /// (`RacePhysics.cornerSpeed`), lowered
     /// ahead of corners so the car can brake down in time. Not capped at the car's top speed (it is up to
     /// `uncappedSpeed` on straights), so a driver can scale it by a cornering margin and still reach top speed
     /// wherever the bend allows.
@@ -91,10 +92,9 @@ public struct RaceLine: Sendable {
 
         // Speed profile: the turn-rate limit around each point, then a backward braking pass (twice round the
         // loop so the wrap at the start line is covered).
-        let p = RacePhysics.params
         var limit = (0..<n).map { i -> Double in
             let k = Self.curvature(points[wrap(i - 2)], points[i], points[wrap(i + 2)])
-            return k > 1e-9 ? min(Self.uncappedSpeed, p.turnRate / k) : Self.uncappedSpeed
+            return min(Self.uncappedSpeed, RacePhysics.cornerSpeed(curvature: k))
         }
         for pass in 0..<(2 * n) {
             let i = wrap(-pass - 1)

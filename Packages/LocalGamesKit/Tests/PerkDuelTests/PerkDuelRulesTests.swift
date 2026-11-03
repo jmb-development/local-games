@@ -32,14 +32,14 @@ final class PerkDuelRulesTests: XCTestCase {
         XCTAssertEqual(PerkDuel.initialState(players: .sample(4), seed: 4).winsToTake, 4)
         for layout in 0..<PerkDuel.Arena.layoutCount {
             for mirror in [false, true] {
-                let obstacles = PerkDuel.Arena.obstacles(layout: layout, mirror: mirror)
-                for spawn in PerkDuel.Arena.spawns {
-                    XCTAssertFalse(PerkDuel.Arena.isBlocked(spawn, radius: 12, obstacles: obstacles), "layout \(layout)")
+                let obstacles = PerkDuel.Arena.standard.obstacles(layout: layout, mirror: mirror)
+                for spawn in PerkDuel.Arena.standard.spawns {
+                    XCTAssertFalse(PerkDuel.Arena.standard.isBlocked(spawn, radius: 12, obstacles: obstacles), "layout \(layout)")
                 }
                 // The open strips along the top and bottom used by the tests stay clear.
                 for x in stride(from: 30.0, through: 290, by: 10) {
-                    XCTAssertFalse(PerkDuel.Arena.isBlocked(Vec2(x, 40), radius: 14, obstacles: obstacles))
-                    XCTAssertFalse(PerkDuel.Arena.isBlocked(Vec2(x, 360), radius: 14, obstacles: obstacles))
+                    XCTAssertFalse(PerkDuel.Arena.standard.isBlocked(Vec2(x, 40), radius: 14, obstacles: obstacles))
+                    XCTAssertFalse(PerkDuel.Arena.standard.isBlocked(Vec2(x, 360), radius: 14, obstacles: obstacles))
                 }
             }
         }
@@ -101,10 +101,10 @@ final class PerkDuelRulesTests: XCTestCase {
     }
 
     func testSafeZoneHurtsOutsideOnly() {
-        var s = combatState(at: [Vec2(20, 20), PerkDuel.Arena.center])
+        var s = combatState(at: [Vec2(20, 20), PerkDuel.Arena.standard.center])
         s.layout = 2   // tea time: the centre is open
         s.roundSteps = Int(22 * 30)
-        XCTAssertLessThan(PerkDuel.Arena.zoneRadius(atRoundTime: 22), 160)
+        XCTAssertLessThan(PerkDuel.Arena.standard.zoneRadius(atRoundTime: 22), 160)
         simulate(&s, 30)
         XCTAssertLessThan(s.f(0).hp, 100 - PerkDuel.Tuning.zoneDPS * 0.9)
         XCTAssertEqual(s.f(1).hp, 100)

@@ -7,8 +7,12 @@ import RealtimeKit
 /// new `seq` and the running Bonk counter, so a dropped packet loses nothing: the next one repeats the count.
 public struct BumperInputSender: Sendable {
     public static let heartbeat: Double = 0.1
-    /// The stick is sent in steps of this size (tiny thumb wobbles don't flood the network).
+    /// The stick is sent in steps of this size (tiny thumb wobbles don't flood the network)…
     public static let quantum: Double = 0.05
+    /// …and in these finer steps while it is short (`fineBelow`), where the phone's response curve puts slow,
+    /// precise movement: a 15% push is only about 0.02 long and would otherwise round to nothing.
+    public static let fineQuantum: Double = 0.01
+    public static let fineBelow: Double = 0.25
 
     public private(set) var seq = 0
     /// Bonk presses so far (never decreases).
@@ -18,12 +22,14 @@ public struct BumperInputSender: Sendable {
 
     public init() {}
 
-    /// The stick as it goes on the wire: finite, length ≤ 1, quantised.
+    /// The stick as it goes on the wire: finite, length ≤ 1, quantised (finely while short). Any push past the
+    /// phone's dead zone survives, so starting to move and coming back to rest are always a change and go at once.
     public static func wireStick(_ stick: Vec2) -> Vec2 {
         guard stick.isFinite else { return .zero }
         let s = stick.clamped(length: 1)
+        let step = s.length < fineBelow ? fineQuantum : quantum
         func q(_ v: Double) -> Double {
-            let r = (v / quantum).rounded() * quantum
+            let r = (v / step).rounded() * step
             return r == 0 ? 0 : (r * 100).rounded() / 100
         }
         return Vec2(q(s.x), q(s.y)).clamped(length: 1)
@@ -44,20 +50,34 @@ public struct BumperInputSender: Sendable {
 
 /// The floating thumb stick: wherever the thumb lands is the stick's centre; dragging away from it pushes.
 /// Points in screen space (y down), which is also the arena's world orientation.
+///
+/// The same feel as Splat Pack's `DuelStick` and the Placemat Party minigames' `PartyStick`: a small dead zone,
+/// then a response curve that is gentle near the centre (fine, slow nudges) and reaches full push only near the
+/// rim. The curve is applied on the phone, so the host's physics and the wire format are unchanged.
 public enum Joystick {
     /// Drag distance (points) for a full push.
-    public static let travel: Double = 60
-    /// Pushes shorter than this share of `travel` count as no push.
-    public static let deadZone: Double = 0.12
+    public static let travel: Double = 72
+    /// Pushes shorter than this share of `travel` count as no push (a resting thumb never creeps).
+    public static let deadZone: Double = 0.1
+    /// Share of the response that is linear; the rest is quadratic. 0.3 gives about a third of full push at half
+    /// travel, and a gentle but immediate start just past the dead zone.
+    public static let linearShare: Double = 0.3
 
-    /// The stick (length 0…1) for a thumb at `touch` on a stick centred at `origin`. Past the dead zone the push
-    /// is rescaled so it starts from 0 smoothly.
+    /// Strength (0…1) for a raw deflection `length` (0…1 of travel, longer is clamped).
+    public static func response(_ length: Double) -> Double {
+        guard length.isFinite, length > deadZone else { return 0 }
+        let t = (min(length, 1) - deadZone) / (1 - deadZone)
+        return linearShare * t + (1 - linearShare) * t * t
+    }
+
+    /// The stick (length 0…1) for a thumb at `touch` on a stick centred at `origin`: the direction of the drag,
+    /// with the dead zone and response curve applied to its length.
     public static func vector(origin: Vec2, touch: Vec2, travel: Double = travel) -> Vec2 {
         guard origin.isFinite, touch.isFinite, travel > 0 else { return .zero }
         let d = (touch - origin) / travel
         let len = d.length
-        guard len > deadZone else { return .zero }
-        let strength = (min(len, 1) - deadZone) / (1 - deadZone)
+        let strength = response(len)
+        guard strength > 0 else { return .zero }
         return d / len * strength
     }
 
@@ -71,29 +91,48 @@ public enum Joystick {
     }
 }
 
-/// World ↔ screen mapping for the arena: a fixed top-down camera (no rotation, world y down like the screen) that
-/// fits the whole pan across the screen's width, a little above the middle so thumbs never cover it.
+/// World ↔ screen mapping for the arena: a fixed top-down camera (no rotation, world y down like the screen).
+/// Bumper Pan plays in landscape: the pan fills the screen's height, centred, with a thumb rail free on each side
+/// (stick on the left, Bonk on the right). While the phone is still turning (a portrait-shaped view) it fits the
+/// pan across the width, a little above the middle so thumbs never cover it.
 public enum BumperCamera {
     /// World units kept visible around the pan's surface (its rim).
     public static let margin: Double = 26
-    /// Where the pan's centre sits, as a fraction of the view's height.
+    /// Portrait: where the pan's centre sits, as a fraction of the view's height.
     public static let centerHeight: Double = 0.42
-    /// Largest share of the view's height the pan may take.
+    /// Portrait: largest share of the view's height the pan may take.
     public static let maxHeightShare: Double = 0.62
+    /// Landscape: share of the view's height the pan (with its rim margin) takes.
+    public static let landscapeHeightShare: Double = 0.97
+    /// Landscape: largest share of the view's width the pan may take, leaving the side rails to the thumbs.
+    public static let landscapeWidthShare: Double = 0.56
+
+    /// A view wider than it is tall gets the landscape framing.
+    public static func isLandscape(_ viewSize: Vec2) -> Bool { viewSize.x > viewSize.y }
 
     /// Points per world unit.
     public static func scale(viewSize: Vec2) -> Double {
         let span = 2 * (Bumper.panRadius + margin)
         guard viewSize.x > 0, viewSize.y > 0 else { return 1 }
+        if isLandscape(viewSize) {
+            return min(viewSize.y * landscapeHeightShare / span, viewSize.x * landscapeWidthShare / span)
+        }
         return min(viewSize.x / span, viewSize.y * maxHeightShare / span)
     }
 
     /// Screen position of the pan's centre.
-    public static func center(viewSize: Vec2) -> Vec2 { Vec2(viewSize.x / 2, viewSize.y * centerHeight) }
+    public static func center(viewSize: Vec2) -> Vec2 {
+        isLandscape(viewSize) ? viewSize / 2 : Vec2(viewSize.x / 2, viewSize.y * centerHeight)
+    }
 
     /// Screen position of world point `p`.
     public static func toScreen(_ p: Vec2, viewSize: Vec2) -> Vec2 {
         center(viewSize: viewSize) + p * scale(viewSize: viewSize)
+    }
+
+    /// Landscape: the width of each side rail (from the screen edge to the pan's rim), in points.
+    public static func railWidth(viewSize: Vec2) -> Double {
+        max(0, viewSize.x / 2 - (Bumper.panRadius + margin) * scale(viewSize: viewSize))
     }
 }
 
@@ -392,7 +431,7 @@ public final class BumperClient {
                 view.pucks[i].y = p.y
                 view.pucks[i].vx = predictor.velocity.x
                 view.pucks[i].vy = predictor.velocity.y
-                if latestStick.length > 0.2 { view.pucks[i].heading = latestStick.angle }
+                if latestStick.length > BumperPhysics.steerThreshold { view.pucks[i].heading = latestStick.angle }
             } else if let mine = latest.puck(me) {
                 view.pucks[i] = mine   // no prediction: the freshest snapshot, never the delayed one
             }

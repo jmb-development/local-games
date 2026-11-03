@@ -2,6 +2,7 @@
 import SwiftUI
 import GameCore
 import AppUI
+import RealtimeKit
 
 /// Colours of the kitchen table.
 enum PartyColors {
@@ -139,7 +140,8 @@ struct MiniClock {
 
 /// Throttles stick input to about 20 sends a second, numbering each send. A change that arrives inside the
 /// throttle window isn't dropped: it is held and sent when the window closes (a trailing send), so the host
-/// always ends up with the stick's latest position.
+/// always ends up with the stick's latest position. Starting to move and coming back to rest always go at once,
+/// and small changes count (`PartyStick.needsSend`), so slow, precise movement reaches the host.
 @MainActor
 final class StickSender {
     static let interval = 0.045
@@ -154,12 +156,13 @@ final class StickSender {
     func send(x: Double, y: Double, force: Bool = false, _ out: @escaping (PartyBoard.Action) -> Void) {
         self.out = out
         let now = MiniClock.uptime()
-        let changed = abs(x - last.0) > 0.04 || abs(y - last.1) > 0.04
+        let changed = PartyStick.needsSend(x: x, y: y, lastX: last.0, lastY: last.1)
         guard force || changed else {
             pending = nil   // back where the host already is
             return
         }
-        if force || now - lastSent >= Self.interval {
+        let urgent = PartyStick.startsOrStops(x: x, y: y, lastX: last.0, lastY: last.1)
+        if force || urgent || now - lastSent >= Self.interval {
             emit(x, y, at: now)
             return
         }
@@ -238,48 +241,88 @@ struct DoneStrip: View {
     }
 }
 
-/// A thumb stick: drag anywhere inside the pad; the knob follows (clamped to the rim) and springs back.
+/// A floating thumb stick: the stick centres wherever the thumb lands inside its zone (the whole frame it is
+/// given), keeps tracking the thumb anywhere on screen, and its centre trails the thumb past full travel. A dead
+/// zone and a gentle response curve (`PartyStick`) give slow, precise steps for small pushes. The touch lives in
+/// gesture state, so a cancelled touch (a call banner, a system gesture) always lets go of the stick.
 struct Joystick: View {
     let tint: Color
+    /// Ring diameter of the stick at rest (the hint of where to put a thumb).
     var size: CGFloat = 156
     let onMove: (Double, Double) -> Void
-    @State private var knob: CGSize = .zero
+    @GestureState private var touch: Touch? = nil
+
+    struct Touch: Equatable {
+        var origin: CGPoint
+        var location: CGPoint
+    }
 
     var body: some View {
-        let radius = size / 2
-        ZStack {
+        GeometryReader { geo in
+            let rest = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            ZStack {
+                Rectangle()
+                    .fill(.clear)
+                    .contentShape(.rect)
+                if let touch {
+                    ring(origin: touch.origin, knob: knob(touch), active: true)
+                } else {
+                    ring(origin: rest, knob: rest, active: false)
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .updating($touch) { value, state, _ in
+                        let from = state.map { Vec2($0.origin) } ?? Vec2(value.startLocation)
+                        let origin = PartyStick.followedOrigin(origin: from, touch: Vec2(value.location))
+                        state = Touch(origin: origin.cgPoint, location: value.location)
+                    }
+            )
+        }
+        .onChange(of: touch) { _, t in
+            let v = t.map { PartyStick.vector(origin: Vec2($0.origin), touch: Vec2($0.location)) } ?? .zero
+            onMove(v.x, v.y)
+        }
+        .defersSystemGestures(on: .bottom)
+        .accessibilityElement()
+        .accessibilityLabel(Text("Movement stick"))
+        .accessibilityHint(Text("Drag anywhere in the lower part of the screen to move"))
+    }
+
+    private func knob(_ t: Touch) -> CGPoint {
+        let offset = (Vec2(t.location) - Vec2(t.origin)).clamped(length: PartyStick.travel)
+        return (Vec2(t.origin) + offset).cgPoint
+    }
+
+    /// The ring, its knob (under the thumb) and, while pushed, a chevron on the rim that peeks out round it.
+    private func ring(origin: CGPoint, knob: CGPoint, active: Bool) -> some View {
+        let diameter = active ? CGFloat(PartyStick.travel * 2 + 24) : size
+        let offset = Vec2(Double(knob.x - origin.x), Double(knob.y - origin.y))
+        let push = PartyStick.response(offset.length / PartyStick.travel)
+        return ZStack {
             Circle()
                 .strokeBorder(tint.opacity(0.35), lineWidth: 3)
                 .padding(10)
+                .frame(width: diameter, height: diameter)
+                .glassEffect(.regular, in: .circle)
+                .position(origin)
+            if active && push > 0 {
+                Image(systemName: "chevron.compact.up")
+                    .font(.system(size: 24, weight: .heavy))
+                    .foregroundStyle(tint)
+                    .scaleEffect(0.7 + 0.5 * push)
+                    .rotationEffect(.radians(offset.angle + .pi / 2))
+                    .position((Vec2(origin) + offset.normalized * Double(diameter / 2 + 4)).cgPoint)
+            }
             Circle()
                 .fill(tint.gradient)
-                .frame(width: size * 0.42, height: size * 0.42)
+                .frame(width: 156 * 0.42, height: 156 * 0.42)
                 .shadow(color: tint.opacity(0.5), radius: 8, y: 3)
-                .offset(knob)
+                .position(knob)
         }
-        .frame(width: size, height: size)
-        .glassEffect(.regular, in: .circle)
-        .contentShape(.circle)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    var dx = value.location.x - radius
-                    var dy = value.location.y - radius
-                    let length = (dx * dx + dy * dy).squareRoot()
-                    let limit = radius * 0.62
-                    if length > limit {
-                        dx *= limit / length
-                        dy *= limit / length
-                    }
-                    knob = CGSize(width: dx, height: dy)
-                    onMove(Double(dx / limit), Double(dy / limit))
-                }
-                .onEnded { _ in
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.6)) { knob = .zero }
-                    onMove(0, 0)
-                }
-        )
-        .accessibilityLabel(Text("Movement stick"))
+        .opacity(active ? 1 : 0.75)
+        .allowsHitTesting(false)
+        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: active)
     }
 }
 

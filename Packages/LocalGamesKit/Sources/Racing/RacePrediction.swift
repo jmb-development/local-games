@@ -21,6 +21,8 @@ public struct CarPredictor {
         public var seq: Int
         public var time: Double
         public var input: CarInput
+        /// The Drift button was held.
+        public var drift: Bool = false
     }
 
     /// Longest re-simulation window (seconds), bounding the work and the size of a correction.
@@ -63,12 +65,12 @@ public struct CarPredictor {
 
     // MARK: Inputs
 
-    /// Records an input sent at `time` and returns the `seq` to send with it.
+    /// Records an input sent at `time` (with the Drift button held or not) and returns the `seq` to send with it.
     @discardableResult
-    public mutating func record(_ input: CarInput, at time: Double) -> Int {
+    public mutating func record(_ input: CarInput, drift: Bool = false, at time: Double) -> Int {
         let seq = nextSeq
         nextSeq += 1
-        history.append(SentInput(seq: seq, time: time, input: input))
+        history.append(SentInput(seq: seq, time: time, input: input, drift: drift))
         trimHistory(now: time)
         return seq
     }
@@ -95,16 +97,28 @@ public struct CarPredictor {
         history.last(where: { $0.time <= time })?.input ?? .none
     }
 
+    /// The controls (steering and pedal, and the Drift button) that were being sent at local time `time`.
+    func controls(at time: Double) -> (input: CarInput, drift: Bool) {
+        guard let sent = history.last(where: { $0.time <= time }) else { return (.none, false) }
+        return (sent.input, sent.drift)
+    }
+
     /// The input to replay at local time `time` from an authoritative state: as `input(at:)`, except that it is never
     /// older than `hostSeq`, the newest input the host is known to have been using when it sent that state. The
     /// round-trip estimate places the replay start only roughly; anchoring it on the acknowledged input removes the
     /// systematic part of the error (an input that has already turned the host's car is never replayed late).
     func replayInput(at time: Double) -> CarInput {
+        replayControls(at: time).input
+    }
+
+    /// `replayInput(at:)` with the Drift button that went with it.
+    func replayControls(at time: Double) -> (input: CarInput, drift: Bool) {
+        func pair(_ s: SentInput) -> (input: CarInput, drift: Bool) { (s.input, s.drift) }
         guard let i = history.lastIndex(where: { $0.time <= time }) else {
-            return history.first(where: { $0.seq == hostSeq })?.input ?? .none
+            return history.first(where: { $0.seq == hostSeq }).map(pair) ?? (.none, false)
         }
-        if history[i].seq >= hostSeq { return history[i].input }
-        return history[i...].first(where: { $0.seq == hostSeq })?.input ?? history[i].input
+        if history[i].seq >= hostSeq { return pair(history[i]) }
+        return history[i...].first(where: { $0.seq == hostSeq }).map(pair) ?? pair(history[i])
     }
 
     private mutating func trimHistory(now: Double) {
@@ -134,7 +148,9 @@ public struct CarPredictor {
         if let segment, let state, state.position.distance(to: server.position) < Self.snapDistance { seg = segment }
         let dt = Racing.dt
         while t + dt <= now + 1e-9 {
-            let out = RacePhysics.step(car, kart: k, input: replayInput(at: t), course: course, segment: seg, dt: dt)
+            let controls = replayControls(at: t)
+            let out = RacePhysics.step(car, kart: k, input: controls.input, drift: controls.drift, course: course,
+                                       segment: seg, dt: dt)
             car = out.car
             k = out.kart
             seg = out.segment
@@ -172,8 +188,9 @@ public struct CarPredictor {
         var k = kart
         if now - stateTime > 1 { stateTime = now - dt }   // e.g. app was suspended: don't replay a backlog
         while stateTime + dt <= now + 1e-9 && steps < 60 {
-            let out = RacePhysics.step(car, kart: k, input: input(at: stateTime), course: course, segment: segment,
-                                       dt: dt)
+            let controls = controls(at: stateTime)
+            let out = RacePhysics.step(car, kart: k, input: controls.input, drift: controls.drift, course: course,
+                                       segment: segment, dt: dt)
             car = out.car
             k = out.kart
             segment = out.segment
@@ -210,13 +227,17 @@ public struct CarPredictor {
     private func rawRender(at now: Double) -> CarState? {
         guard let state else { return nil }
         let partial = now - stateTime
-        let params = RaceKart.params(for: kart)
+        let params = RacePhysics.tuning(speed: state.speed, kart: kart)
         if partial < 0 {
             // Drawn a hair before the newest predicted step (the frame clock runs a millisecond or two behind the
             // moment a snapshot was reconciled): extrapolate back along the motion instead of freezing the car
             // for a frame, which would show as a judder of the whole chase-cam view.
             let back = max(partial, -Racing.dt)
-            let ahead = CarModel.step(state, input: input(at: stateTime), params: params, dt: -back)
+            var flying = state
+            flying.position += state.forward * (state.speed * -back)
+            let ahead = kart.isAirborne ? flying
+                : CarModel.step(state, input: RaceKart.effectiveInput(input(at: stateTime), kart: kart),
+                                params: params, dt: -back)
             var car = state
             car.position = state.position * 2 - ahead.position
             car.heading = AngleMath.wrap(state.heading - AngleMath.shortestDifference(from: state.heading, to: ahead.heading))
@@ -229,12 +250,17 @@ public struct CarPredictor {
         var car = state, time = stateTime, left = min(partial, Racing.dt * 4)
         while left > 1e-9 {
             let step = min(left, Racing.dt)
-            car = CarModel.step(car, input: kart.spin > 0 ? .none : input(at: time), params: params, dt: step)
-            car.position += kart.push * step
+            car = RacePhysics.coast(car, kart: kart, input: input(at: time), dt: step)
             time += step
             left -= step
         }
         return car
+    }
+
+    /// My kart's height above the road at `now` (0 on the ground), smooth between steps.
+    public func airHeight(at now: Double) -> Double {
+        guard state != nil, kart.isAirborne else { return 0 }
+        return kart.airHeight(partial: min(max((now - stateTime) / Racing.dt, 0), 1))
     }
 
     /// Stops predicting (countdown, finished, or my car is gone). Keeps the input history and RTT estimate.
@@ -253,3 +279,4 @@ public struct CarPredictor {
         headingOffsetVelocity = 0
     }
 }
+

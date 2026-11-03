@@ -1,19 +1,22 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 import Observation
 import AppUI
 #if canImport(CoreMotion)
 import CoreMotion
 #endif
 
-/// Big, simple controls for small hands: hold anywhere on the lower-left or lower-right of the screen to steer
-/// (arrow glyphs show where; a finger can slide across to switch sides) and a brake button in the middle (hold
-/// longer to reverse), with the item button above it in a race with items. The kart accelerates by itself. The tilt
-/// switch lives in the HUD under the minimap (`RaceTiltSwitch`), so the bottom of the screen is only for driving.
+/// Two-thumb controls for a phone held sideways. The left thumb steers: hold the left or right arrow (anywhere
+/// over the lower-left steering pad counts, and a thumb can rock across its middle to switch sides). The right
+/// thumb has the big Drift button in the corner, Brake beside it (hold longer to reverse) and, in a race with
+/// items, the item button above them. The kart accelerates by itself. With tilt steering on, the steering pad goes
+/// away and the left thumb is free. The tilt switch lives in the HUD by the minimap (`RaceTiltSwitch`).
 struct RaceControls: View {
     @Binding var left: Bool
     @Binding var right: Bool
     @Binding var brake: Bool
+    @Binding var drift: Bool
     let tiltOn: Bool
     let tint: Color
     /// Readable text colour on `tint` (black on yellow, white on blue).
@@ -25,30 +28,38 @@ struct RaceControls: View {
     var itemsOn = false
     /// The item my kart is holding.
     var item: RaceItem? = nil
+    /// My kart's drift right now: nil when not drifting, else its charge tier (0 still charging, then 1-3).
+    var driftTier: Int? = nil
     /// Tap on the item button.
     var onUseItem: () -> Void = {}
 
     var body: some View {
         GeometryReader { geo in
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-                ZStack(alignment: .bottom) {
-                    if !tiltOn {
-                        SteerPad(left: $left, right: $right, tint: tint, onTint: onTint,
-                                 pulseLeft: pulseLeft, pulseRight: pulseRight)
-                            .transition(.opacity)
-                    }
-                    VStack(spacing: 12) {
-                        if itemsOn {
-                            ItemButton(item: item, tint: tint, onTint: onTint, action: onUseItem)
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                        BrakeButton(isPressed: $brake)
-                    }
-                    .padding(.bottom, 20)
+            // Smaller buttons on short screens (an iPhone SE held sideways is 375 x 667).
+            let small = geo.size.height < 340
+            HStack(alignment: .bottom, spacing: 0) {
+                if !tiltOn {
+                    SteerPad(left: $left, right: $right, tint: tint, onTint: onTint,
+                             pulseLeft: pulseLeft, pulseRight: pulseRight, arrowSize: small ? 76 : 88)
+                        .frame(width: min(geo.size.width * 0.38, 300), height: min(geo.size.height * 0.62, 250))
+                        .transition(.opacity)
                 }
-                .frame(height: max(220, geo.size.height * 0.42))
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: small ? 8 : 12) {
+                    if itemsOn {
+                        ItemButton(item: item, tint: tint, onTint: onTint, action: onUseItem)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                    HStack(alignment: .bottom, spacing: small ? 10 : 14) {
+                        BrakeButton(isPressed: $brake)
+                        DriftButton(isPressed: $drift, tier: driftTier, tint: tint, onTint: onTint,
+                                    size: small ? 92 : 108)
+                    }
+                }
+                .padding(.trailing, 8)
+                .padding(.bottom, 8)
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
         }
         .animation(.smooth, value: tiltOn)
         .onChange(of: tiltOn) { _, on in
@@ -57,7 +68,67 @@ struct RaceControls: View {
     }
 }
 
-/// The one item button, above Brake: shows what my kart is holding (a gift box outline when nothing) and uses it
+/// Hold to drift: turn while holding it and the kart slides round the bend charging sparks; let go for the boost.
+/// It glows in the sparks' colour (blue, orange, purple) as the charge builds, so the right moment to let go is
+/// easy to see without looking away from the road for long.
+private struct DriftButton: View {
+    @Binding var isPressed: Bool
+    /// nil when not drifting, else the charge tier (0 still charging).
+    let tier: Int?
+    let tint: Color
+    let onTint: Color
+    let size: CGFloat
+    @GestureState private var touching = false
+
+    /// Drift spark colours, the same as the sparks on the kart.
+    static let sparkColors: [Color] = [
+        .white, Color(red: 0.3, green: 0.65, blue: 1), Color(red: 1, green: 0.6, blue: 0.15),
+        Color(red: 0.8, green: 0.4, blue: 1),
+    ]
+
+    var body: some View {
+        let charged = (tier ?? 0) > 0
+        let charge = Self.sparkColors[min(max(tier ?? 0, 0), 3)]
+        let glass: Glass = charged ? Glass.regular.tint(charge.opacity(0.9))
+            : (isPressed ? Glass.regular.tint(tint) : Glass.regular)
+        let label: Color = charged ? .white : (isPressed ? onTint : .primary)
+        VStack(spacing: 2) {
+            Image(systemName: "tornado")
+                .font(.system(size: size * 0.32, weight: .bold))
+                .symbolEffect(.pulse, options: .repeating, isActive: tier != nil)
+            Text("Drift")
+                .font(.system(size: size * 0.15, weight: .heavy))
+        }
+        .fontDesign(.rounded)
+        .foregroundStyle(label)
+        .frame(width: size, height: size)
+        .contentShape(.circle)
+        .glassEffect(glass, in: .circle)
+        .overlay {
+            if charged {
+                Circle()
+                    .strokeBorder(charge, lineWidth: 4)
+                    .shadow(color: charge, radius: 8)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        .scaleEffect(isPressed ? 0.93 : 1)
+        .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
+        .animation(.snappy, value: tier)
+        .gesture(DragGesture(minimumDistance: 0).updating($touching) { _, state, _ in state = true })
+        .onChange(of: touching) { _, now in isPressed = now }
+        .sensoryFeedback(.impact(weight: .light), trigger: isPressed) { _, new in new }
+        .sensoryFeedback(.impact(weight: .heavy), trigger: tier ?? 0) { old, new in new > old }
+        .accessibilityElement()
+        .accessibilityLabel(Text("Drift"))
+        .accessibilityHint(Text("Hold while turning to slide round the bend. Let go for a boost."))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { isPressed.toggle() }
+    }
+}
+
+/// The one item button, above Brake and Drift: shows what my kart is holding (a gift box outline when nothing) and uses it
 /// on a tap. It bounces in when a new item arrives.
 private struct ItemButton: View {
     let item: RaceItem?
@@ -88,7 +159,7 @@ private struct ItemButton: View {
             }
             .fontDesign(.rounded)
             .foregroundStyle(canUse ? onTint : Color.secondary)
-            .frame(width: 104, height: 72)
+            .frame(width: 112, height: 64)
             .contentShape(.rect(cornerRadius: 24))
         }
         .buttonStyle(.plain)
@@ -110,7 +181,7 @@ private struct ItemButton: View {
     }
 }
 
-/// A 44 pt glass circle under the minimap that turns tilt steering on or off.
+/// A 44 pt glass circle beside the minimap that turns tilt steering on or off.
 struct RaceTiltSwitch: View {
     @Binding var tiltOn: Bool
     let tint: Color
@@ -143,8 +214,9 @@ private struct SteerTouches: Equatable {
     var right = false
 }
 
-/// The steering area: one invisible full-width touch layer with a glass arrow in each bottom corner. Every finger
-/// counts by where it is *now*, so rocking a thumb across the middle switches direction without lifting it.
+/// The steering pad under the left thumb: one invisible touch layer with a glass arrow at each end of its bottom
+/// edge. Every finger counts by where it is *now* (left or right of the pad's middle), so rocking a thumb across
+/// switches direction without lifting it.
 private struct SteerPad: View {
     @Binding var left: Bool
     @Binding var right: Bool
@@ -152,6 +224,7 @@ private struct SteerPad: View {
     let onTint: Color
     let pulseLeft: Bool
     let pulseRight: Bool
+    var arrowSize: CGFloat = 88
     /// Resets by itself when the touches end *or are cancelled*, so a car can never get stuck steering.
     @GestureState private var touches = SteerTouches()
 
@@ -163,11 +236,11 @@ private struct SteerPad: View {
                 .contentShape(.rect)
                 .overlay(alignment: .bottomLeading) {
                     SteerArrow(systemImage: "arrowshape.left.fill", label: "Steer left", isPressed: $left, tint: tint,
-                               onTint: onTint, isPulsing: pulseLeft)
+                               onTint: onTint, isPulsing: pulseLeft, size: arrowSize)
                 }
                 .overlay(alignment: .bottomTrailing) {
                     SteerArrow(systemImage: "arrowshape.right.fill", label: "Steer right", isPressed: $right, tint: tint,
-                               onTint: onTint, isPulsing: pulseRight)
+                               onTint: onTint, isPulsing: pulseRight, size: arrowSize)
                 }
                 .gesture(
                     SpatialEventGesture()
@@ -194,12 +267,13 @@ private struct SteerArrow: View {
     let tint: Color
     let onTint: Color
     let isPulsing: Bool
+    var size: CGFloat = 88
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: 36, weight: .bold))
+            .font(.system(size: size * 0.41, weight: .bold))
             .foregroundStyle(isPressed ? onTint : Color.primary)
-            .frame(width: 88, height: 88)
+            .frame(width: size, height: size)
             .glassEffect(isPressed ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
             .overlay {
                 if isPulsing && !isPressed {
@@ -208,7 +282,8 @@ private struct SteerArrow: View {
                 }
             }
             .scaleEffect(isPressed ? 0.9 : 1)
-            .padding(20)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 8)
             .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
             .animation(.snappy, value: isPulsing)
             .sensoryFeedback(.impact(weight: .light), trigger: isPressed) { _, new in new }
@@ -253,7 +328,7 @@ private struct BrakeButton: View {
             .font(.headline.weight(.heavy))
             .fontDesign(.rounded)
             .foregroundStyle(isPressed ? Color.white : Color.primary)
-            .frame(width: 128, height: 60)
+            .frame(width: 112, height: 60)
             .contentShape(.capsule)
             .glassEffect(isPressed ? Glass.regular.tint(Color(paletteIndex: 0)) : Glass.regular, in: .capsule)
             .scaleEffect(isPressed ? 0.94 : 1)
@@ -281,7 +356,9 @@ private enum MotionSource {
     #endif
 }
 
-/// Optional tilt steering from the device's gravity vector: tilt the phone right (like a wheel) to steer right.
+/// Optional tilt steering from the device's gravity vector: turn the phone clockwise (like a wheel) to steer right.
+/// The race is held sideways, so the wheel's axis is the screen's horizontal one, which is the device's y axis in
+/// landscape (pointing right or left depending on which way round the phone is held) and its x axis in portrait.
 @MainActor
 @Observable
 final class TiltSteering {
@@ -302,8 +379,9 @@ final class TiltSteering {
         guard manager.isDeviceMotionAvailable, !manager.isDeviceMotionActive else { return }
         manager.deviceMotionUpdateInterval = 1.0 / 30
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
-            guard let x = motion?.gravity.x else { return }
-            MainActor.assumeIsolated { self?.update(gravityX: x) }
+            guard let gravity = motion?.gravity else { return }
+            let x = gravity.x, y = gravity.y
+            MainActor.assumeIsolated { self?.update(gravityX: x, gravityY: y) }
         }
         #endif
     }
@@ -315,12 +393,32 @@ final class TiltSteering {
         steer = 0
     }
 
-    private func update(gravityX: Double) {
-        let magnitude = max(0, abs(gravityX) - deadZone) / (fullLock - deadZone)
-        let value = (gravityX < 0 ? -1 : 1) * min(magnitude, 1)
+    private func update(gravityX: Double, gravityY: Double) {
+        // Gravity along the screen's rightward axis: positive when the phone is turned clockwise.
+        let along = Self.screenRight(gravityX: gravityX, gravityY: gravityY, orientation: Self.interfaceOrientation())
+        let magnitude = max(0, abs(along) - deadZone) / (fullLock - deadZone)
+        let value = (along < 0 ? -1 : 1) * min(magnitude, 1)
         // Quantise a little so tiny wobbles don't flood the network with "changed" inputs.
         let quantised = (value * 20).rounded() / 20
         if quantised != steer { steer = quantised }
+    }
+
+    /// The component of gravity along the screen's rightward axis for `orientation`. Landscape left (home side on
+    /// the left) has the device's +y pointing right; landscape right has it pointing left.
+    static func screenRight(gravityX: Double, gravityY: Double, orientation: UIInterfaceOrientation) -> Double {
+        switch orientation {
+        case .landscapeLeft: return gravityY
+        case .landscapeRight: return -gravityY
+        case .portraitUpsideDown: return -gravityX
+        default: return gravityX
+        }
+    }
+
+    /// The foreground window scene's interface orientation (portrait when unknown).
+    private static func interfaceOrientation() -> UIInterfaceOrientation {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        return scene?.effectiveGeometry.interfaceOrientation ?? .portrait
     }
 }
 #endif

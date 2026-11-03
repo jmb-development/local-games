@@ -257,7 +257,7 @@ extension PerkDuel.TradeOffPerks {
         if c.has(.kickbackLadle) {
             let back = Vec2(angle: state.fighters[i].aim + .pi)
             var p = state.fighters[i].pos + back * (kickbackPx * Double(c[.kickbackLadle]))
-            PerkDuel.Arena.resolve(&p, radius: stats.radius, obstacles: state.blockers)
+            state.arena.resolve(&p, radius: stats.radius, obstacles: state.blockers)
             state.fighters[i].pos = p
         }
     }
@@ -341,7 +341,7 @@ extension PerkDuel.TradeOffPerks {
         }
         // Kickback Ladle: lean toward the middle so the recoil doesn't push out of the safe circle.
         if c.has(.kickbackLadle) {
-            let center = PerkDuel.Arena.center
+            let center = scene.view.arena.center
             term += 0.3 * (me.distance(to: center) - probe.distance(to: center)) / 26
         }
         // Pinball Peas: keep clear of my own peas that are out away from me (they may come back).

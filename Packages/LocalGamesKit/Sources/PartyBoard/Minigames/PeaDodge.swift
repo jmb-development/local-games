@@ -9,10 +9,15 @@ public struct PeaDodge: Minigame {
     static let kind = MinigameKind.peaDodge
     /// The cloth spans −half…half on both axes.
     public static let half = 100.0
-    public static let bodyRadius = 7.0
+    /// Hit radius of a character: a little under its drawn size (`drawnRadius`), so a pea that only grazes the
+    /// edge of the picture doesn't cost a life (forgiving when threading between peas).
+    public static let bodyRadius = 6.0
+    /// Radius the character is drawn at.
+    public static let drawnRadius = 7.0
     public static let peaRadius = 5.0
     public static let maxSpeed = 72.0
-    public static let accel = 420.0
+    /// High enough that a character stops and turns almost at once, so small corrections land where meant.
+    public static let accel = 520.0
     public static let lives = 3
     public static let safeSeconds = 1.2
     public static let maxPeas = 26
@@ -42,8 +47,9 @@ public struct PeaDodge: Minigame {
     }
 
     /// Seconds between peas at `elapsed`.
-    public static func spawnInterval(at elapsed: Double) -> Double { max(0.28, 0.85 - elapsed * 0.03) }
-    public static func peaSpeed(at elapsed: Double) -> Double { 55 + elapsed * 3.2 }
+    public static func spawnInterval(at elapsed: Double) -> Double { max(0.32, 0.85 - elapsed * 0.028) }
+    /// Pea speed at `elapsed` (about 50 at the start, 106 by the 20-second mark).
+    public static func peaSpeed(at elapsed: Double) -> Double { 50 + elapsed * 2.8 }
 
     var alive: [PlayerID] { order.filter { outAt[$0] == nil && bodies[$0] != nil } }
 
@@ -70,7 +76,7 @@ public struct PeaDodge: Minigame {
         // Aim at a random spot in the middle — or, sometimes, straight at someone.
         var aim = Vec2(Double.random(in: -60...60, using: &rng), Double.random(in: -60...60, using: &rng))
         let targets = alive
-        if !targets.isEmpty, Double.random(in: 0..<1, using: &rng) < 0.35, let t = rng.element(of: targets),
+        if !targets.isEmpty, Double.random(in: 0..<1, using: &rng) < 0.3, let t = rng.element(of: targets),
            let m = bodies[t] {
             aim = m.p
         }

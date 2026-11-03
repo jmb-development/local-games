@@ -33,9 +33,14 @@ public enum BumperPhysics {
         }
     }
 
+    /// A stick at least this long counts as pointing somewhere (Bonk goes that way, the face turns to it). Low,
+    /// because the phone's response curve makes a deliberate half push only about 0.3 long and the dead zone has
+    /// already removed thumb wobble.
+    public static let steerThreshold: Double = 0.08
+
     /// The direction a Bonk goes: the stick if it is pushed, else the way the puck slides, else where it faces.
     public static func dashDirection(stick: Vec2, velocity: Vec2, heading: Double) -> Vec2 {
-        if stick.length > 0.25 { return stick.normalized }
+        if stick.length > steerThreshold { return stick.normalized }
         if velocity.length > 20 { return velocity.normalized }
         return Vec2(angle: heading)
     }
@@ -233,7 +238,7 @@ enum BumperSimulation {
             BumperPhysics.move(position: &p.position, velocity: &p.velocity, stick: stick, conditions: conditions,
                                dt: Bumper.dt)
             // The face turns toward the stick (or the slide) quickly but not instantly.
-            if stick.length > 0.2 {
+            if stick.length > BumperPhysics.steerThreshold {
                 p.heading = AngleMath.rotate(p.heading, toward: stick.angle, maxDelta: 12 * Bumper.dt)
             } else if p.velocity.length > 40 {
                 p.heading = AngleMath.rotate(p.heading, toward: p.velocity.angle, maxDelta: 5 * Bumper.dt)

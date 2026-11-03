@@ -519,8 +519,8 @@ final class PerkDuelFoundationTests: XCTestCase {
         // Boards are clutter.
         PerkDuel.addObject(&s, PerkDuel.TableObject(kind: .board90, pos: Vec2(160, 40), owner: 0, life: 5))
         XCTAssertEqual(s.blockers.count, s.obstacles.count + 1)
-        XCTAssertTrue(PerkDuel.Arena.isBlocked(Vec2(160, 55), radius: 4, obstacles: s.blockers))
-        XCTAssertFalse(PerkDuel.Arena.isBlocked(Vec2(175, 40), radius: 4, obstacles: s.blockers))
+        XCTAssertTrue(PerkDuel.Arena.standard.isBlocked(Vec2(160, 55), radius: 4, obstacles: s.blockers))
+        XCTAssertFalse(PerkDuel.Arena.standard.isBlocked(Vec2(175, 40), radius: 4, obstacles: s.blockers))
         XCTAssertEqual(PerkDuel.publicView(s).blockers.count, s.blockers.count)
         simulate(&s, 160)
         XCTAssertTrue(s.objects.isEmpty, "objects expire")

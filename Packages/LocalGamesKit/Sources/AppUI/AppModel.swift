@@ -44,6 +44,13 @@ public final class AppModel {
     public var activeSession: ActiveSession?
     /// The home screen's category / player-count filter.
     public var filter = CatalogFilter()
+    /// Whether experimental games (Home's Labs section) are listed and hostable. Off by default; saved in
+    /// `preferences` when the model has one.
+    public var showsExperimentalGames: Bool {
+        didSet { preferences?.set(showsExperimentalGames, forKey: Self.experimentalGamesKey) }
+    }
+    /// The `UserDefaults` key for `showsExperimentalGames`.
+    public static let experimentalGamesKey = "LocalGames.showExperimentalGames"
     /// Everyone seen in the current session (lobby and match rosters), so standings can name players who left.
     public private(set) var knownPlayers: [PlayerID: PlayerInfo] = [:]
     /// What the last finished vs-computer match did to the player's level and record (results screen).
@@ -52,6 +59,7 @@ public final class AppModel {
     public private(set) var computerRecordsVersion = 0
 
     @ObservationIgnored private let store: any ProfileStore
+    @ObservationIgnored private let preferences: UserDefaults?
     @ObservationIgnored private let computerRecords: any ComputerRecordStore
     @ObservationIgnored private let habitStore: any PlayerHabitStore
     /// The running vs-computer session's difficulty and adaptive gain (to count a quit as a loss).
@@ -67,9 +75,12 @@ public final class AppModel {
     /// - Parameter learnedHabits: where what computer players learned about the player lives; by default next to
     ///   `computerRecords` (the same `UserDefaults` when that is a `UserDefaultsComputerRecordStore`, else memory).
     public init(games: [AnyGame], store: any ProfileStore, computerRecords: (any ComputerRecordStore)? = nil,
-                learnedHabits: (any PlayerHabitStore)? = nil, hostTransport: HostTransportFactory? = nil) {
+                learnedHabits: (any PlayerHabitStore)? = nil, hostTransport: HostTransportFactory? = nil,
+                preferences: UserDefaults? = nil) {
         self.games = games
         self.store = store
+        self.preferences = preferences
+        self.showsExperimentalGames = preferences?.bool(forKey: Self.experimentalGamesKey) ?? false
         self.computerRecords = computerRecords ?? InMemoryComputerRecordStore()
         if let learnedHabits {
             habitStore = learnedHabits
@@ -85,11 +96,22 @@ public final class AppModel {
     /// The player this device announces.
     public var me: PlayerInfo { profile.playerInfo }
 
-    /// Games passing `filter`.
-    public var filteredGames: [AnyGame] { filter.apply(to: games) }
+    /// The games this player can browse and host: the catalog minus experimental games unless they're turned on.
+    /// Joining still accepts any catalog game, so a friend hosting an experimental game can always be joined.
+    public var visibleGames: [AnyGame] {
+        showsExperimentalGames ? games : games.filter { !$0.info.isExperimental }
+    }
 
-    /// Category chips worth showing for the catalog.
-    public var categories: [GameCategory] { CatalogFilter.categories(in: games.map(\.info)) }
+    /// Visible games passing `filter`.
+    public var filteredGames: [AnyGame] { filter.apply(to: visibleGames) }
+
+    /// Visible games grouped into Home's sections (used when no filter is set).
+    public var homeSections: [HomeSectionGroup] {
+        HomeSection.group(visibleGames, showExperimental: showsExperimentalGames)
+    }
+
+    /// Category chips worth showing for the visible games.
+    public var categories: [GameCategory] { CatalogFilter.categories(in: visibleGames.map(\.info)) }
 
     /// The game with this id.
     public func game(id: String?) -> AnyGame? {
@@ -126,7 +148,7 @@ public final class AppModel {
         let name = PlayerProfile.sanitizedText(sessionName, maxLength: Self.maxSessionNameLength)
             ?? profile.defaultSessionName
         let transport = makeHostTransport(profile.name, name)
-        let session = HostSession(transport: transport, me: me, sessionName: name, games: games)
+        let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames)
         if let gameID { session.selectGame(gameID) }
         learnHabits(in: session)
         present(session)
@@ -150,7 +172,7 @@ public final class AppModel {
     // MARK: - Computer opponents
 
     /// Games that offer computer opponents, in catalog order.
-    public var botGames: [AnyGame] { games.filter(\.supportsBots) }
+    public var botGames: [AnyGame] { visibleGames.filter(\.supportsBots) }
 
     /// This player's level and record against the computer in `gameID` (a fresh record if none is stored).
     public func computerRecord(gameID: String) -> ComputerRecord {
@@ -320,7 +342,7 @@ public final class AppModel {
         let name = PlayerProfile.sanitizedText(sessionName, maxLength: Self.maxSessionNameLength)
             ?? profile.defaultSessionName
         watchSharePlayEnd(transport)
-        let session = HostSession(transport: transport, me: me, sessionName: name, games: games)
+        let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames)
         if let gameID, game(id: gameID)?.info.supportsMultiplayer == true { session.selectGame(gameID) }
         learnHabits(in: session)
         present(session)

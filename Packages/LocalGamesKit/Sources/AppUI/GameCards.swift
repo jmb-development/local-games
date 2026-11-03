@@ -5,15 +5,17 @@ import GameCore
 /// A catalog tile: big symbol, title, tagline, player range, minutes and age badge on a tinted rounded card.
 struct GameCardView: View {
     let info: GameInfo
+    /// Featured cards (Home's top row) are taller with a bigger symbol.
+    var featured = false
 
     var body: some View {
         let tint = AppTheme.color(for: info)
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top) {
                 Image(systemName: info.symbol)
-                    .font(.system(size: 38, weight: .semibold))
+                    .font(.system(size: featured ? 52 : 38, weight: .semibold))
                     .foregroundStyle(tint.gradient)
-                    .frame(height: 48)
+                    .frame(height: featured ? 64 : 48)
                     .accessibilityHidden(true)
                 Spacer(minLength: 4)
                 if info.supportsBots {
@@ -27,7 +29,7 @@ struct GameCardView: View {
                 InfoPill(text: info.ageText, tint: tint)
             }
             Text(info.title)
-                .font(.headline)
+                .font(featured ? .title3.weight(.bold) : .headline)
                 .fontDesign(.rounded)
                 .lineLimit(2)
             Text(info.tagline)
@@ -42,7 +44,7 @@ struct GameCardView: View {
             }
         }
         .padding(AppTheme.Spacing.m)
-        .frame(maxWidth: .infinity, minHeight: 200, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: featured ? 230 : 200, alignment: .topLeading)
         .background {
             RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
                 .fill(tint.gradient.opacity(0.22))

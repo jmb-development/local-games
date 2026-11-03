@@ -5,6 +5,8 @@ import Networking
 
 /// A running match: the game's own view (`game.makeView(for:)`) filling the screen under a native glass
 /// toolbar with the game's symbol and title, "How to play", host round controls, and Leave with confirmation.
+/// When the game declares `.gameOrientation(.landscape)` the window rotates, the toolbar is replaced by a small
+/// floating control capsule (top-leading) and the status bar hides; portrait comes back when the match ends.
 /// Toasts (including rejected moves) and haptics are layered on by `SessionContainerView`.
 struct GameContainerView: View {
     let model: AppModel
@@ -14,23 +16,86 @@ struct GameContainerView: View {
     @State private var showingRules = false
     @State private var confirmingLeave = false
     @State private var confirmingEndRound = false
+    /// What the game view declares with `.gameOrientation(_:)`; `nil` = portrait.
+    @State private var declaredOrientation: GameOrientation?
+    /// True when the screen is wider than tall (what iOS actually shows).
+    @State private var isWide = false
+    /// Shown when iOS has not rotated to the requested orientation after a moment.
+    @State private var showingRotateHint = false
 
     private var host: HostSession? { session as? HostSession }
     private var isSolo: Bool { session.isOffline }
+    private var orientation: GameOrientation {
+        GameOrientation.resolved(declared: declaredOrientation, isPlaying: true)
+    }
+    private var isLandscape: Bool { orientation.isLandscape }
+    private var orientationMismatch: Bool { isLandscape != isWide }
 
     var body: some View {
         game.makeView(for: runtime)
+            .environment(\.gameOrientation, orientation)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onPreferenceChange(GameOrientationPreferenceKey.self) { value in declaredOrientation = value }
             .background { AppBackground(subtle: true) }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let text = awayText {
+                if !isLandscape, let text = awayText {
                     AwayPill(text: text)
                         .padding(.horizontal, AppTheme.Spacing.gutter)
                         .padding(.vertical, AppTheme.Spacing.xs)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
+            // Landscape: no navigation bar; Leave and the menu float in a glass capsule in the top-leading corner
+            // (`GameChrome.landscapeCorner`) and the away pill floats top-centre, so the game gets the full screen.
+            .overlay(alignment: .topLeading) {
+                if isLandscape {
+                    LandscapeControls(onLeave: { confirmingLeave = true },
+                                      onRules: { showingRules = true },
+                                      onEndRound: host != nil && !isSolo ? { confirmingEndRound = true } : nil)
+                        .padding(.leading, AppTheme.Spacing.xs)
+                        .padding(.top, AppTheme.Spacing.xs)
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .top) {
+                if isLandscape, let text = awayText {
+                    AwayPill(text: text)
+                        .padding(.top, AppTheme.Spacing.xs)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if showingRotateHint {
+                    RotateHint(orientation: orientation)
+                        .padding(.bottom, AppTheme.Spacing.xl)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .allowsHitTesting(false)
+                }
+            }
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.width > proxy.size.height
+            } action: { wide in
+                isWide = wide
+            }
+            .onChange(of: orientation, initial: true) { _, wanted in
+                OrientationController.shared.apply(wanted)
+            }
+            .onDisappear { OrientationController.shared.apply(.portrait) }
+            // iOS normally rotates at once; only if it still hasn't after a moment, ask the player to turn the phone.
+            .task(id: orientationMismatch) {
+                guard orientationMismatch else {
+                    showingRotateHint = false
+                    return
+                }
+                try? await Task.sleep(for: .seconds(1.5))
+                if !Task.isCancelled && orientationMismatch { showingRotateHint = true }
+            }
+            .toolbar(isLandscape ? .hidden : .visible, for: .navigationBar)
+            .statusBarHidden(isLandscape)
+            .persistentSystemOverlays(isLandscape ? .hidden : .automatic)
             .animation(.snappy, value: awayText)
+            .animation(.snappy, value: isLandscape)
+            .animation(.snappy, value: showingRotateHint)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -103,6 +168,38 @@ struct GameContainerView: View {
         // A match needs two players, so leaving a two-player game ends it for the one left behind.
         if session.lobby.players.count <= 2 { return "This ends the game for the other player." }
         return "The others can keep playing without you."
+    }
+}
+
+/// The game container's controls in landscape: Leave, and a menu with How to play and (host) End this round, in one
+/// small glass capsule. Fits inside `GameChrome.landscapeCorner`.
+private struct LandscapeControls: View {
+    let onLeave: () -> Void
+    let onRules: () -> Void
+    let onEndRound: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button(action: onLeave) {
+                Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Leave")
+            Menu {
+                Button("How to play", systemImage: "questionmark.circle", action: onRules)
+                if let onEndRound {
+                    Button("End this round", systemImage: "arrow.uturn.backward", action: onEndRound)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Game options")
+        }
+        .font(.body.weight(.semibold))
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 4)
+        .glassEffect(.regular.interactive(), in: .capsule)
     }
 }
 
