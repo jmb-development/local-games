@@ -15,16 +15,18 @@ extension Baseball: GameUI {
 #if os(iOS)
 import SwiftUI
 
-/// The whole match in landscape: the 3D tabletop diamond full-bleed (a close shot for the pitch, the wide field
-/// once the ball is in play: `SpoonBallFraming`), and a solid, warm HUD
-/// round its edges (docs/ART_DIRECTION.md 5a; solid, because glass washes out over the light kitchen): a compact
-/// scoreboard in the top-right (the only HUD along the top besides the app's Leave and menu circles, so the far
-/// infielders stand clear below it), and one bottom-left column: who is up, then one reserved call slot (what to
-/// do, how my swing or catch went, then the call, one at a time, each replacing the last), then how the pitch came
-/// out; and my controls: drag the left half to aim the spoon ring and tap the right half (or its disc) to swing,
-/// with the power picker over the disc, when I bat; the pitch chips and zone pad when I pitch; tap anywhere to
-/// catch (bottom-right disc) when a ball comes to my side's glove. The column sits in foul ground in every shot
-/// (`SpoonBallFraming`), so a call never covers a piece, and it is never shown while the switch-sides card is up.
+/// The whole match in landscape: the 3D tabletop diamond full-bleed (the strike-zone view for the pitch, the
+/// wide field once the ball is in play: `SpoonBallFraming`), and a solid, warm HUD round its edges
+/// (docs/ART_DIRECTION.md 5a; solid, because glass washes out over the light kitchen): a compact scoreboard in the
+/// top-right, and three fixed slots: who is up, one call slot (what to do, how my swing or catch went, then the
+/// call, one at a time, each replacing the last) and how the pitch came out. In the field and pitching shots the
+/// three stack in one bottom-left column; in the batting shot the batter's piece stands there, so who is up is a
+/// one-row strip beside the scoreboard (the pitcher's half of it says how the pitch came out) and the call slot
+/// sits on the right above the Swing disc.
+/// Every slot is reserved in both layouts, so nothing moves between pitches, and nothing sits over the strike
+/// zone. My controls: drag the left half to aim the spoon ring, press and hold the right half to load the swing
+/// and let go to swing, when I bat; the pitch chips and zone pad when I pitch; tap anywhere to catch
+/// (bottom-right disc) when a ball comes to my side's glove.
 struct SpoonBallView: View {
     let context: GameViewContext<Baseball>
     @State private var client: BaseballClient
@@ -87,7 +89,8 @@ struct SpoonBallView: View {
         let myTeam = view.team(of: context.me) ?? 0
         let tint = SpoonBallColors.style(myTeam).deep
         if client.isBatting && (view.phase == .aim || view.phase == .pitch) {
-            BattingControls(client: client, tint: tint, onSwing: swing)
+            BattingControls(client: client, clock: clock, tint: tint, onPress: loadSwing, onRelease: releaseSwing,
+                            onAccessibleSwing: accessibleSwing)
                 .transition(.opacity)
         } else if client.isPitching && view.phase == .aim {
             PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds,
@@ -99,8 +102,23 @@ struct SpoonBallView: View {
         }
     }
 
-    private func swing() {
-        guard let action = client.swing(at: clock.now()) else { return }
+    /// The right thumb went down: start loading the swing.
+    private func loadSwing() {
+        client.beginCharge(at: clock.now())
+    }
+
+    /// The right thumb lifted: swing with what has loaded (the timing is this moment).
+    private func releaseSwing() {
+        sendSwing(client.releaseSwing(at: clock.now()))
+    }
+
+    /// VoiceOver: swing now at half power, no hold needed.
+    private func accessibleSwing() {
+        sendSwing(client.swing(at: clock.now()))
+    }
+
+    private func sendSwing(_ action: Baseball.Action?) {
+        guard let action else { return }
         context.send(action)
         switch client.myContact?.grade {
         case .perfect?: perfects += 1
@@ -170,18 +188,27 @@ struct TeamMark: View {
 }
 
 struct SpoonBallHUD: View {
-    /// The bottom-left column: its width and its reserved rows (the turn pill, the call slot, the pitch note).
-    /// With the 12 pt margin it ends at x = 212 on a 667 pt screen (x = 271 behind a 59 pt Dynamic Island inset),
-    /// and its top stands 182 pt up from the bottom of the safe area (10 + 34 + 8 + 66 + 8 + 56): y = 193 on the
-    /// SE. Every row is reserved, so nothing in it moves when a card comes or goes; `SpoonBallFraming` keeps every
-    /// piece and everything a player watches out of it.
+    /// The three slots: the turn pill, the call slot and the pitch note. Every one is reserved (a clear box of a
+    /// fixed size with its content laid over it), so nothing moves when a card comes or goes.
+    ///
+    /// Field and pitching shots: one bottom-left column. With the 12 pt margin it ends at x = 212 on a 667 pt
+    /// screen (x = 271 behind a 59 pt Dynamic Island inset), and its top stands 182 pt up from the bottom of the
+    /// safe area (10 + 34 + 8 + 66 + 8 + 56): y = 193 on the SE.
+    ///
+    /// Batting shot (`SpoonBallFraming.showsBattingHUD`): the batter's piece stands bottom-left, so the turn pill
+    /// becomes a one-row strip (`turnStripSize`) just left of the scoreboard, whose pitcher half carries the
+    /// pitch note's words, and the call slot sits on the right, 12 pt in, its bottom `battingBlockBottom` above
+    /// the safe area's bottom (just over the Swing disc): y = 189 to 255 on the SE, below first base.
+    /// `SpoonBallFraming` keeps every piece and everything a player watches out of all of them.
     static let columnWidth: CGFloat = 200
     static let turnPillHeight: CGFloat = 56
     static let callSlotHeight: CGFloat = 66
     static let pitchNoteHeight: CGFloat = 34
+    static let turnStripSize = CGSize(width: 330, height: 30)
+    static let battingBlockBottom: CGFloat = BattingControls.discMargin + AppTheme.HUD.mainActionSize + 4
     /// The scoreboard's fixed size and top margin (top-right: it ends 46 pt down and 188 pt in from the right edge
-    /// of the safe area). Short, so the first and third basemen's heads stand clear below it in the pitch shot
-    /// (their tops are 52 pt down on the SE), and narrow, so every fence mug in the field shot stays clear of it.
+    /// of the safe area). Short and narrow, so the far fielders stand clear below it in the pitch shots and every
+    /// fence mug in the field shot stays clear of it.
     static let scoreboardSize = CGSize(width: 176, height: 42)
     static let topMargin: CGFloat = 4
 
@@ -192,11 +219,18 @@ struct SpoonBallHUD: View {
     let players: [PlayerInfo]
 
     var body: some View {
+        let batting = SpoonBallFraming.showsBattingHUD(view, me: me)
         ZStack {
-            // Top-right: the scoreboard (the top-left is the app's Leave and menu circles).
+            // Top-right: the scoreboard (the top-left is the app's Leave and menu circles), with the turn strip
+            // beside it in the batting shot.
             VStack {
-                HStack {
-                    Spacer()
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    Spacer(minLength: 0)
+                    if batting {
+                        TurnPill(view: view, me: me, players: players, singleRow: true)
+                            .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
+                            .transition(.opacity)
+                    }
                     Scoreboard(view: view)
                         .frame(width: Self.scoreboardSize.width, height: Self.scoreboardSize.height)
                 }
@@ -204,62 +238,111 @@ struct SpoonBallHUD: View {
             }
             .padding(.top, Self.topMargin)
             .padding(.trailing, AppTheme.Spacing.s)
-
-            // Bottom-left: who is up, the call slot and how the pitch came out. Every row is reserved, so nothing
-            // moves. While I pitch, the pitch chips take this corner and the column steps aside.
-            VStack {
-                Spacer()
-                HStack {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                        TurnPill(view: view, me: me, players: players)
-                            .frame(height: Self.turnPillHeight, alignment: .bottomLeading)
-                        CallSlot(view: view, client: client, clock: clock, me: me)
-                            .frame(height: Self.callSlotHeight, alignment: .bottomLeading)
-                        PitchNote(view: view)
-                            .frame(height: Self.pitchNoteHeight, alignment: .bottomLeading)
-                    }
-                    .frame(width: Self.columnWidth, alignment: .leading)
-                    Spacer(minLength: 0)
-                }
-            }
-            .padding(.horizontal, AppTheme.Spacing.s)
-            .padding(.bottom, 10)
-            .opacity(client.isPitching && view.phase == .aim ? 0 : 1)
-            .animation(AppTheme.Motion.state, value: client.isPitching && view.phase == .aim)
             .allowsHitTesting(false)
+
+            if batting {
+                // Batting shot: the call slot, on the right above the Swing disc.
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer(minLength: 0)
+                        Self.slot(height: Self.callSlotHeight, alignment: .bottomTrailing) {
+                            CallSlot(view: view, client: client, clock: clock, me: me, alignment: .bottomTrailing)
+                        }
+                        .frame(width: Self.columnWidth)
+                    }
+                }
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .padding(.bottom, Self.battingBlockBottom)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            } else {
+                // Field and pitching shots, bottom-left: who is up, the call slot and how the pitch came out.
+                // While I aim a pitch, the pitch chips take this corner and the column steps aside.
+                VStack {
+                    Spacer()
+                    HStack {
+                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                            Self.slot(height: Self.turnPillHeight, alignment: .bottomLeading) {
+                                TurnPill(view: view, me: me, players: players, singleRow: false)
+                            }
+                            Self.slot(height: Self.callSlotHeight, alignment: .bottomLeading) {
+                                CallSlot(view: view, client: client, clock: clock, me: me, alignment: .bottomLeading)
+                            }
+                            Self.slot(height: Self.pitchNoteHeight, alignment: .bottomLeading) {
+                                PitchNote(view: view)
+                            }
+                        }
+                        .frame(width: Self.columnWidth, alignment: .leading)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .padding(.bottom, 10)
+                .opacity(client.isPitching && view.phase == .aim ? 0 : 1)
+                .animation(AppTheme.Motion.state, value: client.isPitching && view.phase == .aim)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
 
             if view.phase == .switchSides {
                 SwitchSidesCard(view: view, me: me)
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
             }
         }
+        .animation(AppTheme.Motion.state, value: batting)
+    }
+
+    /// A reserved slot: a clear box `height` tall (and as wide as its column) with `content` laid over it, so the
+    /// slot keeps its place whether or not its card is showing.
+    private static func slot<Content: View>(height: CGFloat, alignment: Alignment,
+                                            @ViewBuilder _ content: () -> Content) -> some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .overlay(alignment: alignment, content: content)
     }
 }
 
 /// Who is batting and who is pitching, with my role called out: two short rows on one card at the top of the
-/// bottom-left column (it used to run along the top, where it hid the far infielders' heads).
+/// bottom-left column, or one row in a strip beside the scoreboard in the batting shot (`singleRow`). In the strip
+/// the pitcher's label becomes how the pitch came out ("Swirl, Perfect") from the throw to the end of the call,
+/// since the pitch note's own slot is not in that layout.
 private struct TurnPill: View {
     let view: Baseball.PublicView
     let me: PlayerID
     let players: [PlayerInfo]
+    let singleRow: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let layout = singleRow ? AnyLayout(HStackLayout(spacing: AppTheme.Spacing.s))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+        layout {
             if let batter = view.batter, let player = players.first(where: { $0.id == batter }) {
                 role(player, label: batter == me ? "Your swing" : "Batting", team: view.battingTeam)
             }
             if let pitcher = view.pitcher, let player = players.first(where: { $0.id == pitcher }) {
-                role(player, label: pitcher == me ? "Your pitch" : "Pitching", team: view.pitchingTeam)
+                role(player, label: pitchWords ?? (pitcher == me ? "Your pitch" : "Pitching"), team: view.pitchingTeam)
             }
         }
         .foregroundStyle(AppTheme.Ink.primary)
-        .padding(.horizontal, AppTheme.Spacing.xs)
+        .padding(.horizontal, singleRow ? AppTheme.Spacing.s : AppTheme.Spacing.xs)
         .padding(.vertical, 4)
-        .frame(maxWidth: SpoonBallHUD.columnWidth, alignment: .leading)
-        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .frame(maxWidth: singleRow ? .infinity : SpoonBallHUD.columnWidth, maxHeight: singleRow ? .infinity : nil,
+               alignment: singleRow ? .center : .leading)
+        .hudSolid(in: RoundedRectangle(cornerRadius: singleRow ? SpoonBallHUD.turnStripSize.height / 2 : AppTheme.Radius.tile,
+                                       style: .continuous))
         .animation(AppTheme.Motion.state, value: view.batter)
         .animation(AppTheme.Motion.state, value: view.pitcher)
         .accessibilityElement(children: .combine)
+    }
+
+    /// The pitch note's words, for the strip.
+    private var pitchWords: String? {
+        guard singleRow, let pitch = view.pitch, let grade = pitch.grade, view.phase == .pitch || view.phase == .play else {
+            return nil
+        }
+        return "\(pitch.kind.title), \(grade.title)"
     }
 
     private func role(_ player: PlayerInfo, label: String, team: Int) -> some View {
@@ -414,7 +497,8 @@ private struct PitchNote: View {
     }
 }
 
-/// The one place a call is made, in the bottom-left: while waiting, what to do; the moment I tap, how my swing or
+/// The one place a call is made (its slot is in the bottom-left column, or on the right in the batting shot):
+/// while waiting, what to do; the moment I let go or tap, how my swing or
 /// catch went (everyone's swing once the call is in); and once the ball has landed, been caught or been called,
 /// the call itself, which replaces whatever was there. One card at a time, set down with a small pop; nothing
 /// here is ever drawn over another card or over the play.
@@ -423,6 +507,8 @@ private struct CallSlot: View {
     let client: BaseballClient
     let clock: SystemClock
     let me: PlayerID
+    /// Which corner of the slot the card sits in and pops from (leading in the column, trailing on the right).
+    let alignment: Alignment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What the slot holds: a short note (a capsule) or a call (a card with a line under it).
@@ -440,15 +526,16 @@ private struct CallSlot: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: view.phase != .play)) { _ in
             let item = current
-            ZStack(alignment: .bottomLeading) {
+            let anchor: UnitPoint = alignment == .bottomTrailing ? .bottomTrailing : .bottomLeading
+            ZStack(alignment: alignment) {
                 if let item {
                     card(item)
                         .id(item.key)
                         .transition(reduceMotion ? AnyTransition.opacity
-                                    : AnyTransition.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
+                                    : AnyTransition.scale(scale: 0.85, anchor: anchor).combined(with: .opacity))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .bottomLeading)
+            .frame(maxWidth: .infinity, alignment: alignment)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: item?.key)
         }
     }
@@ -533,7 +620,7 @@ private struct CallSlot: View {
         }
         // What to do now.
         if view.batter == me, view.phase == .aim {
-            return Item(title: "Drag to aim, tap to swing", symbol: "hand.draw.fill", fill: nil, isCall: false, big: false)
+            return Item(title: "Aim, hold, then let go", symbol: "hand.draw.fill", fill: nil, isCall: false, big: false)
         }
         if view.phase == .play, view.chance != nil, view.isFielding(me) {
             return Item(title: "Tap as the ring closes", symbol: "hand.raised.fill", fill: nil, isCall: false, big: false)

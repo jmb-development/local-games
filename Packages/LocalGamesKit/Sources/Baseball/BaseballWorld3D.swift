@@ -14,20 +14,20 @@ import RealtimeKit
 /// a wooden spoon at a cherry tomato, and the batter's and pitcher's players have their mark on a chalk token in
 /// front of the piece.
 ///
-/// Camera: the shots in `SpoonBallFraming` (worked out there). While a pitch is aimed and thrown, every phone sees
-/// the same centred view from raised behind the batter and the plate, looking out at the pitcher; once the ball
-/// is in play, the high field shot from behind home that shows every fielder. Moves between them are a short
-/// critically damped glide (`SpoonBallCamera`), a cut under Reduce Motion. While the pitch shot is up the catcher
-/// steps aside to the first-base side of the plate (nothing see-through ever stands over the plate, the batter or
-/// the pitcher).
+/// Camera: the shots in `SpoonBallFraming` (worked out there). While a pitch is aimed and thrown, the batter and
+/// everyone watching see the strike-zone view: low behind the plate, over the crouching catcher, straight out at
+/// the pitcher through the zone frame; the pitcher's own phone has a raised view from behind the plate; once the
+/// ball is in play, the high field shot from behind home shows every fielder. Moves between them are a short
+/// critically damped glide (`SpoonBallCamera`), a cut under Reduce Motion. The catcher crouches behind the plate
+/// in every shot.
 ///
-/// Reading the play: a butter ring closes on home plate as the pitch comes in, the tomato's shadow runs along the
-/// board into it, and the plate lights up butter at the moment to swing; on the batter's own phone the spoon ring
-/// (where they aim, sized by their swing power) sits on the zone frame, and the batter holds the spoon at its
-/// height; a mark on the zone frame shows where the pitch crossed, and a ring closes on the glove spot of every
-/// fielding chance (tap when it closes).
-/// Contact is graded on screen: a burst and a ring of light at the plate, bigger for Perfect, and the ball leaves
-/// the spoon the instant the batter taps.
+/// Reading the play: the tomato comes straight at the batting camera and grows; a butter frame closes on the zone
+/// frame as it comes and meets it as the ball crosses, and the zone lights up butter at the moment to let go; on
+/// the batter's own phone the spoon ring (where they aim; it shrinks as the swing loads) faces the camera on the
+/// zone, and the batter holds the spoon out to it, cocking it back as the swing loads; a mark on the zone frame
+/// shows where the pitch crossed, and a ring closes on the glove spot of every fielding chance (tap when it
+/// closes). Contact is graded on screen: a burst and a ring of light at the point of contact, bigger for
+/// Perfect, and the ball leaves the spoon the instant the batter lets go.
 ///
 /// World mapping: field coordinates (home at the origin, +y out to centre field) sit at `(x, height, -y)`.
 /// Everything static is built once in `setUp`; nothing is created per frame.
@@ -89,20 +89,17 @@ final class SpoonBallScene {
     /// The wooden spoon: 21.5 kit cm from the grip to the bowl's centre, so the bowl is `spoonReach` from the hands.
     static let spoonUnit: Float = F.spoonReach / 21.5
     /// The cutting board: a square turned to a diamond, centred halfway to second base, big enough for the
-    /// batter (and their mark token in front of the box) and the catcher stepped aside to stand on: its edge
-    /// passes |x| = 13.4 beside the plate.
+    /// batter (and their mark token beside the box) and the catcher behind the plate to stand on: its edge
+    /// passes |x| = 13.4 beside the plate and its near corner is 13.4 behind it.
     static let boardSide: Float = 46
-    /// Where the batter's mark token lies, from the batter's feet (world axes): toward the camera and the plate,
-    /// on the board, outside the batter's box and the plate's rings.
-    static let batterTokenOffset = SIMD3<Float>(1.0, 0, 4.2)
     /// Half the batter's box (a chalk rectangle round the batter's feet): a piece's foot (2.4) and a little room;
-    /// its near side stops at x = -3.6, outside the closed plate ring (3.4).
+    /// its near side stops at x = -3.6, clear of the zone frame.
     static let boxHalf = SIMD2<Float>(2.8, 3.2)
     static let boardTop = F.boardTop
     static let placematTop = F.placematTop
     static let moundTop: Float = boardTop + 0.9 * cookieUnit
     static let moundRadius: Float = 3.5 * cookieUnit
-    /// Seconds a swing takes, and where in it the spoon is when the thumb goes down (just before level).
+    /// Seconds a swing takes, and where in it the spoon is when the thumb lets go (just before level).
     static let swingSeconds = 0.26
     static let swingAtTap = 0.36
     /// The ring on a fielding chance's glove spot, once closed.
@@ -133,6 +130,8 @@ final class SpoonBallScene {
         var height: Float = F.figureHeight
         var token: Entity?
         var last: SIMD3<Float> = .zero
+        /// The body's scale as built (the catcher's is squashed from it into a crouch).
+        var bodyScale: SIMD3<Float> = [1, 1, 1]
     }
     private var fielders: [Piece] = []
     private var runners: [Piece] = []
@@ -147,7 +146,7 @@ final class SpoonBallScene {
     private var spin: Float = 0
     private lazy var shadow = Entity()
     /// The pitch's own shadow: firmer than a contact shadow and the same size all the way in, so the batter can
-    /// watch it run along the board into the plate ring.
+    /// watch it run along the board to the plate.
     private lazy var pitchShadow = Entity()
 
     private lazy var zoneFrame = Entity()
@@ -159,20 +158,24 @@ final class SpoonBallScene {
     private lazy var spoonRing = Entity()
     private lazy var spoonRingOval = Entity()
     private lazy var spoonDot = Entity()
-    /// The timing rings on the plate: the closed ring (where to meet the ball) and the one closing on it.
-    private lazy var plateRing = Entity()
-    private lazy var plateApproach = Entity()
-    /// The "now" mark: a butter disc inside the closed ring that warms up as the pitch arrives and is full on
-    /// in the Perfect band (`SpoonBallFraming.plateGlow`).
-    private lazy var plateGlow = Entity()
-    /// The same pair on a fielding chance's glove spot.
+    /// The batter's timing cue: a butter frame in the zone plane (two sides and a top bar, each a unit-length
+    /// holder scaled every frame) that closes on the zone frame as the pitch comes in.
+    private lazy var timingFrame = Entity()
+    private lazy var timingTop = Entity()
+    private lazy var timingLeft = Entity()
+    private lazy var timingRight = Entity()
+    /// The "now" mark: a butter pane over the zone that warms up as the pitch arrives and is full on in the
+    /// Perfect band (`SpoonBallFraming.zoneGlow`).
+    private lazy var zoneGlow = Entity()
+    /// The timing rings on a fielding chance's glove spot: the closed ring and the one closing on it.
     private lazy var gloveRing = Entity()
     private lazy var gloveApproach = Entity()
-    /// A ring of light that spreads from the plate on contact (butter for Perfect, chalk for Good), and from the
-    /// glove on a catch.
+    /// A ring of light that spreads on the table from the glove on a catch, and one facing the plate camera
+    /// that spreads from the point of contact (butter for Perfect, chalk for Good).
     private lazy var shock = Entity()
-    private lazy var shockButter = Entity()
-    private lazy var shockChalk = Entity()
+    private lazy var contactShock = Entity()
+    private lazy var contactShockButter = Entity()
+    private lazy var contactShockChalk = Entity()
     private lazy var burst = ModelEntity()
     /// The pointer over my own figurine (the batter or the pitcher).
     private lazy var pointer = ModelEntity()
@@ -352,8 +355,9 @@ final class SpoonBallScene {
             e.addChild(t)
             token = t
         }
-        return Piece(entity: e, body: e.findEntity(named: "body") ?? e, look: look(team: team, mark: mark),
-                     height: SpoonBallPieces.height(kind), token: token)
+        let body = e.findEntity(named: "body") ?? e
+        return Piece(entity: e, body: body, look: look(team: team, mark: mark),
+                     height: SpoonBallPieces.height(kind), token: token, bodyScale: body.scale)
     }
 
     /// Rebuilds `piece` if its team or mark changed, keeping where it stands and whether it shows.
@@ -483,6 +487,33 @@ final class SpoonBallScene {
         KitchenProps.castsShadows(zoneFrame, false)
         root.addChild(zoneFrame)
 
+        // The "now" pane: butter over the zone, in front of the chalk pane and behind the frame's bars.
+        let glow = ModelEntity(mesh: .generatePlane(width: 2 * half, height: 2 * half),
+                               materials: [KitchenMaterial.unlit(KitchenPalette.butter, opacity: 0.55)])
+        glow.components.set(DynamicLightShadowComponent(castsShadow: false))
+        zoneGlow.addChild(glow)
+        zoneGlow.position = [0, F.zoneY, -0.04]
+        zoneGlow.isEnabled = false
+        root.addChild(zoneGlow)
+
+        // The timing frame: a butter line on a dark edge (0.16 on 0.3 world units: over 4 pt on the smallest
+        // phone in the batting shot). Each bar is one unit long and scaled to its length every frame.
+        let butter = KitchenMaterial.unlit(KitchenPalette.butter)
+        let dark = KitchenMaterial.unlit(KitchenPalette.rubber, opacity: 0.6)
+        for (holder, upright) in [(timingTop, false), (timingLeft, true), (timingRight, true)] {
+            for (bar, material, z) in [(Float(0.3), dark, Float(0)), (Float(0.16), butter, Float(0.02))] {
+                let e = ModelEntity(mesh: .generateBox(width: upright ? bar : 1, height: upright ? 1 : bar, depth: 0.04),
+                                    materials: [material])
+                e.position = [0, 0, z]
+                e.components.set(DynamicLightShadowComponent(castsShadow: false))
+                holder.addChild(e)
+            }
+            timingFrame.addChild(holder)
+        }
+        timingFrame.position = [0, F.zoneY, 0.06]
+        timingFrame.isEnabled = false
+        root.addChild(timingFrame)
+
         let dot = ModelEntity(mesh: .generateCylinder(height: 0.05, radius: 0.45),
                               materials: [KitchenMaterial.unlit(KitchenPalette.butter)])
         dot.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])   // face the camera
@@ -520,13 +551,11 @@ final class SpoonBallScene {
         root.addChild(spoonRing)
     }
 
-    /// The timing rings (unit radius, scaled each frame): a dark edge under a butter line, so they read on wood,
-    /// linen and stone.
+    /// The glove's timing rings (unit radius, scaled each frame): a dark edge under a butter line, so they read on
+    /// wood, linen and stone; and the rings of light.
     private func makeRings() {
-        // The plate's pair is bolder than the glove's: it is the whole of batting.
-        for (holder, closed, plate) in [(plateRing, true, true), (plateApproach, false, true), (gloveRing, true, false),
-                                        (gloveApproach, false, false)] {
-            let width: Float = plate ? (closed ? 0.14 : 0.1) : (closed ? 0.09 : 0.07)
+        for (holder, closed) in [(gloveRing, true), (gloveApproach, false)] {
+            let width: Float = closed ? 0.09 : 0.07
             holder.addChild(Self.flatRing(radius: 1, width: width * 1.9, colour: KitchenPalette.rubber,
                                           opacity: closed ? 0.45 : 0.6, lift: 0.02))
             holder.addChild(Self.flatRing(radius: 1, width: width, colour: closed ? KitchenPalette.chalk : KitchenPalette.butter,
@@ -534,19 +563,16 @@ final class SpoonBallScene {
             holder.isEnabled = false
             root.addChild(holder)
         }
-        // The "now" disc: unit radius (scaled with the closed ring like the rings), lifted over the cracker's top
-        // (0.35 above the board). Its edge (0.92 x 3.4 = 3.13) stops just inside the closed ring's chalk line
-        // (inner edge 3.16), so the line stays crisp round it.
-        plateGlow.addChild(Self.flatRing(radius: 0.46, width: 0.92, colour: KitchenPalette.butter, opacity: 0.7, lift: 0.37))
-        plateGlow.isEnabled = false
-        root.addChild(plateGlow)
-
-        shockButter = Self.flatRing(radius: 1, width: 0.16, colour: KitchenPalette.butter, opacity: 1, lift: 0.06)
-        shockChalk = Self.flatRing(radius: 1, width: 0.12, colour: KitchenPalette.chalk, opacity: 1, lift: 0.06)
-        shock.addChild(shockButter)
-        shock.addChild(shockChalk)
+        shock.addChild(Self.flatRing(radius: 1, width: 0.16, colour: KitchenPalette.butter, opacity: 1, lift: 0.06))
         shock.isEnabled = false
         root.addChild(shock)
+
+        contactShockButter = Self.flatRing(radius: 1, width: 0.16, colour: KitchenPalette.butter, opacity: 1, upright: true)
+        contactShockChalk = Self.flatRing(radius: 1, width: 0.12, colour: KitchenPalette.chalk, opacity: 1, upright: true)
+        contactShock.addChild(contactShockButter)
+        contactShock.addChild(contactShockChalk)
+        contactShock.isEnabled = false
+        root.addChild(contactShock)
     }
 
     // MARK: Per frame
@@ -575,7 +601,7 @@ final class SpoonBallScene {
                        ball: ballPosition, delta: delta)
         updateRunners(view: view, hit: hit, chance: chance, playTime: playTime)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime)
-        updateZone(client: client, view: view, hit: hit, chance: chance, pitchTime: pitchTime)
+        updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
         updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
                     pitchTime: pitchTime)
         updatePointer(client: client, view: view)
@@ -588,8 +614,7 @@ final class SpoonBallScene {
 
     // MARK: Camera
 
-    /// Moves the camera toward the shot this phone wants (`SpoonBallFraming.shotKind`), and fades the catcher back
-    /// while a close shot is up.
+    /// Moves the camera toward the shot this phone wants (`SpoonBallFraming.shotKind`).
     private func updateCamera(client: BaseballClient, now: Double, delta: Double) {
         let kind = F.shotKind(for: client, at: now)
         rig.follow(kind, dt: delta, cut: !rigPlaced || UIAccessibility.isReduceMotionEnabled)
@@ -603,23 +628,21 @@ final class SpoonBallScene {
     // MARK: Figures
 
     /// Fielders at their spots or running a play out, facing the ball; the pitcher rocks through the wind-up;
-    /// a fielder diving for a chance stretches out.
+    /// a fielder diving for a chance stretches out; the catcher crouches behind the plate, always.
     private func updateFielders(view: Baseball.PublicView, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
                                 playTime: Double, pitchTime: Double, ball: SIMD3<Float>?, delta: Double) {
         let ballField = ball.map { Vec2(Double($0.x), -Double($0.z)) }
         let playing = view.phase == .play
         for i in fielders.indices {
             let piece = fielders[i]
-            var p = playing ? Baseball.fielderPosition(i, hit: hit, chance: chance, at: playTime) : Baseball.fielderHomes[i]
-            var ground = Self.ground(p)
-            if i == 1, rig.closeness > 0.001 {
-                // The catcher steps aside to the first-base side of the plate while the pitch shot is up (so
-                // nothing stands between the camera and the plate), gliding with the camera.
-                let c = rig.closeness
-                ground = ground + (F.catcherCloseSpot - ground) * (c * c * (3 - 2 * c))
-                p = Vec2(Double(ground.x), -Double(ground.z))
-            }
+            let p = playing ? Baseball.fielderPosition(i, hit: hit, chance: chance, at: playTime) : Baseball.fielderHomes[i]
+            let ground = Self.ground(p)
             piece.entity.position = ground
+            if i == 1 {
+                // The crouch: the body squashed to `catcherCrouch` of its height (set again after a rebuild).
+                let crouched = piece.bodyScale * SIMD3<Float>(1, F.catcherCrouch, 1)
+                if simd_distance(piece.body.scale, crouched) > 0.0001 { piece.body.scale = crouched }
+            }
             // Face the ball while it's live, home plate otherwise.
             let target = playing ? (ballField ?? .zero) : Vec2.zero
             Self.face(piece.entity, along: target - p)
@@ -627,7 +650,7 @@ final class SpoonBallScene {
             fielders[i].last = ground
             let running = delta > 0 && Double(moved) / delta > 2
             var bob: Float = running ? abs(sin(Float(time) * 15)) * 0.5 : 0
-            var lean: Float = running ? 0.14 : 0
+            var lean: Float = running ? 0.14 : i == 1 ? 0.1 : 0
             if let c = chance ?? hit?.chance, c.fielder == i, c.dive {
                 // A dive: stretch out through the moment the ball arrives, then lie there a beat.
                 let d = playTime - c.time
@@ -693,25 +716,26 @@ final class SpoonBallScene {
         for i in used..<runners.count { Self.setEnabled(runners[i].entity, false) }
     }
 
-    /// The batter's spoon ring as this phone knows it: my own live aim and power (or the swing I sent), anyone's
-    /// swing once the call is in, or nil when it isn't known here (someone else's aim before they swing). A swing
-    /// from a phone that only tapped (no `x`) was aimed right at the ball.
-    private func spoonAim(client: BaseballClient, view: Baseball.PublicView) -> (aim: Vec2, power: Double)? {
+    /// The batter's spoon ring as this phone knows it: my own live aim and the power loaded so far (or the swing
+    /// I sent), anyone's swing once the call is in, or nil when it isn't known here (someone else's aim before they
+    /// swing). A swing from a phone that only tapped (no `x`) was aimed right at the ball.
+    private func spoonAim(client: BaseballClient, view: Baseball.PublicView, now: Double) -> (aim: Vec2, power: Double)? {
         func aim(of swing: Baseball.Swing) -> (Vec2, Double) {
             guard let x = swing.x else { return (Vec2(view.pitch?.x ?? 0, view.pitch?.y ?? 0), swing.power) }
             return (Vec2(x, swing.height), swing.power)
         }
         if view.batter == client.me, view.phase == .aim || view.phase == .pitch || view.phase == .play {
             if let mine = client.mySwing { return aim(of: mine) }
-            if view.phase != .play { return (client.batAim, client.swingPower.value) }
+            if view.phase != .play { return (client.batAim, client.livePower(at: now)) }
         }
         if view.phase == .play, let swing = view.swing { return aim(of: swing) }
         return nil
     }
 
-    /// The batter in the box: holds the spoon at the height of their spoon ring (cocked further back for a bigger
-    /// swing), loads up as the pitch comes in (the spoon cocks back, the body leans back), then swings level
-    /// through the ring's height. Hidden once the ball is in play (they are a runner then).
+    /// The batter in the box: holds the spoon out level to the middle of their spoon ring (lining the swing up),
+    /// cocks it back over the shoulder as the swing loads (my own hold, or as the pitch comes in, so the spoon is
+    /// out of the ball's way by the time it arrives), then swings level through the ring. Hidden once the ball is
+    /// in play (they are a runner then).
     private func updateBatter(client: BaseballClient, view: Baseball.PublicView, now: Double, playTime: Double,
                               pitchTime: Double) {
         let inPlay = view.phase == .play && (view.hit != nil || view.chance != nil)
@@ -724,10 +748,11 @@ final class SpoonBallScene {
         batter.entity.position = F.batterSpot
         let turn = simd_quatf(angle: F.batterTurn, axis: [0, 1, 0])
         batter.entity.orientation = turn
-        // The batter's mark lies on the board just in front of the box (toward the camera), clear of the plate's
-        // rings: the token is the piece's child, so undo the turn.
+        // The batter's mark lies on the board beside the box, where this shot can see it (it changes sides
+        // halfway through the camera's move): the token is the piece's child, so undo the turn.
         if let token = batter.token {
-            let local = turn.inverse.act(Self.batterTokenOffset)
+            let offset = rig.behindPlate > 0.5 ? F.batterTokenOffsetBehindPlate : F.batterTokenOffset
+            let local = turn.inverse.act(offset)
             if simd_distance(token.position, local) > 0.001 { token.position = local }
         }
 
@@ -738,26 +763,32 @@ final class SpoonBallScene {
             progress = Self.swingAtTap + (now - at) / Self.swingSeconds
         } else if view.phase == .play, view.swing != nil {
             progress = Self.swingAtTap + playTime / Self.swingSeconds
-        } else if view.phase == .pitch, let pitch = view.pitch {
-            // Loading as the ball comes in: a readable count-in to the swing.
-            let c = Baseball.ringClosure(pitch, at: pitchTime)
-            load = Float(min(max((c - 0.35) / 0.55, 0), 1))
+        } else {
+            if view.phase == .pitch, let pitch = view.pitch {
+                // Drawing back as the ball comes in: a readable count-in, and the spoon leaves the zone clear.
+                let c = Baseball.ringClosure(pitch, at: pitchTime)
+                load = Float(min(max((c - 0.2) / 0.5, 0), 1))
+            }
+            if mine, let power = client.chargePower(at: now) {
+                // My own hold: back at once, further the more it has loaded.
+                load = max(load, 0.45 + 0.55 * Float(power))
+            }
         }
-        // Held a little above the ring's height, and swung level through it (the middle of the zone when this
-        // phone doesn't know the aim yet).
-        let known = spoonAim(client: client, view: view)
-        let ringHeight = Float(known?.aim.y ?? 0)
-        let power = Float(known?.power ?? Baseball.SwingPower.medium.value)
-        let pivotY: Float = F.zoneY + ringHeight * F.zoneScale * 0.85 + (progress == nil ? 0.3 : 0)
-        spoonPivot.position = SIMD3<Float>(F.spoonPivot.x, pivotY, F.spoonPivot.z)
-        let restYaw = F.spoonRestYaw - 0.35 * load - 0.3 * (power - 0.5)
-        let restTilt = F.spoonRestTilt + 0.25 * load
+        // The hands follow the ring (the middle of the zone when this phone doesn't know the aim yet), so the
+        // level spoon's bowl sits on it.
+        let known = spoonAim(client: client, view: view, now: now)
+        let pivot = F.spoonPivot(aim: known?.aim ?? .zero)
+        if simd_distance(spoonPivot.position, pivot) > 0.0001 { spoonPivot.position = pivot }
+        let eased = load * load * (3 - 2 * load)
+        let restYaw = (F.spoonRestYaw - 0.3) * eased
+        let restTilt = (F.spoonRestTilt + 0.2) * eased
         let yaw: Float, tilt: Float
-        var lean: Float = -0.16 * load
+        var lean: Float = -0.16 * eased
         if let progress {
             let p = Float(min(max(progress, 0), 1))
-            yaw = p <= 0.42 ? restYaw * (1 - p / 0.42) : (p - 0.42) / 0.58 * 2.2
-            tilt = p < 0.45 ? restTilt * (1 - p / 0.45) : 0.7 * (p - 0.45) / 0.55
+            let cocked = F.spoonRestYaw - 0.3
+            yaw = p <= 0.42 ? cocked * (1 - p / 0.42) : (p - 0.42) / 0.58 * 2.2
+            tilt = p < 0.45 ? (F.spoonRestTilt + 0.2) * (1 - p / 0.45) : 0.7 * (p - 0.45) / 0.55
             lean = 0.18 * Float(sin(Double(p) * .pi))
         } else {
             yaw = restYaw
@@ -770,7 +801,9 @@ final class SpoonBallScene {
     /// The pointer over my figurine (the batter or the pitcher), in my colour, bobbing gently.
     private func updatePointer(client: BaseballClient, view: Baseball.PublicView) {
         var over: Entity?
-        if view.batter == client.me, batter.entity.isEnabled { over = batter.entity }
+        // Not in the behind-the-plate shot: the batter fills the left of the frame there, and the pointer would be
+        // a 50 pt cone hanging over the third baseman.
+        if view.batter == client.me, batter.entity.isEnabled, rig.behindPlate < 0.5 { over = batter.entity }
         if view.pitcher == client.me, view.phase == .aim || view.phase == .pitch { over = fielders.first?.entity }
         Self.setEnabled(pointer, over != nil && !view.finished)
         guard let over else { return }
@@ -881,8 +914,8 @@ final class SpoonBallScene {
             return plate + (F.mitt - plate) * u
         case let .foul(plate, side, time):
             let t = Float(max(0, time - ago))
-            // Popped back over the catcher and out of the picture.
-            return SIMD3<Float>(plate.x + side * 9 * t, plate.y + 10 * t - 7 * t * t, plate.z + 14 * t)
+            // Popped up and off to the side, out of the picture (never back at the batting camera, 15 behind).
+            return SIMD3<Float>(plate.x + side * 14 * t, plate.y + 11 * t - 7 * t * t, plate.z + 4 * t)
         }
     }
 
@@ -906,7 +939,7 @@ final class SpoonBallScene {
         var moving = false
         if let position {
             ball.position = position
-            let boost = F.ballBoost(distance: simd_distance(position, rig.eye))
+            let boost = F.ballScale(distance: simd_distance(position, rig.eye), behindPlate: rig.behindPlate)
             // A quick squash the moment the spoon meets it.
             var squash = SIMD3<Float>(1, 1, 1)
             if let age = contactAge(view: view, client: client, now: now, playTime: playTime), age < 0.1 {
@@ -921,10 +954,11 @@ final class SpoonBallScene {
             let ground = Self.groundHeight(x: position.x, z: position.z)
             if pitched {
                 // Straight down under the ball (the key light's own shadow falls off to the side), so at the moment
-                // it sits in the middle of the plate ring. Over the cracker (a square of 3 turned 45 degrees) it
+                // it sits on the plate. Over the cracker (a square of 3 turned 45 degrees) it
                 // rides just above the cracker and the "now" disc.
                 let onCracker = abs(position.x) + abs(position.z) <= Self.crackerHalfDiagonal
                 pitchShadow.position = [position.x, onCracker ? Self.boardTop + 0.39 : ground + 0.03, position.z]
+                if abs(pitchShadow.scale.x - boost) > 0.001 { pitchShadow.scale = [boost, 1, boost] }
             } else {
                 shadow.position = [position.x, ground + 0.03, position.z]
                 KitchenProps.settleContactShadow(shadow, height: max(0, position.y - ground - F.ballRadius), unit: Self.figureUnit)
@@ -945,7 +979,7 @@ final class SpoonBallScene {
             }
             Self.setEnabled(bead, true)
             bead.position = p
-            let size = F.ballBoost(distance: simd_distance(p, rig.eye)) * (1 - 0.09 * Float(k + 1))
+            let size = F.ballScale(distance: simd_distance(p, rig.eye), behindPlate: rig.behindPlate) * (1 - 0.09 * Float(k + 1))
             bead.scale = [size, size, size]
             lastBead = p
         }
@@ -955,7 +989,8 @@ final class SpoonBallScene {
            let pitch = view.pitch {
             Self.setEnabled(burst, true)
             let quality = Float(view.contact ?? Int((client.myContact?.quality ?? 0.5) * 100)) / 100
-            let r = Float(age / 0.35) * (1.4 + 2.6 * quality)
+            // Smaller in the batting shot, like the ball: from 15 away a full burst would fill the zone.
+            let r = Float(age / 0.35) * (1.4 + 2.6 * quality) * F.ballScale(distance: 0, behindPlate: rig.behindPlate)
             burst.scale = [r, r, r]
             burst.position = Self.contactPoint(pitch)
             burst.components.set(OpacityComponent(opacity: 0.7 * (1 - Float(age / 0.35))))
@@ -965,7 +1000,7 @@ final class SpoonBallScene {
         return position
     }
 
-    /// Seconds since the spoon met the ball (my own tap, or the play's arrival for everyone else), or nil.
+    /// Seconds since the spoon met the ball (my own release, or the play's arrival for everyone else), or nil.
     private func contactAge(view: Baseball.PublicView, client: BaseballClient, now: Double, playTime: Double) -> Double? {
         if client.myContact != nil, let at = client.mySwingAt { return now - at }
         if view.phase == .play, view.contact != nil { return playTime }
@@ -977,7 +1012,7 @@ final class SpoonBallScene {
     /// The zone frame while a pitch is up; the pitcher's target (theirs while aiming and in flight, everyone's
     /// once the call is in); and where the pitch crossed, once it has.
     private func updateZone(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
-                            chance: Baseball.FieldChance?, pitchTime: Double) {
+                            chance: Baseball.FieldChance?, now: Double, pitchTime: Double) {
         let callShowing = view.phase == .play && hit == nil && chance == nil
         Self.setEnabled(zoneFrame, view.phase == .aim || view.phase == .pitch || callShowing)
         var aim: Vec2?
@@ -1000,10 +1035,14 @@ final class SpoonBallScene {
         Self.setEnabled(crossMark, crossed != nil)
         if let crossed {
             crossMark.position = [Float(crossed.x) * F.zoneScale, F.zoneY + Float(crossed.y) * F.zoneScale, 0.1]
+            // The ball's own size in this shot.
+            let size = F.ballScale(distance: 0, behindPlate: rig.behindPlate)
+            if abs(crossMark.scale.x - size) > 0.001 { crossMark.scale = [size, size, 1] }
         }
 
-        // The spoon ring: mine while I bat (it follows my thumb, its size my power), everyone's once the call is in.
-        let ring = zoneFrame.isEnabled ? spoonAim(client: client, view: view) : nil
+        // The spoon ring: mine while I bat (it follows my thumb and shrinks as my swing loads), everyone's once the
+        // call is in.
+        let ring = zoneFrame.isEnabled ? spoonAim(client: client, view: view, now: now) : nil
         Self.setEnabled(spoonRing, ring != nil)
         if let ring {
             let p = F.aimWorld(ring.aim)
@@ -1012,46 +1051,39 @@ final class SpoonBallScene {
             let scale = SIMD3<Float>(r.x, r.y, 1)
             if simd_distance(spoonRingOval.scale, scale) > 0.0001 { spoonRingOval.scale = scale }
         }
-    }
 
-    /// The timing rings: closing on the plate during a pitch, on the glove spot during a fielding chance; and the
-    /// ring of light that spreads on contact and on a catch.
-    private func updateRings(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
-                             chance: Baseball.FieldChance?, now: Double, playTime: Double, pitchTime: Double) {
-        let plateY = Self.boardTop
-        // The plate: the closed ring while a pitch is up, the closing one until the ball is past (or hit).
-        let pitchUp = view.phase == .aim || view.phase == .pitch
-        Self.setEnabled(plateRing, pitchUp)
-        if pitchUp {
-            plateRing.position = [0, plateY, 0]
-            let r = F.plateRingRadius
-            plateRing.scale = [r, 1, r]
-            plateRing.components.set(OpacityComponent(opacity: view.phase == .aim ? 0.55 : 1))
-        }
-        var approach: Double?
+        // The timing frame closes on the zone until the ball is past (or I have swung), and the zone lights up
+        // butter at the moment to let go.
+        var closing: Double?
         var glow: Float = 0
         if view.phase == .pitch, let pitch = view.pitch, client.mySwing == nil {
             let c = Baseball.ringClosure(pitch, at: pitchTime)
-            if c >= 0, c < 1.15 { approach = c }
-            if c >= 0 { glow = F.plateGlow(closure: c, flight: pitch.flight) }
+            if c >= 0, c < 1.15 { closing = c }
+            if c >= 0 { glow = F.zoneGlow(closure: c, flight: pitch.flight) }
         }
-        Self.setEnabled(plateApproach, approach != nil)
-        if let c = approach {
-            let r = F.approachRadius(closure: c)
-            plateApproach.position = [0, plateY, 0]
-            plateApproach.scale = [r, 1, r]
+        Self.setEnabled(timingFrame, closing != nil)
+        if let c = closing {
+            let half = F.timingFrameHalf(closure: c)
+            // The sides run from the top bar down to the zone frame's bottom, or to the board while the frame is
+            // still wider than the board is near.
+            let bottom = max(-half, F.boardTop + 0.1 - F.zoneY)
+            timingTop.position = [0, half, 0]
+            timingTop.scale = [2 * half + 0.3, 1, 1]
+            for (side, x) in [(timingLeft, -half), (timingRight, half)] {
+                side.position = [x, (half + bottom) / 2, 0]
+                side.scale = [1, half - bottom, 1]
+            }
             let opacity = c <= 1 ? 0.35 + 0.65 * Float(c) : max(0, 1 - Float(c - 1) / 0.15)
-            plateApproach.components.set(OpacityComponent(opacity: opacity))
+            timingFrame.components.set(OpacityComponent(opacity: opacity))
         }
-        // The "now" mark: the plate fills with butter in the Perfect band.
-        Self.setEnabled(plateGlow, glow > 0.01)
-        if glow > 0.01 {
-            let r = F.plateRingRadius
-            plateGlow.position = [0, plateY, 0]
-            plateGlow.scale = [r, 1, r]
-            plateGlow.components.set(OpacityComponent(opacity: glow))
-        }
+        Self.setEnabled(zoneGlow, glow > 0.01)
+        if glow > 0.01 { zoneGlow.components.set(OpacityComponent(opacity: glow)) }
+    }
 
+    /// The glove's timing ring during a fielding chance, and the rings of light that spread on contact and on a
+    /// catch.
+    private func updateRings(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
+                             chance: Baseball.FieldChance?, now: Double, playTime: Double, pitchTime: Double) {
         // The glove spot: from the start of the play to just after the ball arrives.
         let glove = chance ?? hit?.chance
         var gloveClosure: Double?
@@ -1071,32 +1103,41 @@ final class SpoonBallScene {
             gloveApproach.components.set(OpacityComponent(opacity: c <= 1 ? 0.4 + 0.6 * Float(c) : max(0, 1 - Float(c - 1) / 0.1)))
         }
 
-        // The ring of light: on contact at the plate (Perfect butter, Good chalk), or on a catch at the glove.
-        var spread: (centre: SIMD3<Float>, base: Float, age: Double, butter: Bool)?
+        // The ring of light at the point of contact (Perfect butter, Good chalk), facing the plate camera.
+        var struck: (age: Double, butter: Bool)?
         if let age = contactAge(view: view, client: client, now: now, playTime: playTime), age < 0.45,
            let pitch = view.pitch {
             let grade = client.myContact?.grade ?? view.swing.flatMap { Baseball.contact(pitch: pitch, swing: $0)?.grade }
-            if grade == .perfect || grade == .good {
-                spread = (SIMD3<Float>(0, plateY, 0), F.plateRingRadius, age, grade == .perfect)
-            }
+            if grade == .perfect || grade == .good { struck = (age, grade == .perfect) }
         }
+        Self.setEnabled(contactShock, struck != nil)
+        if let struck, let pitch = view.pitch {
+            let u = Float(struck.age / 0.45)
+            let r = F.contactRingRadius * (1 + 1.6 * u)
+            contactShock.position = Self.contactPoint(pitch) + [0, 0, 0.2]
+            contactShock.scale = [r, r, 1]
+            contactShock.components.set(OpacityComponent(opacity: 1 - u))
+            Self.setEnabled(contactShockButter, struck.butter)
+            Self.setEnabled(contactShockChalk, !struck.butter)
+        }
+
+        // The ring of light on the table at the glove, on a catch.
+        var caught: (centre: SIMD3<Float>, age: Double)?
         if let glove, let made = client.myCatchMade, made, let at = client.myCatchAt, now - at < 0.45 {
             let w = F.world(glove.point, height: 0)
-            spread = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), Self.gloveRingRadius, now - at, true)
+            caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), now - at)
         } else if let hit, let glove = hit.chance, hit.fielded == true, client.myCatch == nil,
                   playTime >= glove.time, playTime - glove.time < 0.45 {
             let w = F.world(glove.point, height: 0)
-            spread = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), Self.gloveRingRadius, playTime - glove.time, true)
+            caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), playTime - glove.time)
         }
-        Self.setEnabled(shock, spread != nil)
-        if let spread {
-            let u = Float(spread.age / 0.45)
-            let r = spread.base * (1 + 1.6 * u)
-            shock.position = spread.centre
+        Self.setEnabled(shock, caught != nil)
+        if let caught {
+            let u = Float(caught.age / 0.45)
+            let r = Self.gloveRingRadius * (1 + 1.6 * u)
+            shock.position = caught.centre
             shock.scale = [r, 1, r]
             shock.components.set(OpacityComponent(opacity: 1 - u))
-            Self.setEnabled(shockButter, spread.butter)
-            Self.setEnabled(shockChalk, !spread.butter)
         }
     }
 

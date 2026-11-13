@@ -97,7 +97,7 @@ final class BaseballClientTests: XCTestCase {
         let pitch = try XCTUnwrap(sim.state.pitch)
         XCTAssertEqual(pitch.grade, .perfect)
         XCTAssertTrue(batter.canSwing)
-        // The ring closes on the plate exactly as the ball crosses it on the batter's screen.
+        // The timing frame closes on the zone exactly as the ball crosses it on the batter's screen.
         while batter.pitchTime(at: clock.now()) < pitch.plateTime {
             try sim.tick(B.dt)
             _ = clock.advance(by: B.dt)
@@ -133,9 +133,10 @@ final class BaseballClientTests: XCTestCase {
         XCTAssertNil(batter.myContact)
     }
 
-    /// The left thumb moves the spoon ring relative to where it was (clamped to its range), the power picked
-    /// beforehand goes with the swing, and the host recomputes exactly the contact the phone showed.
-    func testTheSwingCarriesTheRingAndThePower() throws {
+    /// The left thumb moves the spoon ring relative to where it was (clamped to its range); the right thumb goes
+    /// down to load the swing and its release swings with the power loaded and the release's own timing; and the
+    /// host recomputes exactly the contact the phone showed.
+    func testTheSwingCarriesTheRingAndTheLoadedPower() throws {
         var sim = GameSimulator<B>(playerCount: 2, seed: 4)
         let batter = BaseballClient(me: sim[0])
         batter.receive(sim.publicView(), at: 0)
@@ -146,23 +147,108 @@ final class BaseballClientTests: XCTestCase {
         batter.moveAim(from: batter.batAim, dx: 900, dy: 0, span: 240)
         XCTAssertEqual(batter.batAim.x, B.batLimit, "clamped")
         batter.setAim(.zero)
+        XCTAssertNil(batter.chargePower(at: 0.5))
+        XCTAssertEqual(batter.livePower(at: 0.5), B.minimumSwingPower, "thumb up: the ring shows a tap's size")
 
         try sim.send(.pitch(B.Aim(kind: .simmer, x: 0.5, y: -0.5, accuracy: 1)), as: sim[1])
         batter.receive(sim.publicView(), at: 1)
         let pitch = try XCTUnwrap(sim.state.pitch)
         batter.setAim(Vec2(pitch.x + 0.1, pitch.y - 0.1))
-        batter.swingPower = .big
         for _ in 0..<Int((pitch.plateTime + 0.05) * B.stepRate) { try sim.tick(B.dt) }
-        let action = try XCTUnwrap(batter.swing(at: 1 + pitch.plateTime))
+        // Thumb down 0.24 s before the ball crosses, up as it crosses.
+        let release = 1 + pitch.plateTime
+        batter.beginCharge(at: release - 0.24)
+        XCTAssertEqual(try XCTUnwrap(batter.chargePower(at: release - 0.24)), B.minimumSwingPower)
+        XCTAssertEqual(batter.livePower(at: release - 0.14), B.swingPower(held: 0.1), accuracy: 0.0011, "the ring shrinks as it loads")
+        batter.beginCharge(at: release - 0.1)
+        XCTAssertEqual(try XCTUnwrap(batter.chargeStart), release - 0.24, accuracy: 1e-9, "one hold at a time")
+        let action = try XCTUnwrap(batter.releaseSwing(at: release))
         guard case let .swing(swing) = action else { return XCTFail() }
-        XCTAssertEqual(swing.power, B.SwingPower.big.value)
+        XCTAssertEqual(swing.power, B.swingPower(held: 0.24), accuracy: 0.0011)
+        XCTAssertGreaterThan(swing.power, 0.65)
+        XCTAssertEqual(swing.time, pitch.plateTime, accuracy: 1e-3, "timed by the release, not the press")
         XCTAssertEqual(try XCTUnwrap(swing.x), pitch.x + 0.1, accuracy: 1e-3)
         XCTAssertEqual(swing.height, pitch.y - 0.1, accuracy: 1e-3)
+        XCTAssertNil(batter.chargeStart)
+        XCTAssertNil(batter.releaseSwing(at: release + 0.1), "one swing per pitch")
+        batter.beginCharge(at: release + 0.1)
+        XCTAssertNil(batter.chargeStart, "nothing to load once I have swung")
         let local = try XCTUnwrap(batter.myContact)
-        XCTAssertEqual(local.power, 1)
+        XCTAssertEqual(local.power, swing.power)
         try sim.send(action, as: sim[0])
         XCTAssertEqual(try XCTUnwrap(sim.state.contactQuality), local.quality, accuracy: 1e-12)
         XCTAssertEqual(sim.state.swing, swing)
+    }
+
+    /// A quick tap still swings (lightly); a hold begun while the pitcher is still aiming carries into the pitch
+    /// at full power; a release with no pitch on its way just drops the load; and VoiceOver's action swings at
+    /// half power with no hold.
+    func testTapsEarlyHoldsAndTheAccessibleSwing() throws {
+        var sim = GameSimulator<B>(playerCount: 2, seed: 4)
+        let batter = BaseballClient(me: sim[0])
+        let pitcher = BaseballClient(me: sim[1])
+        batter.receive(sim.publicView(), at: 0)
+        pitcher.receive(sim.publicView(), at: 0)
+        pitcher.beginCharge(at: 0)
+        XCTAssertNil(pitcher.chargeStart, "only the batter loads a swing")
+        // No pitch yet: a press and release does nothing.
+        batter.beginCharge(at: 0.2)
+        XCTAssertNotNil(batter.chargeStart)
+        XCTAssertNil(batter.releaseSwing(at: 0.3))
+        XCTAssertNil(batter.chargeStart)
+        XCTAssertNil(batter.mySwing)
+        // Held from before the throw: full power by the time the ball arrives.
+        batter.beginCharge(at: 0.6)
+        try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1)), as: sim[1])
+        batter.receive(sim.publicView(), at: 1)
+        XCTAssertNotNil(batter.chargeStart, "the hold carries from the aim into the pitch")
+        var pitch = try XCTUnwrap(sim.state.pitch)
+        for _ in 0..<Int((pitch.plateTime + 0.05) * B.stepRate) { try sim.tick(B.dt) }
+        guard case let .swing(full)? = batter.releaseSwing(at: 1 + pitch.plateTime) else { return XCTFail() }
+        XCTAssertEqual(full.power, 1)
+        try sim.send(.swing(full), as: sim[0])
+
+        // Next pitch: a quick tap.
+        var guardSteps = 0
+        while sim.publicView().phase != .aim, guardSteps < 900 {
+            try sim.tick(B.dt)
+            guardSteps += 1
+        }
+        guard sim.publicView().batter == sim[0] else { return }
+        batter.receive(sim.publicView(), at: 20)
+        XCTAssertNil(batter.chargeStart)
+        try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1)), as: sim.publicView().pitcher ?? sim[1])
+        batter.receive(sim.publicView(), at: 21)
+        pitch = try XCTUnwrap(sim.state.pitch)
+        batter.setAim(Vec2(pitch.x, pitch.y))
+        let at = 21 + pitch.plateTime
+        batter.beginCharge(at: at - 0.04)
+        guard case let .swing(tap)? = batter.releaseSwing(at: at) else { return XCTFail() }
+        XCTAssertLessThan(tap.power, 0.3, "a tap is a light swing")
+        XCTAssertGreaterThanOrEqual(tap.power, B.minimumSwingPower)
+        XCTAssertNotNil(batter.myContact, "and it still meets the ball")
+
+        // VoiceOver's swing needs no hold.
+        let other = BaseballClient(me: sim[0])
+        other.receive(sim.publicView(), at: 21)
+        guard case let .swing(spoken)? = other.swing(at: at) else { return XCTFail() }
+        XCTAssertEqual(spoken.power, B.mediumSwingPower)
+    }
+
+    /// A hold kept right through the pitch is dropped when the pitch is taken, so the next press starts afresh.
+    func testAHoldThatNeverLetsGoIsDroppedWithTheTake() throws {
+        var sim = GameSimulator<B>(playerCount: 2, seed: 12)
+        let batter = BaseballClient(me: sim[0])
+        batter.receive(sim.publicView(), at: 9)
+        try sim.send(.pitch(B.Aim(kind: .sizzler, x: 1.5, y: 1.5, accuracy: 1)), as: sim[1])
+        batter.receive(sim.publicView(), at: 10)
+        let pitch = try XCTUnwrap(sim.state.pitch)
+        batter.beginCharge(at: 10.2)
+        XCTAssertNotNil(batter.takeIfPassed(at: 10 + pitch.plateTime + 0.35))
+        XCTAssertNil(batter.chargeStart)
+        XCTAssertNil(batter.releaseSwing(at: 10 + pitch.plateTime + 0.5))
+        batter.beginCharge(at: 10 + pitch.plateTime + 0.6)
+        XCTAssertNil(batter.chargeStart, "nothing to load at a pitch already taken")
     }
 
     /// A fielder over a laggy call taps when the ball reaches the glove on their own screen; the host, which has

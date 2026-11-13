@@ -4,9 +4,9 @@ import RealtimeKit
 import Observation
 
 /// The phone side of Spoon Ball, platform-free so it is tested: remembers when each pitch and play view arrived
-/// (every animation is timed from that, on this phone's own clock), holds my spoon ring's spot on the zone and my
-/// swing power, turns a tap into a `Swing` or a catch judged right here (so contact feels instant even over a
-/// FaceTime call), and runs the pitcher's wind-up gauge.
+/// (every animation is timed from that, on this phone's own clock), holds my spoon ring's spot on the zone, loads
+/// my swing while the right thumb is down and turns its release into a `Swing` judged right here (so contact feels
+/// instant even over a FaceTime call), judges my catch tap the same way, and runs the pitcher's wind-up gauge.
 @Observable
 public final class BaseballClient {
     public let me: PlayerID
@@ -62,6 +62,10 @@ public final class BaseballClient {
             mySwingAt = nil
             myContact = nil
         }
+        // A load only lasts while I am at bat with a pitch to come or on its way.
+        if view.batter != me || view.finished || (view.phase != .aim && view.phase != .pitch) {
+            chargeStart = nil
+        }
         if view.phase == .play {
             let key = "\(view.pitchNumber)-\(view.call?.rawValue ?? "")"
             if key != playKey {
@@ -101,8 +105,8 @@ public final class BaseballClient {
     /// Where my spoon ring is on the zone (zone units, +y up; the middle by default), moved by the left thumb. It
     /// stays where I left it from pitch to pitch.
     public var batAim: Vec2 = .zero
-    /// How hard I swing (picked before the pitch; it stays picked).
-    public var swingPower: Baseball.SwingPower = .medium
+    /// When the right thumb went down to load the swing (nil: not loading).
+    public private(set) var chargeStart: Double?
 
     /// Moves my spoon ring by a drag (`dx` right, `dy` down, points) that started with the ring at `start`, where
     /// `span` points of thumb travel cover the whole range across.
@@ -121,15 +125,39 @@ public final class BaseballClient {
         return Vec2(min(max(p.x, -limit), limit), min(max(p.y, -limit), limit))
     }
 
-    /// The swing I would send now: my ring's spot, my power and the time since the pitch arrived.
-    func makeSwing(pitch: Int, at now: Double) -> Baseball.Swing {
-        Baseball.Swing(pitch: pitch, time: pitchTime(at: now), height: batAim.y, power: swingPower.value, x: batAim.x)
+    /// The right thumb went down: start loading the swing. Allowed any time I am at bat with a pitch to come or
+    /// on its way, so it can be loaded during the wind-up.
+    public func beginCharge(at now: Double) {
+        guard isBatting, let view, view.phase == .aim || canSwing, chargeStart == nil else { return }
+        chargeStart = now
     }
 
-    /// Swings now (the tap). Returns the action to send (once per pitch), or nil when there is nothing to swing at.
-    public func swing(at now: Double) -> Baseball.Action? {
+    /// Power of the swing being loaded, or nil when not loading.
+    public func chargePower(at now: Double) -> Double? {
+        chargeStart.map { Baseball.swingPower(held: now - $0) }
+    }
+
+    /// The power a swing let go now would have: the load so far, or a tap's when the thumb is up. The spoon ring
+    /// on the zone is drawn at this size.
+    public func livePower(at now: Double) -> Double {
+        chargePower(at: now) ?? Baseball.minimumSwingPower
+    }
+
+    /// The right thumb lifted: swing now with the loaded power (a quick tap swings lightly). Returns the action to
+    /// send (once per pitch), or nil when there is nothing to swing at (the load is dropped).
+    public func releaseSwing(at now: Double) -> Baseball.Action? {
+        guard let start = chargeStart else { return nil }
+        chargeStart = nil
+        return swing(power: Baseball.swingPower(held: now - start), at: now)
+    }
+
+    /// Swings now at `power` (VoiceOver's action, and what `releaseSwing` ends in). Returns the action to send
+    /// (once per pitch), or nil when there is nothing to swing at.
+    public func swing(power: Double = Baseball.mediumSwingPower, at now: Double) -> Baseball.Action? {
         guard canSwing, let pitch = view?.pitch else { return nil }
-        let swing = makeSwing(pitch: pitch.number, at: now)
+        chargeStart = nil
+        let swing = Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now), height: batAim.y,
+                                   power: min(max(power, 0), 1), x: batAim.x)
         mySwing = swing
         mySwingAt = now
         myContact = Baseball.contact(pitch: pitch, swing: swing)
@@ -152,6 +180,7 @@ public final class BaseballClient {
     public func takeIfPassed(at now: Double) -> Baseball.Action? {
         guard canSwing, let pitch = view?.pitch, pitchTime(at: now) >= pitch.plateTime + 0.3 else { return nil }
         tookPitch = pitch.number
+        chargeStart = nil
         return .take(pitch.number)
     }
 

@@ -21,32 +21,28 @@ extension Baseball {
         }
     }
 
-    /// How hard the batter swings, picked before the pitch (the power on the wire is its `value`). A bigger swing
-    /// sends the ball further but shrinks the spoon ring and the timing window; a soft one is easier to put on the
-    /// ball and goes less far.
-    public enum SwingPower: Int, Sendable, Hashable, CaseIterable {
-        case soft, medium, big
+    // MARK: Swing power (hold and release)
 
-        public var value: Double {
-            switch self {
-            case .soft: return 0
-            case .medium: return 0.5
-            case .big: return 1
-            }
-        }
+    /// Seconds of holding the Swing control for a full-power swing.
+    public static let swingChargeSeconds = 0.6
+    /// The least power: a quick tap still swings, gently (the biggest ring and the widest timing window).
+    public static let minimumSwingPower = 0.15
+    /// The power of a swing from a phone that sends none (an older build), and of VoiceOver's swing action.
+    public static let mediumSwingPower = 0.5
 
-        public var title: String {
-            switch self {
-            case .soft: return "Soft"
-            case .medium: return "Medium"
-            case .big: return "Big"
-            }
-        }
+    /// Swing power (0...1) after holding for `held` seconds: it rises quickly, then levels off at full after
+    /// `swingChargeSeconds`. The batter holds to load and lets go to swing; the timing is judged at the release.
+    /// More power sends the ball further, but the spoon ring is smaller and the timing window narrower.
+    public static func swingPower(held: Double) -> Double {
+        let u = min(max(held / swingChargeSeconds, 0), 1)
+        return round(minimumSwingPower + (1 - minimumSwingPower) * (1 - (1 - u) * (1 - u)), 3)
+    }
 
-        /// The preset nearest a power on the wire.
-        public init(value: Double) {
-            self = value < 0.25 ? .soft : value < 0.75 ? .medium : .big
-        }
+    /// Seconds to hold for a swing of `power` (the inverse of `swingPower(held:)`).
+    public static func swingHold(power: Double) -> Double {
+        let p = min(max(power, minimumSwingPower), 1)
+        let u = 1 - (1 - (p - minimumSwingPower) / (1 - minimumSwingPower)).squareRoot()
+        return u * swingChargeSeconds
     }
 
     /// How the spoon met the tomato.
@@ -69,30 +65,30 @@ extension Baseball {
         public var height: Double
     }
 
-    /// Half-width of the timing window (seconds) for a medium swing at a 1 second pitch. Slower pitches get a
-    /// slightly wider window, faster ones a narrower one; a soft swing widens it, a big one narrows it.
+    /// Half-width of the timing window (seconds) for a half-power swing at a 1 second pitch. Slower pitches get a
+    /// slightly wider window, faster ones a narrower one; a light swing widens it, a fully loaded one narrows it.
     public static let timingWindow = 0.17
     /// Inside this fraction of the window a swing is Perfect, inside `goodFraction` Good; beyond, Early or Late.
     public static let perfectFraction = 0.3
     public static let goodFraction = 0.65
-    /// Half-height and half-width (zone units) of the spoon ring at medium power: the ball has to cross inside
-    /// this oval to be hit. A soft swing grows it, a big one shrinks it (`reachScale`).
+    /// Half-height and half-width (zone units) of the spoon ring at half power: the ball has to cross inside
+    /// this oval to be hit. A light swing grows it, a fully loaded one shrinks it (`reachScale`).
     public static let reachHeight = 0.7
     public static let reachWidth = 1.0
     /// Inside this much of the ring (`Contact.spot`) a well-timed swing is still Perfect.
     public static let perfectSpot = 0.45
 
     /// Timing window half-width for a swing of `power` at a pitch taking `flight` seconds from hand to plate.
-    public static func timingWindow(flight: Double = 1, power: Double = SwingPower.medium.value) -> Double {
+    public static func timingWindow(flight: Double = 1, power: Double = mediumSwingPower) -> Double {
         timingWindow * (0.6 + 0.4 * flight) * (1.15 - 0.3 * min(max(power, 0), 1))
     }
 
-    /// How much the spoon ring grows (soft) or shrinks (big) with power: 1 at medium power.
+    /// How much the spoon ring grows (a tap) or shrinks (fully loaded) with power: 1 at half power.
     public static func reachScale(power: Double) -> Double {
         1.2 - 0.4 * min(max(power, 0), 1)
     }
 
-    /// How much harder a swing of `power` sends the ball: 1 at medium power.
+    /// How much harder a swing of `power` sends the ball: 1 at half power.
     public static func powerBoost(_ power: Double) -> Double {
         0.8 + 0.4 * min(max(power, 0), 1)
     }
@@ -111,7 +107,7 @@ extension Baseball {
 
     /// The contact a swing makes with a pitch, or nil for a miss. Pure and deterministic: the batter's phone uses
     /// it for the instant pop, the host to resolve the play, and both get the same answer. The ball has to cross
-    /// inside the spoon ring (aimed with the left thumb, sized by power) and the swing has to be in time.
+    /// inside the spoon ring (aimed with the left thumb, sized by the loaded power) and the swing has to be in time.
     public static func contact(pitch: PitchRecord, swing: Swing) -> Contact? {
         let power = min(max(swing.power, 0), 1)
         let window = timingWindow(flight: pitch.flight, power: power)
@@ -375,8 +371,10 @@ extension Baseball {
     }
 
     /// Where each fielder stands (field units): pitcher, catcher, first, second, short, third, left, centre, right.
+    /// The catcher crouches 5.5 behind the plate, far enough back that the behind-the-plate batting camera sees
+    /// the whole strike zone over them (`SpoonBallFraming.batting`).
     public static let fielderHomes: [Vec2] = [
-        Vec2(0, 19), Vec2(0, -3.5),
+        Vec2(0, 19), Vec2(0, -5.5),
         polar(36, 37), polar(38, 13), polar(38, -13), polar(36, -37),
         polar(74, -28), polar(78, 0), polar(74, 28),
     ]
