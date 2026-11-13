@@ -83,7 +83,7 @@ public enum ChessPresentation {
         let mine = view.color(of: me)
         if let outcome = view.outcome { return outcomeText(outcome, view: view, mine: mine, name: name) }
         guard let current = view.currentPlayer else { return "" }
-        if current == me { return view.inCheck ? "Check! Your move" : "Your move" }
+        if current == me { return view.inCheck ? "Check. Your move" : "Your move" }
         let who = name(current)
         if view.inCheck { return "\(who) is in check" }
         return isComputer(current) ? "\(who) is thinking" : "\(who) to move"
@@ -109,13 +109,51 @@ public enum ChessPresentation {
         let iLost = mine == winner.opponent
         switch outcome {
         case .checkmate:
-            return iWon ? "Checkmate! You win" : "Checkmate. \(winnerName) wins"
+            return iWon ? "Checkmate. You win" : "Checkmate. \(winnerName) wins"
         case .resignation:
-            return iWon ? "\(loserName) resigned. You win!" : iLost ? "You resigned" : "\(loserName) resigned"
+            return iWon ? "\(loserName) resigned. You win" : iLost ? "You resigned" : "\(loserName) resigned"
         case .forfeit:
-            return iWon ? "\(loserName) left. You win!" : iLost ? "You left the game" : "\(loserName) left the game"
+            return iWon ? "\(loserName) left. You win" : iLost ? "You left the game" : "\(loserName) left the game"
         default:
             return outcome.title
         }
+    }
+
+    // MARK: Move motion
+
+    /// One piece travelling across the board.
+    public struct Slide: Hashable, Sendable {
+        public var from: Square
+        public var to: Square
+    }
+
+    /// What the board should animate when the position changes by one move: the pieces that travel (the mover,
+    /// and the rook as well when castling) and the piece taken, if any, with the square it was taken on (not the
+    /// mover's square for en passant).
+    public struct MoveMotion: Hashable, Sendable {
+        public var slides: [Slide]
+        public var captured: Piece?
+        public var capturedAt: Square?
+    }
+
+    /// The motion from `old` to `new` when `new` is exactly `old` with `move` played; nil otherwise (a rejected
+    /// move rolling back, a rejoin, a new game), so the board never animates a move that did not just happen.
+    public static func motion(from old: Position, to new: Position, move: Move?) -> MoveMotion? {
+        guard let move, let mover = old.piece(at: move.from), mover.color == old.sideToMove else { return nil }
+        var after = old
+        guard after.play(move), after.fen == new.fen else { return nil }
+        var slides = [Slide(from: move.from, to: move.to)]
+        if mover.kind == .king && abs(move.to.file - move.from.file) == 2 {
+            let kingside = move.to.file > move.from.file
+            slides.append(Slide(from: Square(file: kingside ? 7 : 0, rank: move.from.rank),
+                                to: Square(file: kingside ? 5 : 3, rank: move.from.rank)))
+        }
+        var capturedAt: Square?
+        if let taken = old.piece(at: move.to), taken.color != mover.color {
+            capturedAt = move.to
+        } else if mover.kind == .pawn && move.from.file != move.to.file {
+            capturedAt = Square(file: move.to.file, rank: move.from.rank)
+        }
+        return MoveMotion(slides: slides, captured: capturedAt.flatMap { old.piece(at: $0) }, capturedAt: capturedAt)
     }
 }
