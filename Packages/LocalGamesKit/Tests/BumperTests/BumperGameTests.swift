@@ -95,19 +95,19 @@ final class BumperGameTests: XCTestCase {
         let result = try XCTUnwrap(sim.result)
         XCTAssertEqual(result.winners, [ava])
         XCTAssertEqual(result.standings.first?.score, 3)
-        XCTAssertEqual(result.headline, "Ava rules the pan!")
+        XCTAssertEqual(result.headline, "Ava wins the match")
         XCTAssertEqual(result.standings.last?.playerID, ben)
         XCTAssertEqual(roundsSeen.count, sim.state.round)
         XCTAssertGreaterThanOrEqual(sim.state.round, 3)
         let said = announcements(sim.effects)
-        XCTAssertTrue(said.contains("Ava wins round 1!"), "\(said)")
-        XCTAssertTrue(said.contains("Ava bonked Ben off the pan!"), "\(said)")
+        XCTAssertTrue(said.contains("Ava wins round 1"), "\(said)")
+        XCTAssertTrue(said.contains("Ava knocked Ben off the pan"), "\(said)")
         XCTAssertTrue(sim.effects.contains(.haptic(.success, players: [ava])))
         XCTAssertGreaterThan(sim.puck(ava).knockouts, 0)
         XCTAssertEqual(result.scoreUnit, .rounds)
         let kos = sim.puck(ava).knockouts
-        XCTAssertEqual(result.standings[0].detail, kos == 1 ? "1 bonk-off" : "\(kos) bonk-offs",
-                       "the detail adds bonk-offs rather than repeating the round wins")
+        XCTAssertEqual(result.standings[0].detail, kos == 1 ? "1 knockout" : "\(kos) knockouts",
+                       "the detail adds knockouts rather than repeating the round wins")
     }
 
     func testANewRoundResetsThePan() {
@@ -148,7 +148,7 @@ final class BumperGameTests: XCTestCase {
         let effects = simulate(&s, steps: 1)
         XCTAssertEqual(s.phase, .roundOver)
         XCTAssertEqual(s.roundWinner, s.pucks[1].id)
-        XCTAssertTrue(announcements(effects).contains("Time! Closest to the middle wins"))
+        XCTAssertTrue(announcements(effects).contains("Time is up. Closest to the middle wins"))
     }
 
     func testDoubleSplashScoresNobody() {
@@ -160,7 +160,7 @@ final class BumperGameTests: XCTestCase {
         XCTAssertEqual(s.phase, .roundOver)
         XCTAssertNil(s.roundWinner)
         XCTAssertEqual(s.pucks.map(\.wins), [0, 0])
-        XCTAssertTrue(announcements(effects).contains("Double splash! Nobody wins round 1"))
+        XCTAssertTrue(announcements(effects).contains("Nobody is left. Nobody wins round 1"))
     }
 
     func testMatchEndsAfterMaxRoundsEvenWithoutAWinner() throws {
@@ -178,7 +178,7 @@ final class BumperGameTests: XCTestCase {
         simulate(&s, steps: Bumper.roundOverSteps)
         XCTAssertEqual(s.phase, .finished)
         let result = try XCTUnwrap(Bumper.result(s))
-        XCTAssertEqual(result.headline, "It's a tie!")
+        XCTAssertEqual(result.headline, "It's a tie")
         XCTAssertEqual(result.standings.map(\.rank), [1, 1])
     }
 

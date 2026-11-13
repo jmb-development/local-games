@@ -339,17 +339,17 @@ public enum Bumper: GameDefinition {
     public static let info = GameInfo(
         id: "bumper",
         title: "Bumper Pan",
-        tagline: "Bonk the other wind-up toys off the frying pan!",
+        tagline: "Knock the other wind-up toys off the frying pan.",
         rules: """
-        Everyone is a little wind-up toy sliding around on a giant frying pan. Knock the others over the edge — the last toy on the pan wins the round. Win 3 rounds to win the match (2 rounds when four or more are playing).
+        Everyone is a wind-up toy sliding around on a large frying pan. Knock the others over the edge. The last toy on the pan wins the round. Win 3 rounds to win the match (2 rounds when four or more are playing).
 
-        Drag anywhere on the left half of the screen to roll: the further you drag, the faster you go. You slide a little, so start turning early!
+        Drag anywhere on the left half of the screen to roll. The further you drag, the faster you go. You slide a little, so start turning early.
 
-        Tap Bonk on the right for a quick burst forward. Bump into someone while bonking and they fly! Bonk needs a moment to wind up again — watch the ring around the button.
+        Tap Bonk on the right for a quick burst forward. Hit someone during the burst and they are pushed much further. Bonk needs a moment to wind up again; the ring around the button shows when it is ready.
 
-        The pan heats up as the round goes on and the safe middle gets smaller, so stay away from the edge. Watch out for the butter: it is slippery and hard to steer on.
+        The pan heats up as the round goes on and the safe middle gets smaller. The hot ring outside it knocks you out, and a dashed line shows where the edge goes next. The butter puddle is slippery and hard to steer on.
 
-        Grab a pickup when one appears: cast iron makes you heavy and hard to shove, jelly makes you so bouncy that anyone bumping into you is flung away.
+        Grab a pickup when one appears. Cast iron makes you heavy and hard to push. Jelly makes you bouncy, so anyone who hits you is pushed away.
 
         If a round runs out of time, the toy closest to the middle wins it.
         """,
@@ -520,9 +520,9 @@ public enum Bumper: GameDefinition {
     /// The score already shows round wins; the row adds how many toys this one bonked off the pan.
     static func detail(_ p: Puck) -> String {
         switch p.knockouts {
-        case 0: return "No bonk-offs"
-        case 1: return "1 bonk-off"
-        default: return "\(p.knockouts) bonk-offs"
+        case 0: return "No knockouts"
+        case 1: return "1 knockout"
+        default: return "\(p.knockouts) knockouts"
         }
     }
 
@@ -531,8 +531,8 @@ public enum Bumper: GameDefinition {
         let winner = name(first.id, in: state)
         if state.endedByDepartures && state.startedWith > 1 { return "\(winner) wins — everyone else left" }
         if order.count > 1, order[1].wins == first.wins, order[1].knockouts == first.knockouts {
-            return "It's a tie!"
+            return "It's a tie"
         }
-        return "\(winner) rules the pan!"
+        return "\(winner) wins the match"
     }
 }

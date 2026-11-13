@@ -5,20 +5,29 @@ import AppUI
 import RealtimeKit
 
 /// Thumb controls over the lower screen: a floating stick on the left half (it appears wherever the thumb lands)
-/// and a big Bonk button on the right (the whole lower right is its touch area, so a thumb can't miss it). The
-/// Bonk button shows its recharge as a ring that fills back up.
-struct BumperControls: View {
+/// and a big Bonk button on the right (the whole lower right is its touch area, so a thumb can't miss it). Both
+/// are on the solid warm HUD surface, readable over the light kitchen. Bonk shows its recharge as a ring that
+/// fills back up; the ring's timeline runs only while it is recharging.
+///
+/// Equatable on what it draws, so the 30 Hz snapshots that redraw the screen above it leave it alone.
+struct BumperControls: View, Equatable {
     @Binding var stick: Vec2
     /// Dimmed (but still showing the stick) when the controls can't do anything right now.
     let isEnabled: Bool
     let tint: Color
     /// Readable text colour on `tint`.
     let onTint: Color
-    /// Bonk recharge still to go, 1 … 0 (read every frame).
+    /// Bonk is recharging (the ring animates only then).
+    let isCharging: Bool
+    /// Bonk recharge still to go, 1 … 0 (read every frame while charging).
     let cooldown: () -> Double
     let onBonk: () -> Void
 
-    /// Portrait: keeps the controls clear of the scoreboard strip.
+    static func == (a: BumperControls, b: BumperControls) -> Bool {
+        a.isEnabled == b.isEnabled && a.tint == b.tint && a.onTint == b.onTint && a.isCharging == b.isCharging
+    }
+
+    /// Portrait: keeps the controls clear of the score card.
     private static let topClearance: CGFloat = 110
 
     var body: some View {
@@ -28,9 +37,10 @@ struct BumperControls: View {
             let wide = geo.size.width > geo.size.height
             let top = wide ? GameChrome.landscapeCorner.height : Self.topClearance
             HStack(spacing: 0) {
-                StickZone(stick: $stick, tint: tint, onTint: onTint, isEnabled: isEnabled, isLandscape: wide)
+                StickZone(stick: $stick, tint: tint, isEnabled: isEnabled, isLandscape: wide)
                     .frame(width: geo.size.width / 2)
-                BonkZone(tint: tint, onTint: onTint, isEnabled: isEnabled, cooldown: cooldown, onBonk: onBonk)
+                BonkZone(tint: tint, onTint: onTint, isEnabled: isEnabled, isCharging: isCharging, cooldown: cooldown,
+                         onBonk: onBonk)
                     .frame(width: geo.size.width / 2)
             }
             .padding(.top, top)
@@ -51,7 +61,6 @@ private struct StickTouch: Equatable {
 private struct StickZone: View {
     @Binding var stick: Vec2
     let tint: Color
-    let onTint: Color
     let isEnabled: Bool
     /// Landscape: the resting ring sits further into the rail and lower, clear of the pan.
     var isLandscape = false
@@ -60,17 +69,14 @@ private struct StickZone: View {
     var body: some View {
         GeometryReader { geo in
             let rest = isLandscape
-                ? CGPoint(x: min(96, geo.size.width / 2), y: max(96, geo.size.height - 110))
+                ? CGPoint(x: min(96, geo.size.width / 2), y: max(96, geo.size.height - 104))
                 : CGPoint(x: min(120, geo.size.width / 2), y: max(96, geo.size.height - 140))
             ZStack {
                 Rectangle()
                     .fill(.clear)
                     .contentShape(.rect)
-                if let touch {
-                    StickVisual(origin: touch.origin, knob: knob(touch), tint: tint, onTint: onTint, isActive: true)
-                } else {
-                    StickVisual(origin: rest, knob: rest, tint: tint, onTint: onTint, isActive: false)
-                }
+                JoystickRing(origin: touch?.origin ?? rest, knob: touch.map(knob), isActive: touch != nil,
+                             tint: tint, travel: CGFloat(Joystick.travel))
             }
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -97,52 +103,12 @@ private struct StickZone: View {
     }
 }
 
-/// The stick's ring and knob. At rest it sits faintly in the corner as a hint of where to put a thumb. While held,
-/// a chevron rides the rim in the push direction and grows with the push: the knob itself is under the thumb, the
-/// rim marker peeks out round it.
-private struct StickVisual: View {
-    let origin: CGPoint
-    let knob: CGPoint
-    let tint: Color
-    let onTint: Color
-    let isActive: Bool
-
-    var body: some View {
-        let ring = CGFloat(Joystick.travel * 2 + 24)
-        let offset = Vec2(Double(knob.x - origin.x), Double(knob.y - origin.y))
-        let push = Joystick.response(offset.length / Joystick.travel)
-        ZStack {
-            Circle()
-                .fill(.clear)
-                .frame(width: ring, height: ring)
-                .glassEffect(.regular, in: .circle)
-                .position(origin)
-            if isActive && push > 0 {
-                Image(systemName: "chevron.compact.up")
-                    .font(.system(size: 26, weight: .heavy))
-                    .foregroundStyle(tint)
-                    .scaleEffect(0.7 + 0.5 * push)
-                    .rotationEffect(.radians(offset.angle + .pi / 2))
-                    .position((Vec2(origin) + offset.normalized * Double(ring / 2 + 4)).cgPoint)
-            }
-            Image(systemName: isActive ? "circle.fill" : "arrow.up.and.down.and.arrow.left.and.right")
-                .font(.system(size: isActive ? 14 : 22, weight: .bold))
-                .foregroundStyle(isActive ? onTint.opacity(0.6) : Color.primary)
-                .frame(width: 64, height: 64)
-                .glassEffect(isActive ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
-                .position(knob)
-        }
-        .opacity(isActive ? 1 : 0.6)
-        .allowsHitTesting(false)
-        .animation(.spring(response: 0.18, dampingFraction: 0.7), value: isActive)
-    }
-}
-
 /// The lower right: touching anywhere there presses Bonk.
 private struct BonkZone: View {
     let tint: Color
     let onTint: Color
     let isEnabled: Bool
+    let isCharging: Bool
     let cooldown: () -> Double
     let onBonk: () -> Void
     @GestureState private var pressed = false
@@ -155,9 +121,10 @@ private struct BonkZone: View {
                 .frame(height: geo.size.height * 0.62)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .overlay(alignment: .bottomTrailing) {
-                    BonkButton(isPressed: pressed, isEnabled: isEnabled, tint: tint, onTint: onTint, cooldown: cooldown)
+                    BonkButton(isPressed: pressed, isEnabled: isEnabled, isCharging: isCharging, tint: tint,
+                               onTint: onTint, cooldown: cooldown)
                         .padding(.trailing, 28)
-                        .padding(.bottom, 36)
+                        .padding(.bottom, 30)
                         .allowsHitTesting(false)
                         .accessibilityElement()
                         .accessibilityLabel(Text("Bonk"))
@@ -173,42 +140,45 @@ private struct BonkZone: View {
     }
 }
 
-/// A big glass button with a ring that refills while Bonk recharges.
+/// A big solid disc painted in my deep colour when Bonk is ready; an oat disc with a ring in my colour filling
+/// back up while it recharges.
 private struct BonkButton: View {
     let isPressed: Bool
     let isEnabled: Bool
+    let isCharging: Bool
     let tint: Color
     let onTint: Color
     let cooldown: () -> Double
 
-    private let size: CGFloat = 116
+    private let size: CGFloat = 112
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
-            let charging = cooldown()
-            let ready = charging <= 0 && isEnabled
-            ZStack {
-                VStack(spacing: 2) {
-                    Image(systemName: "burst.fill")
-                        .font(.system(size: 34, weight: .bold))
-                    Text("Bonk")
-                        .font(.headline.weight(.heavy))
-                        .fontDesign(.rounded)
-                }
-                .foregroundStyle(ready ? onTint : Color.primary.opacity(0.6))
-                .frame(width: size, height: size)
-                .glassEffect(ready ? Glass.regular.tint(tint) : Glass.regular, in: .circle)
-                Circle()
-                    .trim(from: 0, to: 1 - charging)
-                    .stroke(tint, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: size + 10, height: size + 10)
-                    .opacity(charging > 0 ? 1 : 0)
+        let ready = !isCharging && isEnabled
+        ZStack {
+            VStack(spacing: 2) {
+                Image(systemName: "burst.fill")
+                    .font(.system(size: 32, weight: .bold))
+                Text("Bonk")
+                    .font(.headline.weight(.heavy))
+                    .fontDesign(.rounded)
             }
-            .scaleEffect(isPressed ? 0.9 : 1)
-            .opacity(isEnabled ? 1 : 0.55)
+            .foregroundStyle(ready ? onTint : AppTheme.Ink.secondary)
+            .frame(width: size, height: size)
+            .hudSolid(in: Circle(), tint: ready ? tint : AppTheme.Surface.oat)
+            if isCharging {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                    Circle()
+                        .trim(from: 0, to: max(0.001, 1 - cooldown()))
+                        .stroke(tint, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: size + 12, height: size + 12)
+                }
+            }
         }
-        .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
+        .scaleEffect(isPressed ? AppTheme.Motion.pressScale : 1)
+        .opacity(isEnabled ? 1 : 0.6)
+        .animation(AppTheme.Motion.press, value: isPressed)
+        .animation(AppTheme.Motion.state, value: ready)
     }
 }
 #endif

@@ -72,47 +72,6 @@ final class BumperClientTests: XCTestCase {
         XCTAssertGreaterThan(third.length, BumperPhysics.steerThreshold)
     }
 
-    // MARK: Camera
-
-    func testCameraFitsThePanOnAPortraitPhone() {
-        let phone = Vec2(393, 852)
-        let scale = BumperCamera.scale(viewSize: phone)
-        let left = BumperCamera.toScreen(Vec2(-Bumper.panRadius, 0), viewSize: phone)
-        let right = BumperCamera.toScreen(Vec2(Bumper.panRadius, 0), viewSize: phone)
-        let bottom = BumperCamera.toScreen(Vec2(0, Bumper.panRadius), viewSize: phone)
-        XCTAssertGreaterThan(left.x, 0)
-        XCTAssertLessThan(right.x, phone.x)
-        XCTAssertLessThan(bottom.y, phone.y * 0.75, "the pan stays clear of the thumbs")
-        XCTAssertGreaterThan(Bumper.puckRadius * scale, 12, "pucks are big enough to read")
-        XCTAssertEqual(BumperCamera.scale(viewSize: Vec2(0, 0)), 1)
-    }
-
-    func testCameraFillsTheHeightInLandscapeAndLeavesThumbRails() {
-        for phone in [Vec2(852, 393), Vec2(667, 375), Vec2(932, 430)] {
-            XCTAssertTrue(BumperCamera.isLandscape(phone))
-            let scale = BumperCamera.scale(viewSize: phone)
-            let top = BumperCamera.toScreen(Vec2(0, -Bumper.panRadius), viewSize: phone)
-            let bottom = BumperCamera.toScreen(Vec2(0, Bumper.panRadius), viewSize: phone)
-            let left = BumperCamera.toScreen(Vec2(-Bumper.panRadius, 0), viewSize: phone)
-            let right = BumperCamera.toScreen(Vec2(Bumper.panRadius, 0), viewSize: phone)
-            XCTAssertGreaterThan(top.y, 0, "the whole pan is on screen")
-            XCTAssertLessThan(bottom.y, phone.y)
-            XCTAssertGreaterThan(bottom.y - top.y, phone.y * 0.85, "the pan fills the height")
-            XCTAssertEqual(left.x + right.x, phone.x, accuracy: 1e-9, "centred")
-            // Each rail holds the resting stick (ring radius travel + 12) or the Bonk button beside the pan.
-            XCTAssertGreaterThan(BumperCamera.railWidth(viewSize: phone), Joystick.travel + 12 + 60)
-            XCTAssertGreaterThan(Bumper.puckRadius * scale, 12, "pucks are big enough to read")
-        }
-        // Landscape draws the pan about as big as portrait's full-width framing (within 5%), but with no strip
-        // above it and the thumbs beside it instead of under it.
-        XCTAssertGreaterThan(BumperCamera.scale(viewSize: Vec2(852, 393)),
-                             BumperCamera.scale(viewSize: Vec2(393, 852)) * 0.95)
-        // A very wide view is limited by the rails, not just the height.
-        let ultraWide = Vec2(600, 500)
-        XCTAssertLessThanOrEqual(BumperCamera.scale(viewSize: ultraWide) * 2 * (Bumper.panRadius + BumperCamera.margin),
-                                 600 * BumperCamera.landscapeWidthShare + 1e-9)
-    }
-
     // MARK: Interpolation
 
     func testInterpolationBlendsPucksButNotTeleports() {
@@ -199,6 +158,33 @@ final class BumperClientTests: XCTestCase {
         XCTAssertEqual(later.x, 10, accuracy: 0.1)
         predictor.reconcile(position: Vec2(300, 0), velocity: .zero, dashAck: 0, butter: Vec2(1e6, 0), heavy: false, at: 0.6)
         XCTAssertEqual(try XCTUnwrap(predictor.render(at: 0.6)).x, 300, accuracy: 1e-6, "a big hit snaps")
+    }
+
+    /// A knockout ends my puck's prediction (it runs about a round trip ahead): the drawn puck must not jump back
+    /// to the snapshot in one frame, but glide onto it.
+    func testMyPuckDoesNotPopWhenPredictionHandsOverToSnapshots() throws {
+        let me = PlayerID("p1")
+        let client = BumperClient(me: me)
+        client.receive(snapshot(tick: 100), Bumper.PrivateView(), at: 0)
+        _ = client.input(stick: Vec2(1, 0), at: 0)
+        var t = 0.0
+        var drawn = Vec2.zero
+        for _ in 0..<18 {
+            t += 1.0 / 60
+            drawn = try XCTUnwrap(client.frame(at: t)?.view.puck(me)).position
+        }
+        XCTAssertGreaterThan(drawn.x, -100 + 10, "the prediction ran ahead")
+        var s = fightState(players: 2, positions: [Vec2(-100, 0), Vec2(100, 0)])
+        s.contestants = 2
+        s.pucks[0].status = .falling
+        var view = Bumper.publicView(s)
+        view.tick = 101
+        client.receive(view, Bumper.PrivateView(), at: t)
+        let after = try XCTUnwrap(client.frame(at: t + 1.0 / 60)?.view.puck(me)).position
+        XCTAssertLessThan(after.distance(to: drawn), 1, "no jump on the frame the source changes")
+        var later = after
+        for k in 2...45 { later = try XCTUnwrap(client.frame(at: t + Double(k) / 60)?.view.puck(me)).position }
+        XCTAssertEqual(later.x, -100, accuracy: 0.5, "settled onto the snapshot")
     }
 
     func testANewMatchResetsTheBuffer() {

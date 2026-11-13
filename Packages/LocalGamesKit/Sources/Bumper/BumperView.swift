@@ -16,9 +16,13 @@ extension Bumper: GameUI {
 #if os(iOS)
 import SwiftUI
 
-/// The arena screen, played in landscape: the frying pan drawn top-down every display frame (others interpolated,
-/// my puck predicted) filling the screen's height, a compact score card and round cards on top, and the thumb
-/// controls (floating stick on the left half, Bonk on the right) resting in the rails either side of the pan. Toasts (knockouts, round wins, players leaving) and the host's haptics are shown by the app shell.
+/// The arena screen, played in landscape: the 3D frying pan on its hob (`BumperWorld3DView`, redrawn by RealityKit
+/// every display frame with others interpolated and my toy predicted), a solid score card and round cards on top,
+/// and the thumb controls (floating stick on the left half, Bonk on the right) either side of the pan. Toasts
+/// (knockouts, round wins, players leaving) and the host's haptics are shown by the app shell.
+///
+/// Snapshots arrive 30 times a second; the HUD and the controls take only the few values they draw (and are
+/// `equatable()`), so a snapshot that changes nothing they show does not redraw them.
 struct BumperView: View {
     let context: GameViewContext<Bumper>
     /// Snapshot buffer, prediction, input sending and the Bonk cooldown. A plain class: mutated every frame
@@ -38,29 +42,25 @@ struct BumperView: View {
         let mine = view.puck(context.me)
         let canPlay = view.phase == .fight && mine?.isActive == true
         ZStack {
-            TimelineView(.animation) { timeline in
-                if let frame = client.frame(at: clock.now()) {
-                    BumperArenaView(frame: frame, me: context.me, players: context.players,
-                                    time: timeline.date.timeIntervalSinceReferenceDate)
-                } else {
-                    Color.clear
-                }
-            }
-            .ignoresSafeArea()
-            .accessibilityElement()
-            .accessibilityLabel(Text(accessibilitySummary(view)))
+            BumperWorld3DView(client: client, clock: clock, me: context.me, players: context.players)
+                .ignoresSafeArea()
+                .accessibilityElement()
+                .accessibilityLabel(Text(accessibilitySummary(view)))
 
-            BumperHUD(context: context, tint: myTint, onTint: myTintText)
+            BumperHUD(state: BumperHUDState(view, me: context.me, effectLeft: context.privateView.effectLeft),
+                      me: context.me, players: context.players)
+                .equatable()
 
             if view.phase != .finished && mine != nil {
                 BumperControls(stick: $stick, isEnabled: canPlay || view.phase == .countdown,
-                               tint: myTint, onTint: myTintText,
+                               tint: myTint, onTint: myTintText, isCharging: isCharging,
                                cooldown: { client.cooldownFraction(at: clock.now()) },
                                onBonk: bonk)
+                    .equatable()
                     .transition(.opacity)
             }
         }
-        .background(BumperColors.cloth)
+        .background(BumperColors.backdrop)
         .animation(.smooth, value: view.phase)
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, context.privateView, at: clock.now())
@@ -81,9 +81,14 @@ struct BumperView: View {
         Color(buttonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)
     }
 
-    /// Black or white, whichever reads on `myTint`.
+    /// Ink or white, whichever reads on `myTint`.
     private var myTintText: Color {
         Color.readableLabel(onButtonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)
+    }
+
+    /// Bonk is winding up again (the host says so, or I just pressed it): the button's ring runs only then.
+    private var isCharging: Bool {
+        context.privateView.cooldown > 0 || client.cooldownFraction(at: clock.now()) > 0
     }
 
     private func pushInput() {
