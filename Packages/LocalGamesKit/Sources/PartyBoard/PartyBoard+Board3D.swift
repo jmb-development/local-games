@@ -128,12 +128,12 @@ public enum BoardLayout3D {
     public static let connections: [(from: Int, to: Int)] = Board.spaces.flatMap { s in s.next.map { (from: s.id, to: $0) } }
 
     /// Where the `slot`-th of `count` pieces sharing a space stands, relative to the tile centre (x, z), for a
-    /// camera at `cameraYaw` degrees (`BoardCameraPose.yaw`). Alone: the middle. Two to four: a staggered row
-    /// across the screen, front and back in turn (`crowdPitch` apart across, `crowdDepth` front to back), so every
-    /// piece stands beside the ones in front of it rather than behind them and no two figures merge into one
-    /// shape; slot 0 (the player whose turn it is) takes the front place nearest the middle, a little forward of
-    /// the row. Five or six: a ring (`ringRadius`) with slot 0 nearest the camera. Either way nobody stands in
-    /// front of the mover and their name card in front of their feet covers no one.
+    /// camera at `cameraYaw` degrees (`BoardCameraPose.yaw`). Alone: the middle. Two to four: a row across the
+    /// screen, front and back in turn (`crowdPitch` apart across, `crowdDepth` front to back), wide enough that
+    /// every body and head stands clear of its neighbours on screen (only the base rims touch), so four on the
+    /// start read as four pieces, not a clump; slot 0 (the player whose turn it is) takes the front place nearest
+    /// the middle, a little forward of the row. Five or six: a ring (`ringRadius`) with slot 0 nearest the camera.
+    /// Either way nobody stands in front of the mover and their name card in front of their feet covers no one.
     public static func seatOffset(slot: Int, of count: Int, cameraYaw: Double = 0) -> SIMD2<Double> {
         guard count > 1 else { return .zero }
         let toward = cameraYaw * Double.pi / 180
@@ -166,12 +166,17 @@ public enum BoardLayout3D {
         return places
     }
 
-    /// The staggered row: across between neighbours, front row to back row, and how far the mover stands forward
-    /// of the front row (cm). Neighbours stand sqrt(2.7^2 + 4^2) = 4.8 cm apart (bases 4.5 cm across), and on
-    /// screen 2.7 cm apart across, more than a body's 1.6 cm radius plus a head, so each reads on its own.
-    public static let crowdPitch: Double = 2.7
-    public static let crowdDepth: Double = 4.0
+    /// The row: across between neighbours, front to back between the two halves, and how far the mover stands
+    /// forward of the front half (cm). Neighbours stand 4 cm apart across the screen: more than a body's width
+    /// (3.2 cm, the head is narrower), so no body or head overlaps another on screen; front to back 2.4 cm, so
+    /// their bases (4.5 cm across) clear each other on the table (sqrt(4^2 + 2.4^2) = 4.66 cm apart). Four
+    /// pieces span 12 cm across, 8.4 cm from the middle with the bases: the row runs across the screen, and the
+    /// camera turns the road up the screen, so it stands beside the road, not on the next space.
+    public static let crowdPitch: Double = 4.0
+    public static let crowdDepth: Double = 2.4
     public static let crowdLead: Double = 0.6
+    /// A figurine's body radius (the kit's body is 1 unit across its middle; the head is narrower).
+    public static var figureBodyRadius: Double { figureUnit }
 
     /// Radius of the ring five or six pieces stand on (chords between neighbours at least a base and a bit).
     public static func ringRadius(_ count: Int) -> Double {
@@ -279,12 +284,13 @@ public enum BoardLayout3D {
 // MARK: - Camera
 //
 // What a player needs to see, phase by phase, and how the camera gives it to them. Worked out for two phones in
-// portrait with the board's HUD (`BoardViewport`, measured on the phone in `BoardScreen`; the figures here are
-// from the last build's screenshots and the slimmer HUD, see `PartyBoardCameraCompositionTests`):
+// portrait with the board's HUD (`BoardViewport`, measured on the phone in `BoardScreen`; the figures here come
+// from the navigation bar measured on the last build's screenshots plus `BoardHUD`, see
+// `PartyBoardCameraCompositionTests`):
 //
-//   393 x 852 (iPhone 15/16):  top 228 (status bar, navigation bar, seat strip, status row, 8 air), bottom 118
-//                              at the roll (Roll bar, home indicator, 8 air): free area 393 x 506 pt.
-//   375 x 667 (iPhone SE):     top 189, bottom 84: free area 375 x 394 pt.
+//   393 x 852 (iPhone 15/16):  top 204 (59 status bar, 53 navigation bar, `BoardHUD.belowNavigationBar` 92),
+//                              bottom 118 at the roll (Roll bar, home indicator, 8 air): free area 393 x 530 pt.
+//   375 x 667 (iPhone SE):     top 165, bottom 84: free area 375 x 418 pt.
 //
 // Vertical field of view 40 degrees: at camera distance d the screen is 0.73 d cm tall at the subject. A figurine
 // is 6.9 cm tall and spaces are about 10 cm apart, so six spaces of path are about 60 cm.
@@ -299,7 +305,7 @@ public enum BoardLayout3D {
 //    takes the yaw that draws the mover largest, which is the one that puts the road above them. At yaw 0 the
 //    road runs up the screen only on the left side of the loop; on the right side it runs toward the camera and
 //    a centred mover would be 11 pt tall. With the turn the road climbs from all 26 loop spaces, and the mover is
-//    30 to 49 pt tall (median 35) on the 393 x 852 phone, 23 to 41 (median 29) on the SE. The tiles turn with
+//    30 to 51 pt tall (median 39) on the 393 x 852 phone, 25 to 46 (median 32) on the SE. The tiles turn with
 //    the camera so their symbols stay upright, the lights keep their place relative to it, and the kitchen has
 //    four walls; the whole-board shot stays at yaw 0 so the board always reads the same way when you step back.
 // 3. The roll shows the next six spaces along the road (a full die roll) every time. Where a side branch leaves
@@ -307,19 +313,42 @@ public enum BoardLayout3D {
 //    board, so the shot holds as much of the branch as keeps the mover `readableHeight` tall and the next branch
 //    space gets a cue on the edge of the free area (`aheadCueSpaces`).
 // 4. A move is followed space by space (`moveWindows`, `panned`): one shot per space, the piece on the anchor and
-//    every space still to come in the free area; between two spaces the camera slides (and turns, at most 15
+//    every space still to come in the free area, and never fewer than four spaces of road ahead (past the
+//    landing if need be, `BoardShot.moveAhead`); between two spaces the camera slides (and turns, at most 15
 //    degrees a step, more over the long bridge and shortcut hops) while the piece is in the air, running a third
 //    of a hop ahead of it, so the road ahead comes into view first. Each shot comes at most 12% closer than the
-//    one before, so the follow eases in toward the landing. The landing keeps the yaw the follow ended on.
+//    one before and none draws the mover taller than 62 pt (`movingHeight`), so the follow eases in to a medium
+//    shot and holds it (mover about 55 pt on the 393 x 852 phone) rather than pushing in to the 100 pt close
+//    shot near the landing. Other pieces on the spaces it frames keep their heads in the free area. The die
+//    tumbles over the mover before the first hop (clear of the head), then docks in the status row, so nothing
+//    floats in front of the pieces mid-move. The landing keeps the yaw the follow ended on.
 // 5. Between shots the camera glides (`BoardCameraGlide`): 0.3 to 0.6 s, eased out, and pulled back in the
 //    middle just enough that the new subject is inside the free area from 40% of the glide on (a change of mover
 //    across the board, which may turn the table half round, swoops out and back). A stiff spring
 //    (`BoardCameraSpring`, omega 20) smooths the hand-overs and the pinch.
-// 6. Pieces sharing a space stand in a staggered row (two to four) or a ring (five or six) with the mover in
-//    front, and the mover's name card stands on the table in front of their feet (`BoardShot.nameplate`), so it
-//    never covers anyone's head.
+// 6. Pieces sharing a space stand in a row across the screen (two to four, 4 cm apart so each body and head is
+//    clear of the others) or a ring (five or six) with the mover in front, and the mover's name card stands on
+//    the table in front of their feet (`BoardShot.nameplate`), so it never covers anyone's head.
 // 7. The player can look around on purpose: pinch to zoom (to the whole board), drag to pan (`dragged`), and
 //    the whole-board button. Their own decision (the roll, a fork) and a new turn snap back to the composed shot.
+
+/// The board's top HUD, in points (laid out to these heights in `BoardScreen`, so the camera numbers in the tests
+/// follow from them). Under the navigation bar: 4 air, the player strip (one 32 pt row of cells on 4 pt of
+/// padding: avatar, name and both counts, with the round in its first cell), 4 air, the one-line status row
+/// (what is happening, the docked die, my clock, the Tip Jar), and 8 pt the camera keeps clear under it.
+public enum BoardHUD {
+    public static let topPadding: Double = 4
+    public static let stripRow: Double = 32
+    public static let stripPadding: Double = 4
+    public static var stripHeight: Double { stripRow + 2 * stripPadding }
+    public static let gap: Double = 4
+    public static let statusHeight: Double = 36
+    /// Clear space the camera keeps under the top HUD and over the bottom bar.
+    public static let air: Double = 8
+    /// From the navigation bar's bottom edge to the top of the free area: 4 + 40 + 4 + 36 + 8 = 92 pt (the last
+    /// build's two-row strip and two-line status pill took 116).
+    public static var belowNavigationBar: Double { topPadding + stripHeight + gap + statusHeight + air }
+}
 
 /// The part of the screen the board may use: the scene's size and the HUD that floats over its edges (points).
 public struct BoardViewport: Hashable, Sendable {
@@ -805,8 +834,18 @@ public enum BoardCamera {
 
 /// The points each kind of shot must keep on screen (scene centimetres). Plain maths, tested off the phone.
 public enum BoardShot {
-    /// Above a piece's tile: the figure, then the die floating and bouncing over its head while it moves.
+    /// Above a piece's tile: the figure, then the die tumbling over its head before it sets off (and at a fork).
+    /// The die's middle stands `BoardShot.dieLift` over the head, so its corners (half a diagonal out) clear the
+    /// head by a centimetre even as it turns, and its bounce tops out here.
     public static let dieTop: Double = 7.6
+    /// The die's edge (cm) and how far its middle floats over a figurine's head: half its diagonal plus 1 cm.
+    public static let dieSize: Double = 2.9
+    public static var dieLift: Double { dieSize * 3.0.squareRoot() / 2 + 1 }
+    /// A hopping piece's top: its height stretched in the air (`PieceBounce.stretch`, at most 9%). The die does
+    /// not ride along: once it has landed it docks in the status row, out of the way of the pieces.
+    public static var hopTop: Double { BoardLayout3D.figureHeight * 1.1 }
+    /// Spaces of road a move's shot holds ahead of the piece, past the landing too (along the road).
+    public static let moveAhead = 4
     /// The mover's name card at the roll: it stands on the table `ahead` cm in front of their feet (toward the
     /// camera), its middle `height` cm over the tile top; half width and half height. In front of the mover and
     /// below their feet on screen, it covers nobody: whoever shares the space stands behind or beside them.
@@ -911,33 +950,80 @@ public enum BoardShot {
     /// and room for a crowd where it starts and lands.
     public static func move(path: [Int]) -> [SIMD3<Double>] {
         guard let first = path.first, let last = path.last else { return [] }
-        let top = BoardLayout3D.figureHeight + dieTop
+        let top = hopTop
         var points = space(first, crowd: true, headroom: top) + space(last, crowd: true, headroom: top)
         for id in path.dropFirst().dropLast() { points += space(id, headroom: top) }
         for hop in 0..<(path.count - 1) { points += hopArc(path: path, hop: hop) }
         return points
     }
 
-    /// The piece in flight on hop `hop` of `path` (0 = the first), sampled at its start, top and end, with the
-    /// die over its head.
+    /// The piece in flight on hop `hop` of `path` (0 = the first), sampled at its start, top and end, stretched.
     public static func hopArc(path: [Int], hop: Int) -> [SIMD3<Double>] {
         guard hop >= 0, hop + 1 < path.count else { return [] }
-        let top = BoardLayout3D.figureHeight + dieTop
+        let top = hopTop
         let pa = BoardLayout3D.position(of: path[hop]), pb = BoardLayout3D.position(of: path[hop + 1])
         return [0, 0.25, 0.5, 0.75, 1].flatMap { t in
             column(BoardLayout3D.hop(from: pa, to: pb, t: t), radius: BoardLayout3D.figureBaseRadius + 0.3, height: top)
         }
     }
 
-    /// One window of a move that pushes in as it goes, once `landed` hops are done: the hop just finished and the
-    /// one in flight (piece and die), every space still to come and the landing with room for a crowd.
-    public static func moveWindow(path: [Int], landed: Int) -> [SIMD3<Double>] {
+    /// The spaces a move's shot holds ahead of the piece once `landed` hops are done: every space still to come,
+    /// and, when that is fewer than `count`, the road on past the landing, so at least `count` are in view.
+    public static func moveAheadSpaces(path: [Int], landed: Int, count: Int = moveAhead) -> [Int] {
         guard let last = path.last else { return [] }
-        let top = BoardLayout3D.figureHeight + dieTop
-        var points = space(last, crowd: true, headroom: top)
         let i = min(max(landed, 0), path.count - 1)
-        for id in path[i...].dropLast() { points += space(id) }
+        let rest = Array(path[(i + 1)...])
+        guard rest.count < count else { return rest }
+        return rest + roadAhead(of: last, steps: count - rest.count).filter { !rest.contains($0) && $0 != path[i] }
+    }
+
+    /// One window of a move, once `landed` hops are done: the hop just finished and the one in flight, every
+    /// space still to come and at least `moveAhead` spaces of road ahead (`moveAheadSpaces`), and the landing with
+    /// room for whoever will stand there. Before the first hop the die tumbles over the piece, so the first
+    /// window holds it too. `occupied` (other pieces per space, the mover not counted) says who stands where:
+    /// with it, the landing gets room for that crowd and the spaces ahead just their tiles (`heads` adds the
+    /// pieces on them); without it, every space keeps a figure's headroom and the landing room for six.
+    public static func moveWindow(path: [Int], landed: Int, occupied: [Int: Int]? = nil) -> [SIMD3<Double>] {
+        guard let first = path.first, let last = path.last else { return [] }
+        let headroom = occupied == nil ? BoardLayout3D.figureHeight : 1
+        var points: [SIMD3<Double>]
+        if let occupied {
+            let r = max(TileStyle.of(Board.space(last)).radius + 0.6, BoardLayout3D.crowdExtent((occupied[last] ?? 0) + 1))
+            points = column(BoardLayout3D.position(of: last), radius: r, height: hopTop)
+        } else {
+            points = space(last, crowd: true, headroom: hopTop)
+        }
+        let i = min(max(landed, 0), path.count - 1)
+        if i == 0 {
+            // The die over the mover, wherever in the crowd on the first space they stand.
+            let r = occupied.map { max(TileStyle.of(Board.space(first)).radius + 0.6, BoardLayout3D.crowdExtent(($0[first] ?? 0) + 1)) }
+            points += r.map { column(BoardLayout3D.position(of: first), radius: $0, height: BoardLayout3D.figureHeight + dieTop) }
+                ?? space(first, crowd: true, headroom: BoardLayout3D.figureHeight + dieTop)
+        }
+        for id in path[i...].dropLast() { points += space(id, headroom: headroom) }
+        for id in moveAheadSpaces(path: path, landed: i) where id != last { points += space(id, headroom: headroom) }
         points += hopArc(path: path, hop: i - 1) + hopArc(path: path, hop: i)
+        return points
+    }
+
+    /// The other pieces standing on `spaces` (`occupied`: how many there, not counting the mover), each as a
+    /// column from its feet to the top of its head where it stands (`BoardLayout3D.piecePosition`, camera at
+    /// `yaw`): a shot that frames those spaces holds their heads too, so none runs under the status row. Where the
+    /// mover stands with them too (`withMover`: the space a move starts from, the landing), the mover takes the
+    /// front, so they stand in slots 1 on of the bigger crowd.
+    public static func heads(on spaces: [Int], occupied: [Int: Int], yaw: Double, withMover: Set<Int> = []) -> [SIMD3<Double>] {
+        guard !occupied.isEmpty else { return [] }
+        var points: [SIMD3<Double>] = []
+        var seen = Set<Int>()
+        for id in spaces where seen.insert(id).inserted {
+            guard let n = occupied[id], n > 0 else { continue }
+            let joined = withMover.contains(id)
+            for k in 0..<n {
+                let foot = joined ? BoardLayout3D.piecePosition(space: id, slot: k + 1, of: n + 1, cameraYaw: yaw)
+                    : BoardLayout3D.piecePosition(space: id, slot: k, of: n, cameraYaw: yaw)
+                points += column(foot, radius: BoardLayout3D.figureBodyRadius, height: BoardLayout3D.figureHeight)
+            }
+        }
         return points
     }
 
@@ -983,18 +1069,18 @@ public enum BoardCameraDirector {
     /// roll's from where the path starts) and the landing keeps it. A move returns the first shot of its follow
     /// (`moveWindows`, `panned`).
     public static func shot(phase: PartyBoard.Phase, moverSpace: Int?, path: [Int], forkFrom: Int?, forkOptions: [Int]?,
-                            yaw: Double? = nil, sharing: Int = 1, overview: BoardCameraPose,
+                            yaw: Double? = nil, sharing: Int = 1, occupied: [Int: Int]? = nil, overview: BoardCameraPose,
                             in viewport: BoardViewport) -> BoardCameraPose {
         guard let mover = moverSpace else { return overview }
         var turnYaw: Double { yaw ?? rollShot(mover: path.first ?? mover, overview: overview, in: viewport).pose.yaw }
         switch phase {
         case .roll:
-            return rollShot(mover: mover, sharing: sharing, overview: overview, in: viewport).pose
+            return rollShot(mover: mover, sharing: sharing, occupied: occupied ?? [:], overview: overview, in: viewport).pose
         case .moving:
             guard path.count > 1 else {
                 return landingShot(mover: mover, path: [], yaw: turnYaw, sharing: sharing, overview: overview, in: viewport)
             }
-            return moveWindows(path: path, yaw: turnYaw, overview: overview, in: viewport).first ?? overview
+            return moveWindows(path: path, yaw: turnYaw, occupied: occupied, overview: overview, in: viewport).first ?? overview
         case .fork:
             return forkShot(from: forkFrom ?? mover, options: forkOptions ?? [], overview: overview, in: viewport).pose
         case .event:
@@ -1043,15 +1129,21 @@ public enum BoardCameraDirector {
     /// the free area. Where a side branch leaves within reach (the Cutlery Bridge, the Sugar Bowl shortcut, both
     /// cutting across the board) the shot holds as many of its spaces as keeps the mover
     /// `BoardCamera.readableHeight` tall, and the next one gets a cue on the edge of the free area when it is off
-    /// screen. `sharing` counts the pieces on the mover's space, the mover included. `ahead` is how far along
-    /// every branch the shot reaches.
-    public static func rollShot(mover: Int, sharing: Int = 1, overview: BoardCameraPose,
+    /// screen. `sharing` counts the pieces on the mover's space, the mover included; `occupied` how many other
+    /// pieces stand on each space, so the heads of those on the road ahead stay clear of the HUD too. `ahead` is
+    /// how far along every branch the shot reaches.
+    public static func rollShot(mover: Int, sharing: Int = 1, occupied: [Int: Int] = [:], overview: BoardCameraPose,
                                 in viewport: BoardViewport) -> BoardDecisionShot {
-        let road = BoardShot.roadAhead(of: mover, steps: BoardShot.rollAhead).flatMap { BoardShot.space($0) }
+        let roadIDs = BoardShot.roadAhead(of: mover, steps: BoardShot.rollAhead)
+        let road = roadIDs.flatMap { BoardShot.space($0) }
         let foot: (Double) -> SIMD3<Double> = { BoardShot.moverFoot(mover, sharing: sharing, yaw: $0) }
         func shot(_ steps: Int, readableOnly: Bool) -> BoardCameraPose? {
-            composed(yaws: BoardCamera.yawCandidates, overview: overview, in: viewport, readableOnly: readableOnly,
-                     foot: foot, points: { BoardShot.roll(mover: mover, ahead: steps, yaw: $0, sharing: sharing) + road })
+            let framedIDs = roadIDs + BoardShot.ahead(of: mover, steps: steps)
+            return composed(yaws: BoardCamera.yawCandidates, overview: overview, in: viewport, readableOnly: readableOnly,
+                            foot: foot, points: { yaw in
+                                BoardShot.roll(mover: mover, ahead: steps, yaw: yaw, sharing: sharing) + road
+                                    + BoardShot.heads(on: framedIDs, occupied: occupied, yaw: yaw)
+                            })
         }
         // One branch only (most spaces): all six, whatever the size.
         let branches = BoardShot.ahead(of: mover, steps: BoardShot.rollAhead).count
@@ -1106,6 +1198,10 @@ public enum BoardCameraDirector {
     /// Each space's shot of a move comes at most this much closer than the one before (as the road still to come
     /// gets shorter), so the follow eases in toward the landing rather than zooming at every hop.
     public static let pushIn: Double = 0.88
+    /// The tallest a move's shot draws the mover (points, head to foot): with at least `BoardShot.moveAhead`
+    /// spaces of road always in view the follow settles at about this size and holds it, rather than pushing in
+    /// to the close shot (a mover about 100 pt tall with two spaces ahead) near the landing.
+    public static let movingHeight: Double = 62
 
     /// The most the follow may turn over the hop from `a` to `b` (degrees).
     public static func yawStep(from a: Int, to b: Int) -> Double {
@@ -1120,20 +1216,54 @@ public enum BoardCameraDirector {
     /// turns at most `firstTurn` from the turn's `yaw`; each next one may turn by up to `yawStep` toward the yaw
     /// that shows its road best (so the road keeps running up the screen round a corner), and the turn happens
     /// while the piece is in the air between them, never as a cut. Each comes at most `pushIn` closer than the
-    /// last.
-    public static func moveWindows(path: [Int], yaw: Double = 0, overview: BoardCameraPose,
+    /// last, and none draws the mover taller than `movingHeight`. `occupied` (other pieces per space, the mover
+    /// not counted; nil when unknown, which keeps room for anyone anywhere) keeps the heads of pieces on the
+    /// framed spaces in the free area as well.
+    public static func moveWindows(path: [Int], yaw: Double = 0, occupied: [Int: Int]? = nil, overview: BoardCameraPose,
                                    in viewport: BoardViewport) -> [BoardCameraPose] {
         guard path.count > 1 else { return [] }
         var windows: [BoardCameraPose] = []
         var previous = yaw
         var closest = BoardCamera.followDistance
+        // The others stand round their tiles as the move's first shot turned them (the board places resting pieces
+        // for the shot it starts the move with).
+        var crowdYaw: Double?
         for i in path.indices {
             let foot = BoardLayout3D.position(of: path[i])
-            let framed = BoardShot.moveWindow(path: path, landed: i)
+            let framed = BoardShot.moveWindow(path: path, landed: i, occupied: occupied)
+            let spaces = Array(path[i...]) + BoardShot.moveAheadSpaces(path: path, landed: i)
             let step = i == 0 ? firstTurn : yawStep(from: path[i - 1], to: path[i])
             let options = BoardCamera.yawCandidates.filter { abs(BoardCamera.turn(from: previous, to: $0)) <= step + 1e-9 }
-            let pose = composed(yaws: options.isEmpty ? [previous] : options, preferred: previous, overview: overview,
-                                in: viewport, closest: closest, foot: { _ in foot }, points: { _ in framed }) ?? overview
+            func compose(_ closest: Double) -> BoardCameraPose {
+                composed(yaws: options.isEmpty ? [previous] : options, preferred: previous, overview: overview,
+                         in: viewport, closest: closest, foot: { _ in foot }, points: { yaw in
+                             framed + BoardShot.heads(on: spaces, occupied: occupied ?? [:], yaw: crowdYaw ?? yaw,
+                                                      withMover: i == 0 ? [path[0], path[path.count - 1]] : [path[path.count - 1]])
+                         }) ?? overview
+            }
+            var pose = compose(closest)
+            // No closer than `movingHeight`: step back along the same framing until the mover is no taller.
+            for _ in 0..<4 {
+                let h = BoardCamera.figureHeight(at: foot, pose, in: viewport)
+                guard h > movingHeight + 0.5 else { break }
+                pose = compose(max(closest, pose.distance * h / movingHeight))
+            }
+            // The slide from the last shot to this one (straight, turning as it goes) keeps the spaces ahead of the
+            // hop in view: a turn round a corner or over a long hop can swing the far ones out mid-way, so stand
+            // this shot back a little until the slide holds them.
+            if let before = windows.last {
+                let hold = BoardShot.moveAheadSpaces(path: path, landed: i - 1).map { BoardLayout3D.position(of: $0) }
+                    + BoardShot.hopArc(path: path, hop: i - 1)
+                func slides(_ pose: BoardCameraPose) -> Bool {
+                    [0.2, 0.4, 0.6, 0.8].allSatisfy { BoardCamera.fits(hold, BoardCameraPose.blend(before, pose, $0), in: viewport) }
+                }
+                var tries = 0
+                while !slides(pose) && tries < 12 {
+                    pose = compose(pose.distance * 1.06)
+                    tries += 1
+                }
+            }
+            if crowdYaw == nil { crowdYaw = pose.yaw }
             windows.append(pose)
             previous = pose.yaw
             closest = max(BoardCamera.followDistance, pose.distance * pushIn)
