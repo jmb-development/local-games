@@ -64,7 +64,7 @@ private struct ActionDisc: View {
 /// is already looking). The right half is one Swing control: the thumb going down starts loading the swing (a
 /// butter ring sweeps round the Swing disc, and the spoon ring on the zone shrinks as the power grows), and the
 /// thumb lifting swings, timed by the release, with the power loaded so far. A quick tap still swings, lightly,
-/// with the biggest ring, so a beginner can leave the ring in the middle and just tap.
+/// with the biggest ring, so a beginner only has to aim and tap.
 struct BattingControls: View {
     let client: BaseballClient
     let clock: SystemClock

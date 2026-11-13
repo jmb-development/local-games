@@ -440,8 +440,9 @@ final class BaseballFramingTests: XCTestCase {
             XCTAssertEqual(bowl.x, ring.x, accuracy: 0.01, "on the ring at \(x), \(y)")
             XCTAssertEqual(bowl.y, ring.y, accuracy: 0.01)
         }
-        let limit = B.batLimit
-        for x in [-limit, limit] {
+        // Across the whole strike zone the bowl stays inside even the smallest ring (beyond the zone the hands
+        // run out of travel and the bowl trails the ring).
+        for x in [-1.0, 1.0] {
             let bowl = F.spoonPivot(aim: Vec2(x, 0)) + [F.spoonReach, 0, 0]
             let ring = F.aimWorld(Vec2(x, 0))
             XCTAssertLessThan(abs(bowl.x - ring.x), F.aimRadii(power: 1).x, "inside even the smallest ring at \(x)")
@@ -451,7 +452,7 @@ final class BaseballFramingTests: XCTestCase {
     }
 
     /// The spoon ring faces the camera on the zone plane, with a line of at least 2 pt and a centre mark, wholly
-    /// on screen wherever it can be aimed. At its biggest (a tap's ring is wider than the zone itself) it is clear
+    /// on screen wherever it can be aimed. At its biggest (a tap's ring) it is clear
     /// of every HUD element while it is aimed in the middle half of the zone, and its centre mark always is; at
     /// the far corners of its range the ring's rim can run behind the call slot.
     func testTheSpoonRingReadsAndStaysOnScreen() throws {
@@ -464,7 +465,7 @@ final class BaseballFramingTests: XCTestCase {
             let smallest = F.aimRadii(power: 1)
             XCTAssertGreaterThanOrEqual(0.14 * smallest.y * focal / depth, 2, "the line on \(size)")
             XCTAssertGreaterThanOrEqual(0.44 * focal / depth, 8, "the centre mark on \(size)")
-            XCTAssertGreaterThan(2 * smallest.x * focal / depth, 80, "the ring itself, fully loaded, on \(size)")
+            XCTAssertGreaterThan(2 * smallest.x * focal / depth, 50, "the ring itself, fully loaded, on \(size)")
             let biggest = F.aimRadii(power: B.minimumSwingPower)
             func ring(_ ax: Double, _ ay: Double) -> [(String, SIMD3<Float>)] {
                 let c = F.aimWorld(Vec2(ax, ay))

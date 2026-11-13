@@ -491,7 +491,7 @@ public enum Baseball: GameDefinition {
         ring shrinks and the timing is tighter. A quick tap is a light swing with the biggest ring and the most \
         time. Right on time with the ball in the middle of the ring is Perfect. A little early pulls the ball to \
         the left, a little late pushes it to the right. Spoon under the ball lifts it into the air, spoon over it \
-        hits it along the ground. To start out, leave the ring in the middle and just tap. Leave a pitch outside \
+        hits it along the ground. To start out, watch where the tomato is heading, slide the ring there and tap. Leave a pitch outside \
         the box alone for a ball.
 
         Pitching: pick a Sizzler (fast, straight), a Swirl (curls in sideways) or a Simmer (slow, rises then \

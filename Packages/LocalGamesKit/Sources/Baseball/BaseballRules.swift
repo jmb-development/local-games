@@ -72,9 +72,10 @@ extension Baseball {
     public static let perfectFraction = 0.3
     public static let goodFraction = 0.65
     /// Half-height and half-width (zone units) of the spoon ring at half power: the ball has to cross inside
-    /// this oval to be hit. A light swing grows it, a fully loaded one shrinks it (`reachScale`).
-    public static let reachHeight = 0.7
-    public static let reachWidth = 1.0
+    /// this oval to be hit. The zone is 2 wide and 2 tall, so the ring covers roughly a fifth of it and has to be
+    /// aimed at where the ball will cross. A light swing grows it, a fully loaded one shrinks it (`reachScale`).
+    public static let reachHeight = 0.45
+    public static let reachWidth = 0.5
     /// Inside this much of the ring (`Contact.spot`) a well-timed swing is still Perfect.
     public static let perfectSpot = 0.45
 
