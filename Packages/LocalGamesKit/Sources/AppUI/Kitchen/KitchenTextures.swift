@@ -308,6 +308,12 @@ public enum KitchenTextures {
             let scale = min(s * 0.8 / w, s * 0.8 / h)
             let rect = CGRect(x: (s - w * scale) / 2, y: (s - h * scale) / 2, width: w * scale, height: h * scale)
             ctx.draw(cg, in: rect)
+            // A symbol's `cgImage` is its black template (`withTintColor` is applied only when UIKit draws the
+            // image), so paint white through the glyph's own alpha: the material's tint then colours it, instead
+            // of multiplying black and drawing a hard black shape.
+            ctx.setBlendMode(.sourceIn)
+            ctx.setFillColor(UIColor.white.cgColor)
+            ctx.fill(rect)
         }
     }
 

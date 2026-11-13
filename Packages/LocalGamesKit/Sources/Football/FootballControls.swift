@@ -123,10 +123,12 @@ private struct FootballStickZone: View {
                 Rectangle()
                     .fill(.clear)
                     .contentShape(.rect)
+                // Two branches (not one view whose origin changes), so the ring appears under the thumb instead
+                // of sliding over from its resting spot.
                 if let touch {
                     StickVisual(origin: touch.origin, knob: knob(touch), tint: tint, isActive: true, stamina: stamina)
                 } else {
-                    StickVisual(origin: rest, knob: rest, tint: tint, isActive: false, stamina: stamina)
+                    StickVisual(origin: rest, knob: nil, tint: tint, isActive: false, stamina: stamina)
                 }
             }
             .gesture(
@@ -154,25 +156,28 @@ private struct FootballStickZone: View {
     }
 }
 
+/// The stick as drawn: the shared `JoystickRing` (faint at rest, so it no longer covers the left goal mouth
+/// while nobody steers; solid with a team-coloured knob under the thumb), and the sprint stamina arc round it.
+/// No glass: a glass ring over the live 3D board re-sampled the scene every frame.
 private struct StickVisual: View {
     let origin: CGPoint
-    let knob: CGPoint
+    let knob: CGPoint?
     let tint: Color
     let isActive: Bool
     let stamina: () -> (value: Double, winded: Bool)?
 
+    static let knobSize: CGFloat = 56
+
     var body: some View {
-        let ring = CGFloat(FootballStick.travel * 2 + 20)
+        let ring = CGFloat(FootballStick.travel) * 2 + Self.knobSize * 0.5
         ZStack {
-            Circle()
-                .fill(.clear)
-                .frame(width: ring, height: ring)
-                .hudGlass(in: Circle())
-                .position(origin)
+            JoystickRing(origin: origin, knob: knob, isActive: isActive, tint: tint,
+                         travel: CGFloat(FootballStick.travel), knobSize: Self.knobSize, idle: .faint)
             // Sprint stamina round the rim: the team colour draining as I sprint, a dashed tomato arc while I get
-            // my breath back (shape as well as colour).
+            // my breath back (shape as well as colour). Hidden at rest while full; faint at rest while refilling.
             TimelineView(.animation(minimumInterval: 1.0 / 20)) { _ in
                 if let st = stamina() {
+                    let full = st.value > 0.995 && !st.winded
                     ZStack {
                         Circle()
                             .stroke(AppTheme.Ink.secondary.opacity(0.25), lineWidth: 5)
@@ -182,21 +187,14 @@ private struct StickVisual: View {
                                     style: StrokeStyle(lineWidth: 5, lineCap: .round, dash: st.winded ? [5, 5] : []))
                             .rotationEffect(.degrees(-90))
                     }
-                    .frame(width: ring + 6, height: ring + 6)
-                    .opacity(st.value > 0.995 && !st.winded ? 0.45 : 1)
+                    .frame(width: ring + 10, height: ring + 10)
+                    .opacity(isActive ? (full ? 0.45 : 1) : (full ? 0 : 0.5))
                     .position(origin)
                 }
             }
-            Image(systemName: isActive ? "circle.fill" : "arrow.up.and.down.and.arrow.left.and.right")
-                .font(.system(size: isActive ? 14 : 20, weight: .bold))
-                .foregroundStyle(isActive ? AppTheme.Ink.onFill.opacity(0.6) : AppTheme.Ink.primary)
-                .frame(width: 58, height: 58)
-                .hudGlass(in: Circle(), tint: isActive ? tint : nil)
-                .position(knob)
         }
-        .opacity(isActive ? 1 : 0.6)
         .allowsHitTesting(false)
-        .animation(.spring(response: 0.18, dampingFraction: 0.7), value: isActive)
+        .accessibilityHidden(true)
     }
 }
 
@@ -224,7 +222,8 @@ private struct ActionButton: View {
         }
         .foregroundStyle(live ? FootballColors.onDeep[team] : AppTheme.Ink.secondary)
         .frame(width: size, height: size)
-        .hudGlass(in: Circle(), interactive: isEnabled, tint: live ? FootballColors.teamsDeep[team] : nil)
+        // Solid warm crockery, not glass: readable over the light board and nothing to re-sample per frame.
+        .hudSolid(in: Circle(), tint: live ? FootballColors.teamsDeep[team] : AppTheme.Surface.oat)
         .overlay {
             if !isReady {
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
@@ -282,7 +281,7 @@ private struct ShootButton: View {
                 }
                 .foregroundStyle(isEnabled ? FootballColors.onDeep[team] : AppTheme.Ink.secondary)
                 .frame(width: size, height: size)
-                .hudGlass(in: Circle(), interactive: isEnabled, tint: isEnabled ? FootballColors.teamsDeep[team] : nil)
+                .hudSolid(in: Circle(), tint: isEnabled ? FootballColors.teamsDeep[team] : AppTheme.Surface.oat)
                 Circle()
                     .trim(from: 0, to: power)
                     .stroke(KitchenPalette.chalk.color, style: StrokeStyle(lineWidth: 7, lineCap: .round))
@@ -374,7 +373,7 @@ struct AimPad: View {
             .padding(.horizontal, 4)
         }
         .padding(AppTheme.Spacing.xs)
-        .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
         .accessibilityElement()
         .accessibilityLabel(Text(onTarget ? "Aiming at the goal" : "Aiming wide"))
     }

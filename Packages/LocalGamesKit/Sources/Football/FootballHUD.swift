@@ -52,7 +52,7 @@ struct FootballHUDState: Equatable {
     }
 }
 
-/// Everything drawn over the board: the scoreboard (top centre, clear of the menu capsule in the top-leading
+/// Everything drawn over the board, on the solid warm HUD surface (glass washed out over the light board): the scoreboard (top centre, clear of the menu capsule in the top-leading
 /// corner), the kickoff countdown with a short how-to strip before the first one, "Dizzy", and the goal and
 /// full-time cards. Centre content stays narrow (`centerWidth`) so it never reaches the stick (left) or the
 /// buttons (right) at 667 x 375.
@@ -86,7 +86,7 @@ struct FootballHUD: View, Equatable {
                     .foregroundStyle(AppTheme.Ink.primary)
                     .padding(.horizontal, AppTheme.Spacing.m)
                     .padding(.vertical, 6)
-                    .hudGlass()
+                    .hudSolid()
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
             Spacer()
@@ -113,7 +113,7 @@ struct FootballHUD: View, Equatable {
         switch state.phase {
         case .countdown:
             VStack(spacing: AppTheme.Spacing.xs) {
-                HUDPill {
+                HUDPill(surface: .solid) {
                     if !state.isFirstKickoff {
                         KickaboutTeamMark(team: state.kickoffTeam, size: 18)
                     }
@@ -181,7 +181,7 @@ private struct Scoreboard: View {
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.m)
         .padding(.vertical, 6)
-        .hudGlass()
+        .hudSolid()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Mint \(state.scores[0]), Mustard \(state.scores[1]), \(clockText) left"))
     }
@@ -236,7 +236,7 @@ private struct HowToTip: View {
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.s)
         .padding(.vertical, 6)
-        .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .frame(maxWidth: 440)
         .accessibilityElement(children: .combine)
     }

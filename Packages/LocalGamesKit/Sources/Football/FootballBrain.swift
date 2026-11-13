@@ -39,6 +39,8 @@ public enum FootballBrain {
         public var shotRoll: Double?
         /// Seconds the carrier has had the ball (unknown: `.infinity`, no grace).
         public var ownerHeld: Double = .infinity
+        /// Seconds of match so far (nil: unknown). Drives the slow steering wander.
+        public var clock: Double?
 
         init(state s: Football.State) {
             figs = s.figures.map { Fig(position: $0.position, velocity: $0.velocity, facing: $0.facing, busy: $0.isBusy) }
@@ -49,6 +51,7 @@ public enum FootballBrain {
             ballShot = s.ball.isShot
             shotRoll = s.ball.shotRoll
             ownerHeld = s.carried
+            clock = s.played
         }
 
         public init(view: Football.PublicView) {
@@ -58,6 +61,7 @@ public enum FootballBrain {
             ballVelocity = view.ball.velocity
             owner = view.ball.owner
             ballShot = view.ball.isShot
+            clock = Double(view.tick) * Football.dt
         }
     }
 
@@ -106,12 +110,22 @@ public enum FootballBrain {
         } else {
             intent = loose(p, me: f)
         }
-        // Steering noise (weaker players wander a little; small, since it is re-rolled every think).
+        // Steering noise: weaker players wander a little. With a clock it is a slow drift (a fresh roll every
+        // think turned the figurine a few degrees back and forth ten times a second, which read as twitching);
+        // the roll is still drawn so the rest of the random stream is unchanged.
         let noise = 0.2 * (1 - skill)
         if noise > 0, intent.stick.length > 0.01 {
-            intent.stick = intent.stick.rotated(by: Double.random(in: -noise...noise, using: &rng))
+            let roll = Double.random(in: -noise...noise, using: &rng)
+            intent.stick = intent.stick.rotated(by: p.clock.map { noise * wander($0, figure: f) } ?? roll)
         }
         return intent
+    }
+
+    /// A smooth value in -1...1 that drifts over a few seconds, different for each figurine.
+    static func wander(_ t: Double, figure f: Int) -> Double {
+        guard t.isFinite else { return 0 }
+        let k = Double(f)
+        return 0.6 * sin(t * 1.7 + k * 2.3) + 0.4 * sin(t * 0.73 + k * 5.1)
     }
 
     // MARK: Pieces
