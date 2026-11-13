@@ -35,11 +35,11 @@ extension Reflex {
         /// One-sentence instructions for the intro card.
         public var howTo: String {
             switch self {
-            case .greenLight: return "Wait for GREEN, then tap as fast as you can. Tap on red and you're out!"
-            case .oddOneOut: return "One picture is different. Find it and tap it! A wrong tap knocks you out."
+            case .greenLight: return "Wait for the light to turn green, then tap as fast as you can. Tap on red and you're out."
+            case .oddOneOut: return "One picture is different. Find it and tap it. A wrong tap knocks you out."
             case .quickMath: return "Solve the sum and tap the right answer. One wrong tap and you're out."
-            case .colourWord: return "Tap the color of the INK — not the color the word says!"
-            case .tapFrenzy: return "Tap the big button as fast as you can for 5 seconds. Most taps wins!"
+            case .colourWord: return "Tap the color of the ink, not the color the word says."
+            case .tapFrenzy: return "Tap the big button as fast as you can for 5 seconds. Most taps wins."
             case .simon: return "Watch the colors flash, then tap them back in the same order."
             }
         }

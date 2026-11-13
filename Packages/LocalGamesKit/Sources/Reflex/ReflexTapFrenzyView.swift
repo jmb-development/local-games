@@ -3,79 +3,110 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Tap Frenzy: one giant button and a giant counter for 5 seconds. Taps are counted on the device and sent in
-/// batches (`TapBatcher`, at most every 0.3 s) with a final flush when time is up.
+/// Tap Frenzy: a big enamel push button in my own colour on the board, the count on a chalk card above it and a
+/// bar that drains over the 5 seconds. Taps are counted on the device and sent in batches (`TapBatcher`, at most
+/// every 0.3 s) with a final flush when time is up.
 ///
-/// Every finger's touch-down counts (a `SpatialEventGesture`, not a Button): no waiting for lifts, and
-/// drumming with two or more fingers loses nothing when touches overlap.
+/// Every finger's touch-down counts (a `SpatialEventGesture`, not a Button): no waiting for lifts, and drumming
+/// with two or more fingers loses nothing when touches overlap. The button sinks while any finger is down, and
+/// each tap gives a selection tick (at most one every 80 ms).
 struct ReflexTapFrenzyView: View {
     let isLive: Bool
     /// Length of the tapping window in seconds.
     let duration: TimeInterval
     /// The count the host has accepted.
     let confirmed: Int
+    /// My palette index: the button is mine, so it is painted in my colour.
+    let myColor: Int
     let onProgress: (Int) -> Void
     /// The view gets a fresh identity each round, so this is when the window opened on this device.
     @State private var start = Date()
     @State private var batcher = TapBatcher()
-    @State private var ripple = 0
     /// Set by `flushLoop` once the window has closed (the view re-renders on taps and this, not on a timer).
     @State private var closed = false
     /// Fingers currently down; resets by itself when the gesture ends or is cancelled.
     @GestureState private var touches: Set<SpatialEventCollection.Event.ID> = []
 
     var body: some View {
-        let tint = Color(paletteIndex: Reflex.MicroGame.tapFrenzy.paletteIndex)
         let isOpen = isLive && !closed
-        let pressed = isOpen && !touches.isEmpty
-        VStack(spacing: 22) {
-            VStack(spacing: 0) {
-                Text("\(max(batcher.count, confirmed))")
-                    .font(.system(size: 112, weight: .black))
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: Double(batcher.count)))
-                    .animation(.snappy(duration: 0.12), value: batcher.count)
-                Text(isOpen ? "taps — keep going!" : "taps — time's up!")
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(.secondary)
-            }
-            .fontDesign(.rounded)
-            .accessibilityElement(children: .combine)
-
+        VStack(spacing: AppTheme.Spacing.m) {
+            counter(isOpen: isOpen)
             // As big a circle as the space under the counter allows (capped for iPad): the whole thing is the target.
             GeometryReader { geo in
-                let side = max(0, min(geo.size.width, geo.size.height, 520))
-                button(tint: tint, isOpen: isOpen, pressed: pressed, side: side)
+                let side = max(0, min(geo.size.width, geo.size.height, 460))
+                button(isOpen: isOpen, pressed: isOpen && !touches.isEmpty, side: side)
                     .frame(width: geo.size.width, height: geo.size.height)
             }
         }
         .frame(maxHeight: .infinity)
-        .sensoryFeedback(.impact(weight: .light, intensity: 0.7), trigger: ripple)
         .task { await flushLoop() }
     }
 
-    private func button(tint: Color, isOpen: Bool, pressed: Bool, side: CGFloat) -> some View {
-        ZStack {
-            Circle()
-                .fill(tint.gradient)
-                .shadow(color: tint.opacity(0.6), radius: 24, y: 10)
-            Circle()
-                .strokeBorder(.white.opacity(0.5), lineWidth: 6)
-            VStack(spacing: 6) {
-                Image(systemName: "hand.tap.fill")
-                    .font(.system(size: side * 0.24, weight: .bold))
-                    .symbolEffect(.bounce, value: ripple)
-                Text(isOpen ? "TAP!" : "STOP")
-                    .font(.system(size: side * 0.15, weight: .black))
+    /// The count on a chalk card, with the time left as a bar that drains in my colour.
+    private func counter(isOpen: Bool) -> some View {
+        VStack(spacing: AppTheme.Spacing.xs) {
+            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.xs) {
+                Text("\(max(batcher.count, confirmed))")
+                    .font(.system(size: 64, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: Double(batcher.count)))
+                    .animation(.snappy(duration: 0.12), value: batcher.count)
+                Text(isOpen ? "taps" : "taps, time's up")
+                    .font(.title3.weight(.bold))
                     .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.onFill.opacity(0.7))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(AppTheme.Ink.onFill)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isOpen)) { timeline in
+                let left = max(0, min(1, 1 - timeline.date.timeIntervalSince(start) / max(duration, 0.1)))
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(KitchenPalette.stoneware.color)
+                        Capsule()
+                            .fill(Color(buttonPaletteIndex: myColor))
+                            .frame(width: geo.size.width * (isOpen ? left : 0))
+                    }
+                }
+                .frame(height: 8)
+            }
+            .accessibilityHidden(true)
         }
-        .frame(width: side, height: side)
-        .saturation(isOpen ? 1 : 0.3)
-        .scaleEffect(pressed ? 0.93 : 1)
-        .brightness(pressed ? 0.06 : 0)
-        .animation(.spring(response: 0.15, dampingFraction: 0.6), value: pressed)
+        .padding(.horizontal, AppTheme.Spacing.l)
+        .padding(.vertical, AppTheme.Spacing.s)
+        .background(KitchenPalette.chalk.color, in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous)
+                .strokeBorder(ReflexLook.tileEdge.color.opacity(0.5), lineWidth: AppTheme.Stroke.hairline)
+        }
+        .shadow(color: ReflexLook.contact.color.opacity(0.22), radius: 3, y: 2)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func button(isOpen: Bool, pressed: Bool, side: CGFloat) -> some View {
+        let fill = isOpen ? Color(buttonPaletteIndex: myColor) : KitchenPalette.stoneware.color
+        let edge = isOpen ? PlayerTint(buttonIndex: myColor).hex.mixed(with: KitchenPalette.contact, amount: 0.35).color
+                          : ReflexLook.tileEdge.color
+        let label = isOpen ? Color.readableLabel(onButtonPaletteIndex: myColor) : AppTheme.Ink.onFill.opacity(0.6)
+        return ReflexTile(fill: fill, edge: edge, shape: Circle(), pressed: pressed, lift: max(6, side * 0.03)) {
+            VStack(spacing: side * 0.02) {
+                Image(systemName: isOpen ? "hand.tap.fill" : "hand.raised.fill")
+                    .font(.system(size: side * 0.22, weight: .bold))
+                    .contentTransition(.symbolEffect(.replace))
+                Text(isOpen ? "Tap" : "Stop")
+                    .font(.system(size: side * 0.12, weight: .heavy, design: .rounded))
+            }
+            .foregroundStyle(label)
+        }
+        // A chalk ring round the button, like the bezel of a real push button.
+        .background {
+            Circle()
+                .fill(KitchenPalette.chalk.color)
+                .padding(-side * 0.035)
+                .shadow(color: ReflexLook.contact.color.opacity(0.25), radius: 4, y: 3)
+        }
+        .frame(width: side * 0.9, height: side * 0.9)
         .contentShape(.circle)
         .gesture(
             SpatialEventGesture()
@@ -98,7 +129,7 @@ struct ReflexTapFrenzyView: View {
 
     private func tap() {
         guard isLive, Date().timeIntervalSince(start) < duration else { return }
-        ripple += 1
+        ReflexHaptics.select()
         if let count = batcher.tap(at: now()) { onProgress(count) }
     }
 

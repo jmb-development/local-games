@@ -3,9 +3,11 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Simon: four color pads. First the sequence flashes (every device animates it from the public sequence,
-/// starting when the round appears on screen), then players tap it back. The entry is sent once complete, or
-/// at the first wrong color (like real Simon, a mistake ends your go at once).
+/// Simon: four glazed pads on the board, each with its own shape (circle, square, triangle, diamond) so colour is
+/// never the only cue. First the sequence plays (every device animates it from the public sequence, starting when
+/// the round appears on screen): the lit pad glows to full glaze and rises off the board. Then players tap it back;
+/// a pad sinks and lights the instant it is touched, with a selection tick. The entry is sent once complete, or at
+/// the first wrong color (like real Simon, a mistake ends your go at once).
 struct ReflexSimonView: View {
     let sequence: [Int]
     /// False while the sequence is playing.
@@ -17,13 +19,12 @@ struct ReflexSimonView: View {
     @State private var entered: [Int] = []
     @State private var submitted = false
     @State private var pressed: Int?
-    @State private var tapCount = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 20) {
-            progressDots
-            // The pads take every point between the dots and the caption. Measured outside the TimelineView,
+        VStack(spacing: AppTheme.Spacing.m) {
+            progressBeads
+            // The pads take every point between the beads and the caption. Measured outside the TimelineView,
             // which hands its content no height of its own.
             GeometryReader { geo in
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: isLive)) { timeline in
@@ -34,15 +35,10 @@ struct ReflexSimonView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .layoutPriority(1)
-            Text(caption)
-                .font(.headline)
-                .fontDesign(.rounded)
-                .foregroundStyle(.secondary)
-                .contentTransition(.opacity)
+            ReflexTag(text: caption, systemImage: isLive ? "hand.tap.fill" : "eye.fill")
         }
         .frame(maxHeight: .infinity)
-        .sensoryFeedback(.selection, trigger: tapCount)
-        .animation(.snappy, value: entered)
+        .animation(AppTheme.Motion.setDown, value: entered)
         .onChange(of: isLive) { _, _ in
             entered = []
             submitted = false
@@ -50,43 +46,52 @@ struct ReflexSimonView: View {
     }
 
     private var caption: String {
-        if !isLive { return "Watch carefully…" }
+        if !isLive { return "Watch carefully" }
         switch status {
-        case .waiting: return "Tap the \(sequence.count) colors in order"
-        case .answered: return "Perfect memory!"
-        case .out: return "Not quite — wait for the next round"
+        case .waiting: return submitted ? "Got it" : "Tap the \(sequence.count) colors in order"
+        case .answered: return "All in the right order"
+        case .out: return "Wrong color, wait for the next round"
         }
     }
 
-    /// One dot per step: filled as I enter colors (in the color I tapped).
-    private var progressDots: some View {
-        HStack(spacing: 10) {
+    /// One ceramic bead per step: filled as I enter colors (in the color I tapped, with its shape).
+    private var progressBeads: some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
             ForEach(sequence.indices, id: \.self) { i in
-                Circle()
-                    .fill(i < entered.count ? Color(paletteIndex: entered[i]) : Color.secondary.opacity(0.25))
-                    .frame(width: 18, height: 18)
-                    .overlay { Circle().strokeBorder(.white.opacity(0.6), lineWidth: 2) }
-                    .scaleEffect(i == entered.count - 1 ? 1.25 : 1)
+                let filled = i < entered.count
+                ZStack {
+                    Circle()
+                        .fill(filled ? ReflexLook.glaze(entered[i]).color : KitchenPalette.stoneware.color)
+                    if filled {
+                        Image(systemName: PlayerTint.markSymbol(forIndex: entered[i]))
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(KitchenPalette.chalk.color)
+                    }
+                }
+                .overlay { Circle().strokeBorder(ReflexLook.tileEdge.color.opacity(0.6), lineWidth: 1) }
+                .frame(width: 20, height: 20)
+                .scaleEffect(filled && i == entered.count - 1 && !reduceMotion ? 1.15 : 1)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.xs)
+        .background(KitchenPalette.chalk.color, in: .capsule)
+        .shadow(color: ReflexLook.contact.color.opacity(0.22), radius: 2, y: 2)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(entered.count) of \(sequence.count) colors entered"))
     }
 
-    /// The 2x2 pads, sized explicitly from the space left under the dots and above the caption (as big a square
+    /// The 2x2 pads, sized explicitly from the space left under the beads and above the caption (as big a square
     /// as fits, capped for iPad).
     private func pads(lit: Int?, in size: CGSize) -> some View {
-        let spacing: CGFloat = 16
-        let side = max(0, min(size.width, size.height, 600))
+        let spacing = AppTheme.Spacing.m
+        let side = max(0, min(size.width, size.height, 560))
         let padSide = max(0, (side - spacing) / 2)
         return VStack(spacing: spacing) {
             ForEach(0..<2, id: \.self) { row in
                 HStack(spacing: spacing) {
                     ForEach(0..<2, id: \.self) { column in
-                        pad(row * 2 + column, isLit: lit == row * 2 + column)
+                        pad(row * 2 + column, isLit: lit == row * 2 + column, side: padSide)
                             .frame(width: padSide, height: padSide)
                     }
                 }
@@ -95,30 +100,36 @@ struct ReflexSimonView: View {
         .frame(width: size.width, height: size.height)
     }
 
-    private func pad(_ pad: Int, isLit: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 36, style: .continuous)
-            .fill(Color(paletteIndex: pad).gradient)
-            .brightness(isLit ? 0.25 : 0)
-            .opacity(isLit ? 1 : 0.45)
-            .scaleEffect(isLit && !reduceMotion ? 1.06 : 1)
-            .shadow(color: isLit ? Color(paletteIndex: pad) : .clear, radius: isLit ? 22 : 0)
-            .overlay {
-                RoundedRectangle(cornerRadius: 36, style: .continuous)
-                    .strokeBorder(.white.opacity(isLit ? 0.9 : 0.3), lineWidth: isLit ? 5 : 2)
+    private func pad(_ pad: Int, isLit: Bool, side: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.card + 4, style: .continuous)
+        let isMine = isLive && pressed == pad
+        let fill = isLit ? ReflexLook.glaze(pad) : ReflexLook.glazeUnlit(pad)
+        return ReflexTile(fill: fill.color, edge: ReflexLook.glazeEdge(pad).color, shape: shape,
+                          pressed: isMine, lift: isLit && !isMine ? 9 : 6) {
+            ZStack {
+                Image(systemName: PlayerTint.markSymbol(forIndex: pad))
+                    .font(.system(size: side * 0.2, weight: .bold))
+                    .foregroundStyle(KitchenPalette.chalk.color.opacity(isLit ? 0.95 : 0.6))
+                if isLit {
+                    // A lit pad's chalk rim, on the face itself so it sinks with it.
+                    shape.strokeBorder(KitchenPalette.chalk.color.opacity(0.9), lineWidth: 4)
+                }
             }
-            .animation(.easeOut(duration: 0.12), value: isLit)
-            .contentShape(.rect(cornerRadius: 36, style: .continuous))
-            // Pads register on touch-down, so a quick run of colors never waits on finger lifts.
-            .modifier(ReflexTouchDown(isEnabled: isLive && status == .waiting && !submitted, pressedScale: 0.93) {
-                press(pad)
-            })
-            .accessibilityLabel(Text(ReflexText.colourName(pad)))
+        }
+        .scaleEffect(isLit && !isMine && !reduceMotion ? 1.03 : 1)
+        .animation(.easeOut(duration: 0.1), value: isLit)
+        .contentShape(.rect)
+        // Pads register on touch-down, so a quick run of colors never waits on finger lifts.
+        .modifier(ReflexTouchDown(isEnabled: isLive && status == .waiting && !submitted, haptic: false) {
+            press(pad)
+        })
+        .accessibilityLabel(Text(ReflexText.colourName(pad)))
     }
 
     private func press(_ pad: Int) {
         guard isLive, status == .waiting, !submitted, entered.count < sequence.count else { return }
+        ReflexHaptics.select()
         entered.append(pad)
-        tapCount += 1
         pressed = pad
         Task {
             try? await Task.sleep(for: .milliseconds(180))
