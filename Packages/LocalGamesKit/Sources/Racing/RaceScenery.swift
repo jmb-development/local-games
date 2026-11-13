@@ -185,3 +185,224 @@ struct SceneryRandom {
         return Double(z >> 11) / Double(1 << 53)
     }
 }
+
+// MARK: - Camera framing
+
+/// The chase camera's framing, the countdown's grid shot, and where other racers' name cards may show, as pure
+/// maths (unit-tested in `RaceSceneryTests`; `Race3DScene` draws with it). Distances are scene units with my kart at
+/// the origin facing +x, heights above the track's deck; angles are horizontal fields of view in degrees.
+///
+/// Worked framing (the kart's box is 30 long, 20 wide over the wheels, 21 tall to the helmet), with the
+/// horizontal field of view of 84 the landscape rigs use:
+///
+/// - 852 x 393 pt (iPhone 15 to 17 Pro sideways): vertical field 2 atan(tan 42 x 393 / 852) = 45 degrees, and
+///   473 pt per unit at distance 1.
+/// - 667 x 375 pt (iPhone SE sideways): vertical field 2 atan(tan 42 x 375 / 667) = 54 degrees, 370 pt per unit.
+///
+/// The grid shot (94 back, 46 up, looking 65 ahead) puts the whole kart box between 46% and 83% of the way down
+/// the 852 screen (181 to 326 pt) and 47% to 77% on the 667 one (176 to 289 pt): under the HUD row (96 pt) and the
+/// 88 pt numeral hanging from it, and above the one-line coaching caption (bottom 8 pt plus 21 pt safe area plus
+/// about 30 pt tall: it starts at 334 pt on the 852 screen and 337 pt on the 667 one). The chase rig (74 back,
+/// 38 up, 90 ahead) has the kart box at 48% to 96%, which is why the countdown does not use it.
+public enum RaceFraming {
+    /// One camera placement behind the focus kart.
+    public struct Rig: Equatable, Sendable {
+        /// Distance behind the kart, height above the deck, and how far ahead of the kart the camera looks.
+        public var back: Double
+        public var height: Double
+        public var lookAhead: Double
+        /// Horizontal field of view at rest, and how much it widens at top speed.
+        public var fov: Double
+        public var speedFOV: Double
+
+        public init(back: Double, height: Double, lookAhead: Double, fov: Double, speedFOV: Double) {
+            self.back = back
+            self.height = height
+            self.lookAhead = lookAhead
+            self.fov = fov
+            self.speedFOV = speedFOV
+        }
+
+        /// Straight-line blend from `self` (t = 0) to `other` (t = 1).
+        public func mixed(with other: Rig, _ t: Double) -> Rig {
+            let t = min(max(t, 0), 1)
+            func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
+            return Rig(back: mix(back, other.back), height: mix(height, other.height),
+                       lookAhead: mix(lookAhead, other.lookAhead), fov: mix(fov, other.fov),
+                       speedFOV: mix(speedFOV, other.speedFOV))
+        }
+
+        /// Degrees the camera looks down at its target (4 above the deck).
+        public var pitch: Double { atan2(height - 4, back + lookAhead) * 180 / .pi }
+    }
+
+    /// Phone held upright: high and close enough that my kart and both kerbs stay in frame on a narrow screen.
+    public static let chaseTall = Rig(back: 70, height: 45, lookAhead: 60, fov: 74, speedFOV: 10)
+    /// Phone held sideways: lower and further back, looking further up the road (see `RaceFraming`).
+    public static let chaseWide = Rig(back: 74, height: 38, lookAhead: 90, fov: 84, speedFOV: 8)
+    /// The countdown's grid shot (sideways): a little higher and further back with my kart lifted clear of the
+    /// coaching caption. Racers behind me, which would stand between this camera and my kart, are hidden while it
+    /// is used (`rivalOpacity`).
+    public static let gridWide = Rig(back: 94, height: 46, lookAhead: 65, fov: 84, speedFOV: 0)
+    /// Seconds after Go that the grid shot takes to ease into the chase camera.
+    public static let handOff: Double = 1.2
+
+    /// How far the camera has moved from the grid shot (0) to the chase camera (1).
+    public static func chaseBlend(countingDown: Bool, raceTime: Double) -> Double {
+        guard !countingDown else { return 0 }
+        let t = min(max(raceTime / handOff, 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    /// The rig for this moment: the grid shot during the countdown easing into the chase camera after Go
+    /// (sideways only; held upright, the chase camera throughout).
+    public static func rig(wide: Bool, countingDown: Bool, raceTime: Double) -> Rig {
+        guard wide else { return chaseTall }
+        return gridWide.mixed(with: chaseWide, chaseBlend(countingDown: countingDown, raceTime: raceTime))
+    }
+
+    // MARK: Projection
+
+    /// A point on screen (points from the top-left), and how far in front of the camera it is.
+    public struct ScreenPoint: Equatable, Sendable {
+        public var x: Double
+        public var y: Double
+        public var depth: Double
+    }
+
+    /// Where world point `p` lands on a `width` x `height` screen for a camera at `eye` looking at `target` with
+    /// horizontal field of view `fov` (degrees), or nil when it is behind the camera. World axes: y up.
+    public static func project(_ p: (x: Double, y: Double, z: Double), eye: (x: Double, y: Double, z: Double),
+                               target: (x: Double, y: Double, z: Double), fov: Double, width: Double,
+                               height: Double) -> ScreenPoint? {
+        var f = (target.x - eye.x, target.y - eye.y, target.z - eye.z)
+        let fl = (f.0 * f.0 + f.1 * f.1 + f.2 * f.2).squareRoot()
+        guard fl > 1e-9 else { return nil }
+        f = (f.0 / fl, f.1 / fl, f.2 / fl)
+        // right = forward x up, up' = right x forward.
+        var r = (-f.2, 0.0, f.0)
+        let rl = (r.0 * r.0 + r.2 * r.2).squareRoot()
+        guard rl > 1e-9 else { return nil }
+        r = (r.0 / rl, 0, r.2 / rl)
+        let u = (r.1 * f.2 - r.2 * f.1, r.2 * f.0 - r.0 * f.2, r.0 * f.1 - r.1 * f.0)
+        let v = (p.x - eye.x, p.y - eye.y, p.z - eye.z)
+        let depth = v.0 * f.0 + v.1 * f.1 + v.2 * f.2
+        guard depth > 0.5 else { return nil }
+        let x = v.0 * r.0 + v.1 * r.1 + v.2 * r.2
+        let y = v.0 * u.0 + v.1 * u.1 + v.2 * u.2
+        let k = pointsPerUnit(fov: fov, width: width)
+        return ScreenPoint(x: width / 2 + x / depth * k, y: height / 2 - y / depth * k, depth: depth)
+    }
+
+    /// Screen points per world unit at distance 1, for horizontal field of view `fov` on a screen `width` wide.
+    public static func pointsPerUnit(fov: Double, width: Double) -> Double {
+        (width / 2) / tan(fov / 2 * .pi / 180)
+    }
+
+    // MARK: Name cards
+
+    /// The screen, the safe area inside it (insets in points) and so where the HUD and the controls are.
+    public struct Viewport: Equatable, Sendable {
+        public var width: Double
+        public var height: Double
+        public var top: Double
+        public var leading: Double
+        public var bottom: Double
+        public var trailing: Double
+
+        public init(width: Double, height: Double, top: Double = 0, leading: Double = 0, bottom: Double = 0,
+                    trailing: Double = 0) {
+            self.width = width
+            self.height = height
+            self.top = top
+            self.leading = leading
+            self.bottom = bottom
+            self.trailing = trailing
+        }
+    }
+
+    /// The HUD row along the top of the safe area (`RaceControls.topBand`, 96) plus a margin.
+    public static let hudBand: Double = 100
+    /// Nothing shows below this far above the safe area's bottom: the steering arrows (88 pt plus 16 of padding),
+    /// the halves' corner badges, and my own kart.
+    public static let lowBand: Double = 124
+    /// The block of controls in the bottom-trailing corner, from the safe area's bottom-trailing corner: Drift
+    /// (108), Brake (112) and the gaps (14 + 8) across, the item button (64) over Drift (108) and the gaps
+    /// (12 + 8) up, with 8 to spare. It covers the halves scheme's item button (84 x 52 over a 56 badge) too.
+    public static let controlsWidth: Double = 250
+    public static let controlsHeight: Double = 200
+
+    /// Whether a name card centred at `x`, `y` and `halfWidth` by `halfHeight` points may show: not over the HUD
+    /// row, the controls in the bottom-trailing corner or the bottom band. A card already showing keeps showing
+    /// until it is fully into a keep-out zone's edge; a hidden one waits until it is `margin` clear, so a card on
+    /// the edge doesn't flicker.
+    public static func nameCardFits(x: Double, y: Double, halfWidth: Double, halfHeight: Double, in v: Viewport,
+                                    shown: Bool, margin: Double = 8) -> Bool {
+        let m = shown ? 0 : margin
+        let top = y - halfHeight, bottom = y + halfHeight, left = x - halfWidth, right = x + halfWidth
+        // Fully off screen.
+        if right < 0 || left > v.width || bottom < 0 || top > v.height { return false }
+        if top < v.top + hudBand + m { return false }
+        if bottom > v.height - v.bottom - lowBand - m { return false }
+        let cornerX = v.width - v.trailing - controlsWidth, cornerY = v.height - v.bottom - controlsHeight
+        if right > cornerX - m && bottom > cornerY - m { return false }
+        return true
+    }
+
+    // MARK: Other karts
+
+    /// How solid another racer's kart is drawn: hidden during the countdown when it is behind mine (the grid shot
+    /// would look through it), fading in over the first moments after Go, and see-through when it is right in front
+    /// of the camera (closer than `nearFade`), so my own kart is never hidden behind a rival. `along` is how far
+    /// ahead of my kart it is along my heading (negative behind), `distance` its distance from the camera.
+    public static func rivalOpacity(along: Double, distance: Double, countingDown: Bool, raceTime: Double) -> Double {
+        var opacity = 1.0
+        if along < -behindSlack {
+            if countingDown { return 0 }
+            if raceTime < fadeIn { opacity = max(0, raceTime / fadeIn) }
+        }
+        if distance < nearFade {
+            opacity = min(opacity, max(nearFloor, (distance - nearClear) / (nearFade - nearClear)))
+        }
+        return opacity
+    }
+
+    /// A kart more than this far behind mine counts as behind (two karts side by side never do).
+    public static let behindSlack: Double = 6
+    /// Seconds after Go over which the karts behind me fade in.
+    public static let fadeIn: Double = 0.8
+    /// Within `nearFade` of the camera a rival fades, down to `nearFloor` at `nearClear` and closer. My kart is
+    /// about 80 from the chase camera, so a kart alongside mine never fades.
+    public static let nearFade: Double = 66
+    public static let nearClear: Double = 30
+    public static let nearFloor: Double = 0.3
+}
+
+// MARK: - The track's look
+
+/// What the toy track is made of, the same idea on every circuit: a ribbon of rolled fondant icing laid on the
+/// table, edged with piped royal icing, on a base of toasted wafer biscuit (the kerb lips and the slab's sides),
+/// with a gingham ribbon across it for the start line. The fondant takes the circuit theme's kerb colour as a
+/// pastel, so each circuit keeps its own colour; the wafer and the icing are the same everywhere.
+/// Colours only (platform independent and unit-tested); `RaceKitchen` draws them.
+public enum RaceTrackLook {
+    /// Toasted wafer (the kerbs and the slab's sides): darker than any fondant, so the driving surface stands out.
+    public static let wafer = KitchenPalette.crust
+    /// Piped royal icing along the edges: lighter than any fondant.
+    public static let icing = KitchenPalette.chalk
+    /// How far the fondant is softened toward cream.
+    public static let pastel = 0.55
+
+    /// The fondant colour for `theme`: the first colourful one of its kerb, second kerb and barrier colours (or
+    /// strawberry) made pastel. Never grey: a grey "asphalt" theme still gets a coloured icing road.
+    public static func fondant(_ theme: RaceTheme) -> HexColor {
+        let candidates = [theme.kerb, theme.kerbAlt, theme.barrier].map { HexColor(red: $0.r, green: $0.g, blue: $0.b) }
+        let source = candidates.first { saturation($0) >= 0.25 } ?? KitchenPalette.tomato
+        return source.mixed(with: KitchenPalette.ceramic, amount: pastel)
+    }
+
+    /// Max minus min channel: 0 for greys, 1 for a pure hue.
+    public static func saturation(_ c: HexColor) -> Double {
+        max(c.red, c.green, c.blue) - min(c.red, c.green, c.blue)
+    }
+}

@@ -18,8 +18,8 @@ import CoreMotion
 ///   above the right-hand corner badge, on top of the halves so a tap on it never steers, and clear of my kart in
 ///   the lower middle.
 ///
-/// The kart accelerates by itself either way. While `coaching` (the countdown) short captions sit beside the
-/// controls they explain, so the tips never cover a control or each other.
+/// The kart accelerates by itself either way. While `coaching` (the countdown) one short caption says how to steer,
+/// beside the steering pad (or in the bottom middle between the halves' badges), never over a control.
 ///
 /// Every control sits on the solid warm HUD surface (`hudSolid`), not glass: see-through glass over the light
 /// kitchen scene washed out ("No item" and Brake were barely readable).
@@ -117,23 +117,9 @@ struct RaceControls: View, Equatable {
                             .transition(.scale.combined(with: .opacity))
                     }
                     HStack(alignment: .bottom, spacing: small ? 10 : 14) {
-                        VStack(spacing: 6) {
-                            if coaching {
-                                CoachCaption("Hold now, let go at Go for a rocket start")
-                                    .frame(width: BrakeButton.size.width + 8)
-                                    .transition(.opacity)
-                            }
-                            BrakeButton(isPressed: $brake)
-                        }
-                        VStack(spacing: 6) {
-                            if coaching {
-                                CoachCaption("Hold in a turn to slide")
-                                    .frame(width: small ? 92 : 108)
-                                    .transition(.opacity)
-                            }
-                            DriftButton(isPressed: $drift, tier: driftTier, tint: tint, onTint: onTint,
-                                        size: small ? 92 : 108)
-                        }
+                        BrakeButton(isPressed: $brake)
+                        DriftButton(isPressed: $drift, tier: driftTier, tint: tint, onTint: onTint,
+                                    size: small ? 92 : 108)
                     }
                 }
                 .padding(.trailing, 8)
@@ -157,15 +143,13 @@ struct RaceControls: View, Equatable {
                 .accessibilityHidden(true)
             HStack(alignment: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
-                    if coaching { CoachCaption("Hold to steer left").transition(.opacity) }
                     HalvesBadge(systemImage: "chevron.left", label: "Steer left", isPressed: $left,
                                 isBraking: halvesBraking, charge: charged ? spark : nil,
                                 tint: tint, onTint: onTint, isPulsing: pulseLeft)
                 }
                 Spacer(minLength: 8)
                 if coaching {
-                    CoachCaption("Steering? Add your other thumb to drift. Hold both sides now, let go at Go for a rocket start.")
-                        .frame(maxWidth: 360)
+                    CoachCaption("Hold a side to steer")
                         .transition(.opacity)
                 }
                 Spacer(minLength: 8)
@@ -176,7 +160,6 @@ struct RaceControls: View, Equatable {
                         ItemButton(item: item, tint: tint, onTint: onTint, compact: true, action: onUseItem)
                             .transition(.scale.combined(with: .opacity))
                     }
-                    if coaching { CoachCaption("Hold to steer right").transition(.opacity) }
                     HalvesBadge(systemImage: "chevron.right", label: "Steer right", isPressed: $right,
                                 isBraking: halvesBraking, charge: charged ? spark : nil,
                                 tint: tint, onTint: onTint, isPulsing: pulseRight)
@@ -202,7 +185,8 @@ private struct CoachCaption: View {
             .fontDesign(.rounded)
             .foregroundStyle(AppTheme.Ink.primary)
             .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))

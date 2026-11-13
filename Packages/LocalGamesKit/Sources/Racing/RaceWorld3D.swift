@@ -45,8 +45,12 @@ struct RaceWorld3DView: View {
             scene.me = me
             scene.players = players
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { wide in
-            scene.isWide = wide
+        .onGeometryChange(for: RaceFraming.Viewport.self) { proxy in
+            RaceFraming.Viewport(width: proxy.size.width, height: proxy.size.height,
+                                 top: proxy.safeAreaInsets.top, leading: proxy.safeAreaInsets.leading,
+                                 bottom: proxy.safeAreaInsets.bottom, trailing: proxy.safeAreaInsets.trailing)
+        } action: { viewport in
+            scene.viewport = viewport
         }
         .background(KitchenPalette.wall.color)
     }
@@ -55,29 +59,16 @@ struct RaceWorld3DView: View {
 /// Owns the RealityKit entities and moves them every rendered frame.
 @MainActor
 final class Race3DScene {
-    /// Chase camera: distance behind the car, height above it, and how far ahead of it the camera looks.
-    /// High and close enough that my car and both kerbs stay in frame on a narrow portrait screen.
-    static let cameraBack: Float = 70
-    static let cameraHeight: Float = 45
-    static let lookAhead: Float = 60
-    /// *Horizontal* field of view at rest; it widens with speed for a sense of pace. Horizontal, so a narrow
-    /// portrait screen still shows the road side to side.
-    static let baseFOV: Float = 74
-    static let speedFOV: Float = 10
-    /// Sideways (the race is held landscape): a little lower and further back, looking further up the road, with a
-    /// wider view, so the wide screen shows the bends coming and my kart sits in the lower middle, between thumbs.
+    /// The camera's placement comes from `RaceFraming` (pure and unit-tested): the chase camera, held upright or
+    /// sideways, and the countdown's grid shot that eases into it over the first moment after Go. The field of view
+    /// is *horizontal* (a narrow portrait screen still shows the road side to side) and widens with speed.
     ///
-    /// Framing, on an 852 x 393 pt landscape phone: the horizontal FOV of 84 gives a vertical one of
+    /// Sideways chase framing, on an 852 x 393 pt landscape phone: the horizontal FOV of 84 gives a vertical one of
     /// 2 atan(tan 42 x 393 / 852) = 45 degrees; the camera looks 11.7 degrees down (38 up, 74 + 90 = 164 to its
     /// target). My kart, 74 ahead and 38 below, sits 27 degrees down: 15 below the middle of the view, about 70%
     /// of the way down the screen, its 19-wide wheel track about 120 pt across (473 pt per unit-at-distance-1 / 78
     /// units). A spice jar 41 tall beside the rail 160 to the side passes at the screen's edge; the whisk's wires
     /// (154 high) clear the top of the view until they are about 600 away.
-    static let wideCameraBack: Float = 74
-    static let wideCameraHeight: Float = 38
-    static let wideLookAhead: Float = 90
-    static let wideBaseFOV: Float = 84
-    static let wideSpeedFOV: Float = 8
 
     /// The toy track's deck top above the cloth (`RaceTrackShape.deckTop`): the road, its pads, boxes and set
     /// pieces all sit on it.
@@ -104,16 +95,23 @@ final class Race3DScene {
         }
     }
     var subscription: EventSubscription?
+    /// The screen and its safe area (for the camera and for keeping name cards off the HUD and the controls).
+    var viewport = RaceFraming.Viewport(width: 852, height: 393)
     /// The view is wider than tall (the phone is sideways): use the wide camera.
-    var isWide = false
+    var isWide: Bool { viewport.width > viewport.height }
     /// Sum of RealityKit's frame intervals: the display's own clock, for `RaceClient.frame(wall:displayTime:)`.
     var displayTime: Double = 0
     /// `displayTime` at the last update (for the springs and particles, which step by real frame time).
     private var lastUpdate: Double?
 
     private lazy var camera = PerspectiveCamera()
-    /// Where the camera was last frame (for culling effects and sizing name signs).
+    /// Where the camera was last frame (for culling effects and sizing name signs), what it looked at and its
+    /// horizontal field of view.
     private var eye: SIMD3<Float> = .zero
+    private var lookTarget: SIMD3<Float> = [1, 0, 0]
+    private var fov: Float = 84
+    /// Other racers' name cards are kept off the screen during the countdown and the camera's hand-off after Go.
+    private var badgesAllowed = false
     /// The sky dome of the circuit on show (rebuilt with the circuit).
     private var sky: Entity?
     private var isSetUp = false
@@ -200,6 +198,11 @@ final class Race3DScene {
         var badge: ModelEntity?
         var badgeLook: BadgeLook?
         var badgeScale: Float = 1
+        /// The sign is showing (it is hidden over the HUD and the controls, and during the countdown).
+        var badgeShown = true
+        /// How solid another racer's kart is drawn for my camera (`RaceFraming.rivalOpacity`; a finished kart is
+        /// drawn at half on top of this).
+        var fade: Float = 1
     }
 
     /// Per-kart drawing state carried from frame to frame.
@@ -247,7 +250,7 @@ final class Race3DScene {
         camera.camera.near = 2
         camera.camera.fieldOfViewOrientation = .horizontal
         camera.camera.far = 9000
-        camera.camera.fieldOfViewInDegrees = Self.baseFOV
+        camera.camera.fieldOfViewInDegrees = Float(RaceFraming.chaseTall.fov)
         root.addChild(camera)
 
         // Warm window key (the only shadow caster), cool fill and the generated image-based light.
@@ -326,11 +329,17 @@ final class Race3DScene {
         guard let circuit = client.circuit, let course = client.course else { return }
         if builtCircuit != circuit.key { build(circuit, course: course) }
         let track = course.track
-        let anchor = track.pose(atDistance: -40)
+        // My grid slot if this phone is racing (pole otherwise): the first frame then already frames my kart.
+        let mine = client.buffer.latestSnapshot?.cars.first(where: { $0.id == client.me })
+        let anchor = mine.map { (position: $0.position, heading: $0.heading) }
+            ?? RaceGrid.pose(slot: 0, track: track)
         let forward = Vec2(angle: anchor.heading)
-        let target = Self.world(anchor.position + forward * Double(Self.wideLookAhead), y: 4 + Self.deckTop)
-        eye = Self.world(anchor.position - forward * Double(Self.wideCameraBack), y: Self.wideCameraHeight + Self.deckTop)
-        camera.look(at: target, from: eye, relativeTo: nil)
+        let rig = RaceFraming.rig(wide: isWide, countingDown: true, raceTime: 0)
+        lookTarget = Self.world(anchor.position + forward * rig.lookAhead, y: 4 + Self.deckTop)
+        eye = Self.world(anchor.position - forward * rig.back, y: Float(rig.height) + Self.deckTop)
+        fov = Float(rig.fov)
+        camera.camera.fieldOfViewInDegrees = fov
+        camera.look(at: lookTarget, from: eye, relativeTo: nil)
     }
 
     func update(frame: RaceFrame?, me: PlayerID) {
@@ -344,6 +353,11 @@ final class Race3DScene {
         if self.me != me { self.me = me }   // before any kart is made, so mine never gets a sign
         if builtCircuit != frame.circuit.key { build(frame.circuit, course: frame.course) }
         let course = frame.course
+        // Follow my car (or the leader when spectating). Found first: other karts are drawn relative to it.
+        let focus = view.cars.first(where: { $0.id == me }) ?? view.cars.min { $0.place < $1.place }
+        let countingDown = view.phase == .countdown
+        let mineFocus = focus?.id == me
+        let focusForward = Vec2(angle: focus?.heading ?? frame.cameraHeading)
 
         var seen = Set<PlayerID>()
         for car in view.cars {
@@ -365,9 +379,23 @@ final class Race3DScene {
             rig.root.orientation = simd_quatf(angle: m.tilt, axis: under.tangent)
                 * Self.rotation(heading: car.heading)
                 * simd_quatf(angle: pitch(&m, at: car.position, height: height), axis: [0, 0, 1])
-            let opacity: Float = car.isFinished ? 0.5 : 1
+            // Another racer's kart: hidden behind mine during the grid shot, see-through right in front of the
+            // camera (`RaceFraming.rivalOpacity`). Quantised so the component is touched only when it changes.
+            var fade: Float = 1
+            if car.id != me, mineFocus, let focus {
+                let along = (car.position - focus.position).dot(focusForward)
+                let rival = RaceFraming.rivalOpacity(along: along, distance: Double(simd_distance(rig.root.position, eye)),
+                                                     countingDown: countingDown, raceTime: time)
+                fade = (Float(rival) * 20).rounded() / 20
+            }
+            let opacity = min(car.isFinished ? 0.5 : 1, fade)
+            Self.setEnabled(rig.root, opacity > 0.01)
             if rig.root.components[OpacityComponent.self]?.opacity != opacity {
                 rig.root.components.set(OpacityComponent(opacity: opacity))
+            }
+            if rig.fade != fade, var updated = cars[car.id] {
+                updated.fade = fade
+                cars[car.id] = updated
             }
             // The contact shadow stays on the road and shrinks and fades as the kart leaves it (touched only while
             // the kart is in the air or just back down, so a kart on the road costs nothing here).
@@ -435,24 +463,24 @@ final class Race3DScene {
         for i in syrupCount..<syrups.count { Self.setEnabled(syrups[i].root, false) }
         updateLamps(view)
 
-        // Follow my car (or the leader when spectating), facing the smoothed camera heading.
-        let focus = view.cars.first(where: { $0.id == me }) ?? view.cars.min { $0.place < $1.place }
+        // The camera, facing the smoothed camera heading: the grid shot during the countdown, easing into the
+        // chase camera after Go (`RaceFraming.rig`).
         let anchor = focus.map(\.position) ?? frame.camera
         let forward = Vec2(angle: frame.cameraHeading)
-        let ahead = isWide ? Self.wideLookAhead : Self.lookAhead
-        let back = isWide ? Self.wideCameraBack : Self.cameraBack
-        let height = isWide ? Self.wideCameraHeight : Self.cameraHeight
+        let rig = RaceFraming.rig(wide: isWide, countingDown: countingDown, raceTime: time)
         // Rise and fall with my kart over hills and jumps (a little less than it does in the air, so a jump
         // reads as a jump instead of the whole world dropping away). Lips and the step off the slab are left out,
         // so the view never bobs over a kerb.
         let lift = focus.map { Float((motions[$0.id]?.last?.height ?? 0) - $0.height * 0.35) } ?? 0
-        let target = Self.world(anchor + forward * Double(ahead), y: 4 + Self.deckTop + lift)
-        eye = Self.world(anchor - forward * Double(back), y: height + Self.deckTop + lift)
-        camera.look(at: target, from: eye, relativeTo: nil)
-        let speedFraction = Float(min(max((focus?.speed ?? 0) / RacePhysics.params.maxSpeed, 0), 1.25))
-        camera.camera.fieldOfViewInDegrees = isWide ? Self.wideBaseFOV + Self.wideSpeedFOV * speedFraction
-            : Self.baseFOV + Self.speedFOV * speedFraction
+        lookTarget = Self.world(anchor + forward * rig.lookAhead, y: 4 + Self.deckTop + lift)
+        eye = Self.world(anchor - forward * rig.back, y: Float(rig.height) + Self.deckTop + lift)
+        camera.look(at: lookTarget, from: eye, relativeTo: nil)
+        let speedFraction = min(max((focus?.speed ?? 0) / RacePhysics.params.maxSpeed, 0), 1.25)
+        fov = Float(rig.fov + rig.speedFOV * speedFraction)
+        camera.camera.fieldOfViewInDegrees = fov
 
+        // No name cards while the lights count down and the camera swings in behind my kart.
+        badgesAllowed = !countingDown && time >= RaceFraming.handOff * 0.8
         sizeBadges()
         for steam in steams where simd_distance(steam.origin, eye) < 1600 {
             RaceTrackside.animate(steam, time: displayTime)
@@ -717,24 +745,48 @@ final class Race3DScene {
         rig.root.addChild(badge)
         rig.badge = badge
         rig.badgeLook = look
-        rig.badgeScale = -1   // sized on the next frame
+        rig.badgeScale = -1   // sized, and shown if it fits, on the next frame
+        badge.isEnabled = false
+        rig.badgeShown = false
         cars[id] = rig
     }
 
     /// Shrinks the signs of karts near the camera (and lowers them to stay just over the kart), touching a sign
-    /// only when its size changes by more than 2%.
+    /// only when its size changes by more than 2%, and shows a sign only where it is clear of the HUD row, the
+    /// controls and my kart (`RaceFraming.nameCardFits`), never on a see-through kart and never during the
+    /// countdown.
     private func sizeBadges() {
+        let to = lookTarget
+        let screen = viewport
+        let k = RaceFraming.pointsPerUnit(fov: Double(fov), width: screen.width)
         for (id, rig) in cars {
             guard let badge = rig.badge else { continue }
+            var updated = rig
             let distance = simd_distance(rig.root.position, eye)
             let s = min(max(distance / Self.badgeFullSizeDistance, 0.38), 1)
-            guard abs(s - rig.badgeScale) > 0.02 else { continue }
-            badge.scale = [s, s, s]
-            // The sign's bottom edge stays at 26, just over the tallest kart (a driver's helmet tops out near 21).
-            badge.position = [0, 26 + Self.badgeSize * s / 2, 0]
-            var updated = rig
-            updated.badgeScale = s
-            cars[id] = updated
+            if abs(s - rig.badgeScale) > 0.02 {
+                badge.scale = [s, s, s]
+                // The sign's bottom edge stays at 26, just over the tallest kart (a driver's helmet tops out near 23).
+                badge.position = [0, 26 + Self.badgeSize * s / 2, 0]
+                updated.badgeScale = s
+            }
+            var show = badgesAllowed && rig.fade > 0.9
+            if show {
+                let c = rig.root.position + [0, 26 + Self.badgeSize * updated.badgeScale / 2, 0]
+                if let p = RaceFraming.project((Double(c.x), Double(c.y), Double(c.z)),
+                                               eye: (Double(eye.x), Double(eye.y), Double(eye.z)),
+                                               target: (Double(to.x), Double(to.y), Double(to.z)),
+                                               fov: Double(fov), width: screen.width, height: screen.height) {
+                    let half = Double(Self.badgeSize * updated.badgeScale) / 2 * k / p.depth
+                    show = RaceFraming.nameCardFits(x: p.x, y: p.y, halfWidth: half * 3, halfHeight: half, in: screen,
+                                                    shown: rig.badgeShown)
+                } else {
+                    show = false
+                }
+            }
+            Self.setEnabled(badge, show)
+            updated.badgeShown = show
+            if updated.badgeScale != rig.badgeScale || updated.badgeShown != rig.badgeShown { cars[id] = updated }
         }
     }
 
@@ -961,13 +1013,17 @@ final class Race3DScene {
             }
         }
 
-        // The deck: snap-together plastic pieces (no asphalt, no lane dashes) with a moulded lip line along each
-        // edge and a seam at each joint, in the theme's road colour softened toward cream (`RaceKitchen`).
+        // The deck: a ribbon of rolled fondant icing in the circuit's pastel, with piped icing beads along both
+        // edges (no asphalt, no lane dashes, no painted kerbs: `RaceTrackLook`).
         add(RaceKitchen.ribbon(points, rights, along: f.along, lap: f.lap, piece: f.piece, from: -f.halfWidth,
                                to: f.halfWidth, y: deckTop, heights: hs),
             RaceKitchen.trackMaterial(theme))
-        // Kerb lips, the slab's sides and clips, the guard rails and posts, and their shadows on the cloth.
-        entity.addChild(RaceTrackPieces.build(f, theme: theme, track: track, course: course))
+        // Kerb lips, the slab's sides and clips, the guard rails and posts, and their shadows on the cloth, dressed
+        // as toasted wafer, biscuit clips and sugar-glazed rails; a bead of piped icing along the slab's outer rim.
+        let pieces = RaceTrackPieces.build(f, theme: theme, track: track, course: course)
+        RaceKitchen.dress(pieces, theme: theme)
+        entity.addChild(pieces)
+        entity.addChild(RaceKitchen.icingEdge(f))
 
         entity.addChild(makePads(course))
         let kitchen = TrackKit()
@@ -978,7 +1034,7 @@ final class Race3DScene {
             KitchenProps.castsShadows(piece, false)
             entity.addChild(piece)
         }
-        entity.addChild(startLine(track, y: paintY + Float(course.roadHeight(atDistance: 0))))
+        entity.addChild(RaceKitchen.startRibbon(track, y: paintY + Float(course.roadHeight(atDistance: 0))))
     }
 
     // MARK: Kitchen set pieces
@@ -1189,44 +1245,6 @@ final class Race3DScene {
             indices += [a, b, a + 1, a + 1, b, b + 1]
         }
         return mesh(positions, indices, normal: nil)
-    }
-
-    /// The chequered start/finish strip across the road, `y` up.
-    static func startLine(_ track: Track, y: Float) -> Entity {
-        let pose = track.pose(atDistance: 0)
-        let f = Vec2(angle: pose.heading), r = f.perpendicular
-        let square = 10.0
-        let columns = Int((track.halfWidth * 2 / square).rounded())
-        var black: [SIMD3<Float>] = [], white: [SIMD3<Float>] = []
-        var blackIdx: [UInt32] = [], whiteIdx: [UInt32] = []
-        for row in 0..<2 {
-            for col in 0..<columns {
-                let a = Double(row) * square - square, b = -track.halfWidth + Double(col) * square
-                let corners = [(a, b), (a + square, b), (a, b + square), (a + square, b + square)].map { u, v in
-                    world(pose.position + f * u + r * v, y: y)
-                }
-                let isBlack = (row + col).isMultiple(of: 2)
-                let base = UInt32(isBlack ? black.count : white.count)
-                if isBlack {
-                    black += corners
-                    appendUpward(&blackIdx, black, base, base + 1, base + 2)
-                    appendUpward(&blackIdx, black, base + 1, base + 3, base + 2)
-                } else {
-                    white += corners
-                    appendUpward(&whiteIdx, white, base, base + 1, base + 2)
-                    appendUpward(&whiteIdx, white, base + 1, base + 3, base + 2)
-                }
-            }
-        }
-        let line = Entity()
-        if let m = mesh(black, blackIdx, normal: [0, 1, 0]) {
-            line.addChild(ModelEntity(mesh: m, materials: [KitchenMaterial.unlit(KitchenPalette.rubber)]))
-        }
-        if let m = mesh(white, whiteIdx, normal: [0, 1, 0]) {
-            line.addChild(ModelEntity(mesh: m, materials: [KitchenMaterial.unlit(KitchenPalette.chalk)]))
-        }
-        KitchenProps.castsShadows(line, false)
-        return line
     }
 
     /// Scatters the theme's props across the cloth beyond the rails, the spice rows and the landmarks

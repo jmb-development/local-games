@@ -19,8 +19,13 @@ import AppUI
 ///
 /// The model's forward is +x (like a 2D kart at heading 0), +z is its right, it sits on y = 0; it is about 28 long
 /// and 19 wide over the wheels (the physics' collision circle is 11). Wheels are 4 in radius (axles at y = 4), the
-/// tray's top is at 4.2, roofs and the driver's helmet top out between 16 and 21. Each build and colour is built
-/// once (merged geometry, `RaceBatch`: one mesh per material per part) and cloned for every kart that uses it.
+/// tray's top is at 4.2, roofs top out between 12 and 17 and the driver's helmet clears every roof by about a
+/// helmet's height (`helmetClearance`), so the chase camera, behind and a little above, always sees the driver peg.
+/// Each body has its own shape from behind (a flat box with a folded handle, a tall toaster, a flared cup, a long
+/// boat with a loop handle, a plate under a dome), and anything mounted at the back stays below the helmet: from
+/// the chase camera, a part 10 nearer the camera than the driver shows about 2 degrees lower on screen. Each build
+/// and colour is built once (merged geometry, `RaceBatch`: one mesh per material per part) and cloned for every
+/// kart that uses it.
 @MainActor
 enum KartModel {
     /// The parts of one kart that move.
@@ -46,6 +51,12 @@ enum KartModel {
     static let bodyBase: Float = 4.2
     /// Where the boost flames start (the exhaust tips), in the model's frame.
     static let exhausts: [SIMD3<Float>] = [[-15.0, 6.4, -5.8], [-15.0, 6.4, 5.8]]
+    /// The driver peg's scale (chunkier than the first karts' drivers) and how far the helmet's middle sits above
+    /// the roof: the helmet (radius 2.5) and the shoulders show over every body.
+    static let driverScale: Float = 1.15
+    static let helmetClearance: Float = 3.4
+    /// The driver's hips for a body whose roof is at `top`: the helmet's middle is 7 x `driverScale` above them.
+    static func hip(forTop top: Float) -> Float { top + helmetClearance - 7 * driverScale }
     /// The steering column's tilt (its ring faces up and back toward the driver).
     static let steeringTilt = simd_quatf(angle: -0.75, axis: [0, 0, 1])
     /// The toast's resting height and how far it pops up.
@@ -153,7 +164,9 @@ enum KartModel {
         if spot.driver { addDriver(&shell, cx: spot.cx, hip: spot.hip, arms: spot.wheel, m) }
         addTopping(build.topping, &shell, bonnet: spot.bonnet, rear: spot.rear, m, body: body)
         shell.add(to: body)
-        if spot.wheel { addSteeringWheel(to: body, at: [spot.cx + 4.6, spot.hip + 4.9, 0], m) }
+        if spot.wheel {
+            addSteeringWheel(to: body, at: [spot.cx + 4.6 * driverScale, spot.hip + 4.9 * driverScale, 0], m)
+        }
         KitchenProps.castsShadows(body, castsShadows)
         model.addChild(body)
         return model
@@ -243,13 +256,16 @@ enum KartModel {
         func p(_ x: Float, _ y: Float, _ z: Float, turn: simd_quatf? = nil, scale: SIMD3<Float> = [1, 1, 1]) -> RaceGeometry.Place {
             RaceGeometry.Place(at: c + [x, y, z], turn: turn ?? simd_quatf(angle: 0, axis: [0, 1, 0]), scale: scale)
         }
-        /// A rubber tyre 4 in radius with ten tread blocks round it (its silhouette shows it turning).
+        /// A chunky, rounded rubber tyre 4 in radius (a fat ring round a core), with six soft nubs round it so
+        /// its turning shows; the hub on its outer face carries the detail.
         func tyre(_ g: inout RaceGeometry) {
-            g.cylinder(radius: 3.75, height: w, segments: 20, place: p(0, 0, 0, turn: acrossKart))
-            for k in 0..<10 {
-                let a = Float(k) / 10 * 2 * .pi
-                g.box([1.3, 0.55, w - 0.2], corner: 0, place: p(cos(a) * 3.85, sin(a) * 3.85, 0,
-                                                                turn: simd_quatf(angle: a + .pi / 2, axis: [0, 0, 1])))
+            let minor: Float = 1.45
+            g.torus(major: 4 - minor, minor: minor, segments: 22, sides: 10, place: p(0, 0, 0, scale: [1, 1, w / (2 * minor)]))
+            g.cylinder(radius: 4 - minor, height: w * 0.8, segments: 16, place: p(0, 0, 0, turn: acrossKart))
+            for k in 0..<6 {
+                let a = Float(k) / 6 * 2 * .pi
+                g.sphere(radius: 0.7, segments: 8, rings: 5, place: p(cos(a) * 3.65, sin(a) * 3.65, 0,
+                                                                      scale: [1, 1, w * 0.5]))
             }
         }
         switch kind {
@@ -366,7 +382,7 @@ enum KartModel {
             let slice = toast.entity(name: "toast")
             slice.position = [5.2, toastRest - bodyBase, 0]
             model.addChild(slice)
-            return Spot(cx: -4.6, hip: 10.2, bonnet: [10.2, 17.1, 0], rear: [-10, 17.1, 0], wheel: false)
+            return Spot(cx: -4.6, hip: hip(forTop: 17.1), bonnet: [10.2, 17.1, 0], rear: [-10, 17.1, 0], wheel: false)
         case 2:
             // Teacup: a cup on a cream saucer, tea inside with the driver sitting in it, the handle at the back.
             b.add("ceramic", m.ceramic) {
@@ -382,7 +398,7 @@ enum KartModel {
             b.add("tea", KitchenMaterial.glazedFood(KitchenPalette.syrup)) {
                 $0.cylinder(radius: 6.4, height: 0.3, segments: 24, place: at(0, 12.7))
             }
-            return Spot(cx: -0.6, hip: 8.6, bonnet: [6.9, 14.7, 0], rear: [-7.5, 14.7, 0])
+            return Spot(cx: -0.6, hip: hip(forTop: 14.7), bonnet: [6.9, 14.7, 0], rear: [-7.5, 14.7, 0])
         case 3:
             // Gravy Boat: a long oval boat on a foot, gravy inside, a spout at the front and a curled handle at
             // the back.
@@ -394,13 +410,15 @@ enum KartModel {
                         place: at(13.6, 11.8, 0, turn: simd_quatf(angle: -.pi / 2.6, axis: [0, 0, 1])))
             }
             b.add("deep", m.deep) {
-                $0.torus(major: 3.0, minor: 0.95, sweep: 240 * .pi / 180, segments: 16, sides: 8,
-                         place: at(-13.0, 10.8, 0, turn: simd_quatf(angle: .pi, axis: [0, 1, 0])))
+                // The handle's loop faces the chase camera, so the boat reads from behind by its "O". It stands
+                // just off the boat's rim (12.8 back) and above the mark plate (whose top is at 10).
+                $0.torus(major: 2.3, minor: 0.85, segments: 18, sides: 8,
+                         place: at(-13.6, 13.2, 0, turn: simd_quatf(angle: .pi / 2, axis: [0, 1, 0])))
             }
             b.add("gravy", KitchenMaterial.glazedFood(KitchenPalette.chocolate.mixed(with: KitchenPalette.syrup, amount: 0.5))) {
                 $0.cylinder(radius: 7.2, height: 0.3, segments: 24, place: at(0, 11.2, scale: [1.6, 1, 0.95]))
             }
-            return Spot(cx: -2.4, hip: 7.6, bonnet: [7.5, 12.4, 0], rear: [-11.5, 12.4, 0])
+            return Spot(cx: -2.4, hip: hip(forTop: 12.4), bonnet: [7.5, 12.4, 0], rear: [-11.5, 12.4, 0])
         case 4:
             // Butter Dish: a cream plate, the domed lid in the driver's colour over the front, and the driver on
             // a pat of butter behind it with a deep-colour backrest.
@@ -409,57 +427,72 @@ enum KartModel {
                 $0.sphere(radius: 1.8, segments: 14, rings: 8, place: at(5.2, 13.7))
             }
             b.add("butter", KitchenMaterial.glazedFood(KitchenPalette.butter)) {
-                $0.box([7.2, 3.4, 8.4], corner: 0.9, place: at(-4.4, 8.1))
+                $0.box([7.2, 2.6, 8.4], corner: 1.0, place: at(-4.4, 7.7))
             }
-            b.add("paint", m.paint) { $0.box([12.5, 6.6, 12.4], corner: 3.0, place: at(5.2, 9.7)) }
+            b.add("paint", m.paint) { $0.box([12.5, 6.6, 12.4], corner: 3.2, place: at(5.2, 9.7)) }
             b.add("deep", m.deep) {
                 $0.box([12.9, 1.0, 12.8], corner: 0.5, place: at(5.2, 6.9))
-                $0.box([1.6, 6.4, 8.4], corner: 0.7, place: at(-9.0, 12.6))
+                // A low, rounded backrest: the driver's helmet stays clear over it.
+                $0.box([2.2, 4.2, 9.0], corner: 1.0, place: at(-8.8, 10.6))
             }
-            return Spot(cx: -4.4, hip: 9.8, bonnet: [9.8, 12.6, 0], rear: [-10.2, 13.0, 0])
+            return Spot(cx: -4.4, hip: hip(forTop: 13.0), bonnet: [9.8, 12.6, 0], rear: [-10.2, 12.6, 0])
         default:
             // Lunchbox: a chunky box with a deep-colour lid seam, a steel latch, the driver sitting in its open
             // top and the carry handle behind them like a roll bar.
-            b.add("paint", m.paint) { $0.box([22, 7.6, 14.6], corner: 2.2, place: at(0.6, 8.0)) }
+            b.add("paint", m.paint) { $0.box([22, 7.6, 14.6], corner: 3.2, place: at(0.6, 8.0)) }
             b.add("deep", m.deep) { $0.box([22.4, 1.2, 15.0], corner: 0.6, place: at(0.6, 9.6)) }
             b.add("rubber", m.rubber) {
                 $0.box([9.5, 0.3, 10], corner: 0, place: at(-2.6, 11.85))
-                $0.cylinder(radius: 0.85, height: 10, segments: 12, place: at(-8.4, 16.8, 0, turn: acrossKart))
+                // The carry handle, folded back flat on the lid behind the driver (a low arch, not a roll bar).
+                let tilt = simd_quatf(angle: 0.95, axis: [0, 0, 1])
+                let arch: [SIMD3<Float>] = (0...10).map { j in
+                    let a = Float(j) / 10 * .pi
+                    return tilt.act(SIMD3<Float>(0, sin(a) * 3.2, -cos(a) * 4.8)) + [-8.0, 11.8 - bodyBase, 0]
+                }
+                $0.tube(arch, radius: 0.8, sides: 10, reference: [1, 0, 0])
             }
             b.add("steel", m.steel) {
                 $0.box([1.0, 2.8, 3.2], corner: 0.3, segments: 2, place: at(11.75, 9.6))
-                for z in [Float(-4.6), 4.6] {
-                    $0.cylinder(radius: 0.5, height: 5.2, segments: 10, place: at(-8.4, 14.2, z))
+                for z in [Float(-4.8), 4.8] {
+                    $0.sphere(radius: 0.9, segments: 10, rings: 6, place: at(-8.0, 11.9, z))
                 }
             }
-            return Spot(cx: -2.6, hip: 6.6, bonnet: [7.2, 11.8, 0], rear: [-11, 11.8, 0])
+            return Spot(cx: -2.6, hip: hip(forTop: 11.8), bonnet: [7.2, 11.8, 0], rear: [-11, 11.8, 0])
         }
     }
 
     // MARK: Driver
 
-    /// A peg driver seated at `cx` with hips at `hip`: a deep-colour suit, a skin-tone head under a cream helmet
-    /// with a stripe of the driver's colour (what the chase camera sees of every kart ahead), and arms reaching to
-    /// the wheel when `arms`. About 9.5 tall; the body hides everything below the shoulders.
+    /// A chunky peg driver seated at `cx` with hips at `hip` (`driverScale` times the first drivers' size): a
+    /// deep-colour suit and round shoulders, a skin-tone head under a cream helmet with a broad stripe of the
+    /// driver's colour over the crown and down the back (what the chase camera sees of every kart ahead), and arms
+    /// reaching to the wheel when `arms`. About 10.5 tall; the shoulders and helmet show over every body.
     private static func addDriver(_ b: inout RaceBatch, cx: Float, hip: Float, arms: Bool, _ m: Paints) {
+        let k = driverScale
         b.add("deep", m.deep) {
-            $0.cylinder(radius: 2.3, height: 4.4, segments: 16, place: at(cx, hip + 2.2))
-            $0.sphere(radius: 2.3, segments: 16, rings: 8, place: at(cx, hip + 4.4, scale: [1, 0.7, 1.15]))
+            $0.cylinder(radius: 2.3 * k, height: 4.4 * k, segments: 16, place: at(cx, hip + 2.2 * k))
+            $0.sphere(radius: 2.3 * k, segments: 16, rings: 8, place: at(cx, hip + 4.4 * k, scale: [1, 0.7, 1.15]))
             if arms {
                 for z in [Float(-1), 1] {
-                    let path: [SIMD3<Float>] = [[cx + 0.3, hip + 4.3 - bodyBase, z * 2.4],
-                                                [cx + 2.6, hip + 3.4 - bodyBase, z * 2.3],
-                                                [cx + 4.0, hip + 4.6 - bodyBase, z * 1.4]]
-                    $0.tube(path, radius: 0.75, sides: 8, reference: [0, 1, 0])
+                    let path: [SIMD3<Float>] = [[cx + 0.3 * k, hip + 4.3 * k - bodyBase, z * 2.4 * k],
+                                                [cx + 2.6 * k, hip + 3.4 * k - bodyBase, z * 2.3 * k],
+                                                [cx + 4.0 * k, hip + 4.6 * k - bodyBase, z * 1.4 * k]]
+                    $0.tube(path, radius: 0.75 * k, sides: 8, reference: [0, 1, 0])
                 }
             }
         }
-        b.add("skin", m.skin) { $0.sphere(radius: 1.9, segments: 14, rings: 10, place: at(cx + 0.35, hip + 6.6)) }
+        b.add("skin", m.skin) { $0.sphere(radius: 1.9 * k, segments: 14, rings: 10, place: at(cx + 0.35 * k, hip + 6.6 * k)) }
+        let helmet = hip + 7.0 * k, r = 2.15 * k
         b.add("chalk", m.chalk) {
-            $0.sphere(radius: 2.15, segments: 16, rings: 10, place: at(cx - 0.25, hip + 7.0, scale: [1, 0.92, 1]))
+            $0.sphere(radius: r, segments: 18, rings: 12, place: at(cx - 0.25 * k, helmet, scale: [1, 0.92, 1]))
         }
         b.add("paint", m.paint) {
-            $0.box([4.6, 0.5, 1.1], corner: 0.2, segments: 2, place: at(cx - 0.3, hip + 7.0 + 2.15 * 0.92 - 0.05))
+            // The stripe: a band over the crown from the brow to the nape, so it shows from behind too.
+            let band: [SIMD3<Float>] = (0...8).map { j in
+                let a = Float(j) / 8 * 1.9 * .pi / 2 - 0.25
+                return SIMD3<Float>(cx - 0.25 * k + cos(a + .pi / 2) * (r + 0.05), helmet - bodyBase + sin(a + .pi / 2) * (r * 0.92 + 0.05), 0)
+            }
+            $0.tube(band, radius: 0.55 * k, sides: 8, reference: [0, 0, 1], place: RaceGeometry.Place(scale: [1, 1, 1.6]))
         }
     }
 
@@ -488,16 +521,20 @@ enum KartModel {
     private static func addTopping(_ topping: Int, _ b: inout RaceBatch, bonnet: SIMD3<Float>, rear: SIMD3<Float>,
                                    _ m: Paints, body: Entity) {
         switch topping {
-        case 1:   // Spoon Spoiler: a spoon standing up at the back, bowl to the sky.
+        case 1:   // Spoon Spoiler: a spoon laid across the back on two short struts, like a wing, bowl to one side.
+            // Low (its top about 1.6 over the roof, under the helmet) and narrower than the wheels.
             b.add("steel", m.steel) {
-                $0.box([1.2, 9, 1.6], corner: 0.5, segments: 2,
-                       place: at(rear.x, rear.y + 3.6, 0, turn: simd_quatf(angle: 0.35, axis: [0, 0, 1])))
-                $0.sphere(radius: 4, segments: 16, rings: 8, place: at(rear.x - 1.6, rear.y + 8.0, 0, scale: [0.7, 0.3, 1.5]))
+                for z in [Float(-3.6), 3.6] {
+                    $0.box([0.9, 1.6, 0.9], corner: 0.3, segments: 2, place: at(rear.x - 0.4, rear.y + 0.5, z))
+                }
+                $0.cylinder(radius: 0.6, height: 10.5, segments: 12, place: at(rear.x - 0.6, rear.y + 1.4, -1.6, turn: acrossKart))
+                $0.sphere(radius: 1, segments: 18, rings: 10, place: at(rear.x - 0.6, rear.y + 1.4, 5.6, scale: [2.4, 0.9, 2.9]))
+                $0.sphere(radius: 0.8, segments: 10, rings: 6, place: at(rear.x - 0.6, rear.y + 1.4, -6.9))
             }
         case 2:   // Whisk Fan: a wooden handle lying back, the whisk's wire loops spinning on it like a fan.
             b.add("woodDark", KitchenMaterial.wood(.dark)) {
                 $0.cylinder(radius: 0.9, height: 6, segments: 10,
-                            place: at(rear.x + 0.5, rear.y + 1.6, 0, turn: simd_quatf(angle: .pi / 2.4, axis: [0, 0, 1])))
+                            place: at(rear.x + 0.5, rear.y + 0.4, 0, turn: simd_quatf(angle: .pi / 2.4, axis: [0, 0, 1])))
             }
             var fan = RaceBatch()
             fan.add("steel", m.steel) {
@@ -513,16 +550,18 @@ enum KartModel {
                 $0.sphere(radius: 0.7, segments: 8, rings: 5, place: RaceGeometry.Place())
             }
             let whisk = fan.entity(name: "fan")
-            whisk.position = [rear.x - 2.4, rear.y + 3.4 - bodyBase, 0]
+            // Low behind the driver: the loops (2.1 across) stay under the helmet from the chase camera.
+            whisk.scale = [0.85, 0.85, 0.85]
+            whisk.position = [rear.x - 2.4, rear.y + 1.0 - bodyBase, 0]
             body.addChild(whisk)
         case 3:
             break   // Pot Lid is a front bumper (on the chassis).
         default:  // Cherry on the bonnet.
             b.add("cherry", KitchenMaterial.glazedFood(KitchenPalette.tomato)) {
-                $0.sphere(radius: 2.4, segments: 14, rings: 10, place: at(bonnet.x, bonnet.y + 2.1))
+                $0.sphere(radius: 2.1, segments: 16, rings: 10, place: at(bonnet.x, bonnet.y + 1.8))
             }
             b.add("leaf", KitchenMaterial.matteFood(KitchenPalette.leaf)) {
-                $0.box([0.5, 3.2, 0.5], corner: 0, place: at(bonnet.x + 0.5, bonnet.y + 5.0, 0,
+                $0.box([0.5, 2.6, 0.5], corner: 0, place: at(bonnet.x + 0.4, bonnet.y + 4.3, 0,
                                                               turn: simd_quatf(angle: -0.4, axis: [0, 0, 1])))
             }
         }
