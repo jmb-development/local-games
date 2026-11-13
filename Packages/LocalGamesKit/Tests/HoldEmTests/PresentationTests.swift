@@ -104,6 +104,18 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(HoldEmPresentation.shortHandName("Royal Flush"), "Royal Flush")
     }
 
+    func testSeatBadgesLeaveTheAmountWithTheStakes() {
+        XCTAssertEqual(HoldEmPresentation.shortAction("Raise to 2400"), "Raise")
+        XCTAssertEqual(HoldEmPresentation.shortAction("All-in 4800"), "All-in")
+        XCTAssertEqual(HoldEmPresentation.shortAction("Call 20"), "Call")
+        XCTAssertEqual(HoldEmPresentation.shortAction("Bet 60"), "Bet")
+        XCTAssertEqual(HoldEmPresentation.shortAction("Ante 5"), "Ante")
+        XCTAssertEqual(HoldEmPresentation.shortAction("Check"), "Check")
+        XCTAssertEqual(HoldEmPresentation.shortAction("Fold (time)"), "Fold (time)")
+        XCTAssertNil(HoldEmPresentation.shortAction("Big blind 20"), "the jar lid says it")
+        XCTAssertNil(HoldEmPresentation.shortAction(nil))
+    }
+
     func seatView(_ id: String, shown: String? = nil, won: Int? = nil) -> HoldEm.SeatView {
         HoldEm.SeatView(playerID: PlayerID(id), chips: 100, betThisRound: 0, status: .active, isDealer: false,
                         isSmallBlind: false, isBigBlind: false, isActor: false, hasCards: true, isGone: false,
@@ -192,15 +204,43 @@ final class PresentationTests: XCTestCase {
                         XCTAssertGreaterThanOrEqual(a.minY, 0, label)
                         for b in boxes[(i + 1)...] { XCTAssertFalse(a.intersects(b), "seats overlap (\(label))") }
                     }
-                    // Bets sit between the seats and the board, never on the cards.
+                    // Bets sit between the seats and the board, never on the cards or the pot.
+                    let potRow = layout.potRowBox(width: w)
                     for (i, p) in layout.betPoints.enumerated() {
                         let chip = HoldEmPresentation.Box(center: p, width: 60, height: 20)
                         XCTAssertFalse(chip.intersects(board), "bet \(i) covers the board (\(label))")
+                        XCTAssertFalse(chip.intersects(potRow), "bet \(i) covers the pot (\(label))")
                         if let seat = layout.seatBox(i) { XCTAssertFalse(chip.intersects(seat), "bet \(i) covers its seat (\(label))") }
                     }
+                    // The pot row (deck, bowl, label) sits under the board, inside the table, clear of every seat.
+                    XCTAssertFalse(potRow.intersects(board), "the pot covers the board (\(label))")
+                    XCTAssertLessThanOrEqual(potRow.maxY, h - HoldEmPresentation.chipLane, "the pot leaves my bet lane free (\(label))")
+                    for seat in boxes { XCTAssertFalse(seat.intersects(potRow), "a seat covers the pot (\(label))") }
+                    let deck = layout.deckCenter
+                    XCTAssertGreaterThan(deck.x - HoldEmPresentation.deckWidth / 2, 40, "the deck clears the mug (\(label))")
+                    XCTAssertLessThan(deck.x + HoldEmPresentation.deckWidth / 2,
+                                      layout.potCenter.x - HoldEmPresentation.bowlWidth / 2, "the deck is beside the bowl (\(label))")
+                    // The five places are on the board, left to right.
+                    let first = layout.boardCardCenter(0), last = layout.boardCardCenter(4)
+                    XCTAssertGreaterThan(first.x - layout.boardCardWidth / 2, board.minX, label)
+                    XCTAssertLessThan(last.x + layout.boardCardWidth / 2, board.maxX, label)
                 }
             }
         }
+    }
+
+    /// The sums in `TableLayout`'s comment: the largest table on an SE and on a 6.1-inch phone.
+    func testTableLayoutMatchesTheDocumentedSums() {
+        let se = HoldEmPresentation.tableLayout(width: 363, height: 250, count: 6, anchor: 0)
+        XCTAssertEqual(se.boardCardWidth, 40)
+        XCTAssertEqual(se.seatWidth, 67, accuracy: 0.5)
+        XCTAssertEqual(se.boardBox.minY, 116, accuracy: 0.5)
+        XCTAssertEqual(se.boardBox.maxY, 186, accuracy: 0.5)
+        XCTAssertEqual(se.potCenter.y, 209, accuracy: 0.5)
+        let phone = HoldEmPresentation.tableLayout(width: 381, height: 360, count: 6, anchor: 0)
+        XCTAssertEqual(phone.boardCardWidth, 63)
+        XCTAssertEqual(phone.boardBox.maxX - phone.boardBox.minX, 353, accuracy: 0.5)
+        XCTAssertEqual(phone.seatWidth, 70.6, accuracy: 0.1)
     }
 
     func testTableLayoutSeatsRunClockwiseFromMyLeft() {
@@ -215,5 +255,48 @@ final class PresentationTests: XCTestCase {
         let tiny = HoldEmPresentation.tableLayout(width: .nan, height: 0, count: 6, anchor: 0)
         XCTAssertTrue(tiny.boardCardWidth.isFinite && tiny.boardCenter.y.isFinite)
         XCTAssertEqual(HoldEmPresentation.tableLayout(width: 390, height: 360, count: 0, anchor: nil).seatCenters, [])
+    }
+
+    // MARK: Stakes
+
+    func testStakesAreToldApartByMoreThanColour() {
+        XCTAssertEqual(HoldEmPresentation.chipValues, [500, 100, 25, 5])
+        let stakes = HoldEmPresentation.chipValues.map(HoldEmPresentation.Stake.init(value:))
+        XCTAssertEqual(stakes, [.chocolate, .biscuit, .cap, .button])
+        XCTAssertEqual(Set(stakes.map { "\($0.marking)" }).count, 4, "each stake has its own marking")
+        XCTAssertEqual(stakes.filter(\.isSquare), [.chocolate], "the chocolate is the one square piece")
+        XCTAssertEqual(HoldEmPresentation.Stake(value: 1), .button)
+        XCTAssertEqual(HoldEmPresentation.Stake(value: 1_000), .chocolate)
+    }
+
+    func testChipStacksGrowWithTheAmount() {
+        XCTAssertEqual(HoldEmPresentation.chipStack(0), [])
+        XCTAssertEqual(HoldEmPresentation.chipStack(10), [5])
+        XCTAssertEqual(HoldEmPresentation.chipStack(40), [25, 5])
+        XCTAssertEqual(HoldEmPresentation.chipStack(1_000), [500, 500, 500, 500])
+        XCTAssertEqual(HoldEmPresentation.chipStack(21_650).count, 5)
+        XCTAssertEqual(HoldEmPresentation.chipStack(3), [5], "odd change still shows a piece")
+        // The raise slider's stack: one piece at the minimum, six at all-in.
+        XCTAssertEqual(HoldEmPresentation.sliderStack(amount: 40, fraction: 0).count, 1)
+        XCTAssertEqual(HoldEmPresentation.sliderStack(amount: 1_000, fraction: 1).count, 6)
+        XCTAssertEqual(HoldEmPresentation.sliderStack(amount: 1_000, fraction: .nan).count, 1)
+    }
+
+    func testThePotBowlFillsWithThePot() {
+        XCTAssertEqual(HoldEmPresentation.potFill(0), 0)
+        XCTAssertEqual(HoldEmPresentation.potFill(15), 2)
+        var last = 0
+        for amount in [5, 30, 60, 150, 400, 1_000, 3_000, 10_000, 20_000, 100_000] {
+            let fill = HoldEmPresentation.potFill(amount)
+            XCTAssertGreaterThanOrEqual(fill, last, "\(amount)")
+            XCTAssertLessThanOrEqual(fill, 18)
+            last = fill
+        }
+        XCTAssertEqual(HoldEmPresentation.potFill(100_000), 18, "a full bowl")
+        // Bets still in front of the players are not in the bowl yet.
+        var seats = [seatView("a"), seatView("b")]
+        seats[0].betThisRound = 40
+        XCTAssertEqual(HoldEmPresentation.collected(pot: 100, seats: seats), 60)
+        XCTAssertEqual(HoldEmPresentation.collected(pot: 10, seats: seats), 0)
     }
 }

@@ -407,10 +407,10 @@ final class HoldEmSettingsTests: XCTestCase {
     func testChipStacksGrowWithTheAmount() {
         XCTAssertEqual(HoldEmPresentation.chipStack(0), [])
         XCTAssertEqual(HoldEmPresentation.chipStack(-5), [])
-        XCTAssertEqual(HoldEmPresentation.chipStack(3), [1])
+        XCTAssertEqual(HoldEmPresentation.chipStack(3), [5], "less than the smallest stake still shows a button")
         XCTAssertEqual(HoldEmPresentation.chipStack(20), [5, 5])
         XCTAssertEqual(HoldEmPresentation.chipStack(340), [100, 100, 100, 25])
-        XCTAssertEqual(HoldEmPresentation.chipStack(1_000_000), [1000, 1000, 1000, 1000, 1000])
+        XCTAssertEqual(HoldEmPresentation.chipStack(1_000_000), [500, 500, 500, 500, 500])
         var last = 0
         for amount in [1, 5, 10, 20, 50, 100, 400, 1000, 5000, 20_000] {
             let stack = HoldEmPresentation.chipStack(amount)
