@@ -276,7 +276,7 @@ public enum Sketch: GameDefinition {
         rules: """
         Each round one player picks a secret word from three and draws it. Everyone else guesses: shout it out on the call, or type it.
 
-        Said it out loud? The drawer taps your name ("They got it!"). Typed guesses are checked for you, spelling slips get a private "So close!", and wrong guesses show up for everyone to laugh at.
+        Said it out loud? The drawer taps your name. Typed guesses are checked for you, spelling slips get a private "So close", and wrong guesses show up for everyone to see.
 
         The faster you get it, the more you score, and harder words are worth a bonus. The drawer scores when people get it. After a while a letter or two of the word appears as a hint.
 

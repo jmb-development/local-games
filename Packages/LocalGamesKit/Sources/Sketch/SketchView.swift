@@ -13,47 +13,73 @@ extension Sketch: GameUI {
 }
 
 #if os(iOS)
-/// Root screen: timer and scores on top, the paper in the middle, and the drawer's tools or the guess field at the
-/// bottom. Keeps this phone's drawing pad (strokes show at once while they stream to the host).
+/// The drawer's pad in a plain (not observable) class. The finger adds points to it on every frame, and none of
+/// that may re-render the screen; `SketchView.revision` is bumped instead when the page it shows changes (a line
+/// ends, an undo, a clear, the host's copy arriving).
+@MainActor
+final class SketchPadBox {
+    var pad = SketchPad()
+}
+
+/// Root screen: whose turn and the clock on top, a sketch pad on the kitchen table in the middle, and the
+/// drawer's tray or the guess field at the bottom.
 struct SketchView: View {
     let context: GameViewContext<Sketch>
-    @State private var pad = SketchPad()
+    @State private var box = SketchPadBox()
+    /// Bumped whenever `box.pad` changes what the page shows.
+    @State private var revision = 0
+    @State private var ink: SketchInk = .black
+    @State private var brush: SketchBrush = .medium
+    @State private var erasing = false
     @State private var confirmingClear = false
     @State private var confirmingGiveUp = false
     /// Choice sent but not answered yet, keyed by the phase serial it was sent in.
     @State private var pendingChoice = PendingAction<Int>()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var view: Sketch.PublicView { context.publicView }
     private var me: Sketch.PrivateView { context.privateView }
     private var isDrawing: Bool { view.phase == .drawing && me.isDrawer }
     private var sheet: Sketch.Sheet { Sketch.Sheet(view, me) }
-    private var tint: Color { AppTheme.color(for: Sketch.info) }
 
     var body: some View {
+        let _ = revision
         GameScaffold {
             SketchTopBar(context: context)
         } table: {
             stage
                 .padding(.horizontal, AppTheme.Spacing.gutter)
-                .padding(.vertical, AppTheme.Spacing.xs)
+                .padding(.vertical, AppTheme.Spacing.s)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background { SketchTableBackground() }
         } hand: {
             bottom
         }
-        .animation(.smooth(duration: 0.35), value: view.phase)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: view.phase)
         .onChange(of: view.phaseSerial) { _, _ in
-            pad.reset()
+            box.pad.reset()
             pendingChoice.clear()
+            erasing = false
+            revision += 1
         }
-        .onChange(of: context.updateCount) { _, _ in pad.reconcile(with: sheet) }
+        .onChange(of: context.updateCount) { _, _ in
+            guard me.isDrawer else { return }
+            box.pad.reconcile(with: sheet)
+            revision += 1
+        }
         .onChange(of: context.lastError) { _, error in
-            if error != nil { pad.dropUnconfirmed(page: sheet) }
+            guard error != nil, me.isDrawer else { return }
+            box.pad.dropUnconfirmed(page: sheet)
+            revision += 1
         }
         .releasesPending($pendingChoice, error: context.lastError)
         .confirmationDialog("Clear the whole page?", isPresented: $confirmingClear, titleVisibility: .visible) {
             Button("Clear", role: .destructive) {
-                if pad.clear(page: sheet) { context.send(.clear) }
+                if box.pad.clear(page: sheet) {
+                    context.send(.clear)
+                    revision += 1
+                }
             }
         }
         .confirmationDialog("Give up and show the word?", isPresented: $confirmingGiveUp, titleVisibility: .visible) {
@@ -70,11 +96,11 @@ struct SketchView: View {
         switch view.phase {
         case .choosing:
             if me.isDrawer {
-                SketchChoiceStage(options: me.options, tint: tint, disabled: pendingChoice.isPending(at: view.phaseSerial)) { index in
+                SketchChoiceStage(options: me.options, disabled: pendingChoice.isPending(at: view.phaseSerial)) { index in
                     guard pendingChoice.begin(at: view.phaseSerial) else { return }
                     context.send(.choose(index))
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                .transition(.opacity)
             } else {
                 SketchWaitingStage(drawer: view.drawer.flatMap(context.player))
                     .transition(.opacity)
@@ -89,25 +115,29 @@ struct SketchView: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .transition(.opacity.combined(with: .scale(scale: 1.03)))
+            .transition(.opacity)
         }
     }
 
+    @ViewBuilder
     private var drawingStage: some View {
-        VStack(spacing: 8) {
-            SketchWordLine(view: view, me: me)
+        let page = self.sheet
+        VStack(spacing: AppTheme.Spacing.s) {
             if isDrawing {
-                SketchDrawingSurface(strokes: pad.strokes(sheet), canDraw: view.inkLeft > 0,
+                let shown = box.pad.strokes(page)
+                let current = box.pad.current
+                SketchDrawingSurface(strokes: shown.filter { $0.id != current },
+                                     ink: erasing ? .eraser : ink, brush: brush, canDraw: view.inkLeft > 0,
                                      onBegin: begin, onMove: move, onEnd: end)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("Your drawing"))
-                    .accessibilityValue(Text("\(pad.strokes(sheet).count) lines"))
+                    .accessibilityValue(Text("\(shown.count) lines"))
                     .accessibilityHint(Text("Draw with one finger. VoiceOver users can describe the word out loud instead."))
             } else {
-                SketchPaper(strokes: sheet.strokes)
+                SketchPaper(strokes: page.strokes, liveStrokeID: page.liveStrokeID)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(view.drawer.map { "\(context.name($0))'s drawing" } ?? "The drawing"))
-                    .accessibilityValue(Text("\(sheet.strokes.count) lines"))
+                    .accessibilityValue(Text("\(page.strokes.count) lines"))
             }
             SketchFeed(entries: view.feed, name: context.name)
         }
@@ -121,75 +151,139 @@ struct SketchView: View {
             SketchNextBar(context: context)
         } else if view.phase == .drawing {
             if me.isDrawer {
-                VStack(spacing: 10) {
-                    SketchToolbar(pad: $pad, inkLeft: view.inkLeft, canUndo: !pad.strokes(sheet).isEmpty,
+                VStack(spacing: AppTheme.Spacing.xs) {
+                    SketchToolbar(ink: $ink, brush: $brush, erasing: $erasing, inkLeft: view.inkLeft,
+                                  canUndo: !box.pad.strokes(sheet).isEmpty,
                                   onUndo: undo, onClear: { confirmingClear = true }, onGiveUp: { confirmingGiveUp = true })
                     SketchAwardRow(context: context)
                 }
-                .padding(AppTheme.Spacing.s)
-                .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+                .padding(10)
+                .cardSurface(radius: AppTheme.Radius.card)
                 .padding(.horizontal, AppTheme.Spacing.xs)
-                .padding(.bottom, 4)
-            } else if !me.hasSolved {
+                .padding(.top, AppTheme.Spacing.xs)
+                .padding(.bottom, AppTheme.Spacing.xxs)
+            } else if me.hasSolved {
+                SketchSolvedBar()
+                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+            } else {
                 SketchGuessBar(context: context)
+                    .transition(.opacity)
             }
         }
     }
 
     // MARK: Drawing
 
-    private func begin(_ point: SketchPoint) {
-        guard isDrawing, view.inkLeft > 0 else { return }
-        context.send(.ink(pad.begin(at: point, page: sheet, now: .now)))
+    private func begin(_ point: SketchPoint) -> Bool {
+        guard isDrawing, view.inkLeft > 0 else { return false }
+        box.pad.ink = ink
+        box.pad.brush = brush
+        box.pad.erasing = erasing
+        context.send(.ink(box.pad.begin(at: point, page: sheet, now: .now)))
+        return true
     }
 
     private func move(_ point: SketchPoint) {
-        for chunk in pad.move(to: point, now: .now) { context.send(.ink(chunk)) }
+        for chunk in box.pad.move(to: point, now: .now) { context.send(.ink(chunk)) }
     }
 
     private func end() {
-        for chunk in pad.end(now: .now) { context.send(.ink(chunk)) }
+        for chunk in box.pad.end(now: .now) { context.send(.ink(chunk)) }
+        revision += 1
     }
 
     private func undo() {
-        if let id = pad.undo(page: sheet) { context.send(.undo(strokeID: id)) }
+        if let id = box.pad.undo(page: sheet) {
+            context.send(.undo(strokeID: id))
+            revision += 1
+        }
     }
 }
 
 // MARK: - Top bar
 
-/// Round, status and timer, then every player's score.
+/// Whose turn it is and what to do, the clock, then every player's score.
 struct SketchTopBar: View {
     let context: GameViewContext<Sketch>
 
     var body: some View {
         let view = context.publicView
         let me = context.privateView
-        VStack(spacing: 6) {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(SketchPresentation.roundLabel(view))
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
-                    SwapText(SketchPresentation.status(view, me: context.me, isDrawer: me.isDrawer,
-                                                       hasSolved: me.hasSolved, name: context.name))
-                        .font(.headline)
-                        .lineLimit(2)
+        let myTurn = me.isDrawer && (view.phase == .choosing || view.phase == .drawing)
+        let mine = context.player(context.me)?.colorIndex ?? 0
+        let status = SketchPresentation.status(view, me: context.me, isDrawer: me.isDrawer,
+                                               hasSolved: me.hasSolved, name: context.name)
+        VStack(spacing: AppTheme.Spacing.xs) {
+            HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                    // While drawing, the plate holds the word (or its letter boxes) and the line above it says
+                    // what to do; otherwise the round number sits above the status.
+                    SwapText(view.phase == .drawing ? status : SketchPresentation.roundLabel(view))
+                        .textRole(.eyebrow)
+                        .lineLimit(1)
                         .minimumScaleFactor(0.8)
+                        .padding(.leading, AppTheme.Spacing.xxs)
+                    if view.phase == .drawing {
+                        SketchWordLine(view: view, me: me, tint: Color(buttonPaletteIndex: mine))
+                    } else {
+                        SketchStatusLine(text: status, systemImage: symbol(view, me), emphasised: myTurn,
+                                         tint: Color(buttonPaletteIndex: mine))
+                    }
                 }
-                .fontDesign(.rounded)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.updatesFrequently)
                 if view.phase != .gameOver {
                     SketchClock(secondsLeft: view.secondsLeft, total: view.phaseDuration, serial: view.phaseSerial)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, AppTheme.Spacing.gutter)
             SketchScoreRow(context: context)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        .padding(.top, 6)
+        .padding(.top, AppTheme.Spacing.xxs)
+        .padding(.bottom, AppTheme.Spacing.xs)
+    }
+
+    private func symbol(_ view: Sketch.PublicView, _ me: Sketch.PrivateView) -> String {
+        switch view.phase {
+        case .choosing: return me.isDrawer ? "hand.point.down.fill" : "hourglass"
+        case .drawing:
+            if me.isDrawer { return "pencil.tip" }
+            return me.hasSolved ? "checkmark.circle.fill" : "bubble.left.fill"
+        case .reveal: return "bubble.left.and.bubble.right.fill"
+        case .gameOver: return "flag.checkered"
+        }
+    }
+}
+
+/// The status on solid crockery: cream with ink, or painted in my deep colour when it is my turn to draw.
+struct SketchStatusLine: View {
+    let text: String
+    let systemImage: String
+    let emphasised: Bool
+    let tint: Color
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            Image(systemName: systemImage)
+                .symbolEffect(.bounce, value: emphasised)
+                .contentTransition(.symbolEffect(.replace))
+            SwapText(text)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .font(.headline)
+        .fontDesign(.rounded)
+        .foregroundStyle(emphasised ? Color.readableLabel(on: tint, in: environment) : AppTheme.Ink.primary)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.xs)
+        .frame(minHeight: 44)
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous), tint: emphasised ? tint : nil)
+        .animation(AppTheme.Motion.state, value: emphasised)
+        .sensoryFeedback(.impact(weight: .light), trigger: emphasised) { _, new in new }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }
 
@@ -204,72 +298,85 @@ struct SketchClock: View {
         TimelineView(.periodic(from: anchor, by: 0.25)) { timeline in
             let since = timeline.date.timeIntervalSince(anchor)
             let remaining = max(Double(secondsLeft) - 1, Double(secondsLeft) - since)
-            CountdownRing(remaining: max(0, remaining), total: Double(max(1, total)), size: 44,
-                          tint: AppTheme.color(for: Sketch.info))
+            CountdownRing(remaining: max(0, remaining), total: Double(max(1, total)), size: 48)
         }
         .onChange(of: secondsLeft) { _, _ in anchor = .now }
         .onChange(of: serial) { _, _ in anchor = .now }
     }
 }
 
-/// Every player's avatar and score; a pencil marks the drawer and a tick marks who has got it.
+/// Every player's avatar and score: the drawer has the butter ring and a pencil, whoever has got it a tick.
 struct SketchScoreRow: View {
     let context: GameViewContext<Sketch>
 
     var body: some View {
         let view = context.publicView
-        ScrollView(.horizontal) {
-            HStack(spacing: 12) {
-                ForEach(view.seats, id: \.self) { id in
-                    if let player = context.player(id) {
-                        chip(player, view: view)
-                    }
+        ViewThatFits(in: .horizontal) {
+            row(view).frame(maxWidth: .infinity)
+            ScrollView(.horizontal) { row(view) }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
+        }
+    }
+
+    private func row(_ view: Sketch.PublicView) -> some View {
+        HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
+            ForEach(view.seats, id: \.self) { id in
+                if let player = context.player(id) {
+                    chip(player, view: view)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 4)
-            .frame(minWidth: 0)
         }
-        .scrollIndicators(.hidden)
-        .scrollClipDisabled()
+        .padding(.horizontal, AppTheme.Spacing.gutter)
+        .padding(.vertical, AppTheme.Spacing.xxs)
     }
 
     private func chip(_ player: PlayerInfo, view: Sketch.PublicView) -> some View {
-        let isDrawer = view.drawer == player.id
+        let isDrawer = view.drawer == player.id && view.phase != .gameOver
         let solved = view.solved.contains(player.id)
         let departed = view.departed.contains(player.id)
         let score = view.scores[player.id] ?? 0
         return VStack(spacing: 2) {
-            PlayerAvatarView(player: player, size: 34, isHighlighted: isDrawer && view.phase != .gameOver)
+            PlayerAvatarView(player: player, size: 32, isHighlighted: isDrawer)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: 32)
                 .overlay(alignment: .topTrailing) {
-                    if isDrawer && view.phase != .gameOver {
-                        badge("pencil", Color(buttonPaletteIndex: 5))
+                    if isDrawer {
+                        badge("pencil", fill: AppTheme.Accent.butter, label: AppTheme.Label.onButter)
                     } else if solved {
-                        badge("checkmark", Color(buttonPaletteIndex: 2))
+                        badge("checkmark", fill: AppTheme.Accent.sage, label: AppTheme.Label.onSage)
                     }
                 }
+                .scaleEffect(isDrawer ? 1.06 : 1)
             Text(player.id == context.me ? "You" : player.name)
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(isDrawer ? .bold : .medium))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
                 .lineLimit(1)
-                .frame(maxWidth: 58)
+                .frame(maxWidth: 64)
             Text("\(score)")
-                .font(.caption2.weight(.bold))
-                .monospacedDigit()
+                .textRole(.badge)
+                .foregroundStyle(AppTheme.Ink.primary)
                 .contentTransition(.numericText(value: Double(score)))
+                .padding(.horizontal, AppTheme.Spacing.xs)
+                .padding(.vertical, 1)
+                .background(AppTheme.Surface.oat, in: .capsule)
+                .overlay { Capsule().strokeBorder(Color(adaptivePaletteIndex: player.colorIndex).opacity(0.55), lineWidth: 1) }
         }
-        .fontDesign(.rounded)
         .opacity(departed ? 0.4 : 1)
-        .animation(.snappy, value: score)
+        .animation(AppTheme.Motion.setDown, value: score)
+        .animation(AppTheme.Motion.setDown, value: solved)
+        .animation(AppTheme.Motion.state, value: isDrawer)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(label(player, isDrawer: isDrawer, solved: solved, departed: departed, score: score)))
     }
 
-    private func badge(_ symbol: String, _ color: Color) -> some View {
+    private func badge(_ symbol: String, fill: Color, label: Color) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 9, weight: .heavy))
-            .foregroundStyle(.readableLabel(on: color))
-            .frame(width: 16, height: 16)
-            .background(color, in: .circle)
+            .foregroundStyle(label)
+            .frame(width: 17, height: 17)
+            .background(fill, in: .circle)
+            .overlay { Circle().strokeBorder(AppTheme.Surface.card, lineWidth: 1.5) }
             .offset(x: 4, y: -4)
             .transition(.scale.combined(with: .opacity))
     }
@@ -283,247 +390,7 @@ struct SketchScoreRow: View {
     }
 }
 
-// MARK: - Stages
-
-/// The drawer's three words, easy to hard.
-struct SketchChoiceStage: View {
-    let options: [Sketch.WordOption]
-    let tint: Color
-    let disabled: Bool
-    let choose: (Int) -> Void
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "hand.draw.fill")
-                .font(.system(size: 56))
-                .foregroundStyle(tint)
-                .symbolEffect(.bounce, value: options.first?.word)
-                .padding(.top, 8)
-                .accessibilityHidden(true)
-            Text("Pick a word to draw. Only you can see these.")
-                .font(.body.weight(.medium))
-                .multilineTextAlignment(.center)
-                .fontDesign(.rounded)
-                .foregroundStyle(.secondary)
-            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                Button {
-                    choose(index)
-                } label: {
-                    VStack(spacing: 4) {
-                        Text(option.word.capitalized)
-                            .font(.title.weight(.heavy))
-                        Text(option.tier.bonus > 0 ? "\(option.tier.title): \(option.tier.bonus) bonus points" : option.tier.title)
-                            .font(.subheadline.weight(.semibold))
-                            .opacity(0.85)
-                    }
-                    .padding(.vertical, 10)
-                }
-                .buttonStyle(.bigPrimary(tint: tierColor(option.tier)))
-                .disabled(disabled)
-                .accessibilityLabel(Text("\(option.word), \(option.tier.title)"))
-            }
-        }
-        .frame(maxWidth: 420)
-        // Centered in the table (which is top-aligned for the canvas) rather than huddled under the header.
-        .frame(maxHeight: .infinity)
-        .padding(.bottom, 24)
-    }
-
-    private func tierColor(_ tier: SketchTier) -> Color {
-        switch tier {
-        case .easy: return Color(buttonPaletteIndex: 2)
-        case .medium: return Color(buttonPaletteIndex: 1)
-        case .hard: return Color(buttonPaletteIndex: 4)
-        }
-    }
-}
-
-/// Everyone else while the drawer picks.
-struct SketchWaitingStage: View {
-    let drawer: PlayerInfo?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Spacer(minLength: 12)
-            if let drawer {
-                PlayerAvatarView(player: drawer, size: 84, isHighlighted: true)
-            }
-            Image(systemName: "pencil.and.scribble")
-                .font(.system(size: 36))
-                .foregroundStyle(.secondary)
-                .symbolEffect(.wiggle, options: .repeat(.periodic(delay: 1.2)), isActive: !reduceMotion)
-                .accessibilityHidden(true)
-            Text("Get ready to guess!")
-                .font(.title3.bold())
-                .multilineTextAlignment(.center)
-            Text("Get ready to shout it out. \(drawer?.name ?? "The drawer") taps whoever says it first, or you can type a guess.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Spacer(minLength: 12)
-        }
-        .fontDesign(.rounded)
-        .padding(AppTheme.Spacing.l)
-        .frame(maxWidth: .infinity)
-        .background(tint.opacity(0.10), in: .rect(cornerRadius: AppTheme.Radius.card))
-    }
-
-    private var tint: Color { drawer.map { Color(player: $0) } ?? AppTheme.color(for: Sketch.info) }
-}
-
-/// Above the paper: the drawer's word, the word for someone who has got it, or blanks with hints.
-struct SketchWordLine: View {
-    let view: Sketch.PublicView
-    let me: Sketch.PrivateView
-
-    var body: some View {
-        Group {
-            if let word = me.word {
-                HStack(spacing: 6) {
-                    Text(me.isDrawer ? "Draw:" : "Got it:")
-                        .foregroundStyle(.secondary)
-                    Text(word.uppercased())
-                        .fontWeight(.heavy)
-                        .tracking(1.5)
-                }
-                .accessibilityElement(children: .combine)
-            } else if let pattern = view.pattern {
-                Text(SketchPresentation.spacedPattern(pattern))
-                    .font(.title3.monospaced().weight(.bold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
-                    .accessibilityLabel(Text(SketchPresentation.spokenPattern(pattern)))
-            }
-        }
-        .font(.title3)
-        .fontDesign(.rounded)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
-        .animation(.snappy, value: view.pattern)
-    }
-}
-
-/// The latest guesses and who got it, newest first.
-struct SketchFeed: View {
-    let entries: [Sketch.FeedEntry]
-    let name: (PlayerID) -> String
-
-    var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(entries.reversed()) { entry in
-                    Text(SketchPresentation.feedLine(entry, name: name))
-                        .font(.footnote.weight(.semibold))
-                        .fontDesign(.rounded)
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(color(entry.kind).opacity(0.18), in: .capsule)
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-            }
-            .padding(.horizontal, 2)
-        }
-        .scrollIndicators(.hidden)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(minHeight: 30)
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .animation(.snappy, value: entries.last?.serial)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(entries.isEmpty ? "No guesses yet" : entries.reversed().map { SketchPresentation.feedLine($0, name: name) }.joined(separator: ". ")))
-    }
-
-    private func color(_ kind: Sketch.FeedKind) -> Color {
-        switch kind {
-        case .guess: return .secondary
-        case .close: return Color(paletteIndex: 3)
-        case .correct, .award: return Color(paletteIndex: 2)
-        case .revoke: return Color(paletteIndex: 0)
-        }
-    }
-}
-
-/// The word, the drawing and the points of the round that just ended. The word lands first with a little pop
-/// (the moment everyone reacts on the call), then the drawing, then who scored.
-struct SketchRevealStage: View {
-    let context: GameViewContext<Sketch>
-    @State private var step = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let view = context.publicView
-        VStack(spacing: AppTheme.Spacing.s) {
-            if let summary = view.summary {
-                VStack(spacing: 2) {
-                    Text("\(context.name(summary.drawer)) drew")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text(summary.word.uppercased())
-                        .font(.largeTitle.weight(.heavy))
-                        .minimumScaleFactor(0.5)
-                        .lineLimit(1)
-                        .scaleEffect(step >= 1 || reduceMotion ? 1 : 0.6)
-                        .opacity(step >= 1 ? 1 : 0)
-                    if let note = summary.note {
-                        Text(note)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .fontDesign(.rounded)
-                .accessibilityElement(children: .combine)
-                SketchPaper(strokes: Sketch.Sheet(view, context.privateView).strokes)
-                    .frame(maxWidth: 260)
-                    .accessibilityLabel(Text("The finished drawing"))
-                let lines = SketchPresentation.revealLines(summary, name: context.name)
-                Group {
-                    if lines.isEmpty {
-                        Text("Nobody got it this time")
-                            .font(.headline)
-                            .fontDesign(.rounded)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        VStack(spacing: AppTheme.Spacing.xs) {
-                            ForEach(lines, id: \.player) { line in
-                                HStack(spacing: 10) {
-                                    if let player = context.player(line.player) {
-                                        PlayerAvatarView(player: player, size: 26)
-                                    }
-                                    Text(context.name(line.player)).fontWeight(.semibold)
-                                    Text(line.text).foregroundStyle(.secondary)
-                                    Spacer()
-                                    Text("+\(line.points)").fontWeight(.heavy).monospacedDigit()
-                                }
-                                .font(.subheadline)
-                                .fontDesign(.rounded)
-                                .accessibilityElement(children: .combine)
-                            }
-                        }
-                        .padding(AppTheme.Spacing.s)
-                        .background(AppTheme.color(for: Sketch.info).opacity(0.10),
-                                    in: .rect(cornerRadius: AppTheme.Radius.card))
-                    }
-                }
-                .opacity(step >= 2 ? 1 : 0)
-                .offset(y: step >= 2 || reduceMotion ? 0 : 12)
-            } else {
-                Text(view.phase == .gameOver ? "Game over" : "Round over")
-                    .font(.title2.bold())
-                    .fontDesign(.rounded)
-            }
-        }
-        .sensoryFeedback(.impact(weight: .medium), trigger: step) { _, new in new == 1 }
-        .task(id: view.phaseSerial) {
-            step = 0
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.6)) { step = 1 }
-            if !reduceMotion { try? await Task.sleep(for: .milliseconds(450)) }
-            guard !Task.isCancelled else { return }
-            withAnimation(.snappy) { step = 2 }
-        }
-    }
-}
+// MARK: - Bottom panels
 
 /// Next, pinned to the bottom during the reveal; once tapped it names who the table is waiting for.
 struct SketchNextBar: View {
@@ -542,17 +409,16 @@ struct SketchNextBar: View {
                 Label("Next", systemImage: "arrow.right")
             }
         }
-        .buttonStyle(.bigPrimary(tint: AppTheme.buttonColor(for: Sketch.info)))
+        .buttonStyle(.bigPrimary)
         .disabled(done)
         .accessibilityHint(Text("The next round starts when everyone is ready"))
         .padding(.horizontal, AppTheme.Spacing.gutter)
-        .padding(.bottom, 4)
+        .padding(.top, AppTheme.Spacing.xs)
+        .padding(.bottom, AppTheme.Spacing.xxs)
     }
 }
 
-// MARK: - Bottom panels
-
-/// The drawer's "They got it!" buttons: tap whoever said the word on the call; tap again to take it back.
+/// The drawer's "they said it" buttons: tap whoever said the word on the call; tap again to take it back.
 struct SketchAwardRow: View {
     let context: GameViewContext<Sketch>
     @State private var revoking: PlayerID?
@@ -560,13 +426,13 @@ struct SketchAwardRow: View {
     var body: some View {
         let view = context.publicView
         let guessers = view.seats.filter { $0 != view.drawer && !view.departed.contains($0) }
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Someone said it? Tap their name")
-                .font(.caption.weight(.bold))
-                .fontDesign(.rounded)
-                .foregroundStyle(.secondary)
+        HStack(spacing: AppTheme.Spacing.xs) {
+            Text("Said it")
+                .textRole(.eyebrow)
+                .fixedSize()
+                .accessibilityHidden(true)
             ScrollView(.horizontal) {
-                HStack(spacing: 8) {
+                HStack(spacing: AppTheme.Spacing.xs) {
                     ForEach(guessers, id: \.self) { id in
                         let solved = view.solved.contains(id)
                         Button {
@@ -574,22 +440,31 @@ struct SketchAwardRow: View {
                         } label: {
                             HStack(spacing: 6) {
                                 if let player = context.player(id) {
-                                    PlayerAvatarView(player: player, size: 26)
+                                    PlayerAvatarView(player: player, size: 28)
                                 }
                                 Text(context.name(id))
                                     .lineLimit(1)
                                 if solved {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(Color(paletteIndex: 2))
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.heavy))
+                                        .transition(.scale.combined(with: .opacity))
                                 }
                             }
                             .font(.subheadline.weight(.semibold))
                             .fontDesign(.rounded)
+                            .foregroundStyle(solved ? AppTheme.Label.onSage : AppTheme.Ink.primary)
+                            .padding(.leading, AppTheme.Spacing.xxs)
+                            .padding(.trailing, AppTheme.Spacing.s)
+                            .frame(minHeight: 40)
+                            .background(solved ? AppTheme.Accent.sage : AppTheme.Surface.oat, in: .capsule)
                             .padding(.vertical, 2)
+                            .contentShape(.capsule)
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.pressable)
+                        .animation(AppTheme.Motion.setDown, value: solved)
                         .accessibilityLabel(Text(solved ? "\(context.name(id)) got it" : "\(context.name(id)) said it"))
-                        .accessibilityHint(Text(solved ? "Double tap to take the point back" : "Double tap to give them the point"))
+                        .accessibilityHint(Text(solved ? "Double tap to take the point back"
+                                                : "Someone said the word out loud? Double tap to give them the point"))
                     }
                 }
             }
@@ -607,7 +482,33 @@ struct SketchAwardRow: View {
     }
 }
 
-/// The guess field, with a private "So close!" when a typed guess is nearly right.
+/// After I got the word: a sage note in place of the guess field.
+struct SketchSolvedBar: View {
+    @State private var landed = false
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            Image(systemName: "checkmark.circle.fill")
+                .symbolEffect(.bounce, value: landed)
+            Text("You got it. Watch the others guess.")
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+        }
+        .font(.headline)
+        .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Label.onSage)
+        .padding(.horizontal, AppTheme.Spacing.l)
+        .frame(maxWidth: .infinity, minHeight: 52)
+        .hudSolid(in: Capsule(), tint: AppTheme.Accent.sage)
+        .padding(.horizontal, AppTheme.Spacing.gutter)
+        .padding(.top, AppTheme.Spacing.xs)
+        .padding(.bottom, AppTheme.Spacing.xxs)
+        .onAppear { landed = true }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The guess field, with a private "So close" when a typed guess is nearly right.
 struct SketchGuessBar: View {
     let context: GameViewContext<Sketch>
     @State private var text = ""
@@ -615,47 +516,62 @@ struct SketchGuessBar: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(spacing: 6) {
+        let canSend = !GuessMatcher.normalise(text).isEmpty
+        HStack(spacing: AppTheme.Spacing.xs) {
+            TextField("Type a guess, or say it out loud", text: $text)
+                .focused($focused)
+                .submitLabel(.send)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .font(.body.weight(.medium))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .padding(.horizontal, AppTheme.Spacing.m)
+                .frame(minHeight: 50)
+                .background(AppTheme.Surface.card, in: .capsule)
+                .overlay {
+                    Capsule().strokeBorder(focused ? AppTheme.Accent.terracotta : AppTheme.Line.hairline,
+                                           lineWidth: focused ? AppTheme.Stroke.selected : AppTheme.Stroke.hairline)
+                }
+                .elevation(.resting)
+                .onSubmit(send)
+                .onChange(of: text) { _, new in
+                    if new.count > Sketch.Rules.guessLength { text = String(new.prefix(Sketch.Rules.guessLength)) }
+                }
+            Button(action: send) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(canSend ? AppTheme.Label.onTerracotta : AppTheme.Ink.tertiary)
+                    .frame(width: 50, height: 50)
+                    .background(canSend ? AppTheme.Accent.terracotta : AppTheme.Surface.oat, in: .circle)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.pressable)
+            .disabled(!canSend)
+            .accessibilityLabel(Text("Send guess"))
+        }
+        // The answer to a typed guess floats just above the field, over the table, so the paper never jumps.
+        .overlay(alignment: .top) {
             if let bubble {
+                let close = bubble.match == .close
                 Text(SketchPresentation.feedbackText(bubble.match))
                     .font(.subheadline.weight(.bold))
                     .fontDesign(.rounded)
-                    .foregroundStyle(bubble.match == .close ? Color.black : Color.primary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(bubble.match == .close ? Color(paletteIndex: 3) : Color.secondary.opacity(0.18), in: .capsule)
-                    .transition(.scale.combined(with: .opacity))
+                    .foregroundStyle(close ? AppTheme.Label.onButter : AppTheme.Ink.primary)
+                    .padding(.horizontal, AppTheme.Spacing.m)
+                    .frame(minHeight: 32)
+                    .hudSolid(in: Capsule(), tint: close ? AppTheme.Accent.butter : nil)
+                    .offset(y: -42)
+                    .transition(.scale(scale: 0.85, anchor: .bottom).combined(with: .opacity))
                     .accessibilityAddTraits(.updatesFrequently)
             }
-            HStack(spacing: 8) {
-                TextField("Type a guess, or just say it", text: $text)
-                    .focused($focused)
-                    .submitLabel(.send)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .font(.body.weight(.medium))
-                    .fontDesign(.rounded)
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 48)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .onSubmit(send)
-                    .onChange(of: text) { _, new in
-                        if new.count > Sketch.Rules.guessLength { text = String(new.prefix(Sketch.Rules.guessLength)) }
-                    }
-                Button(action: send) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 18, weight: .bold))
-                        .frame(width: 32, height: 32)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(AppTheme.color(for: Sketch.info))
-                .disabled(GuessMatcher.normalise(text).isEmpty)
-                .accessibilityLabel(Text("Send guess"))
-            }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .padding(.top, AppTheme.Spacing.xs)
         .padding(.bottom, 6)
-        .animation(.snappy, value: bubble)
+        .animation(AppTheme.Motion.setDown, value: bubble)
+        .animation(AppTheme.Motion.state, value: canSend)
+        .animation(AppTheme.Motion.state, value: focused)
         .onChange(of: context.privateView.feedback) { _, new in
             if let new, new.match != .correct { bubble = new }
         }

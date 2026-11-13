@@ -3,9 +3,12 @@ import SwiftUI
 import GameCore
 import AppUI
 
+// The stages on the kitchen table in the middle of the Who Said It? screen. Text never sits on the wood: it is
+// on an index card or a cream plate.
+
 // MARK: - Pack vote
 
-/// Four big pack tiles; each shows who has voted for it.
+/// Four pack tiles; each shows who has voted for it.
 struct PackVoteStage: View {
     let context: GameViewContext<WhoSaidIt>
     let isSending: Bool
@@ -14,28 +17,42 @@ struct PackVoteStage: View {
     var body: some View {
         let view = context.publicView
         let mine = context.privateView.packVote
-        VStack(spacing: 14) {
-            Text("What kind of questions tonight?")
-                .font(.title3.weight(.bold))
-                .fontDesign(.rounded)
-                .multilineTextAlignment(.center)
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+        let myColor = context.player(context.me)?.colorIndex ?? 0
+        VStack(spacing: AppTheme.Spacing.m) {
+            WhoPlate {
+                VStack(spacing: AppTheme.Spacing.xxs) {
+                    Text("What kind of questions tonight?")
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .multilineTextAlignment(.center)
+                    Text("Most votes wins. A tie goes to the milder pack.")
+                        .textRole(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: AppTheme.Spacing.s),
+                                GridItem(.flexible(), spacing: AppTheme.Spacing.s)],
+                      spacing: AppTheme.Spacing.s) {
                 ForEach(WhoSaidIt.Pack.allCases, id: \.self) { pack in
                     let voters = view.packVotes.filter { $0.pack == pack }.compactMap { context.player($0.player) }
                     Button {
                         onVote(pack)
                     } label: {
-                        PackTile(pack: pack, voters: voters, isSelected: mine == pack)
+                        PackTile(pack: pack, voters: voters, isSelected: mine == pack, selectionColor: Color(buttonPaletteIndex: myColor))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.pressable)
                     .disabled(isSending || !context.privateView.isPlaying)
                     .accessibilityLabel(Text(accessibility(pack, voters: voters)))
                     .accessibilityAddTraits(mine == pack ? AccessibilityTraits.isSelected : AccessibilityTraits())
                 }
             }
             .sensoryFeedback(.selection, trigger: mine)
-            ProgressPill(text: WhoSaidIt.progressText(view))
+            DoneRow(players: activePlayers, done: view.done, text: WhoSaidIt.progressText(view))
         }
+    }
+
+    private var activePlayers: [PlayerInfo] {
+        context.players.filter { context.publicView.active.contains($0.id) }
     }
 
     private func accessibility(_ pack: WhoSaidIt.Pack, voters: [PlayerInfo]) -> String {
@@ -49,56 +66,47 @@ private struct PackTile: View {
     let pack: WhoSaidIt.Pack
     let voters: [PlayerInfo]
     let isSelected: Bool
+    let selectionColor: Color
 
     var body: some View {
-        let tint = Color(paletteIndex: tintIndex)
-        VStack(spacing: 6) {
-            Image(systemName: pack.symbol)
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(tint)
+        VStack(spacing: AppTheme.Spacing.xs) {
+            SaucerTile(systemImage: pack.symbol,
+                       tint: pack == .spicy ? AppTheme.Accent.tomato : AppTheme.color(for: WhoSaidIt.info), size: 48)
                 .symbolEffect(.bounce, value: isSelected)
-                .frame(height: 36)
             Text(pack.title)
-                .font(.headline)
-                .fontDesign(.rounded)
+                .textRole(.cardTitle)
+                .foregroundStyle(AppTheme.Ink.primary)
             Text(pack.blurb)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
             HStack(spacing: -6) {
-                ForEach(voters.prefix(6)) { PlayerAvatarView(player: $0, size: 22) }
+                ForEach(voters.prefix(6)) { voter in
+                    PlayerAvatarView(player: voter, size: 24)
+                        .overlay { Circle().strokeBorder(AppTheme.Surface.card, lineWidth: 1.5) }
+                        .transition(.scale(scale: 0.4).combined(with: .opacity))
+                }
             }
-            .frame(height: 24)
+            .frame(height: 26)
         }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity, minHeight: 150)
-        .background(isSelected ? tint.opacity(0.25) : Color.primary.opacity(0.06), in: .rect(cornerRadius: AppTheme.Radius.card))
-        .overlay {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
-                .strokeBorder(isSelected ? tint : Color.primary.opacity(0.08), lineWidth: isSelected ? 3 : 1)
-        }
-        .scaleEffect(isSelected ? 1.03 : 1)
-        .animation(.snappy, value: isSelected)
-        .animation(.snappy, value: voters.map(\.id))
-        .contentShape(.rect(cornerRadius: AppTheme.Radius.card))
-    }
-
-    private var tintIndex: Int {
-        switch pack {
-        case .catchUp: return 1
-        case .family: return 2
-        case .spicy: return 0
-        case .mix: return 4
-        }
+        .padding(.vertical, AppTheme.Spacing.s)
+        .padding(.horizontal, AppTheme.Spacing.xs)
+        .frame(maxWidth: .infinity, minHeight: 168)
+        .cardSurface(radius: AppTheme.Radius.tile, raised: isSelected)
+        .selectionOutline(isSelected ? selectionColor : nil, radius: AppTheme.Radius.tile)
+        .offset(y: isSelected ? -3 : 0)
+        .animation(AppTheme.Motion.setDown, value: isSelected)
+        .animation(AppTheme.Motion.setDown, value: voters.map(\.id))
+        .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
     }
 }
 
 // MARK: - Writing
 
-/// The prompt, big, and how the room is doing. The answer box itself lives in the bottom zone.
+/// The prompt on an index card, the answer once it is in, and who the table is still waiting for. The answer box
+/// itself lives in the bottom zone.
 struct WritingStage: View {
     let context: GameViewContext<WhoSaidIt>
     let compact: Bool
@@ -106,385 +114,405 @@ struct WritingStage: View {
     var body: some View {
         let view = context.publicView
         let me = context.privateView
-        VStack(spacing: 14) {
+        VStack(spacing: AppTheme.Spacing.m) {
             PromptCard(prompt: view.prompt ?? "", pack: view.pack, compact: compact)
             if !compact {
                 if let answer = me.myAnswer {
-                    QuoteCard(text: answer, caption: "Your answer (only you can see this)", tint: Color(paletteIndex: 1))
-                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    IndexCard(header: "Your answer, only you can see it", headerSymbol: "lock.fill", tilt: 1.2) {
+                        QuotedAnswer(text: answer)
+                    }
+                    .transition(.asymmetric(insertion: .offset(y: 40).combined(with: .opacity), removal: .opacity))
                 } else if me.passed {
-                    Label("You're sitting this one out. You'll still guess.", systemImage: "forward.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .fontDesign(.rounded)
-                        .foregroundStyle(.secondary)
+                    WhoPlate {
+                        Label("You're sitting this one out. You'll still guess.", systemImage: "forward.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .fontDesign(.rounded)
+                            .foregroundStyle(AppTheme.Ink.secondary)
+                    }
                 }
-                ProgressPill(text: WhoSaidIt.progressText(view))
+                DoneRow(players: context.players.filter { view.active.contains($0.id) }, done: view.done,
+                        text: WhoSaidIt.progressText(view))
             }
         }
-        .animation(.snappy, value: me.myAnswer)
+        .animation(AppTheme.Motion.setDown, value: me.myAnswer)
     }
 }
 
-/// The round's prompt on a glass card.
+/// The round's prompt on an index card. Compact while typing on a small phone.
 struct PromptCard: View {
     let prompt: String
     let pack: WhoSaidIt.Pack?
     var compact = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let pack, !compact {
-                Label(pack.title, systemImage: pack.symbol)
-                    .font(.caption.weight(.bold))
-                    .fontDesign(.rounded)
-                    .foregroundStyle(.secondary)
-            }
+        IndexCard(header: pack.map { "\($0.title) prompt" }, headerSymbol: pack?.symbol, tilt: compact ? 0 : -0.8) {
             Text(prompt)
-                .font(compact ? .headline : .title2.weight(.bold))
-                .fontDesign(.rounded)
+                .font(compact ? .headline.weight(.bold) : .system(.title2, design: .serif).weight(.semibold))
+                .fontDesign(compact ? .rounded : .serif)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .minimumScaleFactor(0.8)
         }
-        .padding(compact ? AppTheme.Spacing.s : AppTheme.Spacing.l)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(paletteIndex: WhoSaidIt.phaseAccent(.writing)).opacity(0.12),
-                    in: .rect(cornerRadius: AppTheme.Radius.card))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("Prompt: \(prompt)"))
     }
 }
 
-/// An answer in big quote marks.
-struct QuoteCard: View {
-    let text: String
-    let caption: String?
-    let tint: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: "quote.opening")
-                .font(.title2.weight(.bold))
-                .foregroundStyle(tint)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.title3.weight(.semibold))
-                .fontDesign(.serif)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            if let caption {
-                Text(caption)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(AppTheme.Spacing.l)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(tint.opacity(0.12), in: .rect(cornerRadius: AppTheme.Radius.card))
-        .overlay {
-            RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
-                .strokeBorder(tint.opacity(0.35), lineWidth: 1.5)
-        }
-    }
-}
-
 // MARK: - Guessing
 
-/// The anonymous answer and a tile for everyone who could have written it.
+/// The anonymous answer on an index card, dealt onto the table, and a tile for everyone who could have written it.
 struct GuessingStage: View {
     let context: GameViewContext<WhoSaidIt>
     let pendingGuess: PlayerID?
     let onGuess: (PlayerID) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let view = context.publicView
         let me = context.privateView
         let selected = pendingGuess ?? me.myGuess
         let candidates = context.players.filter { view.active.contains($0.id) && $0.id != context.me }
-        VStack(spacing: 14) {
-            if let prompt = view.prompt {
-                Text(prompt)
-                    .font(.subheadline.weight(.semibold))
-                    .fontDesign(.rounded)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(spacing: AppTheme.Spacing.m) {
+            IndexCard(header: view.prompt, tilt: reduceMotion ? 0 : (view.answerNumber % 2 == 0 ? 0.9 : -0.9)) {
+                QuotedAnswer(text: view.answerText ?? "")
             }
-            QuoteCard(text: view.answerText ?? "", caption: nil, tint: Color(paletteIndex: 5))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(WhoSaidIt.answerAccessibilityLabel(view)))
-                .id(view.phaseSerial)
-                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
-            if me.isMyAnswer {
-                Label("This one's yours. Tap someone anyway so nobody can tell.", systemImage: "theatermasks.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .fontDesign(.rounded)
-                    .padding(.horizontal, AppTheme.Spacing.m)
-                    .padding(.vertical, AppTheme.Spacing.s)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(paletteIndex: 4).opacity(0.16), in: .rect(cornerRadius: AppTheme.Radius.card))
-            }
-            Text(me.isMyAnswer ? "Pick a decoy" : "Tap who you think wrote it")
-                .font(.headline)
-                .fontDesign(.rounded)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(WhoSaidIt.answerAccessibilityLabel(view)))
+            .id(view.phaseSerial)
+            .transition(reduceMotion ? AnyTransition.opacity
+                        : .asymmetric(insertion: .offset(x: 60, y: -10).combined(with: .opacity),
+                                      removal: .offset(x: -60).combined(with: .opacity)))
+            WhoPlate(padding: AppTheme.Spacing.s) {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                    if me.isMyAnswer {
+                        Label("This one's yours. Tap someone anyway so nobody can tell.", systemImage: "theatermasks.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .fontDesign(.rounded)
+                            .foregroundStyle(AppTheme.Ink.secondary)
+                    }
+                    Text(me.isMyAnswer ? "Pick a decoy" : "Who wrote it?")
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                    GuessGrid(players: candidates, selected: selected, enabled: me.isPlaying, onPick: onGuess)
+                }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            GuessGrid(players: candidates, selected: selected, enabled: me.isPlaying,
-                      tint: Color(paletteIndex: WhoSaidIt.phaseAccent(.guessing)), onPick: onGuess)
-            ProgressPill(text: "\(view.done.count) of \(view.active.count) guessed")
+            }
+            DoneRow(players: context.players.filter { view.active.contains($0.id) }, done: view.done,
+                    text: "\(view.done.count) of \(view.active.count) guessed")
         }
-        .animation(.snappy, value: view.phaseSerial)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: view.phaseSerial)
     }
 }
 
-/// Big tappable player tiles.
+/// Big tappable player tiles: the one I picked lifts, gets a tick and an outline in that player's colour.
 struct GuessGrid: View {
     let players: [PlayerInfo]
     let selected: PlayerID?
     let enabled: Bool
-    let tint: Color
     let onPick: (PlayerID) -> Void
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: AppTheme.Spacing.xs)], spacing: AppTheme.Spacing.xs) {
             ForEach(players) { player in
                 let isSelected = player.id == selected
                 Button {
                     onPick(player.id)
                 } label: {
                     VStack(spacing: 6) {
-                        PlayerAvatarView(player: player, size: 52, isHighlighted: isSelected)
+                        PlayerAvatarView(player: player, size: 50)
+                            .playerMark(colorIndex: player.colorIndex, avatarSize: 50)
                         Text(player.name)
                             .font(.subheadline.weight(.bold))
                             .fontDesign(.rounded)
+                            .foregroundStyle(AppTheme.Ink.primary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                     }
-                    .padding(.vertical, 12)
+                    .padding(.vertical, AppTheme.Spacing.s)
                     .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: 104)
-                    .background(isSelected ? tint.opacity(0.28) : Color.primary.opacity(0.07), in: .rect(cornerRadius: AppTheme.Radius.card))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
-                            .strokeBorder(isSelected ? tint : Color.primary.opacity(0.08), lineWidth: isSelected ? 3 : 1)
+                    .frame(maxWidth: .infinity, minHeight: 100)
+                    .background(isSelected ? AppTheme.Surface.raised : AppTheme.Surface.oat,
+                                in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+                    .selectionOutline(isSelected ? Color(buttonPaletteIndex: player.colorIndex) : nil, radius: AppTheme.Radius.tile)
+                    .overlay(alignment: .topTrailing) {
+                        if isSelected {
+                            Image(systemName: "checkmark")
+                                .font(.caption.weight(.heavy))
+                                .foregroundStyle(AppTheme.Label.onSage)
+                                .frame(width: 22, height: 22)
+                                .background(AppTheme.Accent.sage, in: .circle)
+                                .padding(6)
+                                .transition(.scale.combined(with: .opacity))
+                        }
                     }
-                    .scaleEffect(isSelected ? 1.04 : 1)
-                    .contentShape(.rect(cornerRadius: AppTheme.Radius.card))
+                    .elevation(isSelected ? .contact : .resting)
+                    .offset(y: isSelected ? -3 : 0)
+                    .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.pressable)
                 .disabled(!enabled)
                 .accessibilityLabel(Text(player.name))
                 .accessibilityHint(Text("Guess that \(player.name) wrote it"))
                 .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : AccessibilityTraits())
             }
         }
-        .animation(.snappy, value: selected)
+        .animation(AppTheme.Motion.hop, value: selected)
     }
 }
 
 // MARK: - Reveal
 
-/// The talk-about-it moment: a short drumroll, then the writer pops in with how everyone guessed.
+/// The talk-about-it moment. First everyone's picks land on the players they picked, so the table sees how the
+/// guessing went; then the writer's tile lifts with a butter outline and "Wrote it", the rest fade back, and the
+/// headline, points and a question to talk about follow.
 struct RevealStage: View {
     let context: GameViewContext<WhoSaidIt>
-    @State private var shown = false
+    /// 0: picks landing, 1: writer shown, 2: talk.
+    @State private var step = 0
     @State private var confettiSeed: UInt64 = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let view = context.publicView
-        VStack(spacing: 14) {
+        VStack(spacing: AppTheme.Spacing.m) {
             if let reveal = view.reveal {
-                QuoteCard(text: reveal.text, caption: view.prompt, tint: Color(paletteIndex: 5))
-                writerCard(reveal)
-                if shown {
-                    GuessList(context: context, reveal: reveal)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    Label(WhoSaidIt.talkingPoint(reveal, name: context.name), systemImage: "bubble.left.and.bubble.right.fill")
-                        .font(.subheadline.weight(.semibold))
-                        .fontDesign(.rounded)
-                        .padding(.horizontal, AppTheme.Spacing.m)
-                        .padding(.vertical, AppTheme.Spacing.s)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: AppTheme.Radius.card))
-                        .transition(.opacity)
+                IndexCard(header: view.prompt, tilt: reduceMotion ? 0 : -0.6) {
+                    QuotedAnswer(text: reveal.text)
+                }
+                .accessibilityElement(children: .combine)
+                WhoPlate(padding: AppTheme.Spacing.m) {
+                    VStack(spacing: AppTheme.Spacing.s) {
+                        SwapText(step >= 1 ? WhoSaidIt.revealHeadline(reveal) : "Who wrote it?")
+                            .font(.title3.weight(.heavy))
+                            .fontDesign(.rounded)
+                            .foregroundStyle(AppTheme.Ink.primary)
+                            .multilineTextAlignment(.center)
+                        tally(reveal, view: view)
+                        if step >= 2 {
+                            Text(WhoSaidIt.authorLine(reveal, name: context.name))
+                                .font(.headline)
+                                .fontDesign(.rounded)
+                                .foregroundStyle(AppTheme.Ink.primary)
+                                .multilineTextAlignment(.center)
+                                .transition(.opacity.combined(with: .offset(y: AppTheme.Motion.entranceRise)))
+                            if !reveal.missed.isEmpty {
+                                Text("No guess: " + reveal.missed.map { context.name($0) }.joined(separator: ", "))
+                                    .font(.caption)
+                                    .foregroundStyle(AppTheme.Ink.secondary)
+                                    .transition(.opacity)
+                            }
+                        }
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(step >= 1 ? accessibility(reveal) : "Revealing who wrote it"))
+                if step >= 2 {
+                    WhoPlate(padding: AppTheme.Spacing.m) {
+                        Label(WhoSaidIt.talkingPoint(reveal, name: context.name), systemImage: "bubble.left.and.bubble.right.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .fontDesign(.rounded)
+                            .foregroundStyle(AppTheme.Ink.primary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .transition(.opacity.combined(with: .offset(y: AppTheme.Motion.entranceRise)))
                 }
             }
         }
         .overlay {
-            if confettiSeed != 0 { ConfettiView(count: 90, seed: confettiSeed).id(confettiSeed) }
+            if confettiSeed != 0, let reveal = view.reveal {
+                let author = context.player(reveal.author)
+                ConfettiView(count: 48, seed: confettiSeed,
+                             colors: [author.map { Color(paletteIndex: $0.colorIndex) } ?? AppTheme.Accent.terracotta,
+                                      AppTheme.Accent.butter, KitchenPalette.chalk.color])
+                    .id(confettiSeed)
+            }
         }
+        .sensoryFeedback(.impact(weight: .light), trigger: step) { _, new in new == 1 }
         .task(id: view.phaseSerial) {
-            shown = false
             confettiSeed = 0
-            if !reduceMotion { try? await Task.sleep(for: .milliseconds(1100)) }
+            if reduceMotion {
+                step = 2
+                return
+            }
+            step = 0
+            // Long enough for every pick to land and for the table to say "who was it?" on the call.
+            try? await Task.sleep(for: .milliseconds(1300))
             guard !Task.isCancelled else { return }
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { shown = true }
+            withAnimation(AppTheme.Motion.setDown) { step = 1 }
             if let reveal = context.publicView.reveal, reveal.fooledCount >= 2 || reveal.correctGuessers.count >= 2 {
                 confettiSeed = UInt64(truncatingIfNeeded: context.publicView.phaseSerial) &+ 1
             }
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            withAnimation(AppTheme.Motion.setDown) { step = 2 }
         }
     }
 
-    @ViewBuilder
-    private func writerCard(_ reveal: WhoSaidIt.Reveal) -> some View {
-        let author = context.player(reveal.author)
-        VStack(spacing: 8) {
-            SwapText(shown ? WhoSaidIt.revealHeadline(reveal) : "And it was written by\u{2026}")
-                .font(.title3.weight(.heavy))
-                .fontDesign(.rounded)
-                .multilineTextAlignment(.center)
-            ZStack {
-                Circle()
-                    .fill(Color.primary.opacity(0.08))
-                    .frame(width: 84, height: 84)
-                    .overlay {
-                        Image(systemName: "questionmark")
-                            .font(.system(size: 36, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.secondary)
-                            .symbolEffect(.pulse, isActive: !shown && !reduceMotion)
-                    }
-                    .opacity(shown ? 0 : 1)
-                if let author {
-                    PlayerAvatarView(player: author, size: 84, isHighlighted: true)
-                        .scaleEffect(shown ? 1 : 0.2)
-                        .rotationEffect(.degrees(shown || reduceMotion ? 0 : -25))
-                        .opacity(shown ? 1 : 0)
+    /// Every player still in the game, with the picks they got.
+    private func tally(_ reveal: WhoSaidIt.Reveal, view: WhoSaidIt.PublicView) -> some View {
+        let picks = WhoSaidIt.picks(reveal, candidates: context.players.map(\.id).filter { view.active.contains($0) })
+        return LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: AppTheme.Spacing.xs)], spacing: AppTheme.Spacing.s) {
+            ForEach(picks, id: \.player) { entry in
+                if let player = context.player(entry.player) {
+                    TallyTile(player: player, pickers: entry.pickedBy.compactMap { context.player($0) },
+                              isMe: player.id == context.me, isAuthor: reveal.authors.contains(player.id),
+                              revealed: step >= 1, reduceMotion: reduceMotion)
                 }
-            }
-            .frame(height: 100)
-            if shown && !reveal.coAuthors.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(reveal.coAuthors, id: \.self) { id in
-                        if let player = context.player(id) {
-                            PlayerAvatarView(player: player, size: 44, isHighlighted: true)
-                        }
-                    }
-                }
-                .transition(.scale.combined(with: .opacity))
-            }
-            if shown {
-                Text(WhoSaidIt.authorLine(reveal, name: context.name))
-                    .font(.headline)
-                    .fontDesign(.rounded)
-                    .multilineTextAlignment(.center)
-                    .transition(.opacity)
             }
         }
-        .padding(AppTheme.Spacing.m)
-        .frame(maxWidth: .infinity)
-        .background((author.map { Color(player: $0) } ?? Color.primary).opacity(shown ? 0.22 : 0.06),
-                    in: .rect(cornerRadius: AppTheme.Radius.card))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(shown ? "\(WhoSaidIt.revealHeadline(reveal)) \(WhoSaidIt.authorLine(reveal, name: context.name))"
-                                       : "Revealing who wrote it"))
-        .sensoryFeedback(.impact(weight: .heavy), trigger: shown) { _, new in new }
+        .padding(.top, AppTheme.Spacing.xs)
+    }
+
+    private func accessibility(_ reveal: WhoSaidIt.Reveal) -> String {
+        var parts = [WhoSaidIt.revealHeadline(reveal), WhoSaidIt.authorLine(reveal, name: context.name)]
+        for line in reveal.guesses {
+            parts.append("\(context.name(line.guesser)) guessed \(context.name(line.picked)), "
+                         + (line.isCorrect ? "right, plus \(WhoSaidIt.Points.correctGuess)" : "wrong"))
+        }
+        return parts.joined(separator: ". ")
     }
 }
 
-/// Who guessed whom, with a tick or a cross.
-private struct GuessList: View {
-    let context: GameViewContext<WhoSaidIt>
-    let reveal: WhoSaidIt.Reveal
+/// One player at the reveal: their avatar and name, and small avatars of everyone who picked them, which drop in
+/// one by one. Once the writer is shown, the writer's tile lifts with a butter outline and a "Wrote it" tab (the
+/// right picks on it turn sage), and everyone else's tile fades back.
+private struct TallyTile: View {
+    let player: PlayerInfo
+    let pickers: [PlayerInfo]
+    let isMe: Bool
+    let isAuthor: Bool
+    let revealed: Bool
+    let reduceMotion: Bool
+    @State private var landed = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(reveal.guesses, id: \.guesser) { line in
-                HStack(spacing: 8) {
-                    if let guesser = context.player(line.guesser) { PlayerAvatarView(player: guesser, size: 28) }
-                    Text(context.name(line.guesser))
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Image(systemName: "arrow.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
-                    Text(context.name(line.picked))
-                        .font(.subheadline)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Image(systemName: line.isCorrect ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        .foregroundStyle(line.isCorrect ? Color(paletteIndex: 2) : Color(paletteIndex: 0))
-                    Text(line.isCorrect ? "+\(WhoSaidIt.Points.correctGuess)" : "")
-                        .font(.caption.weight(.bold))
-                        .monospacedDigit()
-                        .frame(width: 24, alignment: .trailing)
+        let lit = revealed && isAuthor
+        VStack(spacing: 6) {
+            PlayerAvatarView(player: player, size: 44, isHighlighted: lit)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: 44)
+            Text(isMe ? "You" : player.name)
+                .font(.subheadline.weight(.bold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            HStack(spacing: -7) {
+                ForEach(Array(pickers.prefix(4).enumerated()), id: \.element.id) { index, picker in
+                    PlayerAvatarView(player: picker, size: 22)
+                        .overlay {
+                            Circle().strokeBorder(lit ? AppTheme.Accent.sage : AppTheme.Surface.card, lineWidth: 2)
+                        }
+                        .scaleEffect(landed || reduceMotion ? 1 : 0.3)
+                        .opacity(landed ? 1 : 0)
+                        .offset(y: landed || reduceMotion ? 0 : -10)
+                        .animation(AppTheme.Motion.resolved(AppTheme.Motion.hop, reduceMotion: reduceMotion)
+                            .delay(reduceMotion ? 0 : 0.25 + Double(index) * 0.12), value: landed)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("\(context.name(line.guesser)) guessed \(context.name(line.picked)), "
-                                         + (line.isCorrect ? "right, plus \(WhoSaidIt.Points.correctGuess)" : "wrong")))
+                if pickers.count > 4 {
+                    Text("+\(pickers.count - 4)")
+                        .textRole(.badge)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .padding(.leading, 10)
+                }
             }
-            if !reveal.missed.isEmpty {
-                Text("No guess: " + reveal.missed.map { context.name($0) }.joined(separator: ", "))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            .frame(height: 24)
+        }
+        .padding(.top, AppTheme.Spacing.s)
+        .padding(.bottom, AppTheme.Spacing.xs)
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 112)
+        .background(lit ? AppTheme.Surface.raised : AppTheme.Surface.oat,
+                    in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .selectionOutline(lit ? AppTheme.Accent.butter : nil, radius: AppTheme.Radius.tile)
+        .overlay(alignment: .top) {
+            if lit {
+                Text("Wrote it")
+                    .textRole(.badge)
+                    .foregroundStyle(AppTheme.Label.onButter)
+                    .padding(.horizontal, AppTheme.Spacing.xs)
+                    .padding(.vertical, 2)
+                    .background(AppTheme.Accent.butter, in: .capsule)
+                    .offset(y: -11)
+                    .transition(.scale(scale: 0.6, anchor: .bottom).combined(with: .opacity))
             }
         }
-        .padding(AppTheme.Spacing.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: AppTheme.Radius.card))
+        .elevation(lit ? .lifted : .contact)
+        .scaleEffect(lit && !reduceMotion ? 1.05 : 1)
+        .offset(y: lit && !reduceMotion ? -4 : 0)
+        .opacity(revealed && !isAuthor ? 0.55 : 1)
+        .zIndex(lit ? 1 : 0)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: revealed)
+        .onAppear { landed = true }
     }
 }
 
 // MARK: - Scores
 
-/// The leaderboard between rounds (and at the very end).
+/// The leaderboard between rounds (and at the very end): rows set down one after another, the leader in butter.
 struct ScoresStage: View {
     let context: GameViewContext<WhoSaidIt>
+    @State private var landed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let view = context.publicView
         let board = WhoSaidIt.leaderboard(view)
-        VStack(spacing: 12) {
-            Text(view.phase == .gameOver ? "Final scores" : "Scores after round \(view.round)")
-                .font(.title2.weight(.bold))
-                .fontDesign(.rounded)
-            VStack(spacing: 8) {
+        VStack(spacing: AppTheme.Spacing.s) {
+            WhoPlate {
+                Text(view.phase == .gameOver ? "Final scores" : "Scores after round \(view.round)")
+                    .textRole(.displaySmall)
+                    .foregroundStyle(AppTheme.Ink.primary)
+            }
+            VStack(spacing: AppTheme.Spacing.xs) {
                 ForEach(Array(board.enumerated()), id: \.element.player) { index, line in
                     let rank = board.firstIndex { $0.score == line.score }.map { $0 + 1 } ?? index + 1
-                    HStack(spacing: 12) {
-                        Text("\(rank)")
-                            .font(.headline.weight(.heavy))
-                            .monospacedDigit()
-                            .frame(width: 24)
-                        if let player = context.player(line.player) { PlayerAvatarView(player: player, size: 36) }
-                        Text(context.name(line.player) + (line.player == context.me ? " (you)" : ""))
-                            .font(.headline)
-                            .fontDesign(.rounded)
-                            .lineLimit(1)
-                            .opacity(view.active.contains(line.player) ? 1 : 0.5)
-                        Spacer()
-                        Text("\(line.score)")
-                            .font(.title3.weight(.bold))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(rank == 1 ? Color(paletteIndex: 3).opacity(0.2) : Color.primary.opacity(0.05),
-                                in: .rect(cornerRadius: AppTheme.Radius.small))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text("Place \(rank), \(context.name(line.player)), \(line.score) points"))
+                    row(line, rank: rank, active: view.active.contains(line.player))
+                        .opacity(landed ? 1 : 0)
+                        .offset(y: landed || reduceMotion ? 0 : AppTheme.Motion.entranceRise)
+                        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion)
+                            .delay(reduceMotion ? 0 : AppTheme.Motion.entranceStagger * Double(min(index, AppTheme.Motion.entranceStaggerCap))),
+                                   value: landed)
                 }
             }
             if view.phase == .roundEnd {
-                ProgressPill(text: "\(view.done.count) of \(view.active.count) ready")
+                DoneRow(players: context.players.filter { view.active.contains($0.id) }, done: view.done,
+                        text: "\(view.done.count) of \(view.active.count) ready")
             }
         }
+        .onAppear { landed = true }
     }
-}
 
-/// "3 of 6 done" as a glass capsule with a rolling number.
-struct ProgressPill: View {
-    let text: String
-
-    var body: some View {
-        Label(text, systemImage: "person.3.fill")
-            .font(.subheadline.weight(.semibold))
-            .fontDesign(.rounded)
-            .monospacedDigit()
-            .contentTransition(.numericText())
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .glassEffect(.regular, in: .capsule)
-            .animation(.snappy, value: text)
+    private func row(_ line: WhoSaidIt.ScoreLine, rank: Int, active: Bool) -> some View {
+        let leader = rank == 1
+        return HStack(spacing: AppTheme.Spacing.s) {
+            Text("\(rank)")
+                .font(.headline.weight(.heavy))
+                .fontDesign(.rounded)
+                .monospacedDigit()
+                .foregroundStyle(leader ? AppTheme.Label.onButter : AppTheme.Ink.secondary)
+                .frame(width: 30, height: 30)
+                .background(leader ? AppTheme.Accent.butter : AppTheme.Surface.oat, in: .circle)
+            if let player = context.player(line.player) {
+                PlayerAvatarView(player: player, size: 36)
+                    .playerMark(colorIndex: player.colorIndex, avatarSize: 36)
+            }
+            Text(context.name(line.player) + (line.player == context.me ? " (you)" : ""))
+                .textRole(.cardTitle)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .lineLimit(1)
+                .opacity(active ? 1 : 0.5)
+            Spacer(minLength: AppTheme.Spacing.xs)
+            Text("\(line.score)")
+                .textRole(.hudNumeral)
+                .foregroundStyle(AppTheme.Ink.primary)
+        }
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .padding(.vertical, AppTheme.Spacing.xs)
+        .cardSurface(radius: AppTheme.Radius.tile, raised: leader)
+        .selectionOutline(line.player == context.me ? Color(buttonPaletteIndex: context.player(line.player)?.colorIndex ?? 0) : nil,
+                          radius: AppTheme.Radius.tile)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Place \(rank), \(context.name(line.player)), \(line.score) points"))
     }
 }
 #endif

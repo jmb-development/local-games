@@ -128,7 +128,7 @@ final class WhoSaidItRulesTests: XCTestCase {
         XCTAssertEqual(reveal.authorPoints, 1)
         XCTAssertEqual(sim.state.scores[sim[2]], (before[sim[2]] ?? 0) + WhoSaidIt.Points.correctGuess)
         for writer in card.authors { XCTAssertEqual(sim.state.scores[writer], (before[writer] ?? 0) + 1) }
-        XCTAssertTrue(WhoSaidIt.authorLine(reveal, name: { $0.rawValue }).hasPrefix("Jinx!"))
+        XCTAssertTrue(WhoSaidIt.authorLine(reveal, name: { $0.rawValue }).hasPrefix("Jinx."))
     }
 
     // MARK: Writing

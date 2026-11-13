@@ -64,4 +64,5 @@ writing, whether the answer on screen is theirs, and their guess.
 | `AnswerText.swift` | Answer sanitising |
 | `Prompts.swift` | About 300 original prompts with three quick picks each, in three packs |
 | `WhoSaidItPresentation.swift` | Banner text, reveal headlines, leaderboard, badges, VoiceOver text (tested on Linux) |
-| `WhoSaidItView.swift`, `WhoSaidItStages.swift` | SwiftUI (iOS only) |
+| `WhoSaidItLook.swift` | The look (iOS only): the wooden table, index cards, plates, the status line and the "who is done" row |
+| `WhoSaidItView.swift`, `WhoSaidItStages.swift` | SwiftUI (iOS only): the screen, the answer box (wraps, Return sends, opens by itself for a new prompt) and the stages, including the reveal (picks land on the players picked, then the writer's tile lifts) |

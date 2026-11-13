@@ -109,12 +109,24 @@ final class WhoSaidItContentTests: XCTestCase {
                                 missed: (0..<missed).map { PlayerID("m\($0)") })
     }
 
+    func testPicksGroupGuessersByWhoTheyPicked() {
+        let r = reveal(right: 2, wrong: 1)
+        let picks = WhoSaidIt.picks(r, candidates: [PlayerID("x"), PlayerID("a"), PlayerID("z")])
+        XCTAssertEqual(picks.map(\.player), [PlayerID("x"), PlayerID("a"), PlayerID("z")])
+        XCTAssertEqual(picks[0].pickedBy, [PlayerID("w0")])
+        XCTAssertEqual(picks[1].pickedBy, [PlayerID("r0"), PlayerID("r1")])
+        XCTAssertEqual(picks[2].pickedBy, [])
+        XCTAssertNil(WhoSaidIt.pickCount(0))
+        XCTAssertEqual(WhoSaidIt.pickCount(1), "1 pick")
+        XCTAssertEqual(WhoSaidIt.pickCount(3), "3 picks")
+    }
+
     func testRevealHeadlines() {
         XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 0, wrong: 0, missed: 2)), "Nobody guessed in time")
-        XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 0, wrong: 3)), "Fooled everyone!")
-        XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 0, wrong: 1)), "Fooled them!")
-        XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 3, wrong: 0)), "Everyone knew it!")
-        XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 1, wrong: 0)), "Spotted!")
+        XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 0, wrong: 3)), "Fooled everyone")
+        XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 0, wrong: 1)), "Fooled them")
+        XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 3, wrong: 0)), "Everyone knew it")
+        XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 1, wrong: 0)), "Spotted")
         XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 1, wrong: 2)), "Only 1 got it right")
         XCTAssertEqual(WhoSaidIt.revealHeadline(reveal(right: 2, wrong: 2)), "2 of 4 got it right")
     }
@@ -147,7 +159,7 @@ final class WhoSaidItContentTests: XCTestCase {
         XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: sim[1])), "Skipped. Waiting for 2 players\u{2026}")
         try sim.answerAll(except: [sim[1]])
         let author = try XCTUnwrap(sim.currentAuthor)
-        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: author)), "This one's yours. Act natural!")
+        XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: author)), "This one's yours. Pick someone anyway.")
         let other = sim.ids.first { $0 != author }!
         XCTAssertEqual(WhoSaidIt.statusLine(sim.publicView(), sim.privateView(for: other)), "Who wrote this?")
         XCTAssertEqual(WhoSaidIt.phaseTitle(sim.publicView()), "Round 1 · Answer 1 of 2")

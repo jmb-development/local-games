@@ -10,18 +10,20 @@ public enum SketchInk: Int, Codable, Sendable, Hashable, CaseIterable {
     /// The colours offered in the palette, in order (the eraser is a separate tool).
     public static let colours: [SketchInk] = [.black, .red, .orange, .yellow, .green, .blue, .purple, .brown]
 
-    /// (red, green, blue) in 0...1.
+    /// (red, green, blue) in 0...1: a felt-tip set picked to sit on cream paper (warm ink, not pure black), and
+    /// for the eraser the paper itself (`KitchenPalette.cardStock`, #FFFDF8), so a rubbed-out line disappears.
+    /// Local look only: strokes carry the ink's raw value, never its colour.
     public var rgb: (r: Double, g: Double, b: Double) {
         switch self {
-        case .black: return (0.13, 0.13, 0.15)
-        case .red: return (0.89, 0.22, 0.20)
-        case .orange: return (0.96, 0.55, 0.12)
-        case .yellow: return (0.98, 0.80, 0.10)
-        case .green: return (0.20, 0.66, 0.33)
-        case .blue: return (0.18, 0.47, 0.89)
-        case .purple: return (0.55, 0.32, 0.76)
-        case .brown: return (0.52, 0.34, 0.20)
-        case .eraser: return (1, 1, 1)
+        case .black: return (0.169, 0.129, 0.110)   // #2B211C, the app's ink
+        case .red: return (0.824, 0.227, 0.173)     // #D23A2C
+        case .orange: return (0.933, 0.455, 0.141)  // #EE7424
+        case .yellow: return (0.949, 0.722, 0.102)  // #F2B81A
+        case .green: return (0.227, 0.604, 0.333)   // #3A9A55
+        case .blue: return (0.184, 0.384, 0.769)    // #2F62C4
+        case .purple: return (0.494, 0.298, 0.776)  // #7E4CC6
+        case .brown: return (0.541, 0.353, 0.212)   // #8A5A36
+        case .eraser: return (1.0, 0.992, 0.973)    // #FFFDF8, the paper
         }
     }
 
