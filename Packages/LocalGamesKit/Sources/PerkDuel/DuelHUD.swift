@@ -13,8 +13,8 @@ import RealtimeKit
 /// side with their pips beside them; three or four put the pips under each avatar so four fit in 240 pt. From 5 s
 /// before the kettle the round clock joins in an inset at the trailing end.
 ///
-/// Widths (pt), with 8 pt gaps and 10 pt end padding: two players at 5 wins are 2 x (24 + 4 + 47) + 8 = 158, plus
-/// the 47 pt clock and its gap, plus 20 = 233. Four players at 4 wins are 4 x 30 + 3 x 8 = 144, plus 55 and 20 = 219.
+/// Widths come from `DuelScoreMetrics` (tested): two players at 5 wins with the clock are 238 pt, four at 4 wins
+/// 224 pt. The clock inset has a fixed width that holds two monospaced digits, so it is never squeezed.
 ///
 /// Equatable on what it shows, so a snapshot that only moved figures and peas (30 a second) skips it.
 struct DuelScoreBar: View, Equatable {
@@ -41,11 +41,12 @@ struct DuelScoreBar: View, Equatable {
     }
 
     /// Pip size and gap: a little smaller in the compact layout and for long targets.
-    private var compact: Bool { entries.count > 2 }
-    private var pipSize: CGFloat { compact || winsToTake > 5 ? 6 : 7 }
+    private var compact: Bool { DuelScoreMetrics.compact(players: entries.count) }
+    private var pipSize: CGFloat { CGFloat(DuelScoreMetrics.pipSize(players: entries.count, winsToTake: winsToTake)) }
+    private var pipSpacing: CGFloat { CGFloat(DuelScoreMetrics.pipSpacing(players: entries.count)) }
 
     var body: some View {
-        HStack(spacing: AppTheme.Spacing.xs) {
+        HStack(spacing: CGFloat(DuelScoreMetrics.gap)) {
             ForEach(entries) { entry in
                 chip(entry)
             }
@@ -54,9 +55,9 @@ struct DuelScoreBar: View, Equatable {
                     .transition(.scale.combined(with: .opacity))
             }
         }
-        .padding(.horizontal, AppTheme.Spacing.xs + 2)
+        .padding(.horizontal, CGFloat(DuelScoreMetrics.end))
         .frame(height: 36)
-        .frame(maxWidth: 240)
+        .frame(maxWidth: CGFloat(DuelScoreMetrics.maxWidth))
         .hudSolid()
         .animation(AppTheme.Motion.state, value: entries.map(\.wins))
         .animation(AppTheme.Motion.state, value: clock == nil)
@@ -79,7 +80,7 @@ struct DuelScoreBar: View, Equatable {
         .overlay {
             if isMe { Circle().strokeBorder(mark, lineWidth: 2).padding(-2) }
         }
-        let pips = WinPips(wins: entry.wins, target: winsToTake, color: mark, size: pipSize, spacing: compact ? 2 : 3)
+        let pips = WinPips(wins: entry.wins, target: winsToTake, color: mark, size: pipSize, spacing: pipSpacing)
         Group {
             if compact {
                 VStack(spacing: 2) {
@@ -87,7 +88,7 @@ struct DuelScoreBar: View, Equatable {
                     pips
                 }
             } else {
-                HStack(spacing: AppTheme.Spacing.xxs) {
+                HStack(spacing: CGFloat(DuelScoreMetrics.chipGap)) {
                     avatar
                     pips
                 }
@@ -97,23 +98,27 @@ struct DuelScoreBar: View, Equatable {
         .accessibilityLabel(Text("\(isMe ? "You" : (entry.player?.name ?? "Player")): \(entry.wins) of \(winsToTake) round wins"))
     }
 
+    /// A fixed-width inset (`DuelScoreMetrics.clockWidth`): the symbol and a box exactly two monospaced 15 pt
+    /// digits wide. A fixed point size, not a text style, so a large Dynamic Type setting cannot push the capsule
+    /// past 240 pt and cut the count to "...". The count is at most 25 (the kettle) or 20 (the cap).
     private func clockInset(_ clock: DuelRoundClock) -> some View {
         HStack(spacing: 2) {
             Image(systemName: clock.boiling ? "flame.fill" : "timer")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(clock.boiling ? AppTheme.Accent.tomato : AppTheme.Ink.secondary)
-            Text("\(clock.seconds)")
-                .textRole(.hudNumeral)
+                .frame(width: CGFloat(DuelScoreMetrics.clockSymbol))
+            Text(verbatim: "\(min(clock.seconds, 99))")
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(AppTheme.Ink.primary)
                 .contentTransition(.numericText(countsDown: true))
+                .lineLimit(1)
                 .fixedSize()
+                .frame(width: CGFloat(DuelScoreMetrics.clockDigitsWidth))
         }
-        .padding(.horizontal, AppTheme.Spacing.xs)
-        .frame(height: 26)
+        .padding(.horizontal, CGFloat(DuelScoreMetrics.clockPadding))
+        .frame(width: CGFloat(DuelScoreMetrics.clockWidth), height: 26)
         .background(AppTheme.Surface.oat, in: .capsule)
-        // Never squeezed: a two-digit count was cut to "..." when the capsule was at its 240 pt limit.
-        .fixedSize()
         .layoutPriority(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(clock.boiling ? "\(clock.seconds) seconds left in the round"
@@ -209,7 +214,7 @@ struct DuelNotice: View {
         Label {
             Text(text)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.75)
         } icon: {
             Image(systemName: symbol)
                 .foregroundStyle(urgent ? AppTheme.Accent.tomato : AppTheme.Ink.secondary)

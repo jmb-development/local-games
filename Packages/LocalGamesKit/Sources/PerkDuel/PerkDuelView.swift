@@ -46,6 +46,9 @@ struct DuelHUDState: Equatable {
     /// The kettle started in the last 2.5 s.
     var kettleNotice = false
     var summary = ""
+    /// What has a figure under it (from the camera the arena last drew): the resting hints fade further, and the
+    /// notice line moves to its low place.
+    var cover = DuelHUDCover()
 
     init() {}
 
@@ -98,7 +101,9 @@ private struct DuelSnapshotPump: View {
 /// the figures. Positions come from `DuelControlsLayout`, in full-screen points.
 ///
 /// Controls go out on every change and at least every 33 ms (the host treats silence as hands off). The host's
-/// announcements are shown by the app shell as toasts; this screen adds the haptics only about me.
+/// few remaining announcements (someone left, a legendary pick) are shown by the app shell as toasts. What happens
+/// in a fight (the kettle, a knock-off, being out) is said here, in the notice line under the score capsule, one
+/// at a time, so nothing is ever drawn over the capsule; the round result is said only by the round result card.
 struct PerkDuelView: View {
     let context: GameViewContext<PerkDuel>
     /// Snapshot buffer, prediction and input sender. A plain class, changed without view updates.
@@ -106,6 +111,9 @@ struct PerkDuelView: View {
     @State private var thumbs = DuelThumbs()
     @State private var hud = DuelHUDState()
     @State private var outNotice = false
+    /// The newest knock-off line, shown for 2.5 s (a newer one replaces it).
+    @State private var knockText: String?
+    @State private var knocksSeen = 0
     /// Haptic triggers about me.
     @State private var rolls = 0
     @State private var myHits = 0
@@ -166,6 +174,11 @@ struct PerkDuelView: View {
             thumbs.stickJump = false
             thumbs.buttonJump = false
         }
+        .task(id: knocksSeen) {
+            guard knockText != nil else { return }
+            try? await Task.sleep(for: .seconds(2.5))
+            if !Task.isCancelled { knockText = nil }
+        }
         .task(id: outNotice) {
             guard outNotice else { return }
             try? await Task.sleep(for: .seconds(2.5))
@@ -195,11 +208,12 @@ struct PerkDuelView: View {
         return ZStack {
             // Thumb zones first, so the buttons over them take the touch (spec 3.3).
             zone(layout.moveZone) { _ in
-                DuelMoveStick(rest: local(layout.moveRest, in: layout.moveZone), tint: myTint, onChange: moveChanged)
+                DuelMoveStick(rest: local(layout.moveRest, in: layout.moveZone), tint: myTint, covered: hud.cover.moveHint,
+                          onChange: moveChanged)
             }
             .allowsHitTesting(hud.canAct)
             zone(layout.aimZone) { _ in
-                DuelAimPad(rest: local(layout.aimRest, in: layout.aimZone), tint: myTint, mark: myMark,
+                DuelAimPad(rest: local(layout.aimRest, in: layout.aimZone), tint: myTint, mark: myMark, covered: hud.cover.aimHint,
                            now: { [clock] in clock.now() }, onChange: aimChanged, onTap: tapFlick)
             }
             .allowsHitTesting(hud.canAim)
@@ -222,7 +236,9 @@ struct PerkDuelView: View {
                     .position(center(layout.score))
                     .allowsHitTesting(false)
             }
-            // The game's own line, in its own place under the capsule and never over it; one at a time.
+            // The game's own line, in its own place under the capsule and never over it; one at a time. While a
+            // figure is in that place it moves low between the thumbs.
+            let noticeBox = hud.cover.noticeGoesLow ? layout.noticeLow : layout.notice
             ZStack {
                 if let notice {
                     notice
@@ -230,9 +246,9 @@ struct PerkDuelView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .frame(width: CGFloat(layout.notice.max.x - layout.notice.min.x),
-                   height: CGFloat(layout.notice.max.y - layout.notice.min.y))
-            .position(center(layout.notice))
+            .frame(width: CGFloat(noticeBox.max.x - noticeBox.min.x),
+                   height: CGFloat(noticeBox.max.y - noticeBox.min.y))
+            .position(center(noticeBox))
             .allowsHitTesting(false)
             .animation(AppTheme.Motion.state, value: notice?.text)
 
@@ -260,6 +276,7 @@ struct PerkDuelView: View {
     private var notice: DuelNotice? {
         if outNotice { return DuelNotice(text: "You're out. Watch the others finish.", symbol: "eye") }
         if hud.kettleNotice { return DuelNotice(text: "The kettle is boiling", symbol: "flame.fill", urgent: true) }
+        if hud.phase == .combat, let knockText { return DuelNotice(text: knockText, symbol: "arrow.down.right") }
         return nil
     }
 
@@ -274,9 +291,21 @@ struct PerkDuelView: View {
     private func receive() {
         client.receive(context.publicView, mine: context.privateView, at: clock.now())
         let view = client.resolved(context.publicView)
-        let next = DuelHUDState(view, me: context.me, players: context.players)
+        var next = DuelHUDState(view, me: context.me, players: context.players)
+        if view.phase == .combat, let drawn = client.drawnCamera {
+            let standing = view.fighters.filter(\.alive).map(\.position)
+            let boxes = DuelControlsLayout.figureBoxes(standing, camera: drawn.camera, screen: drawn.screen, safe: drawn.safe)
+            next.cover = DuelControlsLayout(screen: drawn.screen, safe: drawn.safe).cover(boxes)
+        }
         if next != hud { hud = next }
         if client.myHits != myHits { myHits = client.myHits }
+        if client.knocks != knocksSeen, let knock = client.lastKnock {
+            let mySeat = view.seat(of: context.me)
+            knockText = knock.text(mySeat: mySeat) { seat in
+                view.fighter(seat: seat).flatMap { context.player($0.id)?.name }
+            }
+            knocksSeen = client.knocks
+        }
     }
 
     // MARK: Thumbs

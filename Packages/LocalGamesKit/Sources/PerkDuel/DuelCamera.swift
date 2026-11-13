@@ -13,7 +13,7 @@ import RealtimeKit
 // highest fighter is `middleBand` (22 %) of the frame from its top. That wish is clamped to the range of centres
 // that keeps every fighter inside the frame. If a fighter would then sit under a thumb, the camera tries the
 // smallest moves that take each fighter clear of each thumb corner (up, or sideways) and keeps the nearest that
-// clears everyone. Only when no move works does it zoom out, 5 % at a time, down to 0.5 pt per unit.
+// clears everyone (a move that would lift the highest ledge behind the HUD band counts four times its length). Only when no move works does it zoom out, 5 % at a time, down to 0.5 pt per unit.
 //
 // Worked checks on a 667 x 375 pt screen with no insets (F = 635 x 307 pt, also asserted in the tests):
 // - Two fighters 250 u apart on one level: box 342 x 170 u, fit = min(635 / 342, 307 / 170) = 1.81, capped at
@@ -32,6 +32,10 @@ import RealtimeKit
 //   (33 pt figures), the screen shows y 80...396, hood lip to cooker top, with 46 u (55 pt) of oven under it. The
 //   old opening had both fighters on the cooker top: the top sat at y 160 of 393 and the rest was oven.
 // - Widest zoom 0.5 pt per unit: a figure is 14 pt tall.
+// - Every place to stand under the HUD band: the Hob's hood lip (172) to its cooker top (350) plus the margins is
+//   4 + 178 + 10 = 192 u. At the closest zoom that fits: 667 x 375, frame 307 pt / 1.5 = 205 u; 852 x 393 with a
+//   21 pt bottom inset, frame 304 pt / 1.572 = 193 u. So with fighters low the camera rises until the lip is 4 u
+//   under the band (on the larger phone it was 3 u behind it before the rule, and 33 u when the lip was at 146).
 
 /// Safe-area insets in points.
 public struct ScreenInsets: Hashable, Sendable {
@@ -78,6 +82,10 @@ public struct DuelCamera: Hashable, Sendable {
     /// When the fighters are high on a map, the camera moves down to show the lowest counter only until the
     /// highest fighter's box is this share of the frame's height under the frame's top.
     public static let middleBand: Double = 0.22
+    /// The highest standing surface is kept this far under the frame's top (the HUD band), and the lowest this far
+    /// over the frame's bottom, whenever both fit at the zoom the fighters need (world units).
+    public static let ledgeMargin: Double = 4
+    public static let counterMargin: Double = 10
     /// A figure's height in points at the zoom the camera tries to keep while fighters are close enough.
     public static let comfortableFigure: Double = 32
     /// Easing rates (1/s): zooming out or a point about to leave the frame; zooming in; Reduce Motion.
@@ -209,12 +217,22 @@ public struct DuelCamera: Hashable, Sendable {
             let yLo = hi.y - (frame.max.y - half.y - fc.y) / s, yHi = lo.y + (fc.y - frame.min.y - half.y) / s
             if xLo <= xHi + 1e-9 && yLo <= yHi + 1e-9 {
                 var wish = preferred(box: box, scale: s, screen: screen, frame: frame, bounds: bounds)
+                // The lowest centre that keeps the highest ledge under the HUD band (when it can be).
+                var ledgeCap = Double.infinity
                 // Show the lowest counter when the fighters are high, as far as keeps the highest of them in the
                 // middle band (its box no nearer the frame's top than `middleBand` of the frame's height).
                 if let b = bounds {
                     let floorWish = b.max.y - (screen.y - fc.y) / s
                     let bandTop = lo.y + (fc.y - frame.min.y - middleBand * frame.height - half.y) / s
                     if floorWish > wish.y { wish.y = Swift.max(wish.y, Swift.min(floorWish, bandTop)) }
+                    // Every place to stand clear of the HUD band: when the highest ledge and the lowest counter
+                    // both fit in the frame at this zoom, move up (only up) until the ledge is under the band.
+                    let ledgeWish = b.min.y + playAbove - ledgeMargin + (fc.y - frame.min.y) / s
+                    let counterNeed = b.max.y - playBelow + counterMargin - (frame.max.y - fc.y) / s
+                    if ledgeWish >= counterNeed {
+                        ledgeCap = ledgeWish
+                        if wish.y > ledgeWish { wish.y = ledgeWish }
+                    }
                 }
                 let want = Vec2(Swift.min(Swift.max(wish.x, xLo), xHi), Swift.min(Swift.max(wish.y, yLo), yHi))
                 if clear(points, camera: DuelCamera(center: want, scale: s), frame: frame, left: left, right: right) {
@@ -243,7 +261,9 @@ public struct DuelCamera: Hashable, Sendable {
                     for j in 0...(2 * n) {
                         let y = cy(j)
                         guard y.isFinite else { continue }
-                        let d = abs(x - want.x) + abs(y - want.y)
+                        // A move that would put the highest ledge behind the HUD band counts four times over,
+                        // so clearing a thumb sideways is preferred to lifting the scene into the band.
+                        let d = abs(x - want.x) + abs(y - want.y) + 3 * Swift.max(0, y - ledgeCap)
                         guard d < bestD else { continue }
                         let c = Vec2(x, y)
                         if clear(points, camera: DuelCamera(center: c, scale: s), frame: frame, left: left, right: right) {

@@ -114,6 +114,25 @@ final class PerkDuelSnapshotTests: XCTestCase {
         XCTAssertEqual(back.pops.first, PerkDuel.PopView(x: 700, y: 400, kind: .kettle, data: 359))
     }
 
+    func testAFallPopCarriesWhoKnockedThemOffAsAFifthElement() throws {
+        let pops = [PerkDuel.PopView(x: 10, y: 20, kind: .fall, data: 1, by: 0),
+                    PerkDuel.PopView(x: 10, y: 20, kind: .fall, data: 1),
+                    PerkDuel.PopView(x: 10, y: 20, kind: .hit)]
+        let data = try JSONEncoder().encode(pops)
+        XCTAssertEqual(String(decoding: data, as: UTF8.self), "[[10,20,7,1,0],[10,20,7,1],[10,20,0]]")
+        XCTAssertEqual(try JSONDecoder().decode([PerkDuel.PopView].self, from: data), pops)
+        // An older phone's decoder (x, y, kind, data) reads the same array and ignores the fifth element.
+        struct OldPop: Decodable {
+            var data: Int?
+            init(from decoder: Decoder) throws {
+                var c = try decoder.unkeyedContainer()
+                _ = try c.decode(Int.self); _ = try c.decode(Int.self); _ = try c.decode(Int.self)
+                data = c.isAtEnd ? nil : try c.decode(Int.self)
+            }
+        }
+        XCTAssertEqual(try JSONDecoder().decode([OldPop].self, from: data).map(\.data), [1, 1, nil])
+    }
+
     func testMovingTerrainSurvivesTheWire() {
         var s = combatState(map: .tableEdge)
         let map = s.mapBuild

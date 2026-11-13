@@ -412,10 +412,10 @@ extension PerkDuel {
     }
 
     /// Shows a short effect on every phone (at most 8 at once; the oldest goes first).
-    public static func addPop(_ state: inout State, at p: Vec2, _ kind: PopKind, data: Int? = nil) {
+    public static func addPop(_ state: inout State, at p: Vec2, _ kind: PopKind, data: Int? = nil, by: Int? = nil) {
         guard p.isFinite else { return }
         while state.pops.count >= Tuning.maxPops, !state.pops.isEmpty { state.pops.removeFirst() }
-        state.pops.append(Pop(pos: p, kind: kind, data: data))
+        state.pops.append(Pop(pos: p, kind: kind, data: data, by: by))
     }
 
     /// Moves fighter `i` so its feet are at `feet`, at rest, and counts a teleport (`DuelBody.warp`). The body is

@@ -163,12 +163,16 @@ public enum PerkDuel: GameDefinition {
         public var steps: Int
         /// Extra detail for the phones (a seat, a radius, a direction in whole degrees), by kind.
         public var data: Int?
+        /// A fall's credited rival (the seat who knocked them off), so each phone can say so in its own notice
+        /// line instead of an app toast. Nil for every other kind.
+        public var by: Int?
 
-        public init(pos: Vec2, kind: PopKind, steps: Int = Tuning.popSteps, data: Int? = nil) {
+        public init(pos: Vec2, kind: PopKind, steps: Int = Tuning.popSteps, data: Int? = nil, by: Int? = nil) {
             self.pos = pos
             self.kind = kind
             self.steps = steps
             self.data = data
+            self.by = by
         }
     }
 

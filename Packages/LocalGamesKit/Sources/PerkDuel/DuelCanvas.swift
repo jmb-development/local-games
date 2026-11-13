@@ -252,6 +252,7 @@ final class DuelRenderer {
         let urgent = camera.map { DuelCamera.losesPoint(points, camera: $0, screen: screen, safe: safe) } ?? false
         let cam = DuelCamera.eased(from: cut ? nil : camera, to: target, dt: dt, reduceMotion: reduceMotion, urgent: urgent)
         camera = cam
+        client.drawnCamera = (cam, screen, safe)
 
         // The push on a hit involving me (never a shake; off under Reduce Motion).
         noticeHits(view, mySeat: mySeat, now: now)

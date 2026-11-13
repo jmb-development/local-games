@@ -169,16 +169,26 @@ final class PerkDuelRulesTests: XCTestCase {
     func testAFallIsCreditedToARecentHitter() {
         let (recent, effects) = fallen(roundSteps: 200, hp: 30, hitBy: 0, hitAt: 200 - T.fallCreditSteps + 2)
         XCTAssertEqual(recent.fighters[0].knockouts, 1)
-        XCTAssertTrue(effects.contains(.announce("Ava knocked Sam off the counter")))
+        // Said by each phone in its notice line (from the fall pop's `by`), never as an app toast.
+        let fall = try? XCTUnwrap(recent.pops.first { $0.kind == .fall })
+        XCTAssertEqual(fall?.data, 1)
+        XCTAssertEqual(fall?.by, 0)
+        XCTAssertFalse(effects.contains { if case .announce = $0 { return true } else { return false } })
+        XCTAssertEqual(DuelKnock(by: 0, seat: 1).text(mySeat: nil) { ["Ava", "Sam"][$0] }, "Ava knocked Sam off the counter")
+        XCTAssertEqual(DuelKnock(by: 0, seat: 1).text(mySeat: 0) { ["Ava", "Sam"][$0] }, "You knocked Sam off the counter")
+        XCTAssertEqual(DuelKnock(by: 0, seat: 1).text(mySeat: 1) { ["Ava", "Sam"][$0] }, "Ava knocked you off the counter")
         let (stale, _) = fallen(roundSteps: 200, hp: 30, hitBy: 0, hitAt: 200 - T.fallCreditSteps - 2)
         XCTAssertEqual(stale.fighters[0].knockouts, 0)
+        XCTAssertNil(stale.pops.first { $0.kind == .fall }?.by)
     }
 
     func testTheKettleBoilsAt25Seconds() {
         var s = combatState()
         s.roundSteps = Int(T.kettleStart * 30) - 1
         let effects = simulate(&s, steps: 1)
-        XCTAssertTrue(effects.contains(.announce("The kettle is boiling")))
+        // The phones say it in their notice line; no app toast over the score capsule.
+        XCTAssertFalse(effects.contains(.announce("The kettle is boiling")))
+        XCTAssertTrue(effects.contains(.haptic(.medium, players: [])))
         XCTAssertTrue(s.pops.contains { $0.kind == .kettle })
         XCTAssertEqual(s.kettleMul, 1, accuracy: 1e-9)
         XCTAssertTrue(s.kettleBoiling)

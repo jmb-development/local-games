@@ -271,15 +271,18 @@ extension PerkDuel {
         }
     }
 
-    /// A pop, encoded as `[x, y, kind]` plus `data` when it has some.
+    /// A pop, encoded as `[x, y, kind]` plus `data` when it has some, plus `by` (a fall's credited rival) after
+    /// `data` when there is one. An older phone reads the first four and ignores the fifth.
     public struct PopView: Codable, Sendable, Equatable {
         public var x: Double
         public var y: Double
         public var kind: PopKind
         public var data: Int?
+        /// A fall's credited rival seat (`Pop.by`).
+        public var by: Int?
 
-        public init(x: Double, y: Double, kind: PopKind, data: Int? = nil) {
-            self.x = x; self.y = y; self.kind = kind; self.data = data
+        public init(x: Double, y: Double, kind: PopKind, data: Int? = nil, by: Int? = nil) {
+            self.x = x; self.y = y; self.kind = kind; self.data = data; self.by = by
         }
 
         public init(from decoder: Decoder) throws {
@@ -288,6 +291,7 @@ extension PerkDuel {
             y = Double(try c.decode(Int.self))
             kind = PopKind(rawValue: try c.decode(Int.self)) ?? .hit
             data = c.isAtEnd ? nil : try c.decode(Int.self)
+            by = c.isAtEnd ? nil : try c.decode(Int.self)
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -295,7 +299,12 @@ extension PerkDuel {
             try c.encode(wholeInt(x))
             try c.encode(wholeInt(y))
             try c.encode(kind.rawValue)
-            if let data { try c.encode(data) }
+            if let by {
+                try c.encode(data ?? -1)
+                try c.encode(by)
+            } else if let data {
+                try c.encode(data)
+            }
         }
 
         public var position: Vec2 { Vec2(x, y) }
@@ -687,7 +696,7 @@ extension PerkDuel {
             },
             crumbs: state.crumbs.suffix(Tuning.maxCrumbs).map { Vec2(whole($0.x), whole($0.y)) },
             pops: state.pops.suffix(Tuning.maxPops).map {
-                PopView(x: whole($0.pos.x), y: whole($0.pos.y), kind: $0.kind, data: $0.data)
+                PopView(x: whole($0.pos.x), y: whole($0.pos.y), kind: $0.kind, data: $0.data, by: $0.by)
             },
             roundWinner: state.lastRoundWinner, matchWinner: state.matchWinner)
     }

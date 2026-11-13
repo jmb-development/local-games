@@ -160,10 +160,8 @@ extension PerkDuel {
         state.spawned = []
         if let winner, let i = state.index(of: winner) {
             state.fighters[i].wins += 1
-            effects.append(.announce("\(name(winner, in: state)) wins round \(state.round)"))
+            // No announcement: the round result card says who won (an app toast repeated it over the capsule).
             effects.append(.haptic(.success, players: [winner]))
-        } else {
-            effects.append(.announce("Round \(state.round) is a tie"))
         }
         state.phase = .roundOver
         state.phaseSteps = Tuning.roundOverSteps
@@ -200,8 +198,8 @@ extension PerkDuel {
         if state.roundSteps == Int((Tuning.kettleStart * Tuning.stepRate).rounded()) {
             let size = state.mapBuild.size
             addPop(&state, at: Vec2(size.x / 2, size.y / 2), .kettle)
+            // Each phone says so in its notice line under the score capsule (`DuelHUDState.kettleNotice`).
             effects.append(.haptic(.medium, players: []))
-            effects.append(.announce("The kettle is boiling"))
         }
 
         // A phone on an old build never sends an input (spec 8.6): its seat is dropped 3 s into the first fight.
@@ -363,11 +361,10 @@ extension PerkDuel {
         guard state.fighters[i].alive else { return }
         let map = state.mapBuild
         let pos = state.fighters[i].body.pos
-        addPop(&state, at: Vec2(min(max(pos.x, 0), map.size.x), min(pos.y, map.size.y)), .fall, data: i)
+        // Who knocked whom off rides on the pop (`by`); each phone says it in its own notice line under the score
+        // capsule (`DuelKnock`), not as an app toast, which would sit over the capsule.
+        addPop(&state, at: Vec2(min(max(pos.x, 0), map.size.x), min(pos.y, map.size.y)), .fall, data: i, by: credited)
         effects.append(.haptic(.medium, players: [state.fighters[i].id]))
-        if let credited {
-            effects.append(.announce("\(name(seat: credited, in: state)) knocked \(name(seat: i, in: state)) off the counter"))
-        }
         state.fighters[i].hp = state.kettleBoiling ? 0 : max(0, state.fighters[i].hp - Tuning.fallDamage)
         if state.fighters[i].hp <= 0 {
             knockOut(&state, i, credited: credited, effects: &effects)
