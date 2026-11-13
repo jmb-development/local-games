@@ -2,9 +2,13 @@ import Foundation
 import GameCore
 
 // Platform-neutral text and art decisions for the Werewolf screens, kept out of SwiftUI so they are tested on Linux.
+//
+// Privacy rule for everything here: whatever is big, coloured or at the top of the screen must read the same for
+// every role, so a neighbour glancing at a phone (or a face on a FaceTime call) learns nothing. Role-specific words
+// live only in body-size text inside the stage and on the role card, which is face down unless its owner holds it.
 
 public extension Werewolf.Role {
-    /// The night prompt this role sees.
+    /// The night prompt this role sees (body text in the stage; the big status line is the same for everyone).
     var nightPrompt: String {
         switch self {
         case .werewolf: return "Choose tonight's victim"
@@ -17,19 +21,19 @@ public extension Werewolf.Role {
     /// A line under the night prompt.
     var nightHint: String {
         switch self {
-        case .werewolf: return "Agree with your pack — the most votes wins. You can change your vote until the night ends."
-        case .seer: return "You'll learn at once whether they are a werewolf."
+        case .werewolf: return "Agree with your pack. The most votes wins, and you can change your vote until the night ends."
+        case .seer: return "You will learn at once whether they are a werewolf."
         case .doctor: return "If the werewolves attack them, they survive. Never the same person two nights running."
-        case .villager: return "Just a hunch. It changes nothing — but it keeps every phone busy, so nobody can tell who's who."
+        case .villager: return "Just a hunch. It changes nothing, but it keeps every phone busy, so nobody can tell who is who."
         }
     }
 
     /// What the role does, for the role card.
     var blurb: String {
         switch self {
-        case .werewolf: return "Each night, choose someone to eat with your pack. By day, blend in and point fingers."
-        case .seer: return "Each night, look into one player's soul and learn whether they are a werewolf."
-        case .doctor: return "Each night, protect one player from the werewolves — even yourself."
+        case .werewolf: return "Each night, choose someone for your pack to attack. By day, blend in and point fingers."
+        case .seer: return "Each night, check one player and learn whether they are a werewolf."
+        case .doctor: return "Each night, protect one player from the werewolves, yourself included."
         case .villager: return "No powers, just your wits. Find the werewolves and vote them out."
         }
     }
@@ -50,7 +54,9 @@ public extension Werewolf.Role {
         }
     }
 
-    /// Player-palette index used to tint the role card.
+    /// A distinct player-palette index per role. The screens no longer paint role cards in it (every role card is the
+    /// same cream, so a peek from across the table shows no colour); kept for anything that needs to tell roles
+    /// apart by colour in public, after a role is revealed.
     var paletteIndex: Int {
         switch self {
         case .werewolf: return 0   // red
@@ -75,12 +81,36 @@ public extension Werewolf.Role {
 public extension Werewolf.Team {
     var symbolName: String { self == .village ? "house.fill" : "pawprint.fill" }
     var title: String { self == .village ? "Team Village" : "Team Werewolves" }
-    /// "The village wins!" / "The werewolves win!"
-    var victoryLine: String { self == .village ? "The village wins!" : "The werewolves win!" }
+    /// "The village wins" / "The werewolves win".
+    var victoryLine: String { self == .village ? "The village wins" : "The werewolves win" }
+}
+
+/// The kitchen's mood for a phase: what the window shows and whether the lamp over the table is on.
+public enum WerewolfMood: String, Sendable, Hashable, CaseIterable {
+    /// The role reveal: dusk in the window, the lamp just switched on.
+    case evening
+    /// Night: a dark window with the moon, the lamp on, the room dim around its pool of light.
+    case night
+    /// Dawn: the sun coming up, the lamp off.
+    case dawn
+    /// Day: a bright window, the lamp off.
+    case day
+
+    /// The pendant lamp is lit.
+    public var lampOn: Bool { self == .evening || self == .night }
+
+    /// How far the table dims outside the lamp's pool of light (0 = not at all).
+    public var tableDim: Double {
+        switch self {
+        case .night: return 0.62
+        case .evening: return 0.2
+        case .dawn, .day: return 0
+        }
+    }
 }
 
 public extension Werewolf.Phase {
-    /// SF Symbol for the phase banner.
+    /// SF Symbol for the phase.
     var symbolName: String {
         switch self {
         case .roleReveal: return "theatermasks.fill"
@@ -93,15 +123,25 @@ public extension Werewolf.Phase {
         }
     }
 
-    /// True for phases drawn with the dark night sky.
+    /// True for phases drawn as the kitchen at night (the shell goes to its dark, lamp-lit colours).
     var usesNightTheme: Bool { self == .night }
+
+    /// The kitchen's mood in this phase.
+    var mood: WerewolfMood {
+        switch self {
+        case .roleReveal: return .evening
+        case .night: return .night
+        case .dawn: return .dawn
+        case .discussion, .voting, .verdict, .gameOver: return .day
+        }
+    }
 
     /// True for phases with a small countdown in the top bar (the discussion shows a big one on the table).
     var showsClock: Bool { self == .roleReveal || self == .night || self == .voting }
 
-    /// Player-palette index for this phase's accents (banner, buttons, selection). It depends only on the phase,
-    /// never on the role, so every phone looks the same from across the table: role colours appear only on the
-    /// role card itself, which is face down unless its owner is peeking.
+    /// Player-palette index for this phase. It depends only on the phase, never on the role. The screens now use
+    /// the app's terracotta for every action and selection (players own the saturated colours); this stays as the
+    /// phase's identity for anything that needs one.
     var accentIndex: Int {
         switch self {
         case .roleReveal, .night, .dawn, .gameOver: return 1   // blue (moonlight)
@@ -111,7 +151,7 @@ public extension Werewolf.Phase {
 }
 
 public extension Werewolf {
-    /// "Your role", "Night 2", "Dawn", "Day 2 · Discussion", "Day 2 · Vote", "Day 2 · Verdict", "Game over".
+    /// "Your role", "Night 2", "Dawn 2", "Day 2 · Discussion", "Day 2 · Vote", "Day 2 · Verdict", "Game over".
     static func phaseTitle(_ view: PublicView) -> String {
         switch view.phase {
         case .roleReveal: return "Your role"
@@ -121,6 +161,19 @@ public extension Werewolf {
         case .voting: return "Day \(view.round) · Vote"
         case .verdict: return "Day \(view.round) · Verdict"
         case .gameOver: return "Game over"
+        }
+    }
+
+    /// The line beside the kitchen window under the phase title: who has acted so far while something is being
+    /// collected, otherwise a few words on what is happening. The same on every phone.
+    static func sceneLine(_ view: PublicView) -> String? {
+        if let progress = progressText(view) { return progress }
+        switch view.phase {
+        case .roleReveal, .night, .voting: return nil
+        case .dawn: return "The village wakes up"
+        case .discussion: return view.living.count == 1 ? "1 player left" : "\(view.living.count) players left"
+        case .verdict: return "The votes are in"
+        case .gameOver: return view.winner?.victoryLine
         }
     }
 
@@ -149,41 +202,47 @@ public extension Werewolf {
     /// The confirm button's title: identical for every role at night ("Choose Ben"), so the big button gives
     /// nothing away to a neighbour.
     static func confirmTitle(phase: Phase, targetName: String?) -> String {
-        guard let targetName else { return phase == .voting ? "Pick someone to vote out" : "Pick a player" }
+        guard let targetName else { return phase == .voting ? "Vote" : "Choose" }
         return phase == .voting ? "Vote out \(targetName)" : "Choose \(targetName)"
+    }
+
+    /// Why the confirm button is not ready yet (shown above it, never inside it), or nil when it is.
+    static func confirmReason(phase: Phase, hasSelection: Bool) -> String? {
+        guard !hasSelection else { return nil }
+        return phase == .voting ? "Tap a player to vote them out, or skip." : "Tap a player above."
     }
 
     /// A werewolf's line for one packmate's vote tonight.
     static func packVoteLine(_ vote: WolfVote?, living: [PlayerID], name: (PlayerID) -> String) -> String {
-        guard let vote else { return "still deciding…" }
+        guard let vote else { return "still deciding" }
         guard let target = vote.target else { return "no attack" }
-        return living.contains(target) ? name(target) : "\(name(target)) (gone — vote again)"
+        return living.contains(target) ? name(target) : "\(name(target)) (gone, vote again)"
     }
 
-    /// The one-line status for the banner: what's happening and what I can do now.
+    /// The one-line status at the top of the screen: what is happening and what I can do now.
     /// `quiet` is true when everyone else at the table is a computer player (nobody to talk to).
+    ///
+    /// At night it is the same for every role, before and after choosing (a werewolf who can still change their
+    /// vote reads the same "waiting" line as everyone else).
     static func statusLine(_ view: PublicView, _ me: PrivateView, quiet: Bool = false) -> String {
         if view.phase == .gameOver, let winner = view.winner { return winner.victoryLine }
-        if me.isDead { return "You're dead — enjoy the show" }
+        if me.isDead { return "You're out. You can still watch." }
         switch view.phase {
         case .roleReveal:
-            return me.hasActed ? "Waiting for \(view.pending) more…" : "Tap your card, then tap Got it"
+            return me.hasActed ? "Ready. Waiting for \(view.pending) more." : "Hold your card to see your role"
         case .night:
-            guard let role = me.role else { return "The village sleeps…" }
-            if !me.hasActed { return role.nightPrompt }
-            if role == .werewolf {
-                if let target = me.myChoice, !view.living.contains(target) { return "Your target is gone — choose again" }
-                return "Vote cast — you can still change it"
-            }
-            return "Submitted — waiting for the village…"
+            guard me.role != nil else { return "The village is asleep" }
+            if !me.hasActed { return "Choose a player" }
+            if let target = me.myChoice, !view.living.contains(target) { return "Your choice has left. Choose again." }
+            return "Choice made. Waiting for the others."
         case .dawn:
-            return view.nightVictim == nil ? "Everyone survived the night!" : "The village wakes to bad news…"
+            return view.nightVictim == nil ? "Everyone survived the night" : "Someone was attacked in the night"
         case .discussion:
-            return quiet ? "Study the clues" : "Talk it over — who's the werewolf?"
+            return quiet ? "Study the clues" : "Talk it over. Who is a werewolf?"
         case .voting:
-            return me.hasActed ? "Vote locked in — waiting for the others" : "Vote someone out, or skip"
+            return me.hasActed ? "Vote in. Waiting for the others." : "Vote someone out, or skip"
         case .verdict:
-            return "The village has spoken"
+            return "The village has decided"
         case .gameOver:
             return "Game over"
         }
@@ -210,14 +269,14 @@ public extension Werewolf {
     /// The day's one-line brief under "Day N".
     static func discussionHint(quiet: Bool) -> String {
         quiet ? "The computer players can't talk. Look at who was attacked and how everyone voted, then call the vote."
-              : "Accuse, defend, bluff. Who's the werewolf?"
+              : "Accuse, defend, bluff. Who is the werewolf?"
     }
 
-    /// The reminder under "Submitted": nothing against the computer, a camera warning on a FaceTime call, and the
-    /// table-side one otherwise.
+    /// The reminder under "Choice made": nothing against the computer, a camera warning on a FaceTime call, and
+    /// the table-side one otherwise.
     static func pokerFaceLine(quiet: Bool, onCall: Bool) -> String? {
         if quiet { return nil }
-        return onCall ? "Keep a straight face — everyone can see you!" : "Keep your phone low and your face calm."
+        return onCall ? "Keep a straight face. Everyone on the call can see you." : "Keep your phone low and your face calm."
     }
 
     /// The player strip badge for a dead player: their revealed role, or "Left" for someone who left.
@@ -240,9 +299,9 @@ public extension Werewolf {
         return lines
     }
 
-    /// The Seer's verdict line for one result, e.g. "Ben is a werewolf!".
+    /// The Seer's verdict line for one result, e.g. "Ben is a werewolf".
     static func seerLine(_ result: SeerResult, name: String) -> String {
-        result.isWerewolf ? "\(name) IS a werewolf!" : "\(name) is NOT a werewolf"
+        result.isWerewolf ? "\(name) is a werewolf" : "\(name) is not a werewolf"
     }
 
     /// Why nobody was eliminated, or who was: for the verdict screen.
@@ -251,7 +310,43 @@ public extension Werewolf {
         let top = tally.entries.first?.votes ?? 0
         if top == 0 && tally.skips == 0 { return "Nobody voted" }
         if tally.skips >= top { return "The village chose to skip" }
-        return "It's a tie — nobody is eliminated"
+        return "It's a tie, so nobody is out"
+    }
+
+    /// The private "Your notes" card. Every role gets one, the same size and title in the same place, so a glance
+    /// at the layout of someone's night screen does not show which role they have: the pack's votes for a
+    /// werewolf, the visions for the Seer, last night's patient for the Doctor, a reminder for a Villager.
+    static func notes(view: PublicView, me: PrivateView, myID: PlayerID, name: (PlayerID) -> String) -> [String] {
+        guard let role = me.role else { return [] }
+        switch role {
+        case .werewolf:
+            let living = Set(view.living)
+            let pack = me.fellowWolves.filter { living.contains($0) }
+            if view.phase == .night && living.contains(myID) {
+                return ([myID] + pack).map { wolf in
+                    let vote = me.packVotes.first { $0.wolf == wolf }
+                    return "\(wolf == myID ? "You" : name(wolf)): \(packVoteLine(vote, living: view.living, name: name))"
+                }
+            }
+            if me.fellowWolves.isEmpty { return ["You are the only werewolf."] }
+            if pack.isEmpty { return ["You are the last werewolf left."] }
+            return ["Your pack: \(listed(pack.map(name)))."]
+        case .seer:
+            if me.seerResults.isEmpty { return ["Nothing seen yet."] }
+            return me.seerResults.reversed().map { "Night \($0.night): \(seerLine($0, name: name($0.target)))." }
+        case .doctor:
+            guard let last = me.lastDoctorPick else { return ["Nobody was protected last night."] }
+            return ["Last night you protected \(name(last)).", "You can't protect them two nights running."]
+        case .villager:
+            return ["No powers, so nothing to note. Watch how everyone votes."]
+        }
+    }
+
+    /// "Ava", "Ava and Ben", "Ava, Ben and Cleo".
+    static func listed(_ names: [String]) -> String {
+        guard let last = names.last else { return "" }
+        if names.count == 1 { return last }
+        return names.dropLast().joined(separator: ", ") + " and " + last
     }
 
     /// An action this phone has sent but the host has not answered yet. While one is out, the action bar keeps

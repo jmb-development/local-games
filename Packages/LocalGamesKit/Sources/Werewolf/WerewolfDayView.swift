@@ -3,132 +3,137 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Dawn: the dramatic banner — who the werewolves killed (and their role), or that everyone survived.
+/// Dawn: one card set down on the table with the night's news: who was attacked and their role, or that everyone
+/// survived. The window above shows the sun coming up.
 struct DawnStage: View {
     let context: GameViewContext<Werewolf>
     @State private var appeared = false
 
     var body: some View {
         let view = context.publicView
-        VStack(spacing: 18) {
-            Image(systemName: "sunrise.fill")
-                .font(.system(size: 76))
-                .foregroundStyle(Color(red: 1, green: 0.62, blue: 0.2).gradient)
-                .symbolEffect(.bounce, value: appeared)
-                .accessibilityHidden(true)
-            Text("Dawn breaks")
-                .font(.largeTitle.weight(.heavy))
-                .fontDesign(.rounded)
+        VStack(spacing: AppTheme.Spacing.m) {
             if let victim = view.nightVictim, let player = context.player(victim) {
-                PlayerAvatarView(player: player, size: 104)
-                    .grayscale(0.8)
-                    .overlay(alignment: .topTrailing) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.largeTitle)
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, .red)
-                            .offset(x: 10, y: -10)
-                    }
-                Text(victim == context.me ? "You were killed in the night" : "\(player.name) was killed in the night")
-                    .font(.title2.weight(.bold))
-                    .fontDesign(.rounded)
-                    .multilineTextAlignment(.center)
+                let isMe = victim == context.me
+                PlayerAvatarView(player: player, size: 96)
+                    .playerMark(colorIndex: player.colorIndex, avatarSize: 96)
+                    .grayscale(0.7)
+                    .overlay(alignment: .topTrailing) { OutToken().offset(x: 6, y: -6) }
+                VStack(spacing: AppTheme.Spacing.xxs) {
+                    Text(isMe ? "You are out" : "\(player.name) is out")
+                        .textRole(.display)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .multilineTextAlignment(.center)
+                    Text(isMe ? "You were attacked in the night." : "They were attacked in the night.")
+                        .textRole(.secondary)
+                        .multilineTextAlignment(.center)
+                }
                 if let role = Werewolf.revealedRole(of: victim, in: view) {
-                    RoleBadge(role: role, prefix: victim == context.me ? "You were" : "They were")
+                    RoleBadge(role: role, prefix: isMe ? "You were" : "They were")
                 }
             } else {
-                Image(systemName: "checkmark.shield.fill")
-                    .font(.system(size: 60))
-                    .foregroundStyle(Color.green.gradient)
-                    .accessibilityHidden(true)
-                Text("Everyone survived the night!")
-                    .font(.title2.weight(.bold))
-                    .fontDesign(.rounded)
-                    .multilineTextAlignment(.center)
+                SaucerTile(systemImage: "sun.max.fill", tint: AppTheme.Accent.sage, size: 72)
+                VStack(spacing: AppTheme.Spacing.xxs) {
+                    Text("Everyone survived the night")
+                        .textRole(.display)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .multilineTextAlignment(.center)
+                    Text("Nobody was attacked, or someone was protected.")
+                        .textRole(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             }
         }
-        .padding(.vertical, 24)
-        .frame(maxWidth: .infinity)
-        .scaleEffect(appeared ? 1 : 0.85)
-        .opacity(appeared ? 1 : 0)
-        .onAppear { withAnimation(.spring(duration: 0.7, bounce: 0.35)) { appeared = true } }
+        .padding(.vertical, AppTheme.Spacing.s)
+        .tableCard(padding: AppTheme.Spacing.l)
+        .settleIn()
+        .onAppear { appeared = true }
+        // A heavy tap only on the phone of the player who is out: it is about them.
+        .sensoryFeedback(.impact(weight: .heavy), trigger: appeared) { _, new in
+            new && view.nightVictim == context.me
+        }
     }
 }
 
-/// Day discussion: a big countdown, the narrator's log, how many are still standing and — from day 2 — who
-/// voted for whom yesterday (the best evidence the village has).
+/// A small ink disc with a cross, on the avatar of a player who is out.
+struct OutToken: View {
+    var body: some View {
+        Image(systemName: "xmark")
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(KitchenPalette.chalk.color)
+            .frame(width: 28, height: 28)
+            .background(AppTheme.Ink.onFill, in: .circle)
+            .overlay { Circle().strokeBorder(KitchenPalette.chalk.color, lineWidth: 2) }
+            .elevation(.contact)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Day discussion: a kitchen timer with "Day N" and the brief, the narrator's log and, from day 2, who voted for
+/// whom yesterday (the best evidence the village has).
 struct DiscussionStage: View {
     let context: GameViewContext<Werewolf>
     let phaseStart: Date
 
     var body: some View {
         let view = context.publicView
-        VStack(spacing: 18) {
-            PhaseClock(start: phaseStart, duration: view.phaseDuration, size: 116, tint: Color(paletteIndex: 5))
-            Text("Day \(view.round)")
-                .font(.largeTitle.weight(.heavy))
-                .fontDesign(.rounded)
-            Text(Werewolf.discussionHint(quiet: Werewolf.isQuiet(players: context.players, me: context.me)))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            HStack(spacing: 10) {
-                CountChip(text: "\(view.living.count) alive", systemImage: "person.fill", tint: Color(paletteIndex: 2))
-                CountChip(text: "\(view.dead.count) dead", systemImage: "xmark.circle.fill", tint: Color(paletteIndex: 0))
+        VStack(spacing: AppTheme.Spacing.s) {
+            HStack(spacing: AppTheme.Spacing.m) {
+                PhaseClock(start: phaseStart, duration: view.phaseDuration, size: 84)
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    Text("Day \(view.round)")
+                        .textRole(.display)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                    Text(Werewolf.discussionHint(quiet: Werewolf.isQuiet(players: context.players, me: context.me)))
+                        .font(.subheadline)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: AppTheme.Spacing.xs) {
+                        InfoPill(text: "\(view.living.count) in", systemImage: "person.fill")
+                        InfoPill(text: "\(view.dead.count) out", systemImage: "xmark")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .tableCard()
+            .settleIn()
             AnnouncementsCard(lines: view.announcements)
+                .settleIn(order: 1)
             if let tally = view.tally, tally.day < view.round {
                 BallotRecap(tally: tally, context: context)
+                    .settleIn(order: 2)
             }
         }
     }
 }
 
-/// "Yesterday's vote": who voted for whom, as plain lines.
+/// "Day 1 vote": who voted for whom, as plain lines.
 private struct BallotRecap: View {
     let tally: Werewolf.VoteTally
     let context: GameViewContext<Werewolf>
 
     var body: some View {
         let lines = Werewolf.ballotLines(tally) { context.name($0) }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
             Label("Day \(tally.day) vote", systemImage: "hand.raised.fill")
-                .font(.headline)
-                .fontDesign(.rounded)
+                .textRole(.eyebrow)
             if lines.isEmpty {
-                Text("Nobody voted.").foregroundStyle(.secondary)
+                Text("Nobody voted.")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.Ink.secondary)
             }
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Text(line)
-                    .font(.callout)
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.Ink.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.thinMaterial, in: .rect(cornerRadius: AppTheme.cornerRadius))
+        .tableCard(alignment: .leading)
     }
 }
 
-private struct CountChip: View {
-    let text: String
-    let systemImage: String
-    let tint: Color
-
-    var body: some View {
-        Label(text, systemImage: systemImage)
-            .font(.subheadline.weight(.bold))
-            .fontDesign(.rounded)
-            .monospacedDigit()
-            .foregroundStyle(tint)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(tint.opacity(0.15), in: .capsule)
-    }
-}
-
-/// Day vote: a grid of living players, a live "N of M voted" counter, then a locked-in card.
+/// Day vote: a card with the rule and the live count, then the place cards, then a locked-in card once I have voted.
 struct VotingStage: View {
     let context: GameViewContext<Werewolf>
     @Binding var selection: PlayerID?
@@ -136,38 +141,45 @@ struct VotingStage: View {
     var body: some View {
         let view = context.publicView
         let me = context.privateView
-        VStack(spacing: 16) {
-            Text("Vote someone out")
-                .font(.title.weight(.heavy))
-                .fontDesign(.rounded)
-            Text("\(view.expected - view.pending) of \(view.expected) voted")
-                .font(.title3.weight(.bold))
-                .fontDesign(.rounded)
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .foregroundStyle(Color(paletteIndex: 5))
-                .animation(.snappy, value: view.pending)
+        VStack(spacing: AppTheme.Spacing.s) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Vote someone out")
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                    Spacer(minLength: AppTheme.Spacing.xs)
+                    Text("\(view.expected - view.pending) of \(view.expected) voted")
+                        .textRole(.chip)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .contentTransition(.numericText())
+                }
+                ProgressPips(done: view.expected - view.pending, total: view.expected)
+                Text("The player with the most votes is out. A tie, or as many skips, saves everyone. Ballots are shown when voting closes.")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .tableCard(padding: AppTheme.Spacing.s + 2, alignment: .leading)
+            .animation(AppTheme.Motion.state, value: view.pending)
+            .settleIn()
             if me.isDead || me.role == nil {
-                SpectatorNote(text: "The living are voting…")
+                SpectatorNote(text: "The players still in are voting.")
+                    .settleIn(order: 1)
             } else if me.hasActed {
                 LockedVoteCard(target: me.myChoice, context: context)
-                    .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
-                Text("The most-voted player is out; a tie, or as many skips, saves everyone. Ballots are shown when voting closes.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
                 PlayerPickGrid(players: view.living.compactMap { context.player($0) },
                                allowed: Set(me.allowedTargets),
                                selected: selection,
                                badges: [:],
-                               me: context.me,
-                               tint: Color(paletteIndex: 5)) { picked in
+                               me: context.me) { picked in
                     selection = picked
                 }
+                .settleIn(order: 1)
             }
         }
-        .animation(.smooth, value: me.hasActed)
+        .animation(AppTheme.Motion.screen, value: me.hasActed)
     }
 }
 
@@ -176,26 +188,24 @@ private struct LockedVoteCard: View {
     let context: GameViewContext<Werewolf>
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: AppTheme.Spacing.s) {
             if let target, let player = context.player(target) {
                 PlayerAvatarView(player: player, size: 64)
+                    .playerMark(colorIndex: player.colorIndex, avatarSize: 64)
                 Text("You voted for \(player.name)")
-                    .font(.title3.weight(.bold))
+                    .textRole(.cardTitle)
+                    .foregroundStyle(AppTheme.Ink.primary)
             } else {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: 40))
-                    .foregroundStyle(.secondary)
+                SaucerTile(systemImage: "forward.fill", tint: AppTheme.Ink.secondary, size: 56)
                 Text("You skipped")
-                    .font(.title3.weight(.bold))
+                    .textRole(.cardTitle)
+                    .foregroundStyle(AppTheme.Ink.primary)
             }
-            Text("Vote locked in — waiting for the others")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            Text("Your vote is in. It can't be changed.")
+                .textRole(.secondary)
         }
-        .fontDesign(.rounded)
-        .padding(22)
-        .frame(maxWidth: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.cornerRadius))
+        .tableCard(padding: AppTheme.Spacing.l)
+        .settleIn()
     }
 }
 
@@ -207,23 +217,38 @@ struct GameOverStage: View {
         let view = context.publicView
         let me = context.privateView
         let won = me.team != nil && me.team == view.winner
-        VStack(spacing: 16) {
-            Image(systemName: view.winner?.symbolName ?? "flag.checkered")
-                .font(.system(size: 80, weight: .semibold))
-                .foregroundStyle(Color.accentColor.gradient)
-            Text(view.winner?.victoryLine ?? "Game over")
-                .font(.largeTitle.weight(.heavy))
-                .fontDesign(.rounded)
-                .multilineTextAlignment(.center)
-            if me.team != nil {
-                Text(won ? "Your team won!" : "Your team lost this time.")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.secondary)
+        VStack(spacing: AppTheme.Spacing.s) {
+            VStack(spacing: AppTheme.Spacing.s) {
+                SaucerTile(systemImage: view.winner?.symbolName ?? "flag.checkered", tint: AppTheme.Accent.terracotta, size: 72)
+                Text(view.winner?.victoryLine ?? "Game over")
+                    .textRole(.displayLarge)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .multilineTextAlignment(.center)
+                if me.team != nil {
+                    Text(won ? "Your team won." : "Your team lost this time.")
+                        .textRole(.secondary)
+                }
             }
+            .padding(.vertical, AppTheme.Spacing.s)
+            .tableCard(padding: AppTheme.Spacing.l)
+            .overlay(alignment: .top) {
+                if won {
+                    Capsule()
+                        .fill(AppTheme.Accent.butter)
+                        .frame(width: 56, height: 4)
+                        .padding(.top, AppTheme.Spacing.xs)
+                }
+            }
+            .settleIn()
             AnnouncementsCard(lines: view.announcements)
+                .settleIn(order: 1)
         }
-        .overlay {
-            if won { ConfettiView() }
+        .overlay(alignment: .top) {
+            if won {
+                ConfettiView(count: 24, seed: 9,
+                             colors: [AppTheme.Accent.butter, AppTheme.Accent.terracotta, KitchenPalette.chalk.color])
+                    .frame(height: 360)
+            }
         }
     }
 }
