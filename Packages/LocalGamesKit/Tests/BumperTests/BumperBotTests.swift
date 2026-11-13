@@ -62,7 +62,7 @@ final class BumperBotTests: XCTestCase {
     func testRoundsEndByKnockoutsMostly() async throws {
         let arena = BotArena<Bumper>(skills: [.medium, .medium, .hard], seed: 77)
         _ = try XCTUnwrap(arena.run(timeLimit: 900))
-        let timeouts = announcements(arena.effects).filter { $0.hasPrefix("Time!") }.count
+        let timeouts = announcements(arena.effects).filter { $0.hasPrefix("Time is up") }.count
         let rounds = arena.state.round
         print("Bumper 3p medium/medium/hard: \(rounds) rounds, \(timeouts) timeouts, \(Int(arena.now)) s")
         XCTAssertLessThanOrEqual(timeouts * 2, rounds)

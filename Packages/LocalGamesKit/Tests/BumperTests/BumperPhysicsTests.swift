@@ -109,7 +109,7 @@ final class BumperPhysicsTests: XCTestCase {
         let effects = simulate(&s, steps: 1)
         XCTAssertEqual(s.pucks[1].status, .falling)
         XCTAssertEqual(s.pucks[0].knockouts, 1)
-        XCTAssertEqual(announcements(effects), ["Ava bonked Ben off the pan!"])
+        XCTAssertEqual(announcements(effects), ["Ava knocked Ben off the pan"])
         XCTAssertTrue(effects.contains(.haptic(.heavy, players: [s.pucks[1].id])))
         XCTAssertEqual(Bumper.publicView(s).puck(s.pucks[1].id)?.status, .falling)
         simulate(&s, steps: Bumper.fallSteps)
@@ -126,7 +126,7 @@ final class BumperPhysicsTests: XCTestCase {
         s.pucks[2].lastHitBy = s.pucks[0].id
         s.pucks[2].lastHitAt = 100   // long ago
         let effects = simulate(&s, steps: 1)
-        XCTAssertEqual(announcements(effects), ["Cleo slid off the pan!"])
+        XCTAssertEqual(announcements(effects), ["Cleo slid off the pan"])
         XCTAssertEqual(s.pucks[0].knockouts, 0)
     }
 

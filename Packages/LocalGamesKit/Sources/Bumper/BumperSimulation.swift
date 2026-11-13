@@ -177,7 +177,7 @@ enum BumperSimulation {
                 let da = a.position.lengthSquared, db = b.position.lengthSquared
                 return da != db ? da < db : a.seat < b.seat
             }
-            effects.append(.announce("Time! Closest to the middle wins"))
+            effects.append(.announce("Time is up. Closest to the middle wins"))
             endRound(&s, winner: best?.id, effects: &effects)
         }
     }
@@ -190,10 +190,10 @@ enum BumperSimulation {
         if let winner, let i = s.pucks.firstIndex(where: { $0.id == winner }) {
             s.pucks[i].wins += 1
             s.pucks[i].stick = .zero
-            effects.append(.announce("\(Bumper.name(winner, in: s)) wins round \(s.round)!"))
+            effects.append(.announce("\(Bumper.name(winner, in: s)) wins round \(s.round)"))
             effects.append(.haptic(.success, players: [winner]))
         } else {
-            effects.append(.announce("Double splash! Nobody wins round \(s.round)"))
+            effects.append(.announce("Nobody is left. Nobody wins round \(s.round)"))
         }
         let top = s.pucks.filter { !$0.hasLeft }.map(\.wins).max() ?? 0
         s.matchDecided = top >= s.winsNeeded || s.round >= Bumper.maxRounds
@@ -344,9 +344,9 @@ enum BumperSimulation {
             if let hitter = p.lastHitBy, hitter != p.id, s.fightSteps - p.lastHitAt <= Bumper.knockCreditSteps,
                let h = s.pucks.firstIndex(where: { $0.id == hitter }) {
                 s.pucks[h].knockouts += 1
-                effects.append(.announce("\(Bumper.name(hitter, in: s)) bonked \(name) off the pan!"))
+                effects.append(.announce("\(Bumper.name(hitter, in: s)) knocked \(name) off the pan"))
             } else {
-                effects.append(.announce("\(name) slid off the pan!"))
+                effects.append(.announce("\(name) slid off the pan"))
             }
             effects.append(.haptic(.heavy, players: [p.id]))
             s.pucks[i] = p

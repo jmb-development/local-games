@@ -91,51 +91,6 @@ public enum Joystick {
     }
 }
 
-/// World ↔ screen mapping for the arena: a fixed top-down camera (no rotation, world y down like the screen).
-/// Bumper Pan plays in landscape: the pan fills the screen's height, centred, with a thumb rail free on each side
-/// (stick on the left, Bonk on the right). While the phone is still turning (a portrait-shaped view) it fits the
-/// pan across the width, a little above the middle so thumbs never cover it.
-public enum BumperCamera {
-    /// World units kept visible around the pan's surface (its rim).
-    public static let margin: Double = 26
-    /// Portrait: where the pan's centre sits, as a fraction of the view's height.
-    public static let centerHeight: Double = 0.42
-    /// Portrait: largest share of the view's height the pan may take.
-    public static let maxHeightShare: Double = 0.62
-    /// Landscape: share of the view's height the pan (with its rim margin) takes.
-    public static let landscapeHeightShare: Double = 0.97
-    /// Landscape: largest share of the view's width the pan may take, leaving the side rails to the thumbs.
-    public static let landscapeWidthShare: Double = 0.56
-
-    /// A view wider than it is tall gets the landscape framing.
-    public static func isLandscape(_ viewSize: Vec2) -> Bool { viewSize.x > viewSize.y }
-
-    /// Points per world unit.
-    public static func scale(viewSize: Vec2) -> Double {
-        let span = 2 * (Bumper.panRadius + margin)
-        guard viewSize.x > 0, viewSize.y > 0 else { return 1 }
-        if isLandscape(viewSize) {
-            return min(viewSize.y * landscapeHeightShare / span, viewSize.x * landscapeWidthShare / span)
-        }
-        return min(viewSize.x / span, viewSize.y * maxHeightShare / span)
-    }
-
-    /// Screen position of the pan's centre.
-    public static func center(viewSize: Vec2) -> Vec2 {
-        isLandscape(viewSize) ? viewSize / 2 : Vec2(viewSize.x / 2, viewSize.y * centerHeight)
-    }
-
-    /// Screen position of world point `p`.
-    public static func toScreen(_ p: Vec2, viewSize: Vec2) -> Vec2 {
-        center(viewSize: viewSize) + p * scale(viewSize: viewSize)
-    }
-
-    /// Landscape: the width of each side rail (from the screen edge to the pan's rim), in points.
-    public static func railWidth(viewSize: Vec2) -> Double {
-        max(0, viewSize.x / 2 - (Bumper.panRadius + margin) * scale(viewSize: viewSize))
-    }
-}
-
 /// Interpolation between two snapshots (pucks matched by id).
 public enum BumperInterpolation {
     /// Pucks that moved further than this between snapshots (a new round's line-up) are not blended.
@@ -347,8 +302,8 @@ public struct BumperFrame {
 }
 
 /// Everything the arena screen keeps between frames: snapshot buffer, my puck's prediction, input sending and
-/// the Bonk cooldown. A plain class (not observable) so the view can use it inside `TimelineView`/`Canvas`
-/// without triggering SwiftUI updates. Feed it with one clock for receiving, sending and drawing.
+/// the Bonk cooldown. A plain class (not observable) so the 3D scene can read it from
+/// RealityKit's update event every frame without triggering SwiftUI updates. Feed it with one clock for receiving, sending and drawing.
 public final class BumperClient {
     public let me: PlayerID
     public private(set) var buffer = SnapshotBuffer<Bumper.PublicView>(capacity: 32, delay: 0.1,
@@ -426,16 +381,53 @@ public final class BumperClient {
         view.roundWinner = latest.roundWinner
         view.matchDecided = latest.matchDecided
         if let i = view.pucks.firstIndex(where: { $0.id == me }) {
+            let predicted: Bool
             if predictor.isActive, latest.phase == .fight, let p = predictor.render(at: time) {
                 view.pucks[i].x = p.x
                 view.pucks[i].y = p.y
                 view.pucks[i].vx = predictor.velocity.x
                 view.pucks[i].vy = predictor.velocity.y
                 if latestStick.length > BumperPhysics.steerThreshold { view.pucks[i].heading = latestStick.angle }
-            } else if let mine = latest.puck(me) {
-                view.pucks[i] = mine   // no prediction: the freshest snapshot, never the delayed one
+                predicted = true
+            } else {
+                if let mine = latest.puck(me) {
+                    view.pucks[i] = mine   // no prediction: the freshest snapshot, never the delayed one
+                }
+                predicted = false
             }
+            let drawn = blendHandoff(view.pucks[i].position, predicted: predicted, at: time)
+            view.pucks[i].x = drawn.x
+            view.pucks[i].y = drawn.y
+        } else {
+            lastDrawnMine = nil
         }
         return BumperFrame(view: view, latest: latest, cooldown: cooldownFraction(at: time))
+    }
+
+    // MARK: Handoff between prediction and snapshots
+
+    /// Where my puck was drawn last frame, and whether it came from the prediction.
+    private var lastDrawnMine: Vec2?
+    private var lastDrawnPredicted = false
+    private var lastDrawTime: Double?
+    /// The jump still to blend out after my puck switched between the prediction and the snapshots (the
+    /// prediction runs about one round trip ahead, so a knockout or the round's end would otherwise pop it back).
+    public private(set) var handoffOffset: Vec2 = .zero
+
+    /// Blends my puck across a switch of source: keeps the drawn position continuous and lets the difference
+    /// fade at the predictor's correction rate. Jumps larger than a snap (a new round's line-up) are not blended.
+    private func blendHandoff(_ position: Vec2, predicted: Bool, at time: Double) -> Vec2 {
+        let dt = min(max(time - (lastDrawTime ?? time), 0), 0.1)
+        lastDrawTime = time
+        handoffOffset *= exp(-PuckPredictor.correctionRate * dt)
+        if let last = lastDrawnMine, predicted != lastDrawnPredicted {
+            let jump = last - position
+            handoffOffset = jump.length > PuckPredictor.snapDistance ? .zero : jump
+        }
+        if handoffOffset.length > PuckPredictor.snapDistance { handoffOffset = .zero }
+        let drawn = position + handoffOffset
+        lastDrawnMine = drawn
+        lastDrawnPredicted = predicted
+        return drawn
     }
 }
