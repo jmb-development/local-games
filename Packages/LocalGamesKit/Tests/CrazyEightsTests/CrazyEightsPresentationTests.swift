@@ -17,14 +17,14 @@ final class CrazyEightsPresentationTests: XCTestCase {
         XCTAssertEqual(badges[PlayerID("p3")], "Left")
 
         try act(&s, .play(card("2H"), declaredSuit: nil), as: s.seats[0])
-        XCTAssertEqual(P.badges(for: C8.publicView(s), players: players)[PlayerID("p1")], "Winner!")
+        XCTAssertEqual(P.badges(for: C8.publicView(s), players: players)[PlayerID("p1")], "Winner")
     }
 
     func testBannerAndHints() throws {
         var s = craftedState(hands: ["2C 3C", "4H 8D", "6S"], top: "9H", drawPile: "KH 7S")
         let ava = s.seats[0], ben = s.seats[1]
         var view = C8.publicView(s)
-        XCTAssertEqual(P.banner(view: view, me: ava, name: name), "Your turn!")
+        XCTAssertEqual(P.banner(view: view, me: ava, name: name), "Your turn")
         XCTAssertEqual(P.banner(view: view, me: ben, name: name), "Ava's turn")
         XCTAssertEqual(P.hint(view: view, mine: C8.privateView(s, for: ava), me: ava, name: name),
                        "No match. Tap the draw pile.")
@@ -41,19 +41,19 @@ final class CrazyEightsPresentationTests: XCTestCase {
         try act(&s, .pass, as: ava)
         view = C8.publicView(s)
         XCTAssertEqual(P.hint(view: view, mine: C8.privateView(s, for: ben), me: ben, name: name),
-                       "Tap one of your 2 glowing cards to play it")
+                       "Tap one of your 2 raised cards to play it")
 
         try act(&s, .play(card("8D"), declaredSuit: .spades), as: ben)
         view = C8.publicView(s)
         XCTAssertEqual(P.matchText(view: view), "Match ♠ Spades, or play an 8")
         let cleo = s.seats[2]
         XCTAssertEqual(P.hint(view: view, mine: C8.privateView(s, for: cleo), me: cleo, name: name),
-                       "Tap your glowing card to play it")
+                       "Tap your raised card to play it")
 
         try act(&s, .play(card("6S"), declaredSuit: nil), as: cleo)
         view = C8.publicView(s)
-        XCTAssertEqual(P.banner(view: view, me: cleo, name: name), "You win!")
-        XCTAssertEqual(P.banner(view: view, me: ava, name: name), "Cleo wins!")
+        XCTAssertEqual(P.banner(view: view, me: cleo, name: name), "You win")
+        XCTAssertEqual(P.banner(view: view, me: ava, name: name), "Cleo wins")
         XCTAssertNil(P.hint(view: view, mine: C8.privateView(s, for: ava), me: ava, name: name))
         XCTAssertNil(P.matchText(view: view))
     }

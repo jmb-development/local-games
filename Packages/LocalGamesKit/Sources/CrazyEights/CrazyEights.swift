@@ -153,7 +153,7 @@ public enum CrazyEights: GameDefinition {
         face up to start the discard pile. The goal is to be the first to get rid of all your cards.
 
         On your turn, play one card that matches the top card's suit or its number (or picture). A 7♣ can go on \
-        any club or on any other 7. Cards you can play glow and lift up in your hand; just tap one to play it.
+        any club or on any other 7. Cards you can play stand raised in your hand; just tap one to play it.
 
         Eights are wild! You can play an 8 on anything, and then you choose the suit the next player has to \
         match. When an 8 changes the suit, a badge on the discard pile shows the new one.
@@ -250,7 +250,7 @@ public enum CrazyEights: GameDefinition {
             try validateTurn(state, player)
             guard canPass(state, player) else {
                 if canDraw(state) { throw GameError("Draw a card first. You can pass after drawing.") }
-                throw GameError("There's nothing left to draw, so play one of your glowing cards.")
+                throw GameError("There's nothing left to draw, so play one of your raised cards.")
             }
             state.missedDraw = nil
             state.moveNumber += 1

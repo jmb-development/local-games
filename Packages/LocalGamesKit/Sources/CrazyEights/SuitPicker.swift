@@ -4,8 +4,9 @@ import GameCore
 import AppUI
 import Cards
 
-/// Shown after tapping an 8: four big suit buttons (red and black, like on the cards). The suit you hold most
-/// of is starred as a suggestion.
+/// Shown after tapping an 8: the 8 held up beside a serif "Choose a suit", then four big suit tiles printed like
+/// cards (cream card stock and card ink in both modes). The suit I hold most of is outlined and marked
+/// "Most in hand". Picking one plays the 8; the chosen suit then lands on a coaster by the discard pile.
 struct SuitPickerSheet: View {
     let eight: Card
     let hand: [Card]
@@ -16,23 +17,26 @@ struct SuitPickerSheet: View {
         let counts = CrazyEightsPresentation.suitCounts(in: hand, excluding: eight)
         let suggested = CrazyEightsPresentation.suggestedSuit(in: hand, excluding: eight)
         ScrollView {
-            VStack(spacing: 18) {
-                HStack(spacing: 14) {
-                    CardView(card: eight, size: .small)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Crazy eight!")
-                            .font(.title2.weight(.heavy))
-                            .fontDesign(.rounded)
-                        Text("Pick the suit the next player has to match.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+            VStack(spacing: AppTheme.Spacing.l) {
+                HStack(spacing: AppTheme.Spacing.m) {
+                    CardView(card: eight, size: CardSize(width: 52))
+                        .rotationEffect(.degrees(-6))
+                        .elevation(.lifted)
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                        Text("Choose a suit")
+                            .textRole(.display)
+                            .foregroundStyle(AppTheme.Ink.primary)
+                            .accessibilityAddTraits(.isHeader)
+                        Text("The next player has to match it.")
+                            .textRole(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
                 }
 
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)],
-                          spacing: 12) {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: AppTheme.Spacing.s),
+                                    GridItem(.flexible(), spacing: AppTheme.Spacing.s)],
+                          spacing: AppTheme.Spacing.s) {
                     ForEach(Suit.displayOrder, id: \.self) { suit in
                         SuitTile(suit: suit, count: counts[suit] ?? 0, isSuggested: suit == suggested) {
                             onPick(suit)
@@ -41,11 +45,11 @@ struct SuitPickerSheet: View {
                 }
 
                 Button("Cancel", role: .cancel, action: onCancel)
-                    .buttonStyle(.bigSecondary)
+                    .buttonStyle(.capsulePrimary(tint: AppTheme.Surface.oat, label: AppTheme.Ink.primary, fullWidth: true))
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 24)
-            .padding(.bottom, 12)
+            .padding(.horizontal, AppTheme.Spacing.l)
+            .padding(.top, AppTheme.Spacing.xl)
+            .padding(.bottom, AppTheme.Spacing.s)
         }
         .scrollBounceBehavior(.basedOnSize)
         .presentationDetents([.medium, .large])
@@ -53,78 +57,57 @@ struct SuitPickerSheet: View {
     }
 }
 
-/// One big suit button: a white card-like tile with the suit symbol in card ink.
+/// One big suit button, printed like a playing card: cream card stock with a hairline, the suit symbol in card
+/// ink, its name and how many I would keep. The suggestion gets the 2 pt terracotta outline and a butter tag.
 struct SuitTile: View {
     let suit: Suit
     let count: Int
     let isSuggested: Bool
     let action: () -> Void
 
+    private static let radius = AppTheme.Radius.tile
+    /// Card stock and card ink: the tile is printed like a card, so it stays cream in dark mode too.
+    private static let stock = KitchenPalette.cardStock.color
+    private static let ink = DesignTokens.Ink.primary.light.color
+    private static let inkSecondary = DesignTokens.Ink.secondary.light.color
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         Button(action: action) {
-            VStack(spacing: 4) {
+            VStack(spacing: AppTheme.Spacing.xxs) {
                 Image(systemName: suit.systemImageName)
-                    .font(.system(size: 46, weight: .bold))
+                    .font(.system(size: 44, weight: .bold))
                     .foregroundStyle(suit.color)
                 Text(suit.name)
-                    .font(.headline)
-                    .fontDesign(.rounded)
-                    .foregroundStyle(Color.black.opacity(0.85))
+                    .textRole(.cardTitle)
+                    .foregroundStyle(Self.ink)
                 Text(count == 1 ? "You have 1" : "You have \(count)")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.black.opacity(0.55))
+                    .foregroundStyle(Self.inkSecondary)
+                    .monospacedDigit()
             }
-            .frame(maxWidth: .infinity, minHeight: 116)
-            .background(Color.white, in: shape)
-            .overlay {
-                shape.strokeBorder(isSuggested ? AppTheme.accent : Color.black.opacity(0.12),
-                                   lineWidth: isSuggested ? 3 : 1)
-            }
-            .overlay(alignment: .topTrailing) {
+            .frame(maxWidth: .infinity, minHeight: 112)
+            .background(Self.stock, in: shape)
+            .glazeFinish(shape)
+            .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+            .overlay(alignment: .top) {
                 if isSuggested {
-                    Image(systemName: "star.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AppTheme.accent)
-                        .padding(10)
+                    Text("Most in hand")
+                        .textRole(.badge)
+                        .foregroundStyle(AppTheme.Label.onButter)
+                        .padding(.horizontal, AppTheme.Spacing.xs)
+                        .padding(.vertical, 2)
+                        .background(AppTheme.Accent.butter, in: .capsule)
+                        .offset(y: -9)
                 }
             }
-            .shadow(color: Color.black.opacity(0.15), radius: 4, x: 0, y: 2)
+            .selectionOutline(isSuggested ? AppTheme.Accent.terracotta : nil, radius: Self.radius)
+            .elevation(.resting)
             .contentShape(shape)
         }
-        .buttonStyle(PressScaleButtonStyle())
+        .buttonStyle(.pressable)
         .accessibilityLabel(Text(suit.name))
         .accessibilityHint(Text(isSuggested ? "Suggested. You have \(count) of these." : "You have \(count) of these."))
-    }
-}
-
-/// Shrinks a little while pressed.
-struct PressScaleButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
-    }
-}
-
-/// The chosen suit after an 8, pinned to the discard pile: the symbol on a white disc inside a glass ring.
-struct SuitBadge: View {
-    let suit: Suit
-    var diameter: CGFloat = 46
-
-    var body: some View {
-        Image(systemName: suit.systemImageName)
-            .font(.system(size: diameter * 0.52, weight: .bold))
-            .foregroundStyle(suit.color)
-            .symbolEffect(.bounce, value: suit)
-            .frame(width: diameter, height: diameter)
-            .background(Color.white, in: .circle)
-            .overlay { Circle().strokeBorder(suit.color.opacity(0.45), lineWidth: 2) }
-            .padding(4)
-            .glassEffect(.regular, in: .circle)
-            .shadow(color: Color.black.opacity(0.2), radius: 4, x: 0, y: 2)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text("Suit is now \(suit.name)"))
     }
 }
 #endif

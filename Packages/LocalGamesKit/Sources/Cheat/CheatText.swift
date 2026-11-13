@@ -50,28 +50,28 @@ enum CheatText {
     static func banner(view: Cheat.PublicView, me: PlayerID, names: [PlayerID: String]) -> String {
         switch view.phase {
         case .finished:
-            if let w = view.winner { return w == me ? "You win!" : "\(names[w] ?? "Someone") wins!" }
+            if let w = view.winner { return w == me ? "You win" : "\(names[w] ?? "Someone") wins" }
             return "Game over"
         case .playing:
             guard let current = view.currentPlayer else { return "Get ready…" }
-            if current == me { return "Your turn! Play \(view.currentRank.pluralName)" }
+            if current == me { return "Your turn: play \(view.currentRank.pluralName)" }
             return "\(names[current] ?? "Someone") is picking cards…"
         case .challengeWindow:
             guard let last = view.lastPlay else { return "Anyone calling Cheat?" }
             if last.player == me { return "Fingers crossed…" }
             return "Do you believe \(names[last.player] ?? "them")?"
         case let .showdown(_, liar, _, _, _):
-            guard let last = view.lastPlay else { return "Showdown!" }
+            guard let last = view.lastPlay else { return "Showdown" }
             let mine = last.player == me
             let who = names[last.player] ?? "Someone"
-            if liar != nil { return mine ? "You got caught!" : "\(who) was bluffing!" }
-            return mine ? "You told the truth!" : "\(who) told the truth!"
+            if liar != nil { return mine ? "You got caught" : "\(who) was bluffing" }
+            return mine ? "You told the truth" : "\(who) told the truth"
         }
     }
 
     /// Big headline of the showdown overlay.
     static func verdictTitle(_ showdown: Cheat.Showdown) -> String {
-        showdown.liar != nil ? "BLUFF!" : "TRUTH!"
+        showdown.liar != nil ? "Bluff" : "Truth"
     }
 
     /// The sentence under the revealed cards: who called, who was right, who takes the pile.
@@ -83,7 +83,7 @@ enum CheatText {
         if let liar = showdown.liar {
             let caller = name(showdown.caller, me: me, names: names)
             let bluffer = liar == me ? "you" : name(liar, me: me, names: names)
-            return "\(caller) caught \(bluffer)! \(pile)"
+            return "\(caller) caught \(bluffer). \(pile)"
         }
         let honest = player.map { name($0, me: me, names: names) } ?? "They"
         let was = player == me || player == nil ? "were" : "was"
@@ -95,7 +95,7 @@ enum CheatText {
     static func handTitle(hand: [Card], rank: Rank, isMyPlay: Bool) -> String {
         guard isMyPlay else { return "Your hand · \(cards(hand.count))" }
         let have = hand.count(of: rank)
-        if have == 0 { return "No \(rank.pluralName)… time to bluff!" }
+        if have == 0 { return "No \(rank.pluralName). Time to bluff." }
         return "You have \(have) \(have == 1 ? rank.name : rank.pluralName)"
     }
 
@@ -109,7 +109,7 @@ enum CheatText {
             return challengeHint(hand: hand, play: play)
         }
         if !view.phase.isFinished, nextSeat(after: view.currentPlayer, in: view.seats) == me {
-            return "You're next — get your \(view.currentRank.next.pluralName) ready!"
+            return "You're next: get your \(view.currentRank.next.pluralName) ready"
         }
         return handTitle(hand: hand, rank: view.currentRank, isMyPlay: false)
     }
@@ -121,7 +121,7 @@ enum CheatText {
         let held = have == 0 ? "You hold no \(play.rank.pluralName)" :
             "You hold \(have) \(have == 1 ? play.rank.name : play.rank.pluralName)"
         if have + play.count > 4 {
-            return "\(held) — that claim can't be true!"
+            return "\(held), so that claim can't be true"
         }
         return held
     }
@@ -130,6 +130,15 @@ enum CheatText {
     static func nextSeat(after player: PlayerID?, in seats: [Cheat.Seat]) -> PlayerID? {
         guard let player, let i = seats.firstIndex(where: { $0.id == player }), seats.count > 1 else { return nil }
         return seats[(i + 1) % seats.count].id
+    }
+
+    /// The line above my hand: what to do on my turn (`playInstruction`), what my cards say about a claim I may
+    /// judge, or that I'm up next. Nil when there is nothing to add to the card count.
+    static func handHint(hand: [Card], view: Cheat.PublicView, me: PlayerID, isMyPlay: Bool, canCall: Bool) -> String? {
+        if view.phase.isFinished { return nil }
+        if isMyPlay { return playInstruction(hand: hand, rank: view.currentRank) }
+        let title = handTitle(hand: hand, view: view, me: me, isMyPlay: false, canCall: canCall)
+        return title == handTitle(hand: hand, rank: view.currentRank, isMyPlay: false) ? nil : title
     }
 
     /// For the player being judged: "2 of 3 believe you".
