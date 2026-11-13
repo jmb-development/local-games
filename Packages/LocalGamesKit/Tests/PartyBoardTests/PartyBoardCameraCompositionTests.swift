@@ -4,12 +4,21 @@ import XCTest
 /// The board camera's composition, checked with the same projection the 3D board renders with, for every space
 /// on the board, on the two phone sizes the board is tuned for, with the board's HUD in place.
 ///
-/// HUD insets (points). 393 x 852 (iPhone 15/16), logged from the app at the roll: top 254, bottom 118. 375 x 667
-/// (iPhone SE), scaled from those: the top loses the taller phone's status and navigation bars (113 pt measured
-/// in the screenshot) and gains the SE's 20 + 44, so 205; the bottom loses the 34 pt home indicator, so 84. The
-/// other bars, from `BoardActionBar` and `NoteToast`: a fork's two choices make the bottom bar about 62 pt taller
-/// (180 / 146), the event toast adds about 90 to the top (344 / 295), and while a piece moves the bar shows the
-/// recipe (128 / 94, rounded up).
+/// HUD insets (points), from the 402 x 874 simulator screenshots of the last build (3 px a point) and the layout
+/// in `BoardScreen`. Measured: the navigation bar ends 115 pt down (62 status bar + 53 bar), the old seat strip
+/// was 73 pt tall (28 pt avatar, name, scores, 4 + 4 padding inside and out), the status row 45 pt, the Roll bar
+/// starts 763 pt down (111 pt with the home indicator), and the event card added 63 pt plus 8 spacing. The new
+/// strip puts a 20 pt avatar beside the name over the scores: 20 + 2 + 13 + 8 + 8 = 51 pt (22 less), and the event
+/// message is a short line inside the status row (the card is gone). So the top HUD ends at the bar's bottom + 4
+/// padding + 51 strip + 8 + 45 status row + 8 air = bar + 116:
+///
+///   393 x 852 (iPhone 15/16, 59 pt status bar):  top 59 + 53 + 116 = 228; bottom 118 at the roll (Roll bar,
+///                                                 home indicator, 8 air), 128 with the recipe card (moving, landing),
+///                                                 180 with a fork's two choices. Free area at the roll 393 x 506.
+///   375 x 667 (iPhone SE, 20 pt status bar):     top 20 + 53 + 116 = 189; bottom 84 / 94 / 146 (no home
+///                                                 indicator). Free area at the roll 375 x 394.
+///
+/// (The camera itself uses the heights measured on the phone at run time, `BoardStage.viewport`.)
 final class PartyBoardCameraCompositionTests: XCTestCase {
     typealias L = BoardLayout3D
     typealias D = BoardCameraDirector
@@ -20,19 +29,28 @@ final class PartyBoardCameraCompositionTests: XCTestCase {
         let fork: BoardViewport
         let event: BoardViewport
         let move: BoardViewport
+        /// The smallest the mover may be drawn in a composed shot (points, head to foot; it is 30 or more from most
+        /// spaces, see the printed medians).
+        let smallestMover: Double
+        /// The smallest during a move: the Sugar Bowl shortcut crosses the middle of the board, and with the
+        /// piece in the middle of the screen that hop needs about half the board in view. Nine moves in ten keep
+        /// the mover at `smallestMover` or larger.
+        let smallestMoving: Double
     }
 
     static let phones = [
         Phone(name: "393x852",
-              roll: BoardViewport(width: 393, height: 852, top: 254, bottom: 118),
-              fork: BoardViewport(width: 393, height: 852, top: 254, bottom: 180),
-              event: BoardViewport(width: 393, height: 852, top: 344, bottom: 118),
-              move: BoardViewport(width: 393, height: 852, top: 254, bottom: 128)),
+              roll: BoardViewport(width: 393, height: 852, top: 228, bottom: 118),
+              fork: BoardViewport(width: 393, height: 852, top: 228, bottom: 180),
+              event: BoardViewport(width: 393, height: 852, top: 228, bottom: 128),
+              move: BoardViewport(width: 393, height: 852, top: 228, bottom: 128),
+              smallestMover: 26, smallestMoving: 16),
         Phone(name: "375x667",
-              roll: BoardViewport(width: 375, height: 667, top: 205, bottom: 84),
-              fork: BoardViewport(width: 375, height: 667, top: 205, bottom: 146),
-              event: BoardViewport(width: 375, height: 667, top: 295, bottom: 84),
-              move: BoardViewport(width: 375, height: 667, top: 205, bottom: 94)),
+              roll: BoardViewport(width: 375, height: 667, top: 189, bottom: 84),
+              fork: BoardViewport(width: 375, height: 667, top: 189, bottom: 146),
+              event: BoardViewport(width: 375, height: 667, top: 189, bottom: 94),
+              move: BoardViewport(width: 375, height: 667, top: 189, bottom: 94),
+              smallestMover: 20, smallestMoving: 12),
     ]
 
     /// Inside the free area with this much of its half size to spare (the shots keep 8%).
@@ -59,112 +77,120 @@ final class PartyBoardCameraCompositionTests: XCTestCase {
         }
     }
 
-    /// Every path of 1...6 hops from every space along every branch (more than the rules allow: a move stops at
-    /// a fork with a choice), so any segment the host sends is covered.
+    /// Where `foot` stands in the free area (fractions: 0 leading ... 1 trailing, 0 top ... 1 bottom).
+    private func spot(_ foot: SIMD3<Double>, _ pose: BoardCameraPose, _ v: BoardViewport) -> SIMD2<Double>? {
+        pose.project(foot, in: v).map { BoardCamera.spot($0, in: v) }
+    }
+
+    /// The mover's feet stand inside `BoardCamera.moverZone` (the middle 30% across, halfway to 82% down).
+    private func assertCentred(_ foot: SIMD3<Double>, _ pose: BoardCameraPose, _ v: BoardViewport, _ what: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        guard let s = spot(foot, pose, v) else { return XCTFail("\(what): behind the camera", file: file, line: line) }
+        let z = BoardCamera.moverZone
+        XCTAssertTrue(s.x >= z.minX - 1e-6 && s.x <= z.maxX + 1e-6 && s.y >= z.minY - 1e-6 && s.y <= z.maxY + 1e-6,
+                      "\(what): mover at \(s), outside the middle zone", file: file, line: line)
+    }
+
+    /// Every path of exactly `hops` hops from `start` the host can send as one move: along every branch from the
+    /// start, and stopping at a fork (the move pauses there for a choice and goes on as a new path from it).
     private func paths(from start: Int, hops: Int) -> [[Int]] {
         var out = [[start]]
-        for _ in 0..<hops { out = out.flatMap { p in Board.space(p[p.count - 1]).next.map { p + [$0] } } }
+        for _ in 0..<hops {
+            out = out.flatMap { p -> [[Int]] in
+                let last = p[p.count - 1]
+                if p.count > 1 && Board.space(last).next.count > 1 { return [] }
+                return Board.space(last).next.map { p + [$0] }
+            }
+        }
         return out
+    }
+
+    /// The yaw a move from `start` begins at: the fork shot's at a fork, otherwise the roll shot's.
+    private func turnYaw(from start: Int, _ phone: Phone) -> Double {
+        let next = Board.space(start).next
+        if next.count > 1 {
+            return D.forkShot(from: start, options: next, overview: BoardCamera.overview(in: phone.fork), in: phone.fork).pose.yaw
+        }
+        return D.rollShot(mover: start, overview: BoardCamera.overview(in: phone.roll), in: phone.roll).pose.yaw
     }
 
     // MARK: The roll
 
-    /// Every space as the mover's, alone and with five others on their space, on both phones.
-    func testRollShotShowsTheMoverAndTheRoadAheadReadably() {
+    /// Every space as the mover's, alone, at the start crowd of four and with five others on their space, on both
+    /// phones: the mover stands in the middle of the free area, two thirds down, readable, and the next six spaces
+    /// along every branch are all inside the free area.
+    func testRollShotCentresTheMoverAndShowsTheNextSixSpaces() {
         for phone in Self.phones {
-          for sharing in [1, 6] {
+          for sharing in [1, 4, 6] {
             let v = phone.roll
             let overview = BoardCamera.overview(in: v)
-            var fallbacks: [Int] = []
+            var heights: [Double] = []
+            var yaws: [Int: Int] = [:]
+            var branchShort = 0
             for mover in Board.spaces.map(\.id) {
                 let shot = D.rollShot(mover: mover, sharing: sharing, overview: overview, in: v)
                 let pose = shot.pose
-                let foot = L.position(of: mover)
+                let foot = BoardShot.moverFoot(mover, sharing: sharing, yaw: pose.yaw)
                 let what = "\(phone.name) roll from \(mover) (\(sharing) there)"
-                XCTAssertGreaterThanOrEqual(shot.ahead, 1, what)
-                // The mover (with whoever shares the space, and the name card) and every space `ahead` along every
-                // branch, with a margin.
+                // The next six along the road, always; along every branch as far as `ahead`.
+                let road = BoardShot.roadAhead(of: mover, steps: BoardShot.rollAhead)
+                XCTAssertEqual(road.count, BoardShot.rollAhead, what)
                 let framed = BoardShot.roll(mover: mover, ahead: shot.ahead, yaw: pose.yaw, sharing: sharing)
+                    + road.flatMap { BoardShot.space($0) }
                 XCTAssertTrue(BoardCamera.fits(framed, pose, in: v, margin: margin), what)
                 assertClearOfHUD(framed, pose, v, what)
-                for id in BoardShot.ahead(of: mover, steps: shot.ahead) {
-                    XCTAssertTrue(BoardCamera.fits(BoardShot.space(id), pose, in: v, margin: margin), "\(what): space \(id)")
+                for id in road + BoardShot.ahead(of: mover, steps: shot.ahead) {
+                    assertClearOfHUD(BoardShot.space(id), pose, v, "\(what): space \(id)")
                 }
-                // Readable.
-                XCTAssertGreaterThanOrEqual(BoardCamera.figureHeight(at: foot, pose, in: v), BoardCamera.readableHeight, what)
-                // The yaw stays in its range, and the camera inside the tabletop rules.
-                XCTAssertLessThanOrEqual(abs(pose.yaw), BoardCamera.yawLimit + 1e-9, what)
-                XCTAssertGreaterThanOrEqual(pose.elevation, BoardCamera.followElevation - 1e-9)
-                XCTAssertLessThanOrEqual(pose.elevation, BoardCamera.overviewElevation + 1e-9)
-                XCTAssertGreaterThanOrEqual(pose.distance, BoardCamera.followDistance - 1e-6)
-                // No dead worktop: unless already as close as the camera goes, the framed points span the free
-                // area's width or its height (less the margins).
-                if pose.distance > BoardCamera.followDistance + 1e-6 {
-                    let qs = framed.compactMap { pose.project($0, in: v) }
-                    let r = v.region
-                    let w = (qs.map(\.x).max() ?? 0) - (qs.map(\.x).min() ?? 0)
-                    let h = (qs.map(\.y).max() ?? 0) - (qs.map(\.y).min() ?? 0)
-                    XCTAssertTrue(w >= (r.maxX - r.minX) * 0.9 || h >= (r.maxY - r.minY) * 0.9, "\(what): loose (\(w), \(h))")
-                }
-                // The fallback rule: fewer than six ahead only when one more step along every branch cannot be
-                // framed with the mover readable at any yaw; the next space on each branch gets a cue when off screen.
+                // Fewer than six on a side branch only where a side branch leaves within six, and only when one
+                // more would make the mover too small; the next space on each branch then gets a cue off screen.
                 if shot.ahead < BoardShot.rollAhead {
-                    fallbacks.append(mover)
-                    for yaw in BoardCamera.yawCandidates {
-                        let wider = BoardCamera.framing(BoardShot.roll(mover: mover, ahead: shot.ahead + 1, yaw: yaw, sharing: sharing), in: v,
-                                                        overview: overview, yaw: yaw)
-                        XCTAssertLessThan(BoardCamera.figureHeight(at: foot, wider, in: v), BoardCamera.readableHeight,
-                                          "\(what): \(shot.ahead + 1) ahead fits readably at yaw \(yaw)")
-                    }
-                    let cues = D.aheadCueSpaces(from: mover, ahead: shot.ahead)
-                    XCTAssertFalse(cues.isEmpty, what)
-                    for id in cues {
+                    branchShort += 1
+                    XCTAssertGreaterThan(BoardShot.ahead(of: mover, steps: BoardShot.rollAhead).count, road.count, what)
+                    for id in D.aheadCueSpaces(from: mover, ahead: shot.ahead) {
                         let q = pose.project(L.position(of: id), in: v)
                         if !BoardCamera.fits([L.position(of: id)], pose, in: v) {
                             XCTAssertNotNil(v.edgeCue(for: q, inset: 26), "\(what): space \(id) off screen without a cue")
                         }
                     }
-                } else {
-                    XCTAssertEqual(D.aheadCueSpaces(from: mover, ahead: shot.ahead), [])
                 }
+                assertCentred(foot, pose, v, what)
+                let height = BoardCamera.figureHeight(at: foot, pose, in: v)
+                heights.append(height)
+                XCTAssertGreaterThanOrEqual(height, phone.smallestMover, what)
+                XCTAssertLessThanOrEqual(abs(pose.yaw), BoardCamera.yawLimit + 1e-9, what)
+                XCTAssertGreaterThanOrEqual(pose.elevation, BoardCamera.followElevation - 1e-9)
+                XCTAssertLessThanOrEqual(pose.elevation, BoardCamera.overviewElevation + 1e-9)
+                XCTAssertGreaterThanOrEqual(pose.distance, BoardCamera.followDistance - 1e-6)
+                yaws[Int(pose.yaw.rounded()), default: 0] += 1
             }
-            // Six ahead, readable, from about half the board or more (the forks' approaches are the exception),
-            // and from more of it than a camera that never turns could manage.
-            XCTAssertLessThanOrEqual(fallbacks.count, 16, "\(phone.name) falls back from \(fallbacks)")
-            let square = Board.spaces.map(\.id).filter { mover in
-                let pose = BoardCamera.framing(BoardShot.roll(mover: mover, ahead: BoardShot.rollAhead, sharing: sharing), in: v,
-                                               overview: overview)
-                return BoardCamera.figureHeight(at: L.position(of: mover), pose, in: v) >= BoardCamera.readableHeight
-            }
-            XCTAssertGreaterThan(Board.spaces.count - fallbacks.count, square.count, phone.name)
-            print("CAMERA \(phone.name) sharing \(sharing): six ahead readable from \(Board.spaces.count - fallbacks.count) spaces, \(square.count) at yaw 0")
-            let short = fallbacks.map { "\($0):\(D.rollShot(mover: $0, sharing: sharing, overview: overview, in: v).ahead)" }
-            print("CAMERA \(phone.name) sharing \(sharing) roll fallback from \(fallbacks.count) spaces (space:ahead): \(short)")
+            let sorted = heights.sorted()
+            XCTAssertLessThanOrEqual(branchShort, 12, "\(phone.name): side branches cut short only near the forks")
+            print("CAMERA \(phone.name) sharing \(sharing) roll (side branch short from \(branchShort)): mover \(Int(sorted.first ?? 0))-\(Int(sorted.last ?? 0)) pt, median \(Int(sorted[sorted.count / 2])), yaws \(yaws.sorted { $0.key < $1.key })")
           }
         }
     }
 
-    /// Where the mover stands in the roll shot, for the report (and a check that the composition leaves the road
-    /// ahead the room: the mover is nearer the free area's edge than the spaces ahead on average).
-    func testRollShotPutsTheMoverAtTheNearEndOfItsRoad() {
+    /// The road ahead runs up the screen: from most spaces the sixth space ahead stands above the mover, and on
+    /// average the road climbs more than it runs sideways.
+    func testRollShotTurnsTheRoadAheadUpTheScreen() {
         for phone in Self.phones {
             let v = phone.roll
             let overview = BoardCamera.overview(in: v)
-            var lines: [String] = []
-            for mover in Board.spaces.map(\.id) {
-                let shot = D.rollShot(mover: mover, overview: overview, in: v)
-                guard let m = screen(L.position(of: mover), shot.pose, v) else { return XCTFail("behind") }
-                let centre = v.points(v.regionCentre)
-                let ahead = BoardShot.ahead(of: mover, steps: shot.ahead).compactMap { screen(L.position(of: $0), shot.pose, v) }
-                let middle = ahead.reduce(SIMD2<Double>.zero, +) / Double(max(ahead.count, 1))
-                // The mover is off centre, away from their road: further from the road's middle than the centre is.
-                let gap = m - middle, centreGap = centre - middle
-                XCTAssertGreaterThanOrEqual((gap * gap).sum().squareRoot(), (centreGap * centreGap).sum().squareRoot() - 1,
-                                            "\(phone.name) roll from \(mover): mover \(m) sits in its own road \(middle)")
-                let height = BoardCamera.figureHeight(at: L.position(of: mover), shot.pose, in: v)
-                lines.append("\(mover): mover at (\(Int(m.x)), \(Int(m.y))) yaw \(Int(shot.pose.yaw)) ahead \(shot.ahead) height \(Int(height))")
+            var up = 0, climbs = 0.0, sideways = 0.0
+            for mover in 0..<Board.loopCount {
+                let pose = D.rollShot(mover: mover, overview: overview, in: v).pose
+                guard let m = screen(L.position(of: mover), pose, v) else { return XCTFail("behind") }
+                var far = mover
+                for _ in 0..<BoardShot.rollAhead { far = Board.space(far).next[0] }
+                guard let a = screen(L.position(of: far), pose, v) else { return XCTFail("behind") }
+                if a.y < m.y { up += 1 }
+                climbs += max(0, m.y - a.y)
+                sideways += abs(a.x - m.x)
             }
-            print("CAMERA \(phone.name) free \(v.freeRect)\n" + lines.joined(separator: "\n"))
+            print("CAMERA \(phone.name) road up the screen from \(up) of \(Board.loopCount) loop spaces")
+            XCTAssertGreaterThanOrEqual(up, Board.loopCount * 2 / 3, phone.name)
+            XCTAssertGreaterThan(climbs, sideways, phone.name)
         }
     }
 
@@ -182,6 +208,7 @@ final class PartyBoardCameraCompositionTests: XCTestCase {
                 assertClearOfHUD(framed, shot.pose, v, "\(phone.name) fork \(fork)")
                 XCTAssertGreaterThanOrEqual(BoardCamera.figureHeight(at: L.position(of: fork), shot.pose, in: v),
                                             BoardCamera.readableHeight)
+                assertCentred(L.position(of: fork), shot.pose, v, "\(phone.name) fork \(fork)")
                 XCTAssertGreaterThanOrEqual(shot.ahead, 1, "\(phone.name) fork \(fork) shows both ways")
                 print("CAMERA \(phone.name) fork \(fork): \(shot.ahead) ahead, yaw \(Int(shot.pose.yaw))")
             }
@@ -190,52 +217,83 @@ final class PartyBoardCameraCompositionTests: XCTestCase {
 
     // MARK: Moves
 
-    /// Every move of one to six hops from every space, at the turn's yaw: either one still shot with the whole
-    /// path, the arcs and the die, and a readable mover, or a push-in that keeps the piece with its die and every
-    /// space it has still to pass inside the free area at every frame (60 Hz).
-    func testMovesKeepThePieceTheDieAndEverySpaceToComeInFrame() {
+    /// Every move of one to six hops from every space along every branch (every die roll), at the turn's yaw (the
+    /// roll's, or the fork's for the rest of a move after a choice): the
+    /// camera follows the piece space by space. At every frame (60 Hz) the piece with its die and every space it
+    /// has still to pass are inside the free area and the piece's feet stand in the middle zone. The follow turns
+    /// at most `yawStep` from one space to the next, and leads the piece a little.
+    func testMovesFollowThePieceWithTheRoadAheadInFrame() {
         for phone in Self.phones {
             let v = phone.move
             let overview = BoardCamera.overview(in: v)
-            var stills = 0, pushes = 0
+            var count = 0
             var smallest = Double.infinity
+            var heights: [Double] = []
+            var mostTurn = 0.0
             for start in Board.spaces.map(\.id) {
-                let yaw = D.rollShot(mover: start, overview: overview, in: phone.roll).pose.yaw
+                let yaw = turnYaw(from: start, phone)
                 for hops in 1...6 {
                     for path in paths(from: start, hops: hops) {
+                        count += 1
+                        let what = "\(phone.name) move \(path)"
                         let plan = HopPlan(points: path.map { L.position(of: $0) }, start: 0, durations: L.hopDurations(path: path))
-                        let still = D.moveShot(path: path, yaw: yaw, overview: overview, in: v)
-                        let windows = still == nil ? D.moveWindows(path: path, yaw: yaw, overview: overview, in: v) : []
-                        if let still {
-                            stills += 1
-                            XCTAssertTrue(BoardCamera.fits(BoardShot.move(path: path), still, in: v, margin: margin), "\(path)")
-                            assertClearOfHUD(BoardShot.move(path: path), still, v, "\(phone.name) move \(path)")
-                        } else {
-                            pushes += 1
-                            XCTAssertEqual(windows.count, path.count)
-                            XCTAssertTrue(windows.allSatisfy { $0.yaw == yaw }, "the table does not turn during a move")
+                        let windows = D.moveWindows(path: path, yaw: yaw, overview: overview, in: v)
+                        XCTAssertEqual(windows.count, path.count)
+                        XCTAssertLessThanOrEqual(abs(BoardCamera.turn(from: yaw, to: windows.first?.yaw ?? 999)), D.firstTurn + 1e-9, what)
+                        for k in 1..<windows.count {
+                            let turn = abs(BoardCamera.turn(from: windows[k - 1].yaw, to: windows[k].yaw))
+                            mostTurn = max(mostTurn, turn)
+                            XCTAssertLessThanOrEqual(turn, D.yawStep(from: path[k - 1], to: path[k]) + 1e-9, what)
+                        }
+                        for (i, w) in windows.enumerated() {
+                            assertCentred(L.position(of: path[i]), w, v, "\(what) at space \(i)")
                         }
                         for t in stride(from: 0.0, through: plan.total + 0.05, by: 1.0 / 60) {
                             let s = plan.sample(at: t)
-                            guard let pose = still ?? D.panned(windows, landed: s.landed, progress: s.progress) else {
+                            guard let pose = D.panned(windows, landed: s.landed, progress: s.progress) else {
                                 return XCTFail("no shot")
                             }
-                            smallest = min(smallest, BoardCamera.figureHeight(at: L.position(of: path[min(s.landed, path.count - 1)]), pose, in: v))
+                            let ground = L.position(of: path[min(s.landed, path.count - 1)])
+                            let h = BoardCamera.figureHeight(at: ground, pose, in: v)
+                            smallest = min(smallest, h)
+                            heights.append(h)
                             var must = BoardShot.column(s.position, radius: L.figureBaseRadius,
                                                         height: L.figureHeight + BoardShot.dieTop)
                             for id in path[min(s.landed + 1, path.count - 1)...] { must += BoardShot.space(id) }
                             if !BoardCamera.fits(must, pose, in: v) {
-                                return XCTFail("\(phone.name) move \(path) at \(t): something still to come is out of frame")
+                                return XCTFail("\(what) at \(t): something still to come is out of frame")
                             }
+                            // The feet (on the ground under the hop) stay in the middle zone, lead and all.
+                            assertCentred(SIMD3(s.position.x, ground.y, s.position.z), pose, v, "\(what) at \(t)")
                         }
                     }
                 }
             }
-            print("CAMERA \(phone.name) moves: \(stills) still, \(pushes) push in, smallest mover \(Int(smallest)) pt")
+            heights.sort()
+            XCTAssertGreaterThanOrEqual(smallest, phone.smallestMoving, phone.name)
+            XCTAssertGreaterThanOrEqual(heights[heights.count / 10], phone.smallestMover, phone.name)
+            print("CAMERA \(phone.name) moves: \(count) paths followed, mover \(Int(smallest)) pt at the smallest, \(Int(heights[heights.count / 10])) at the 10th percentile, median \(Int(heights[heights.count / 2])), largest turn per hop \(Int(mostTurn))")
         }
     }
 
-    /// Landing: the tile with room for a crowd and the hop that got the piece there, at the turn's yaw.
+    /// The follow runs a little ahead of the piece mid-move, starts where the piece stands and ends on the landing.
+    func testTheFollowLeadsThePieceALittle() {
+        let v = Self.phones[0].move
+        let overview = BoardCamera.overview(in: v)
+        let path = [0, 1, 2, 3, 4]
+        let windows = D.moveWindows(path: path, yaw: 0, overview: overview, in: v)
+        XCTAssertEqual(D.panned(windows, landed: 0, progress: 0), windows[0])
+        XCTAssertEqual(D.panned(windows, landed: 4, progress: 1), windows[4])
+        // Mid-way through the second hop the camera is already past the halfway shot.
+        guard let mid = D.panned(windows, landed: 1, progress: 0.5) else { return XCTFail("no shot") }
+        let half = BoardCameraPose.blend(windows[1], windows[2], 0.5)
+        let ahead = mid.target - half.target, step = windows[2].target - windows[1].target
+        XCTAssertGreaterThan((ahead * step).sum(), 0, "leads")
+        XCTAssertLessThan((ahead * ahead).sum().squareRoot(), (step * step).sum().squareRoot() * (D.lead + 1e-6))
+    }
+
+    /// Landing: the tile with room for a crowd and the hop that got the piece there, at the turn's yaw, with the
+    /// mover in the middle of the free area.
     func testTheLandingIsFramed() {
         for phone in Self.phones {
             let v = phone.event
@@ -249,6 +307,7 @@ final class PartyBoardCameraCompositionTests: XCTestCase {
                         XCTAssertEqual(shot.yaw, yaw)
                         XCTAssertTrue(BoardCamera.fits(BoardShot.event(mover: mover, path: path), shot, in: v, margin: margin))
                         assertClearOfHUD(BoardShot.event(mover: mover, path: path), shot, v, "\(phone.name) landing \(path)")
+                        assertCentred(L.position(of: mover), shot, v, "\(phone.name) landing \(path)")
                     }
                 }
             }
@@ -320,6 +379,57 @@ final class PartyBoardCameraCompositionTests: XCTestCase {
         }
     }
 
+    /// Two to four pieces on a space (four at the start) stand in a staggered row: nobody directly behind anyone
+    /// (every two at least `crowdPitch` apart across the screen), the mover in front, all on their own tile.
+    func testSmallCrowdsStandInAStaggeredRow() {
+        for count in 2...4 {
+            for yaw in BoardCamera.yawCandidates {
+                let pose = BoardCameraPose(target: .zero, distance: 120, elevation: 48, yaw: yaw)
+                let offsets = (0..<count).map { L.seatOffset(slot: $0, of: count, cameraYaw: yaw) }
+                let across = offsets.map { $0.x * pose.right.x + $0.y * pose.right.z }
+                let near = offsets.map { -($0.x * pose.away.x + $0.y * pose.away.y) }
+                for i in 0..<count {
+                    for j in (i + 1)..<count {
+                        XCTAssertGreaterThanOrEqual(abs(across[i] - across[j]), L.crowdPitch - 1e-9, "\(count) at yaw \(yaw)")
+                    }
+                }
+                XCTAssertEqual(near.max() ?? 0, near[0], accuracy: 1e-9, "the mover in front")
+                XCTAssertLessThan(abs(across[0]), L.crowdPitch, "the mover near the middle")
+            }
+            XCTAssertLessThan(L.crowdExtent(count), 7.2, "\(count) stay on their own tile")
+        }
+    }
+
+    // MARK: The room
+
+    /// The camera turns all the way round, so the kitchen has four walls; every shot's eye stands inside them
+    /// (clear of the cabinets), so the camera never looks at the back of a wall.
+    func testTheCameraStaysInsideTheKitchen() {
+        let wallX = L.roomHalf.x + L.roomWallGap - 33, wallZ = L.roomHalf.z + L.roomWallGap - 33
+        for phone in Self.phones {
+            for v in [phone.roll, phone.fork, phone.event, phone.move] {
+                let overview = BoardCamera.overview(in: v)
+                var poses = [overview]
+                for mover in Board.spaces.map(\.id) {
+                    let roll = D.rollShot(mover: mover, sharing: 4, overview: overview, in: v).pose
+                    poses.append(roll)
+                    poses += D.moveWindows(path: BoardShot.roadAhead(of: mover, steps: 6).reduce([mover]) { $0 + [$1] }, yaw: roll.yaw,
+                                           overview: overview, in: v)
+                }
+                // Glides between turns pull back mid-way (sampled with the tightest HUD, a fork's).
+                let shots = v == phone.fork ? Board.spaces.map { D.rollShot(mover: $0.id, overview: overview, in: v).pose } : []
+                for a in shots {
+                    for b in shots {
+                        let g = BoardCameraGlide.make(from: a, to: b, subject: figure(at: b.target), start: 0, in: v)
+                        poses += stride(from: 0.0, through: 1, by: 0.1).map { g.pose(at: $0 * g.duration, toward: b) }
+                    }
+                }
+                let far = poses.map { max(abs($0.eye.x) / wallX, abs($0.eye.z) / wallZ) }.max() ?? 9
+                XCTAssertLessThan(far, 0.8, "\(phone.name): the eye comes within 20% of a wall")
+            }
+        }
+    }
+
     func testPiecesAtRestFaceTheCamera() {
         XCTAssertEqual(L.restYaw(cameraYaw: 0), L.restYaw, accuracy: 1e-9)
         for yaw in BoardCamera.yawCandidates {
@@ -334,7 +444,7 @@ final class PartyBoardCameraCompositionTests: XCTestCase {
     // MARK: Glides
 
     /// From any mover's roll shot to any other's: the glide is short, the new mover is inside the free area from
-    /// part way through it (even with the smoothing spring behind it), the table turns at most 60 degrees, and
+    /// part way through it (even with the smoothing spring behind it), the table turns the short way round, and
     /// the shot has settled well under a second after the change.
     func testGlidesToTheNextMoverAreShortAndKeepThemInView() {
         for phone in Self.phones {

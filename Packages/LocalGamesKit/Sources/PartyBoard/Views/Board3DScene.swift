@@ -81,15 +81,16 @@ struct BoardSceneInput: Equatable {
 /// skin, moved (never rebuilt) every rendered frame: they hop space by space along the host's path, glide
 /// aside when they share a space, and squash a little as they land. The die tumbles over the mover's head.
 ///
-/// The camera frames what matters in each phase inside the part of the screen the HUD leaves free: at the roll
-/// the mover at the near end of the shot and the next six spaces along every branch running away from them
-/// (turned up to 30 degrees so the road runs up the tall screen), the whole move with the die, a fork's two
-/// branches, the landing. The turn keeps one yaw from the roll to the landing; a change of shot is a short glide
-/// (`BoardCameraGlide`). Pieces it does not show, and the road past a roll shot that could not hold six spaces,
-/// get a cue on the edge of the free area. A pinch, a drag or the whole-board button looks elsewhere until the
-/// next turn or the player's own decision. The mover stands at the front of anyone sharing their space, with their
-/// name card on the table in front of their feet. The board stands in a kitchen (`KitchenRoom`) and follows the
-/// graphics tier through the kit. See `PartyBoard+Board3D.swift` for the layout and camera maths.
+/// The camera keeps the mover in the middle of the part of the screen the HUD leaves free, two thirds of the way
+/// down, and turns round the table so the road ahead runs up the screen: at the roll with the next six spaces
+/// above them, during a move following the piece space by space (a little ahead of it), at a fork with both ways,
+/// at the landing. A change of shot is a short glide (`BoardCameraGlide`). The tiles turn with the camera so their
+/// symbols stay upright, and the lights keep their place relative to it. Pieces it does not show, and a side
+/// branch past what a roll shot could hold, get a cue on the edge of the free area. A pinch, a drag or the
+/// whole-board button looks elsewhere until the next turn or the player's own decision. The mover stands at the
+/// front of anyone sharing their space, with their name card on the table in front of their feet. The board stands
+/// in a four-walled kitchen (`KitchenRoom`) and follows the graphics tier through the kit. See
+/// `PartyBoard+Board3D.swift` for the layout and camera maths.
 @MainActor
 final class Board3DScene {
     // Lazy, so a throwaway instance (SwiftUI re-evaluates `@State` defaults) allocates no entities.
@@ -107,6 +108,10 @@ final class Board3DScene {
 
     private lazy var camera = PerspectiveCamera()
     private var isSetUp = false
+    private var lightRig: KitchenLighting.Rig?
+    /// The camera yaw (degrees) the lights and the tiles were last turned for.
+    private var lightsYaw: Double = 0
+    private var tilesYaw: Double = 0
     private var input: BoardSceneInput?
     private var viewport = BoardViewport(width: 375, height: 667)
     private var overviewPose = BoardCamera.overview(in: BoardViewport(width: 375, height: 667))
@@ -125,6 +130,8 @@ final class Board3DScene {
     /// The turn's yaw, chosen at its roll (or fork) and kept for its move and landing.
     private var turnYaw: Double = 0
     private var turnYawFor: PlayerID?
+    /// The yaw the turn's move ended on, for its landing (nil until it has moved).
+    private var landingYaw: Double?
     /// Spaces past the roll shot that get a cue when off screen (where the road goes on).
     private var cueSpaces: [Int] = []
     private var glide: BoardCameraGlide?
@@ -225,12 +232,15 @@ final class Board3DScene {
 
         // Lights first: the rig tunes ceramic roughness for materials built after it. The span covers the
         // whole-board shot (the camera stands up to about 300 cm off), so the far pieces keep their shadows.
-        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 230, cameraYaw: 0)
+        // The camera turns all the way round the table, so the key and fill are re-aimed as it turns (`aimLights`).
+        lightRig = KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 230, cameraYaw: 0)
         root.addChild(KitchenProps.skyDome(radius: 2400))
-        // The kitchen: a butcher-block worktop under the mat, the back wall with its window, cabinets and the
-        // everyday things on the counter, all beyond the crockery round the mat. Real scale (1 cm = 1 unit).
-        let mx = Float(BoardLayout3D.matHalf.x), mz = Float(BoardLayout3D.matHalf.z)
-        root.addChild(KitchenRoom.build(around: [mx + 22, mz + 28], unit: 1, counter: .butcherBlock, seed: 3))
+        // The kitchen: a butcher-block worktop under the mat and four walls (the camera turns all the way round)
+        // with the window, cabinets and the everyday things on the counter, far enough out that the camera's eye
+        // always stands inside them (`BoardLayout3D.roomWallGap`). Real scale (1 cm = 1 unit).
+        root.addChild(KitchenRoom.build(around: [Float(BoardLayout3D.roomHalf.x), Float(BoardLayout3D.roomHalf.z)], unit: 1,
+                                        enclosure: .all, counter: .butcherBlock, wallGap: Float(BoardLayout3D.roomWallGap),
+                                        seed: 3))
         root.addChild(Self.makeMat())
         root.addChild(Self.makePaths())
         root.addChild(Self.makeProps())
@@ -330,6 +340,7 @@ final class Board3DScene {
         panWindows = []
         cueSpaces = []
         wantsGlide = true
+        if turnYawFor != input.turn { landingYaw = nil }
         // The turn's yaw: kept from its roll or fork; worked out from where the move starts if we missed those.
         func yaw(from space: Int) -> Double {
             if turnYawFor == input.turn, input.turn != nil { return turnYaw }
@@ -345,6 +356,7 @@ final class Board3DScene {
             shotPose = shot.pose
             turnYaw = shot.pose.yaw
             turnYawFor = input.turn
+            landingYaw = nil
             cueSpaces = BoardCameraDirector.aheadCueSpaces(from: mover, ahead: shot.ahead)
         case .fork where moverSpace != nil:
             let from = input.forkFrom ?? moverSpace ?? 0
@@ -353,16 +365,16 @@ final class Board3DScene {
             shotPose = shot.pose
             turnYaw = shot.pose.yaw
             turnYawFor = input.turn
+            landingYaw = nil
         case .moving where input.path.count > 1:
+            // Followed space by space from the turn's yaw (worked out again from the same yaw if the HUD changes
+            // mid-move, so the follow carries on where it was); the landing keeps the yaw the follow ends on.
             let y = yaw(from: input.path[0])
-            if let still = BoardCameraDirector.moveShot(path: input.path, yaw: y, overview: overviewPose, in: viewport) {
-                shotPose = still
-            } else {
-                panWindows = BoardCameraDirector.moveWindows(path: input.path, yaw: y, overview: overviewPose, in: viewport)
-                shotPose = panWindows.first ?? overviewPose
-            }
+            panWindows = BoardCameraDirector.moveWindows(path: input.path, yaw: y, overview: overviewPose, in: viewport)
+            shotPose = panWindows.first ?? overviewPose
+            landingYaw = panWindows.last?.yaw
         default:
-            let y = moverSpace.map { yaw(from: input.path.first ?? $0) }
+            let y = moverSpace.map { landingYaw ?? yaw(from: input.path.first ?? $0) }
             shotPose = BoardCameraDirector.shot(phase: input.phase, moverSpace: moverSpace, path: input.path,
                                                 forkFrom: input.forkFrom, forkOptions: input.forkOptions, yaw: y,
                                                 sharing: sharing, overview: overviewPose, in: viewport)
@@ -754,6 +766,23 @@ final class Board3DScene {
 
     private func placeCamera(_ pose: BoardCameraPose) {
         camera.look(at: Self.float(pose.target), from: Self.float(pose.eye), relativeTo: nil)
+        turnWithCamera(yaw: pose.yaw)
+    }
+
+    /// Keeps the board reading the right way up as the camera turns round the table: each tile turns with it
+    /// (its symbol stays upright on screen and its point or flat side stays away from the viewer, as built for
+    /// yaw 0), and the key and fill lights keep their places relative to the camera, so shadows still fall right
+    /// and away. Only when the yaw has moved a degree (tiles) or three (lights): nothing while the camera is still.
+    private func turnWithCamera(yaw: Double) {
+        if abs(BoardCamera.turn(from: tilesYaw, to: yaw)) > 1 {
+            tilesYaw = yaw
+            let turn = simd_quatf(angle: Float(yaw * Double.pi / 180), axis: [0, 1, 0])
+            for tile in tiles.values { tile.orientation = turn }
+        }
+        if abs(BoardCamera.turn(from: lightsYaw, to: yaw)) > 3 {
+            lightsYaw = yaw
+            lightRig?.aim(cameraYaw: Float(yaw * Double.pi / 180))
+        }
     }
 
     // MARK: Effects
