@@ -9,67 +9,68 @@ import simd
 /// World mapping: field point (x, y) (home at the origin, +y out to centre field, +x toward right field) sits at
 /// world (x, height, -y), so a camera behind home looks down -z over the diamond. One world unit is one field
 /// unit; kitchen props are built at 1.7 units per real centimetre (`figureUnit`); the pieces are Kickabout's salt
-/// shakers and pepper mills at `SpoonBallPieces.scale` (the salt 8.7 tall, the mill 11.4). The bases are 27
-/// apart and the mug fence stands 101.5 out. The strike zone is an upright chalk frame over the plate (the plane
-/// z = 0), centred `zoneY` up.
+/// shakers and pepper mills, both `SpoonBallPieces.pieceHeight` (6) tall, the salt on a 2.4 foot and the mill on
+/// 1.8: toys against the board (a foot is under a fifth of the 27 between bases, where the old 8.7 / 11.4 tall
+/// pieces stood on 3.5 feet and crowded the infield). The mug fence stands 101.5 out. The strike zone is an
+/// upright chalk frame over the plate (the plane z = 0), centred `zoneY` up.
 ///
 /// Three shot kinds, one per moment (`shotKind`), with a short critically damped move between them
 /// (`SpoonBallCamera`). Screens below are the smallest landscape phone, 667 x 375 pt (no insets), and an
 /// 852 x 393 pt one (Dynamic Island: 59 pt insets left and right, 21 pt home bar).
 ///
-/// **Field** (`field`): high behind home plate, centred (vertical field of view 42 degrees, 38 down, 106 from
-/// the look point 36 out), used once the ball is in play and between half-innings. Closer and a touch lower than
-/// before (it was 44 / 40 / 128 from 30 out), so the pieces read: the smallest piece (a salt) in the deep
-/// outfield is 35 pt tall on the SE and 37 pt on 852 x 393 (the old peg was about 22 pt there), an infielder
-/// 46 pt, the pitcher 52 pt. Focal length 375 / 2 / tan(21 deg) = 488 pt on the SE (512 pt on 852 x 393):
+/// The HUD these shots are framed round (`SpoonBallHUD`): along the top only the app's two chrome circles
+/// (top-left, 92 x 48) and the compact scoreboard (top-right, 176 x 42 under a 4 pt margin, so it ends 46 pt
+/// down, `SpoonBallHUD.scoreboardSize`); who is up, the call and the pitch note stack in one bottom-left column
+/// (`SpoonBallHUD.columnWidth` wide, its top 182 pt above the bottom of the safe area); my controls in the
+/// bottom-right. Nothing a player watches, and no piece, sits under any of them, and a far piece is either wholly
+/// below the top strip or wholly above the top edge, never half under it.
+///
+/// **Field** (`field`): high behind home plate, centred (vertical field of view 38 degrees, 35 down, eye
+/// (0, 76, 68) looking at (0, 0, -40)), used once the ball is in play and between half-innings. Pulled back a
+/// little from the last pass (42 degrees, 38 down, from (0, 65, 48)), so the nearest piece (the catcher) stands
+/// clear of the bottom edge and the whole mug fence sits below the scoreboard; the pieces are smaller there now
+/// (an outfielder about 23 pt tall), but the diamond reads as a board with toys on it. Focal length
+/// 375 / 2 / tan(19 deg) = 545 pt on the SE:
 ///
 ///                                       667 x 375        852 x 393
-///     home plate                        (334, 325)       (426, 340)
-///     catcher's feet (0, 0.6, 3.5)      (334, 344)       (426, 360)   above the home bar
-///     mound / second base               (334, 236) / (334, 179)       (426, 248) / (426, 188)
-///     first / third base                (435 / 232, 240)              (532 / 320, 252)
-///     left / centre / right fielder feet (202, 118) / (334, 96) / (465, 118)   (288, 124) / (426, 100) / (564, 124)
-///     their heads (a mill)              (194, 78) / (334, 58) / (473, 78)      (280, 82) / (426, 61) / (572, 82)
-///     fence feet at the corners / centre (72 / 595, 106) / (334, 62)  (152 / 700, 112) / (426, 65)
+///     catcher's foot front / head       (334, 337) / (334, 303)   (426, 353) / (426, 317)  above the home bar
+///     left / centre / right fielder feet (208, 139) / (334, 117) / (459, 139)   (294, 146) / (426, 123) / (558, 146)
+///     their heads                       (207, 116) / (334, 95) / (460, 116)
+///     mug tops at the corners / 30 deg / centre   (72 / 595, 78) / (164 / 503, 56) / (334, 40)
 ///
-/// The fence mugs' tops and the back of the table are cut by the top edge; every fielder stays clear of the turn
-/// pill (x < 300, y < 52 on the SE), the scoreboard (x > 470, y < 72) and the catch disc (x > 543, y > 251), and
-/// the bottom middle is left free (the call goes bottom-left, `SpoonBallView`'s call slot, in foul ground: the
-/// third-base line passes x = 244 at the slot's top, y = 250, and the slot ends at x = 212).
+/// The mugs' tops clear the scoreboard (x > 479, y < 46) and the chrome; fielders, bases and a runner coming home
+/// down the third-base line stay clear of the bottom-left column (x < 214, y > 193) and the catch disc.
 ///
 /// **Batting** (`batting`) and **pitching** (`pitching`): the same shot, on every phone while a pitch is aimed
 /// and thrown, so the batter and the pitcher see one picture and left and right mean the same thing on both (the
 /// aim pad is drawn as seen from behind the plate). A raised view from behind the batter and the plate, centred
-/// and square on, looking out at the pitcher: 45 degrees down (inside the tabletop grammar), 58 from the look
-/// point (0, 4, -8), field of view 40. Chosen over a view from behind the pitcher because the pitch comes toward
-/// the player and grows as it arrives (18 pt across at the hand, 22 pt at the plate), which is the most natural
-/// way to time a swing, the plate ring sits nearest the camera and biggest, and nothing stands between the
-/// camera and the plate: the catcher steps aside to the first-base side of the plate while this shot is up
-/// (`catcherCloseSpot`), mirroring the batter on the third-base side, instead of fading out in front of it.
-/// From behind the pitcher the pitcher's back would sit across the bottom of the screen, the ball would shrink
-/// into the distance and the pad would be mirrored for the pitcher. Focal length 375 / 2 / tan(20 deg) = 515 pt
-/// on the SE, 540 pt on 852 x 393:
+/// and square on, looking out at the pitcher: 41 degrees down, eye (0, 35, 28) looking at (0, 2, -10), field of
+/// view 40. The pitch comes toward the player and grows as it arrives, the plate ring sits nearest the camera,
+/// and nothing stands between the camera and the plate: the catcher steps aside to the first-base side
+/// (`catcherCloseSpot`), mirroring the batter on the third-base side. The pitcher is a third further from the
+/// camera than the batter (depth 1.33 x), so with every piece the same height the pitcher reads smaller by
+/// perspective alone: a third narrower (the batter is 1.35 x as wide on screen), and from 41 degrees up no taller
+/// (the near batter is seen more from above, so on screen it is only about 1.05 x the pitcher's height); the
+/// infielders are smaller again.
+/// Framing this whole infield below the top strip is why the turn pill moved to the bottom-left column: the
+/// short-stop's and third baseman's heads stood where it was. Focal length 375 / 2 / tan(20 deg) = 515 pt on the
+/// SE:
 ///
 ///                                       667 x 375        852 x 393
-///     pitcher feet / head (a mill)      (333, 140) / (333, 64)    (426, 147) / (426, 67)
-///     the ball in the pitcher's hand    (370, 104)       (465, 109)  beside the body, never over the head
-///     the release                       (339, 119)       (432, 125)
-///     the ball at the plate (contact)   (333, 243)       (426, 254)
-///     zone frame top-left / bottom-right (306, 225) / (359, 259)  (397, 236) / (452, 271)
-///     closed ring (r 3.4) left / right / near
-///                                       (301, 263) / (365, 263) / (333, 290)
-///                                       (392, 276) / (459, 276) / (426, 304)
-///     open ring at the release (r 7.5), nearest point   (333, 326)   (426, 342)
-///     batter feet / head (a mill)       (265, 270) / (253, 194)  (354, 282) / (342, 203)
-///     batter's foot, far side           (232, 270)       (320, 282)
-///     catcher (stepped aside) feet      (405, 279)       (501, 292)
-///     pitch travel on screen            124 pt           130 pt
+///     pitcher feet / head               (334, 149) / (334, 89)    (426, 157) / (426, 93)
+///     first / third baseman head        (515 / 152, 55)           (616 / 236, 58)   below the 46 pt strip
+///     second baseman / short-stop head  (399 / 268, 26)           (494 / 358, 28)   in the free top middle
+///     outfielders' feet                 above the top edge (y < 0): out of the picture altogether
+///     the ball in the pitcher's hand    (371, 105)       (466, 110)  beside the body, never over the head
+///     zone frame top-left / bottom-right (298, 227) / (366, 272)  (389, 237) / (460, 285)
+///     plate / closed ring near point    (334, 277) / (334, 311)   (426, 291) / (426, 326)
+///     open ring (r 6.1) near point      (334, 340)       (426, 357)
+///     batter's silhouette box           x 218 to 285, y 213 to 308 (SE)
+///     catcher's silhouette box          x 377 to 444, y 215 to 311 (SE)
 ///
-/// Everything a player watches sits in a centred column (x 232 to 438 on the SE, 320 to 536 on 852 x 393, from the
-/// pitcher's head at y 64 to the open ring at 326): clear of the turn pill and the scoreboard along the top, the
-/// swing disc (x > 543, y > 251 on the SE; x > 669, y > 249 on 852 x 393), the call slot and pitch note in the
-/// bottom-left (x < 215, y > 250; x < 275, y > 245), the pitch chips (x < 190, y > 175; x < 245, y > 170) and the
-/// pad and gauge (x > 470, y > 195; x > 595). `BaseballFramingTests` checks every one.
+/// Everything a player watches sits in a centred column clear of the scoreboard, the swing disc and power picker
+/// (x > 543, y > 103 on the SE), the bottom-left column (x < 214, y > 193), the pitch chips (x < 190, y > 175) and
+/// the pad and gauge (x > 470, y > 195). `BaseballFramingTests` checks every one, on both phones.
 public enum SpoonBallFraming {
     // MARK: Shots
 
@@ -136,9 +137,9 @@ public enum SpoonBallFraming {
     }
 
     /// The whole field, from high behind home plate (ball in play, between half-innings).
-    public static let field = Shot(eye: [0, 65.3, 47.5], look: [0, 0, -36], fieldOfView: 42)
+    public static let field = Shot(eye: [0, 76, 68], look: [0, 0, -40], fieldOfView: 38)
     /// The pitch, from raised behind the batter and the plate, centred, looking out at the pitcher.
-    public static let batting = Shot(eye: [0, 45, 33], look: [0, 4, -8], fieldOfView: 40)
+    public static let batting = Shot(eye: [0, 35, 28], look: [0, 2, -10], fieldOfView: 40)
     /// The pitcher's phone sees the same picture (the aim pad is drawn the same way round).
     public static let pitching = batting
 
@@ -214,8 +215,8 @@ public enum SpoonBallFraming {
     // MARK: Batter and spoon
 
     /// The batter's feet: beside the plate on the third-base side, clear of the zone frame (its edge is at
-    /// x = -2.7, a piece's foot reaches 3.5 from its centre) and, in the pitch shot, of the closed ring.
-    public static let batterSpot = SIMD3<Float>(-7.2, boardTop, 0.8)
+    /// x = -2.7, a piece's foot reaches 2.4 from its centre) and, in the pitch shot, of the closed ring (3.4).
+    public static let batterSpot = SIMD3<Float>(-6.4, boardTop, 0.8)
     /// How far the batter is turned from facing the plate toward the camera behind it (radians about +y, so the
     /// spout or crank still points at the plate and the painted chevron shows).
     public static let batterTurn: Float = -0.4
@@ -227,13 +228,13 @@ public enum SpoonBallFraming {
     /// Where the catcher stands while the pitch shot is up: beside the plate on the first-base side (mirroring
     /// the batter), clear of the closed ring (x 3.4) and the zone frame on screen, so nothing stands between the
     /// camera and the plate. They glide between here and their field spot as the camera moves.
-    public static let catcherCloseSpot = SIMD3<Float>(7.4, boardTop, 2.0)
+    public static let catcherCloseSpot = SIMD3<Float>(6.0, boardTop, 1.0)
     /// The catcher's glove (where a pitch let go by, or missed, ends up): just in front of them, toward the plate.
-    public static let mitt = SIMD3<Float>(4.6, zoneY - 1.0, 1.8)
+    public static let mitt = SIMD3<Float>(3.6, zoneY - 1.0, 1.0)
     /// Where the pitcher holds the tomato before the throw: out to the side at the hip (beside the body as the
     /// pitch camera sees it, never over the head), on the first-base side. The pitch leaves from here and blends
     /// onto its true line over the first `handBlend` of the flight.
-    public static let handSpot = SIMD3<Float>(4.6, 7.4, -19)
+    public static let handSpot = SIMD3<Float>(3.9, 5.2, -19)
     public static let handBlend: Double = 0.18
 
     /// The drawn position of a pitch at `depth` (0 at the hand ... 1 at the plate): the true line, eased out of
@@ -255,9 +256,23 @@ public enum SpoonBallFraming {
     /// How much wider a fielding chance's ring starts than it ends (in the field shot, far from the camera).
     public static let ringSpread: Float = 3.2
     /// How much wider the plate's ring starts: less than the glove's, because the close shot is near enough
-    /// that a 3.2x ring would start off the bottom of the screen; it opens to 7.5 at the release (its nearest
-    /// point 326 pt down a 375 pt screen in the batting shot).
-    public static let plateRingSpread: Float = 1.2
+    /// that a 3.2x ring would start off the bottom of the screen; it opens to 6.1 at the release (its nearest
+    /// point 340 pt down a 375 pt screen in the batting shot, in the free bottom middle).
+    public static let plateRingSpread: Float = 0.8
+
+    // MARK: The spoon ring (the batter's aim)
+
+    /// Where the middle of the spoon ring sits in the world for an aim `aim` (zone units), just in front of the
+    /// zone frame's pane (toward the camera), so it is drawn over the chalk.
+    public static func aimWorld(_ aim: Vec2) -> SIMD3<Float> {
+        SIMD3(Float(aim.x) * zoneScale, zoneY + Float(aim.y) * zoneScale, 0.12)
+    }
+
+    /// The spoon ring's half-width and half-height in the world for a swing of `power` (the rules' reach oval).
+    public static func aimRadii(power: Double) -> SIMD2<Float> {
+        let s = Float(Baseball.reachScale(power: power)) * zoneScale
+        return SIMD2(Float(Baseball.reachWidth) * s, Float(Baseball.reachHeight) * s)
+    }
 
     /// A timing ring's radius for a closure `c` (0 at the start, 1 at the moment, `Baseball.ringClosure`).
     public static func ringRadius(closure c: Double, base: Float = plateRingRadius, spread: Float = ringSpread) -> Float {
@@ -291,9 +306,9 @@ public enum SpoonBallFraming {
     public static var elevation: Float { field.elevation }
 
     /// How much bigger to draw the ball `distance` from the camera, so it never looks smaller than it does at the
-    /// plate in the field shot (about 83 from the camera), up to `maxBoost` times. In the close shots the ball is
+    /// plate in the field shot (about 102 from the camera), up to `maxBoost` times. In the close shots the ball is
     /// always nearer than that, so it is drawn at true size.
-    public static func ballBoost(distance: Float, nearDistance: Float = 83, maxBoost: Float = 1.6) -> Float {
+    public static func ballBoost(distance: Float, nearDistance: Float = 102, maxBoost: Float = 1.6) -> Float {
         min(max(distance / nearDistance, 1), maxBoost)
     }
 }

@@ -133,6 +133,38 @@ final class BaseballClientTests: XCTestCase {
         XCTAssertNil(batter.myContact)
     }
 
+    /// The left thumb moves the spoon ring relative to where it was (clamped to its range), the power picked
+    /// beforehand goes with the swing, and the host recomputes exactly the contact the phone showed.
+    func testTheSwingCarriesTheRingAndThePower() throws {
+        var sim = GameSimulator<B>(playerCount: 2, seed: 4)
+        let batter = BaseballClient(me: sim[0])
+        batter.receive(sim.publicView(), at: 0)
+        // A drag of half the span moves the ring half its range; it stays clamped.
+        batter.moveAim(from: .zero, dx: 60, dy: -60, span: 240)
+        XCTAssertEqual(batter.batAim.x, 0.8, accuracy: 1e-9)
+        XCTAssertEqual(batter.batAim.y, 0.8, accuracy: 1e-9, "dragging up raises the ring")
+        batter.moveAim(from: batter.batAim, dx: 900, dy: 0, span: 240)
+        XCTAssertEqual(batter.batAim.x, B.batLimit, "clamped")
+        batter.setAim(.zero)
+
+        try sim.send(.pitch(B.Aim(kind: .simmer, x: 0.5, y: -0.5, accuracy: 1)), as: sim[1])
+        batter.receive(sim.publicView(), at: 1)
+        let pitch = try XCTUnwrap(sim.state.pitch)
+        batter.setAim(Vec2(pitch.x + 0.1, pitch.y - 0.1))
+        batter.swingPower = .big
+        for _ in 0..<Int((pitch.plateTime + 0.05) * B.stepRate) { try sim.tick(B.dt) }
+        let action = try XCTUnwrap(batter.swing(at: 1 + pitch.plateTime))
+        guard case let .swing(swing) = action else { return XCTFail() }
+        XCTAssertEqual(swing.power, B.SwingPower.big.value)
+        XCTAssertEqual(try XCTUnwrap(swing.x), pitch.x + 0.1, accuracy: 1e-3)
+        XCTAssertEqual(swing.height, pitch.y - 0.1, accuracy: 1e-3)
+        let local = try XCTUnwrap(batter.myContact)
+        XCTAssertEqual(local.power, 1)
+        try sim.send(action, as: sim[0])
+        XCTAssertEqual(try XCTUnwrap(sim.state.contactQuality), local.quality, accuracy: 1e-12)
+        XCTAssertEqual(sim.state.swing, swing)
+    }
+
     /// A fielder over a laggy call taps when the ball reaches the glove on their own screen; the host, which has
     /// run ahead, accepts it and agrees it was a catch.
     func testFielderJudgesTheCatchOnTheirOwnPhone() throws {

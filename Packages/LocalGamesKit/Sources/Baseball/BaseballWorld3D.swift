@@ -22,8 +22,10 @@ import RealtimeKit
 /// the pitcher).
 ///
 /// Reading the play: a butter ring closes on home plate as the pitch comes in, the tomato's shadow runs along the
-/// board into it, and the plate lights up butter at the moment to swing; a mark on the zone frame shows where
-/// the pitch crossed, and a ring closes on the glove spot of every fielding chance (tap when it closes).
+/// board into it, and the plate lights up butter at the moment to swing; on the batter's own phone the spoon ring
+/// (where they aim, sized by their swing power) sits on the zone frame, and the batter holds the spoon at its
+/// height; a mark on the zone frame shows where the pitch crossed, and a ring closes on the glove spot of every
+/// fielding chance (tap when it closes).
 /// Contact is graded on screen: a burst and a ring of light at the plate, bigger for Perfect, and the ball leaves
 /// the spoon the instant the batter taps.
 ///
@@ -92,7 +94,10 @@ final class SpoonBallScene {
     static let boardSide: Float = 46
     /// Where the batter's mark token lies, from the batter's feet (world axes): toward the camera and the plate,
     /// on the board, outside the batter's box and the plate's rings.
-    static let batterTokenOffset = SIMD3<Float>(1.5, 0, 5.0)
+    static let batterTokenOffset = SIMD3<Float>(1.0, 0, 4.2)
+    /// Half the batter's box (a chalk rectangle round the batter's feet): a piece's foot (2.4) and a little room;
+    /// its near side stops at x = -3.6, outside the closed plate ring (3.4).
+    static let boxHalf = SIMD2<Float>(2.8, 3.2)
     static let boardTop = F.boardTop
     static let placematTop = F.placematTop
     static let moundTop: Float = boardTop + 0.9 * cookieUnit
@@ -149,6 +154,11 @@ final class SpoonBallScene {
     /// The pitcher's target on the zone (a butter dot in a dark ring) and where the pitch actually crossed.
     private lazy var aimDot = Entity()
     private lazy var crossMark = Entity()
+    /// The batter's spoon ring on the zone (an oval of unit radius, scaled each frame to the swing's reach) and
+    /// the dot in its middle (the sweet spot).
+    private lazy var spoonRing = Entity()
+    private lazy var spoonRingOval = Entity()
+    private lazy var spoonDot = Entity()
     /// The timing rings on the plate: the closed ring (where to meet the ball) and the one closing on it.
     private lazy var plateRing = Entity()
     private lazy var plateApproach = Entity()
@@ -256,10 +266,9 @@ final class SpoonBallScene {
                 at: [mid.x, boardTop + 0.02, mid.z], yaw: atan2(d.x, d.z))
         }
         // The batter's box: a chalk outline round where the batter stands.
-        let box = F.batterSpot
-        // Round a piece's foot (3.5): its near side stops at x = -2.8, short of the zone frame.
-        for (w, d, dx, dz) in [(Float(7.4), Float(0.4), Float(0), Float(-3.8)), (7.4, 0.4, 0, 3.8),
-                               (0.4, 8.0, -3.7, 0), (0.4, 8.0, 3.7, 0)] as [(Float, Float, Float, Float)] {
+        let box = F.batterSpot, half = boxHalf
+        for (w, d, dx, dz) in [(2 * half.x + 0.3, Float(0.3), Float(0), -half.y), (2 * half.x + 0.3, 0.3, 0, half.y),
+                               (0.3, 2 * half.y, -half.x, 0), (0.3, 2 * half.y, half.x, 0)] as [(Float, Float, Float, Float)] {
             add(.generateBox(width: w, height: 0.04, depth: d), chalk, at: [box.x + dx, boardTop + 0.02, box.z + dz])
         }
 
@@ -338,7 +347,7 @@ final class SpoonBallScene {
         e.addChild(KitchenProps.contactShadow(radius: 1.45 * foot))
         var token: Entity?
         if let mark {
-            let t = SpoonBallLook.markToken(colorIndex: mark, distance: foot + 1.5, radius: 1.2)
+            let t = SpoonBallLook.markToken(colorIndex: mark, distance: foot + 1.3, radius: 1.0)
             t.name = "markToken"
             e.addChild(t)
             token = t
@@ -387,7 +396,7 @@ final class SpoonBallScene {
         spoonPivot.addChild(spoon)
         root.addChild(spoonPivot)
 
-        pointer = ModelEntity(mesh: .generateCone(height: 2.2, radius: 1.2), materials: [KitchenMaterial.unlit(KitchenPalette.chalk)])
+        pointer = ModelEntity(mesh: .generateCone(height: 1.8, radius: 0.95), materials: [KitchenMaterial.unlit(KitchenPalette.chalk)])
         pointer.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])   // point down
         pointer.components.set(DynamicLightShadowComponent(castsShadow: false))
         pointer.isEnabled = false
@@ -490,6 +499,25 @@ final class SpoonBallScene {
                                          upright: true, lift: 0.05))
         crossMark.isEnabled = false
         root.addChild(crossMark)
+
+        // The spoon ring: a butter oval on a dark edge (it reads on the chalk pane and on the board behind), its
+        // line drawn in unit radius because the oval is scaled up to the reach (about 2.4 x 1.7 at medium power).
+        // On the phone the first, thinner line (0.06 on 0.12) came out about 1 pt wide and was easy to miss.
+        spoonRingOval.addChild(Self.flatRing(radius: 1, width: 0.24, colour: KitchenPalette.rubber, opacity: 0.75,
+                                             upright: true, lift: 0))
+        spoonRingOval.addChild(Self.flatRing(radius: 1, width: 0.14, colour: KitchenPalette.butter, opacity: 1,
+                                             upright: true, lift: 0.01))
+        spoonRing.addChild(spoonRingOval)
+        let sweet = ModelEntity(mesh: .generateCylinder(height: 0.04, radius: 0.22),
+                                materials: [KitchenMaterial.unlit(KitchenPalette.butter)])
+        sweet.orientation = simd_quatf(angle: .pi / 2, axis: [1, 0, 0])   // face the camera
+        sweet.components.set(DynamicLightShadowComponent(castsShadow: false))
+        spoonDot.addChild(sweet)
+        spoonDot.addChild(Self.flatRing(radius: 0.3, width: 0.1, colour: KitchenPalette.rubber, opacity: 0.85,
+                                        upright: true, lift: 0.01))
+        spoonRing.addChild(spoonDot)
+        spoonRing.isEnabled = false
+        root.addChild(spoonRing)
     }
 
     /// The timing rings (unit radius, scaled each frame): a dark edge under a butter line, so they read on wood,
@@ -658,14 +686,32 @@ final class SpoonBallScene {
             }
         } else if view.phase != .switchSides && view.phase != .over {
             for base in 1...3 where view.hasRunner(on: base) {
-                place(Double(base) + 0.08, visible: true)   // a step off the bag toward the next one
+                // Off the bag toward the next one, beside (not in front of) the fielder there.
+                place(Double(base) + Baseball.leadOff(base: base), visible: true)
             }
         }
         for i in used..<runners.count { Self.setEnabled(runners[i].entity, false) }
     }
 
-    /// The batter in the box: loads up as the pitch comes in (the spoon cocks further back, the body leans back),
-    /// then swings level through the pitch's height. Hidden once the ball is in play (they are a runner then).
+    /// The batter's spoon ring as this phone knows it: my own live aim and power (or the swing I sent), anyone's
+    /// swing once the call is in, or nil when it isn't known here (someone else's aim before they swing). A swing
+    /// from a phone that only tapped (no `x`) was aimed right at the ball.
+    private func spoonAim(client: BaseballClient, view: Baseball.PublicView) -> (aim: Vec2, power: Double)? {
+        func aim(of swing: Baseball.Swing) -> (Vec2, Double) {
+            guard let x = swing.x else { return (Vec2(view.pitch?.x ?? 0, view.pitch?.y ?? 0), swing.power) }
+            return (Vec2(x, swing.height), swing.power)
+        }
+        if view.batter == client.me, view.phase == .aim || view.phase == .pitch || view.phase == .play {
+            if let mine = client.mySwing { return aim(of: mine) }
+            if view.phase != .play { return (client.batAim, client.swingPower.value) }
+        }
+        if view.phase == .play, let swing = view.swing { return aim(of: swing) }
+        return nil
+    }
+
+    /// The batter in the box: holds the spoon at the height of their spoon ring (cocked further back for a bigger
+    /// swing), loads up as the pitch comes in (the spoon cocks back, the body leans back), then swings level
+    /// through the ring's height. Hidden once the ball is in play (they are a runner then).
     private func updateBatter(client: BaseballClient, view: Baseball.PublicView, now: Double, playTime: Double,
                               pitchTime: Double) {
         let inPlay = view.phase == .play && (view.hit != nil || view.chance != nil)
@@ -697,11 +743,14 @@ final class SpoonBallScene {
             let c = Baseball.ringClosure(pitch, at: pitchTime)
             load = Float(min(max((c - 0.35) / 0.55, 0), 1))
         }
-        // Held a little above the middle of the zone, and swung level through the pitch's height.
-        let pitchHeight = Float(view.pitch?.y ?? 0)
-        let pivotY: Float = progress == nil ? F.zoneY + 0.3 : F.zoneY + pitchHeight * F.zoneScale * 0.85
+        // Held a little above the ring's height, and swung level through it (the middle of the zone when this
+        // phone doesn't know the aim yet).
+        let known = spoonAim(client: client, view: view)
+        let ringHeight = Float(known?.aim.y ?? 0)
+        let power = Float(known?.power ?? Baseball.SwingPower.medium.value)
+        let pivotY: Float = F.zoneY + ringHeight * F.zoneScale * 0.85 + (progress == nil ? 0.3 : 0)
         spoonPivot.position = SIMD3<Float>(F.spoonPivot.x, pivotY, F.spoonPivot.z)
-        let restYaw = F.spoonRestYaw - 0.35 * load
+        let restYaw = F.spoonRestYaw - 0.35 * load - 0.3 * (power - 0.5)
         let restTilt = F.spoonRestTilt + 0.25 * load
         let yaw: Float, tilt: Float
         var lean: Float = -0.16 * load
@@ -730,7 +779,7 @@ final class SpoonBallScene {
             pointerColour = index
         }
         let height = over === batter.entity ? batter.height : fielders.first?.height ?? F.figureHeight
-        pointer.position = over.position + [0, height + 2.4 + Float(sin(time * 4)) * 0.4, 0]
+        pointer.position = over.position + [0, height + 2.0 + Float(sin(time * 4)) * 0.3, 0]
     }
 
     // MARK: Ball
@@ -951,6 +1000,17 @@ final class SpoonBallScene {
         Self.setEnabled(crossMark, crossed != nil)
         if let crossed {
             crossMark.position = [Float(crossed.x) * F.zoneScale, F.zoneY + Float(crossed.y) * F.zoneScale, 0.1]
+        }
+
+        // The spoon ring: mine while I bat (it follows my thumb, its size my power), everyone's once the call is in.
+        let ring = zoneFrame.isEnabled ? spoonAim(client: client, view: view) : nil
+        Self.setEnabled(spoonRing, ring != nil)
+        if let ring {
+            let p = F.aimWorld(ring.aim)
+            if simd_distance(spoonRing.position, p) > 0.0001 { spoonRing.position = p }
+            let r = F.aimRadii(power: ring.power)
+            let scale = SIMD3<Float>(r.x, r.y, 1)
+            if simd_distance(spoonRingOval.scale, scale) > 0.0001 { spoonRingOval.scale = scale }
         }
     }
 

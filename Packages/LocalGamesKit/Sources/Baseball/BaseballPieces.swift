@@ -8,11 +8,12 @@ import Foundation
 /// colour. Nothing on a piece is a face: its front (local +X) shows as the spout or the crank sticking out, and a
 /// cream chevron painted on the body.
 ///
-/// The profiles are (radius, height) points in Kickabout units, standing on y = 0; `scale` turns them into
-/// Spoon Ball's world units. At 0.24 the salt stands 8.7 tall on a 3.5 foot and the mill 11.4 on 3.4: half as
-/// big again round the foot as the old 7.3-tall peg figurine (base radius 2.4), so a fielder in the deep
-/// outfield is still about 35 pt tall on the smallest phone in the field shot (`SpoonBallFraming.field`), against
-/// about 22 pt for the old peg.
+/// The profiles are (radius, height) points in Kickabout units, standing on y = 0; `scale(_:)` turns them into
+/// Spoon Ball's world units. Both pieces stand the same `height` (6 units: a toy against the 27-unit base paths,
+/// its foot under a fifth of the way between bases), so on screen a piece looks bigger or smaller only by how
+/// near the camera it is, never because one team's pieces are taller: the salt at 0.165 on a 2.4 foot, the
+/// slimmer mill at 0.127 on a 1.8 foot. They still read apart by silhouette: the salt squat and round, the mill
+/// slim with a waist, a band and a crank.
 public enum SpoonBallPieces {
     /// Which piece a team plays with.
     public enum Kind: Sendable, Equatable {
@@ -23,16 +24,22 @@ public enum SpoonBallPieces {
     /// Tomatoes (team 0) play salt shakers, Basils (team 1) pepper mills.
     public static func kind(team: Int) -> Kind { team == 1 ? .pepperMill : .saltShaker }
 
-    /// World units per Kickabout unit.
-    public static let scale: Float = 0.24
+    /// Every piece's height in world units (both kinds).
+    public static let pieceHeight: Float = 6.0
+
+    /// The profile's top (Kickabout units).
+    private static func profileTop(_ kind: Kind) -> Float {
+        (kind == .saltShaker ? saltCap : millCap).map(\.y).max() ?? 1
+    }
+
+    /// World units per Kickabout unit for `kind` (so both stand `pieceHeight` tall).
+    public static func scale(_ kind: Kind) -> Float { pieceHeight / profileTop(kind) }
 
     /// The widest point of the foot, in world units.
-    public static func footRadius(_ kind: Kind) -> Float { (kind == .saltShaker ? 14.4 : 14.0) * scale }
+    public static func footRadius(_ kind: Kind) -> Float { (kind == .saltShaker ? 14.4 : 14.0) * scale(kind) }
 
     /// The top of the piece (the salt's dome or the mill's knob), in world units.
-    public static func height(_ kind: Kind) -> Float {
-        ((kind == .saltShaker ? saltCap : millCap).map(\.y).max() ?? 0) * scale
-    }
+    public static func height(_ kind: Kind) -> Float { profileTop(kind) * scale(kind) }
 
     /// The tallest piece and the widest foot (what the cameras are framed against).
     public static var tallest: Float { max(height(.saltShaker), height(.pepperMill)) }
@@ -84,11 +91,12 @@ public enum SpoonBallPieces {
     /// The body's radius at world height `y` above the foot (for where the batter's hands go), or nil above it.
     public static func bodyRadius(_ kind: Kind, at y: Float) -> Float? {
         let profile = kind == .saltShaker ? saltBody : millBody
-        let h = y / scale
+        let s = scale(kind)
+        let h = y / s
         for i in 1..<profile.count {
             let a = profile[i - 1], b = profile[i]
             guard a.x > 0, b.x > 0, a.y != b.y, h >= min(a.y, b.y), h <= max(a.y, b.y) else { continue }
-            return (a.x + (b.x - a.x) * (h - a.y) / (b.y - a.y)) * scale
+            return (a.x + (b.x - a.x) * (h - a.y) / (b.y - a.y)) * s
         }
         return nil
     }

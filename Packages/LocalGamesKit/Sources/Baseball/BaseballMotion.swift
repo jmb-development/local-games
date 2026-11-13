@@ -165,16 +165,30 @@ extension Baseball {
     public static func runner(start: Int, end: Int, hit: HitRecord, at time: Double) -> (s: Double, out: Bool) {
         let run = hit.duration - 0.8
         let u = Easing.clamp01(time / max(0.5, run))
+        // From where they stood: a runner on base was leading off the bag.
+        let from = Double(start) + leadOff(base: start)
         if end == 0 {
             // Out: runs most of the way to the next base, then is tagged.
-            return (Double(start) + 0.8 * Easing.easeOut(u), u >= 1)
+            return (from + (Double(start) + 0.8 - from) * Easing.easeOut(u), u >= 1)
         }
-        return (Double(start) + Double(end - start) * Easing.easeInOut(u), false)
+        return (from + (Double(end) - from) * Easing.easeInOut(u), false)
     }
 
     /// A runner while a fielding chance is still open: everyone breaks for the next base, cautiously, until the
     /// play is settled (`runner` takes over from about the same spot).
     public static func pendingRunner(start: Int, at time: Double) -> Double {
-        Double(start) + min(0.45, max(0, time) * 0.22)
+        Double(start) + max(leadOff(base: start), min(0.45, max(0, time) * 0.22))
+    }
+
+    /// How far (in bases along the path) a runner waiting on `base` stands off the bag toward the next one: far
+    /// enough that, seen from behind home in every shot, they stand beside the fielder there rather than in front
+    /// of them (first and third: a quarter of the way, clear of the corner infielder; second: an eighth, between
+    /// the short-stop and the second baseman).
+    public static func leadOff(base: Int) -> Double {
+        switch base {
+        case 1, 3: return 0.25
+        case 2: return 0.12
+        default: return 0
+        }
     }
 }
