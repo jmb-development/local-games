@@ -158,21 +158,125 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertGreaterThan(B.timingWindow(flight: B.PitchKind.simmer.flight), B.timingWindow(flight: B.PitchKind.sizzler.flight))
     }
 
-    /// Only the moment of the tap matters: the old spoon-ring fields are ignored. A pitch just outside the zone can
-    /// be reached (weaker, never Perfect); one far outside cannot.
-    func testOnlyTimingMattersAndFarBallsAreOutOfReach() {
-        let p = B.PitchRecord(number: 1, kind: .swirl, x: 0.2, y: 0.1, aimX: 0, aimY: 0)
-        let plain = B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime))
-        let ring = B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: -1.5, power: 1, x: 1.5))
-        XCTAssertEqual(plain, ring)
-        let chased = B.PitchRecord(number: 1, kind: .swirl, x: 1.5, y: 0, aimX: 1.5, aimY: 0)
-        XCTAssertFalse(chased.isStrike)
-        let c = try! XCTUnwrap(B.contact(pitch: chased, swing: B.Swing(pitch: 1, time: chased.plateTime)))
-        XCTAssertEqual(c.grade, .good, "never Perfect on a ball")
-        XCTAssertLessThan(c.quality, 0.8)
-        let far = B.PitchRecord(number: 1, kind: .swirl, x: 1.9, y: -1.9, aimX: 0, aimY: 0)
-        XCTAssertNil(B.contact(pitch: far, swing: B.Swing(pitch: 1, time: far.plateTime)))
-        XCTAssertTrue(B.swingReport(pitch: far, swing: B.Swing(pitch: 1, time: far.plateTime)).outOfReach)
+    /// The ball has to cross inside the spoon ring: aimed right at it is Perfect, a little off is weaker and only
+    /// Good, past the ring's edge is a miss however good the timing.
+    func testTheSpoonRingMustMeetTheBall() throws {
+        let p = B.PitchRecord(number: 1, kind: .swirl, x: 0.4, y: -0.3, aimX: 0, aimY: 0)
+        func swing(x: Double, y: Double, power: Double = 0.5) -> B.Contact? {
+            B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: y, power: power, x: x))
+        }
+        let onIt = try XCTUnwrap(swing(x: 0.4, y: -0.3))
+        XCTAssertEqual(onIt.grade, .perfect)
+        XCTAssertEqual(onIt.quality, 1, accuracy: 1e-9)
+        XCTAssertEqual(onIt.spot, 0, accuracy: 1e-9)
+        // Half a ring off: still a hit, weaker and only Good.
+        let off = try XCTUnwrap(swing(x: 0.4, y: -0.3 + 0.5 * B.reachHeight))
+        XCTAssertEqual(off.spot, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(off.grade, .good)
+        XCTAssertLessThan(off.quality, onIt.quality - 0.1)
+        // Inside the Perfect spot it is still Perfect.
+        XCTAssertEqual(swing(x: 0.4 + 0.4 * B.reachWidth, y: -0.3)?.grade, .perfect)
+        // Past the edge: a miss, up, down or sideways.
+        XCTAssertNil(swing(x: 0.4, y: -0.3 + 1.05 * B.reachHeight))
+        XCTAssertNil(swing(x: 0.4, y: -0.3 - 1.05 * B.reachHeight))
+        XCTAssertNil(swing(x: 0.4 + 1.05 * B.reachWidth, y: -0.3))
+        // Default aim (the middle) still meets a pitch near the middle.
+        XCTAssertNotNil(swing(x: 0, y: 0))
+    }
+
+    /// Power trades distance for room: a big swing hits harder, but its ring is smaller and its timing window
+    /// narrower; a soft one reaches further from the ring's middle and forgives more.
+    func testPowerTradesDistanceForReachAndTiming() throws {
+        let soft = B.SwingPower.soft.value, medium = B.SwingPower.medium.value, big = B.SwingPower.big.value
+        XCTAssertGreaterThan(B.reachScale(power: soft), B.reachScale(power: medium))
+        XCTAssertGreaterThan(B.reachScale(power: medium), B.reachScale(power: big))
+        XCTAssertEqual(B.reachScale(power: medium), 1, accuracy: 1e-9)
+        XCTAssertGreaterThan(B.timingWindow(flight: 1, power: soft), B.timingWindow(flight: 1, power: big))
+        XCTAssertEqual(B.timingWindow(flight: 1, power: medium), B.timingWindow(flight: 1), accuracy: 1e-12)
+        let p = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)
+        // A ring 0.9 of a medium width off to the side: soft reaches, big doesn't.
+        let side = 0.9 * B.reachWidth
+        XCTAssertNotNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: 0, power: soft, x: side)))
+        XCTAssertNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: 0, power: big, x: side)))
+        // A touch late: inside a soft swing's window, outside a big one's.
+        let late = 0.95 * B.timingWindow(flight: p.flight)
+        XCTAssertNotNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime + late, height: 0, power: soft, x: 0)))
+        XCTAssertNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime + late, height: 0, power: big, x: 0)))
+        // Square contact: the big swing sends it fastest.
+        func speed(_ power: Double) throws -> Double {
+            let c = try XCTUnwrap(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: 0, power: power, x: 0)))
+            return B.ballPreview(c, pitch: p).speed
+        }
+        XCTAssertGreaterThan(try speed(big), try speed(medium) * 1.15)
+        XCTAssertGreaterThan(try speed(medium), try speed(soft) * 1.15)
+        XCTAssertEqual(B.SwingPower(value: 0.1), .soft)
+        XCTAssertEqual(B.SwingPower(value: 0.5), .medium)
+        XCTAssertEqual(B.SwingPower(value: 0.9), .big)
+    }
+
+    /// A swing without a ring (a phone that only tapped) counts as aimed right at the ball, at its power.
+    func testATapWithoutARingIsAimedAtTheBall() {
+        let p = B.PitchRecord(number: 1, kind: .simmer, x: -0.7, y: 0.6, aimX: 0, aimY: 0)
+        let tap = B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime + 0.03))
+        let aimed = B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime + 0.03, height: 0.6, power: 0.5, x: -0.7))
+        XCTAssertNotNil(tap)
+        XCTAssertEqual(tap, aimed)
+    }
+
+    /// Where the spoon meets the ball lifts it or tops it: under the ball flies, over it skims the ground.
+    func testSpoonUnderTheBallLiftsItAndOverItTopsIt() throws {
+        let p = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)
+        func launch(_ y: Double) throws -> Double {
+            let c = try XCTUnwrap(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: y, power: 0.5, x: 0)))
+            return B.ballPreview(c, pitch: p).launch
+        }
+        XCTAssertGreaterThan(try launch(-0.4), try launch(0) + 10, "spoon under the ball: in the air")
+        XCTAssertLessThan(try launch(0.4), try launch(0) - 10, "spoon over the ball: on the ground")
+        XCTAssertLessThan(try launch(0.4), 6, "a grounder")
+    }
+
+    /// The report says what to fix: the timing, or where to aim.
+    func testSwingReportSaysWhereToAim() {
+        let p = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)
+        func report(x: Double, y: Double, late: Double = 0) -> B.SwingReport {
+            B.swingReport(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime + late, height: y, power: 0.5, x: x))
+        }
+        XCTAssertEqual(report(x: 0, y: 1.2).line, "Missed: aim lower")
+        XCTAssertEqual(report(x: 0, y: -1.2).line, "Missed: aim higher")
+        XCTAssertEqual(report(x: 1.3, y: 0).line, "Missed: aim left")
+        XCTAssertEqual(report(x: -1.3, y: 0).line, "Missed: aim right")
+        XCTAssertEqual(report(x: 0, y: 0.45).line, "Good, aim lower")
+        XCTAssertNil(report(x: 0.1, y: 0.1).aim, "close enough says nothing about aim")
+        XCTAssertEqual(report(x: 0, y: 1.2, late: 3 * B.timingWindow(flight: p.flight)).line, "Missed: way late",
+                       "way off in time: the timing is the problem")
+        XCTAssertTrue(report(x: 0, y: 1.2).outsideRing)
+        XCTAssertFalse(report(x: 0, y: 1.2).hit)
+    }
+
+    /// A beginner who leaves the ring in the middle at medium power and just taps still meets most pitches near
+    /// the middle of the zone; aiming is what reaches the corners.
+    func testABeginnerCanStillPlay() {
+        var rng = GameRNG(seed: 21)
+        var middle = 0, corners = 0, aimedCorners = 0
+        for _ in 0..<2000 {
+            let x = Double.random(in: -0.6...0.6, using: &rng), y = Double.random(in: -0.6...0.6, using: &rng)
+            let late = Double.random(in: -0.1...0.1, using: &rng)
+            let p = B.PitchRecord(number: 1, kind: .simmer, x: x, y: y, aimX: x, aimY: y, grade: .good)
+            if B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime + late, height: 0, power: 0.5, x: 0)) != nil {
+                middle += 1
+            }
+            let cx = (x >= 0 ? 1.0 : -1.0) * 1.0, cy = (y >= 0 ? 1.0 : -1.0) * 1.0
+            let corner = B.PitchRecord(number: 1, kind: .simmer, x: cx, y: cy, aimX: cx, aimY: cy, grade: .good)
+            if B.contact(pitch: corner, swing: B.Swing(pitch: 1, time: corner.plateTime + late, height: 0, power: 0.5, x: 0)) != nil {
+                corners += 1
+            }
+            if B.contact(pitch: corner, swing: B.Swing(pitch: 1, time: corner.plateTime + late, height: cy, power: 0.5, x: cx)) != nil {
+                aimedCorners += 1
+            }
+        }
+        XCTAssertGreaterThan(Double(middle) / 2000, 0.8)
+        XCTAssertEqual(corners, 0, "a corner is out of reach of a ring left in the middle")
+        XCTAssertGreaterThan(Double(aimedCorners) / 2000, 0.9)
     }
 
     func testSwingReportSaysWhatHappened() {

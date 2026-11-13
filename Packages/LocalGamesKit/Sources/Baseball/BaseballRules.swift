@@ -5,8 +5,9 @@ import RealtimeKit
 // MARK: - Contact (runs identically on the batter's phone and on the host)
 
 extension Baseball {
-    /// How a swing met the tomato, from its timing alone: Perfect in the middle of the window, Good a little
-    /// either side, Early or Late at its edges (weak contact, often foul).
+    /// How a swing met the tomato: Perfect in the middle of the timing window with the spoon on the ball, Good a
+    /// little either side (or Perfect timing with the spoon off-centre), Early or Late at the window's edges
+    /// (weak contact, often foul).
     public enum ContactGrade: String, Sendable, Hashable, CaseIterable {
         case perfect, good, early, late
 
@@ -20,47 +21,104 @@ extension Baseball {
         }
     }
 
+    /// How hard the batter swings, picked before the pitch (the power on the wire is its `value`). A bigger swing
+    /// sends the ball further but shrinks the spoon ring and the timing window; a soft one is easier to put on the
+    /// ball and goes less far.
+    public enum SwingPower: Int, Sendable, Hashable, CaseIterable {
+        case soft, medium, big
+
+        public var value: Double {
+            switch self {
+            case .soft: return 0
+            case .medium: return 0.5
+            case .big: return 1
+            }
+        }
+
+        public var title: String {
+            switch self {
+            case .soft: return "Soft"
+            case .medium: return "Medium"
+            case .big: return "Big"
+            }
+        }
+
+        /// The preset nearest a power on the wire.
+        public init(value: Double) {
+            self = value < 0.25 ? .soft : value < 0.75 ? .medium : .big
+        }
+    }
+
     /// How the spoon met the tomato.
     public struct Contact: Sendable, Hashable {
-        /// 0...1: 1 is the perfect moment on a pitch in the zone.
+        /// 0...1: 1 is the perfect moment with the spoon right on the ball.
         public var quality: Double
         /// Seconds late (+) or early (-) against the moment the ball crossed the plate.
         public var timing: Double
         public var grade: ContactGrade
-        /// How far outside the strike zone the pitch crossed (zone units, 0 inside it). Chased pitches hit weaker.
-        public var reach: Double
-        /// The pitch's height at the plate (zone units): high pitches go in the air, low ones along the ground.
+        /// How far the ball crossed from the middle of the spoon ring: 0 dead centre, 1 at the ring's edge.
+        public var spot: Double
+        /// Spoon ring height minus the ball's height, in ring half-heights (-1...1): + means the spoon was over the
+        /// ball (it is topped into the ground), - under it (it is lifted).
+        public var under: Double
+        /// Spoon ring minus the ball, side to side (zone units).
+        public var side: Double
+        /// The swing's power (0...1).
+        public var power: Double
+        /// The pitch's height at the plate (zone units): high pitches carry, low ones stay down.
         public var height: Double
     }
 
-    /// Half-width of the timing window (seconds) at a 1 second pitch. Slower pitches get a slightly wider window,
-    /// faster ones a narrower one.
+    /// Half-width of the timing window (seconds) for a medium swing at a 1 second pitch. Slower pitches get a
+    /// slightly wider window, faster ones a narrower one; a soft swing widens it, a big one narrows it.
     public static let timingWindow = 0.17
     /// Inside this fraction of the window a swing is Perfect, inside `goodFraction` Good; beyond, Early or Late.
     public static let perfectFraction = 0.3
     public static let goodFraction = 0.65
-    /// The furthest outside the strike zone (zone units) a swing can still reach the ball.
-    public static let reachLimit = 0.7
+    /// Half-height and half-width (zone units) of the spoon ring at medium power: the ball has to cross inside
+    /// this oval to be hit. A soft swing grows it, a big one shrinks it (`reachScale`).
+    public static let reachHeight = 0.7
+    public static let reachWidth = 1.0
+    /// Inside this much of the ring (`Contact.spot`) a well-timed swing is still Perfect.
+    public static let perfectSpot = 0.45
 
-    /// Timing window half-width for a pitch taking `flight` seconds from hand to plate.
-    public static func timingWindow(flight: Double = 1) -> Double {
-        timingWindow * (0.6 + 0.4 * flight)
+    /// Timing window half-width for a swing of `power` at a pitch taking `flight` seconds from hand to plate.
+    public static func timingWindow(flight: Double = 1, power: Double = SwingPower.medium.value) -> Double {
+        timingWindow * (0.6 + 0.4 * flight) * (1.15 - 0.3 * min(max(power, 0), 1))
     }
 
-    /// How far outside the strike zone a crossing point is (zone units; 0 inside, the ball touching counts).
-    public static func outsideZone(x: Double, y: Double) -> Double {
-        max(0, max(abs(x), abs(y)) - (1 + ballRadius))
+    /// How much the spoon ring grows (soft) or shrinks (big) with power: 1 at medium power.
+    public static func reachScale(power: Double) -> Double {
+        1.2 - 0.4 * min(max(power, 0), 1)
+    }
+
+    /// How much harder a swing of `power` sends the ball: 1 at medium power.
+    public static func powerBoost(_ power: Double) -> Double {
+        0.8 + 0.4 * min(max(power, 0), 1)
+    }
+
+    /// Where the spoon ring was against the ball: (up-down in ring half-heights, side to side in zone units, the
+    /// distance from the ring's middle in ring radii). A swing without an aim (an older phone that only tapped)
+    /// counts as aimed right at the ball.
+    static func spoonOffset(pitch: PitchRecord, swing: Swing) -> (under: Double, side: Double, spot: Double) {
+        guard let x = swing.x else { return (0, 0, 0) }
+        let scale = reachScale(power: swing.power)
+        let under = (swing.height - pitch.y) / (reachHeight * scale)
+        let side = x - pitch.x
+        let across = side / (reachWidth * scale)
+        return (under, side, (under * under + across * across).squareRoot())
     }
 
     /// The contact a swing makes with a pitch, or nil for a miss. Pure and deterministic: the batter's phone uses
-    /// it for the instant pop, the host to resolve the play, and both get the same answer. Only the swing's time
-    /// matters.
+    /// it for the instant pop, the host to resolve the play, and both get the same answer. The ball has to cross
+    /// inside the spoon ring (aimed with the left thumb, sized by power) and the swing has to be in time.
     public static func contact(pitch: PitchRecord, swing: Swing) -> Contact? {
-        let window = timingWindow(flight: pitch.flight)
+        let power = min(max(swing.power, 0), 1)
+        let window = timingWindow(flight: pitch.flight, power: power)
         let late = swing.time - pitch.plateTime
         let off = abs(late) / window
-        let reach = outsideZone(x: pitch.x, y: pitch.y)
-        guard off <= 1, reach <= reachLimit else { return nil }
+        let (under, side, spot) = spoonOffset(pitch: pitch, swing: swing)
+        guard off <= 1, spot <= 1 else { return nil }
         var grade: ContactGrade
         var quality: Double
         if off <= perfectFraction {
@@ -73,15 +131,15 @@ extension Baseball {
             grade = late < 0 ? .early : .late
             quality = 0.5 - 0.35 * (off - goodFraction) / (1 - goodFraction)
         }
-        if reach > 0 {
-            // Chasing a ball outside the zone: weaker, and never Perfect.
-            quality *= 1 - 0.6 * reach / reachLimit
-            if grade == .perfect { grade = .good }
-        }
-        return Contact(quality: quality, timing: late, grade: grade, reach: reach, height: pitch.y)
+        // Off the middle of the spoon: weaker, and never Perfect.
+        quality *= 1 - 0.55 * spot * spot
+        if spot > perfectSpot && grade == .perfect { grade = .good }
+        return Contact(quality: quality, timing: late, grade: grade, spot: spot, under: under, side: side,
+                       power: power, height: pitch.y)
     }
 
-    /// What the batter is told after a swing: how it was timed and, if it connected, how well.
+    /// What the batter is told after a swing: how it was timed, where the spoon was, and, if it connected, how
+    /// well.
     public struct SwingReport: Sendable, Hashable {
         public enum Timing: String, Sendable, Hashable {
             case wayEarly, early, justEarly, onTime, justLate, late, wayLate
@@ -101,29 +159,52 @@ extension Baseball {
             public var isOnTime: Bool { self == .onTime }
         }
 
+        /// Which way the spoon ring should have been moved to meet the ball (screen directions: the camera is
+        /// behind the plate), or nil when it was on the ball.
+        public enum Aim: String, Sendable, Hashable {
+            case lower, higher, left, right
+
+            public var title: String {
+                switch self {
+                case .lower: return "aim lower"
+                case .higher: return "aim higher"
+                case .left: return "aim left"
+                case .right: return "aim right"
+                }
+            }
+        }
+
         public var timing: Timing
         /// The contact's grade, or nil for a miss.
         public var grade: ContactGrade?
-        /// The pitch was too far outside the zone to reach.
-        public var outOfReach: Bool
+        /// Where to aim next time, when the spoon was clearly off the ball (or missed it altogether).
+        public var aim: Aim?
+        /// The ball crossed outside the spoon ring (a miss however good the timing).
+        public var outsideRing: Bool
 
         /// Contact made at all.
         public var hit: Bool { grade != nil }
 
-        /// One short line, e.g. "Perfect timing", "Good, a touch late", "Missed: way early".
+        /// One short line, e.g. "Perfect timing", "Good, aim lower", "Missed: way early", "Missed: aim higher".
         public var line: String {
             switch grade {
             case .perfect?: return "Perfect timing"
-            case .good?: return timing == .justEarly ? "Good, a touch early" : timing == .justLate ? "Good, a touch late" : "Good timing"
+            case .good?:
+                if let aim { return "Good, \(aim.title)" }
+                return timing == .justEarly ? "Good, a touch early" : timing == .justLate ? "Good, a touch late" : "Good timing"
             case .early?: return "A bit early"
             case .late?: return "A bit late"
-            case nil: return outOfReach ? "Missed: too far outside" : "Missed: \(timing.title.lowercased())"
+            case nil:
+                // In time but past the ring: the aim was the problem. Otherwise the timing was.
+                let inTime = timing == .justEarly || timing == .onTime || timing == .justLate
+                if outsideRing, inTime, let aim { return "Missed: \(aim.title)" }
+                return "Missed: \(timing.title.lowercased())"
             }
         }
     }
 
     public static func swingReport(pitch: PitchRecord, swing: Swing) -> SwingReport {
-        let window = timingWindow(flight: pitch.flight)
+        let window = timingWindow(flight: pitch.flight, power: swing.power)
         let late = (swing.time - pitch.plateTime) / window
         let timing: SwingReport.Timing
         switch late {
@@ -136,8 +217,13 @@ extension Baseball {
         default: timing = .wayLate
         }
         let c = contact(pitch: pitch, swing: swing)
-        return SwingReport(timing: timing, grade: c?.grade,
-                           outOfReach: c == nil && outsideZone(x: pitch.x, y: pitch.y) > reachLimit)
+        let (under, side, spot) = spoonOffset(pitch: pitch, swing: swing)
+        var aim: SwingReport.Aim?
+        if spot > 0.5 {
+            let across = side / (reachWidth * reachScale(power: swing.power))
+            aim = abs(under) >= abs(across) ? (under > 0 ? .lower : .higher) : (across > 0 ? .left : .right)
+        }
+        return SwingReport(timing: timing, grade: c?.grade, aim: aim, outsideRing: spot > 1)
     }
 }
 
@@ -163,15 +249,18 @@ extension Baseball {
 
     /// Where the ball goes, before the small random spread the host adds: shown on the batter's phone the moment
     /// they swing (before the host's play arrives), and the centre of what the host decides. Timing aims it (early
-    /// pulls to left field, late pushes to right), the pitch's height lifts it (high flies, low skims the ground),
-    /// and quality drives it (weak contact tops it into the ground or pops it up).
+    /// pulls to left field, late pushes to right); where the spoon met it lifts it (spoon under the ball: in the
+    /// air; over it: on the ground), and so does the pitch's height; quality and power drive it (a big swing goes
+    /// further, weak contact tops it into the ground or pops it up).
     public static func ballPreview(_ c: Contact, pitch: PitchRecord) -> BattedBall {
-        let window = timingWindow(flight: pitch.flight)
-        let speed = maxExitSpeed * (0.42 + 0.58 * c.quality) * pitch.kind.exitScale
+        let window = timingWindow(flight: pitch.flight, power: c.power)
+        let speed = maxExitSpeed * (0.42 + 0.58 * c.quality) * powerBoost(c.power) * pitch.kind.exitScale
         let spray = c.timing / window * 50
         let weak = max(0, 0.6 - c.quality) / 0.45
-        var launch = 12 + 11 * c.height
-        launch += c.height >= 0 ? 34 * weak : -22 * weak
+        var launch = 12 + 11 * c.height - 26 * c.under
+        // Weak contact: topped when the spoon was over the ball (or on a low pitch), popped up when under it.
+        let topped = c.under > 0.15 || (abs(c.under) <= 0.15 && c.height < 0)
+        launch += topped ? -22 * weak : 34 * weak
         launch = min(max(launch, -12), 70)
         return BattedBall(speed: speed, launch: launch, spray: spray,
                           isFoul: abs(spray) > foulAngle || c.quality < 0.12)

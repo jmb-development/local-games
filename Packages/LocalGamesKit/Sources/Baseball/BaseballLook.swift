@@ -29,7 +29,7 @@ enum SpoonBallLook {
         root.name = kind == .saltShaker ? "saltShaker" : "pepperMill"
         let body = Entity()
         body.name = "body"
-        body.scale = SIMD3(repeating: P.scale)
+        body.scale = SIMD3(repeating: P.scale(kind))
         root.addChild(body)
 
         let deep = KitchenMaterial.toyPaintDeep(style.deep)

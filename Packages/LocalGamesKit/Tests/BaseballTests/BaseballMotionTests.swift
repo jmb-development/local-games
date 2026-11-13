@@ -124,6 +124,22 @@ final class BaseballMotionTests: XCTestCase {
         XCTAssertEqual(B.forceAdvance(bases: 6).runs, 0)
     }
 
+    /// A runner waiting on a base leads off it, and the play starts from that spot (no jump back to the bag), both
+    /// while a fielding chance is open and once the play is settled.
+    func testRunnersStartFromTheirLeadOff() {
+        let hit = B.HitRecord(kind: .single, speed: 40, launch: 10, spray: 0, hang: 1, distance: 50, fielder: 7,
+                              fieldX: 0, fieldY: 60, fieldTime: 2, runners: [1, 2, 3, 4], runs: 1)
+        for base in 1...3 {
+            let lead = Double(base) + B.leadOff(base: base)
+            XCTAssertGreaterThan(B.leadOff(base: base), 0)
+            XCTAssertEqual(B.runner(start: base, end: min(base + 1, 4), hit: hit, at: 0).s, lead, accuracy: 1e-9)
+            XCTAssertEqual(B.pendingRunner(start: base, at: 0), lead, accuracy: 1e-9)
+            XCTAssertEqual(B.runner(start: base, end: min(base + 1, 4), hit: hit, at: 10).s, Double(min(base + 1, 4)), accuracy: 1e-9)
+        }
+        XCTAssertEqual(B.leadOff(base: 0), 0, "the batter starts at home")
+        XCTAssertEqual(B.runner(start: 0, end: 1, hit: hit, at: 0).s, 0, accuracy: 1e-9)
+    }
+
     func testBasePath() {
         XCTAssertEqual(B.basePath(0), .zero)
         XCTAssertEqual(B.basePath(4).length, 0, accuracy: 1e-9)

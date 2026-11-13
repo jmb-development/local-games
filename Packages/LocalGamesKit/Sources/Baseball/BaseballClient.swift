@@ -4,8 +4,9 @@ import RealtimeKit
 import Observation
 
 /// The phone side of Spoon Ball, platform-free so it is tested: remembers when each pitch and play view arrived
-/// (every animation is timed from that, on this phone's own clock), turns a tap into a `Swing` or a catch judged
-/// right here (so contact feels instant even over a FaceTime call), and runs the pitcher's wind-up gauge.
+/// (every animation is timed from that, on this phone's own clock), holds my spoon ring's spot on the zone and my
+/// swing power, turns a tap into a `Swing` or a catch judged right here (so contact feels instant even over a
+/// FaceTime call), and runs the pitcher's wind-up gauge.
 @Observable
 public final class BaseballClient {
     public let me: PlayerID
@@ -97,10 +98,38 @@ public final class BaseballClient {
         return pitch.number == pitchSeen && mySwing == nil && tookPitch != pitch.number
     }
 
+    /// Where my spoon ring is on the zone (zone units, +y up; the middle by default), moved by the left thumb. It
+    /// stays where I left it from pitch to pitch.
+    public var batAim: Vec2 = .zero
+    /// How hard I swing (picked before the pitch; it stays picked).
+    public var swingPower: Baseball.SwingPower = .medium
+
+    /// Moves my spoon ring by a drag (`dx` right, `dy` down, points) that started with the ring at `start`, where
+    /// `span` points of thumb travel cover the whole range across.
+    public func moveAim(from start: Vec2, dx: Double, dy: Double, span: Double) {
+        let scale = 2 * Baseball.batLimit / max(span, 1)
+        batAim = Self.clampAim(Vec2(start.x + dx * scale, start.y - dy * scale))
+    }
+
+    /// Puts the spoon ring at `point` (clamped to where it can go).
+    public func setAim(_ point: Vec2) {
+        batAim = Self.clampAim(point)
+    }
+
+    static func clampAim(_ p: Vec2) -> Vec2 {
+        let limit = Baseball.batLimit
+        return Vec2(min(max(p.x, -limit), limit), min(max(p.y, -limit), limit))
+    }
+
+    /// The swing I would send now: my ring's spot, my power and the time since the pitch arrived.
+    func makeSwing(pitch: Int, at now: Double) -> Baseball.Swing {
+        Baseball.Swing(pitch: pitch, time: pitchTime(at: now), height: batAim.y, power: swingPower.value, x: batAim.x)
+    }
+
     /// Swings now (the tap). Returns the action to send (once per pitch), or nil when there is nothing to swing at.
     public func swing(at now: Double) -> Baseball.Action? {
         guard canSwing, let pitch = view?.pitch else { return nil }
-        let swing = Baseball.Swing(pitch: pitch.number, time: pitchTime(at: now))
+        let swing = makeSwing(pitch: pitch.number, at: now)
         mySwing = swing
         mySwingAt = now
         myContact = Baseball.contact(pitch: pitch, swing: swing)

@@ -59,28 +59,123 @@ private struct ActionDisc: View {
     }
 }
 
-/// Batting: tap anywhere when the closing ring meets the plate. The disc lights up while a pitch is on its way.
+/// Batting, two thumbs or one. The left half of the screen moves the spoon ring over the strike zone (a relative
+/// drag, so the thumb can land anywhere; the ring itself shows on the zone frame in the 3D view, where the player
+/// is already looking). The right half swings the moment a thumb goes down, timed by the touch, with the Swing disc
+/// in the corner; above the disc, the power picker (Soft, Medium, Big) sets how hard, before the pitch, and the
+/// ring on the zone grows or shrinks to match. A beginner can leave the ring in the middle at Medium and just tap.
 struct BattingControls: View {
     let client: BaseballClient
     let tint: HexColor
     let onSwing: () -> Void
     @State private var taps = 0
+    @State private var dragStart: Vec2?
+
+    /// Points of thumb travel that move the ring across its whole range (both ways): about 75 pt per zone width.
+    static let dragSpan: Double = 240
 
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            TapAnywhere {
-                taps += 1
-                onSwing()
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                aimSurface
+                    .frame(width: geo.size.width / 2)
+                TapAnywhere {
+                    taps += 1
+                    onSwing()
+                }
+                .accessibilityElement()
+                .accessibilityLabel(Text("Swing"))
+                .accessibilityHint(Text("Tap when the ring meets the plate"))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onSwing() }
             }
-            .accessibilityElement()
-            .accessibilityLabel(Text("Swing"))
-            .accessibilityHint(Text("Tap when the ring meets the plate"))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { onSwing() }
-            ActionDisc(title: "Swing", symbol: "hand.tap.fill", tint: tint, isLive: client.canSwing, taps: taps)
-                .padding(AppTheme.Spacing.m)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            VStack(alignment: .trailing, spacing: AppTheme.Spacing.xs) {
+                PowerPicker(client: client)
+                ActionDisc(title: "Swing", symbol: "hand.tap.fill", tint: tint, isLive: client.canSwing, taps: taps)
+            }
+            .padding(AppTheme.Spacing.m)
         }
         .defersSystemGestures(on: .bottom)
+    }
+
+    /// The left half: drag to move the spoon ring (relative, from wherever it was).
+    private var aimSurface: some View {
+        Rectangle()
+            .fill(.clear)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let start = dragStart ?? client.batAim
+                        if dragStart == nil { dragStart = start }
+                        client.moveAim(from: start, dx: Double(value.translation.width),
+                                       dy: Double(value.translation.height), span: Self.dragSpan)
+                    }
+                    .onEnded { _ in dragStart = nil }
+            )
+            .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
+            .accessibilityElement()
+            .accessibilityLabel(Text("Spoon ring"))
+            .accessibilityValue(Text(aimDescription))
+            .accessibilityHint(Text("Drag to move where you swing"))
+            .accessibilityAdjustableAction { direction in
+                let step = direction == .increment ? 0.25 : -0.25
+                client.setAim(Vec2(client.batAim.x, client.batAim.y + step))
+            }
+            .accessibilityAction(named: Text("Move left")) { client.setAim(Vec2(client.batAim.x - 0.25, client.batAim.y)) }
+            .accessibilityAction(named: Text("Move right")) { client.setAim(Vec2(client.batAim.x + 0.25, client.batAim.y)) }
+            .accessibilityAction(named: Text("Back to the middle")) { client.setAim(.zero) }
+    }
+
+    private var aimDescription: String {
+        let a = client.batAim
+        let height = a.y > 0.4 ? "high" : a.y < -0.4 ? "low" : "middle"
+        let side = a.x > 0.4 ? ", right" : a.x < -0.4 ? ", left" : ""
+        return height + side
+    }
+}
+
+/// How hard to swing: three stacked chips over the Swing disc, Big at the top. The picked one is a terracotta
+/// capsule (the chip convention); each also shows one to three dots, so the choice never rests on colour alone.
+private struct PowerPicker: View {
+    let client: BaseballClient
+
+    var body: some View {
+        VStack(spacing: AppTheme.Spacing.xxs) {
+            ForEach(Baseball.SwingPower.allCases.reversed(), id: \.self) { power in
+                let picked = client.swingPower == power
+                Button {
+                    client.swingPower = power
+                } label: {
+                    HStack(spacing: AppTheme.Spacing.xs) {
+                        HStack(spacing: 2) {
+                            ForEach(0...power.rawValue, id: \.self) { _ in
+                                Circle().frame(width: 5, height: 5)
+                            }
+                        }
+                        .frame(width: 19, alignment: .leading)
+                        Text(power.title)
+                            .font(.subheadline.weight(.bold))
+                            .fontDesign(.rounded)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(picked ? AppTheme.Label.onTerracotta : AppTheme.Ink.primary)
+                    .padding(.horizontal, AppTheme.Spacing.s)
+                    .frame(width: AppTheme.HUD.mainActionSize, height: AppTheme.HUD.hitTarget)
+                    .hudSolid(in: Capsule(), tint: picked ? AppTheme.Accent.terracotta : nil)
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.pressable)
+                .animation(AppTheme.Motion.state, value: picked)
+                .accessibilityLabel(Text("\(power.title) swing"))
+                .accessibilityAddTraits(picked ? .isSelected : [])
+            }
+        }
+        .sensoryFeedback(.selection, trigger: client.swingPower)
     }
 }
 

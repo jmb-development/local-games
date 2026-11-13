@@ -17,13 +17,14 @@ import SwiftUI
 
 /// The whole match in landscape: the 3D tabletop diamond full-bleed (a close shot for the pitch, the wide field
 /// once the ball is in play: `SpoonBallFraming`), and a solid, warm HUD
-/// round its edges (docs/ART_DIRECTION.md 5a; solid, because glass washes out over the light kitchen): who is up
-/// in the top-left beside the app's Leave button, the scoreboard in the top-right, and in the bottom-left one
-/// reserved call slot (what to do, how my swing or catch went, then the call, one at a time, each replacing the
-/// last) over how the pitch came out; and my controls: tap anywhere to swing (bottom-right disc) when I bat, the
-/// pitch chips and zone pad when I pitch, tap anywhere to catch (bottom-right disc) when a ball comes to my
-/// side's glove. The slot sits in foul ground in every shot (`SpoonBallFraming`), so a call never covers a piece,
-/// and it is never shown while the switch-sides card is up.
+/// round its edges (docs/ART_DIRECTION.md 5a; solid, because glass washes out over the light kitchen): a compact
+/// scoreboard in the top-right (the only HUD along the top besides the app's Leave and menu circles, so the far
+/// infielders stand clear below it), and one bottom-left column: who is up, then one reserved call slot (what to
+/// do, how my swing or catch went, then the call, one at a time, each replacing the last), then how the pitch came
+/// out; and my controls: drag the left half to aim the spoon ring and tap the right half (or its disc) to swing,
+/// with the power picker over the disc, when I bat; the pitch chips and zone pad when I pitch; tap anywhere to
+/// catch (bottom-right disc) when a ball comes to my side's glove. The column sits in foul ground in every shot
+/// (`SpoonBallFraming`), so a call never covers a piece, and it is never shown while the switch-sides card is up.
 struct SpoonBallView: View {
     let context: GameViewContext<Baseball>
     @State private var client: BaseballClient
@@ -169,12 +170,20 @@ struct TeamMark: View {
 }
 
 struct SpoonBallHUD: View {
-    /// The bottom-left column's width and the pitch note's reserved row: with the 12 pt margin the slot ends at
-    /// x = 212 on a 667 pt screen (x = 271 behind a 59 pt Dynamic Island inset), and its top stands at most about
-    /// 120 pt up from the bottom of the safe area (10 + 34 + 8 + a two-line card of about 66); `SpoonBallFraming`
-    /// keeps everything a player watches out of that corner.
-    static let slotWidth: CGFloat = 200
+    /// The bottom-left column: its width and its reserved rows (the turn pill, the call slot, the pitch note).
+    /// With the 12 pt margin it ends at x = 212 on a 667 pt screen (x = 271 behind a 59 pt Dynamic Island inset),
+    /// and its top stands 182 pt up from the bottom of the safe area (10 + 34 + 8 + 66 + 8 + 56): y = 193 on the
+    /// SE. Every row is reserved, so nothing in it moves when a card comes or goes; `SpoonBallFraming` keeps every
+    /// piece and everything a player watches out of it.
+    static let columnWidth: CGFloat = 200
+    static let turnPillHeight: CGFloat = 56
+    static let callSlotHeight: CGFloat = 66
     static let pitchNoteHeight: CGFloat = 34
+    /// The scoreboard's fixed size and top margin (top-right: it ends 46 pt down and 188 pt in from the right edge
+    /// of the safe area). Short, so the first and third basemen's heads stand clear below it in the pitch shot
+    /// (their tops are 52 pt down on the SE), and narrow, so every fence mug in the field shot stays clear of it.
+    static let scoreboardSize = CGSize(width: 176, height: 42)
+    static let topMargin: CGFloat = 4
 
     let view: Baseball.PublicView
     let client: BaseballClient
@@ -184,35 +193,39 @@ struct SpoonBallHUD: View {
 
     var body: some View {
         ZStack {
-            // Top corners: who is up (beside the app's Leave button) and the scoreboard.
+            // Top-right: the scoreboard (the top-left is the app's Leave and menu circles).
             VStack {
-                HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
-                    TurnPill(view: view, me: me, players: players)
-                        .padding(.leading, GameChrome.landscapeCorner.width + AppTheme.Spacing.xxs)
-                    Spacer(minLength: AppTheme.Spacing.s)
+                HStack {
+                    Spacer()
                     Scoreboard(view: view)
+                        .frame(width: Self.scoreboardSize.width, height: Self.scoreboardSize.height)
                 }
                 Spacer()
             }
-            .padding(.top, 6)
+            .padding(.top, Self.topMargin)
             .padding(.trailing, AppTheme.Spacing.s)
 
-            // Bottom-left: the call slot over how the pitch came out. The pitch note's row is always reserved, so
-            // the slot never moves.
+            // Bottom-left: who is up, the call slot and how the pitch came out. Every row is reserved, so nothing
+            // moves. While I pitch, the pitch chips take this corner and the column steps aside.
             VStack {
                 Spacer()
                 HStack {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                        TurnPill(view: view, me: me, players: players)
+                            .frame(height: Self.turnPillHeight, alignment: .bottomLeading)
                         CallSlot(view: view, client: client, clock: clock, me: me)
+                            .frame(height: Self.callSlotHeight, alignment: .bottomLeading)
                         PitchNote(view: view)
                             .frame(height: Self.pitchNoteHeight, alignment: .bottomLeading)
                     }
-                    .frame(maxWidth: Self.slotWidth, alignment: .leading)
+                    .frame(width: Self.columnWidth, alignment: .leading)
                     Spacer(minLength: 0)
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.bottom, 10)
+            .opacity(client.isPitching && view.phase == .aim ? 0 : 1)
+            .animation(AppTheme.Motion.state, value: client.isPitching && view.phase == .aim)
             .allowsHitTesting(false)
 
             if view.phase == .switchSides {
@@ -223,27 +236,27 @@ struct SpoonBallHUD: View {
     }
 }
 
-/// Who is batting and who is pitching, with my role called out.
+/// Who is batting and who is pitching, with my role called out: two short rows on one card at the top of the
+/// bottom-left column (it used to run along the top, where it hid the far infielders' heads).
 private struct TurnPill: View {
     let view: Baseball.PublicView
     let me: PlayerID
     let players: [PlayerInfo]
 
     var body: some View {
-        HStack(spacing: AppTheme.Spacing.xs) {
+        VStack(alignment: .leading, spacing: 2) {
             if let batter = view.batter, let player = players.first(where: { $0.id == batter }) {
                 role(player, label: batter == me ? "Your swing" : "Batting", team: view.battingTeam)
             }
-            Text("vs")
-                .textRole(.eyebrow)
             if let pitcher = view.pitcher, let player = players.first(where: { $0.id == pitcher }) {
                 role(player, label: pitcher == me ? "Your pitch" : "Pitching", team: view.pitchingTeam)
             }
         }
         .foregroundStyle(AppTheme.Ink.primary)
-        .padding(.horizontal, AppTheme.Spacing.s)
-        .padding(.vertical, 5)
-        .hudSolid(in: Capsule())
+        .padding(.horizontal, AppTheme.Spacing.xs)
+        .padding(.vertical, 4)
+        .frame(maxWidth: SpoonBallHUD.columnWidth, alignment: .leading)
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .animation(AppTheme.Motion.state, value: view.batter)
         .animation(AppTheme.Motion.state, value: view.pitcher)
         .accessibilityElement(children: .combine)
@@ -251,42 +264,41 @@ private struct TurnPill: View {
 
     private func role(_ player: PlayerInfo, label: String, team: Int) -> some View {
         HStack(spacing: 5) {
-            PlayerAvatarView(player: player, size: 26, isHighlighted: player.id == me)
-                .playerMark(colorIndex: player.colorIndex, avatarSize: 26)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(player.id == me ? "You" : player.name)
-                    .font(.subheadline.weight(.bold))
-                    .fontDesign(.rounded)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                HStack(spacing: 3) {
-                    TeamMark(team: team, size: 10)
-                    Text(label)
-                        .font(.caption2.weight(.semibold))
-                        .fontDesign(.rounded)
-                        .foregroundStyle(AppTheme.Ink.secondary)
-                        .lineLimit(1)
-                }
-            }
+            PlayerAvatarView(player: player, size: 20, isHighlighted: player.id == me)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: 20)
+            Text(player.id == me ? "You" : player.name)
+                .font(.footnote.weight(.bold))
+                .fontDesign(.rounded)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            TeamMark(team: team, size: 10)
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .lineLimit(1)
         }
+        .frame(height: 22)
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
 }
 
-/// Runs, inning, runners and count at a glance, in a compact solid tile for the top-right corner.
+/// Runs, inning, runners and count at a glance, in a compact solid tile for the top-right corner: a fixed
+/// `SpoonBallHUD.scoreboardSize`, short enough (42 pt) that the corner infielders' heads stand clear below it in
+/// the pitch shot.
 private struct Scoreboard: View {
     let view: Baseball.PublicView
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 1) {
                 ForEach(0..<2, id: \.self) { team in
                     HStack(spacing: 5) {
-                        TeamMark(team: team, size: 16)
+                        TeamMark(team: team, size: 14)
                         Text("\(view.runs[team])")
-                            .font(.headline.weight(.heavy).monospacedDigit())
-                            .fontDesign(.rounded)
+                            .font(.system(size: 15, weight: .heavy, design: .rounded).monospacedDigit())
                             .contentTransition(.numericText())
-                            .frame(minWidth: 20, alignment: .leading)
+                            .frame(minWidth: 18, alignment: .leading)
                         // At bat: a butter dot (the current-turn colour).
                         Circle()
                             .fill(AppTheme.Accent.butter)
@@ -296,19 +308,18 @@ private struct Scoreboard: View {
                     }
                 }
             }
-            VStack(spacing: 2) {
+            VStack(spacing: 1) {
                 HStack(spacing: 2) {
                     Image(systemName: view.half == 0 ? "arrowtriangle.up.fill" : "arrowtriangle.down.fill")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: 7, weight: .bold))
                         .foregroundStyle(AppTheme.Ink.secondary)
                     Text("\(view.inning)")
-                        .font(.headline.weight(.heavy).monospacedDigit())
-                        .fontDesign(.rounded)
+                        .font(.system(size: 14, weight: .heavy, design: .rounded).monospacedDigit())
                 }
                 BasesDiamond(bases: view.bases)
-                    .frame(width: 30, height: 20)
+                    .frame(width: 28, height: 16)
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 0) {
                 CountDots(label: "B", filled: view.balls, total: Baseball.ballsForWalk - 1, color: AppTheme.Accent.sage)
                 CountDots(label: "S", filled: view.strikes, total: Baseball.strikesForOut - 1, color: AppTheme.Accent.butter)
                 CountDots(label: "O", filled: view.outs, total: Baseball.outsPerHalf - 1, color: AppTheme.Accent.tomato)
@@ -316,7 +327,7 @@ private struct Scoreboard: View {
         }
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.s)
-        .padding(.vertical, AppTheme.Spacing.xs)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .animation(AppTheme.Motion.state, value: view.runs)
         .accessibilityElement(children: .ignore)
@@ -336,10 +347,9 @@ private struct CountDots: View {
     var body: some View {
         HStack(spacing: 3) {
             Text(label)
-                .font(.caption2.weight(.bold))
-                .fontDesign(.rounded)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
                 .foregroundStyle(AppTheme.Ink.secondary)
-                .frame(width: 10)
+                .frame(width: 10, height: 12)
             ForEach(0..<total, id: \.self) { i in
                 Circle()
                     .fill(i < filled ? color : AppTheme.Surface.oat)
@@ -379,7 +389,8 @@ private struct BasesDiamond: View {
 }
 
 /// How the pitch came out of the wind-up, from the throw to the end of the play, for everyone (the pitcher's
-/// feedback): sage for Perfect, butter for Good, cream for a miss (the words carry it too).
+/// feedback): sage for Perfect, butter for Good, cream for a miss (the words carry it too). Two short words, so
+/// the longest ("Sizzler, Hanging", about 180 pt with its symbol) fits the 200 pt column on the smallest phone.
 private struct PitchNote: View {
     let view: Baseball.PublicView
 
@@ -387,10 +398,12 @@ private struct PitchNote: View {
         if let pitch = view.pitch, let grade = pitch.grade, view.phase == .pitch || view.phase == .play {
             let fill: HexColor? = grade == .perfect ? DesignTokens.Accent.sage.light
                 : grade == .good ? DesignTokens.Accent.butter.light : nil
-            Label("\(pitch.kind.title): \(grade.title)", systemImage: pitch.kind.symbol)
+            Label("\(pitch.kind.title), \(grade.title)", systemImage: pitch.kind.symbol)
                 .font(.subheadline.weight(.bold))
                 .fontDesign(.rounded)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 .foregroundStyle(fill.map { DesignTokens.label(on: $0).color } ?? AppTheme.Ink.primary)
                 .padding(.horizontal, AppTheme.Spacing.s)
                 .padding(.vertical, 6)
@@ -520,7 +533,7 @@ private struct CallSlot: View {
         }
         // What to do now.
         if view.batter == me, view.phase == .aim {
-            return Item(title: "Tap when the ring closes", symbol: "hand.tap.fill", fill: nil, isCall: false, big: false)
+            return Item(title: "Drag to aim, tap to swing", symbol: "hand.draw.fill", fill: nil, isCall: false, big: false)
         }
         if view.phase == .play, view.chance != nil, view.isFielding(me) {
             return Item(title: "Tap as the ring closes", symbol: "hand.raised.fill", fill: nil, isCall: false, big: false)

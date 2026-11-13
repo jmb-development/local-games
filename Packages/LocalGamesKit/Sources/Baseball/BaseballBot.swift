@@ -9,9 +9,11 @@ import RealtimeKit
 ///   the count) and lets go of the wind-up gauge near the pitch's Perfect band, with a spread that shrinks with
 ///   skill (so weaker bots hang some and throw some wild).
 /// - **Batting:** when a pitch arrives it notes the time (its own clock, just like a phone), decides whether to
-///   swing (stronger bots chase fewer balls), then taps at the plate time plus a timing error that shrinks with
-///   skill. Fast and well-thrown pitches are harder for it too. The swing goes through the same validation as a
-///   person's. A pitch it lets go is taken once it has passed.
+///   swing (stronger bots chase fewer balls) and how hard (a Big swing when ahead in the count, a Soft one to
+///   protect the plate with two strikes, Medium otherwise; weaker bots mostly stay Medium), then swings at the
+///   plate time plus a timing error, with the spoon ring on the ball's crossing point plus an error; both errors
+///   shrink with skill. Fast and well-thrown pitches are harder for it too. The swing goes through the same
+///   validation as a person's. A pitch it lets go is taken once it has passed.
 /// - **Fielding:** while it is the pitcher, it taps for every fielding chance at the moment the ball reaches the
 ///   glove plus a timing error (one tap per play, so two computer fielders never both try).
 public struct BaseballBot: GameBot {
@@ -30,6 +32,8 @@ public struct BaseballBot: GameBot {
     private var batFor: Int?
     private var pitchArrived: TimeInterval = 0
     private var swingAt: TimeInterval?
+    private var swingAim = Vec2.zero
+    private var swingPower = Baseball.SwingPower.medium
     private var done = false
 
     /// The fielding chance being played: when it arrived and when to tap.
@@ -49,6 +53,9 @@ public struct BaseballBot: GameBot {
     /// Spread (seconds) of the bot's swing timing at a 1 second pitch (faster pitches tighten the window, so
     /// the same spread misses more).
     var timingSpread: Double { skill.scaled(weakest: 0.14, strongest: 0.04) }
+    /// Spread (zone units) of where it puts its spoon ring against the ball, up and down and side to side.
+    var heightSpread: Double { skill.scaled(weakest: 0.4, strongest: 0.12) }
+    var sideSpread: Double { skill.scaled(weakest: 0.5, strongest: 0.15) }
     /// Chance to swing at a strike, and to chase a ball.
     var swingAtStrikes: Double { skill.scaled(weakest: 0.7, strongest: 0.9) }
     var chaseRate: Double { skill.scaled(weakest: 0.45, strongest: 0.12) }
@@ -83,7 +90,8 @@ public struct BaseballBot: GameBot {
             if let at = swingAt {
                 guard t >= at else { return .wait }
                 done = true
-                return .play(.swing(Baseball.Swing(pitch: pitch.number, time: t)))
+                return .play(.swing(Baseball.Swing(pitch: pitch.number, time: t, height: swingAim.y,
+                                                   power: swingPower.value, x: swingAim.x)))
             }
             guard t >= pitch.plateTime + 0.25 else { return .wait }
             done = true
@@ -145,6 +153,19 @@ public struct BaseballBot: GameBot {
         // A quicker pitch gives less time to read, and a big break is harder to follow.
         let read = (1.45 - 0.45 * pitch.flight) * (pitch.breakScale > 1 ? 1.15 : 1)
         swingAt = max(Baseball.windup + 0.1, pitch.plateTime + gaussian() * timingSpread * read)
+        let limit = Baseball.batLimit
+        swingAim = Vec2(min(max(pitch.x + gaussian() * sideSpread * read, -limit), limit),
+                        min(max(pitch.y + gaussian() * heightSpread * read, -limit), limit))
+        // Power from the count: swing big when ahead, soft to protect the plate with two strikes. Weaker bots
+        // mostly keep a medium swing.
+        let thinks = Double.random(in: 0..<1, using: &rng) < skill.scaled(weakest: 0.25, strongest: 0.85)
+        if thinks && view.strikes == Baseball.strikesForOut - 1 {
+            swingPower = .soft
+        } else if thinks && view.balls > view.strikes {
+            swingPower = .big
+        } else {
+            swingPower = .medium
+        }
     }
 
     /// Roughly normal noise with unit spread (sum of uniforms).
