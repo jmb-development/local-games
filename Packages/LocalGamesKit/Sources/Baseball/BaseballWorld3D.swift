@@ -6,18 +6,20 @@ import AppUI
 import RealtimeKit
 
 /// The tabletop diamond in RealityKit, drawn every display frame from `BaseballClient` (the latest view plus this
-/// phone's arrival times). A toy on a real kitchen counter (docs/ART_DIRECTION.md, the Kickabout recipe): a fan
-/// of oat linen for the outfield on a pale stone worktop, a cutting-board infield with chalk lines, saucers for
-/// bases, a cookie mound, a cracker home plate and a fence of real mugs; a fruit bowl and a kettle at the sides
-/// and a row of jars at the back of the counter frame it. Fielders and runners are lacquered peg figurines in the
-/// two team colours (the Basils wear a cream torso band); the batter swings a wooden spoon at a cherry tomato.
+/// phone's arrival times). A toy on a real kitchen table (docs/ART_DIRECTION.md, the Kickabout recipe): a fan of
+/// oat linen for the outfield on a walnut table, a cutting-board infield with chalk lines, saucers for bases, a
+/// cookie mound, a cracker home plate and a fence of real mugs; a bowl of lemons on a tea towel and a kettle at
+/// the sides frame it. The teams are Table Kickabout's pieces
+/// (`SpoonBallLook`): the Tomatoes salt shakers, the Basils pepper mills with their cream band; the batter swings
+/// a wooden spoon at a cherry tomato, and the batter's and pitcher's players have their mark on a chalk token in
+/// front of the piece.
 ///
-/// Camera: three shots (`SpoonBallFraming`, worked out there). While a pitch is aimed and thrown, the batting
-/// shot (from the first-base side, so the pitch crosses the screen on a long diagonal) on every phone but the
-/// pitcher's, who gets a catcher's-eye view of the zone; once the ball is in play, the high field shot from
-/// behind home that shows every fielder and the fence. Moves between them are a short critically damped glide
-/// (`SpoonBallCamera`), a cut under Reduce Motion; the catcher fades back while a close shot is up, since he
-/// stands between the camera and the plate.
+/// Camera: the shots in `SpoonBallFraming` (worked out there). While a pitch is aimed and thrown, every phone sees
+/// the same centred view from raised behind the batter and the plate, looking out at the pitcher; once the ball
+/// is in play, the high field shot from behind home that shows every fielder. Moves between them are a short
+/// critically damped glide (`SpoonBallCamera`), a cut under Reduce Motion. While the pitch shot is up the catcher
+/// steps aside to the first-base side of the plate (nothing see-through ever stands over the plate, the batter or
+/// the pitcher).
 ///
 /// Reading the play: a butter ring closes on home plate as the pitch comes in, the tomato's shadow runs along the
 /// board into it, and the plate lights up butter at the moment to swing; a mark on the zone frame shows where
@@ -85,8 +87,12 @@ final class SpoonBallScene {
     /// The wooden spoon: 21.5 kit cm from the grip to the bowl's centre, so the bowl is `spoonReach` from the hands.
     static let spoonUnit: Float = F.spoonReach / 21.5
     /// The cutting board: a square turned to a diamond, centred halfway to second base, big enough for the
-    /// batter and the catcher to stand on.
-    static let boardSide: Float = 36
+    /// batter (and their mark token in front of the box) and the catcher stepped aside to stand on: its edge
+    /// passes |x| = 13.4 beside the plate.
+    static let boardSide: Float = 46
+    /// Where the batter's mark token lies, from the batter's feet (world axes): toward the camera and the plate,
+    /// on the board, outside the batter's box and the plate's rings.
+    static let batterTokenOffset = SIMD3<Float>(1.5, 0, 5.0)
     static let boardTop = F.boardTop
     static let placematTop = F.placematTop
     static let moundTop: Float = boardTop + 0.9 * cookieUnit
@@ -98,8 +104,6 @@ final class SpoonBallScene {
     static let gloveRingRadius: Float = 2.6
     /// Fading beads behind the ball in flight: how many (tier-scaled) and how far apart in time.
     static let trailStep = 0.03
-    /// Where the catcher's mitt is (the ball ends there on a take or a miss).
-    static let mittZ: Float = 3.2
     /// The cracker home plate: a 3.0 square turned to a diamond, so |x| + |z| reaches 2.12 at its corners.
     static let crackerHalfDiagonal: Float = 2.2
 
@@ -114,12 +118,15 @@ final class SpoonBallScene {
     private var isSetUp = false
     private var time: Double = 0
 
-    /// A figurine slot: the entity on the table, its "body" (leaned and bobbed), the look it was built with
-    /// (team and mark, so it is only rebuilt when that changes) and where it stood last frame (for the run bob).
+    /// A piece slot: the entity on the table, its "body" (leaned and bobbed), the look it was built with (team
+    /// and mark, so it is only rebuilt when that changes), its height (for the pointer), its mark token (if it
+    /// carries a player's mark) and where it stood last frame (for the run bob).
     private struct Piece {
         var entity: Entity
         var body: Entity
         var look: Int
+        var height: Float = F.figureHeight
+        var token: Entity?
         var last: SIMD3<Float> = .zero
     }
     private var fielders: [Piece] = []
@@ -181,7 +188,7 @@ final class SpoonBallScene {
         // camera's left at 45 degrees, so the soft shadows fall right and away, across the diamond.
         KitchenLighting.install(on: root, unit: Self.figureUnit, focus: [0, 0, -45], span: 240, cameraYaw: 0)
 
-        root.addChild(Self.makeCounter())
+        root.addChild(Self.makeTable())
         root.addChild(Self.makeField())
         root.addChild(Self.makeProps())
         makeFigures()
@@ -190,13 +197,12 @@ final class SpoonBallScene {
         makeRings()
     }
 
-    /// The worktop: pale flecked stone, far wider than the camera ever sees, with a soft pool of window light
-    /// across the infield.
-    private static func makeCounter() -> Entity {
+    /// The kitchen table: walnut boards (`SpoonBallLook.table`), far wider than the camera ever sees, with a soft
+    /// pool of window light across the infield.
+    private static func makeTable() -> Entity {
         let counter = Entity()
-        counter.name = "counter"
-        counter.addChild(KitchenProps.model(KitchenMeshes.floorQuad(min: [-900, -900], max: [900, 300], y: 0, uvSize: 140),
-                                            KitchenMaterial.stone(), name: "worktop"))
+        counter.name = "table"
+        counter.addChild(SpoonBallLook.table(min: [-900, -900], max: [900, 300], y: 0))
         // The pool lifts its plane 0.002 x its size (0.3 here) above its origin: put it just over the board, under
         // the chalk lines and the timing rings, so it warms the infield without washing them out.
         let pool = KitchenAtmosphere.lightPool(width: 150, depth: 110)
@@ -251,8 +257,9 @@ final class SpoonBallScene {
         }
         // The batter's box: a chalk outline round where the batter stands.
         let box = F.batterSpot
-        for (w, d, dx, dz) in [(Float(5.6), Float(0.4), Float(0), Float(-3.4)), (5.6, 0.4, 0, 3.4),
-                               (0.4, 7.2, -2.8, 0), (0.4, 7.2, 2.8, 0)] as [(Float, Float, Float, Float)] {
+        // Round a piece's foot (3.5): its near side stops at x = -2.8, short of the zone frame.
+        for (w, d, dx, dz) in [(Float(7.4), Float(0.4), Float(0), Float(-3.8)), (7.4, 0.4, 0, 3.8),
+                               (0.4, 8.0, -3.7, 0), (0.4, 8.0, 3.7, 0)] as [(Float, Float, Float, Float)] {
             add(.generateBox(width: w, height: 0.04, depth: d), chalk, at: [box.x + dx, boardTop + 0.02, box.z + dz])
         }
 
@@ -279,9 +286,12 @@ final class SpoonBallScene {
         return field
     }
 
-    /// The kitchen round the toy, at true size (1.7 units per cm): a bowl of lemons and a kettle at the edges of
-    /// the frame beside the outfield, and along the back of the counter (cut off by the top of the screen) jars,
-    /// a potted herb and a utensil crock. Thinned on lower graphics tiers.
+    /// The kitchen round the toy, at true size (1.7 units per cm): a bowl of lemons on a folded tea towel and a
+    /// kettle at the edges of the field shot beside the outfield. Placed so that the pitch shot never sees either
+    /// (its frame reaches only |x| < 80 at z = -63, the far top corners), so nothing is half in at its edges; in
+    /// the field shot the bowl is cut by the left edge and the kettle by the right, under the scoreboard. The old
+    /// row of jars along the back is gone: the field shot's top edge cut it in half (the table runs to z = -166 at
+    /// the top of that shot), and it only cluttered the top of the frame. Thinned on lower graphics tiers.
     private static func makeProps() -> Entity {
         let props = Entity()
         props.name = "props"
@@ -298,39 +308,43 @@ final class SpoonBallScene {
         }
         add({
             let e = Entity()
-            e.addChild(KitchenProps.bowl(unit: u, tint: KitchenPalette.glazes[3]))
+            let towel = SpoonBallLook.teaTowel(width: 30, depth: 22, stripe: KitchenPalette.glazes[1])
+            towel.orientation = simd_quatf(angle: 0.25, axis: [0, 1, 0])
+            e.addChild(towel)
+            let bowl = KitchenProps.bowl(unit: u, tint: KitchenPalette.glazes[3])
+            bowl.position = [0, 0.5, 0]
+            e.addChild(bowl)
             for (k, p) in [SIMD3<Float>(-2.2, 2.0, 0.6), SIMD3<Float>(2.0, 2.4, -0.8)].enumerated() {
                 let lemon = KitchenProps.lemon(unit: u * 0.9)
-                lemon.position = p * u
+                lemon.position = p * u + [0, 0.5, 0]
                 lemon.orientation = simd_quatf(angle: Float(k) * 1.4 + 0.3, axis: [0, 1, 0])
                 e.addChild(lemon)
             }
             return e
-        }, -74, -40)
-        add({ KitchenProps.kettle(unit: u, tint: KitchenPalette.glazes[1]) }, 80, -50, yaw: 2.4)
-        add({ KitchenProps.jar(unit: u, fill: KitchenPalette.butter.mixed(with: KitchenPalette.crust, amount: 0.25)) }, -50, -126)
-        add({ KitchenProps.pottedHerb(unit: u) }, -16, -130)
-        add({ KitchenProps.jar(unit: u, fill: KitchenPalette.terracottaPot, level: 0.55, height: 13, radius: 5.5) }, 18, -127)
-        add({ KitchenProps.utensilCrock(unit: u) }, 52, -125)
+        }, -94, -52)
+        add({ KitchenProps.kettle(unit: u, tint: KitchenPalette.glazes[1]) }, 100, -72, yaw: 2.4)
         KitchenProps.castsShadows(props, false)
         return props
     }
 
-    /// A figurine in `team`'s paint (the Basils with their cream band), carrying `mark`'s shape on its pin, with a
-    /// soft contact shadow. Faces +X.
-    private static func figure(team: Int, mark: Int?) -> Entity {
-        let style = TeamColor.spoonBall[min(max(team, 0), 1)]
-        let f = KitchenProps.figure(paint: style.bright, deep: style.deep, markIndex: mark, band: style.hasCreamBand,
-                                    unit: figureUnit)
-        f.addChild(KitchenProps.contactShadow(radius: 2.1 * figureUnit))
-        return f
-    }
-
     private static func look(team: Int, mark: Int?) -> Int { team * 100 + (mark ?? -1) + 1 }
 
+    /// `team`'s piece (a salt shaker or a pepper mill, `SpoonBallLook.piece`) with a soft contact shadow, and, for
+    /// a player's piece, their mark on a chalk token on the table in front of it. Faces +X.
     private static func piece(team: Int, mark: Int?) -> Piece {
-        let e = figure(team: team, mark: mark)
-        return Piece(entity: e, body: e.findEntity(named: "body") ?? e, look: look(team: team, mark: mark))
+        let kind = SpoonBallPieces.kind(team: team)
+        let foot = SpoonBallPieces.footRadius(kind)
+        let e = SpoonBallLook.piece(team: team)
+        e.addChild(KitchenProps.contactShadow(radius: 1.45 * foot))
+        var token: Entity?
+        if let mark {
+            let t = SpoonBallLook.markToken(colorIndex: mark, distance: foot + 1.5, radius: 1.2)
+            t.name = "markToken"
+            e.addChild(t)
+            token = t
+        }
+        return Piece(entity: e, body: e.findEntity(named: "body") ?? e, look: look(team: team, mark: mark),
+                     height: SpoonBallPieces.height(kind), token: token)
     }
 
     /// Rebuilds `piece` if its team or mark changed, keeping where it stands and whether it shows.
@@ -568,8 +582,15 @@ final class SpoonBallScene {
         let playing = view.phase == .play
         for i in fielders.indices {
             let piece = fielders[i]
-            let p = playing ? Baseball.fielderPosition(i, hit: hit, chance: chance, at: playTime) : Baseball.fielderHomes[i]
-            let ground = Self.ground(p)
+            var p = playing ? Baseball.fielderPosition(i, hit: hit, chance: chance, at: playTime) : Baseball.fielderHomes[i]
+            var ground = Self.ground(p)
+            if i == 1, rig.closeness > 0.001 {
+                // The catcher steps aside to the first-base side of the plate while the pitch shot is up (so
+                // nothing stands between the camera and the plate), gliding with the camera.
+                let c = rig.closeness
+                ground = ground + (F.catcherCloseSpot - ground) * (c * c * (3 - 2 * c))
+                p = Vec2(Double(ground.x), -Double(ground.z))
+            }
             piece.entity.position = ground
             // Face the ball while it's live, home plate otherwise.
             let target = playing ? (ballField ?? .zero) : Vec2.zero
@@ -600,9 +621,11 @@ final class SpoonBallScene {
             piece.body.position = [0, bob, 0]
             piece.body.orientation = simd_quatf(angle: -lean, axis: [0, 0, 1])
         }
-        // The catcher stands between the close shots' camera and the plate: fade him back while one is up.
-        if fielders.count > 1 {
-            fielders[1].entity.components.set(OpacityComponent(opacity: 1 - 0.72 * rig.closeness))
+        // The pitcher's mark token lies on the board just past the cookie mound's edge: keep it on the surface.
+        if let token = fielders.first?.token, let pitcher = fielders.first?.entity {
+            let at = pitcher.position + pitcher.orientation.act(SIMD3<Float>(token.position.x, 0, 0))
+            let y = Self.groundHeight(x: at.x, z: at.z) - pitcher.position.y
+            if abs(token.position.y - y) > 0.001 { token.position.y = y }
         }
     }
 
@@ -653,7 +676,14 @@ final class SpoonBallScene {
         Self.setEnabled(spoonPivot, showSpoon)
         guard showSpoon else { return }
         batter.entity.position = F.batterSpot
-        batter.entity.orientation = simd_quatf(angle: 0, axis: [0, 1, 0])
+        let turn = simd_quatf(angle: F.batterTurn, axis: [0, 1, 0])
+        batter.entity.orientation = turn
+        // The batter's mark lies on the board just in front of the box (toward the camera), clear of the plate's
+        // rings: the token is the piece's child, so undo the turn.
+        if let token = batter.token {
+            let local = turn.inverse.act(Self.batterTokenOffset)
+            if simd_distance(token.position, local) > 0.001 { token.position = local }
+        }
 
         var progress: Double?
         var load: Float = 0
@@ -699,7 +729,8 @@ final class SpoonBallScene {
             pointer.model?.materials = [KitchenMaterial.unlit(PlayerTint(index: index).hex)]
             pointerColour = index
         }
-        pointer.position = over.position + [0, F.figureHeight + 2.4 + Float(sin(time * 4)) * 0.4, 0]
+        let height = over === batter.entity ? batter.height : fielders.first?.height ?? F.figureHeight
+        pointer.position = over.position + [0, height + 2.4 + Float(sin(time * 4)) * 0.4, 0]
     }
 
     // MARK: Ball
@@ -722,8 +753,7 @@ final class SpoonBallScene {
                           chance: Baseball.FieldChance?, now: Double, playTime: Double, pitchTime: Double) -> BallMode {
         switch view.phase {
         case .aim:
-            return .inHand(F.pitchWorld(Baseball.PitchPoint(x: Baseball.releasePoint.x, y: Baseball.releasePoint.y,
-                                                            depth: 0, released: false)))
+            return .inHand(F.handSpot)
         case .pitch:
             guard let pitch = view.pitch else { return .hidden }
             if client.myContact != nil, let at = client.mySwingAt, let preview = client.myPreview {
@@ -773,7 +803,7 @@ final class SpoonBallScene {
         case let .pitch(pitch, time):
             let point = Baseball.pitchPoint(pitch, at: time - ago)
             guard point.released || ago == 0 else { return nil }
-            return F.pitchWorld(point)
+            return F.drawnPitch(point)
         case let .preview(ballLine, contact, since):
             let t = since - ago
             guard t >= 0 else { return ago == 0 ? contact : nil }
@@ -799,7 +829,7 @@ final class SpoonBallScene {
             guard t >= 0 else { return nil }
             let u = min(1, Float(t) / 0.3)
             guard u < 1 || ago == 0 else { return nil }
-            return plate + (SIMD3<Float>(plate.x * 0.5, F.zoneY - 1.4, Self.mittZ) - plate) * u
+            return plate + (F.mitt - plate) * u
         case let .foul(plate, side, time):
             let t = Float(max(0, time - ago))
             // Popped back over the catcher and out of the picture.
@@ -817,6 +847,11 @@ final class SpoonBallScene {
         var pitched = false
         if case let .pitch(pitch, t) = mode { pitched = Baseball.pitchPoint(pitch, at: t).released }
         Self.setEnabled(ball, position != nil)
+        // The ring round the tomato is for following it in flight; held in the pitcher's hand it stays off.
+        var held = false
+        if case .inHand = mode { held = true }
+        if case let .pitch(pitch, t) = mode, !Baseball.pitchPoint(pitch, at: t).released { held = true }
+        Self.setEnabled(halo, !held)
         Self.setEnabled(shadow, position != nil && !pitched)
         Self.setEnabled(pitchShadow, position != nil && pitched)
         var moving = false
@@ -848,8 +883,14 @@ final class SpoonBallScene {
         }
         // The trail: beads where the ball was, smaller and fainter the older they are, only while it flies.
         var lastBead = position ?? .zero
+        // A pitch leaves no beads until it is well clear of the pitcher (a third of the way in), so nothing
+        // see-through is ever drawn over the pitcher's piece.
+        var trailFrom: Double?
+        if case let .pitch(pitch, t) = mode { trailFrom = t - Baseball.windup - pitch.flight / 3 }
         for (k, bead) in trail.enumerated() {
-            guard moving, let p = ballAt(mode, ago: Double(k + 1) * Self.trailStep), simd_distance(p, lastBead) < 14 else {
+            let ago = Double(k + 1) * Self.trailStep
+            guard moving, trailFrom.map({ ago <= $0 }) ?? true, let p = ballAt(mode, ago: ago),
+                  simd_distance(p, lastBead) < 14 else {
                 Self.setEnabled(bead, false)
                 continue
             }
