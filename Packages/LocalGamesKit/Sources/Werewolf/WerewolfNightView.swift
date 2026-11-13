@@ -6,66 +6,62 @@ import AppUI
 import GroupActivities
 #endif
 
-/// Night: every living player answers a role-specific prompt on their own phone. Werewolves also see their pack's
-/// votes; the Seer sees what they learned; after submitting, a "waiting for the village" card.
+/// Night, under the lamp: every living player answers a prompt on their own phone. Before choosing: a prompt card,
+/// the place cards to pick from, and "Your notes". After choosing: a "choice made" card and "Your notes".
 ///
-/// Colours, haptics and button titles are the same for every role (the night accent, not the role colour), so
-/// nobody can read a role off a neighbour's screen from across the table.
+/// Every role gets the same three pieces in the same places, the same terracotta, the same haptics and button
+/// titles, so a neighbour can't read a role off a screen from across the table. A werewolf who has voted sees the
+/// same "choice made" card as everyone else, with a small "Change my vote" inside it.
 struct NightStage: View {
     let context: GameViewContext<Werewolf>
     @Binding var selection: PlayerID?
+    /// A werewolf who has voted asked to change it: the place cards come back.
+    @State private var changing = false
 
     var body: some View {
         let view = context.publicView
         let me = context.privateView
-        VStack(spacing: 18) {
-            MoonHeader(night: view.round)
+        VStack(spacing: AppTheme.Spacing.s) {
             if me.isDead || me.role == nil {
-                SpectatorNote(text: "The village sleeps… the night creatures are busy.")
+                SpectatorNote(text: "The village is asleep. The others are choosing.", systemImage: "moon.zzz.fill")
+                    .settleIn()
             } else if let role = me.role {
-                if me.hasActed && role != .werewolf {
-                    SubmittedCard(result: tonightsVision(me: me, round: view.round), context: context)
-                        .transition(.scale(scale: 0.9).combined(with: .opacity))
+                // A werewolf whose target has left must choose again.
+                let targetGone = role == .werewolf && (me.myChoice.map { !view.living.contains($0) } ?? false)
+                if me.hasActed && !changing && !targetGone {
+                    ChoiceMadeCard(context: context, canChange: role == .werewolf) {
+                        changing = true
+                    }
+                    .settleIn()
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 } else {
-                    prompt(role)
+                    PromptCard(role: role)
+                        .settleIn()
                     PlayerPickGrid(players: view.living.compactMap { context.player($0) },
                                    allowed: Set(me.allowedTargets),
                                    selected: selection ?? me.myChoice,
                                    badges: badges(role: role, me: me),
-                                   me: context.me,
-                                   tint: Color(paletteIndex: view.phase.accentIndex)) { picked in
+                                   me: context.me) { picked in
                         selection = picked
                     }
+                    .settleIn(order: 1)
                 }
-                if role == .werewolf {
-                    PackPanel(context: context)
-                }
+                NotesCard(context: context)
+                    .settleIn(order: 2)
             }
-            // "N of M have chosen" lives in the top bar, next to the clock, where the action bar can't cover it.
         }
-        .animation(.smooth, value: me.hasActed)
-    }
-
-    private func prompt(_ role: Werewolf.Role) -> some View {
-        VStack(spacing: 6) {
-            Text(role.nightPrompt)
-                .font(.title2.weight(.heavy))
-                .fontDesign(.rounded)
-                .multilineTextAlignment(.center)
-            Text(role.nightHint)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+        .animation(AppTheme.Motion.screen, value: me.hasActed)
+        .animation(AppTheme.Motion.screen, value: changing)
+        .onChange(of: me.myChoice) { _, _ in changing = false }
+        .onChange(of: selection) { old, new in
+            // A changed vote went through (or was the same one again): back to the "choice made" card.
+            if old != nil && new == nil && context.privateView.hasActed { changing = false }
         }
+        .onChange(of: view.phaseSerial) { _, _ in changing = false }
     }
 
-    private func tonightsVision(me: Werewolf.PrivateView, round: Int) -> Werewolf.SeerResult? {
-        me.seerResults.last { $0.night == round }
-    }
-
-    /// Tile captions: pack votes for werewolves, past visions for the Seer, last night's patient for the Doctor.
-    /// Small plain words rather than big emoji, so they don't catch a neighbour's eye.
+    /// Card captions: pack votes for werewolves, past visions for the Seer, last night's patient for the Doctor.
+    /// Small plain words, so they don't catch a neighbour's eye.
     private func badges(role: Werewolf.Role, me: Werewolf.PrivateView) -> [PlayerID: String] {
         var badges: [PlayerID: String] = [:]
         switch role {
@@ -75,7 +71,7 @@ struct NightStage: View {
             for vote in me.packVotes { if let target = vote.target { counts[target, default: 0] += 1 } }
             for (target, count) in counts { badges[target] = count == 1 ? "1 vote" : "\(count) votes" }
         case .seer:
-            for result in me.seerResults { badges[result.target] = result.isWerewolf ? "Wolf!" : "Not a wolf" }
+            for result in me.seerResults { badges[result.target] = result.isWerewolf ? "Werewolf" : "Not a werewolf" }
         case .doctor:
             if let last = me.lastDoctorPick { badges[last] = "Saved last night" }
         case .villager:
@@ -85,29 +81,33 @@ struct NightStage: View {
     }
 }
 
-/// The moon over "Night N".
-struct MoonHeader: View {
-    let night: Int
+/// The night prompt for this role, on a cream card. The words differ by role; the card does not.
+private struct PromptCard: View {
+    let role: Werewolf.Role
 
     var body: some View {
-        VStack(spacing: 4) {
-            Image(systemName: "moon.stars.fill")
-                .font(.system(size: 60))
-                .foregroundStyle(Color(red: 1, green: 0.92, blue: 0.65).gradient)
-                .shadow(color: Color(red: 1, green: 0.9, blue: 0.5).opacity(0.6), radius: 18)
-                .symbolEffect(.pulse)
-                .accessibilityHidden(true)
-            Text("Night \(night)")
-                .font(.largeTitle.weight(.heavy))
-                .fontDesign(.rounded)
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            Text("Tonight").textRole(.eyebrow)
+            Text(role.nightPrompt)
+                .textRole(.cardTitle)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(role.nightHint)
+                .font(.subheadline)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .tableCard(padding: AppTheme.Spacing.s + 2, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// After a non-werewolf submits: a calm confirmation (and the Seer's vision).
-private struct SubmittedCard: View {
-    let result: Werewolf.SeerResult?
+/// After choosing: a calm confirmation of what I chose (and the Seer's vision for tonight).
+private struct ChoiceMadeCard: View {
     let context: GameViewContext<Werewolf>
+    /// Werewolves may change their vote until the night ends.
+    let canChange: Bool
+    let onChange: () -> Void
     @State private var appeared = false
     #if canImport(GroupActivities)
     /// Whether this phone is on a FaceTime call (everyone can see each other's faces).
@@ -118,105 +118,91 @@ private struct SubmittedCard: View {
     #endif
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 44))
-                .foregroundStyle(Color(paletteIndex: 2))
-                .symbolEffect(.bounce, value: appeared)
-                .onAppear { appeared = true }
-            Text("Submitted — waiting for the village…")
-                .font(.title3.weight(.bold))
-                .fontDesign(.rounded)
-                .multilineTextAlignment(.center)
-            if let result, let player = context.player(result.target) {
-                VisionCard(result: result, player: player)
+        let me = context.privateView
+        let vision = me.seerResults.last { $0.night == context.publicView.round }
+        VStack(spacing: AppTheme.Spacing.s) {
+            HStack(spacing: AppTheme.Spacing.s) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(AppTheme.Accent.sage)
+                    .symbolEffect(.bounce, value: appeared)
+                    .onAppear { appeared = true }
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Choice made").textRole(.eyebrow)
+                    Text(choiceLine(me.myChoice))
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            if let vision, let player = context.player(vision.target) {
+                VisionCard(result: vision, player: player)
+            }
+            if canChange {
+                HStack {
+                    Text("You can change your vote until the night ends.")
+                        .font(.footnote)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: AppTheme.Spacing.xs)
+                    Button("Change", action: onChange)
+                        .buttonStyle(.capsuleSecondary)
+                }
             }
             if let line = Werewolf.pokerFaceLine(quiet: Werewolf.isQuiet(players: context.players, me: context.me),
                                                  onCall: isOnCall) {
                 Text(line)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
             }
         }
-        .padding(22)
-        .frame(maxWidth: .infinity)
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.cornerRadius))
+        .tableCard(padding: AppTheme.Spacing.s + 2)
+    }
+
+    private func choiceLine(_ target: PlayerID?) -> String {
+        guard let target else { return "You chose nobody" }
+        return target == context.me ? "You chose yourself" : "You chose \(context.name(target))"
     }
 }
 
-/// The Seer's answer for tonight. Drawn in neutral colours (a big red or green block would be readable from
-/// across the table); the words and a small symbol carry the answer.
+/// The Seer's answer for tonight, set down on the card. Neutral colours: the words and the symbol's shape carry
+/// the answer, so nothing flashes red or green across the table.
 private struct VisionCard: View {
     let result: Werewolf.SeerResult
     let player: PlayerInfo
     @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: AppTheme.Spacing.s) {
             PlayerAvatarView(player: player, size: 44)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Label("Your vision", systemImage: "eye.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
+                    .textRole(.eyebrow)
                 Text(Werewolf.seerLine(result, name: player.name))
-                    .font(.headline)
-                    .fontDesign(.rounded)
+                    .textRole(.cardTitle)
+                    .foregroundStyle(AppTheme.Ink.primary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             SeerVerdictIcon(isWerewolf: result.isWerewolf).font(.title2)
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 12))
-        .scaleEffect(shown ? 1 : 0.6)
+        .padding(AppTheme.Spacing.s)
+        .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .scaleEffect(shown || reduceMotion ? 1 : 0.9)
         .opacity(shown ? 1 : 0)
-        .onAppear { withAnimation(.spring(duration: 0.6, bounce: 0.4)) { shown = true } }
-        // No haptic here: every phone already buzzes once on submitting, and a second, different buzz on the
-        // Seer's phone would be audible on a table.
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// Werewolves only: who in the pack voted for whom tonight.
-private struct PackPanel: View {
-    let context: GameViewContext<Werewolf>
-
-    var body: some View {
-        let me = context.privateView
-        let living = Set(context.publicView.living)
-        let pack = ([context.me] + me.fellowWolves).filter { living.contains($0) }
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Your pack", systemImage: "pawprint.fill")
-                .font(.headline)
-                .fontDesign(.rounded)
-            ForEach(pack, id: \.self) { wolf in
-                let vote = me.packVotes.first { $0.wolf == wolf }
-                HStack(spacing: 8) {
-                    Text(wolf == context.me ? "You" : context.name(wolf))
-                        .font(.callout.weight(.bold))
-                    if wolf != context.me, context.player(wolf)?.isBot == true {
-                        BotBadge(size: 14)
-                    }
-                    Image(systemName: "arrow.right")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(voteText(vote))
-                        .font(.callout)
-                        .foregroundStyle(vote == nil ? Color.secondary : Color.primary)
-                    Spacer(minLength: 0)
-                }
-            }
+        .onAppear {
+            withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion).delay(0.15)) { shown = true }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 20))
-        .animation(.snappy, value: me.packVotes)
-    }
-
-    private func voteText(_ vote: Werewolf.WolfVote?) -> String {
-        Werewolf.packVoteLine(vote, living: context.publicView.living) { context.name($0) }
+        // No haptic here: every phone already buzzes once on choosing, and a second, different buzz on the Seer's
+        // phone would be audible on a table.
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

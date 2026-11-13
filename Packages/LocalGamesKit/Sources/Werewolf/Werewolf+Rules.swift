@@ -51,7 +51,7 @@ extension Werewolf {
         }
     }
 
-    static let deadError = GameError("You're dead — enjoy the show")
+    static let deadError = GameError("You're out, and players who are dead can only watch")
 
     private static func validateLiving(_ target: PlayerID, in state: State) throws {
         guard state.roles[target] != nil else { throw GameError("That player isn't in this game") }
@@ -237,7 +237,7 @@ extension Werewolf {
     @discardableResult
     static func endGame(_ state: inout State, winner: Team) -> [GameEffect] {
         state.winner = winner
-        let line = winner == .village ? "The village wins — every werewolf is gone!" : werewolfWinLine(state)
+        let line = winner == .village ? "The village wins. Every werewolf is gone." : werewolfWinLine(state)
         var effects = enter(.gameOver, duration: 0, state: &state, line: line)
         let winners = state.seats.filter { state.roles[$0]?.team == winner }
         effects.append(.haptic(.success, players: winners))
@@ -248,8 +248,8 @@ extension Werewolf {
     /// when it is true.
     static func werewolfWinLine(_ state: State) -> String {
         let wolves = state.alive.filter { state.roles[$0] == .werewolf }.count
-        return wolves > state.alive.count - wolves ? "The werewolves win — they outnumber the village!"
-                                                   : "The werewolves win — the village can no longer outvote them!"
+        return wolves > state.alive.count - wolves ? "The werewolves win. They outnumber the village."
+                                                   : "The werewolves win. The village can no longer outvote them."
     }
 
     // MARK: - Night
@@ -284,7 +284,7 @@ extension Werewolf {
             let role = state.roles[killed] ?? .villager
             line = "\(name(state, killed)) was killed in the night. They were \(role.withArticle)."
         } else {
-            line = "Morning! Nobody died last night."
+            line = "Morning. Nobody died last night."
         }
         // Logged, not toasted: the dawn screen already shows who died in big type.
         var effects = enter(.dawn, duration: Timing.dawn, state: &state, line: line, announce: false)

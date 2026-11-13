@@ -3,11 +3,11 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Top zone: every player (dead ones badged with their revealed role), the phase banner saying what to do now,
-/// the countdown, and a button to peek at your role.
+/// Top zone, on the kitchen wall: every player (dead ones badged with their revealed role); the window and lamp
+/// that show the time of day, with the phase and how many have acted beside them; the countdown as a wall clock;
+/// the button to look at your role; and one status line saying what to do now (terracotta when it is waiting on you).
 ///
-/// Nothing here depends on your role: the banner tint is the phase's, and the pack is shown only inside the
-/// night stage and on the role card. A neighbour glancing at the top of your screen learns nothing.
+/// Nothing here depends on your role. A neighbour glancing at the top of your screen learns nothing.
 struct WerewolfTopBar: View {
     let context: GameViewContext<Werewolf>
     let phaseStart: Date
@@ -16,49 +16,53 @@ struct WerewolfTopBar: View {
     var body: some View {
         let view = context.publicView
         let me = context.privateView
-        VStack(spacing: 4) {
+        VStack(spacing: AppTheme.Spacing.xs) {
             PlayerStrip(players: context.players, current: nil, badges: badges(view: view), me: context.me,
                         mutedBadges: Set(view.dead.map(\.player)))
-            Text(Werewolf.phaseTitle(view).uppercased())
-                .font(.caption.weight(.heavy))
-                .fontDesign(.rounded)
-                .foregroundStyle(.secondary)
-                .contentTransition(.opacity)
-            HStack(spacing: 10) {
-                TurnBanner(text: Werewolf.statusLine(view, me, quiet: Werewolf.isQuiet(players: context.players, me: context.me)),
-                           isMyTurn: Werewolf.needsAction(view, me),
-                           tint: Color(buttonPaletteIndex: view.phase.accentIndex),
-                           systemImage: view.phase.symbolName)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: AppTheme.Spacing.s) {
+                KitchenCorner(mood: view.phase.mood)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Werewolf.phaseTitle(view))
+                        .textRole(.eyebrow)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if let line = Werewolf.sceneLine(view) {
+                        Text(line)
+                            .font(.headline)
+                            .fontDesign(.rounded)
+                            .monospacedDigit()
+                            .foregroundStyle(AppTheme.Ink.primary)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.75)
+                            .contentTransition(.numericText())
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
                 if view.phase.showsClock && view.phaseDuration > 0 {
-                    PhaseClock(start: phaseStart, duration: view.phaseDuration, size: 46)
+                    PhaseClock(start: phaseStart, duration: view.phaseDuration, size: 42)
                         .id(view.phaseSerial)
+                        .transition(.scale(scale: 0.8).combined(with: .opacity))
                 }
                 if me.role != nil && view.phase != .roleReveal && view.phase != .gameOver {
                     Button {
                         showingRole = true
                     } label: {
-                        Label("My role", systemImage: "person.text.rectangle")
-                            .labelStyle(.iconOnly)
-                            .font(.title3)
-                            .frame(width: 30, height: 30)
+                        WerewolfIconLabel(systemImage: "person.text.rectangle")
                     }
-                    .buttonStyle(.glass)
-                    .accessibilityLabel(Text("Show my role"))
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel(Text("Look at my role"))
                 }
             }
-            .padding(.horizontal, 16)
-            // Who has chosen so far sits with the clock, where the action bar never covers it. Voting shows its
-            // own big count in the stage.
-            if view.phase == .night || view.phase == .roleReveal, let progress = Werewolf.progressText(view) {
-                ProgressPill(text: progress)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 16)
-                    .transition(.opacity)
-            }
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            WerewolfStatusLine(text: Werewolf.statusLine(view, me, quiet: Werewolf.isQuiet(players: context.players, me: context.me)),
+                               needsMe: Werewolf.needsAction(view, me),
+                               systemImage: view.phase.symbolName)
+                .padding(.horizontal, AppTheme.Spacing.gutter)
         }
-        .padding(.bottom, 8)
-        .animation(.snappy, value: view.phase)
+        .padding(.bottom, AppTheme.Spacing.s)
+        .animation(AppTheme.Motion.state, value: view.phase)
+        .animation(AppTheme.Motion.state, value: view.pending)
     }
 
     /// Dead players show their revealed role (public information only).
@@ -71,9 +75,11 @@ struct WerewolfTopBar: View {
     }
 }
 
-/// Bottom zone: the one thing this player can do right now — "Got it", confirm/skip a choice, or (host) call
-/// the vote. Dead players get the "enjoy the show" banner instead (a dead host keeps the "Call the vote" button).
-/// Buttons are tinted by phase, never by role, and the night button reads "Choose …" for everyone.
+/// Bottom zone: a cream shelf at the edge of the table holding the one thing this player can do right now ("Got
+/// it", skip or confirm a choice, the host's "Call the vote"), or, once they have acted, the same "waiting for the
+/// others" row everyone sees. Dead players get a quiet note instead (a dead host keeps "Call the vote"). Buttons are
+/// terracotta for every role, and the night button reads "Choose …" for everyone. No shelf when there is nothing
+/// to do (dawn, verdict, game over), so the table runs to the bottom of the screen.
 struct WerewolfActionBar: View {
     let context: GameViewContext<Werewolf>
     @Binding var selection: PlayerID?
@@ -86,22 +92,31 @@ struct WerewolfActionBar: View {
     var body: some View {
         let view = context.publicView
         let me = context.privateView
-        VStack(spacing: 8) {
-            if me.isDead && view.phase != .gameOver {
-                if Werewolf.canCallVote(view, me: context.me) { callTheVote }
-                DeadBanner()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        Group {
+            if hasShelf(view: view, me: me) {
+                VStack(spacing: AppTheme.Spacing.xs) {
+                    if me.isDead && me.role != nil {
+                        if Werewolf.canCallVote(view, me: context.me) { callTheVote }
+                        OutNote()
+                    } else {
+                        controls(view: view, me: me)
+                    }
+                }
+                .padding(AppTheme.Spacing.s)
+                .frame(maxWidth: .infinity)
+                .cardSurface(radius: AppTheme.Radius.card, elevation: .lifted)
+                .padding(.horizontal, AppTheme.Spacing.xs)
+                .padding(.bottom, AppTheme.Spacing.xxs)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
-                controls(view: view, me: me)
+                // A definite height: an empty bottom inset must never take the table's room.
+                Color.clear.frame(height: AppTheme.Spacing.xs)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 4)
-        .animation(.snappy, value: selection)
-        .animation(.snappy, value: me.hasActed)
-        .animation(.snappy, value: view.phase)
-        .animation(.snappy, value: submitted)
+        .animation(AppTheme.Motion.state, value: selection)
+        .animation(AppTheme.Motion.state, value: me.hasActed)
+        .animation(AppTheme.Motion.screen, value: view.phase)
+        .animation(AppTheme.Motion.state, value: submitted)
         .onChange(of: context.updateCount) { _, _ in
             guard let submitted, Werewolf.isAnswered(submitted, view: context.publicView, me: context.privateView)
             else { return }
@@ -124,19 +139,28 @@ struct WerewolfActionBar: View {
 
     private var isSending: Bool { submitted != nil }
 
+    /// Whether the shelf has anything on it this phase.
+    private func hasShelf(view: Werewolf.PublicView, me: Werewolf.PrivateView) -> Bool {
+        switch view.phase {
+        case .dawn, .verdict, .gameOver: return false
+        case .discussion: return true
+        case .roleReveal, .night, .voting: return me.role != nil
+        }
+    }
+
     /// A button label that turns into a spinner while its action is on the way to the host.
     @ViewBuilder
-    private func sendingLabel(_ title: String, systemImage: String? = nil, for action: Werewolf.Action) -> some View {
-        if submitted?.action == action {
-            HStack(spacing: 8) {
-                ProgressView()
-                Text(title)
+    private func sendingLabel(_ title: String, systemImage: String? = nil, for action: Werewolf.Action,
+                              spinner: Color) -> some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            if submitted?.action == action {
+                ProgressView().tint(spinner)
+            } else if let systemImage {
+                Image(systemName: systemImage)
             }
-        } else if let systemImage {
-            Label(title, systemImage: systemImage)
-        } else {
             Text(title)
         }
+        .frame(maxWidth: .infinity, minHeight: 36)
     }
 
     private func send(_ action: Werewolf.Action) {
@@ -145,71 +169,123 @@ struct WerewolfActionBar: View {
         context.send(action)
     }
 
+    private var primary: CapsuleButtonStyle {
+        CapsuleButtonStyle(fill: AppTheme.Accent.terracotta, label: AppTheme.Label.onTerracotta, fullWidth: true)
+    }
+
     private var callTheVote: some View {
         Button {
             send(.endDiscussion)
         } label: {
-            sendingLabel("Call the vote", systemImage: "hand.raised.fill", for: .endDiscussion)
+            sendingLabel("Call the vote", systemImage: "hand.raised.fill", for: .endDiscussion,
+                         spinner: AppTheme.Label.onTerracotta)
         }
-        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: Werewolf.Phase.voting.accentIndex)))
+        .buttonStyle(primary)
         .disabled(isSending)
+    }
+
+    /// The reason a button can't be pressed yet: a footnote above it, never inside it.
+    private func reason(_ text: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(AppTheme.Ink.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .transition(.opacity)
+    }
+
+    private func waiting(_ view: Werewolf.PublicView) -> some View {
+        WaitingRow(title: "Waiting for the others", progress: Werewolf.progressText(view),
+                   done: view.expected - view.pending, total: view.expected)
     }
 
     @ViewBuilder
     private func controls(view: Werewolf.PublicView, me: Werewolf.PrivateView) -> some View {
-        let tint = Color(buttonPaletteIndex: view.phase.accentIndex)
         switch view.phase {
         case .roleReveal:
-            if me.role != nil && !me.hasActed {
+            if me.hasActed {
+                waiting(view)
+            } else if me.role != nil {
+                if !hasPeeked { reason("Hold your card to look at your role first.") }
                 Button {
                     send(.ready)
                 } label: {
-                    sendingLabel(hasPeeked ? "Got it" : "Tap the card first", systemImage: "checkmark", for: .ready)
+                    sendingLabel("Got it", systemImage: "checkmark", for: .ready, spinner: AppTheme.Label.onTerracotta)
                 }
-                .buttonStyle(.bigPrimary(tint: tint))
+                .buttonStyle(primary)
                 .disabled(!hasPeeked || isSending)
             }
         case .night, .voting:
-            if Werewolf.canChoose(view, me) {
-                GlassEffectContainer(spacing: 12) {
-                    HStack(spacing: 12) {
-                        let skip = choice(nil, phase: view.phase)
-                        Button { send(skip) } label: {
-                            sendingLabel(view.phase == .voting ? "Skip vote" : "Skip", for: skip)
-                        }
-                        .buttonStyle(.bigSecondary)
-                        .frame(maxWidth: 130)
-                        .disabled(isSending)
-                        let confirm = choice(selection, phase: view.phase)
-                        Button { send(confirm) } label: {
-                            sendingLabel(Werewolf.confirmTitle(phase: view.phase, targetName: selection.map { context.name($0) }),
-                                         for: confirm)
-                        }
-                        .buttonStyle(.bigPrimary(tint: tint))
-                        .disabled(selection == nil || isSending)
+            // A werewolf who has voted sees the same waiting row as everyone else, until they tap a new card.
+            if Werewolf.canChoose(view, me) && (!me.hasActed || selection != nil) {
+                if let why = Werewolf.confirmReason(phase: view.phase, hasSelection: selection != nil) { reason(why) }
+                HStack(spacing: AppTheme.Spacing.s) {
+                    let skip = choice(nil, phase: view.phase)
+                    Button { send(skip) } label: {
+                        sendingLabel("Skip", for: skip, spinner: AppTheme.Ink.primary)
                     }
+                    .buttonStyle(CapsuleButtonStyle(fill: nil, fullWidth: true))
+                    .frame(maxWidth: 116)
+                    .disabled(isSending)
+                    let confirm = choice(selection, phase: view.phase)
+                    Button { send(confirm) } label: {
+                        sendingLabel(Werewolf.confirmTitle(phase: view.phase, targetName: selection.map { context.name($0) }),
+                                     for: confirm, spinner: AppTheme.Label.onTerracotta)
+                    }
+                    .buttonStyle(primary)
+                    .disabled(selection == nil || isSending)
                 }
+            } else if me.hasActed {
+                waiting(view)
             }
         case .discussion:
             // The reducer's `hostID` is authoritative (it moves on if the host leaves), not `context.isHost`.
             if Werewolf.canCallVote(view, me: context.me) {
                 callTheVote
             } else {
-                Text("\(context.name(view.hostID)) can call the vote early")
-                    .font(.subheadline.weight(.semibold))
-                    .fontDesign(.rounded)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    Image(systemName: "hand.raised")
+                    Text("\(context.name(view.hostID)) can call the vote early")
+                }
+                .font(.subheadline.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .accessibilityElement(children: .combine)
             }
         case .dawn, .verdict, .gameOver:
             EmptyView()
         }
     }
 
-    /// The night pick or day vote for `target`. The selection is kept while it is on its way (the tile stays lit);
+    /// The night pick or day vote for `target`. The selection is kept while it is on its way (the card stays lit);
     /// WerewolfView clears it once `hasActed` arrives, and `onChange(of: updateCount)` for a werewolf's re-vote.
     private func choice(_ target: PlayerID?, phase: Werewolf.Phase) -> Werewolf.Action {
         phase == .voting ? .vote(target) : .pick(target)
+    }
+}
+
+/// For players who are out: plain, calm, and a reminder not to give hints.
+private struct OutNote: View {
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.s) {
+            Image(systemName: "eye.fill")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .frame(width: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("You're out of the game")
+                    .textRole(.cardTitle)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                Text("Keep watching, and keep what you know to yourself.")
+                    .font(.subheadline)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 44)
+        .accessibilityElement(children: .combine)
     }
 }
 #endif
