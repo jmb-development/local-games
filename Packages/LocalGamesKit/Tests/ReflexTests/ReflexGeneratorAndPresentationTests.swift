@@ -140,18 +140,18 @@ final class ReflexPresentationTests: XCTestCase {
     func testBannerTellsYouWhatToDo() {
         var view = Reflex.publicView(Reflex.initialState(players: .sample(2), seed: 1))
         XCTAssertEqual(ReflexText.banner(view, status: .waiting).canAct, false)
-        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Read the rules — starting soon")
+        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Read the rules, starting soon")
         XCTAssertFalse(ReflexText.banner(view, status: .waiting).text.contains(view.game.title), "the card names the game")
         view.phase = .play
         view.game = .greenLight
         view.isLive = false
-        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Wait for green…")
+        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Wait for green")
         XCTAssertFalse(ReflexText.banner(view, status: .waiting).canAct)
         view.isLive = true
-        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "GO! Tap now!")
+        XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Go, tap now")
         XCTAssertTrue(ReflexText.banner(view, status: .waiting).canAct)
-        XCTAssertEqual(ReflexText.banner(view, status: .answered(place: 2)).text, "You were 2nd — nice!")
-        XCTAssertEqual(ReflexText.banner(view, status: .out).text, "Too early! You're out this round")
+        XCTAssertEqual(ReflexText.banner(view, status: .answered(place: 2)).text, "You were 2nd")
+        XCTAssertEqual(ReflexText.banner(view, status: .out).text, "Too early, you're out this round")
         view.phase = .results
         view.round = 5
         XCTAssertEqual(ReflexText.banner(view, status: .waiting).text, "Final results")
@@ -172,5 +172,69 @@ final class ReflexPresentationTests: XCTestCase {
         XCTAssertEqual(ReflexText.reveal(.oddOneOut(.init(common: "star.fill", odd: "star.leadinghalf.filled", oddIndex: 3))), "The odd one was the half star")
         XCTAssertNil(ReflexText.reveal(nil))
         XCTAssertEqual(ReflexText.colourName(3), "Yellow")
+    }
+
+    func testOutcomeShowsMyTimeAndHowEarly() {
+        XCTAssertNil(ReflexText.outcome(.waiting, game: .quickMath, reaction: 0.4, earlyBy: nil))
+        XCTAssertEqual(ReflexText.outcome(.answered(place: 1), game: .quickMath, reaction: 0.84, earlyBy: nil), "1st · 0.84 s")
+        XCTAssertEqual(ReflexText.outcome(.answered(place: 3), game: .simon, reaction: nil, earlyBy: nil), "3rd")
+        XCTAssertEqual(ReflexText.outcome(.answered(place: 2), game: .tapFrenzy, reaction: 1, earlyBy: nil), "2nd")
+        XCTAssertEqual(ReflexText.outcome(.out, game: .greenLight, reaction: nil, earlyBy: 0.42), "Too early by 0.42 s")
+        XCTAssertEqual(ReflexText.outcome(.out, game: .greenLight, reaction: nil, earlyBy: nil), "Too early")
+        XCTAssertEqual(ReflexText.outcome(.out, game: .oddOneOut, reaction: nil, earlyBy: 0.3), "Out this round")
+    }
+
+    private func line(_ id: String, _ place: Int?, _ detail: String, time: Double? = nil, taps: Int? = nil) -> Reflex.ResultLine {
+        Reflex.ResultLine(player: PlayerID(id), place: place, points: place.map(Reflex.points(forPlace:)) ?? 0,
+                          detail: detail, time: time, taps: taps)
+    }
+
+    func testPhotoFinishPlacesTokensAlongTheRuler() throws {
+        let results = [line("a", 1, "0.25 s", time: 0.25), line("b", 2, "0.30 s", time: 0.30),
+                       line("c", 3, "0.45 s", time: 0.45), line("d", nil, "Too early")]
+        let finish = try XCTUnwrap(ReflexText.photoFinish(results, game: .greenLight))
+        XCTAssertEqual(finish.scaleEnd, 0.6, accuracy: 1e-9, "a little past the slowest, to the next 0.1 s")
+        XCTAssertEqual(finish.marks.map(\.player.rawValue), ["a", "b", "c"], "only placed players run")
+        XCTAssertEqual(finish.marks.map(\.position), [0.25 / 0.6, 0.30 / 0.6, 0.45 / 0.6])
+        XCTAssertEqual(finish.marks.map(\.gap), [nil, "+0.05 s", "+0.20 s"])
+        XCTAssertEqual(ReflexText.rulerTicks(scaleEnd: finish.scaleEnd, game: .greenLight),
+                       [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
+        XCTAssertEqual(ReflexText.tickLabel(0.5, game: .greenLight), "0.5 s")
+        XCTAssertEqual(ReflexText.tickLabel(2, game: .greenLight), "2 s")
+        XCTAssertEqual(ReflexText.tickLabel(0.25, game: .greenLight), "0.25 s")
+
+        // An older host sends no `time`: the number is read back from the detail.
+        let old = [line("a", 1, "0.42 s"), line("b", 2, "1.10 s")]
+        XCTAssertEqual(ReflexText.photoFinish(old, game: .quickMath)?.marks.map(\.value), [0.42, 1.10])
+        XCTAssertNil(ReflexText.photoFinish([line("a", nil, "Too slow")], game: .quickMath), "nobody placed")
+    }
+
+    func testPhotoFinishForTapFrenzyCountsTaps() throws {
+        let results = [line("a", 1, "30 taps", taps: 30), line("b", 2, "18 taps", taps: 18), line("c", nil, "No taps")]
+        let finish = try XCTUnwrap(ReflexText.photoFinish(results, game: .tapFrenzy))
+        XCTAssertEqual(finish.scaleEnd, 35)
+        XCTAssertEqual(finish.marks.map(\.gap), [nil, "12 fewer taps"])
+        XCTAssertEqual(finish.marks.map(\.value), [30, 18])
+        XCTAssertEqual(ReflexText.rulerTicks(scaleEnd: 35, game: .tapFrenzy), [0, 10, 20, 30])
+        XCTAssertEqual(ReflexText.photoFinish([line("a", 1, "7 taps")], game: .tapFrenzy)?.marks.first?.value, 7,
+                       "an older host's count is read back from the detail")
+    }
+
+    func testGapLinesSayHowFarApartPlayersWere() {
+        let names: (PlayerID) -> String = { ["a": "Ava", "b": "Ben", "c": "Cleo"][$0.rawValue] ?? "?" }
+        let close = [line("a", 1, "0.25 s", time: 0.25), line("b", 2, "0.30 s", time: 0.30),
+                     line("c", 3, "0.80 s", time: 0.80)]
+        XCTAssertEqual(ReflexText.gapLines(close, game: .greenLight, name: names),
+                       ["Ava beat Ben by 0.05 s, less than a blink", "Cleo took 3.2 times as long as Ava"])
+        let two = [line("a", 1, "0.30 s", time: 0.30), line("b", 2, "0.90 s", time: 0.90)]
+        XCTAssertEqual(ReflexText.gapLines(two, game: .quickMath, name: names),
+                       ["Ava beat Ben by 0.60 s", "Ben took 3 times as long"])
+        let tie = [line("a", 1, "0.30 s", time: 0.30), line("b", 2, "0.30 s", time: 0.30)]
+        XCTAssertEqual(ReflexText.gapLines(tie, game: .colourWord, name: names), ["Ava and Ben tied at 0.30 s"])
+        let taps = [line("a", 1, "30 taps", taps: 30), line("b", 2, "14 taps", taps: 14)]
+        XCTAssertEqual(ReflexText.gapLines(taps, game: .tapFrenzy, name: names),
+                       ["Ava beat Ben by 16 taps", "That's 2.1 times as many taps"])
+        XCTAssertEqual(ReflexText.gapLines([line("a", 1, "0.30 s", time: 0.3)], game: .simon, name: names), [])
+        XCTAssertEqual(ReflexText.timesText(2.04), "twice")
     }
 }

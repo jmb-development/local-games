@@ -72,27 +72,27 @@ public enum Reflex: GameDefinition {
     public static let info = GameInfo(
         id: "reflex",
         title: "Reflex",
-        tagline: "Five lightning-fast rounds. Be the quickest!",
+        tagline: "Five quick rounds. The fastest correct tap scores most.",
         rules: """
         Reflex is five quick rounds, each one a different mini game picked at random from the six below. Everyone plays at the same time on their own phone.
 
-        Before each round a card tells you which game is next and how to play it. Then it's GO!
+        Before each round a card tells you which game is next and how to play it. Then the round starts.
 
-        Green Light — wait for the screen to turn green, then tap. Tap while it's red and you're out for the round.
+        Green Light: wait for the light to turn green, then tap. Tap while it is red and you are out for the round.
 
-        Odd One Out — one picture in the grid is slightly different. Find it and tap it.
+        Odd One Out: one picture in the grid is slightly different. Find it and tap it.
 
-        Quick Math — solve the sum and tap the right answer.
+        Quick Math: solve the sum and tap the right answer.
 
-        Color Word — a color word is printed in a different color. Tap the color of the INK, not the word!
+        Color Word: a color word is printed in a different color. Tap the color of the ink, not the word.
 
-        Tap Frenzy — tap the big button as fast as you can for 5 seconds. Most taps wins.
+        Tap Frenzy: tap the big button as fast as you can for 5 seconds. Most taps wins.
 
-        Simon — watch the colors flash, then tap them back in the same order.
+        Simon: watch the colors flash, then tap them back in the same order.
 
         In most games a wrong tap knocks you out for that round, so be quick but careful. The fastest correct player scores 3 points, the second 2 and the third 1.
 
-        After every round you'll see who was fastest and the leaderboard. After five rounds the player with the most points wins. Tied players share their place.
+        Each phone times its own taps, so a slow connection never costs you a place. After every round you see who was fastest, by how much, and the leaderboard. After five rounds the player with the most points wins. Tied players share their place.
         """,
         symbol: "hand.tap.fill",
         categories: [.party, .kids],
@@ -139,8 +139,13 @@ public enum Reflex: GameDefinition {
         /// 1-based placing; nil when the player scored nothing (out, too slow, no taps).
         public var place: Int?
         public var points: Int
-        /// "0.42 s", "37 taps", "Too early!", "Wrong answer", "Too slow".
+        /// "0.42 s", "37 taps", "Too early", "Wrong answer", "Too slow".
         public var detail: String
+        /// The reaction time behind `detail` for a placed player (seconds, to the hundredth). Optional so phones
+        /// on an older build still decode the results; nil from an older host.
+        public var time: TimeInterval? = nil
+        /// Tap Frenzy: the count behind `detail`. Optional for the same reason.
+        public var taps: Int? = nil
         public var id: PlayerID { player }
     }
 

@@ -14,75 +14,143 @@ extension Reflex: GameUI {
 }
 
 #if os(iOS)
-/// The Reflex screen: player strip, round header with a countdown and a "what now" banner on top; the current
-/// phase (intro card, micro-game, results, final scores) fills the rest on a backdrop in the micro-game's color.
-/// Rejected actions are toasted globally by `SessionContainerView`, so this view never shows `lastError`.
+/// The Reflex screen: player strip, round header and a status line on top; below, one wooden board on the kitchen
+/// table that every phase is played on (intro card, micro-game, results). Rejected actions are toasted globally by
+/// `SessionContainerView`, so this view never shows `lastError`.
+///
+/// Speed rules (a reaction game lives on them):
+/// - Answers fire on touch-down, with the haptic played in the same callback, before anything is sent.
+/// - A round's play content appears in the same frame the round goes live (no entrance animation), and the intro
+///   card leaves with no fade, so nothing covers the board when the clock starts.
+/// - My reaction time is measured on this phone from that frame to the touch and shown at once; the host's
+///   verdict (place, out) follows a round trip later.
 struct ReflexView: View {
     let context: GameViewContext<Reflex>
-    /// When the current round went live on this screen (system uptime), so answers carry the reaction time
-    /// this device measured (`Action.timed`) and nobody's network delay counts against them.
+    /// When the current round went live on this screen (system uptime), so answers carry the reaction time this
+    /// device measured (`Action.timed`) and nobody's network delay counts against them.
     @State private var liveAt: Double?
+    /// My reaction time this round, as measured here, shown before the host's verdict arrives.
+    @State private var myReaction: Double?
+    /// Green Light: when I tapped while the light was still red here, and (once green came) how early that was.
+    @State private var earlyAt: Double?
+    @State private var earlyBy: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let view = context.publicView
         let status = context.privateView.status
+        let myColor = context.players.first { $0.id == context.me }?.colorIndex ?? 0
+        let chip = outcomeChip(view, status)
         GameScaffold {
-            ReflexHeader(view: view, status: status, players: context.players, me: context.me)
+            ReflexHeader(view: view, status: status, players: context.players, me: context.me, myColorIndex: myColor)
         } table: {
-            phaseContent(view, status: status)
-                .id(contentKey(view))
-                .transition(.asymmetric(insertion: .scale(scale: 0.85).combined(with: .opacity),
-                                        removal: .opacity))
-                // Once I've answered, the round's (now disabled) tiles step up to make room for the outcome chip,
-                // so it never sits on top of an answer. Green Light's full-screen button keeps its size.
-                .padding(.bottom, showsOutcomeChip(view, status) && !isFullBleed(view) ? 64 : 0)
-                .overlay(alignment: .bottom) {
-                    if showsOutcomeChip(view, status) {
-                        ReflexOutcomeChip(status: status, game: view.game)
-                            .padding(.bottom, 24)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
+            VStack(spacing: AppTheme.Spacing.s) {
+                ReflexBoard {
+                    phaseContent(view, status: status, myColor: myColor)
+                        .id(contentKey(view))
+                        .transition(transition(for: view.phase))
                 }
-                .padding(.horizontal, 16)
-                // Green Light's card runs down to the home indicator (the whole screen is the button).
-                .padding(.bottom, isFullBleed(view) ? 0 : 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // Once I've answered, the board steps up to make room for the outcome, so it never covers a tile.
+                if let chip {
+                    ReflexOutcomeChip(text: chip.text, kind: chip.kind)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.bottom, AppTheme.Spacing.xs)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background { ReflexBackdrop(game: view.game, phase: view.phase, isLive: view.isLive) }
-        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: contentKey(view))
-        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: status)
+        .background { AppBackground() }
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: contentKey(view))
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: chip?.text)
         .onChange(of: view.stage, initial: true) {
-            let now = context.publicView
-            liveAt = now.phase == .play && now.isLive ? ProcessInfo.processInfo.systemUptime : nil
+            stageChanged(context.publicView)
         }
+        .onAppear { ReflexHaptics.prepare() }
+    }
+
+    // MARK: - Timing
+
+    private func stageChanged(_ now: Reflex.PublicView) {
+        let t = ProcessInfo.processInfo.systemUptime
+        if now.phase == .play && now.isLive {
+            liveAt = t
+            if let earlyAt {
+                earlyBy = t - earlyAt
+                self.earlyAt = nil
+            }
+            ReflexHaptics.prepare()
+        } else {
+            liveAt = nil
+        }
+        if now.phase != .play {
+            myReaction = nil
+            earlyAt = nil
+        }
+        if now.phase == .intro { earlyBy = nil }
     }
 
     /// Sends an answer stamped with my reaction time; untimed while not live (a red-light tap is simply out).
     private func answer(_ action: Reflex.Action) {
-        guard let liveAt else { return context.send(action) }
-        context.send(.timed(action, reaction: ProcessInfo.processInfo.systemUptime - liveAt))
+        let t = ProcessInfo.processInfo.systemUptime
+        guard let liveAt else {
+            context.send(action)
+            if context.publicView.game == .greenLight { earlyAt = t }
+            return
+        }
+        context.send(.timed(action, reaction: t - liveAt))
+        myReaction = t - liveAt
     }
 
-    private func showsOutcomeChip(_ view: Reflex.PublicView, _ status: Reflex.RoundStatus) -> Bool {
-        view.phase == .play && status != .waiting
-    }
+    // MARK: - Layout
 
-    private func isFullBleed(_ view: Reflex.PublicView) -> Bool {
-        view.phase == .play && view.game == .greenLight
-    }
-
-    /// Identity of the main content: a new round or phase swaps the whole card with a transition.
+    /// Identity of the board's content: a new round or phase swaps what lies on the board.
     private func contentKey(_ view: Reflex.PublicView) -> String {
         "\(view.round)-\(view.phase.rawValue)"
     }
 
+    /// Cards are set down (a short rise and fade); a round's play content appears at once, and the intro card
+    /// leaves at once, so the board is clear the moment the clock starts.
+    private func transition(for phase: Reflex.Phase) -> AnyTransition {
+        let setDown: AnyTransition = reduceMotion
+            ? .opacity
+            : .opacity.combined(with: .offset(y: AppTheme.Motion.entranceRise)).combined(with: .scale(scale: 0.98))
+        switch phase {
+        case .intro:
+            return .asymmetric(insertion: setDown, removal: .identity)
+        case .play:
+            return .asymmetric(insertion: .identity,
+                               removal: AnyTransition.opacity.animation(.easeOut(duration: AppTheme.Motion.reducedDuration)))
+        case .results, .finished:
+            return .asymmetric(insertion: setDown,
+                               removal: AnyTransition.opacity.animation(.easeOut(duration: AppTheme.Motion.reducedDuration)))
+        }
+    }
+
+    /// The outcome under the board once I'm done with a tile round (Green Light and Tap Frenzy show theirs on the
+    /// board). Shows my own time the moment I answer, then the host's verdict.
+    private func outcomeChip(_ view: Reflex.PublicView, _ status: Reflex.RoundStatus)
+        -> (text: String, kind: ReflexOutcomeChip.Kind)? {
+        guard view.phase == .play, view.game != .greenLight, view.game != .tapFrenzy else { return nil }
+        switch status {
+        case .waiting:
+            guard let myReaction else { return nil }
+            return (Reflex.timeText(myReaction), .pending)
+        case let .answered(place):
+            let text = ReflexText.outcome(status, game: view.game, reaction: myReaction, earlyBy: nil) ?? ""
+            return (text, place == 1 ? .first : .placed)
+        case .out:
+            return (ReflexText.outcome(status, game: view.game, reaction: nil, earlyBy: nil) ?? "Out this round", .out)
+        }
+    }
+
     @ViewBuilder
-    private func phaseContent(_ view: Reflex.PublicView, status: Reflex.RoundStatus) -> some View {
+    private func phaseContent(_ view: Reflex.PublicView, status: Reflex.RoundStatus, myColor: Int) -> some View {
         switch view.phase {
         case .intro:
             ReflexIntroCard(game: view.game, round: view.round, totalRounds: view.totalRounds)
         case .play:
-            playContent(view, status: status)
+            playContent(view, status: status, myColor: myColor)
         case .results:
             ReflexResultsView(view: view, players: context.players, me: context.me)
         case .finished:
@@ -91,20 +159,24 @@ struct ReflexView: View {
     }
 
     @ViewBuilder
-    private func playContent(_ view: Reflex.PublicView, status: Reflex.RoundStatus) -> some View {
+    private func playContent(_ view: Reflex.PublicView, status: Reflex.RoundStatus, myColor: Int) -> some View {
         switch view.challenge {
         case .greenLight?:
-            ReflexGreenLightView(isLive: view.isLive, status: status) { answer(.tap) }
+            ReflexGreenLightView(isLive: view.isLive, status: status, reaction: myReaction, earlyBy: earlyBy) {
+                answer(.tap)
+            }
         case let .oddOneOut(grid)?:
-            ReflexOddOneOutView(grid: grid, status: status) { answer(.choose($0)) }
+            ReflexOddOneOutView(grid: grid, status: status, myColor: myColor) { answer(.choose($0)) }
         case let .quickMath(question, options, _)?:
-            ReflexQuickMathView(question: question, options: options, status: status) { answer(.choose($0)) }
+            ReflexQuickMathView(question: question, options: options, status: status, myColor: myColor) {
+                answer(.choose($0))
+            }
         case let .colourWord(card)?:
-            ReflexColorWordView(card: card, status: status) { answer(.choose($0)) }
+            ReflexColorWordView(card: card, status: status, myColor: myColor) { answer(.choose($0)) }
         case .tapFrenzy?:
             ReflexTapFrenzyView(isLive: view.isLive,
                                 duration: view.phaseDuration ?? Reflex.MicroGame.tapFrenzy.playSeconds,
-                                confirmed: context.privateView.taps) {
+                                confirmed: context.privateView.taps, myColor: myColor) {
                 context.send(.tapProgress($0))
             }
         case let .simon(sequence)?:
@@ -114,58 +186,66 @@ struct ReflexView: View {
         case nil:
             ProgressView()
                 .controlSize(.large)
+                .tint(AppTheme.Ink.onFill)
         }
     }
 }
 
-/// Full-screen wash in the micro-game's color (red/green for Green Light), over the app background.
-struct ReflexBackdrop: View {
-    let game: Reflex.MicroGame
-    let phase: Reflex.Phase
-    let isLive: Bool
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let index: Int = {
-            if game == .greenLight && phase == .play { return isLive ? 2 : 0 }
-            return phase == .finished ? 3 : game.paletteIndex
-        }()
-        let strength = colorScheme == .dark ? 0.38 : 0.28
-        LinearGradient(colors: [Color(paletteIndex: index).opacity(strength),
-                                Color(paletteIndex: index + 3).opacity(strength * 0.6),
-                                Color(paletteIndex: index).opacity(strength * 0.4)],
-                       startPoint: .top, endPoint: .bottom)
-            .ignoresSafeArea()
-            .animation(.easeInOut(duration: 0.4), value: index)
-    }
-}
-
-/// Big floating chip once I'm done this round: "1st!" with a crown or check, or "Out this round" with an xmark.
+/// The outcome under the board once I'm done: my time while the verdict is on its way, then "1st · 0.27 s" on
+/// butter with a crown, a lower place on sage with a check, or "Out this round" on tomato with a cross. Solid
+/// crockery, never glass; shape, symbol and word all carry the result, not only colour.
 struct ReflexOutcomeChip: View {
-    let status: Reflex.RoundStatus
-    let game: Reflex.MicroGame
-
-    var body: some View {
-        let chip = content
-        Label(chip.text, systemImage: chip.symbol)
-            .font(.title2.weight(.heavy))
-            .fontDesign(.rounded)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
-            .glassEffect(.regular.tint(Color(paletteIndex: chip.colorIndex)), in: .capsule)
-            .symbolEffect(.bounce, value: chip.text)
-            .accessibilityElement(children: .combine)
+    enum Kind: Hashable {
+        case pending, first, placed, out
     }
 
-    private var content: (text: String, symbol: String, colorIndex: Int) {
-        switch status {
-        case let .answered(place):
-            return ("\(StandingsFormatter.ordinal(place))!", place == 1 ? "crown.fill" : "checkmark.circle.fill", 2)
-        case .out:
-            return (game == .greenLight ? "Too early!" : "Out this round", "xmark.circle.fill", 0)
-        case .waiting:
-            return ("", "hourglass", 1)
+    let text: String
+    let kind: Kind
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            Image(systemName: symbol)
+                .symbolEffect(.bounce, value: kind)
+                .contentTransition(.symbolEffect(.replace))
+            Text(text)
+                .monospacedDigit()
+                .contentTransition(.identity)
+        }
+        .font(.title3.weight(.bold))
+        .fontDesign(.rounded)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .foregroundStyle(label)
+        .padding(.horizontal, AppTheme.Spacing.l)
+        .frame(minHeight: 52)
+        .hudSolid(in: Capsule(), tint: fill)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var symbol: String {
+        switch kind {
+        case .pending: return "stopwatch.fill"
+        case .first: return "crown.fill"
+        case .placed: return "checkmark.circle.fill"
+        case .out: return "xmark.circle.fill"
+        }
+    }
+
+    private var fill: Color? {
+        switch kind {
+        case .pending: return nil
+        case .first: return AppTheme.Accent.butter
+        case .placed: return AppTheme.Accent.sage
+        case .out: return AppTheme.Accent.tomato
+        }
+    }
+
+    private var label: Color {
+        switch kind {
+        case .pending: return AppTheme.Ink.primary
+        case .first: return AppTheme.Label.onButter
+        case .placed: return AppTheme.Label.onSage
+        case .out: return AppTheme.Label.onTomato
         }
     }
 }

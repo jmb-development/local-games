@@ -85,7 +85,7 @@ final class ReflexLeaveTests: ReflexTestCase {
         let result = try XCTUnwrap(sim.result)
         XCTAssertEqual(result.standings.map(\.playerID), [sim[2]])
         XCTAssertEqual(result.winners, [sim[2]])
-        XCTAssertEqual(result.headline, "Cleo wins — everyone else left!")
+        XCTAssertEqual(result.headline, "Cleo wins, everyone else left")
         XCTAssertEqual(sim.publicView().phase, .finished)
         // Further departures and ticks are harmless.
         try sim.playerLeft(sim[2])
@@ -97,7 +97,7 @@ final class ReflexLeaveTests: ReflexTestCase {
     func testEveryoneLeaving() throws {
         var sim = Sim(playerCount: 2)
         try sim.playerLeft(sim[0])
-        XCTAssertEqual(sim.result?.headline, "Ben wins — everyone else left!")
+        XCTAssertEqual(sim.result?.headline, "Ben wins, everyone else left")
         var empty = Sim(playerCount: 2)
         try empty.playerLeft(empty[0])
         try empty.playerLeft(empty[0])                               // twice: no-op

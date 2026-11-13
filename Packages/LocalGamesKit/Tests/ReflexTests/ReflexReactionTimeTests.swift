@@ -22,6 +22,17 @@ final class ReflexReactionTimeTests: ReflexTestCase {
         XCTAssertEqual(view.results.map(\.player), [sim[1], sim[0], sim[2]])
         XCTAssertEqual(view.results.map(\.points), [3, 2, 1])
         XCTAssertEqual(view.results.map(\.detail), ["0.25 s", "0.30 s", "0.45 s"])
+        XCTAssertEqual(view.results.map(\.time), [0.25, 0.30, 0.45], "the numbers behind the details, for the photo finish")
+    }
+
+    func testTapFrenzyResultsCarryTheCounts() throws {
+        var sim = try simInPlay(.tapFrenzy, players: 3)
+        try sim.send(.tapProgress(12), as: sim[0])
+        try sim.send(.tapProgress(20), as: sim[1])
+        try sim.fireScheduledTick()
+        let results = sim.publicView().results
+        XCTAssertEqual(results.map(\.taps), [20, 12, nil])
+        XCTAssertEqual(results.map(\.time), [nil, nil, nil])
     }
 
     func testReportedReactionIsClampedToHumanAndHostLimits() throws {

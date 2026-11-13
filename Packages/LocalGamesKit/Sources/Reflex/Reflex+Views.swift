@@ -104,14 +104,14 @@ extension Reflex {
         case .notEnoughPlayers:
             return "Reflex needs at least \(info.minPlayers) players"
         case .playersLeft:
-            if let only = winners.first, standings.count == 1 { return "\(name(only)) wins — everyone else left!" }
+            if let only = winners.first, standings.count == 1 { return "\(name(only)) wins, everyone else left" }
             if standings.isEmpty { return "Everyone left" }
         case .completed, nil:
             break
         }
-        if winners.count == 1, let w = winners.first { return "\(name(w)) has the fastest reflexes!" }
+        if winners.count == 1, let w = winners.first { return "\(name(w)) has the fastest reflexes" }
         if winners.isEmpty { return "Game over" }
-        return "It's a tie between \(listText(winners.map(name)))!"
+        return "It's a tie between \(listText(winners.map(name)))"
     }
 
     /// "Ava", "Ava and Ben", "Ava, Ben and Cleo".

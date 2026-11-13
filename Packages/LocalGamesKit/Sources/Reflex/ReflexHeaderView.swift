@@ -3,50 +3,60 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Top zone: everyone's avatar with points (a checkmark or xmark while a round is on), the round and micro-game,
-/// a countdown ring, and a banner saying what is happening and what I can do now. During the intro the big card
-/// names the game, so the header just says "Next up".
+/// Top zone: everyone's avatar with points (a sage check or tomato cross once they are done this round), the round
+/// and micro-game, a countdown ring, and one status line saying what is happening and what I can do now. The status
+/// line is painted in my colour while I can act, so "now" is never in doubt.
 struct ReflexHeader: View {
     let view: Reflex.PublicView
     let status: Reflex.RoundStatus
     let players: [PlayerInfo]
     let me: PlayerID
+    /// My palette index (paints the status line while I can act).
+    let myColorIndex: Int
 
     var body: some View {
-        let tint = Color(paletteIndex: view.game.paletteIndex)
         let banner = ReflexText.banner(view, status: status)
         let roundText: String = view.phase == .finished ? "All \(view.totalRounds) rounds played"
-                                                        : "Round \(view.round) of \(view.totalRounds)"
+            : view.isFinalRound ? "Final round" : "Round \(view.round) of \(view.totalRounds)"
         let titleText: String = view.phase == .finished ? "Final scores"
             : view.phase == .intro ? "Next up" : view.game.title
         let titleSymbol: String = view.phase == .finished ? "trophy.fill"
             : view.phase == .intro ? "forward.fill" : view.game.symbol
-        VStack(spacing: 8) {
+        VStack(spacing: AppTheme.Spacing.xs) {
             ReflexPlayerStrip(players: playersInGame, scoreboard: view.scoreboard, me: me)
-            HStack(spacing: 12) {
+            HStack(spacing: AppTheme.Spacing.s) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(roundText)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.secondary)
+                        .textRole(.eyebrow)
                         .contentTransition(.numericText())
-                    Label(titleText, systemImage: titleSymbol)
-                        .font(.title3.weight(.heavy))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                    HStack(spacing: AppTheme.Spacing.xs) {
+                        Image(systemName: titleSymbol)
+                            .foregroundStyle(view.phase == .play || view.phase == .results
+                                             ? Color(adaptivePaletteIndex: view.game.paletteIndex) : AppTheme.Ink.secondary)
+                            .contentTransition(.symbolEffect(.replace))
+                            .accessibilityHidden(true)
+                        Text(titleText)
+                            .foregroundStyle(AppTheme.Ink.primary)
+                    }
+                    .font(.title3.weight(.bold))
+                    .fontDesign(.rounded)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 }
-                .fontDesign(.rounded)
-                Spacer(minLength: 8)
-                RoundDots(round: view.round, total: view.totalRounds, phase: view.phase, tint: tint)
-                ReflexCountdown(duration: view.phaseDuration, tint: tint,
+                .accessibilityElement(children: .combine)
+                Spacer(minLength: AppTheme.Spacing.xs)
+                RoundDots(round: view.round, total: view.totalRounds, phase: view.phase)
+                ReflexCountdown(duration: view.phaseDuration,
                                 isRedLight: view.phase == .play && view.game == .greenLight && !view.isLive)
                     .id(view.stage)   // a fresh ring (and start time) for every phase / play stage
             }
-            .padding(.horizontal, 16)
-            TurnBanner(text: banner.text, isMyTurn: banner.canAct, tint: tint, systemImage: symbol)
-                .padding(.horizontal, 16)
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            ReflexStatusLine(text: banner.text, canAct: banner.canAct,
+                             tint: Color(buttonPaletteIndex: myColorIndex), systemImage: symbol)
+                .padding(.horizontal, AppTheme.Spacing.gutter)
         }
-        .padding(.bottom, 8)
-        .animation(.snappy, value: view.round)
+        .padding(.bottom, AppTheme.Spacing.s)
+        .animation(AppTheme.Motion.state, value: view.round)
     }
 
     /// Players still in the match, in seat order.
@@ -57,13 +67,13 @@ struct ReflexHeader: View {
 
     private var symbol: String {
         switch view.phase {
-        case .intro: return "sparkles"
+        case .intro: return "book.fill"
         case .results: return "list.number"
         case .finished: return "trophy.fill"
         case .play:
             switch status {
-            case .answered: return "checkmark.seal.fill"
-            case .out: return "xmark.octagon.fill"
+            case .answered: return "checkmark.circle.fill"
+            case .out: return "xmark.circle.fill"
             case .waiting:
                 if !view.isLive { return view.game == .simon ? "eye.fill" : "hand.raised.fill" }
                 return "hand.tap.fill"
@@ -72,8 +82,39 @@ struct ReflexHeader: View {
     }
 }
 
-/// Everyone still playing: avatar, name and points, with a checkmark (answered) or xmark (out) symbol while a
-/// round is on. Centered when everyone fits; scrolls sideways when the table is crowded.
+/// The one status line, on solid crockery: cream with ink normally, painted in my deep colour while I can act.
+/// Changes are instant (no fade on the way in), so "Go, tap now" never trails the signal.
+struct ReflexStatusLine: View {
+    let text: String
+    let canAct: Bool
+    let tint: Color
+    let systemImage: String
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            Image(systemName: systemImage)
+                .symbolEffect(.bounce, value: canAct)
+                .contentTransition(.symbolEffect(.replace))
+                .accessibilityHidden(true)
+            Text(text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .font(.headline)
+        .fontDesign(.rounded)
+        .foregroundStyle(canAct ? Color.readableLabel(on: tint, in: environment) : AppTheme.Ink.primary)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .frame(maxWidth: .infinity, minHeight: 40)
+        .hudSolid(in: Capsule(), tint: canAct ? tint : nil)
+        .animation(nil, value: canAct)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// Everyone still playing: avatar with mark, name and points, with a sage check (answered) or tomato cross (out)
+/// once they are done this round. Centered when everyone fits; scrolls sideways when the table is crowded.
 private struct ReflexPlayerStrip: View {
     let players: [PlayerInfo]
     let scoreboard: [Reflex.ScoreLine]
@@ -81,60 +122,74 @@ private struct ReflexPlayerStrip: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            row.frame(maxWidth: .infinity)
-            ScrollView(.horizontal) { row }
+            row(compact: false).frame(maxWidth: .infinity)
+            row(compact: true).frame(maxWidth: .infinity)
+            ScrollView(.horizontal) { row(compact: true) }
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
         }
     }
 
-    private var row: some View {
-        HStack(alignment: .top, spacing: 12) {
+    private func row(compact: Bool) -> some View {
+        HStack(alignment: .top, spacing: compact ? AppTheme.Spacing.xs : AppTheme.Spacing.s) {
             ForEach(players) { player in
-                item(player, badge: scoreboard.first { $0.player == player.id }.map(ReflexText.badge))
+                ReflexStripItem(player: player, line: scoreboard.first { $0.player == player.id },
+                                isMe: player.id == me, avatarSize: compact ? 40 : 46)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, compact ? AppTheme.Spacing.s : AppTheme.Spacing.gutter)
+        .padding(.vertical, AppTheme.Spacing.xs)
     }
+}
 
-    private func item(_ player: PlayerInfo, badge: (text: String, symbol: String?, spoken: String)?) -> some View {
-        let isMe = player.id == me
-        return VStack(spacing: 4) {
-            PlayerAvatarView(player: player, size: 48)
+private struct ReflexStripItem: View {
+    let player: PlayerInfo
+    let line: Reflex.ScoreLine?
+    let isMe: Bool
+    let avatarSize: CGFloat
+
+    var body: some View {
+        let badge = line.map(ReflexText.badge)
+        VStack(spacing: AppTheme.Spacing.xxs) {
+            PlayerAvatarView(player: player, size: avatarSize)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: avatarSize)
+                .overlay(alignment: .topTrailing) {
+                    if let mark = line?.mark {
+                        ReflexVerdictBadge(correct: mark == .answered, size: max(18, avatarSize * 0.42))
+                            .offset(x: avatarSize * 0.1, y: -avatarSize * 0.08)
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     if isMe {
                         Text("YOU")
-                            .font(.system(size: 9, weight: .heavy, design: .rounded))
-                            .foregroundStyle(Color.readableText(onPaletteIndex: player.colorIndex))
+                            .font(.system(size: 9, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: player.colorIndex))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Color(player: player), in: .capsule)
+                            .background(Color(buttonPaletteIndex: player.colorIndex), in: .capsule)
                             .offset(y: 6)
                     }
                 }
+                .animation(AppTheme.Motion.setDown, value: line?.mark)
             Text(player.name)
-                .font(.caption.weight(.medium))
+                .font(.caption.weight(.semibold))
                 .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
                 .lineLimit(1)
                 .frame(maxWidth: 76)
-                .padding(.top, isMe ? 4 : 0)
+                .padding(.top, isMe ? AppTheme.Spacing.xxs : 0)
             if let badge {
-                Group {
-                    if let symbol = badge.symbol {
-                        Label(badge.text, systemImage: symbol)
-                            .labelStyle(.titleAndIcon)
-                    } else {
-                        Text(badge.text)
+                Text(badge.text)
+                    .textRole(.badge)
+                    .lineLimit(1)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .padding(.horizontal, AppTheme.Spacing.xs)
+                    .padding(.vertical, 2)
+                    .background(AppTheme.Surface.oat, in: .capsule)
+                    .overlay {
+                        Capsule().strokeBorder(Color(adaptivePaletteIndex: player.colorIndex).opacity(0.55), lineWidth: 1)
                     }
-                }
-                .font(.caption2.weight(.bold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(Color(player: player).opacity(0.2), in: .capsule)
-                .contentTransition(.numericText())
+                    .contentTransition(.numericText())
             }
         }
         .accessibilityElement(children: .ignore)
@@ -144,12 +199,11 @@ private struct ReflexPlayerStrip: View {
     }
 }
 
-/// Five little dots: done, current, still to come.
+/// Five little dots: done, current (wider), still to come.
 private struct RoundDots: View {
     let round: Int
     let total: Int
     let phase: Reflex.Phase
-    let tint: Color
 
     var body: some View {
         HStack(spacing: 5) {
@@ -159,75 +213,69 @@ private struct RoundDots: View {
                     .frame(width: r == round && phase != .finished ? 16 : 7, height: 7)
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.7), value: round)
+        .animation(AppTheme.Motion.setDown, value: round)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Round \(round) of \(total)"))
     }
 
-    /// Done and (once finished) every dot in full tint, the current one lighter, the rest grey.
     private func dotColor(_ r: Int) -> Color {
-        if r < round || phase == .finished { return tint }
-        if r == round { return tint.opacity(0.7) }
-        return Color.secondary.opacity(0.25)
+        if r < round || phase == .finished { return AppTheme.Accent.terracotta.opacity(0.55) }
+        if r == round { return AppTheme.Accent.terracotta }
+        return AppTheme.Surface.oat
     }
 }
 
 /// A `CountdownRing` driven locally from the moment this device saw the phase start. While the light is red the
-/// remaining time is secret, so a pulsing traffic light shows instead. The header gives it a new identity per
-/// stage, so `start` is set when the stage first shows — the ring never flashes a stale, nearly empty frame.
+/// remaining time is secret, so a solid disc with a raised hand shows instead (pulsing only while waiting). The
+/// header gives it a new identity per stage, so `start` is set when the stage first shows.
 struct ReflexCountdown: View {
     let duration: TimeInterval?
-    let tint: Color
     let isRedLight: Bool
     @State private var start = Date()
-    @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if let duration, duration > 0 {
             TimelineView(.periodic(from: start, by: 0.1)) { timeline in
                 CountdownRing(remaining: duration - timeline.date.timeIntervalSince(start), total: duration,
-                              size: 50, tint: tint)
+                              size: 48, tint: AppTheme.Accent.terracotta)
             }
         } else {
-            Image(systemName: isRedLight ? "light.beacon.max.fill" : "hourglass")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(isRedLight ? Color.red : Color.secondary)
-                .frame(width: 50, height: 50)
-                .glassEffect(.regular, in: .circle)
-                .scaleEffect(reduceMotion ? 1 : (pulse ? 1.08 : 0.95))
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: pulse)
-                .onAppear { if !reduceMotion { pulse = true } }
+            Image(systemName: isRedLight ? "hand.raised.fill" : "hourglass")
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(isRedLight ? AppTheme.Accent.tomato : AppTheme.Ink.secondary)
+                .symbolEffect(.pulse, options: .repeating, isActive: isRedLight && !reduceMotion)
+                .frame(width: 48, height: 48)
+                .hudSolid(in: Circle())
                 .accessibilityLabel(Text(isRedLight ? "Wait for green" : "Waiting"))
         }
     }
 }
 
 /// Fires `action` the instant a finger touches down (not on lift), for every Reflex answer target: lifting a
-/// finger costs a reaction game 60–120 ms, and a Button that waits for it feels like it wants a hold.
-/// One action per touch; each new touch fires again (callers guard against double answers themselves).
+/// finger costs a reaction game 60-120 ms, and a Button that waits for it feels like it wants a hold. The light
+/// haptic plays right here, on the touch, before anything is sent. One action per touch; each new touch fires
+/// again (callers guard against double answers themselves); pieces sink from their own state.
 struct ReflexTouchDown: ViewModifier {
     let isEnabled: Bool
-    /// How far the target squashes while pressed.
-    var pressedScale: CGFloat = 0.97
+    /// Plays the touch haptic (off for targets with their own feedback, like Simon pads).
+    var haptic = true
     let action: () -> Void
     /// A `@GestureState` resets on its own when the touch ends *or is cancelled* (a system swipe, an alert), so
     /// a cancelled touch can never leave the target stuck pressed and deaf to the next one.
     @GestureState private var isDown = false
 
     func body(content: Content) -> some View {
-        let pressed = isDown && isEnabled
         content
-            .scaleEffect(pressed ? pressedScale : 1)
-            .brightness(pressed ? 0.06 : 0)
-            .animation(.spring(response: 0.15, dampingFraction: 0.6), value: pressed)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($isDown) { _, isDown, _ in
                         // The first change of each touch is its touch-down.
                         guard !isDown else { return }
                         isDown = true
-                        if isEnabled { action() }
+                        guard isEnabled else { return }
+                        if haptic { ReflexHaptics.tap() }
+                        action()
                     }
             )
             .accessibilityAddTraits(.isButton)

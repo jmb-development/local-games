@@ -33,7 +33,7 @@ final class ReflexMicroGameTests: ReflexTestCase {
         XCTAssertEqual(view.results.map(\.player), [sim[2], sim[1], sim[0]])
         XCTAssertEqual(view.results.map(\.place), [1, 2, nil])
         XCTAssertEqual(view.results.map(\.points), [3, 2, 0])
-        XCTAssertEqual(view.results.map(\.detail), ["0.31 s", "0.51 s", "Too early!"])
+        XCTAssertEqual(view.results.map(\.detail), ["0.31 s", "0.51 s", "Too early"])
         XCTAssertEqual(view.scoreboard.map(\.points), [0, 2, 3])
     }
 
@@ -42,7 +42,7 @@ final class ReflexMicroGameTests: ReflexTestCase {
         try sim.send(.tap, as: sim[0])
         try sim.send(.tap, as: sim[1])
         XCTAssertEqual(sim.state.phase, .results)
-        XCTAssertEqual(sim.publicView().results.map(\.detail), ["Too early!", "Too early!"])
+        XCTAssertEqual(sim.publicView().results.map(\.detail), ["Too early", "Too early"])
         XCTAssertEqual(sim.scheduledTick, Reflex.resultsSeconds, "the pending GO tick was replaced")
     }
 

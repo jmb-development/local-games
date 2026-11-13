@@ -121,7 +121,7 @@ extension Reflex {
                 if n > 0 {
                     let place = 1 + counts.filter { $0 > n }.count     // ties share a place
                     placed.append(ResultLine(player: player, place: place, points: points(forPlace: place),
-                                             detail: "\(n) tap\(n == 1 ? "" : "s")"))
+                                             detail: "\(n) tap\(n == 1 ? "" : "s")", taps: n))
                 } else {
                     unplaced.append(ResultLine(player: player, place: nil, points: 0, detail: "No taps"))
                 }
@@ -132,8 +132,9 @@ extension Reflex {
         } else {
             let order = state.answerOrder.filter { state.active.contains($0) }
             for (i, player) in order.enumerated() {
+                let time = state.answerTimes[player]
                 placed.append(ResultLine(player: player, place: i + 1, points: points(forPlace: i + 1),
-                                         detail: state.answerTimes[player].map(timeText) ?? "Correct"))
+                                         detail: time.map(timeText) ?? "Correct", time: time))
             }
             for player in state.active where !order.contains(player) {
                 let detail = state.outPlayers.contains(player) ? outText(state.game) : "Too slow"
@@ -156,7 +157,7 @@ extension Reflex {
 
     static func outText(_ game: MicroGame) -> String {
         switch game {
-        case .greenLight: return "Too early!"
+        case .greenLight: return "Too early"
         case .simon: return "Wrong order"
         case .oddOneOut: return "Wrong picture"
         case .quickMath, .colourWord, .tapFrenzy: return "Wrong answer"

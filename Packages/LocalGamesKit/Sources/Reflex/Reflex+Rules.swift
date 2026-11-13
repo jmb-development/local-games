@@ -60,7 +60,7 @@ extension Reflex {
         guard state.active.contains(player) else { throw GameError("You've left this game") }
 
         switch state.phase {
-        case .intro: throw GameError("Get ready — the round hasn't started yet!")
+        case .intro: throw GameError("Get ready, the round hasn't started yet")
         // A tap that lands just after the buzzer (or a Tap Frenzy batch sent right before it) is normal in a
         // reaction game, not a mistake: drop it quietly instead of toasting an error over the scores.
         case .results: return []
@@ -99,14 +99,14 @@ extension Reflex {
         case let .tapProgress(count):
             guard state.game == .tapFrenzy else { throw wrongGame(state) }
             guard count >= 0 else { throw GameError("That tap count doesn't add up") }
-            guard count <= maxFrenzyTaps else { throw GameError("That's more taps than any human can do!") }
+            guard count <= maxFrenzyTaps else { throw GameError("That's more taps than anyone can do") }
             let best = max(state.taps[player] ?? 0, count)
             if best > 0 { state.taps[player] = best }
             return []
 
         case let .sequence(entered):
             guard case let .simon(sequence) = state.spec else { throw wrongGame(state) }
-            guard state.isLive else { throw GameError("Watch the colors first!") }
+            guard state.isLive else { throw GameError("Watch the colors first") }
             guard !entered.isEmpty, entered.count <= sequence.count else {
                 throw GameError("Tap all \(sequence.count) colors, then send")
             }
@@ -130,7 +130,7 @@ extension Reflex {
 
     static func requireWaiting(_ player: PlayerID, _ state: State) throws {
         if state.answerOrder.contains(player) { throw GameError("You already answered this round") }
-        if state.outPlayers.contains(player) { throw GameError("You're out this round — get ready for the next one") }
+        if state.outPlayers.contains(player) { throw GameError("You're out this round. Get ready for the next one") }
     }
 
     static func recordCorrect(_ player: PlayerID, _ state: inout State, reaction: TimeInterval?) -> [GameEffect] {

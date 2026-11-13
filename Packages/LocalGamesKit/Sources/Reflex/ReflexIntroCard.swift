@@ -3,68 +3,54 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// "Next up": the micro-game's symbol, name and how to play, on a big card in its color. It pops in with a
-/// spring and the symbol wiggles while players read.
+/// "Next up": a cream card set down on the board with the micro-game's saucer, its name (the screen's one serif
+/// moment), how to play, and a rim band in the game's colour. No idle motion: the card lands once and stays still
+/// so it can be read.
 struct ReflexIntroCard: View {
     let game: Reflex.MicroGame
     let round: Int
     let totalRounds: Int
-    @State private var appeared = false
-    @State private var wiggle = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let tint = Color(paletteIndex: game.paletteIndex)
-        let ink = Color.readableText(onPaletteIndex: game.paletteIndex)
-        VStack(spacing: 20) {
-            if round >= totalRounds {
-                Text("FINAL ROUND")
-                    .font(.headline.weight(.heavy))
-                    .tracking(3)
-                    .foregroundStyle(ink.opacity(0.85))
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(ink.opacity(0.15), in: .capsule)
+        let tint = Color(adaptivePaletteIndex: game.paletteIndex)
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
+        VStack(spacing: AppTheme.Spacing.m) {
+            SaucerTile(systemImage: game.symbol, tint: tint, size: 72)
+            VStack(spacing: AppTheme.Spacing.xs) {
+                Text(round >= totalRounds ? "Final round" : "Round \(round) of \(totalRounds)")
+                    .textRole(.eyebrow)
+                Text(game.title)
+                    .textRole(.displayLarge)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
             }
-            Image(systemName: game.symbol)
-                .font(.system(size: 112, weight: .bold))
-                .foregroundStyle(ink)
-                .scaleEffect(appeared ? 1 : 0.3)
-                .rotationEffect(.degrees(wiggle ? 8 : -8))
-                .accessibilityHidden(true)
-            Text(game.title)
-                .font(.system(size: 48, weight: .black))
-                .foregroundStyle(ink)
-                .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.6)
-                .lineLimit(1)
             Text(game.howTo)
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(ink.opacity(0.92))
+                .font(.body)
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .fontDesign(.rounded)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 48)
-        .frame(maxWidth: 640)
-        .background {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
-                .fill(tint.gradient)
-                .shadow(color: tint.opacity(0.45), radius: 24, y: 10)
+        .padding(.horizontal, AppTheme.Spacing.xl)
+        .padding(.top, AppTheme.Spacing.xl)
+        .padding(.bottom, AppTheme.Spacing.xl + AppTheme.Spacing.xs)
+        .frame(maxWidth: 480)
+        .background(AppTheme.Surface.card, in: shape)
+        .overlay(alignment: .bottom) {
+            // The game's colour as a 4 pt rim band along the bottom edge.
+            Capsule()
+                .fill(tint)
+                .frame(height: 4)
+                .padding(.horizontal, AppTheme.Radius.sheet * 0.8)
+                .padding(.bottom, AppTheme.Spacing.xs)
+                .accessibilityHidden(true)
         }
-        .overlay {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
-                .strokeBorder(.white.opacity(0.35), lineWidth: 2)
-        }
-        .scaleEffect(appeared ? 1 : 0.9)
-        .frame(maxHeight: .infinity)
+        .glazeFinish(shape)
+        .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+        .elevation(.lifted)
+        .padding(.horizontal, AppTheme.Spacing.xs)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
-        .onAppear {
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { appeared = true }
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { wiggle = true }
-        }
     }
 }
 #endif

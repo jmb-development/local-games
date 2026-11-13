@@ -115,7 +115,7 @@ final class ReflexAdversarialTests: ReflexTestCase {
                 try sim.playerLeft(sim[0])
                 let result = try XCTUnwrap(sim.result, "\(game) / \(stage)")
                 XCTAssertEqual(result.standings.map(\.playerID), [sim[1]])
-                XCTAssertEqual(result.headline, "Ben wins — everyone else left!")
+                XCTAssertEqual(result.headline, "Ben wins, everyone else left")
                 XCTAssertEqual(sim.publicView().phase, .finished)
                 let frozen = sim.state.stage
                 try sim.fireScheduledTick()                              // the stale timer goes off
