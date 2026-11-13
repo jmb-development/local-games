@@ -41,6 +41,9 @@ final class PerkDuelMapTests: XCTestCase {
         let lid = hob.dynamic.first { $0.kind == .potLid }!
         XCTAssertEqual(lid.home, Vec2(565, 288))
         XCTAssertNotNil(lid.vent, "the pot lid rattles over the pot's steam")
+        // The wall above the hob is played on: four levels, the top one 204 u over the cooker top.
+        let levels = Set(hob.standables.map { Int($0.a.y) })
+        XCTAssertTrue([350, 238, 226, 222, 146].allSatisfy(levels.contains), "\(levels.sorted())")
         // Ring 1 heats the pan standing on it.
         let pan = hob.boxKinds.firstIndex(of: .pan)!
         XCTAssertTrue(hob.hazards[0].surfaces.contains(.box(pan)))
@@ -286,6 +289,11 @@ final class PerkDuelMapTests: XCTestCase {
             (.dishRack, Vec2(20, 330)),          // the sink's far rim
             (.hob, Vec2(400, 222)),              // the utensil rail
             (.hob, Vec2(672, 296)),              // the kettle
+            (.hob, Vec2(130, 238)),              // the spice shelf
+            (.hob, Vec2(200, 202)),              // the tall spice jar
+            (.hob, Vec2(640, 226)),              // the lid shelf over the kettle
+            (.hob, Vec2(330, 146)),              // the extractor hood's lip, left
+            (.hob, Vec2(500, 146)),              // the extractor hood's lip, right
         ]
         for mirror in [false, true] {
             for (id, spot) in perches {

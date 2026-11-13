@@ -94,15 +94,21 @@ public enum DuelTerrainArt {
         let st = style(map.def.id)
         // Behind everything: shelf brackets, the tap's riser, the ladle's handle.
         for (i, plank) in map.planks.enumerated() where map.plankKinds[i] == .shelf {
-            if hasNothingBelow(plank, map: map) { chair(p, plank, bottom: DuelBackdrop.floorLine(map)) } else { brackets(p, plank) }
+            switch fitting(plank, map: map) {
+            case .hood: hoodCanopy(p, plank)
+            case .rail: railHooks(p, plank, map: map)
+            case .shelf:
+                if hasNothingBelow(plank, map: map) { chair(p, plank, bottom: DuelBackdrop.floorLine(map)) } else { brackets(p, plank) }
+            }
         }
         sinkBasin(p, map: map)
         for (i, plank) in map.planks.enumerated() where map.plankKinds[i] == .tap {
             tapRiser(p, plank, map: map)
         }
         for (i, ball) in map.balls.enumerated() where map.ballKinds[i] == .ladle {
-            ladleHandle(p, ball)
+            ladleHandle(p, ball, hookY: hookAbove(ball, map: map))
         }
+        shelfDressing(p, map: map)
         wallShadows(p, map: map)
         // Counters and walls.
         for (i, b) in map.boxes.enumerated() where map.boxKinds[i] == .slab {
@@ -149,7 +155,12 @@ public enum DuelTerrainArt {
         var forkRungs: [Plank] = []
         for (i, plank) in map.planks.enumerated() {
             switch map.plankKinds[i] {
-            case .shelf: shelf(p, plank)
+            case .shelf:
+                switch fitting(plank, map: map) {
+                case .hood: hoodLip(p, plank)
+                case .rail: rail(p, plank)
+                case .shelf: shelf(p, plank)
+                }
             case .knife: knife(p, plank, handleRight: map.mirror)
             case .tap: tap(p, plank, spoutRight: !map.mirror)
             case .rackSlat: slat(p, plank)
@@ -234,6 +245,7 @@ public enum DuelTerrainArt {
             p.fill(DuelPaint.round(DuelPaint.rect(cx - w / 2 + 22, y0 + board + 38, cx - w / 2 + 70, y0 + board + 42), 2),
                    DuelMaterial.chalk, 0.18)
             p.line(Vec2(cx - w / 2 + 20, y0 + board + 28), Vec2(cx + w / 2 - 20, y0 + board + 28), DuelMaterial.steel, 1, width: 2.2)
+            teaTowel(p, x: cx + w * 0.3, y: y0 + board + 28)
             // Knobs along the front.
             var kx = x0 + 22
             while kx < x1 - 16 {
@@ -504,13 +516,26 @@ public enum DuelTerrainArt {
         p.fill(DuelPaint.round(DuelPaint.rect(c.x - r - 2, c.y - 2.5, c.x + r + 2, c.y), 1.2), DuelMaterial.steelDeep)
     }
 
-    static func ladleHandle(_ p: DuelPaint, _ ball: Ball) {
+    /// The ladle's handle up to its hook: on the rail above it when there is one, else 56 u up the wall.
+    static func ladleHandle(_ p: DuelPaint, _ ball: Ball, hookY: Double?) {
         let top = ball.center.y - ball.radius
-        p.line(Vec2(ball.center.x + 4, top + 2), Vec2(ball.center.x + 2, top - 56), DuelMaterial.steelDeep, 1, width: 3.4)
-        p.line(Vec2(ball.center.x + 4, top + 2), Vec2(ball.center.x + 2, top - 56), DuelMaterial.steel, 1, width: 2)
+        let end = hookY.map { $0 + 3 } ?? top - 56
+        p.line(Vec2(ball.center.x + 4, top + 2), Vec2(ball.center.x + 2, end), DuelMaterial.steelDeep, 1, width: 3.4)
+        p.line(Vec2(ball.center.x + 4, top + 2), Vec2(ball.center.x + 2, end), DuelMaterial.steel, 1, width: 2)
         let hook = CGMutablePath()
-        hook.addArc(center: CGPoint(x: ball.center.x - 1, y: top - 57), radius: 3, startAngle: 0, endAngle: .pi * 1.2, clockwise: true)
+        hook.addArc(center: CGPoint(x: ball.center.x - 1, y: end - 1), radius: 3, startAngle: 0, endAngle: .pi * 1.2, clockwise: true)
         p.stroke(hook, DuelMaterial.steelDeep, 1, width: 1.6)
+    }
+
+    /// The y of a shelf plank the ladle hangs from: over its centre and at most 50 u above its bowl.
+    static func hookAbove(_ ball: Ball, map: MapBuild) -> Double? {
+        var best: Double?
+        for (i, q) in map.planks.enumerated() where map.plankKinds[i] == .shelf {
+            let y = q.a.y, top = ball.center.y - ball.radius
+            guard min(q.a.x, q.b.x) < ball.center.x, max(q.a.x, q.b.x) > ball.center.x, y < top, top - y <= 50 else { continue }
+            if best == nil || y > best! { best = y }
+        }
+        return best
     }
 
     static func ladle(_ p: DuelPaint, _ ball: Ball) {
@@ -717,6 +742,180 @@ public enum DuelTerrainArt {
                 p.solid(bar, DuelMaterial.steel, bounds: bar.boundingBox, edge: 0.6, gloss: 0.6)
             }
         }
+    }
+
+    // MARK: Hob fittings
+
+    /// What a shelf plank is drawn as: the Hob's extractor hood lip (its highest shelf), a utensil rail (a shelf
+    /// with the ladle hanging under it), or a wooden shelf on brackets.
+    enum Fitting { case shelf, hood, rail }
+
+    static func fitting(_ plank: Plank, map: MapBuild) -> Fitting {
+        if map.balls.indices.contains(where: { map.ballKinds[$0] == .ladle && hookAbove(map.balls[$0], map: map) == plank.a.y
+                                                && map.balls[$0].center.x > min(plank.a.x, plank.b.x)
+                                                && map.balls[$0].center.x < max(plank.a.x, plank.b.x) }) {
+            return .rail
+        }
+        guard map.def.id == .hob else { return .shelf }
+        let highest = map.planks.indices.filter { map.plankKinds[$0] == .shelf }.map { map.planks[$0].a.y }.min()
+        return highest == plank.a.y ? .hood : .shelf
+    }
+
+    /// The extractor hood above its lip: a steel canopy narrowing to a chimney that fades into the wall, with a
+    /// filter under the lip and the hood light falling on the hob below.
+    static func hoodCanopy(_ p: DuelPaint, _ plank: Plank) {
+        let x0 = min(plank.a.x, plank.b.x), x1 = max(plank.a.x, plank.b.x), y = plank.a.y
+        let cx = (x0 + x1) / 2
+        let rise = 60.0, inset = 46.0
+        p.glow(at: Vec2(cx, y + 40), radius: (x1 - x0) * 0.55, KitchenPalette.window, 0.32, squash: 0.45)
+        // The chimney fades out before the bitmap's top edge (80 u above the map), so no hard line shows when the
+        // camera is zoomed out.
+        let chimneyTop = min(y - rise - 40, max(y - rise - 150, -70))
+        let chimney = DuelPaint.rect(cx - 46, chimneyTop, cx + 46, y - rise + 2)
+        p.gradient(CGPath(rect: chimney, transform: nil),
+                   [(DuelMaterial.steel, 0, 0), (DuelMaterial.light(DuelMaterial.steel, 0.1), 0.85, 0.6),
+                    (DuelMaterial.steel, 1, 1)], from: Vec2(cx, chimneyTop), to: Vec2(cx, y - rise))
+        for side in [-46.0, 46.0] {
+            p.line(Vec2(cx + side, (chimneyTop + y - rise) / 2), Vec2(cx + side, y - rise), DuelMaterial.steelDeep, 0.3, width: 0.8)
+        }
+        let canopy = CGMutablePath()
+        canopy.move(to: CGPoint(x: x0 + 2, y: y - 4))
+        canopy.addLine(to: CGPoint(x: x0 + inset, y: y - rise))
+        canopy.addLine(to: CGPoint(x: x1 - inset, y: y - rise))
+        canopy.addLine(to: CGPoint(x: x1 - 2, y: y - 4))
+        canopy.closeSubpath()
+        p.cylinder(canopy, DuelMaterial.steel, bounds: canopy.boundingBox, shine: 0.75, edge: 0.7)
+        // Brushed lines and the seam where the canopy meets the chimney.
+        for k in 1..<5 {
+            let t = Double(k) / 5
+            p.line(Vec2(x0 + 2 + (inset - 2) * t, y - 4 - (rise - 4) * t), Vec2(x1 - 2 - (inset - 2) * t, y - 4 - (rise - 4) * t),
+                   DuelMaterial.chalk, 0.12, width: 0.6)
+        }
+        p.fill(DuelPaint.rect(cx - 48, y - rise - 3, cx + 48, y - rise + 1), DuelMaterial.steelDeep, 0.6)
+    }
+
+    /// The hood's front lip (a ledge): a steel band with the filter mesh under it and a lamp at each end.
+    static func hoodLip(_ p: DuelPaint, _ plank: Plank) {
+        let x0 = min(plank.a.x, plank.b.x), x1 = max(plank.a.x, plank.b.x), y = plank.a.y
+        let filter = DuelPaint.rect(x0 + 8, y + 5, x1 - 8, y + 9)
+        p.fill(filter, DuelMaterial.steelDeep, 0.85)
+        var x = x0 + 12
+        while x < x1 - 10 {
+            p.line(Vec2(x, y + 5), Vec2(x, y + 9), DuelMaterial.steel, 0.6, width: 0.6)
+            x += 5
+        }
+        for lx in [x0 + 30, x1 - 30] {
+            p.fillEllipse(DuelPaint.rect(lx - 7, y + 7, lx + 7, y + 11), KitchenPalette.butter.mixed(with: DuelMaterial.chalk, amount: 0.5))
+        }
+        p.fill(DuelPaint.rect(x0, y - topFace + 1.5, x1, y), DuelMaterial.dark(DuelMaterial.steel, 0.08))
+        let band = DuelPaint.round(DuelPaint.rect(x0, y, x1, y + 6), 1.5)
+        p.cylinder(band, DuelMaterial.steel, bounds: band.boundingBox, shine: 0.85, edge: 0.7)
+        p.line(Vec2(x0 + 1, y + 0.4), Vec2(x1 - 1, y + 0.4), DuelMaterial.chalk, 0.7, width: 0.6)
+    }
+
+    /// The utensil rail: a round steel bar on two wall posts.
+    static func rail(_ p: DuelPaint, _ plank: Plank) {
+        let x0 = min(plank.a.x, plank.b.x), x1 = max(plank.a.x, plank.b.x), y = plank.a.y
+        let bar = DuelPaint.round(DuelPaint.rect(x0, y - 1, x1, y + 4.5), 2.75)
+        p.cylinder(bar, DuelMaterial.steel, bounds: bar.boundingBox, shine: 0.85, edge: 0.7)
+        for ex in [x0 + 3, x1 - 3] {
+            p.ball(at: Vec2(ex, y + 1.8), radius: 4, DuelMaterial.steel, edge: 0.7)
+        }
+    }
+
+    /// Behind the rail: its wall posts, and a spatula and a whisk hanging from S-hooks beside the ladle.
+    static func railHooks(_ p: DuelPaint, _ plank: Plank, map: MapBuild) {
+        let x0 = min(plank.a.x, plank.b.x), x1 = max(plank.a.x, plank.b.x), y = plank.a.y
+        for ex in [x0 + 3, x1 - 3] {
+            p.fill(DuelPaint.round(DuelPaint.rect(ex - 3, y - 8, ex + 3, y + 4), 2), DuelMaterial.steelDeep, 0.8)
+        }
+        func hook(_ x: Double) {
+            let s = CGMutablePath()
+            s.addArc(center: CGPoint(x: x, y: y + 3), radius: 2.6, startAngle: .pi, endAngle: 0, clockwise: false)
+            s.addArc(center: CGPoint(x: x + 5.2, y: y + 3), radius: 2.6, startAngle: .pi, endAngle: .pi * 2, clockwise: true)
+            p.stroke(s, DuelMaterial.steelDeep, 1, width: 1.2)
+        }
+        let span = x1 - x0
+        // Spatula: a wooden handle down to a silicone blade.
+        let sx = x0 + span * 0.18
+        hook(sx - 5)
+        p.line(Vec2(sx, y + 6), Vec2(sx, y + 28), DuelMaterial.woodDeep, 1, width: 3)
+        p.line(Vec2(sx, y + 6), Vec2(sx, y + 28), DuelMaterial.wood, 1, width: 1.8)
+        let blade = DuelPaint.round(DuelPaint.rect(sx - 6, y + 27, sx + 6, y + 44), 2.5)
+        p.solid(blade, DuelMaterial.silicone, bounds: blade.boundingBox, edge: 0.6, gloss: 0.4)
+        for k in 0..<3 {
+            p.line(Vec2(sx - 3 + Double(k) * 3, y + 31), Vec2(sx - 3 + Double(k) * 3, y + 41), DuelMaterial.dark(DuelMaterial.silicone, 0.3), 0.6, width: 0.8)
+        }
+        // Whisk: a steel handle and a balloon of wires.
+        let wx = x1 - span * 0.18
+        hook(wx - 5)
+        let handle = DuelPaint.round(DuelPaint.rect(wx - 2, y + 6, wx + 2, y + 22), 2)
+        p.cylinder(handle, DuelMaterial.steel, bounds: handle.boundingBox, shine: 0.7, edge: 0.6)
+        for k in -2...2 {
+            let loop = CGMutablePath()
+            loop.move(to: CGPoint(x: wx - 1.5, y: y + 22))
+            loop.addQuadCurve(to: CGPoint(x: wx + 1.5, y: y + 22), control: CGPoint(x: wx + Double(k) * 4.2, y: y + 54))
+            p.stroke(loop, DuelMaterial.steelDeep, 0.9, width: 0.8)
+        }
+    }
+
+    /// Small things at the back of the Hob's shelves, too small to stand on: spice jars beside the tall one, and
+    /// two pot lids leaning on the wall at the far end of the shelf over the kettle.
+    static func shelfDressing(_ p: DuelPaint, map: MapBuild) {
+        guard map.def.id == .hob else { return }
+        let spices: [HexColor] = [
+            KitchenPalette.tomato.mixed(with: KitchenPalette.crust, amount: 0.35),
+            KitchenPalette.butter.mixed(with: KitchenPalette.crust, amount: 0.25),
+            KitchenPalette.leaf.mixed(with: KitchenPalette.chocolate, amount: 0.2),
+            KitchenPalette.crust,
+        ]
+        for (i, q) in map.planks.enumerated() where map.plankKinds[i] == .shelf && fitting(q, map: map) == .shelf {
+            let x0 = min(q.a.x, q.b.x), x1 = max(q.a.x, q.b.x), y = q.a.y
+            let tall = map.boxes.enumerated().first { map.boxKinds[$0.offset] == .saltShaker && abs($0.element.max.y - y) < 0.5
+                && $0.element.center.x > x0 && $0.element.center.x < x1 }?.element
+            if let tall {
+                // A row of four jars from the end away from the tall one.
+                let fromLeft = tall.center.x > (x0 + x1) / 2
+                for k in 0..<4 {
+                    let jx = fromLeft ? x0 + 16 + Double(k) * 15 : x1 - 16 - Double(k) * 15
+                    let h = 12.0 + Double((k * 5) % 3) * 2
+                    let base = y - 2.5
+                    let body = DuelPaint.round(DuelPaint.rect(jx - 4.5, base - h, jx + 4.5, base), 1.5)
+                    p.fill(body, DuelMaterial.glass, 0.55)
+                    p.fill(DuelPaint.round(DuelPaint.rect(jx - 3.5, base - h * 0.62, jx + 3.5, base - 1), 1), spices[k % spices.count])
+                    p.cylinder(body, DuelMaterial.glass, bounds: body.boundingBox, shine: 0.7, edge: 0.5)
+                    let lid = DuelPaint.round(DuelPaint.rect(jx - 5, base - h - 3, jx + 5, base - h + 0.5), 1)
+                    p.cylinder(lid, k.isMultiple(of: 2) ? DuelMaterial.woodDeep : DuelMaterial.steel, bounds: lid.boundingBox, shine: 0.5, edge: 0.5)
+                }
+            } else if map.boxes.indices.contains(where: { map.boxKinds[$0] == .kettle && map.boxes[$0].center.x > x0 && map.boxes[$0].center.x < x1 }) {
+                // Two lids on edge against the wall, seen face on: a steel disc with a rim and a knob.
+                for (k, r) in [15.0, 11.5].enumerated() {
+                    let lx = k == 0 ? x1 - 22 : x1 - 52
+                    let c = Vec2(lx, y - 2.5 - r)
+                    p.fillEllipse(DuelPaint.rect(c.x - r + 4, c.y - r + 5, c.x + r + 4, c.y + r + 5), DuelMaterial.ink, 0.08)
+                    let disc = CGPath(ellipseIn: DuelPaint.rect(c.x - r, c.y - r, c.x + r, c.y + r), transform: nil)
+                    p.cylinder(disc, DuelMaterial.steel, bounds: disc.boundingBox, shine: 0.75, edge: 0.6)
+                    p.stroke(CGPath(ellipseIn: DuelPaint.rect(c.x - r + 2.5, c.y - r + 2.5, c.x + r - 2.5, c.y + r - 2.5), transform: nil),
+                             DuelMaterial.steelDeep, 0.5, width: 0.7)
+                    p.ball(at: c, radius: 3, DuelMaterial.rubber, edge: 0.6)
+                }
+            }
+        }
+    }
+
+    /// A striped tea towel folded over the oven door's bar.
+    static func teaTowel(_ p: DuelPaint, x: Double, y: Double) {
+        let cloth = KitchenPalette.chalk.mixed(with: KitchenPalette.cabinetCream, amount: 0.3)
+        let stripe = KitchenPalette.glazes[0].mixed(with: KitchenPalette.stoneware, amount: 0.2)
+        let body = DuelPaint.round(DuelPaint.rect(x - 13, y - 2, x + 13, y + 38), 2)
+        p.fill(DuelPaint.round(DuelPaint.rect(x - 10, y + 2, x + 16, y + 41), 2), DuelMaterial.ink, 0.08)
+        p.solid(body, cloth, bounds: body.boundingBox, edge: 0.5, gloss: 0.12)
+        for sy in [y + 24, y + 29] {
+            p.fill(DuelPaint.rect(x - 13, sy, x + 13, sy + 2.5), stripe, 0.9)
+        }
+        let fold = DuelPaint.round(DuelPaint.rect(x - 13, y - 3, x + 13, y + 9), 2)
+        p.solid(fold, DuelMaterial.dark(cloth, 0.06), bounds: fold.boundingBox, edge: 0.5, gloss: 0.1)
+        p.fill(DuelPaint.rect(x - 13, y + 4, x + 13, y + 6), stripe, 0.9)
     }
 
     // MARK: Light

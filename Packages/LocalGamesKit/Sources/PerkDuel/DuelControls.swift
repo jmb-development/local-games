@@ -22,23 +22,25 @@ struct DuelMoveTouch: Equatable {
     var knob: CGPoint { (origin + (location - origin).clamped(length: DuelStick.travel)).cgPoint }
 }
 
-/// The move zone: a floating stick wherever the left thumb lands. Draws the kit's joystick ring (faint at its
-/// resting spot until the first touch, solid in my deep colour under the thumb) and reports every change.
+/// The move zone: a floating stick wherever the left thumb lands. At rest only a small faint hint low in the
+/// corner (`ThumbHint`); under the thumb the kit's full joystick ring, solid in my deep colour. Reports every change.
 struct DuelMoveStick: View {
-    /// The ring's resting centre, in this zone's own points.
+    /// The hint's centre, in this zone's own points.
     let rest: CGPoint
     let tint: Color
     let onChange: (DuelMoveTouch?) -> Void
     @GestureState private var touch: DuelMoveTouch? = nil
-    @State private var everTouched = false
 
     var body: some View {
         ZStack {
             Rectangle()
                 .fill(.clear)
                 .contentShape(.rect)
+            ThumbHint(symbol: "arrow.up.and.down.and.arrow.left.and.right")
+                .position(rest)
+                .opacity(touch == nil ? 1 : 0)
             JoystickRing(origin: touch?.origin.cgPoint ?? rest, knob: touch?.knob, isActive: touch != nil, tint: tint,
-                         travel: CGFloat(DuelStick.travel), idle: everTouched ? .hidden : .faint)
+                         travel: CGFloat(DuelStick.travel), idle: .hidden)
         }
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -47,10 +49,7 @@ struct DuelMoveStick: View {
                     state = (state ?? DuelMoveTouch(origin: Vec2(drag.startLocation), location: point)).moved(to: point)
                 }
         )
-        .onChange(of: touch) { _, now in
-            if now != nil && !everTouched { everTouched = true }
-            onChange(now)
-        }
+        .onChange(of: touch) { _, now in onChange(now) }
         .accessibilityElement()
         .accessibilityLabel(Text("Move stick"))
         .accessibilityHint(Text("Drag left or right to run, push up to jump, push down to drop through a ledge"))
@@ -86,7 +85,7 @@ struct DuelAimPad: View {
                         .position(touch.origin.cgPoint)
                 }
             } else {
-                AimRest(color: AppTheme.Ink.secondary)
+                ThumbHint(symbol: "scope")
                     .position(rest)
             }
         }
@@ -106,23 +105,24 @@ struct DuelAimPad: View {
     }
 }
 
-/// The aim pad at rest: a faint ring the size of the stick with a scope in it, so the right thumb has a place.
-private struct AimRest: View {
-    let color: Color
+/// A floating stick at rest: a small faint disc low in the corner with the stick's symbol, so each thumb has a
+/// place to go without a big ring sitting over the play area. The full ring appears where the thumb lands.
+private struct ThumbHint: View {
+    let symbol: String
 
     var body: some View {
-        let ring = CGFloat(DuelStick.travel) * 2 + 28
+        let size = CGFloat(DuelControlsLayout.hintSize)
         ZStack {
             Circle()
-                .fill(AppTheme.Surface.card.opacity(0.2))
-                .overlay { Circle().strokeBorder(KitchenPalette.chalk.color.opacity(0.9), lineWidth: 2.5) }
-                .overlay { Circle().strokeBorder(AppTheme.Shadow.warm.opacity(0.22), lineWidth: 1).padding(2.5) }
-            Image(systemName: "scope")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(color)
+                .fill(AppTheme.Surface.card.opacity(0.55))
+                .overlay { Circle().strokeBorder(KitchenPalette.chalk.color.opacity(0.9), lineWidth: 1.5) }
+                .overlay { Circle().strokeBorder(AppTheme.Shadow.warm.opacity(0.2), lineWidth: 1).padding(1.5) }
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(AppTheme.Ink.secondary)
         }
-        .frame(width: ring, height: ring)
-        .opacity(0.3)
+        .frame(width: size, height: size)
+        .opacity(0.45)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -202,7 +202,7 @@ struct DuelRollButton: View {
     }
 }
 
-/// Jump (only with the Jump button switch on): a 72 pt cream disc above Roll. Jumps the moment the finger comes
+/// Jump (only with the Jump button switch on): a 56 pt cream disc straight above Roll. Jumps the moment the finger comes
 /// down; holding it jumps higher.
 struct DuelJumpButton: View {
     let isEnabled: Bool

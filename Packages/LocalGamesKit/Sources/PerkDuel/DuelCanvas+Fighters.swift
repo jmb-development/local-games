@@ -292,7 +292,8 @@ extension DuelRenderer {
     // MARK: Labels (layer 11, screen points)
 
     /// Health bars under every figure, my ammo pips and roll ring, rivals' reload arcs and name tags, and the
-    /// chevron over my figure for the first seconds of a round. In points so they stay crisp at every zoom.
+    /// chevron over my figure for the first seconds of a round. In points so they stay crisp at every zoom. What
+    /// sits over a head flips under the health bar when it would reach the top HUD band (`DuelLabelLayout`).
     func drawLabels(_ ctx: inout GraphicsContext, _ s: DuelScene, me: PlayerID) {
         let phase = s.view.phase
         guard phase == .combat || phase == .countdown || phase == .roundOver else { return }
@@ -301,22 +302,38 @@ extension DuelRenderer {
             guard s.isVisible(f.position, margin: 30) else { continue }
             let mine = seat == s.mySeat
             let index = PlayerTint.wrappedIndex(palette(seat) ?? seat)
-            healthBar(&ctx, s, f, index: index)
+            let barBottom = healthBar(&ctx, s, f, index: index)
+            var below = barBottom + DuelLabelLayout.gap
             let headTop = s.toScreen(f.position - Vec2(0, PerkDuel.Tuning.bodyHalf.y + DuelSizes.pipLift))
             if mine {
-                ammoPips(&ctx, s, f, at: headTop, index: index)
+                let d = max(DuelSizes.pip * s.scale, DuelSizes.pipMinimum)
+                let pips = DuelLabelLayout.top(height: d, above: headTop.y, below: below, screen: s.screen, safe: s.safe)
+                ammoPips(&ctx, s, f, at: CGPoint(x: headTop.x, y: pips.y + d), index: index)
+                if pips.flipped { below = pips.y + d + DuelLabelLayout.gap }
                 rollRing(&ctx, s, f, index: index)
-                if s.now - roundStart < DuelMotion.chevronTime { chevron(&ctx, s, at: headTop, index: index) }
+                if s.now - roundStart < DuelMotion.chevronTime {
+                    let above = pips.flipped ? headTop.y : pips.y - 4
+                    let spot = DuelLabelLayout.top(height: 12, above: above, below: below, screen: s.screen, safe: s.safe)
+                    chevron(&ctx, s, at: CGPoint(x: headTop.x, y: spot.y + 12), up: spot.flipped, index: index)
+                }
             } else {
-                if let reload = f.reload { reloadArc(&ctx, at: headTop, progress: reload, index: index) }
+                if let reload = f.reload {
+                    let arc = DuelLabelLayout.top(height: 10, above: headTop.y + 2, below: below, screen: s.screen, safe: s.safe)
+                    reloadArc(&ctx, at: CGPoint(x: headTop.x, y: arc.y + 8), progress: reload, index: index)
+                    if arc.flipped { below = arc.y + 10 + DuelLabelLayout.gap }
+                }
                 if !f.id.rawValue.isEmpty, let tag = ctx.resolveSymbol(id: DuelSymbol.name(f.id)) {
-                    ctx.draw(tag, at: CGPoint(x: headTop.x, y: headTop.y - 6), anchor: .bottom)
+                    let h = Double(tag.size.height)
+                    let spot = DuelLabelLayout.top(height: h, above: headTop.y - 6, below: below, screen: s.screen, safe: s.safe)
+                    ctx.draw(tag, at: CGPoint(x: headTop.x, y: spot.y), anchor: .top)
                 }
             }
         }
     }
 
-    func healthBar(_ ctx: inout GraphicsContext, _ s: DuelScene, _ f: PerkDuel.FighterView, index: Int) {
+    /// Draws the health bar under the feet and returns its bottom edge (screen y).
+    @discardableResult
+    func healthBar(_ ctx: inout GraphicsContext, _ s: DuelScene, _ f: PerkDuel.FighterView, index: Int) -> Double {
         let size = DuelSizes.healthBarSize(scale: s.scale)
         let centre = s.toScreen(f.feet + Vec2(0, DuelSizes.healthBarGap + DuelSizes.healthBar.y / 2))
         let rect = CGRect(x: centre.x - size.x / 2, y: centre.y - size.y / 2, width: size.x, height: size.y)
@@ -340,6 +357,7 @@ extension DuelRenderer {
         }
         ctx.stroke(Path(roundedRect: rect.insetBy(dx: -1, dy: -1), cornerRadius: r + 1), with: .color(DuelInk.ink.opacity(0.35)),
                    lineWidth: 0.75)
+        return Double(rect.maxY) + 1
     }
 
     /// My peas as a row of pips over my head; while reloading they refill left to right. Above eight: a short
@@ -404,16 +422,18 @@ extension DuelRenderer {
         ctx.stroke(shape, with: .color(DuelInk.deep[index]), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
     }
 
-    /// "This one is you": a chevron over my figure at the start of a round, bobbing gently.
-    func chevron(_ ctx: inout GraphicsContext, _ s: DuelScene, at top: CGPoint, index: Int) {
+    /// "This one is you": a chevron over my figure at the start of a round, bobbing gently; under it, pointing up,
+    /// when the figure is too near the top HUD band. `bottom` is the bottom of its 12 pt tall slot.
+    func chevron(_ ctx: inout GraphicsContext, _ s: DuelScene, at bottom: CGPoint, up: Bool, index: Int) {
         let age = s.now - roundStart
         let fade = min(1, (DuelMotion.chevronTime - age) / 0.4)
         let bob = s.reduceMotion ? 0 : sin(age * 5) * 2
-        let y = top.y - 16 + bob
+        let mid = bottom.y - 6 + bob * (up ? -1 : 1)
+        let tip = up ? -3.5 : 3.5
         var p = Path()
-        p.move(to: CGPoint(x: top.x - 7, y: y - 5))
-        p.addLine(to: CGPoint(x: top.x, y: y + 2))
-        p.addLine(to: CGPoint(x: top.x + 7, y: y - 5))
+        p.move(to: CGPoint(x: bottom.x - 7, y: mid - tip))
+        p.addLine(to: CGPoint(x: bottom.x, y: mid + tip))
+        p.addLine(to: CGPoint(x: bottom.x + 7, y: mid - tip))
         var c = ctx
         c.opacity *= max(fade, 0)
         c.stroke(p, with: .color(DuelInk.chalk), style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))

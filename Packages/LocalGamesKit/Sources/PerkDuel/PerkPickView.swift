@@ -322,7 +322,8 @@ struct PerkPickPanel: View {
 
     /// Landscape (the game's orientation): header row (title, my build, timer), then the offer as side-by-side
     /// tiles. Height on the smallest phone, 375 pt: the overlay leaves about 327 pt; padding 24, header about 58,
-    /// spacing 8, so the tiles get about 237 pt, enough for a three-line blurb, a downside and the two foot lines.
+    /// spacing 8, so the tiles may take up to about 237 pt. A typical tile needs about 150 pt (padding 24, disc row
+    /// 36, title 22, a two-line blurb 36, slots 18, gaps 6 x 4), so the panel is about 250 pt tall and centred.
     private var wide: some View {
         let owned = view.fighter(me)?.perks ?? []
         return VStack(spacing: 8) {
@@ -344,18 +345,27 @@ struct PerkPickPanel: View {
                     .frame(maxWidth: .infinity)
                 timer
             }
-            HStack(alignment: .top, spacing: AppTheme.Spacing.xs) {
-                ForEach(Array(offer.enumerated()), id: \.element) { index, perk in
-                    button(perk, owned: owned, vertical: true)
-                        .dealtIn(index)
-                }
+            // The cards are as tall as the fullest one and no taller, so the text fills them; all three share that
+            // height so their foot lines line up. Only when that does not fit the short screen do they take the
+            // height left and let the text shrink a little.
+            ViewThatFits(in: .vertical) {
+                cardRow(owned).fixedSize(horizontal: false, vertical: true)
+                cardRow(owned)
             }
-            .frame(maxHeight: .infinity)
         }
         .padding(AppTheme.Spacing.s)
         .frame(maxWidth: 760)
         .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
         .padding(.horizontal, AppTheme.Spacing.s)
+    }
+
+    private func cardRow(_ owned: [PerkDuel.Perk]) -> some View {
+        HStack(alignment: .top, spacing: AppTheme.Spacing.xs) {
+            ForEach(Array(offer.enumerated()), id: \.element) { index, perk in
+                button(perk, owned: owned, vertical: true)
+                    .dealtIn(index)
+            }
+        }
     }
 
     private func button(_ perk: PerkDuel.Perk, owned: [PerkDuel.Perk], vertical: Bool) -> some View {

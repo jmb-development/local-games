@@ -107,10 +107,14 @@ struct DuelScoreBar: View, Equatable {
                 .monospacedDigit()
                 .foregroundStyle(AppTheme.Ink.primary)
                 .contentTransition(.numericText(countsDown: true))
+                .fixedSize()
         }
         .padding(.horizontal, AppTheme.Spacing.xs)
         .frame(height: 26)
         .background(AppTheme.Surface.oat, in: .capsule)
+        // Never squeezed: a two-digit count was cut to "..." when the capsule was at its 240 pt limit.
+        .fixedSize()
+        .layoutPriority(1)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(clock.boiling ? "\(clock.seconds) seconds left in the round"
                                                : "The kettle boils in \(clock.seconds) seconds"))
@@ -193,8 +197,9 @@ struct DuelToggles: View {
     }
 }
 
-/// A short line under the score capsule for a moment (the kettle starting, being knocked out). Never kept on
-/// screen: below the 52 pt top band it could sit over a figure.
+/// A short line under the score capsule for a moment (the kettle starting, being knocked out), in its own 24 pt
+/// slot (`DuelControlsLayout.notice`), so it never covers the capsule. Never kept on screen: below the 52 pt top
+/// band it could sit over a figure.
 struct DuelNotice: View {
     let text: String
     let symbol: String
@@ -203,15 +208,19 @@ struct DuelNotice: View {
     var body: some View {
         Label {
             Text(text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         } icon: {
             Image(systemName: symbol)
                 .foregroundStyle(urgent ? AppTheme.Accent.tomato : AppTheme.Ink.secondary)
         }
-        .textRole(.chip)
+        .font(.caption.weight(.semibold))
+        .fontDesign(.rounded)
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.s)
-        .padding(.vertical, AppTheme.Spacing.xxs + 1)
+        .frame(height: CGFloat(DuelControlsLayout.noticeSize.y))
         .hudSolid()
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

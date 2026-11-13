@@ -31,27 +31,52 @@ final class PerkDuelCameraTests: XCTestCase {
         XCTAssertTrue(placed.valid)
         XCTAssertEqual(placed.camera.scale, 1.5, accuracy: 1e-9)
         XCTAssertEqual(PerkDuel.Tuning.bodyHalf.y * 2 * placed.camera.scale, 42, accuracy: 1e-9)
-        // Centred, the right figure would touch the right thumb corner; the box moves up above the thumbs.
-        XCTAssertEqual(placed.position / 3, 1, "bottom edge above the thumbs")
+        // Centred, the right figure (box 36 x 51 pt at this zoom) overlaps the right thumb corner (x >= 477,
+        // y >= 225): the camera lifts the pair just clear of it, not to a fixed line.
+        let centred = DuelCamera(center: box.center, scale: 1.5)
+        XCTAssertFalse(DuelCamera.isClear(points: points, camera: centred, screen: small, safe: ScreenInsets()))
+        XCTAssertEqual(placed.position, 1)
+        let right = placed.camera.toScreen(points[1], screen: small, safe: ScreenInsets())
+        let half = DuelCamera.halfBox(scale: 1.5)
+        XCTAssertEqual(half.y, 25.5, accuracy: 1e-9)
+        XCTAssertTrue(abs(right.y + half.y - 224) < 1e-6 || abs(right.x + half.x - 476) < 1e-6, "\(right)")
     }
 
-    func testOppositeEndsOfTheHobFitAtPointEightSevenAboveTheThumbs() {
-        // 640 u apart, 130 u apart in height, the lower one on the left.
-        let points = [Vec2(80, 336), Vec2(720, 206)]
-        let box = DuelCamera.trackedBox(points)!
-        XCTAssertEqual(box.width, 732, accuracy: 1e-9)
-        XCTAssertEqual(box.height, 212, accuracy: 1e-9)
+    func testAFigureIs32PointsTallWhileTheBoxFits() {
+        // 32 pt at 32 / 28 = 1.143 pt per unit: a padded box up to 556 x 269 u on 667 x 375 (frame 635 x 307).
+        let comfortable = DuelCamera.comfortableFigure / (PerkDuel.Tuning.bodyHalf.y * 2)
+        XCTAssertEqual(comfortable, 1.1428, accuracy: 0.0001)
+        XCTAssertEqual(635 / comfortable, 555.6, accuracy: 0.1)
+        XCTAssertEqual(307 / comfortable, 268.6, accuracy: 0.1)
+        // Two fighters 460 u apart on one level, both clear of the thumbs: at least 32 pt.
+        let points = [Vec2(150, 300), Vec2(610, 300)]
         let placed = DuelCamera.place(points: points, screen: small, safe: ScreenInsets())
         XCTAssertTrue(placed.valid)
-        XCTAssertEqual(placed.camera.scale, 635.0 / 732.0, accuracy: 1e-9)
-        XCTAssertEqual(placed.camera.scale, 0.867, accuracy: 0.001)
-        XCTAssertEqual(28 * placed.camera.scale, 24.3, accuracy: 0.1)
-        // Centred, the lower figure sits in the left thumb corner, so the search lifts the box.
-        let centred = DuelCamera(center: box.center, scale: placed.camera.scale)
-        XCTAssertFalse(DuelCamera.isClear(points: points, camera: centred, screen: small, safe: ScreenInsets()))
-        XCTAssertEqual(placed.position, 3, "x centred, bottom edge above the thumbs")
-        let bottom = placed.camera.toScreen(box.max, screen: small, safe: ScreenInsets()).y
-        XCTAssertEqual(bottom, 221, accuracy: 1e-6)
+        XCTAssertGreaterThanOrEqual(placed.camera.scale * 28, 32 - 1e-9)
+    }
+
+    func testHobPlayAreaKeepsTheOvenOffScreen() {
+        // The Hob's standing surfaces run x 4...740 and y 146...350, so its play area is x -36...780, y 26...396.
+        let map = MapBuild.cached(.hob, mirror: false)
+        let area = DuelCamera.playArea(map)
+        XCTAssertEqual(area, AABB(min: Vec2(-36, 26), max: Vec2(780, 396)))
+        // Fighters on the rail and the hood lip: framed at full zoom, and the screen stops 46 u under the cooker
+        // top (it shows 375 / 1.5 = 250 u: 146 - 66 ... 396).
+        let up = [Vec2(360, 208), Vec2(460, 132)]
+        let placed = DuelCamera.place(points: up, screen: small, safe: ScreenInsets(), bounds: area)
+        XCTAssertTrue(placed.valid)
+        XCTAssertEqual(placed.camera.scale, 1.5, accuracy: 1e-9)
+        let seen = placed.camera.visibleWorld(screen: small, safe: ScreenInsets())
+        XCTAssertLessThanOrEqual(seen.max.y, area.max.y + 1e-6)
+        XCTAssertLessThanOrEqual(seen.min.y, 132 - 14)
+        // One on the cooker top in the middle and one on the hood: the cooker top stays near the bottom of the
+        // screen, not a third of the way down.
+        let spread = [Vec2(420, 336), Vec2(400, 132)]
+        let p2 = DuelCamera.place(points: spread, screen: small, safe: ScreenInsets(), bounds: area)
+        XCTAssertTrue(p2.valid)
+        let floorY = p2.camera.toScreen(Vec2(420, 350), screen: small, safe: ScreenInsets()).y
+        XCTAssertGreaterThan(floorY, 300, "the cooker top is drawn at y \(floorY) of 375")
+        XCTAssertGreaterThanOrEqual(p2.camera.scale * 28, 24)
     }
 
     func testWidestZoomMakesAFigureFourteenPointsTall() {
@@ -95,7 +120,8 @@ final class PerkDuelCameraTests: XCTestCase {
                         points.append(Vec2(foot.x, foot.y - PerkDuel.Tuning.bodyHalf.y - air))
                     }
                     for screen in screens {
-                        let placed = DuelCamera.place(points: points, screen: screen.size, safe: screen.safe)
+                        let placed = DuelCamera.place(points: points, screen: screen.size, safe: screen.safe,
+                                                        bounds: DuelCamera.playArea(map))
                         let minS = DuelCamera.minScale(screenHeight: screen.size.y)
                         let maxS = DuelCamera.maxScale(screenHeight: screen.size.y)
                         XCTAssertGreaterThanOrEqual(placed.camera.scale, minS - 1e-9)
@@ -125,6 +151,79 @@ final class PerkDuelCameraTests: XCTestCase {
         XCTAssertGreaterThan(Double(valid) / Double(tried), 0.97, "share of placements clear of the thumbs")
         for (name, tally) in worst.sorted(by: { $0.key < $1.key }) where tally.valid < tally.tried {
             print("camera: \(name): \(tally.tried - tally.valid) of \(tally.tried) not clear of the thumbs")
+        }
+    }
+
+    /// A two-player round's first view on every map: full figures (32 pt or more on the small phone) and the lowest
+    /// counter near the bottom of the screen, not a band of cupboard or oven under it. Before the start spots moved
+    /// the table, pantry, rack and hob opened with 103 to 130 u of the screen under the lowest counter.
+    func testRoundStartsShowTheKitchenNotWhatIsUnderIt() {
+        let phones: [(name: String, size: Vec2, safe: ScreenInsets)] = [
+            ("667x375", Vec2(667, 375), ScreenInsets()),
+            ("852x393", Vec2(852, 393), ScreenInsets(top: 0, leading: 59, bottom: 21, trailing: 59)),
+        ]
+        for id in MapID.allCases where id != .practice {
+            for mirror in [false, true] {
+                let map = MapBuild.cached(id, mirror: mirror)
+                let area = DuelCamera.playArea(map)
+                let points = map.spawns.prefix(2).map { $0 - Vec2(0, PerkDuel.Tuning.bodyHalf.y) }
+                let lowest = map.standables.map { max($0.a.y, $0.b.y) }.max()!
+                for phone in phones {
+                    let placed = DuelCamera.place(points: Array(points), screen: phone.size, safe: phone.safe, bounds: area)
+                    let label = "\(id)\(mirror ? " mirrored" : "") \(phone.name)"
+                    XCTAssertTrue(placed.valid, label)
+                    XCTAssertGreaterThanOrEqual(placed.camera.scale * 28, 32, label)
+                    let seen = placed.camera.visibleWorld(screen: phone.size, safe: phone.safe)
+                    XCTAssertLessThanOrEqual(seen.max.y - lowest, 70, label)
+                    XCTAssertGreaterThanOrEqual(seen.max.y, lowest + 8, "\(label): the lowest counter is on screen")
+                }
+            }
+        }
+    }
+
+    /// On every map, fighters close enough for 32 pt figures get them, and while the camera is where it wants to be
+    /// it shows no more than the play area's margin under the lowest counter.
+    func testEveryMapFramesItsPlayArea() {
+        var rng = SplitMix(seed: 11)
+        let phones: [(name: String, size: Vec2, safe: ScreenInsets)] = [
+            ("667x375", Vec2(667, 375), ScreenInsets()),
+            ("852x393", Vec2(852, 393), ScreenInsets(top: 0, leading: 59, bottom: 21, trailing: 59)),
+        ]
+        for id in MapID.allCases where id != .practice {
+            for mirror in [false, true] {
+                let map = MapBuild.cached(id, mirror: mirror)
+                let area = DuelCamera.playArea(map)
+                var close = 0, closeBig = 0, free = 0
+                for _ in 0..<400 {
+                    var points: [Vec2] = []
+                    for _ in 0..<2 {
+                        let s = map.standables[Int(rng.next() * Double(map.standables.count)) % map.standables.count]
+                        let foot = s.a + (s.b - s.a) * rng.next()
+                        points.append(Vec2(foot.x, foot.y - PerkDuel.Tuning.bodyHalf.y))
+                    }
+                    for phone in phones {
+                        let placed = DuelCamera.place(points: points, screen: phone.size, safe: phone.safe, bounds: area)
+                        XCTAssertTrue(placed.valid, "\(id) \(phone.name) \(points)")
+                        guard placed.valid else { continue }
+                        XCTAssertTrue(DuelCamera.isClear(points: points, camera: placed.camera, screen: phone.size, safe: phone.safe))
+                        let seen = placed.camera.visibleWorld(screen: phone.size, safe: phone.safe)
+                        if placed.position == 0 {
+                            free += 1
+                            // Wanted spot: no more than the margin under the lowest counter, unless a fighter needs it.
+                            let lowest = points.map(\.y).max()! + DuelCamera.halfBox(scale: placed.camera.scale).y / placed.camera.scale
+                            XCTAssertLessThanOrEqual(seen.max.y, max(area.max.y, lowest + 60) + 1e-6, "\(id) \(phone.name) \(points)")
+                        }
+                        // Close enough for 32 pt on the small phone: a box of at most 556 x 269 u.
+                        let dx = abs(points[0].x - points[1].x), dy = abs(points[0].y - points[1].y)
+                        if phone.name == "667x375", dx + 2 * DuelCamera.padSide <= 520, dy + DuelCamera.padAbove + DuelCamera.padBelow <= 250 {
+                            close += 1
+                            if placed.camera.scale * 28 >= DuelCamera.comfortableFigure - 1e-9 { closeBig += 1 }
+                        }
+                    }
+                }
+                print("camera: \(id)\(mirror ? " mirrored" : ""): \(closeBig) of \(close) close pairs at 32 pt or more, \(free) placements unmoved")
+                XCTAssertGreaterThanOrEqual(Double(closeBig), 0.97 * Double(close), "\(id) mirror \(mirror)")
+            }
         }
     }
 

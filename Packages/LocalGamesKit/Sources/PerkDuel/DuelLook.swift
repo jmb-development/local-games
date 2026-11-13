@@ -357,3 +357,27 @@ public enum DuelSizes {
     /// Notches on a health bar, one per 25 health (not at the ends).
     public static func healthNotches(maxHP: Int) -> Int { max(0, (max(maxHP, 0) - 1) / 25) }
 }
+
+/// Where the labels round a figure go on screen (points). Ammo pips, a rival's reload arc and name tag and my
+/// round-start chevron sit over the head; when that would put them in the top HUD band (the chrome buttons, the
+/// score and the toggles, all inside the top 48 pt under the safe edge) they flip under the figure's health bar.
+///
+/// Why it happens: the camera keeps a figure's centre at least 52 + 25 pt under the safe top (the frame's top inset
+/// and half its box at full zoom), so its head top is at 77 - 14 x 1.5 - 8 x 1.5 = 44 pt, and a name tag 6 pt
+/// over that reaches 23 pt: under the close and more buttons.
+public enum DuelLabelLayout {
+    /// Labels stay this far under the safe top (the HUD band, `DuelControlsLayout.topBand`).
+    public static let topBand: Double = 52
+    /// Gap between the health bar and a label flipped under it, points.
+    public static let gap: Double = 3
+
+    /// The top y of a label block `height` tall: with its bottom on `above` when its top is then clear of the HUD
+    /// band, otherwise starting at `below` (under the figure); kept above the screen's bottom safe edge.
+    public static func top(height: Double, above: Double, below: Double, screen: Vec2, safe: ScreenInsets) -> (y: Double, flipped: Bool) {
+        let h = height.isFinite ? max(height, 0) : 0
+        let limit = safe.top + topBand
+        if above - h >= limit { return (above - h, false) }
+        let floor = screen.y - safe.bottom - 2
+        return (min(below, floor - h), true)
+    }
+}

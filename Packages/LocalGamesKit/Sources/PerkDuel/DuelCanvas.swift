@@ -161,6 +161,8 @@ final class DuelRenderer {
     var camera: DuelCamera?
     var lastTime: Double?
     var points: [Vec2] = []
+    /// The current map's play area (`DuelCamera.playArea`), worked out once per map.
+    var playArea: AABB?
 
     // Round and map.
     var round = -1
@@ -245,7 +247,8 @@ final class DuelRenderer {
         for f in view.fighters where f.alive && !map.hasFallen(pos: f.position) { points.append(f.position) }
         if let arc = frame.aimArc, !arc.isEmpty { points.append(arc[min(7, arc.count - 1)]) }
         if points.isEmpty { for s in map.spawns { points.append(s - Vec2(0, PerkDuel.Tuning.bodyHalf.y)) } }
-        let target = DuelCamera.solve(points: points, screen: screen, safe: safe)
+        if playArea == nil { playArea = DuelCamera.playArea(map) }
+        let target = DuelCamera.solve(points: points, screen: screen, safe: safe, bounds: playArea)
         let urgent = camera.map { DuelCamera.losesPoint(points, camera: $0, screen: screen, safe: safe) } ?? false
         let cam = DuelCamera.eased(from: cut ? nil : camera, to: target, dt: dt, reduceMotion: reduceMotion, urgent: urgent)
         camera = cam
@@ -293,6 +296,7 @@ final class DuelRenderer {
         mirror = view.mirror
         roundStart = now
         camera = nil
+        playArea = nil
         for i in 0..<DuelRenderer.seats {
             wasGrounded[i] = true
             landAt[i] = -10
