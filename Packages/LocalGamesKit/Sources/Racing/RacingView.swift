@@ -110,6 +110,8 @@ struct RacingView: View {
                              driftTier: myCar.flatMap { $0.kart.driftSide != 0 ? $0.kart.driftTier : nil },
                              halvesBraking: halvesOut.brake, coaching: countingDown,
                              onUseItem: useItem)
+                    // Redrawn only when something it shows changes, not on every snapshot.
+                    .equatable()
                     .transition(.opacity)
             }
         }

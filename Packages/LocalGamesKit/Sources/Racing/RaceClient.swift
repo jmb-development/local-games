@@ -10,12 +10,26 @@ public enum RaceInterpolation {
 
     public static func interpolate(_ a: Racing.PublicView, _ b: Racing.PublicView, _ t: Double) -> Racing.PublicView {
         var out = b
+        // Seconds of host time between the two snapshots (usually one step).
+        let span = Double(max(b.tick - a.tick, 1)) * Racing.dt
         out.cars = b.cars.map { cb in
             guard let ca = a.cars.first(where: { $0.id == cb.id }),
                   ca.position.distance(to: cb.position) < teleportDistance else { return cb }
             var c = cb
-            c.x = Easing.lerp(ca.x, cb.x, t)
-            c.y = Easing.lerp(ca.y, cb.y, t)
+            // Along a curve that keeps each kart's motion smooth from one snapshot pair to the next (straight
+            // lines turned every 33 ms, a judder right beside my kart); straight when a knock or a wall makes the
+            // curve unreliable (`RaceCurve`).
+            // Each end's tangent: the move into that snapshot (along its heading at its speed), turned by the
+            // pair's turn as `RaceCurve.nodeTangent` does.
+            let turn = AngleMath.shortestDifference(from: ca.heading, to: cb.heading)
+            let ratio = abs(ca.speed) > 1 ? cb.speed / ca.speed : 1
+            let m0 = RaceCurve.nodeTangent(chord: RaceCurve.tangent(heading: ca.heading, speed: ca.speed, push: ca.kart.push, span: span),
+                                           turn: turn, speedRatio: ratio)
+            let m1 = RaceCurve.nodeTangent(chord: RaceCurve.tangent(heading: cb.heading, speed: cb.speed, push: cb.kart.push, span: span),
+                                           turn: turn, speedRatio: ratio)
+            let p = RaceCurve.point(ca.position, m0, cb.position, m1, t)
+            c.x = p.x
+            c.y = p.y
             c.heading = AngleMath.lerpAngle(ca.heading, cb.heading, t)
             c.speed = Easing.lerp(ca.speed, cb.speed, t)
             let ha = ca.kart.airHeight(), hb = cb.kart.airHeight()

@@ -26,6 +26,9 @@ struct RaceWorld3DView: View {
         RealityView { [scene] content in
             content.camera = .virtual
             scene.setUp()
+            // Build the circuit straight away when this phone already knows it, so the first frame drawn shows
+            // the track (not an empty kitchen while the first snapshot is on its way).
+            scene.prepare(client: client)
             content.add(scene.root)
             // Weak: the scene owns the subscription, so a strong capture would keep both alive after the race.
             // Driven by RealityKit's own render loop (never a SwiftUI timer), and paced by its frame interval so
@@ -63,17 +66,24 @@ final class Race3DScene {
     static let speedFOV: Float = 10
     /// Sideways (the race is held landscape): a little lower and further back, looking further up the road, with a
     /// wider view, so the wide screen shows the bends coming and my kart sits in the lower middle, between thumbs.
+    ///
+    /// Framing, on an 852 x 393 pt landscape phone: the horizontal FOV of 84 gives a vertical one of
+    /// 2 atan(tan 42 x 393 / 852) = 45 degrees; the camera looks 11.7 degrees down (38 up, 74 + 90 = 164 to its
+    /// target). My kart, 74 ahead and 38 below, sits 27 degrees down: 15 below the middle of the view, about 70%
+    /// of the way down the screen, its 19-wide wheel track about 120 pt across (473 pt per unit-at-distance-1 / 78
+    /// units). A spice jar 41 tall beside the rail 160 to the side passes at the screen's edge; the whisk's wires
+    /// (154 high) clear the top of the view until they are about 600 away.
     static let wideCameraBack: Float = 74
     static let wideCameraHeight: Float = 38
     static let wideLookAhead: Float = 90
     static let wideBaseFOV: Float = 84
     static let wideSpeedFOV: Float = 8
 
-    // Layer heights, far enough apart to avoid z-fighting at a distance.
-    private static let kerbY: Float = 0.3
-    private static let roadY: Float = 0.6
-    private static let paintY: Float = 0.9
-    private static let padY: Float = 1.2
+    /// The toy track's deck top above the cloth (`RaceTrackShape.deckTop`): the road, its pads, boxes and set
+    /// pieces all sit on it.
+    static let deckTop = Float(RaceTrackShape.deckTop)
+    private static let paintY: Float = deckTop + 0.15
+    private static let padY: Float = deckTop + 0.25
 
     /// Most marbles and flying items drawn at once (the host never has more marbles than this).
     private static let poolSize = 8
@@ -98,31 +108,54 @@ final class Race3DScene {
     var isWide = false
     /// Sum of RealityKit's frame intervals: the display's own clock, for `RaceClient.frame(wall:displayTime:)`.
     var displayTime: Double = 0
+    /// `displayTime` at the last update (for the springs and particles, which step by real frame time).
+    private var lastUpdate: Double?
 
     private lazy var camera = PerspectiveCamera()
-    /// The sky dome of the circuit on show (rebuilt with the circuit, in its warmed sky colours).
+    /// Where the camera was last frame (for culling effects and sizing name signs).
+    private var eye: SIMD3<Float> = .zero
+    /// The sky dome of the circuit on show (rebuilt with the circuit).
     private var sky: Entity?
     private var isSetUp = false
     private var trackEntity: Entity?
     /// `RaceCircuit.key` of the circuit built (a different layout of the same track id is rebuilt too).
     private var builtCircuit: Int?
+    /// The built circuit's centreline frame (rights, berms, hills) for placing karts on the track's surface.
+    private var shape: RaceTrackPieces.Frame?
+    /// Scenery still to build for the current circuit, one stage per frame (the countdown hides it), so building
+    /// a circuit never stalls a single frame for long.
+    private var pending: [@MainActor () -> Void] = []
     private var cars: [PlayerID: CarRig] = [:]
-    /// Per kart: the centreline segment it was nearest last frame (for finding the road's height under it cheaply),
-    /// and where and how high it was drawn (for tilting its nose up and down hills and jumps).
-    private var roadHints: [PlayerID: Int] = [:]
-    private var lastDrawn: [PlayerID: (position: Vec2, height: Double, pitch: Float)] = [:]
+    private var motions: [PlayerID: CarMotion] = [:]
     private var boxes: [Entity] = []
     /// Each box's resting height (the road's height under it on a hill).
     private var boxBase: [Float] = []
     private var marbles: [Entity] = []
     private var corks: [Entity] = []
     private var syrups: [SyrupRig] = []
+    private var lamps: [(off: Entity, red: Entity, green: Entity)] = []
+    private var lampState = -1
+    private var steams: [RaceTrackside.Steam] = []
+    private var crumbs: [Crumb] = []
+    private var crumbEntities: [Entity] = []
+    private var nextCrumb = 0
+    private var marks: [Entity] = []
+    private var nextMark = 0
+    private var noise: UInt32 = 0x9E37_79B9
 
     /// A falling Syrup Storm: the drop and its shrinking warning ring.
     private struct SyrupRig {
         let root: Entity
         let drop: Entity
         let ring: Entity
+    }
+
+    /// A crumb kicked up from a wheel.
+    private struct Crumb {
+        var position: SIMD3<Float> = .zero
+        var velocity: SIMD3<Float> = .zero
+        var floor: Float = 0
+        var life: Float = 0
     }
 
     /// What a kart's name sign shows; it is redrawn only when this changes.
@@ -146,14 +179,19 @@ final class Race3DScene {
         let root: Entity
         /// Turned a little more for a drift's nose-in and a spin-out's twirl (purely visual).
         let chassis: Entity
-        let flame: Entity
-        let rocketFlame: Entity
+        /// The kart model and its moving parts.
+        let kart: KartModel.Rig
+        /// Boost flames (one per exhaust) and the rocket's longer ones.
+        let flames: [Entity]
+        let rocketFlames: [Entity]
         /// Drift sparks for each charge tier (0 = charging).
         let sparks: [Entity]
         let shield: Entity
         let syrup: Entity
-        /// The soft contact shadow, kept on the road under the kart when it leaves the ground.
+        /// The soft contact shadow (stretched along the kart by its holder), kept on the road under the kart when
+        /// it leaves the ground.
         let contact: Entity
+        let contactHolder: Entity
         /// The parts it was built from and the colour it was painted (a kart rebuilt between races, or built
         /// before its driver's colour arrived, is remade).
         let build: KartBuild
@@ -161,13 +199,39 @@ final class Race3DScene {
         /// The avatar-and-name sign above another player's kart (always facing the camera).
         var badge: ModelEntity?
         var badgeLook: BadgeLook?
+        var badgeScale: Float = 1
+    }
+
+    /// Per-kart drawing state carried from frame to frame.
+    private struct CarMotion {
+        var motion = KartMotion()
+        /// The centreline segment it was nearest last frame (for finding the road under it cheaply).
+        var hint: Int?
+        /// Where and how high it was drawn, and its nose tilt (for pitching up and down hills and jumps).
+        var last: (position: Vec2, height: Double, pitch: Float)?
+        /// Its sideways tilt on a banked lip (eased).
+        var tilt: Float = 0
+        var wobble = 0
+        /// The last tyre-mark points of its two rear wheels while drifting.
+        var markFrom: [SIMD3<Float>]?
+        var crumbClock: Double = 0
+    }
+
+    /// What is under a kart.
+    private struct Ground {
+        /// Hills and ramps (heights the physics knows).
+        var ground: Double
+        /// The toy track's surface: the deck, a lip, the step off the slab or the cloth.
+        var surface: Double
+        /// The sideways tilt the surface gives (radians about `tangent`).
+        var tilt: Float
+        var tangent: SIMD3<Float>
+        /// Signed offset from the centreline.
+        var lateral: Double
     }
 
     /// Free on purpose (see `RaceWorld3DView.scene`); `setUp()` does the real work.
     init() {}
-
-    /// Sky dome radius (inside the camera's far plane) and the ground's half size.
-    private static let skyRadius: Float = 8000
 
     /// The kitchen light: fixed in the world (a chase camera turns all the time, and shadows swinging round the
     /// karts on every bend would read as the sun moving), from about where the old sun stood, the key 45 degrees up.
@@ -175,8 +239,8 @@ final class Race3DScene {
     /// Shadow range around the camera, like the old sun's 600.
     private static let shadowSpan: Float = 460
 
-    /// Adds the camera, the kitchen lighting rig and the item pools. Runs once, from the `RealityView` make
-    /// closure. The sky comes with the first circuit.
+    /// Adds the camera, the kitchen lighting rig and the item and effect pools. Runs once, from the `RealityView`
+    /// make closure. The sky comes with the first circuit.
     func setUp() {
         guard !isSetUp else { return }
         isSetUp = true
@@ -223,33 +287,62 @@ final class Race3DScene {
             root.addChild(syrup)
             syrups.append(SyrupRig(root: syrup, drop: drop, ring: ring))
         }
+
+        // Crumbs kicked up by wheels (fewer on lower tiers), and tyre marks laid in drifts (only where the tier
+        // draws see-through surfaces). Fixed pools, recycled: nothing is made per frame.
+        let profile = GraphicsSettings.profile
+        var crumbBatch = RaceBatch()
+        crumbBatch.add("crumb", KitchenMaterial.matteFood(KitchenPalette.crust)) {
+            $0.box([2.2, 1.4, 1.8], corner: 0.5, segments: 1)
+        }
+        let crumbProto = crumbBatch.entity(name: "crumb")
+        for _ in 0..<profile.particles(28) {
+            let crumb = crumbProto.clone(recursive: true)
+            crumb.isEnabled = false
+            root.addChild(crumb)
+            crumbEntities.append(crumb)
+            crumbs.append(Crumb())
+        }
+        if profile.transparency {
+            let markMesh = MeshResource.generatePlane(width: 1, depth: 1)
+            let markMaterial = KitchenMaterial.unlit(KitchenPalette.rubber, opacity: 0.26)
+            for _ in 0..<profile.particles(36) {
+                let mark = ModelEntity(mesh: markMesh, materials: [markMaterial])
+                mark.components.set(DynamicLightShadowComponent(castsShadow: false))
+                mark.isEnabled = false
+                root.addChild(mark)
+                marks.append(mark)
+            }
+        }
     }
 
     deinit {
         subscription?.cancel()
     }
 
+    /// Builds the circuit `client` already knows (from the make closure, before the first frame), and points the
+    /// camera down the grid, so the race screen opens on the track.
+    func prepare(client: RaceClient) {
+        guard let circuit = client.circuit, let course = client.course else { return }
+        if builtCircuit != circuit.key { build(circuit, course: course) }
+        let track = course.track
+        let anchor = track.pose(atDistance: -40)
+        let forward = Vec2(angle: anchor.heading)
+        let target = Self.world(anchor.position + forward * Double(Self.wideLookAhead), y: 4 + Self.deckTop)
+        eye = Self.world(anchor.position - forward * Double(Self.wideCameraBack), y: Self.wideCameraHeight + Self.deckTop)
+        camera.look(at: target, from: eye, relativeTo: nil)
+    }
+
     func update(frame: RaceFrame?, me: PlayerID) {
+        let dt = Float(min(max(displayTime - (lastUpdate ?? displayTime), 0), 0.1))
+        lastUpdate = displayTime
+        // One stage of scenery still to build, if any.
+        if !pending.isEmpty { pending.removeFirst()() }
         guard let frame else { return }
         let view = frame.view
         let time = view.raceTime
         if self.me != me { self.me = me }   // before any kart is made, so mine never gets a sign
-        if builtCircuit != frame.circuit.key {
-            trackEntity?.removeFromParent()
-            let entity = Self.makeTrack(frame.circuit, course: frame.course)
-            root.addChild(entity)
-            trackEntity = entity
-            boxes = Self.makeBoxes(frame.course, in: entity)
-            boxBase = frame.course.boxes.map { Float(frame.course.roadHeight(atDistance: $0.distance)) }
-            sky?.removeFromParent()
-            let dome = RaceLook.skyDome(frame.circuit.theme, radius: Self.skyRadius)
-            dome.position = Self.world(Self.centre(of: frame.course.track), y: 0)
-            root.addChild(dome)
-            sky = dome
-            builtCircuit = frame.circuit.key
-            roadHints = [:]
-            lastDrawn = [:]
-        }
+        if builtCircuit != frame.circuit.key { build(frame.circuit, course: frame.course) }
         let course = frame.course
 
         var seen = Set<PlayerID>()
@@ -263,28 +356,41 @@ final class Race3DScene {
                 cars[car.id] = nil
             }
             let rig = cars[car.id] ?? makeCar(for: car.id, build: car.kartBuild, colorIndex: colorIndex)
-            // On the road, up a hill or a spoon ramp, or flying off one.
-            let height = groundHeight(for: car.id, at: car.position, course: course) + car.height
-            rig.root.position = Self.world(car.position, y: Self.roadY + Float(height))
-            rig.root.orientation = Self.rotation(heading: car.heading)
-                * simd_quatf(angle: pitch(for: car.id, at: car.position, height: height), axis: [0, 0, 1])
+            var m = motions[car.id] ?? CarMotion()
+            // On the deck, a kerb lip or the cloth; up a hill or a spoon ramp, or flying off one.
+            let under = ground(for: car, motion: &m, course: course)
+            let height = under.ground + car.height
+            rig.root.position = Self.world(car.position, y: Float(under.surface + height))
+            m.tilt += (under.tilt - m.tilt) * min(1, dt * 12)
+            rig.root.orientation = simd_quatf(angle: m.tilt, axis: under.tangent)
+                * Self.rotation(heading: car.heading)
+                * simd_quatf(angle: pitch(&m, at: car.position, height: height), axis: [0, 0, 1])
             let opacity: Float = car.isFinished ? 0.5 : 1
             if rig.root.components[OpacityComponent.self]?.opacity != opacity {
                 rig.root.components.set(OpacityComponent(opacity: opacity))
             }
-            // The contact shadow stays on the road and spreads and fades a little as the kart leaves it.
+            // The contact shadow stays on the road and shrinks and fades as the kart leaves it (touched only while
+            // the kart is in the air or just back down, so a kart on the road costs nothing here).
             let air = Float(max(car.height, 0))
-            rig.contact.position.y = 0.2 - air
-            let spread = KitchenProps.contactShadowScale(height: air, unit: 1)
-            rig.contact.scale = [spread, 1, spread * 0.7]
+            if air > 0 || rig.contact.scale.x != 1 {
+                rig.contactHolder.position.y = 0.2 - air
+                KitchenProps.settleContactShadow(rig.contact, height: air, unit: 1)
+            }
+            let kart = car.kart
+            m.motion.advance(heading: car.heading, speed: car.speed, height: car.height, dt: Double(dt),
+                             spinning: kart.spin > 0, bumped: kart.wobble > 0 && m.wobble == 0)
+            m.wobble = kart.wobble
             Self.dress(rig, car: car, time: time)
+            Self.animate(rig, motion: m.motion, car: car, dt: dt)
+            effects(rig, &m, car: car, under: under, dt: dt)
+            motions[car.id] = m
         }
         for (id, rig) in cars where !seen.contains(id) {
             rig.root.removeFromParent()
             cars[id] = nil
-            roadHints[id] = nil
-            lastDrawn[id] = nil
+            motions[id] = nil
         }
+        updateCrumbs(dt: dt)
 
         // Item boxes spin and bob; taken ones vanish until they come back.
         for (i, box) in boxes.enumerated() {
@@ -292,7 +398,7 @@ final class Race3DScene {
             Self.setEnabled(box, present)
             guard present else { continue }
             box.orientation = simd_quatf(angle: Float(time * 1.6) + Float(i), axis: [0, 1, 0])
-            box.position.y = (i < boxBase.count ? boxBase[i] : 0) + 12 + Float(sin(time * 3 + Double(i))) * 2
+            box.position.y = (i < boxBase.count ? boxBase[i] : 0) + Self.deckTop + 12 + Float(sin(time * 3 + Double(i))) * 2
         }
         // Marbles and flying items come from fixed pools: no allocation per frame, and an entity is only switched
         // on or off when that actually changes.
@@ -300,7 +406,7 @@ final class Race3DScene {
         for (i, marble) in marbles.enumerated() {
             let on = i < traps.count
             Self.setEnabled(marble, on)
-            if on { marble.position = Self.world(traps[i].position, y: 7 + Self.roadHeight(at: traps[i].position, course)) }
+            if on { marble.position = Self.world(traps[i].position, y: 7 + Self.deckTop + Self.roadHeight(at: traps[i].position, course)) }
         }
         var corkCount = 0, syrupCount = 0
         for shot in view.shots ?? [] {
@@ -310,7 +416,7 @@ final class Race3DScene {
                 let cork = corks[corkCount]
                 corkCount += 1
                 Self.setEnabled(cork, true)
-                cork.position = Self.world(shot.position, y: Self.roadHeight(at: shot.position, course))
+                cork.position = Self.world(shot.position, y: Self.deckTop + Self.roadHeight(at: shot.position, course))
                 cork.orientation = Self.rotation(heading: shot.heading)
                     * simd_quatf(angle: Float(time * 20), axis: [1, 0, 0])
             case .syrup:
@@ -320,13 +426,14 @@ final class Race3DScene {
                 Self.setEnabled(syrup.root, true)
                 let left = Float(shot.landsIn ?? 0) / Float(RaceItems.syrupFallSteps)
                 syrup.root.position = Self.world(shot.position, y: Self.roadHeight(at: shot.position, course))
-                syrup.drop.position = [0, 14 + 120 * left, 0]
+                syrup.drop.position = [0, Self.deckTop + 14 + 120 * left, 0]
                 let r = 14 + 26 * left
                 syrup.ring.scale = [r, 1, r]
             }
         }
         for i in corkCount..<corks.count { Self.setEnabled(corks[i], false) }
         for i in syrupCount..<syrups.count { Self.setEnabled(syrups[i].root, false) }
+        updateLamps(view)
 
         // Follow my car (or the leader when spectating), facing the smoothed camera heading.
         let focus = view.cars.first(where: { $0.id == me }) ?? view.cars.min { $0.place < $1.place }
@@ -336,38 +443,127 @@ final class Race3DScene {
         let back = isWide ? Self.wideCameraBack : Self.cameraBack
         let height = isWide ? Self.wideCameraHeight : Self.cameraHeight
         // Rise and fall with my kart over hills and jumps (a little less than it does in the air, so a jump
-        // reads as a jump instead of the whole world dropping away).
-        let lift = focus.map { Float((lastDrawn[$0.id]?.height ?? 0) - $0.height * 0.35) } ?? 0
-        let target = Self.world(anchor + forward * Double(ahead), y: 4 + lift)
-        let eye = Self.world(anchor - forward * Double(back), y: height + lift)
+        // reads as a jump instead of the whole world dropping away). Lips and the step off the slab are left out,
+        // so the view never bobs over a kerb.
+        let lift = focus.map { Float((motions[$0.id]?.last?.height ?? 0) - $0.height * 0.35) } ?? 0
+        let target = Self.world(anchor + forward * Double(ahead), y: 4 + Self.deckTop + lift)
+        eye = Self.world(anchor - forward * Double(back), y: height + Self.deckTop + lift)
         camera.look(at: target, from: eye, relativeTo: nil)
         let speedFraction = Float(min(max((focus?.speed ?? 0) / RacePhysics.params.maxSpeed, 0), 1.25))
         camera.camera.fieldOfViewInDegrees = isWide ? Self.wideBaseFOV + Self.wideSpeedFOV * speedFraction
             : Self.baseFOV + Self.speedFOV * speedFraction
+
+        sizeBadges()
+        for steam in steams where simd_distance(steam.origin, eye) < 1600 {
+            RaceTrackside.animate(steam, time: displayTime)
+        }
+    }
+
+    // MARK: Building a circuit
+
+    /// The road and everything a kart touches or a player must read straight away (built now), then the room,
+    /// the landmarks, the bridges and the scenery beside the road (queued, one per frame).
+    private func build(_ circuit: RaceCircuit, course: RaceCourse) {
+        trackEntity?.removeFromParent()
+        pending = []
+        steams = []
+        lampState = -1
+        let entity = Entity()
+        root.addChild(entity)
+        trackEntity = entity
+        let track = course.track
+        let frame = RaceTrackPieces.Frame(track: track, course: course)
+        shape = frame
+        Self.makeTrack(circuit, course: course, frame: frame, into: entity)
+        let gantry = RaceTrackPieces.gantry(track: track, course: course, theme: circuit.theme)
+        entity.addChild(gantry.entity)
+        lamps = gantry.lamps
+        boxes = Self.makeBoxes(course, in: entity)
+        boxBase = course.boxes.map { Float(course.roadHeight(atDistance: $0.distance)) }
+        sky?.removeFromParent()
+        // Above the kitchen's walls: the kit's warm wall-to-ceiling backdrop, sized to the room.
+        let plan = RaceScenery.roomPlan(for: track)
+        let dome = RaceKitchen.dome(plan)
+        root.addChild(dome)
+        sky = dome
+        builtCircuit = circuit.key
+        motions = [:]
+
+        let seed = circuit.id.wireValue
+        let bridges = RaceScenery.bridgeDistances(course)
+        let landmarks = RaceScenery.landmarks(course, bridges: bridges, seed: seed)
+        let profile = GraphicsSettings.profile
+        pending = [
+            { [weak entity] in
+                // The kitchen: a butcher-block worktop, walls with cabinets, a window and everyday things, and warm
+                // haze between the circuit and the walls (`RaceKitchen`, laid out by `RaceScenery`).
+                entity?.addChild(RaceKitchen.room(plan, seed: seed))
+                entity?.addChild(RaceKitchen.haze(plan))
+            },
+            { [weak self, weak entity] in
+                // Big counter-top things right beside the road, for scale and speed; steam from the kettles.
+                entity?.addChild(RaceKitchen.landmarks(landmarks))
+                guard let self, let entity, profile.transparency else { return }
+                let puff = MeshResource.generateSphere(radius: 6)
+                let material = KitchenMaterial.unlit(KitchenPalette.chalk)
+                for spout in RaceKitchen.kettleSpouts(landmarks) {
+                    let steam = RaceTrackside.steam(at: spout, mesh: puff, material: material)
+                    entity.addChild(steam.root)
+                    self.steams.append(steam)
+                }
+            },
+            { [weak entity] in
+                guard let entity else { return }
+                Self.addBridges(to: entity, at: bridges, course: course)
+            },
+            { [weak entity] in
+                // Spice-jar rows and stacked crockery just outside the rails.
+                let spots = RaceTrackShape.trackside(course, bridges: bridges, landmarks: landmarks, seed: seed)
+                entity?.addChild(RaceTrackside.props(spots, course: course))
+            },
+            { [weak entity] in
+                // Crumbs and peas on the verge.
+                let bits = RaceTrackShape.verge(track, seed: seed, density: profile.propDensity)
+                entity?.addChild(RaceTrackside.verge(bits, course: course))
+            },
+            { [weak entity] in
+                guard let entity else { return }
+                let spots = RaceTrackShape.trackside(course, bridges: bridges, landmarks: landmarks, seed: seed)
+                Self.addProps(to: entity, course: course, theme: circuit.theme, seed: seed,
+                              avoid: landmarks.map(\.position) + spots.map(\.position))
+            },
+        ]
     }
 
     // MARK: Heights
 
-    /// The height of the road, hill or spoon ramp under kart `id` at `p` (0 on a flat circuit).
-    private func groundHeight(for id: PlayerID, at p: Vec2, course: RaceCourse) -> Double {
-        guard !course.obstacles.isEmpty || !course.hills.isEmpty else { return 0 }
-        var distance = 0.0
-        if !course.hills.isEmpty {
-            let track = course.track
-            let proj = roadHints[id].map {
-                track.closestPoint(to: p, nearSegment: $0, window: RacePhysics.window(for: track))
-            } ?? track.closestPoint(to: p)
-            roadHints[id] = proj.segmentIndex
-            distance = proj.distanceAlong
+    /// What is under `car`: hills and ramps, the toy track's surface at its offset from the centreline (the deck,
+    /// a kerb lip, the step off the slab or the cloth), and the sideways tilt a banked lip gives.
+    private func ground(for car: Racing.CarView, motion m: inout CarMotion, course: RaceCourse) -> Ground {
+        let track = course.track
+        let p = car.position
+        let proj = m.hint.map { track.closestPoint(to: p, nearSegment: $0, window: RacePhysics.window(for: track)) }
+            ?? track.closestPoint(to: p)
+        m.hint = proj.segmentIndex
+        let ground = course.groundHeight(at: p, distance: proj.distanceAlong)
+        guard let shape, shape.count >= 3 else {
+            return Ground(ground: ground, surface: RaceTrackShape.deckTop, tilt: 0, tangent: [1, 0, 0], lateral: 0)
         }
-        return course.groundHeight(at: p, distance: distance)
+        let i = ((proj.segmentIndex % shape.count) + shape.count) % shape.count, j = (i + 1) % shape.count
+        let direction = (shape.points[j] - shape.points[i]).normalized
+        let lateral = (p - proj.point).dot(direction.perpendicular)
+        let berm = shape.berms[i] + (shape.berms[j] - shape.berms[i]) * proj.t
+        let surface = RaceTrackShape.surfaceHeight(lateral: lateral, berm: berm, halfWidth: shape.halfWidth)
+        let slope = RaceTrackShape.surfaceSlope(lateral: lateral, berm: berm, halfWidth: shape.halfWidth)
+        return Ground(ground: ground, surface: surface, tilt: Float(-atan(slope)),
+                      tangent: SIMD3<Float>(Float(direction.x), 0, Float(direction.y)), lateral: lateral)
     }
 
-    /// The nose-up (positive) or nose-down tilt for kart `id` drawn at `p`, `height` up: the slope it has just
-    /// climbed or dropped, eased so a snapshot's jitter never shakes it.
-    private func pitch(for id: PlayerID, at p: Vec2, height: Double) -> Float {
+    /// The nose-up (positive) or nose-down tilt for a kart drawn at `p`, `height` up (hills, ramps and air only):
+    /// the slope it has just climbed or dropped, eased so a snapshot's jitter never shakes it.
+    private func pitch(_ m: inout CarMotion, at p: Vec2, height: Double) -> Float {
         var pitch: Float = 0
-        if let last = lastDrawn[id] {
+        if let last = m.last {
             pitch = last.pitch
             let moved = last.position.distance(to: p)
             if moved > 0.4 && moved < 60 {
@@ -375,7 +571,7 @@ final class Race3DScene {
                 pitch += (min(max(slope, -0.5), 0.5) - pitch) * 0.3
             }
         }
-        lastDrawn[id] = (p, height, pitch)
+        m.last = (p, height, pitch)
         return pitch
     }
 
@@ -409,74 +605,98 @@ final class Race3DScene {
         let chassis = Entity()
         car.addChild(chassis)
         // The model's forward is +x, like a 2D car at heading 0: the driver's kitchen kart in their colour.
-        let top = KartModel.addParts(to: chassis, build: build, colorIndex: colorIndex ?? 0)
+        let kart = KartModel.make(build: build, colorIndex: colorIndex ?? 0)
+        chassis.addChild(kart.model)
 
-        // Boost flames out of the back (a cone pointing backwards along -x).
-        func flame(_ color: HexColor, length: Float, radius: Float) -> Entity {
-            let cone = ModelEntity(mesh: .generateCone(height: length, radius: radius),
-                                   materials: [KitchenMaterial.unlit(color)])
-            cone.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])   // tip toward -x
-            cone.position = [-13 - length / 2, 5, 0]
-            cone.components.set(DynamicLightShadowComponent(castsShadow: false))
-            cone.isEnabled = false
-            chassis.addChild(cone)
-            return cone
+        // Boost flames out of both exhausts: a hot core inside a longer flame, pointing backwards along -x. The
+        // holder sits at the exhaust's tip, so stretching it along x lengthens the flame from there.
+        func flame(_ outer: MeshResource, _ core: MeshResource, colour: HexColor, length: Float,
+                   at tip: SIMD3<Float>) -> Entity {
+            let holder = Entity()
+            holder.position = tip
+            let tipBack = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])   // a cone's tip from +y to -x
+            let o = ModelEntity(mesh: outer, materials: [KitchenMaterial.unlit(colour)])
+            o.orientation = tipBack
+            o.position = [-length / 2, 0, 0]
+            let c = ModelEntity(mesh: core, materials: [KitchenMaterial.unlit(RaceLook.flameCore)])
+            c.orientation = tipBack
+            c.position = [-length * 0.3, 0, 0]
+            holder.addChild(o)
+            holder.addChild(c)
+            holder.components.set(DynamicLightShadowComponent(castsShadow: false))
+            holder.isEnabled = false
+            chassis.addChild(holder)
+            return holder
         }
-        let boostFlame = flame(RaceLook.flame, length: 14, radius: 4)
-        let rocketFlame = flame(RaceLook.rocketFlame, length: 26, radius: 6)
+        let flames = KartModel.exhausts.map {
+            flame(Self.flameMesh, Self.flameCoreMesh, colour: RaceLook.flame, length: 12, at: $0)
+        }
+        let rocketFlames = KartModel.exhausts.map {
+            flame(Self.rocketMesh, Self.rocketCoreMesh, colour: RaceLook.rocketFlame, length: 24, at: $0)
+        }
 
-        // Drift sparks at both back wheels, one set per charge colour.
-        let sparkMesh = Self.sparkMesh
-        let sparks = RaceLook.sparks.map { color -> Entity in
-            let set = Entity()
-            let material = KitchenMaterial.unlit(color)
-            for z in [-8.5, 8.5] as [Float] {
-                for k in 0..<3 {
-                    let s = ModelEntity(mesh: sparkMesh, materials: [material])
-                    s.position = [-10 - Float(k) * 3.5, 1.5 + Float(k), z]
-                    set.addChild(s)
+        // Drift sparks at both back wheels, one merged set per charge colour (fewer on lower graphics tiers).
+        let sparkCount = GraphicsSettings.profile.particles(3)
+        let sparks = RaceLook.sparks.enumerated().map { index, color -> Entity in
+            var batch = RaceBatch()
+            batch.add("spark\(index)", KitchenMaterial.unlit(color)) { g in
+                for z in [-8.5, 8.5] as [Float] {
+                    for k in 0..<sparkCount {
+                        g.box([2.6, 2.6, 2.6], place: RaceGeometry.Place(at: [-10 - Float(k) * 3.5, 1.5 + Float(k), z],
+                                                                         turn: simd_quatf(angle: Float(k) * 0.7, axis: [1, 1, 0])))
+                    }
                 }
             }
-            set.components.set(DynamicLightShadowComponent(castsShadow: false))
+            let set = batch.entity(name: "sparks")
             set.isEnabled = false
             chassis.addChild(set)
             return set
         }
 
         let shield = ModelEntity(mesh: Self.shieldMesh, materials: [KitchenMaterial.enamel(tint: RaceLook.shield)])
-        shield.position = [0, 7, 0]
+        shield.position = [0, 9, 0]
         shield.components.set(OpacityComponent(opacity: 0.3))
         shield.components.set(DynamicLightShadowComponent(castsShadow: false))
         shield.isEnabled = false
         car.addChild(shield)
 
-        let syrup = ModelEntity(mesh: .generateBox(width: 18, height: 1.5, depth: 13, cornerRadius: 0.7),
+        let syrup = ModelEntity(mesh: Self.syrupMesh,
                                 materials: [KitchenMaterial.glazedFood(KitchenPalette.syrup, opacity: 0.85)])
-        syrup.position = [0, top + 0.8, 0]
+        syrup.position = [0, kart.top + 0.8, 0]
         syrup.isEnabled = false
         chassis.addChild(syrup)
 
-        let contact = KitchenProps.contactShadow(radius: 17)
-        car.addChild(contact)
+        let contact = KitchenProps.contactShadow(radius: 18)
+        let contactHolder = Entity()
+        contactHolder.scale = [1, 1, 0.72]
+        contactHolder.position.y = 0.2
+        contactHolder.addChild(contact)
+        car.addChild(contactHolder)
 
         root.addChild(car)
-        let rig = CarRig(root: car, chassis: chassis, flame: boostFlame, rocketFlame: rocketFlame, sparks: sparks,
-                         shield: shield, syrup: syrup, contact: contact, build: build,
-                         colorIndex: colorIndex)
+        let rig = CarRig(root: car, chassis: chassis, kart: kart, flames: flames, rocketFlames: rocketFlames,
+                         sparks: sparks, shield: shield, syrup: syrup, contact: contact, contactHolder: contactHolder,
+                         build: build, colorIndex: colorIndex)
         cars[id] = rig
         updateBadge(for: id)
         return cars[id] ?? rig
     }
 
-    private static let sparkMesh = MeshResource.generateBox(size: 2.6)
-    private static let shieldMesh = MeshResource.generateSphere(radius: 19)
+    private static let flameMesh = MeshResource.generateCone(height: 12, radius: 2.6)
+    private static let flameCoreMesh = MeshResource.generateCone(height: 6, radius: 1.3)
+    private static let rocketMesh = MeshResource.generateCone(height: 24, radius: 3.6)
+    private static let rocketCoreMesh = MeshResource.generateCone(height: 12, radius: 1.8)
+    private static let shieldMesh = MeshResource.generateSphere(radius: 20)
+    private static let syrupMesh = MeshResource.generateBox(width: 18, height: 1.5, depth: 13, cornerRadius: 0.7)
 
     // MARK: Name signs
 
-    /// Sign height in world units (a kart is 26 long; the sign is three times as wide) and how high above the road
-    /// it floats.
+    /// Sign height in world units at full size (a kart is 28 long; the sign is three times as wide).
     private static let badgeSize: Float = 12
-    private static let badgeHeight: Float = 32
+    /// Within this distance of the camera a sign shrinks with the distance, so its size on screen never grows past
+    /// what it is here: 36 x 12 units at 170 is about 100 x 33 pt on a landscape phone (473 pt per unit at
+    /// distance 1). Without it, the kart just ahead on the grid wore a sign a third of the screen wide.
+    private static let badgeFullSizeDistance: Float = 170
 
     /// Puts (or refreshes) the cream name card over another player's kart (avatar on their colour, name, shape
     /// mark); my own kart never gets one. Redrawn only when the player's avatar, name or colour changes.
@@ -493,11 +713,29 @@ final class Race3DScene {
         guard look != rig.badgeLook else { return }
         guard let badge = KitchenProps.nameBadge(for: player, height: Self.badgeSize) else { return }
         rig.badge?.removeFromParent()
-        badge.position = [0, Self.badgeHeight, 0]
+        badge.position = [0, 26 + Self.badgeSize / 2, 0]
         rig.root.addChild(badge)
         rig.badge = badge
         rig.badgeLook = look
+        rig.badgeScale = -1   // sized on the next frame
         cars[id] = rig
+    }
+
+    /// Shrinks the signs of karts near the camera (and lowers them to stay just over the kart), touching a sign
+    /// only when its size changes by more than 2%.
+    private func sizeBadges() {
+        for (id, rig) in cars {
+            guard let badge = rig.badge else { continue }
+            let distance = simd_distance(rig.root.position, eye)
+            let s = min(max(distance / Self.badgeFullSizeDistance, 0.38), 1)
+            guard abs(s - rig.badgeScale) > 0.02 else { continue }
+            badge.scale = [s, s, s]
+            // The sign's bottom edge stays at 26, just over the tallest kart (a driver's helmet tops out near 21).
+            badge.position = [0, 26 + Self.badgeSize * s / 2, 0]
+            var updated = rig
+            updated.badgeScale = s
+            cars[id] = updated
+        }
     }
 
     /// Shows a kart's drift, boost, spin, shield and syrup.
@@ -507,10 +745,16 @@ final class Race3DScene {
         if kart.spin > 0 { yaw += 2 * .pi * (1 - Float(kart.spin) / Float(RaceKart.spinSteps)) }
         rig.chassis.orientation = simd_quatf(angle: -yaw, axis: [0, 1, 0])
         let flicker = 0.85 + 0.15 * Float(sin(time * 40))
-        setEnabled(rig.flame, kart.boost > 0 && kart.rocket == 0)
-        setEnabled(rig.rocketFlame, kart.rocket > 0)
-        rig.flame.scale = [flicker, flicker, flicker]
-        rig.rocketFlame.scale = [flicker, flicker, flicker]
+        let stretch = 0.9 + 0.25 * Float(sin(time * 23 + 1))
+        let boosting = kart.boost > 0 && kart.rocket == 0
+        for f in rig.flames {
+            setEnabled(f, boosting)
+            if boosting { f.scale = [stretch, flicker, flicker] }
+        }
+        for f in rig.rocketFlames {
+            setEnabled(f, kart.rocket > 0)
+            if kart.rocket > 0 { f.scale = [stretch, flicker, flicker] }
+        }
         let tier = kart.driftSide != 0 ? kart.driftTier : -1
         for (i, set) in rig.sparks.enumerated() {
             let on = i == tier
@@ -525,26 +769,162 @@ final class Race3DScene {
         setEnabled(rig.syrup, kart.sticky > 0)
     }
 
+    /// Wheels roll and the front pair steer, the steering wheel turns, the body leans, squats and squashes on its
+    /// springs (`KartMotion`), the toaster's toast pops up on a boost and the whisk fan spins.
+    private static func animate(_ rig: CarRig, motion: KartMotion, car: Racing.CarView, dt: Float) {
+        let k = rig.kart
+        let spin = Float(motion.spin)
+        let roll = simd_quatf(angle: spin, axis: [0, 0, 1])
+        for wheel in k.spinners { wheel.orientation = roll }
+        let steer = Float(motion.steer)
+        let turn = simd_quatf(angle: -steer, axis: [0, 1, 0])
+        for pivot in k.pivots { pivot.orientation = turn }
+        k.steeringWheel?.orientation = KartModel.steeringTilt * simd_quatf(angle: steer * 2.2, axis: [1, 0, 0])
+        let squash = Float(motion.squash)
+        k.body.orientation = simd_quatf(angle: Float(motion.roll), axis: [1, 0, 0])
+            * simd_quatf(angle: Float(motion.pitch), axis: [0, 0, 1])
+        k.body.scale = [1 + 0.05 * squash, 1 - 0.1 * squash, 1 + 0.05 * squash]
+        if let toast = k.toast {
+            let rest = KartModel.toastRest - KartModel.bodyBase
+            let target = rest + (car.kart.boost > 0 || car.kart.rocket > 0 ? KartModel.toastPop : 0)
+            let y = toast.position.y + (target - toast.position.y) * min(1, dt * 14)
+            if abs(y - toast.position.y) > 0.001 { toast.position.y = y }
+        }
+        k.fan?.orientation = simd_quatf(angle: spin * 1.7, axis: [1, 0, 0])
+    }
+
+    // MARK: Effects
+
+    /// A small deterministic noise source for effects (visual only; never touches the game).
+    private func random() -> Float {
+        noise ^= noise << 13
+        noise ^= noise >> 17
+        noise ^= noise << 5
+        return Float(noise % 10_000) / 10_000
+    }
+
+    /// Tyre marks behind a drifting kart on the deck, and crumbs kicked up when it drifts or runs on the cloth,
+    /// for karts near the camera only.
+    private func effects(_ rig: CarRig, _ m: inout CarMotion, car: Racing.CarView, under: Ground, dt: Float) {
+        let kart = car.kart
+        let near = simd_distance(rig.root.position, eye) < 520
+        let moving = abs(car.speed) > 40 && car.height < 0.5 && !car.isFinished
+        let drifting = kart.driftSide != 0
+        let onDeck = abs(under.lateral) <= (shape?.halfWidth ?? 70)
+        let onCloth = abs(under.lateral) > RaceTrackShape.slabEdge(halfWidth: shape?.halfWidth ?? 70) + 2
+        guard near, moving else {
+            m.markFrom = nil
+            return
+        }
+        let turn = Self.rotation(heading: car.heading) * rig.chassis.orientation
+        let wheels = [SIMD3<Float>(-8.5, 0, -8.5), SIMD3<Float>(-8.5, 0, 8.5)].map { rig.root.position + turn.act($0) }
+
+        if drifting && onDeck && !marks.isEmpty {
+            let points = wheels.map { $0 + [0, 0.12, 0] }
+            if let from = m.markFrom, from.count == points.count {
+                var laid = from
+                for w in points.indices {
+                    let d = points[w] - from[w]
+                    let length = simd_length(SIMD2<Float>(d.x, d.z))
+                    if length > 40 {
+                        laid[w] = points[w]   // jumped (a respawn): start again
+                    } else if length >= 9 {
+                        let mark = marks[nextMark]
+                        nextMark = (nextMark + 1) % marks.count
+                        mark.position = (from[w] + points[w]) / 2
+                        mark.orientation = simd_quatf(angle: atan2(-d.z, d.x), axis: [0, 1, 0])
+                        mark.scale = [length, 1, 2.4]
+                        Self.setEnabled(mark, true)
+                        laid[w] = points[w]
+                    }
+                }
+                m.markFrom = laid
+            } else {
+                m.markFrom = points
+            }
+        } else {
+            m.markFrom = nil
+        }
+
+        guard !crumbEntities.isEmpty, drifting || onCloth else { return }
+        m.crumbClock += Double(dt) * (onCloth ? 24 : 14)
+        while m.crumbClock >= 1 {
+            m.crumbClock -= 1
+            let wheel = wheels[Int(random() * 2) % 2]
+            let local = SIMD3<Float>(-40 - random() * 50, 45 + random() * 55, (random() - 0.5) * 60)
+            var crumb = Crumb()
+            crumb.position = wheel + [0, 1.2, 0]
+            crumb.velocity = turn.act(local)
+            crumb.floor = wheel.y + 0.6
+            crumb.life = 0.5 + random() * 0.3
+            let entity = crumbEntities[nextCrumb]
+            crumbs[nextCrumb] = crumb
+            entity.position = crumb.position
+            entity.scale = [1, 1, 1]
+            entity.orientation = simd_quatf(angle: random() * 6.28, axis: [0, 1, 0])
+            Self.setEnabled(entity, true)
+            nextCrumb = (nextCrumb + 1) % crumbEntities.count
+        }
+    }
+
+    /// Moves the live crumbs on: they fly back and up, fall, settle and shrink away.
+    private func updateCrumbs(dt: Float) {
+        guard dt > 0 else { return }
+        for i in crumbs.indices where crumbs[i].life > 0 {
+            var c = crumbs[i]
+            c.life -= dt
+            let entity = crumbEntities[i]
+            if c.life <= 0 {
+                Self.setEnabled(entity, false)
+            } else {
+                c.velocity.y -= 420 * dt
+                c.position += c.velocity * dt
+                if c.position.y < c.floor {
+                    c.position.y = c.floor
+                    c.velocity = .zero
+                }
+                entity.position = c.position
+                let s = min(1, c.life / 0.18)
+                entity.scale = [s, s, s]
+            }
+            crumbs[i] = c
+        }
+    }
+
+    /// The start gantry's lamps: one more red each second of the countdown, all green at the start, then dark.
+    private func updateLamps(_ view: Racing.PublicView) {
+        guard !lamps.isEmpty else { return }
+        let state: Int
+        switch view.phase {
+        case .countdown: state = min(3, max(1, 4 - Int(view.countdown.rounded(.up))))
+        case .racing where view.raceTime < 1.5: state = 4
+        default: state = 0
+        }
+        guard state != lampState else { return }
+        lampState = state
+        for (k, lamp) in lamps.enumerated() {
+            let red = state >= 1 && state <= 3 && k < state
+            let green = state == 4
+            Self.setEnabled(lamp.red, red)
+            Self.setEnabled(lamp.green, green)
+            Self.setEnabled(lamp.off, !red && !green)
+        }
+    }
+
     // MARK: Track
 
-    /// Ground, road, kerbs, centre dashes, boost pads, start line, barriers at the invisible wall, and the theme's
-    /// giant props outside it, all from the circuit the host sent.
-    static func makeTrack(_ circuit: RaceCircuit, course: RaceCourse) -> Entity {
+    /// The tablecloth (or tiles, or a wooden table), the toy track (deck, kerb lips, slab sides, joint clips,
+    /// guard rails and their shadows), boost pads, the start line and the set pieces on the road, all from the
+    /// circuit the host sent (the road and the physics are untouched; only how it is dressed changed).
+    private static func makeTrack(_ circuit: RaceCircuit, course: RaceCourse, frame f: RaceTrackPieces.Frame,
+                                  into entity: Entity) {
         let track = course.track
         let theme = circuit.theme
-        let entity = Entity()
-        let points = track.centerline.points
+        let points = f.points, rights = f.rights
         let n = points.count
-        guard n >= 3 else { return entity }
-        let rights: [Vec2] = (0..<n).map { i in
-            (points[(i + 1) % n] - points[(i - 1 + n) % n]).normalized.perpendicular
-        }
-        let hw = track.halfWidth
-        let wall = hw + RacePhysics.grassWidth
-        // The road's height at every centreline point (bread loaf hills; all zero on a flat circuit).
-        let hs: [Float]? = course.hills.isEmpty ? nil : (0..<n).map { i in
-            Float(course.roadHeight(atDistance: track.centerline.distanceAlong(atSegmentStart: i)))
-        }
+        guard n >= 3 else { return }
+        let wall = RaceTrackShape.railInner(halfWidth: f.halfWidth)
+        let hs = f.heights
         let raised: (Int) -> Bool = { i in (hs?[i] ?? 0) > 0.01 || (hs?[(i + 1) % n] ?? 0) > 0.01 }
 
         func add(_ mesh: MeshResource?, _ material: any RealityKit.Material) {
@@ -554,36 +934,26 @@ final class Race3DScene {
             entity.addChild(e)
         }
 
-        // The table: one big cloth (gingham, tiles or linen in the theme's colours) with world-space UVs, so the
-        // pattern runs on under the raised loaf of a hill without a seam, melting into the sky at the horizon.
-        let mid = centre(of: track)
+        // The table under the track: a linen gingham cloth, glazed tiles or a wooden table (`RaceLook.ground`),
+        // covering the road and all its scenery, with world-space UVs so the pattern runs on under the raised
+        // loaf of a hill without a seam.
+        let plan = RaceScenery.roomPlan(for: track)
         let uv = RaceLook.uvScale(theme)
         let ground = RaceLook.ground(theme)
-        let half = skyRadius
-        let c = SIMD2<Float>(Float(mid.x), Float(mid.y))
-        let corners: [SIMD3<Float>] = [[c.x - half, 0, c.y - half], [c.x + half, 0, c.y - half],
-                                       [c.x - half, 0, c.y + half], [c.x + half, 0, c.y + half]]
+        let c = SIMD2<Float>(Float(plan.centre.x), Float(plan.centre.y))
+        let hx = Float(plan.clothHalf.x), hz = Float(plan.clothHalf.y)
+        let corners: [SIMD3<Float>] = [[c.x - hx, 0, c.y - hz], [c.x + hx, 0, c.y - hz],
+                                       [c.x - hx, 0, c.y + hz], [c.x + hx, 0, c.y + hz]]
         var groundIdx: [UInt32] = []
         appendUpward(&groundIdx, corners, 0, 1, 2)
         appendUpward(&groundIdx, corners, 1, 3, 2)
         add(mesh(corners, groundIdx, normal: [0, 1, 0], uvScale: uv), ground)
-        if let veil = RaceLook.horizonVeil(centre: c, inner: half * 0.55, outer: half, y: 4,
-                                           colour: RaceLook.horizon(theme)) {
-            entity.addChild(veil)
-        }
-        let band: (from: Double, to: Double) = (-wall - 60, wall + 60)
-        if theme.pattern == .stripes {
-            // Mown bands of the theme's second ground colour along the road.
-            add(strip(points, rights, from: band.from, to: band.to, y: 0.1, heights: hs, segments: { $0.isMultiple(of: 2) }),
-                KitchenMaterial.matteFood(RaceLook.safe(theme.groundAlt)))
-        }
         if let hs {
             // Over a hill the cloth is lifted too (the flat ground can't show through), and the raised loaf gets
             // golden crust sides down to the table.
-            let striped = theme.pattern == .stripes
-            add(strip(points, rights, from: band.from, to: band.to, y: 0.05, heights: hs,
-                      segments: { (!striped || !$0.isMultiple(of: 2)) && raised($0) }, uvScale: uv),
-                striped ? KitchenMaterial.matteFood(RaceLook.safe(theme.ground)) : ground)
+            let band: (from: Double, to: Double) = (-wall - 60, wall + 60)
+            add(strip(points, rights, from: band.from, to: band.to, y: 0.05, heights: hs, segments: raised, uvScale: uv),
+                ground)
             let crust = RaceLook.doubleSided(KitchenPalette.crust, glossy: false)
             for side in [-1.0, 1.0] {
                 add(wallMesh(points, rights, offset: side * (wall + 60), height: 0, heights: hs, from: 0, only: raised),
@@ -591,40 +961,24 @@ final class Race3DScene {
             }
         }
 
-        add(strip(points, rights, from: -hw, to: hw, y: roadY, heights: hs),
-            KitchenMaterial.matteFood(RaceLook.safe(theme.road)))
-        for side in [-1.0, 1.0] {
-            let a = side * hw, b = side * (hw + 9)
-            add(strip(points, rights, from: a, to: b, y: kerbY, heights: hs, segments: { $0.isMultiple(of: 2) }),
-                KitchenMaterial.toyPaint(RaceLook.safe(theme.kerb)))
-            add(strip(points, rights, from: a, to: b, y: kerbY, heights: hs, segments: { !$0.isMultiple(of: 2) }),
-                KitchenMaterial.toyPaint(RaceLook.safe(theme.kerbAlt)))
-        }
-        add(strip(points, rights, from: -2, to: 2, y: paintY, heights: hs, segments: { $0.isMultiple(of: 2) }),
-            KitchenMaterial.chalk(opacity: 0.8))
+        // The deck: snap-together plastic pieces (no asphalt, no lane dashes) with a moulded lip line along each
+        // edge and a seam at each joint, in the theme's road colour softened toward cream (`RaceKitchen`).
+        add(RaceKitchen.ribbon(points, rights, along: f.along, lap: f.lap, piece: f.piece, from: -f.halfWidth,
+                               to: f.halfWidth, y: deckTop, heights: hs),
+            RaceKitchen.trackMaterial(theme))
+        // Kerb lips, the slab's sides and clips, the guard rails and posts, and their shadows on the cloth.
+        entity.addChild(RaceTrackPieces.build(f, theme: theme, track: track, course: course))
 
-        let barrierMaterial = RaceLook.doubleSided(RaceLook.safe(theme.barrier), glossy: true)
-        for side in [-1.0, 1.0] {
-            add(wallMesh(points, rights, offset: side * wall, height: 9, heights: hs), barrierMaterial)
-        }
-
-        for pad in course.pads {
-            let entity3D = makePad(pad)
-            entity3D.position.y += Float(course.roadHeight(atDistance: pad.distance))
-            entity.addChild(entity3D)
-        }
+        entity.addChild(makePads(course))
         let kitchen = TrackKit()
         for feature in course.obstacles {
             let piece = makeFeature(feature, meshes: kitchen)
-            piece.position = world(feature.center, y: Float(course.roadHeight(atDistance: feature.distance)))
+            piece.position = world(feature.center, y: deckTop + Float(course.roadHeight(atDistance: feature.distance)))
             piece.orientation = rotation(heading: feature.heading)
             KitchenProps.castsShadows(piece, false)
             entity.addChild(piece)
         }
-        entity.addChild(startLine(track))
-        addKnifeBridges(to: entity, course: course, meshes: kitchen)
-        addProps(to: entity, course: course, theme: theme, seed: circuit.id.wireValue, kitchen: kitchen)
-        return entity
+        entity.addChild(startLine(track, y: paintY + Float(course.roadHeight(atDistance: 0))))
     }
 
     // MARK: Kitchen set pieces
@@ -717,80 +1071,80 @@ final class Race3DScene {
         return e
     }
 
-    /// One or two giant butter knives laid across the road high overhead, resting on cheese blocks either side:
-    /// a bridge to drive under (scenery only), on straight road away from ramps and hills, placed the same on
-    /// every phone.
-    private static func addKnifeBridges(to entity: Entity, course: RaceCourse, meshes m: TrackKit) {
+    /// Giant kitchen tools over the road (scenery only), at the spots `RaceScenery.bridgeDistances` picks
+    /// (straight road away from ramps and hills, placed the same on every phone): the first is a balloon whisk
+    /// whose wires arch over the road, the second a fork laid across on two cheese blocks. Both stand outside the
+    /// guard rails, so nothing is ever in a kart's way.
+    private static func addBridges(to entity: Entity, at distances: [Double], course: RaceCourse) {
         let track = course.track
-        let length = track.length
-        guard length > 2400 else { return }
-        let bend = RaceCourse.bendiness(track)
-        let ds = length / Double(bend.count)
-        var placed: [Double] = []
-        for target in [0.38, 0.88] {
-            var best: (d: Double, k: Double)?
-            for i in bend.indices {
-                let d = Double(i) * ds
-                guard abs(d - target * length) < 0.15 * length, d > 600, d < length - 400, bend[i] < 1 / 500.0,
-                      course.features.allSatisfy({ abs($0.distance - d) > ($0.kind == .hill ? 520 : 420) }),
-                      placed.allSatisfy({ abs($0 - d) > 900 }) else { continue }
-                let k = bend[i] + abs(d - target * length) * 1e-6
-                if k < best?.k ?? .infinity { best = (d, k) }
-            }
-            guard let d = best?.d else { continue }
-            placed.append(d)
+        let wall = Float(RaceTrackShape.railInner(halfWidth: track.halfWidth))
+        let cheese = KitchenMaterial.matteFood(HexColor(0xF2C45A))
+        for (index, d) in distances.enumerated() {
             let pose = track.pose(atDistance: d)
             let bridge = Entity()
-            let span = Float(track.halfWidth) + 34, high: Float = 66
-            for side in [-1, 1] as [Float] {
-                part(m.roundBox, m.cheese, size: [26, high, 22], at: [0, high / 2, side * span], in: bridge)
+            if index.isMultiple(of: 2) {
+                bridge.addChild(RaceTrackside.whiskArch(halfSpan: wall + 14))
+            } else {
+                let span = wall + 20, high: Float = 66
+                var b = RaceBatch()
+                b.add("cheese", cheese) { g in
+                    for side in [Float(-1), 1] {
+                        g.box([26, high, 22], corner: 2.5, place: RaceGeometry.Place(at: [0, high / 2, side * span]))
+                    }
+                }
+                b.add(to: bridge)
+                // The kit's fork (19 cm, tines along +X) at giant scale, turned to lie across the road (+X to -Z),
+                // its handle over one cheese block and its tines over the other.
+                let length = 2 * span + 40
+                let fork = KitchenProps.fork(unit: length / 19)
+                fork.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
+                fork.position = [0, high, 0]
+                bridge.addChild(fork)
             }
-            part(m.roundBox, m.steel, size: [20, 3, 2 * span + 30], at: [0, high + 1.5, -8], in: bridge)
-            part(m.roundBox, m.woodDark, size: [12, 7, 70], at: [0, high + 2, span + 45], in: bridge)
-            bridge.position = world(pose.position, y: 0)
+            bridge.position = world(pose.position, y: Float(course.roadHeight(atDistance: d)))
             bridge.orientation = rotation(heading: pose.heading)
-            bridge.components.set(DynamicLightShadowComponent(castsShadow: false))
+            KitchenProps.castsShadows(bridge, false)
             entity.addChild(bridge)
         }
     }
 
-    /// A glowing orange pad with three chalk arrows pointing the way.
-    static func makePad(_ pad: BoostPad) -> Entity {
-        let entity = Entity()
+    /// Every boost pad on the course, merged: glowing orange plates with three chalk chevrons pointing the way.
+    static func makePads(_ course: RaceCourse) -> Entity {
         let l = Float(BoostPad.halfLength), w = Float(BoostPad.halfWidth)
-        let base = ModelEntity(mesh: .generateBox(width: l * 2, height: 0.4, depth: w * 2, cornerRadius: 0.2),
-                               materials: [KitchenMaterial.unlit(RaceLook.pad)])
-        entity.addChild(base)
-        let arrowMaterial = KitchenMaterial.chalk(opacity: 1)
-        let bar = MeshResource.generateBox(width: 14, height: 0.5, depth: 3)
-        for k in 0..<3 {
-            let x = -l + 14 + Float(k) * 16
-            for side in [-1.0, 1.0] as [Float] {
-                let stroke = ModelEntity(mesh: bar, materials: [arrowMaterial])
-                stroke.position = [x, 0.3, side * 5]
-                stroke.orientation = simd_quatf(angle: side * .pi / 4, axis: [0, 1, 0])
-                entity.addChild(stroke)
+        var b = RaceBatch()
+        for pad in course.pads {
+            let turn = rotation(heading: pad.heading)
+            let centre = world(pad.center, y: padY + Float(course.roadHeight(atDistance: pad.distance)))
+            b.add("pad", KitchenMaterial.unlit(RaceLook.pad)) {
+                $0.box([l * 2, 0.4, w * 2], corner: 0.2, segments: 1, place: RaceGeometry.Place(at: centre, turn: turn))
+            }
+            b.add("arrow", KitchenMaterial.chalk(opacity: 1)) { g in
+                for k in 0..<3 {
+                    let x = -l + 14 + Float(k) * 16
+                    for side in [-1.0, 1.0] as [Float] {
+                        let local = SIMD3<Float>(x, 0.3, side * 5)
+                        g.box([14, 0.5, 3], place: RaceGeometry.Place(
+                            at: centre + turn.act(local),
+                            turn: turn * simd_quatf(angle: side * .pi / 4, axis: [0, 1, 0])))
+                    }
+                }
             }
         }
-        entity.position = world(pad.center, y: padY)
-        entity.orientation = rotation(heading: pad.heading)
-        KitchenProps.castsShadows(entity, false)
-        return entity
+        return b.entity(name: "pads")
     }
 
-    /// The gift-wrapped cubes, pink glaze with a cream ribbon (enabled and spun in `update`).
+    /// The gift-wrapped cubes, pink glaze with a cream ribbon (enabled and spun in `update`), cloned from one.
     static func makeBoxes(_ course: RaceCourse, in parent: Entity) -> [Entity] {
-        let cube = MeshResource.generateBox(size: 16, cornerRadius: 2)
-        let ribbonA = MeshResource.generateBox(width: 16.6, height: 16.6, depth: 3.5)
-        let ribbonB = MeshResource.generateBox(width: 3.5, height: 16.6, depth: 16.6)
-        let paper = KitchenMaterial.ceramic(tint: RaceLook.gift)
-        let ribbon = KitchenMaterial.enamel(tint: KitchenPalette.chalk)
+        var b = RaceBatch()
+        b.add("paper", KitchenMaterial.ceramic(tint: RaceLook.gift)) { $0.box([16, 16, 16], corner: 2) }
+        b.add("ribbon", KitchenMaterial.enamel(tint: KitchenPalette.chalk)) {
+            $0.box([16.6, 16.6, 3.5])
+            $0.box([3.5, 16.6, 16.6])
+        }
+        let proto = b.entity(name: "itemBox", shadows: true)
         return course.boxes.map { spot in
-            let box = Entity()
-            box.addChild(ModelEntity(mesh: cube, materials: [paper]))
-            box.addChild(ModelEntity(mesh: ribbonA, materials: [ribbon]))
-            box.addChild(ModelEntity(mesh: ribbonB, materials: [ribbon]))
-            box.position = world(spot.center, y: 12)
+            let box = proto.clone(recursive: true)
+            box.position = world(spot.center, y: deckTop + 12)
             parent.addChild(box)
             return box
         }
@@ -837,8 +1191,8 @@ final class Race3DScene {
         return mesh(positions, indices, normal: nil)
     }
 
-    /// The chequered start/finish strip across the road.
-    static func startLine(_ track: Track) -> Entity {
+    /// The chequered start/finish strip across the road, `y` up.
+    static func startLine(_ track: Track, y: Float) -> Entity {
         let pose = track.pose(atDistance: 0)
         let f = Vec2(angle: pose.heading), r = f.perpendicular
         let square = 10.0
@@ -849,7 +1203,7 @@ final class Race3DScene {
             for col in 0..<columns {
                 let a = Double(row) * square - square, b = -track.halfWidth + Double(col) * square
                 let corners = [(a, b), (a + square, b), (a, b + square), (a + square, b + square)].map { u, v in
-                    world(pose.position + f * u + r * v, y: paintY)
+                    world(pose.position + f * u + r * v, y: y)
                 }
                 let isBlack = (row + col).isMultiple(of: 2)
                 let base = UInt32(isBlack ? black.count : white.count)
@@ -875,31 +1229,45 @@ final class Race3DScene {
         return line
     }
 
-    /// Scatters the theme's giant props beyond the barriers (deterministically per circuit), never on or near any
-    /// part of the road: broccoli, mugs and teacups, toy blocks, books, bath bubbles or lollipops, with kitchen
-    /// garnish (carrots, peas, tomatoes, cookies, lemons, plates, bowls and giant cutlery) mixed in everywhere.
-    /// Crockery, food and cutlery are the shared kitchen kit's props, so they match every other game's table; theme
-    /// colours on props are softened toward cream so no prop wears a player's colour at full strength.
+    /// Scatters the theme's props across the cloth beyond the rails, the spice rows and the landmarks
+    /// (deterministically per circuit), never on or near any part of the road: herb pots and vegetables on boards,
+    /// mugs and teacups, toy blocks, books, bath bubbles or lollipops, with kitchen garnish (carrots, cherry
+    /// tomatoes, cookies, lemons, plates, bowls and giant cutlery) mixed in everywhere. Crockery, food and cutlery
+    /// are the shared kitchen kit's props at counter-top scale (4.5 to 5 units per cm, like the landmarks), so they
+    /// match every other game's table; theme colours on props are softened toward cream so no prop wears a
+    /// player's colour at full strength. Thinned on lower graphics tiers.
     private static func addProps(to entity: Entity, course: RaceCourse, theme: RaceTheme, seed: Int,
-                                 kitchen: TrackKit) {
+                                 avoid: [Vec2] = []) {
+        let profile = GraphicsSettings.profile
+        var candidate = 0
         let track = course.track
         var rng = SplitMix(seed: UInt64(bitPattern: Int64(seed) &+ 1) &* 0x9E37_79B9)
         let colours = PropColours(main: RaceLook.softened(theme.prop), accent: RaceLook.softened(theme.propAlt),
                                   third: RaceLook.softened(theme.barrier))
         let meshes = PropMeshes()
-        let keepOut = track.halfWidth + RacePhysics.grassWidth + 25
+        let kitchen = TrackKit()
+        // Out past the spice rows and stacks (which stand up to 76 beyond the rail), and inside the cloth
+        // (`RaceScenery.clothReach`, with the largest prop's radius and a margin).
+        let keepOut = RaceTrackShape.railInner(halfWidth: track.halfWidth) + 80
+        let reach = 200.0
+        let props = Entity()
+        props.name = "props"
         var distance = 0.0
         while distance < track.length {
             let pose = track.pose(atDistance: distance)
             let right = Vec2(angle: pose.heading).perpendicular
-            for side in [-1.0, 1.0] where rng.next() < 0.7 {
-                let offset = side * (keepOut + rng.next() * 260)
+            for side in [-1.0, 1.0] where rng.next() < 0.6 {
+                let offset = side * (keepOut + rng.next() * reach)
                 let p = pose.position + right * offset + Vec2(angle: pose.heading) * ((rng.next() - 0.5) * 60)
                 let near = track.closestPoint(to: p)
-                guard near.distance > keepOut else { continue }
-                let scale = Float(0.8 + rng.next() * 0.6)
-                let pick = rng.next(), garnish = rng.next()
-                // About a third of the scenery is kitchen garnish: carrots, peas and giant cutlery.
+                let scale = Float(0.85 + rng.next() * 0.4)
+                let pick = rng.next(), garnish = rng.next(), spin = rng.next()
+                guard near.distance > keepOut - 10,
+                      avoid.allSatisfy({ $0.distance(to: p) > RaceScenery.landmarkRadius + 70 }) else { continue }
+                // Fewer of them on lower graphics tiers (the same ones on every phone of a tier).
+                candidate += 1
+                guard profile.includesProp(at: candidate - 1) else { continue }
+                // About a third of the scenery is kitchen garnish.
                 let prop = garnish < 0.34
                     ? makeGarnish(kitchen, pick: pick)
                     : makeProp(theme.props, meshes: meshes, colours: colours, pick: pick)
@@ -907,13 +1275,14 @@ final class Race3DScene {
                 let onLoaf = near.distance < track.halfWidth + RacePhysics.grassWidth + 60
                 prop.position = world(p, y: onLoaf ? Float(course.roadHeight(atDistance: near.distanceAlong)) : 0)
                 prop.scale = [scale, scale, scale]
-                prop.orientation = simd_quatf(angle: Float(rng.next() * 6.28), axis: [0, 1, 0])
-                // Static set dressing never casts (only moving heroes do), which also keeps the shadow pass cheap.
-                KitchenProps.castsShadows(prop, false)
-                entity.addChild(prop)
+                prop.orientation = simd_quatf(angle: Float(spin * 6.28), axis: [0, 1, 0])
+                props.addChild(prop)
             }
-            distance += 70
+            distance += 110
         }
+        // Static set dressing never casts (only moving heroes do), which also keeps the shadow pass cheap.
+        KitchenProps.castsShadows(props, false)
+        entity.addChild(props)
     }
 
     /// A circuit's three softened prop colours.
@@ -927,55 +1296,57 @@ final class Race3DScene {
     /// Meshes shared by every theme prop of a circuit.
     @MainActor
     private struct PropMeshes {
-        let block = MeshResource.generateBox(size: 18, cornerRadius: 1.5)
-        let book = MeshResource.generateBox(width: 6, height: 34, depth: 24, cornerRadius: 0.8)
-        let bubble = MeshResource.generateSphere(radius: 12)
-        let stick = MeshResource.generateCylinder(height: 26, radius: 1.5)
-        let candy = MeshResource.generateSphere(radius: 10)
+        let block = MeshResource.generateBox(size: 30, cornerRadius: 2.5)
+        let book = MeshResource.generateBox(width: 10, height: 56, depth: 40, cornerRadius: 1.2)
+        let bubble = MeshResource.generateSphere(radius: 18)
+        let stick = MeshResource.generateCylinder(height: 40, radius: 2.2)
+        let candy = MeshResource.generateSphere(radius: 15)
     }
 
-    /// Giant scale for the kitchen kit's props (`unit` = scene units per cm): a mug about as tall as a kart is
-    /// long. Each prop is built once per unit and then cloned, so keep these few and fixed; size varies by scale.
+    /// Counter-top scale for the kitchen kit's props (`unit` = scene units per cm), the same as the landmarks
+    /// beside the road (`RaceScenery.landmarkUnit`): a mug is 43 tall (a kart is 28 long, a 4 cm toy), a cookie
+    /// 35 across. Each prop is built once per unit and then cloned, so keep these few and fixed.
     private enum PropUnit {
-        static let crockery: Float = 2.8
-        static let cutlery: Float = 3.6
+        static let crockery: Float = 4.5
+        static let cutlery: Float = 4.5
         static let food: Float = 5
     }
 
-    /// A carrot standing on end, a pile of peas, a cherry tomato, a cookie, a lemon, a plate, a bowl, or a giant
-    /// fork, spoon or knife lying on the cloth.
+    /// A carrot standing on end, a chopping board with broccoli on it, a cherry tomato, a cookie, a lemon, a plate,
+    /// a bowl, or a giant fork, spoon or knife lying on the cloth.
     private static func makeGarnish(_ m: TrackKit, pick: Double) -> Entity {
         switch Int(pick * 10) {
         case 0:
             let g = Entity()
-            part(m.cone, m.carrot, size: [8, 40, 8], at: [0, 20, 0], in: g)
+            part(m.cone, m.carrot, size: [10, 52, 10], at: [0, 26, 0], in: g)
             for k in 0..<3 {
-                part(m.box, m.herb, size: [2, 12, 4], at: [0, 44, 0], in: g,
+                part(m.box, m.herb, size: [2.6, 15, 5], at: [0, 57, 0], in: g,
                      turn: simd_quatf(angle: Float(k) * 0.9 - 0.9, axis: [1, 0, 0]))
             }
             return g
-        case 1:
-            let g = Entity()
-            for k in 0..<6 {
-                let pea = KitchenProps.pea(unit: 13)
-                if k < 5 {
-                    let a = Float(k) * 1.26
-                    pea.position = [cos(a) * 8, 0, sin(a) * 8]
-                } else {
-                    pea.position = [0, 8, 0]
-                }
-                g.addChild(pea)
-            }
-            return g
+        case 1: return produceBoard()
         case 2: return KitchenProps.fork(unit: PropUnit.cutlery)
         case 3: return KitchenProps.spoon(unit: PropUnit.cutlery)
         case 4: return KitchenProps.knife(unit: PropUnit.cutlery)
-        case 5: return KitchenProps.cherryTomato(unit: 7)
+        case 5: return KitchenProps.cherryTomato(unit: 8)
         case 6: return KitchenProps.cookie(unit: PropUnit.food)
         case 7: return KitchenProps.lemon(unit: PropUnit.food)
-        case 8: return KitchenProps.plate(unit: PropUnit.crockery + 0.4)
+        case 8: return KitchenProps.plate(unit: PropUnit.crockery)
         default: return KitchenProps.bowl(unit: PropUnit.crockery)
         }
+    }
+
+    /// A chopping board with a head of broccoli and a cherry tomato on it.
+    private static func produceBoard() -> Entity {
+        let g = Entity()
+        g.addChild(KitchenProps.choppingBoard(unit: PropUnit.crockery))
+        let broccoli = KitchenProps.broccoli(unit: PropUnit.crockery)
+        broccoli.position = [-30, 9, 10]
+        g.addChild(broccoli)
+        let tomato = KitchenProps.cherryTomato(unit: 7)
+        tomato.position = [40, 9, -20]
+        g.addChild(tomato)
+        return g
     }
 
     private static func makeProp(_ style: RaceTheme.Props, meshes m: PropMeshes, colours: PropColours,
@@ -988,8 +1359,8 @@ final class Race3DScene {
         }
         switch style {
         case .trees:
-            // Giant broccoli.
-            return KitchenProps.broccoli(unit: PropUnit.crockery)
+            // Garden things brought in to the kitchen: herbs in terracotta pots, vegetables on a board.
+            return pick < 0.6 ? KitchenProps.pottedHerb(unit: PropUnit.crockery) : produceBoard()
         case .cups:
             // Mugs and teacups in cream or the theme's glaze.
             let glaze = pick < 0.5 ? KitchenPalette.ceramic : (pick < 0.75 ? colours.main : colours.accent)
@@ -999,20 +1370,21 @@ final class Race3DScene {
         case .blocks:
             // Painted wooden toy blocks.
             let paints = colours.all.map { KitchenMaterial.toyPaint($0) }
-            put(m.block, paints[Int(pick * 3) % 3], [0, 9, 0])
-            put(m.block, paints[(Int(pick * 3) + 1) % 3], [3, 27, 2])
-            if pick > 0.5 { put(m.block, paints[(Int(pick * 3) + 2) % 3], [-1, 45, -1]) }
+            put(m.block, paints[Int(pick * 3) % 3], [0, 15, 0])
+            put(m.block, paints[(Int(pick * 3) + 1) % 3], [5, 45, 3])
+            if pick > 0.5 { put(m.block, paints[(Int(pick * 3) + 2) % 3], [-2, 75, -2]) }
         case .books:
             let covers = colours.all.map { KitchenMaterial.matteFood($0) }
-            for k in 0..<4 { put(m.book, covers[(k + Int(pick * 3)) % 3], [Float(k) * 6.5, 17, 0]) }
+            for k in 0..<4 { put(m.book, covers[(k + Int(pick * 3)) % 3], [Float(k) * 10.5, 28, 0]) }
         case .bubbles:
-            put(m.bubble, KitchenMaterial.ceramic(tint: colours.main), [0, 12, 0])
-            put(m.bubble, KitchenMaterial.ceramic(tint: colours.main), [14, 8, 6])
-            put(m.bubble, KitchenMaterial.ceramic(tint: colours.accent), [-6, 24, -4])
-            prop.components.set(OpacityComponent(opacity: 0.75))
+            put(m.bubble, KitchenMaterial.ceramic(tint: colours.main), [0, 18, 0])
+            put(m.bubble, KitchenMaterial.ceramic(tint: colours.main), [21, 12, 9])
+            put(m.bubble, KitchenMaterial.ceramic(tint: colours.accent), [-9, 36, -6])
+            // See-through bubbles only where the tier draws transparency.
+            if GraphicsSettings.profile.transparency { prop.components.set(OpacityComponent(opacity: 0.75)) }
         case .candy:
-            put(m.stick, KitchenMaterial.ceramic(tint: KitchenPalette.chalk), [0, 13, 0])
-            put(m.candy, KitchenMaterial.glazedFood(pick < 0.5 ? colours.main : colours.accent), [0, 30, 0])
+            put(m.stick, KitchenMaterial.ceramic(tint: KitchenPalette.chalk), [0, 20, 0])
+            put(m.candy, KitchenMaterial.glazedFood(pick < 0.5 ? colours.main : colours.accent), [0, 46, 0])
         }
         return prop
     }

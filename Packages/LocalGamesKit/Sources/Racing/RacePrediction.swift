@@ -10,7 +10,13 @@ import RealtimeKit
 /// minus car–car collisions). The visual jump between the old and new prediction is kept as an offset that blends
 /// out with a critically damped spring (`correctionTime`), and is dropped entirely when it is implausibly large
 /// (`snapDistance`). The spring matters for the chase camera, which is pinned to this car: a plain exponential decay
-/// changes the car's velocity abruptly at every correction (30 times a second), which shakes the whole view.
+/// changes the car's velocity abruptly at every correction (30 times a second), which shakes the whole view. For
+/// the same reason the correction also carries the difference in velocity between the old and new prediction, so
+/// the drawn motion stays continuous where a correction lands.
+///
+/// Drawing: the prediction runs one simulation step ahead of the frame being drawn, and each frame is drawn on a
+/// smooth curve between the last two steps (`RaceCurve`). Coasting on from the newest step and then jumping onto
+/// the next one (as before) bent the drawn path at every step, 30 times a second, and the camera with it.
 ///
 /// The round-trip time comes from the `ack` in the private view: the host echoes the latest input `seq` it has
 /// received, and the time from sending that input to seeing its ack is one RTT. The minimum of recent samples
@@ -44,12 +50,19 @@ public struct CarPredictor {
     /// The newest input `seq` the host has acknowledged.
     public private(set) var hostSeq = 0
     private var rttSamples: [Double] = []
-    /// Predicted car at `stateTime` (local clock).
+    /// Predicted car at `stateTime` (local clock). The prediction runs one step ahead of the newest frame drawn,
+    /// so a frame always falls between `previous` and `state` and is drawn on a smooth curve between them (see
+    /// `RaceCurve`).
     public private(set) var state: CarState?
     /// The predicted kart extras (drift, boosts, spin, knockback) at `stateTime`.
     public private(set) var kart: KartState = .none
     public private(set) var stateTime: Double = 0
     private var segment: Int?
+    /// The predicted car one step before `state`, its kart extras, and the curve's tangent there (units per step,
+    /// `RaceCurve.nodeTangent`).
+    private var previous: CarState?
+    private var previousKart: KartState = .none
+    private var previousTangent: Vec2?
     /// Visual correction still to be blended out.
     public private(set) var offset: Vec2 = .zero
     public private(set) var headingOffset: Double = 0
@@ -140,6 +153,7 @@ public struct CarPredictor {
     /// boosts, spin, knockback), replayed over the last round trip with the same kart physics the host runs.
     public mutating func reconcile(server: CarState, kart serverKart: KartState, at now: Double, course: RaceCourse) {
         let before = render(at: now)
+        let motionBefore = rawMotion(at: now)
         let lead = min(max(rtt, 0), Self.maxLead)
         var t = now - lead
         var car = server
@@ -147,10 +161,15 @@ public struct CarPredictor {
         var seg: Int? = nil
         if let segment, let state, state.position.distance(to: server.position) < Self.snapDistance { seg = segment }
         let dt = Racing.dt
-        while t + dt <= now + 1e-9 {
+        var prev: CarState?, prevKart = KartState.none, prevTangent: Vec2?
+        // Up to (and one step past) `now`, so the frame being drawn falls inside the last step.
+        while t < now - Self.timeEpsilon {
             let controls = replayControls(at: t)
             let out = RacePhysics.step(car, kart: k, input: controls.input, drift: controls.drift, course: course,
                                        segment: seg, dt: dt)
+            prevTangent = prev.map { Self.nodeTangent(car, after: $0) }
+            prev = car
+            prevKart = k
             car = out.car
             k = out.kart
             seg = out.segment
@@ -159,6 +178,9 @@ public struct CarPredictor {
         state = car
         kart = k
         stateTime = t
+        previous = prev
+        previousKart = prevKart
+        previousTangent = prevTangent
         segment = seg ?? RacePhysics.project(car.position, track: course.track, segment: nil).segmentIndex
         if let before, let after = rawRender(at: now) {
             let jump = before.position - after.position
@@ -167,6 +189,16 @@ public struct CarPredictor {
             } else {
                 offset = jump
                 headingOffset = AngleMath.shortestDifference(from: after.heading, to: before.heading)
+                // Keep the drawn velocity continuous too: the new prediction may be moving a little differently
+                // from the old one (a different heading, a touch more speed), and a velocity step at every snapshot
+                // shakes a camera pinned to the kart. The difference rides on the correction and eases out with it.
+                if let old = motionBefore, let new = rawMotion(at: now) {
+                    var kick = old.velocity - new.velocity
+                    if kick.length > Self.maxVelocityCarry { kick = kick.normalized * Self.maxVelocityCarry }
+                    if kick.isFinite { offsetVelocity += kick }
+                    let turn = old.turnRate - new.turnRate
+                    if turn.isFinite { headingOffsetVelocity += min(max(turn, -3), 3) }
+                }
             }
         } else {
             clearCorrection()
@@ -186,11 +218,20 @@ public struct CarPredictor {
         let dt = Racing.dt
         var steps = 0
         var k = kart
-        if now - stateTime > 1 { stateTime = now - dt }   // e.g. app was suspended: don't replay a backlog
-        while stateTime + dt <= now + 1e-9 && steps < 60 {
+        if now - stateTime > 1 {
+            // e.g. the app was suspended: don't replay a backlog, and don't draw a curve across the gap.
+            stateTime = now - dt
+            previous = nil
+            previousTangent = nil
+        }
+        // One step past `now` (see `state`): the frame at `now` is drawn between `previous` and `state`.
+        while stateTime < now - Self.timeEpsilon && steps < 60 {
             let controls = controls(at: stateTime)
             let out = RacePhysics.step(car, kart: k, input: controls.input, drift: controls.drift, course: course,
                                        segment: segment, dt: dt)
+            previousTangent = previous.map { Self.nodeTangent(car, after: $0) }
+            previous = car
+            previousKart = k
             car = out.car
             k = out.kart
             segment = out.segment
@@ -211,7 +252,7 @@ public struct CarPredictor {
         }
     }
 
-    /// What to draw at `now`: the prediction extrapolated by the partial step, plus the fading correction.
+    /// What to draw at `now`: the prediction on the curve between its last two steps, plus the fading correction.
     public func render(at now: Double, track: Track) -> CarState? {
         render(at: now)
     }
@@ -224,14 +265,66 @@ public struct CarPredictor {
         return car
     }
 
+    /// Slack (seconds) when comparing frame times with step times, so floating-point sums of `Racing.dt` never add
+    /// or skip a step.
+    static let timeEpsilon: Double = 1e-6
+    /// The most velocity (units/s) a correction carries over to keep the drawn motion continuous; a bigger
+    /// difference is a knock or a wall, which may as well show.
+    static let maxVelocityCarry: Double = 60
+
+    /// The curve's tangent at step `car`, reached from step `before` one step earlier (`RaceCurve.nodeTangent`).
+    static func nodeTangent(_ car: CarState, after before: CarState) -> Vec2 {
+        let ratio = abs(before.speed) > 1 ? car.speed / before.speed : 1
+        return RaceCurve.nodeTangent(chord: car.position - before.position,
+                                     turn: AngleMath.shortestDifference(from: before.heading, to: car.heading),
+                                     speedRatio: ratio)
+    }
+
+    /// The raw prediction's velocity (units/s) and turn rate (rad/s) at `now`, from two points 4 ms apart.
+    private func rawMotion(at now: Double) -> (velocity: Vec2, turnRate: Double)? {
+        let h = 0.004
+        guard let a = rawRender(at: now - h), let b = rawRender(at: now) else { return nil }
+        return ((b.position - a.position) * (1 / h), AngleMath.shortestDifference(from: a.heading, to: b.heading) / h)
+    }
+
+    /// Where `now` falls in the newest step: 0 at `previous`, 1 at `state` (below 0 for a frame drawn a hair before
+    /// `previous`, above 1 before `advance` has caught up).
+    private func stepFraction(at now: Double) -> Double {
+        1 - (stateTime - now) / Racing.dt
+    }
+
     private func rawRender(at now: Double) -> CarState? {
         guard let state else { return nil }
+        let u = stepFraction(at: now)
+        if let previous, u <= 1 + Self.timeEpsilon / Racing.dt {
+            // The usual case: between the last two predicted steps, on a curve that keeps the motion smooth across
+            // steps (`RaceCurve`). The tangent at `state` is worked out from `state` and `previous` alone, and the
+            // next step reuses exactly that value at its start (`previousTangent`), so there is no kink at a step.
+            let left = previousTangent
+                ?? RaceCurve.tangent(heading: previous.heading, speed: previous.speed, push: previousKart.push,
+                                     span: Racing.dt)
+            let right = Self.nodeTangent(state, after: previous)
+            var car = state
+            if u >= 0 {
+                car.position = RaceCurve.point(previous.position, left, state.position, right, u)
+                car.heading = AngleMath.lerpAngle(previous.heading, state.heading, u)
+                car.speed = Easing.lerp(previous.speed, state.speed, u)
+            } else {
+                // Drawn a hair before `previous` (the frame clock runs a millisecond or two behind the moment a
+                // snapshot was reconciled): extrapolate back along the motion instead of freezing the car for a
+                // frame, which would show as a judder of the whole chase-cam view.
+                let back = max(u, -1)
+                car.position = previous.position + left * back
+                car.heading = AngleMath.wrap(previous.heading
+                    + AngleMath.shortestDifference(from: previous.heading, to: state.heading) * back)
+                car.speed = previous.speed
+            }
+            return car
+        }
         let partial = now - stateTime
         let params = RacePhysics.tuning(speed: state.speed, kart: kart)
         if partial < 0 {
-            // Drawn a hair before the newest predicted step (the frame clock runs a millisecond or two behind the
-            // moment a snapshot was reconciled): extrapolate back along the motion instead of freezing the car
-            // for a frame, which would show as a judder of the whole chase-cam view.
+            // No earlier step to curve from (a fresh prediction): extrapolate back along the motion.
             let back = max(partial, -Racing.dt)
             var flying = state
             flying.position += state.forward * (state.speed * -back)
@@ -244,9 +337,9 @@ public struct CarPredictor {
             return car
         }
         guard partial > 0 else { return state }
-        // Normally under one step, but a snapshot can be reconciled at a moment the last frame hadn't advanced to
-        // yet: cover the whole gap (clamping it to one step put `before` in the wrong place and turned every
-        // correction into a one-frame jolt).
+        // Past the newest step (a snapshot reconciled at a moment the last frame hadn't advanced to yet): coast on
+        // over the whole gap (clamping it to one step put `before` in the wrong place and turned every correction
+        // into a one-frame jolt).
         var car = state, time = stateTime, left = min(partial, Racing.dt * 4)
         while left > 1e-9 {
             let step = min(left, Racing.dt)
@@ -259,7 +352,17 @@ public struct CarPredictor {
 
     /// My kart's height above the road at `now` (0 on the ground), smooth between steps.
     public func airHeight(at now: Double) -> Double {
-        guard state != nil, kart.isAirborne else { return 0 }
+        guard state != nil else { return 0 }
+        if previous != nil {
+            // Between the last two steps: the flight as it stood at the earlier one, `u` of a step on (so the
+            // landing step reaches the road exactly as the next one starts).
+            let u = stepFraction(at: now)
+            if u <= 1 + Self.timeEpsilon / Racing.dt {
+                guard previousKart.isAirborne else { return 0 }
+                return previousKart.airHeight(partial: min(max(u, 0), 1))
+            }
+        }
+        guard kart.isAirborne else { return 0 }
         return kart.airHeight(partial: min(max((now - stateTime) / Racing.dt, 0), 1))
     }
 
@@ -268,6 +371,9 @@ public struct CarPredictor {
         state = nil
         kart = .none
         segment = nil
+        previous = nil
+        previousKart = .none
+        previousTangent = nil
         clearCorrection()
         lastDecay = nil
     }

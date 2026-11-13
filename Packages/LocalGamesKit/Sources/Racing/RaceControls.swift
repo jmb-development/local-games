@@ -15,11 +15,15 @@ import CoreMotion
 ///   With tilt steering on, the steering pad goes away and the left thumb is free.
 /// - Simple (halves): the whole lower screen is two halves: hold the left or right half to steer (`left`/`right`
 ///   are then the raw touches, which `HalvesSteering` turns into steer, brake and drift); a small item button sits
-///   at the bottom centre, on top of the halves so a tap on it never steers.
+///   above the right-hand corner badge, on top of the halves so a tap on it never steers, and clear of my kart in
+///   the lower middle.
 ///
 /// The kart accelerates by itself either way. While `coaching` (the countdown) short captions sit beside the
 /// controls they explain, so the tips never cover a control or each other.
-struct RaceControls: View {
+///
+/// Every control sits on the solid warm HUD surface (`hudSolid`), not glass: see-through glass over the light
+/// kitchen scene washed out ("No item" and Brake were barely readable).
+struct RaceControls: View, Equatable {
     var scheme: RaceSteering = .buttons
     @Binding var left: Bool
     @Binding var right: Bool
@@ -45,6 +49,15 @@ struct RaceControls: View {
     /// Tap on the item button.
     var onUseItem: () -> Void = {}
 
+    /// Only what is drawn counts (the held buttons included): a new snapshot that changes none of it doesn't
+    /// redraw the controls. The item closure always calls through to the same race screen.
+    static func == (a: RaceControls, b: RaceControls) -> Bool {
+        a.scheme == b.scheme && a.left == b.left && a.right == b.right && a.brake == b.brake && a.drift == b.drift
+            && a.tiltOn == b.tiltOn && a.tint == b.tint && a.onTint == b.onTint && a.pulseLeft == b.pulseLeft
+            && a.pulseRight == b.pulseRight && a.itemsOn == b.itemsOn && a.item == b.item && a.driftTier == b.driftTier
+            && a.halvesBraking == b.halvesBraking && a.coaching == b.coaching
+    }
+
     /// Height of the HUD row along the top: the halves' touch area starts below it, so the place pill and the
     /// tilt switch stay tappable.
     static let topBand: CGFloat = 96
@@ -54,9 +67,9 @@ struct RaceControls: View {
     static func centreSlot(size: CGSize, scheme: RaceSteering, tiltOn: Bool, itemsOn: Bool) -> (width: CGFloat, bottom: CGFloat) {
         switch scheme {
         case .halves:
-            // Between the corner badges, above the small item button.
-            let width = size.width - 2 * (HalvesBadge.size + 24)
-            return (min(max(width, 160), 420), itemsOn ? ItemButton.compactSize.height + 16 : 8)
+            // Between the corner badges (the item button stands over the right-hand one).
+            let width = size.width - 2 * (max(HalvesBadge.size, ItemButton.compactSize.width) + 24)
+            return (min(max(width, 160), 420), 8)
         case .buttons:
             let small = size.height < 340
             let leftWidth = tiltOn ? 0 : min(size.width * 0.38, 300)
@@ -154,12 +167,15 @@ struct RaceControls: View {
                     CoachCaption("Steering? Add your other thumb to drift. Hold both sides now, let go at Go for a rocket start.")
                         .frame(maxWidth: 360)
                         .transition(.opacity)
-                } else if itemsOn {
-                    ItemButton(item: item, tint: tint, onTint: onTint, compact: true, action: onUseItem)
-                        .transition(.scale.combined(with: .opacity))
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 6) {
+                    // The item button sits above the right-hand badge, by the right thumb: in the bottom middle it
+                    // covered my kart, which the chase camera keeps there.
+                    if itemsOn && !coaching {
+                        ItemButton(item: item, tint: tint, onTint: onTint, compact: true, action: onUseItem)
+                            .transition(.scale.combined(with: .opacity))
+                    }
                     if coaching { CoachCaption("Hold to steer right").transition(.opacity) }
                     HalvesBadge(systemImage: "chevron.right", label: "Steer right", isPressed: $right,
                                 isBraking: halvesBraking, charge: charged ? spark : nil,
@@ -174,7 +190,7 @@ struct RaceControls: View {
     }
 }
 
-/// A short how-to caption beside a control during the countdown, on HUD glass.
+/// A short how-to caption beside a control during the countdown, on the solid HUD surface.
 private struct CoachCaption: View {
     let text: String
 
@@ -189,7 +205,7 @@ private struct CoachCaption: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
             .allowsHitTesting(false)
     }
 }
@@ -225,7 +241,7 @@ private struct HalvesPad: View {
     }
 }
 
-/// A small glass chevron in a bottom corner showing that half of the screen steers that way. It lights in my
+/// A small solid chevron in a bottom corner showing that half of the screen steers that way. It lights in my
 /// colour while held, in tomato while both halves brake, and rings in the spark colour while a drift is charged.
 private struct HalvesBadge: View {
     static let size: CGFloat = 56
@@ -247,7 +263,7 @@ private struct HalvesBadge: View {
             .font(.system(size: Self.size * 0.4, weight: .bold))
             .foregroundStyle(ink)
             .frame(width: Self.size, height: Self.size)
-            .hudGlass(in: Circle(), tint: lit)
+            .hudSolid(in: Circle(), tint: lit)
             .overlay {
                 if let charge {
                     Circle().strokeBorder(charge, lineWidth: 4).transition(.opacity)
@@ -288,8 +304,9 @@ private struct DriftButton: View {
     var body: some View {
         let charged = (tier ?? 0) > 0
         let charge = Self.sparkColors[min(max(tier ?? 0, 0), 3)]
-        let glassTint: Color? = charged ? charge.opacity(0.9) : (isPressed ? tint : nil)
-        let label: Color = charged ? .white : (isPressed ? onTint : AppTheme.Ink.primary)
+        let fill: Color? = charged ? charge : (isPressed ? tint : nil)
+        // The spark colours are light: dark ink reads on all three (white did not on the blue).
+        let label: Color = charged ? KitchenPalette.rubber.color : (isPressed ? onTint : AppTheme.Ink.primary)
         VStack(spacing: 2) {
             Image(systemName: "tornado")
                 .font(.system(size: size * 0.32, weight: .bold))
@@ -301,7 +318,7 @@ private struct DriftButton: View {
         .foregroundStyle(label)
         .frame(width: size, height: size)
         .contentShape(.circle)
-        .hudGlass(in: Circle(), tint: glassTint)
+        .hudSolid(in: Circle(), tint: fill)
         .overlay {
             if charged {
                 Circle()
@@ -364,7 +381,8 @@ private struct ItemButton: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .hudGlass(interactive: canUse, tint: canUse ? tint : nil)
+        // Opaque either way: my colour when there is something to use, oat with secondary ink when not.
+        .hudSolid(tint: canUse ? tint : AppTheme.Surface.oat)
         .disabled(!canUse)
         .onChange(of: item) { _, _ in usedItem = nil }
         .task(id: usedItem) {
@@ -382,7 +400,7 @@ private struct ItemButton: View {
     }
 }
 
-/// A 44 pt glass circle beside the minimap that turns tilt steering on or off.
+/// A 44 pt solid circle beside the minimap that turns tilt steering on or off.
 struct RaceTiltSwitch: View {
     @Binding var tiltOn: Bool
     let tint: Color
@@ -400,7 +418,7 @@ struct RaceTiltSwitch: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .hudGlass(in: Circle(), interactive: true, tint: tiltOn ? tint : nil)
+        .hudSolid(in: Circle(), tint: tiltOn ? tint : nil)
         .accessibilityLabel(Text("Tilt to steer"))
         .accessibilityValue(Text(tiltOn ? "On" : "Off"))
         .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
@@ -415,7 +433,7 @@ private struct SteerTouches: Equatable {
     var right = false
 }
 
-/// The steering pad under the left thumb: one invisible touch layer with a glass arrow at each end of its bottom
+/// The steering pad under the left thumb: one invisible touch layer with a solid arrow at each end of its bottom
 /// edge. Every finger counts by where it is *now* (left or right of the pad's middle), so rocking a thumb across
 /// switches direction without lifting it.
 private struct SteerPad: View {
@@ -459,7 +477,7 @@ private struct SteerPad: View {
     }
 }
 
-/// A glass arrow showing where to steer; lights up while its side is held, and pulses a ring when `isPulsing`
+/// A solid arrow showing where to steer; lights up while its side is held, and pulses a ring when `isPulsing`
 /// (a steady ring with Reduce Motion on).
 private struct SteerArrow: View {
     let systemImage: String
@@ -475,7 +493,7 @@ private struct SteerArrow: View {
             .font(.system(size: size * 0.41, weight: .bold))
             .foregroundStyle(isPressed ? onTint : AppTheme.Ink.primary)
             .frame(width: size, height: size)
-            .hudGlass(in: Circle(), tint: isPressed ? tint : nil)
+            .hudSolid(in: Circle(), tint: isPressed ? tint : nil)
             .overlay {
                 if isPulsing && !isPressed {
                     PulseRing(color: tint)
@@ -533,7 +551,7 @@ private struct BrakeButton: View {
             .foregroundStyle(isPressed ? AppTheme.Label.onTomato : AppTheme.Ink.primary)
             .frame(width: Self.size.width, height: Self.size.height)
             .contentShape(.capsule)
-            .hudGlass(tint: isPressed ? AppTheme.Accent.tomato : nil)
+            .hudSolid(tint: isPressed ? AppTheme.Accent.tomato : nil)
             .scaleEffect(isPressed ? 0.94 : 1)
             .animation(.spring(response: 0.2, dampingFraction: 0.6), value: isPressed)
             .gesture(DragGesture(minimumDistance: 0).updating($touching) { _, state, _ in state = true })

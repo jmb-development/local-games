@@ -11,28 +11,80 @@ public enum RaceGarage {
 import SwiftUI
 import AppUI
 
-/// The garage beside the race vote: build your kart from a body, wheels and a topping. A side-on drawing of the
-/// kart in my colour, four stat bars (each part trades one thing for another), a row of chips per slot with the
-/// picked part's blurb, and everyone else's karts underneath. Every tap is sent at once and remembered on this
-/// phone, so the next race (and the next match) starts with the same kart.
+/// The garage: build your kart from a body, wheels and a topping. A side-on drawing of the kart in my colour, four
+/// stat bars (each part trades one thing for another), a row of chips per slot with the picked part's blurb, the
+/// steering choice, and everyone else's karts underneath. Every tap is sent at once and remembered on this phone,
+/// so the next race (and the next match) starts with the same kart.
+///
+/// This is the whole garage in one column (the "Swap parts" sheet between cup races). The vote screen uses the two
+/// halves itself, `KartGarageSummary` pinned above a scrolling `KartGarageOptions`, so the kart stays in view.
 struct KartGarage: View {
     let context: GameViewContext<Racing>
     /// This phone's kart (`KartBuild.code`), shared with `RacingView` through `@AppStorage`.
     @Binding var savedBuild: Int
     /// Leave out the other drivers' karts (when space is short).
     var showsGrid = true
+    /// The padding between this view and the edge of whatever holds it; the chip rows scroll out to that edge.
+    var edgeInset: CGFloat = AppTheme.Spacing.m
+
+    var body: some View {
+        let build = KartBuild(code: savedBuild) ?? .standard
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: false)
+            KartGarageOptions(context: context, savedBuild: $savedBuild, showsGrid: showsGrid, edgeInset: edgeInset)
+        }
+    }
+
+    private var colorIndex: Int { context.player(context.me)?.colorIndex ?? 1 }
+}
+
+/// The top of the garage: my kart drawn in my colour beside its four stat bars, optionally under a "Garage" title.
+/// 82 pt tall with the title (22 + 4 + a 56 pt picture beside the 64 pt bars) and about 254 pt wide at the least
+/// (a 96 pt picture, 12, 142 pt of bars); the picture gives up width first.
+struct KartGarageSummary: View {
+    let build: KartBuild
+    let colorIndex: Int
+    /// Show "Garage" above the picture (off where a navigation title already says it).
+    var showsTitle = true
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: AppTheme.Spacing.s) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                if showsTitle {
+                    Label("Garage", systemImage: "wrench.and.screwdriver.fill")
+                        .textRole(.cardTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                KartPreview(build: build, colorIndex: colorIndex)
+                    .frame(minWidth: 72, maxWidth: 112)
+                    .frame(height: showsTitle ? 56 : 70)
+                    .accessibilityHidden(true)
+            }
+            KartStatBars(stats: build.stats, tint: Color(buttonPaletteIndex: colorIndex))
+                .layoutPriority(1)
+        }
+        .fontDesign(.rounded)
+    }
+}
+
+/// The choices in the garage: a chip row per part slot (each with the picked part's blurb), the steering scheme,
+/// and the other drivers' karts. Chip rows scroll sideways out to the edge of the panel, fading there so the next
+/// chip visibly peeks out.
+struct KartGarageOptions: View {
+    let context: GameViewContext<Racing>
+    /// This phone's kart (`KartBuild.code`), shared with `RacingView` through `@AppStorage`.
+    @Binding var savedBuild: Int
+    /// Leave out the other drivers' karts (when space is short).
+    var showsGrid = true
+    /// The padding between this view and the edge of the panel holding it (the chip rows reach out to that edge).
+    var edgeInset: CGFloat = AppTheme.Spacing.m
     /// This phone's steering scheme (`RaceSteering`): a local setting, never sent.
     @AppStorage(RaceSteering.storageKey) private var steeringRaw = RaceSteering.defaultScheme.rawValue
 
     var body: some View {
         let build = KartBuild(code: savedBuild) ?? .standard
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
-                KartPreview(build: build, colorIndex: colorIndex)
-                    .frame(width: 112, height: 70)
-                    .accessibilityHidden(true)
-                KartStatBars(stats: build.stats, tint: Color(buttonPaletteIndex: colorIndex))
-            }
             ForEach(KartPart.Slot.allCases, id: \.self) { slot in
                 partRow(slot, build: build)
             }
@@ -43,17 +95,18 @@ struct KartGarage: View {
         .sensoryFeedback(.selection, trigger: savedBuild)
     }
 
+    /// One slot: its name and the picked part's blurb (16 pt), then the chips (44 pt with their hit area).
     private func partRow(_ slot: KartPart.Slot, build: KartBuild) -> some View {
         let picked = build.part(slot)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(slot.title)
                     .textRole(.eyebrow)
                 Text(picked.blurb)
                     .font(.caption)
                     .foregroundStyle(AppTheme.Ink.secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             ScrollView(.horizontal) {
                 HStack(spacing: 6) {
@@ -66,16 +119,15 @@ struct KartGarage: View {
                         .accessibilityLabel(Text("\(part.name). \(part.blurb)"))
                     }
                 }
-                .padding(.vertical, 2)
             }
-            .scrollIndicators(.hidden)
+            .modifier(EdgeFadedScroller(inset: edgeInset))
         }
     }
 
     /// How this phone steers: Simple (the screen's halves) or Buttons, with one line on how it works.
     private var steeringRow: some View {
         let scheme = RaceSteering(stored: steeringRaw)
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
             Text("Steering")
                 .textRole(.eyebrow)
             Picker("Steering", selection: $steeringRaw) {
@@ -98,7 +150,7 @@ struct KartGarage: View {
     private var grid: some View {
         let others = context.publicView.cars.filter { $0.id != context.me }
         if !others.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                 Text("On the grid")
                     .textRole(.eyebrow)
                 ScrollView(.horizontal) {
@@ -124,8 +176,10 @@ struct KartGarage: View {
                         }
                     }
                     .padding(.top, 6)
+                    // The avatar badge hangs 4 pt off the first kart's leading edge.
+                    .padding(.leading, AppTheme.Spacing.xxs)
                 }
-                .scrollIndicators(.hidden)
+                .modifier(EdgeFadedScroller(inset: edgeInset))
             }
         }
     }
@@ -142,29 +196,58 @@ struct KartGarage: View {
     private var colorIndex: Int { context.player(context.me)?.colorIndex ?? 1 }
 }
 
+/// A sideways scroller that runs out to its panel's edge (`inset` past the content column on each side) and fades
+/// there, so a chip cut by the edge fades out instead of being sliced, and the row reads as "there is more". At rest
+/// the first chip lines up with the column; the trailing margin lets the last chip scroll fully clear of the fade.
+private struct EdgeFadedScroller: ViewModifier {
+    let inset: CGFloat
+    /// Width of the trailing fade (it starts `fade - inset` inside the content column).
+    private let fade: CGFloat = 36
+
+    func body(content: Content) -> some View {
+        content
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .contentMargins(.leading, inset, for: .scrollContent)
+            .contentMargins(.trailing, fade, for: .scrollContent)
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: inset)
+                    Rectangle().fill(.black)
+                    LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: fade)
+                }
+            }
+            .padding(.horizontal, -inset)
+    }
+}
+
 /// Speed, pickup, grip and weight as short bars around a middle mark: longer than the mark is better than the
-/// standard kart, shorter is worse. Every kart has as much above the mark as below it.
+/// standard kart, shorter is worse. Every kart has as much above the mark as below it. A grid, so the name column
+/// grows with Dynamic Type instead of truncating; about 142 pt wide and 64 pt tall at the default size.
 struct KartStatBars: View {
     let stats: KartStats
     let tint: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: AppTheme.Spacing.xxs) {
             ForEach(Array(zip(KartStats.names, stats.all).enumerated()), id: \.offset) { index, pair in
-                HStack(spacing: 6) {
+                GridRow {
                     Image(systemName: KartStats.symbols[index])
                         .font(.caption2.weight(.bold))
-                        .frame(width: 16)
                         .foregroundStyle(AppTheme.Ink.secondary)
+                        .frame(minWidth: 16)
+                        .accessibilityHidden(true)
                     Text(pair.0)
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(AppTheme.Ink.primary)
-                        .frame(width: 46, alignment: .leading)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityValue(Text(Self.spoken(pair.1)))
                     bar(pips: pair.1)
+                        .accessibilityHidden(true)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(pair.0))
-                .accessibilityValue(Text(Self.spoken(pair.1)))
             }
         }
         .animation(.snappy, value: stats)
@@ -177,7 +260,7 @@ struct KartStatBars: View {
             ForEach(0..<6, id: \.self) { i in
                 Capsule()
                     .fill(i < filled ? (i >= 3 ? tint : AppTheme.Ink.tertiary) : AppTheme.Surface.oat)
-                    .frame(width: 12, height: 7)
+                    .frame(width: 10, height: 7)
             }
         }
     }
