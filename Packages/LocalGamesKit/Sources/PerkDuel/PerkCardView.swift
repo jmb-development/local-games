@@ -1,3 +1,145 @@
+// MARK: - Slots (plain Swift, so it compiles in the macOS tests too)
+
+/// The four slots a perk writes into (spec 5.1): what a pea does, what the body does, what splats, shots and
+/// landings do to the room, and the triggers that fire on an event. The pick screen uses them to show where a new
+/// card plugs into what a player already holds.
+enum PerkSlot: Int, CaseIterable, Sendable, Hashable, Comparable {
+    case pea = 0, body, world, trigger
+
+    static func < (a: PerkSlot, b: PerkSlot) -> Bool { a.rawValue < b.rawValue }
+
+    /// Short label for a chip or a well heading.
+    var label: String {
+        switch self {
+        case .pea: return "PEA"
+        case .body: return "BODY"
+        case .world: return "WORLD"
+        case .trigger: return "TRIGGER"
+        }
+    }
+
+    /// The same word in a sentence (VoiceOver).
+    var name: String {
+        switch self {
+        case .pea: return "pea"
+        case .body: return "body"
+        case .world: return "world"
+        case .trigger: return "trigger"
+        }
+    }
+
+    /// The slots a perk writes into, the main one first, at most two (so the chips fit a narrow card). Read from
+    /// the "Exact effect" column of spec 5.3.
+    static func of(_ perk: PerkDuel.Perk) -> [PerkSlot] {
+        switch perk {
+        // Pea family
+        case .rubberBand, .pepperShaker, .zippySpoon, .snifferSprout, .gummyBounce, .bottomlessBowl: return [.pea]
+        case .splitPea, .eggTimer: return [.pea, .trigger]
+        case .meatball, .popcornPop: return [.pea, .world]
+        case .kickbackLadle: return [.pea, .body]
+        // Body family
+        case .secondHelping, .sugarRush, .jumpingBean, .suctionCups, .soapBubble, .napkinGlide: return [.body]
+        case .castIronPan: return [.body, .world]
+        case .popUpToaster, .spongeSoles: return [.body, .trigger]
+        case .saladSpinner: return [.trigger, .pea]
+        case .panicPickle: return [.trigger, .body]
+        // Kitchen family
+        case .jellySplats, .spatulaSmack, .noodleLasso: return [.world]
+        case .stickySyrup, .hotSauce, .crumbCatcher, .fruitBowl, .cuttingBoard: return [.world, .trigger]
+        case .butterSlide: return [.body, .world]
+        case .heavyLanding: return [.trigger, .world]
+        case .panParry: return [.trigger, .pea]
+        // Rares and legendaries
+        case .kettleSteam, .pepperSneeze, .rollingPin, .tableclothTrick, .drainPlughole: return [.trigger, .world]
+        case .watermelonLob: return [.trigger, .pea]
+        case .iceCube, .plateSwap: return [.trigger]
+        }
+    }
+}
+
+/// How a card fits a build: which held perks it works with or pulls against (from the catalogue's tags, likes
+/// and dislikes, the same data the computer players value perks by), and which of its slots are already filled.
+enum PerkFit {
+    /// One perk in a build with the copies held.
+    struct Entry: Hashable, Sendable {
+        var perk: PerkDuel.Perk
+        var count: Int
+    }
+
+    /// The build by slot: each perk once (in pick order) with its copies, under every slot it writes into.
+    static func build(_ owned: [PerkDuel.Perk]) -> [PerkSlot: [Entry]] {
+        var order: [PerkDuel.Perk] = []
+        var counts: [PerkDuel.Perk: Int] = [:]
+        for p in owned {
+            if counts[p] == nil { order.append(p) }
+            counts[p, default: 0] += 1
+        }
+        var out: [PerkSlot: [Entry]] = [:]
+        for p in order {
+            for slot in PerkSlot.of(p) { out[slot, default: []].append(Entry(perk: p, count: counts[p] ?? 1)) }
+        }
+        return out
+    }
+
+    /// The card's slots that already hold one of my perks.
+    static func filledSlots(for perk: PerkDuel.Perk, owned: [PerkDuel.Perk]) -> Set<PerkSlot> {
+        let mine = Set(owned.flatMap(PerkSlot.of))
+        return Set(PerkSlot.of(perk)).intersection(mine)
+    }
+
+    /// Held perks (other than the card itself) that the card likes or that like the card, strongest first, then
+    /// in pick order. A perk that also clashes is left out.
+    static func partners(for perk: PerkDuel.Perk, owned: [PerkDuel.Perk]) -> [PerkDuel.Perk] {
+        let card = perk.def
+        var scored: [(perk: PerkDuel.Perk, score: Int, order: Int)] = []
+        for (k, q) in unique(owned).enumerated() where q != perk {
+            let other = q.def
+            guard !clashes(card, other) else { continue }
+            let score = card.likes.intersection(other.tags).rawValue.nonzeroBitCount
+                + other.likes.intersection(card.tags).rawValue.nonzeroBitCount
+            if score > 0 { scored.append((q, score, k)) }
+        }
+        return scored.sorted { $0.score != $1.score ? $0.score > $1.score : $0.order < $1.order }.map(\.perk)
+    }
+
+    /// Held perks the card pulls against (either side dislikes the other's tags), in pick order.
+    static func clashes(for perk: PerkDuel.Perk, owned: [PerkDuel.Perk]) -> [PerkDuel.Perk] {
+        let card = perk.def
+        return unique(owned).filter { $0 != perk && clashes(card, $0.def) }
+    }
+
+    /// The card's one line about the build: "Works with Rubber Band and Meatball", else "Clashes with ...",
+    /// else nil (nothing held, or nothing related).
+    static func line(for perk: PerkDuel.Perk, owned: [PerkDuel.Perk]) -> (text: String, clash: Bool)? {
+        let good = partners(for: perk, owned: owned)
+        if !good.isEmpty { return ("Works with " + list(good.map(\.title)), false) }
+        let bad = clashes(for: perk, owned: owned)
+        if !bad.isEmpty { return ("Clashes with " + list(bad.map(\.title)), true) }
+        return nil
+    }
+
+    /// "A", "A and B", "A, B and 2 more".
+    static func list(_ names: [String], limit: Int = 2) -> String {
+        switch names.count {
+        case 0: return ""
+        case 1: return names[0]
+        case 2: return "\(names[0]) and \(names[1])"
+        default:
+            let shown = names.prefix(limit).joined(separator: ", ")
+            return "\(shown) and \(names.count - limit) more"
+        }
+    }
+
+    private static func clashes(_ a: PerkDuel.PerkDef, _ b: PerkDuel.PerkDef) -> Bool {
+        !a.dislikes.intersection(b.tags).isEmpty || !b.dislikes.intersection(a.tags).isEmpty
+    }
+
+    private static func unique(_ perks: [PerkDuel.Perk]) -> [PerkDuel.Perk] {
+        var seen = Set<PerkDuel.Perk>()
+        return perks.filter { seen.insert($0).inserted }
+    }
+}
+
 #if os(iOS)
 import SwiftUI
 import GameCore
@@ -79,20 +221,54 @@ struct RarityTag: View {
     }
 }
 
-/// One perk as a big tappable crockery card: kind disc, title, rarity, stack level, blurb and (for trade-offs)
-/// the downside in tomato. The border climbs with rarity; the chosen card gets my colour's outline.
+/// One slot word as a small capsule. A slot the player already has something in is drawn in their colour (a
+/// light wash with a solid edge, so it reads without colour too): that is where the card plugs in.
+struct SlotChip: View {
+    let slot: PerkSlot
+    var filled = false
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if filled {
+                Image(systemName: "link")
+                    .font(.system(size: 8, weight: .bold))
+            }
+            Text(slot.label)
+        }
+        .font(.caption2.weight(.bold))
+        .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background {
+            Capsule().fill(filled ? tint.opacity(0.18) : AppTheme.Surface.oat)
+        }
+        .overlay {
+            if filled { Capsule().strokeBorder(tint, lineWidth: 1.25) }
+        }
+    }
+}
+
+/// One perk as a big tappable crockery card: kind disc, title, rarity, stack level, blurb, the downside in
+/// tomato for trade-offs, and at the foot how it plugs into my build: its slots (the ones I already fill in my
+/// colour) and the held perks it works with. The border climbs with rarity; the chosen card gets my colour's
+/// outline.
 struct PerkCard: View {
     let perk: PerkDuel.Perk
     let isChosen: Bool
     let tint: Color
-    /// Copies already held (shows the stack level when `maxStacks` > 1).
-    var held: Int = 0
-    /// Smaller cards for a five-card Rain Check break.
+    /// Every perk I hold, copies repeated (drives the stack level and the fit line).
+    var owned: [PerkDuel.Perk] = []
+    /// Smaller cards for the four-card break (two rounds behind, pick two).
     var compact = false
     /// A tall tile (landscape, cards side by side): symbol and rarity on top, then title, blurb and downside.
     var vertical = false
 
     private var corner: CGFloat { compact ? AppTheme.Radius.small : AppTheme.Radius.tile }
+    private var held: Int { owned.filter { $0 == perk }.count }
 
     var body: some View {
         if vertical { tile } else { row }
@@ -133,6 +309,42 @@ struct PerkCard: View {
         }
     }
 
+    /// The card's slots, the ones I already fill marked as links.
+    private var slots: some View {
+        let filled = PerkFit.filledSlots(for: perk, owned: owned)
+        let mine = PerkSlot.of(perk)
+        return HStack(spacing: 4) {
+            ForEach(mine, id: \.self) { slot in
+                SlotChip(slot: slot, filled: filled.contains(slot), tint: tint)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(slotsLabel(mine, filled: filled)))
+    }
+
+    private func slotsLabel(_ mine: [PerkSlot], filled: Set<PerkSlot>) -> String {
+        let names = PerkFit.list(mine.map(\.name), limit: 4)
+        let word = mine.count == 1 ? "slot" : "slots"
+        guard !filled.isEmpty else { return "Goes in the \(names) \(word)" }
+        let joins = PerkFit.list(mine.filter(filled.contains).map(\.name), limit: 4)
+        return "Goes in the \(names) \(word). Joins what you have in \(joins)"
+    }
+
+    /// "Works with Rubber Band" in sage, or "Clashes with Meatball" in ink; nothing when it is not related.
+    @ViewBuilder private var fitLine: some View {
+        if let fit = PerkFit.line(for: perk, owned: owned) {
+            Label {
+                Text(fit.text)
+            } icon: {
+                Image(systemName: fit.clash ? "arrow.left.arrow.right" : "link")
+            }
+            .font((compact ? Font.caption2 : Font.caption).weight(.semibold))
+            .foregroundStyle(fit.clash ? AppTheme.Ink.secondary : AppTheme.Accent.sage)
+            .lineLimit(2)
+            .minimumScaleFactor(0.85)
+        }
+    }
+
     private var tile: some View {
         VStack(alignment: .leading, spacing: compact ? 3 : 6) {
             HStack(alignment: .top, spacing: 6) {
@@ -164,6 +376,9 @@ struct PerkCard: View {
                 .minimumScaleFactor(0.8)
             downside
             Spacer(minLength: 0)
+            // The foot lines up across the side-by-side cards: where it plugs in, then what it works with.
+            slots
+            fitLine
         }
         .padding(compact ? AppTheme.Spacing.xs : AppTheme.Spacing.s)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -193,6 +408,10 @@ struct PerkCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 downside
                     .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    slots
+                    fitLine
+                }
             }
             if isChosen {
                 Image(systemName: "checkmark.circle.fill")

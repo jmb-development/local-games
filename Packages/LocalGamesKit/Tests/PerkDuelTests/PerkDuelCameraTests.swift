@@ -1,0 +1,211 @@
+import XCTest
+import GameCore
+import RealtimeKit
+@testable import PerkDuel
+
+/// The side-on camera (spec 7.2): fighters stay inside the frame and clear of the thumbs, the zoom stays in its
+/// limits, the worked checks hold, and the easing behaves.
+final class PerkDuelCameraTests: XCTestCase {
+    /// The screens the spec names: the smallest phone, a 6.1-inch phone with its side insets, and the largest.
+    private let screens: [(name: String, size: Vec2, safe: ScreenInsets)] = [
+        ("667x375", Vec2(667, 375), ScreenInsets()),
+        ("852x393", Vec2(852, 393), ScreenInsets(top: 0, leading: 59, bottom: 0, trailing: 59)),
+        ("852x393 home bar", Vec2(852, 393), ScreenInsets(top: 0, leading: 59, bottom: 21, trailing: 59)),
+        ("956x440", Vec2(956, 440), ScreenInsets()),
+        ("956x440 insets", Vec2(956, 440), ScreenInsets(top: 0, leading: 62, bottom: 21, trailing: 62)),
+    ]
+
+    private let small = Vec2(667, 375)
+
+    // MARK: Worked checks (7.2)
+
+    func testTwoFightersOnOneLevelAreAtFullZoomAndClear() {
+        let points = [Vec2(200, 316), Vec2(450, 316)]
+        let box = DuelCamera.trackedBox(points)!
+        XCTAssertEqual(box.width, 342, accuracy: 1e-9)
+        XCTAssertEqual(box.height, 170, accuracy: 1e-9)
+        let frame = DuelCamera.frameRect(screen: small, safe: ScreenInsets())
+        XCTAssertEqual(frame.width, 635, accuracy: 1e-9)
+        XCTAssertEqual(frame.height, 307, accuracy: 1e-9)
+        let placed = DuelCamera.place(points: points, screen: small, safe: ScreenInsets())
+        XCTAssertTrue(placed.valid)
+        XCTAssertEqual(placed.camera.scale, 1.5, accuracy: 1e-9)
+        XCTAssertEqual(PerkDuel.Tuning.bodyHalf.y * 2 * placed.camera.scale, 42, accuracy: 1e-9)
+        // Centred, the right figure would touch the right thumb corner; the box moves up above the thumbs.
+        XCTAssertEqual(placed.position / 3, 1, "bottom edge above the thumbs")
+    }
+
+    func testOppositeEndsOfTheHobFitAtPointEightSevenAboveTheThumbs() {
+        // 640 u apart, 130 u apart in height, the lower one on the left.
+        let points = [Vec2(80, 336), Vec2(720, 206)]
+        let box = DuelCamera.trackedBox(points)!
+        XCTAssertEqual(box.width, 732, accuracy: 1e-9)
+        XCTAssertEqual(box.height, 212, accuracy: 1e-9)
+        let placed = DuelCamera.place(points: points, screen: small, safe: ScreenInsets())
+        XCTAssertTrue(placed.valid)
+        XCTAssertEqual(placed.camera.scale, 635.0 / 732.0, accuracy: 1e-9)
+        XCTAssertEqual(placed.camera.scale, 0.867, accuracy: 0.001)
+        XCTAssertEqual(28 * placed.camera.scale, 24.3, accuracy: 0.1)
+        // Centred, the lower figure sits in the left thumb corner, so the search lifts the box.
+        let centred = DuelCamera(center: box.center, scale: placed.camera.scale)
+        XCTAssertFalse(DuelCamera.isClear(points: points, camera: centred, screen: small, safe: ScreenInsets()))
+        XCTAssertEqual(placed.position, 3, "x centred, bottom edge above the thumbs")
+        let bottom = placed.camera.toScreen(box.max, screen: small, safe: ScreenInsets()).y
+        XCTAssertEqual(bottom, 221, accuracy: 1e-6)
+    }
+
+    func testWidestZoomMakesAFigureFourteenPointsTall() {
+        XCTAssertEqual(DuelCamera.minScale(screenHeight: 375) * 28, 14, accuracy: 1e-9)
+        XCTAssertEqual(DuelCamera.maxScale(screenHeight: 375), 1.5, accuracy: 1e-9)
+    }
+
+    // MARK: Frame and thumbs (3.5)
+
+    func testFrameAndThumbCornersMatchTheSmallestScreenLayout() {
+        let k = DuelCamera.keepOuts(screen: small, safe: ScreenInsets())
+        XCTAssertEqual(k[0], AABB(min: Vec2(0, 245), max: Vec2(150, 375)))
+        XCTAssertEqual(k[1], AABB(min: Vec2(477, 225), max: Vec2(667, 375)))
+        let f = DuelCamera.frameRect(screen: small, safe: ScreenInsets())
+        XCTAssertEqual(f, AABB(min: Vec2(16, 52), max: Vec2(651, 359)))
+        // With 59 pt side insets the same numbers hold, measured from the safe edges.
+        let wide = DuelCamera.keepOuts(screen: Vec2(852, 393), safe: ScreenInsets(top: 0, leading: 59, bottom: 0, trailing: 59))
+        XCTAssertEqual(wide[0].min.x, 59)
+        XCTAssertEqual(wide[1].max.x, 852 - 59)
+    }
+
+    // MARK: Random fights on every map
+
+    func testRandomFightersOnEveryMapStayInFrameAndClearOfTheThumbs() {
+        var rng = SplitMix(seed: 7)
+        var tried = 0, valid = 0
+        var worst: [String: (tried: Int, valid: Int)] = [:]
+        for id in MapID.allCases where id != .practice {
+            for mirror in [false, true] {
+                let map = MapBuild.cached(id, mirror: mirror)
+                let spots = map.standables
+                guard !spots.isEmpty else { continue }
+                for seed in 0..<500 {
+                    let n = 2 + seed % 3
+                    var points: [Vec2] = []
+                    for _ in 0..<n {
+                        let s = spots[Int(rng.next() * Double(spots.count)) % spots.count]
+                        let t = rng.next()
+                        let foot = s.a + (s.b - s.a) * t
+                        let air = rng.next() < 0.3 ? rng.next() * 90 : 0
+                        points.append(Vec2(foot.x, foot.y - PerkDuel.Tuning.bodyHalf.y - air))
+                    }
+                    for screen in screens {
+                        let placed = DuelCamera.place(points: points, screen: screen.size, safe: screen.safe)
+                        let minS = DuelCamera.minScale(screenHeight: screen.size.y)
+                        let maxS = DuelCamera.maxScale(screenHeight: screen.size.y)
+                        XCTAssertGreaterThanOrEqual(placed.camera.scale, minS - 1e-9)
+                        XCTAssertLessThanOrEqual(placed.camera.scale, maxS + 1e-9)
+                        tried += 1
+                        var tally = worst["\(n) on \(screen.name)", default: (0, 0)]
+                        tally.tried += 1
+                        if placed.valid {
+                            valid += 1
+                            tally.valid += 1
+                            XCTAssertTrue(DuelCamera.isClear(points: points, camera: placed.camera, screen: screen.size,
+                                                             safe: screen.safe))
+                        } else {
+                            // No valid placement at any scale: the same search at the widest zoom finds none either.
+                            XCTAssertEqual(placed.camera.scale, minS, accuracy: 1e-9)
+                        }
+                        worst["\(n) on \(screen.name)"] = tally
+                    }
+                }
+            }
+        }
+        // Two fighters are always framed clear of the thumbs; with four spread to every corner of a map a few
+        // spreads cannot be (the spec's fallback: centred at the widest zoom).
+        for (name, tally) in worst where name.hasPrefix("2 ") {
+            XCTAssertEqual(tally.valid, tally.tried, name)
+        }
+        XCTAssertGreaterThan(Double(valid) / Double(tried), 0.97, "share of placements clear of the thumbs")
+        for (name, tally) in worst.sorted(by: { $0.key < $1.key }) where tally.valid < tally.tried {
+            print("camera: \(name): \(tally.tried - tally.valid) of \(tally.tried) not clear of the thumbs")
+        }
+    }
+
+    func testPlacementIsDeterministic() {
+        let points = [Vec2(40, 300), Vec2(600, 120), Vec2(300, 420)]
+        let a = DuelCamera.place(points: points, screen: small, safe: ScreenInsets())
+        let b = DuelCamera.place(points: points, screen: small, safe: ScreenInsets())
+        XCTAssertEqual(a, b)
+    }
+
+    func testNoPointsOrNonFinitePointsGiveAFiniteCamera() {
+        let none = DuelCamera.solve(points: [], screen: small, safe: ScreenInsets())
+        XCTAssertTrue(none.center.isFinite)
+        let bad = DuelCamera.solve(points: [Vec2(.nan, 3), Vec2(100, 200)], screen: small, safe: ScreenInsets())
+        XCTAssertTrue(bad.center.isFinite)
+        XCTAssertTrue(bad.scale.isFinite)
+    }
+
+    func testMappingRoundTrips() {
+        let cam = DuelCamera(center: Vec2(300, 200), scale: 1.2)
+        let safe = ScreenInsets(top: 0, leading: 59, bottom: 21, trailing: 59)
+        let p = Vec2(123.4, 87.6)
+        let back = cam.toWorld(cam.toScreen(p, screen: Vec2(852, 393), safe: safe), screen: Vec2(852, 393), safe: safe)
+        XCTAssertEqual(back.x, p.x, accuracy: 1e-9)
+        XCTAssertEqual(back.y, p.y, accuracy: 1e-9)
+    }
+
+    // MARK: Easing
+
+    func testEasingZoomsOutFastAndInSlowly() {
+        let a = DuelCamera(center: Vec2(0, 0), scale: 1)
+        let out = DuelCamera.eased(from: a, to: DuelCamera(center: .zero, scale: 0.5), dt: 0.1, reduceMotion: false)
+        let into = DuelCamera.eased(from: a, to: DuelCamera(center: .zero, scale: 2), dt: 0.1, reduceMotion: false)
+        let outShare = log(out.scale) / log(0.5), inShare = log(into.scale) / log(2)
+        XCTAssertEqual(outShare, 1 - exp(-10 * 0.1), accuracy: 1e-9)
+        XCTAssertEqual(inShare, 1 - exp(-3.5 * 0.1), accuracy: 1e-9)
+        let urgent = DuelCamera.eased(from: a, to: DuelCamera(center: Vec2(10, 0), scale: 1), dt: 0.1, reduceMotion: false, urgent: true)
+        XCTAssertEqual(urgent.center.x, 10 * (1 - exp(-1)), accuracy: 1e-9)
+        let reduced = DuelCamera.eased(from: a, to: DuelCamera(center: Vec2(10, 0), scale: 1), dt: 0.1, reduceMotion: true)
+        XCTAssertEqual(reduced.center.x, 10 * (1 - exp(-2)), accuracy: 1e-9)
+    }
+
+    func testEasingCutsWithNoCurrentCameraAndIgnoresBadSteps() {
+        let target = DuelCamera(center: Vec2(5, 5), scale: 1.2)
+        XCTAssertEqual(DuelCamera.eased(from: nil, to: target, dt: 0.016, reduceMotion: false), target)
+        let a = DuelCamera(center: .zero, scale: 1)
+        XCTAssertEqual(DuelCamera.eased(from: a, to: target, dt: .nan, reduceMotion: false), a)
+        XCTAssertEqual(DuelCamera.eased(from: a, to: target, dt: -1, reduceMotion: false), a)
+        // A long hitch moves at most a quarter second's worth.
+        let hitch = DuelCamera.eased(from: a, to: target, dt: 5, reduceMotion: false, urgent: true)
+        XCTAssertEqual(hitch.center.x, 5 * (1 - exp(-2.5)), accuracy: 1e-9)
+    }
+
+    func testFrameIndependentEasing() {
+        // Two half steps land where one whole step does.
+        let a = DuelCamera(center: .zero, scale: 1)
+        let target = DuelCamera(center: Vec2(40, -10), scale: 1.4)
+        let once = DuelCamera.eased(from: a, to: target, dt: 1.0 / 30, reduceMotion: false)
+        let half = DuelCamera.eased(from: a, to: target, dt: 1.0 / 60, reduceMotion: false)
+        let twice = DuelCamera.eased(from: half, to: target, dt: 1.0 / 60, reduceMotion: false)
+        XCTAssertEqual(once.center.x, twice.center.x, accuracy: 1e-9)
+        XCTAssertEqual(once.scale, twice.scale, accuracy: 1e-9)
+    }
+
+    func testLosesPointSeesAFighterLeavingTheFrame() {
+        let cam = DuelCamera(center: Vec2(300, 200), scale: 1)
+        XCTAssertFalse(DuelCamera.losesPoint([Vec2(300, 200)], camera: cam, screen: small, safe: ScreenInsets()))
+        XCTAssertTrue(DuelCamera.losesPoint([Vec2(640, 200)], camera: cam, screen: small, safe: ScreenInsets()))
+    }
+}
+
+/// A small seeded generator for the camera's random fights.
+private struct SplitMix {
+    var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> Double {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        z ^= z >> 31
+        return Double(z >> 11) / Double(1 << 53)
+    }
+}

@@ -1,34 +1,35 @@
 import Foundation
 import RealtimeKit
 
-/// The view onto the table. The table is wider and taller than a phone screen, so the screen shows a window of
-/// it centred near my own figure: a little ahead of where I aim or walk, held inside the table's edges (with a
-/// thin strip of the wooden table beyond the cloth), and eased so it glides rather than jerks. Rivals off the
-/// screen get a small marker on the screen's edge pointing their way.
-///
-/// The simulation never sees any of this: it is how one phone draws the shared table. Plain Swift (no SwiftUI)
-/// so the maths is tested off the phone. Screen points have y down, the same way as table units.
-public struct DuelCamera: Hashable, Sendable {
-    /// The table area a screen shows, in table units squared: about 640 x 300 on a landscape phone. A bigger
-    /// screen shows a little more of the table and draws everything larger.
-    public static let viewArea: Double = 640 * 300
-    /// Points per table unit, at most and at least.
-    public static let scaleRange: ClosedRange<Double> = 0.6...3.2
-    /// How far past the cloth's edge the view may go, in table units (the wooden table shows there).
-    public static let edgeMargin: Double = 28
-    /// How far ahead of my figure the view looks while I aim, and while I only walk (table units, at full push).
-    /// The aim lead is large enough that, on the smallest landscape phone, the end of a plain flick's guide
-    /// (`Stats.reach`, about 380) stays on screen while aiming sideways.
-    public static let aimLead: Double = 120
-    public static let moveLead: Double = 60
-    /// How quickly the view catches up (per second; about 0.2 s to cover most of a gap).
-    public static let stiffness: Double = 6
-    /// A jump bigger than this (a new round, a teleport) is not eased: the view cuts.
-    public static let cutDistance: Double = 360
+// The side-on camera (spec 7.2): every living fighter in frame, zooming in when they are close and out when they
+// are apart, and never putting a fighter under the score capsule or a thumb. Plain Swift so it is unit-tested
+// (`PerkDuelCameraTests`); the canvas only calls `solve`, `eased` and `toScreen`.
+//
+// Worked checks on a 667 x 375 pt screen with no insets (F = 635 x 307 pt, also asserted in the tests):
+// - Two fighters 250 u apart on one level: bbox 342 x 170 u, s0 = min(635 / 342, 307 / 170) = min(1.86, 1.81),
+//   clamped to maxScale 1.5, so a 28 u figure is 42 pt tall. Centred, the right figure's 28 x 36 pt box would
+//   touch the right thumb corner (x >= 477, y >= 225), so the search moves the box up to "bottom edge at 221".
+// - Opposite ends of the Hob, 640 u apart and 130 u apart in height: bbox 732 x 212 u, s = 635 / 732 = 0.867, a
+//   figure is 24 pt tall; the lower figure would sit in the left thumb corner when centred, so the search again
+//   picks "bottom edge at 221" at the same scale.
+// - Widest zoom 0.5 pt per unit: a figure is 14 pt tall.
 
-    /// The table point at the screen's centre.
+/// Safe-area insets in points.
+public struct ScreenInsets: Hashable, Sendable {
+    public var top, leading, bottom, trailing: Double
+
+    public init(top: Double = 0, leading: Double = 0, bottom: Double = 0, trailing: Double = 0) {
+        self.top = top
+        self.leading = leading
+        self.bottom = bottom
+        self.trailing = trailing
+    }
+}
+
+/// Where the camera looks (world units) and how many points one unit is on screen. `center` is the world point
+/// drawn at the centre of the frame rect `F` (not of the screen: the top band is HUD).
+public struct DuelCamera: Hashable, Sendable {
     public var center: Vec2
-    /// Points per table unit.
     public var scale: Double
 
     public init(center: Vec2, scale: Double) {
@@ -36,189 +37,214 @@ public struct DuelCamera: Hashable, Sendable {
         self.scale = scale
     }
 
-    /// Points per table unit for a `screen`-sized view.
-    public static func scale(screen: Vec2) -> Double {
-        guard screen.x > 0, screen.y > 0, screen.isFinite else { return 1 }
-        let s = (screen.x * screen.y / viewArea).squareRoot()
-        return min(max(s, scaleRange.lowerBound), scaleRange.upperBound)
+    // MARK: Tuning (owner list, spec 13)
+
+    /// Room round the tracked points, world units: left and right, above (a head and a lobbed pea), below.
+    public static let padSide: Double = 46
+    public static let padAbove: Double = 52
+    public static let padBelow: Double = 30
+    /// The tracked box is never smaller than this (world units), so two figures side by side do not fill the screen.
+    public static let minimumBox = Vec2(300, 170)
+    /// Each step of the placement search zooms out by this factor.
+    public static let zoomStep: Double = 0.92
+    /// A tracked point counts as this big on screen (points) when checking it clears the frame edges and thumbs.
+    public static let pointBox = Vec2(28, 36)
+    /// Easing rates (1/s): zooming out or a point about to leave the frame; zooming in; Reduce Motion.
+    public static let fastRate: Double = 10
+    public static let slowRate: Double = 3.5
+    public static let reduceMotionRate: Double = 20
+    /// Frame insets inside the safe rect, points.
+    public static let frameSide: Double = 16
+    public static let frameTop: Double = 52
+    public static let frameBottom: Double = 16
+    /// Thumb corners, points: bottom-leading and bottom-trailing.
+    public static let leftThumb = Vec2(150, 130)
+    public static let rightThumb = Vec2(190, 150)
+
+    /// Points per unit at the closest and widest zoom, for a screen this tall.
+    public static func maxScale(screenHeight: Double) -> Double { 1.5 * screenHeight / 375 }
+    public static func minScale(screenHeight: Double) -> Double { 0.5 * screenHeight / 375 }
+
+    // MARK: Solving
+
+    /// What `place` found: the camera, and whether every tracked point clears the frame and both thumbs.
+    public struct Placement: Hashable, Sendable {
+        public var camera: DuelCamera
+        public var valid: Bool
+        /// Which of the nine positions was taken (0 = centred), for tests and for hysteresis.
+        public var position: Int
     }
 
-    /// The table units a `screen` shows at `scale`.
-    public static func visible(screen: Vec2, scale: Double) -> Vec2 {
-        scale > 0 ? screen / scale : .zero
+    /// The camera that keeps every point in `points` (world units) inside the frame and clear of the thumbs.
+    public static func solve(points: [Vec2], screen: Vec2, safe: ScreenInsets) -> DuelCamera {
+        place(points: points, screen: screen, safe: safe).camera
     }
 
-    /// Where the view would like to be: my figure plus a lead toward my aim (while I aim) or my walk.
-    /// `move` is the stick (length 0...1); `aim` a unit vector or nil.
-    public static func lookAhead(focus: Vec2, move: Vec2, aim: Vec2?) -> Vec2 {
-        if let aim, aim.lengthSquared > 1e-9, aim.isFinite { return focus + aim.normalized * aimLead }
-        guard move.isFinite else { return focus }
-        return focus + move.clamped(length: 1) * moveLead
-    }
-
-    /// `center` held so the view never shows more than `margin` beyond the table's edges; on an axis where the
-    /// view is wider than the table plus both margins, the table is centred instead.
-    public static func clamped(_ center: Vec2, visible: Vec2, arena: Vec2, margin: Double = edgeMargin) -> Vec2 {
-        func axis(_ c: Double, _ view: Double, _ size: Double) -> Double {
-            guard c.isFinite else { return size / 2 }
-            let lo = view / 2 - margin, hi = size - view / 2 + margin
-            return lo >= hi ? size / 2 : min(max(c, lo), hi)
+    /// The tracked box of `points` (world units): their bounds, padded, grown symmetrically to `minimumBox`.
+    public static func trackedBox(_ points: [Vec2]) -> AABB? {
+        var lo = Vec2(Double.infinity, Double.infinity), hi = Vec2(-Double.infinity, -Double.infinity)
+        var any = false
+        for p in points where p.isFinite {
+            any = true
+            lo = Vec2(Swift.min(lo.x, p.x), Swift.min(lo.y, p.y))
+            hi = Vec2(Swift.max(hi.x, p.x), Swift.max(hi.y, p.y))
         }
-        return Vec2(axis(center.x, visible.x, arena.x), axis(center.y, visible.y, arena.y))
-    }
-
-    /// One frame of easing from `current` toward `target` over `dt` seconds (frame-rate independent). A big jump
-    /// cuts straight there.
-    public static func followed(_ current: Vec2, toward target: Vec2, dt: Double) -> Vec2 {
-        guard current.isFinite, current.distance(to: target) <= cutDistance else { return target }
-        let k = 1 - exp(-stiffness * max(0, min(dt, 0.25)))
-        return current + (target - current) * k
-    }
-
-    /// The next camera for a frame: ease toward the look-ahead point, then hold it inside the table.
-    public static func next(from current: Vec2?, focus: Vec2, move: Vec2, aim: Vec2?, screen: Vec2, arena: Vec2,
-                            dt: Double) -> DuelCamera {
-        let s = scale(screen: screen)
-        let view = visible(screen: screen, scale: s)
-        let goal = clamped(lookAhead(focus: focus, move: move, aim: aim), visible: view, arena: arena)
-        let eased = current.map { followed($0, toward: goal, dt: dt) } ?? goal
-        return DuelCamera(center: clamped(eased, visible: view, arena: arena), scale: s)
-    }
-
-    /// Where table point `p` is drawn on a `screen`-sized view.
-    public func toScreen(_ p: Vec2, screen: Vec2) -> Vec2 { (p - center) * scale + screen / 2 }
-
-    /// The table point under screen point `s`.
-    public func toWorld(_ s: Vec2, screen: Vec2) -> Vec2 { (s - screen / 2) / max(scale, 1e-9) + center }
-
-    /// The table area on screen (with `pad` table units added round it).
-    public func visibleRect(screen: Vec2, pad: Double = 0) -> AABB {
-        let half = Self.visible(screen: screen, scale: scale) / 2
-        return AABB(min: center - half - Vec2(pad, pad), max: center + half + Vec2(pad, pad))
-    }
-
-    /// For a figure drawn at screen point `p`: nil while it is on screen (`slack` points past the edge still
-    /// counts, so a figure half off the edge gets no marker), else where its edge marker goes, `inset` points
-    /// inside the screen's edge on the line from the screen's centre toward it, and that line's angle.
-    public static func edgeMarker(screenPoint p: Vec2, screen: Vec2, inset: Double,
-                                  slack: Double = 0) -> (position: Vec2, angle: Double)? {
-        guard p.isFinite, screen.x > 0, screen.y > 0 else { return nil }
-        if p.x >= -slack && p.y >= -slack && p.x <= screen.x + slack && p.y <= screen.y + slack { return nil }
-        let c = screen / 2
-        let d = p - c
-        let hx = max(screen.x / 2 - inset, 1), hy = max(screen.y / 2 - inset, 1)
-        let tx = abs(d.x) > 1e-9 ? hx / abs(d.x) : .infinity
-        let ty = abs(d.y) > 1e-9 ? hy / abs(d.y) : .infinity
-        let t = min(tx, ty, 1)
-        return (c + d * t, d.angle)
-    }
-
-    /// An edge marker of `radius` points at `p`, moved off the HUD's `keepOut` boxes (screen points): it slides
-    /// along the screen's edge (or in from it) to the nearest spot clear of every box, staying inside `bounds`.
-    /// Unchanged when it already overlaps none; when no clear spot exists it stays where it was.
-    public static func avoiding(_ p: Vec2, radius: Double, keepOut: [AABB], bounds: AABB) -> Vec2 {
-        guard p.isFinite, !keepOut.isEmpty else { return p }
-        let boxes = keepOut.map { AABB(min: $0.min - Vec2(radius, radius), max: $0.max + Vec2(radius, radius)) }
-        func inside(_ q: Vec2, _ b: AABB) -> Bool { q.x > b.min.x && q.x < b.max.x && q.y > b.min.y && q.y < b.max.y }
-        func clear(_ q: Vec2) -> Bool { !boxes.contains { inside(q, $0) } }
-        func inBounds(_ q: Vec2) -> Bool {
-            q.x >= bounds.min.x - 1e-9 && q.x <= bounds.max.x + 1e-9 && q.y >= bounds.min.y - 1e-9 && q.y <= bounds.max.y + 1e-9
+        guard any else { return nil }
+        var box = AABB(min: lo - Vec2(padSide, padAbove), max: hi + Vec2(padSide, padBelow))
+        if box.width < minimumBox.x {
+            let c = box.center.x
+            box.min.x = c - minimumBox.x / 2
+            box.max.x = c + minimumBox.x / 2
         }
-        if clear(p) { return p }
-        // Candidate spots: just past each side of every box, on the marker's row or column.
-        var candidates: [Vec2] = []
-        for b in boxes {
-            candidates += [Vec2(b.min.x, p.y), Vec2(b.max.x, p.y), Vec2(p.x, b.min.y), Vec2(p.x, b.max.y)]
+        if box.height < minimumBox.y {
+            let c = box.center.y
+            box.min.y = c - minimumBox.y / 2
+            box.max.y = c + minimumBox.y / 2
         }
-        let best = candidates.filter { inBounds($0) && clear($0) }
-            .min { $0.distanceSquared(to: p) < $1.distanceSquared(to: p) }
-        return best ?? p
-    }
-}
-
-/// Paint left on the tablecloth where peas burst: a phone-side memory of recent hits (nothing on the wire). New
-/// pops in a snapshot become stains in the colour of the pea that made them; stains fade out after a while and
-/// only the newest `cap` are kept, so drawing them stays cheap. They clear when a new round starts.
-public struct DuelStains: Sendable, Equatable {
-    public struct Stain: Sendable, Equatable {
-        public var position: Vec2
-        /// Seat whose pea made it (nil: unknown, drawn pea green).
-        public var seat: Int?
-        /// Radius in table units.
-        public var size: Double
-        /// Local time it landed.
-        public var born: Double
-        /// Shape variety.
-        public var seed: Int
+        return box
     }
 
-    /// Most stains kept.
-    public static let cap = 40
-    /// Seconds a stain stays, the last `fade` of them fading out.
-    public static let life: Double = 14
-    public static let fade: Double = 4
-
-    public private(set) var items: [Stain] = []
-    private var round = -1
-    private var lastPops: [PerkDuel.Mark] = []
-    private var serial = 0
-
-    public init() {}
-
-    /// Size of the stain a pop leaves (nil: it leaves none).
-    static func size(popKind: Int) -> Double? {
-        switch PerkDuel.PopKind(rawValue: popKind) {
-        case .hit: return 8
-        case .wall: return 5
-        case .splash: return 16
-        case .knockout: return 20
-        default: return nil
+    /// The placement search of spec 7.2: from the fitting scale down to `minScale` in steps of `zoomStep`, the
+    /// tracked box at nine positions (x centred, against the left thumb, against the right thumb; y centred, above
+    /// the thumbs, on the frame's bottom), nearest to centred first. Pure and deterministic, at most 16 x 9 checks.
+    public static func place(points: [Vec2], screen: Vec2, safe: ScreenInsets) -> Placement {
+        let minS = minScale(screenHeight: screen.y), maxS = maxScale(screenHeight: screen.y)
+        let frame = frameRect(screen: screen, safe: safe)
+        guard let box = trackedBox(points), screen.x > 0, screen.y > 0, frame.width > 0, frame.height > 0 else {
+            let c = trackedBox(points)?.center ?? .zero
+            return Placement(camera: DuelCamera(center: c, scale: maxS), valid: false, position: 0)
         }
-    }
-
-    /// Takes in a snapshot that arrived at local time `time`; `previous` is the one before it (for the peas'
-    /// owners).
-    public mutating func absorb(_ view: PerkDuel.PublicView, previous: PerkDuel.PublicView?, at time: Double) {
-        if view.round != round {
-            items.removeAll()
-            lastPops = []
-            round = view.round
-        }
-        for pop in view.pops where !lastPops.contains(pop) {
-            guard let size = Self.size(popKind: pop.kind) else { continue }
-            serial += 1
-            items.append(Stain(position: pop.position, seat: owner(of: pop, view: view, previous: previous),
-                               size: size, born: time, seed: serial &* 7919 &+ Int(pop.x) &* 31 &+ Int(pop.y)))
-        }
-        lastPops = view.pops
-        prune(at: time)
-    }
-
-    /// Drops faded stains and keeps the newest `cap`.
-    public mutating func prune(at time: Double) {
-        items.removeAll { time - $0.born >= Self.life }
-        if items.count > Self.cap { items.removeFirst(items.count - Self.cap) }
-    }
-
-    /// 0...1: full while fresh, fading to 0 over the last `fade` seconds.
-    public static func opacity(_ stain: Stain, at time: Double) -> Double {
-        let left = Self.life - (time - stain.born)
-        return min(max(left / Self.fade, 0), 1)
-    }
-
-    /// The seat whose pea burst at `pop`: the nearest pea in the previous snapshot (a knockout takes the
-    /// knocked-out figure's colour instead).
-    private func owner(of pop: PerkDuel.Mark, view: PerkDuel.PublicView, previous: PerkDuel.PublicView?) -> Int? {
-        if pop.kind == PerkDuel.PopKind.knockout.rawValue {
-            let near = zip(view.fighters, view.seatList).min {
-                $0.0.position.distanceSquared(to: pop.position) < $1.0.position.distanceSquared(to: pop.position)
+        let (left, right) = thumbs(screen: screen, safe: safe)
+        let fit = Swift.min(frame.width / box.width, frame.height / box.height)
+        var s = Swift.min(Swift.max(fit, minS), maxS)
+        let fc = frame.center
+        let leftEdge = left.max.x + 4, rightEdge = right.min.x - 4
+        let aboveThumbs = Swift.min(left.min.y, right.min.y) - 4
+        // Runs every frame: no arrays, the nine candidates are visited nearest first by repeated minimum search.
+        for _ in 0..<16 {
+            let w = box.width * s, h = box.height * s
+            func x(_ i: Int) -> Double { i == 0 ? fc.x - w / 2 : (i == 1 ? leftEdge : rightEdge - w) }
+            func y(_ i: Int) -> Double { i == 0 ? fc.y - h / 2 : (i == 1 ? aboveThumbs - h : frame.max.y - h) }
+            func distance(_ index: Int) -> Double {
+                Vec2(x(index % 3) + w / 2, y(index / 3) + h / 2).distance(to: fc)
             }
-            guard let near, near.0.position.distance(to: pop.position) < 30 else { return nil }
-            return near.1
+            var used = 0
+            for _ in 0..<9 {
+                var best = -1
+                var bestD = Double.infinity
+                for index in 0..<9 where used & (1 << index) == 0 {
+                    let d = distance(index)
+                    if d < bestD { best = index; bestD = d }   // ties keep the lower index (centred first)
+                }
+                guard best >= 0 else { break }
+                used |= 1 << best
+                let corner = Vec2(x(best % 3), y(best / 3))
+                let camera = DuelCamera(center: box.min + (fc - corner) / s, scale: s)
+                if clear(points, camera: camera, frame: frame, left: left, right: right) {
+                    return Placement(camera: camera, valid: true, position: best)
+                }
+            }
+            if s <= minS { break }
+            s = Swift.max(s * zoomStep, minS)
         }
-        let shots = (previous?.shots ?? []) + view.shots
-        let near = shots.min { $0.position.distanceSquared(to: pop.position) < $1.position.distanceSquared(to: pop.position) }
-        guard let near, near.position.distance(to: pop.position) < 40 else { return nil }
-        return near.owner
+        let corner = Vec2(fc.x - box.width * minS / 2, fc.y - box.height * minS / 2)
+        return Placement(camera: DuelCamera(center: box.min + (fc - corner) / minS, scale: minS), valid: false,
+                         position: 0)
+    }
+
+    /// True when every point, as a `pointBox` on screen, is inside the frame rect and clear of both thumb corners.
+    public static func isClear(points: [Vec2], camera: DuelCamera, screen: Vec2, safe: ScreenInsets) -> Bool {
+        let (left, right) = thumbs(screen: screen, safe: safe)
+        return clear(points, camera: camera, frame: frameRect(screen: screen, safe: safe), left: left, right: right)
+    }
+
+    static func clear(_ points: [Vec2], camera: DuelCamera, frame: AABB, left: AABB, right: AABB) -> Bool {
+        let half = pointBox * 0.5
+        let fc = frame.center
+        for p in points where p.isFinite {
+            let s = fc + (p - camera.center) * camera.scale
+            let a = s - half, b = s + half
+            guard a.x >= frame.min.x - 1e-9, a.y >= frame.min.y - 1e-9, b.x <= frame.max.x + 1e-9,
+                  b.y <= frame.max.y + 1e-9 else { return false }
+            if a.x < left.max.x && b.x > left.min.x && a.y < left.max.y && b.y > left.min.y { return false }
+            if a.x < right.max.x && b.x > right.min.x && a.y < right.max.y && b.y > right.min.y { return false }
+        }
+        return true
+    }
+
+    /// True when some point (as a `pointBox`) is outside the frame rect with this camera: the easing then hurries.
+    public static func losesPoint(_ points: [Vec2], camera: DuelCamera, screen: Vec2, safe: ScreenInsets) -> Bool {
+        let frame = frameRect(screen: screen, safe: safe)
+        let half = pointBox * 0.5
+        for p in points where p.isFinite {
+            let s = camera.toScreen(p, screen: screen, safe: safe)
+            if s.x - half.x < frame.min.x || s.y - half.y < frame.min.y || s.x + half.x > frame.max.x
+                || s.y + half.y > frame.max.y { return true }
+        }
+        return false
+    }
+
+    // MARK: Easing
+
+    /// Moves `current` toward `target`: the centre and the log of the scale by `1 - exp(-k dt)`, with the fast rate
+    /// when zooming out and the slow one when zooming in (Reduce Motion: 20). No current camera: the target (a cut).
+    public static func eased(from current: DuelCamera?, to target: DuelCamera, dt: Double, reduceMotion: Bool) -> DuelCamera {
+        eased(from: current, to: target, dt: dt, reduceMotion: reduceMotion, urgent: false)
+    }
+
+    /// `eased`, hurrying (`fastRate`) when `urgent` (a tracked point would leave the frame with the current camera).
+    public static func eased(from current: DuelCamera?, to target: DuelCamera, dt: Double, reduceMotion: Bool,
+                             urgent: Bool) -> DuelCamera {
+        guard let c = current, c.center.isFinite, c.scale.isFinite, c.scale > 0, target.center.isFinite,
+              target.scale.isFinite, target.scale > 0 else { return target }
+        let step = Swift.min(Swift.max(dt.isFinite ? dt : 0, 0), 0.25)
+        let k: Double
+        if reduceMotion {
+            k = reduceMotionRate
+        } else if urgent || target.scale < c.scale {
+            k = fastRate
+        } else {
+            k = slowRate
+        }
+        let a = 1 - exp(-k * step)
+        let logS = log(c.scale) + (log(target.scale) - log(c.scale)) * a
+        return DuelCamera(center: c.center + (target.center - c.center) * a, scale: exp(logS))
+    }
+
+    // MARK: Mapping
+
+    /// The camera's centre is drawn at the middle of the frame rect.
+    public func toScreen(_ p: Vec2, screen: Vec2, safe: ScreenInsets) -> Vec2 {
+        let frame = DuelCamera.frameRect(screen: screen, safe: safe)
+        return frame.center + (p - center) * scale
+    }
+
+    public func toWorld(_ s: Vec2, screen: Vec2, safe: ScreenInsets) -> Vec2 {
+        let frame = DuelCamera.frameRect(screen: screen, safe: safe)
+        return center + (s - frame.center) / Swift.max(scale, 1e-6)
+    }
+
+    /// The world rect the whole screen shows.
+    public func visibleWorld(screen: Vec2, safe: ScreenInsets) -> AABB {
+        AABB(min: toWorld(.zero, screen: screen, safe: safe), max: toWorld(screen, screen: screen, safe: safe))
+    }
+
+    /// Where fighters may be drawn: the safe rect inset by 16 pt at the sides and bottom and 52 pt at the top.
+    public static func frameRect(screen: Vec2, safe: ScreenInsets) -> AABB {
+        AABB(min: Vec2(safe.leading + frameSide, safe.top + frameTop),
+             max: Vec2(screen.x - safe.trailing - frameSide, screen.y - safe.bottom - frameBottom))
+    }
+
+    /// The two thumb corners no fighter is drawn under: bottom-leading 150 x 130 pt, bottom-trailing 190 x 150 pt.
+    public static func keepOuts(screen: Vec2, safe: ScreenInsets) -> [AABB] {
+        let (left, right) = thumbs(screen: screen, safe: safe)
+        return [left, right]
+    }
+
+    /// `keepOuts` without an array (the per-frame path).
+    static func thumbs(screen: Vec2, safe: ScreenInsets) -> (left: AABB, right: AABB) {
+        let left = safe.leading, right = screen.x - safe.trailing, bottom = screen.y - safe.bottom
+        return (AABB(min: Vec2(left, bottom - leftThumb.y), max: Vec2(left + leftThumb.x, bottom)),
+                AABB(min: Vec2(right - rightThumb.x, bottom - rightThumb.y), max: Vec2(right, bottom)))
     }
 }

@@ -3,124 +3,315 @@ import AppUI
 import GameCore
 import RealtimeKit
 @testable import PerkDuel
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+#if canImport(ImageIO)
+import ImageIO
+import UniformTypeIdentifiers
+#endif
 
-/// The table's look as numbers: what each graphics tier draws, the toy motion curves, the set pieces round the
-/// cloth, and the phone-side tracking the drawing reads (pea velocities, the round's drop, the cached frame).
+/// How the scene looks, as numbers (spec 7.4, 7.5): the tier table, squash and stretch limits, sprite keys,
+/// on-screen size floors, and that every bitmap builds within its size cap.
 final class PerkDuelLookTests: XCTestCase {
-    func testDetailScalesWithTheTier() {
+    // MARK: Tiers (7.5)
+
+    func testDetailFollowsTheTierTable() {
         let low = DuelDetail(tier: .low), standard = DuelDetail(tier: .standard), high = DuelDetail(tier: .high)
-        XCTAssertFalse(low.softShadows)
-        XCTAssertFalse(low.lightPool)
-        XCTAssertFalse(low.peaStreaks)
-        XCTAssertTrue(standard.softShadows)
-        XCTAssertTrue(standard.peaStreaks)
-        XCTAssertFalse(standard.wetSheen)
-        XCTAssertTrue(high.wetSheen)
-        XCTAssertLessThan(low.textureSize, high.textureSize)
-        XCTAssertLessThan(low.splashDroplets, high.splashDroplets)
-        XCTAssertGreaterThan(low.splashDroplets, 0)
-        let kept = { (d: DuelDetail) in (0..<DuelEdgeProps.fullCount).filter { d.keeps(edgeProp: $0) }.count }
-        XCTAssertEqual(kept(high), DuelEdgeProps.fullCount)
-        XCTAssertLessThan(kept(low), kept(standard))
-        XCTAssertGreaterThan(kept(low), 0)
+        XCTAssertEqual([low.pixelsPerUnit, standard.pixelsPerUnit, high.pixelsPerUnit], [1, 2, 3])
+        XCTAssertEqual([low.backdropLayers, standard.backdropLayers, high.backdropLayers], [1, 1, 2])
+        XCTAssertFalse(low.softBackdrop)
+        XCTAssertEqual(low.shadows, .flat)
+        XCTAssertEqual(standard.shadows, .softFighters)
+        XCTAssertEqual(high.shadows, .softAll)
+        XCTAssertEqual([low.peaStreakSegments, standard.peaStreakSegments, high.peaStreakSegments], [0, 2, 3])
+        XCTAssertEqual([low.splatLobes, standard.splatLobes, high.splatLobes], [5, 7, 9])
+        XCTAssertFalse(low.splatDrips)
+        XCTAssertFalse(standard.animatedTraits)
+        XCTAssertTrue(high.splatDrips && high.animatedTraits)
+        XCTAssertEqual([low.maxFramesPerSecond, standard.maxFramesPerSecond, high.maxFramesPerSecond], [60, 60, 120])
+        XCTAssertFalse(low.transparency)
+        XCTAssertTrue(standard.transparency)
+        // Particles: half, three quarters, all.
+        XCTAssertEqual(low.particles(12), 6)
+        XCTAssertEqual(standard.particles(12), 9)
+        XCTAssertEqual(high.particles(12), 12)
     }
 
-    func testHopGrowsWithPaceAndRestsStill() {
-        XCTAssertEqual(DuelMotion.hop(speed: 0, time: 0.37), 0)
-        XCTAssertEqual(DuelMotion.hop(speed: 3, time: 0.37), 0, "a creeping figure doesn't bounce")
-        var peak = 0.0
-        for k in 0..<200 { peak = max(peak, DuelMotion.hop(speed: PerkDuel.Tuning.moveSpeed, time: Double(k) / 200)) }
-        XCTAssertEqual(peak, DuelMotion.hopHeight, accuracy: 0.05)
-        let half = (0..<200).map { DuelMotion.hop(speed: PerkDuel.Tuning.moveSpeed / 2, time: Double($0) / 200) }.max()!
-        XCTAssertLessThan(half, peak)
-        XCTAssertEqual(DuelMotion.stretch(speed: 0), 1)
-        XCTAssertEqual(DuelMotion.stretch(speed: 10_000), 1 + DuelMotion.maxStretch)
-        XCTAssertEqual(DuelMotion.hop(speed: .nan, time: 1), 0)
+    func testBitmapResolutionIsCappedByTheTexture() {
+        // Low: 128 x 4 = 512 px for the longest side.
+        let low = DuelDetail(tier: .low)
+        XCTAssertEqual(low.bitmapCap, 512)
+        XCTAssertEqual(low.pixelsPerUnit(covering: Vec2(800, 440)), 512.0 / 800, accuracy: 1e-12)
+        let high = DuelDetail(tier: .high)
+        XCTAssertEqual(high.pixelsPerUnit(covering: Vec2(300, 200)), 3)
+        XCTAssertLessThanOrEqual(high.pixelsPerUnit(covering: Vec2(900, 500)) * 900, Double(high.bitmapCap) + 1e-9)
     }
 
-    func testDropFallsLandsSquashedAndSettles() {
-        XCTAssertEqual(DuelMotion.dropIn(elapsed: 0).lift, DuelMotion.dropHeight)
-        let mid = DuelMotion.dropIn(elapsed: DuelMotion.dropTime / 2)
-        XCTAssertGreaterThan(mid.lift, 0)
-        XCTAssertLessThan(mid.lift, DuelMotion.dropHeight)
-        let landed = DuelMotion.dropIn(elapsed: DuelMotion.dropTime + 1e-6)
-        XCTAssertEqual(landed.lift, 0)
-        XCTAssertEqual(landed.squash, DuelMotion.landSquash, accuracy: 0.001)
-        // One small overshoot, never more than a couple of percent, then round again.
-        let curve = (0...100).map { DuelMotion.dropIn(elapsed: DuelMotion.dropTime + DuelMotion.settleTime * Double($0) / 100).squash }
-        XCTAssertLessThan(curve.max()!, 1.03)
-        XCTAssertGreaterThan(curve.max()!, 1)
-        XCTAssertEqual(DuelMotion.dropIn(elapsed: 5).squash, 1)
-        XCTAssertFalse(DuelMotion.isDropping(elapsed: DuelMotion.dropTime + DuelMotion.settleTime))
-    }
+    // MARK: Motion (7.4)
 
-    func testSplatLandsWithAQuickGrow() {
-        XCTAssertEqual(DuelMotion.splatGrow(age: 0), 0.55, accuracy: 1e-9)
-        let curve = (0...50).map { DuelMotion.splatGrow(age: DuelMotion.splashTime * Double($0) / 50) }
-        XCTAssertGreaterThan(curve.max()!, 1, "a small overshoot")
-        XCTAssertLessThan(curve.max()!, 1.12)
-        XCTAssertEqual(DuelMotion.splatGrow(age: 3), 1)
-        XCTAssertNil(DuelMotion.splashProgress(age: DuelMotion.splashTime))
-        XCTAssertEqual(DuelMotion.splashProgress(age: 0), 0)
-        XCTAssertEqual(DuelMotion.wetness(age: 0), 1)
-        XCTAssertEqual(DuelMotion.wetness(age: 9), 0)
-    }
-
-    func testEdgePropsLieOnTheWoodJustPastTheCloth() {
-        for arena in [PerkDuel.Arena(players: 2), PerkDuel.Arena(players: 4)] {
-            let props = DuelEdgeProps.layout(width: arena.width, height: arena.height)
-            XCTAssertEqual(props.count, DuelEdgeProps.fullCount)
-            XCTAssertEqual(props, DuelEdgeProps.layout(width: arena.width, height: arena.height))
-            for p in props {
-                let inside = p.position.x > 0 && p.position.x < arena.width && p.position.y > 0 && p.position.y < arena.height
-                XCTAssertFalse(inside, "\(p.kind) sits on the cloth")
-                let outX = max(-p.position.x, p.position.x - arena.width, 0)
-                let outY = max(-p.position.y, p.position.y - arena.height, 0)
-                XCTAssertLessThanOrEqual(max(outX, outY), 60, "\(p.kind) is out of sight")
+    func testSquashAndStretchStayInsideTheirLimits() {
+        var maxY = 0.0, minY = 9.0, maxX = 0.0, minX = 9.0
+        for vy in stride(from: -900.0, through: 900, by: 37) {
+            for vx in stride(from: -300.0, through: 300, by: 60) {
+                for grounded in [false, true] {
+                    for age in [nil, 0.0, 0.03, 0.08, 0.12, 0.2, 0.4, 1.0] as [Double?] {
+                        let pose = DuelMotion.pose(velocity: Vec2(vx, vy), grounded: grounded, stunned: false, rollProgress: nil,
+                                                   landAge: age, landSpeed: 700, time: 0.3, phase: 0, reduceMotion: false)
+                        maxY = max(maxY, pose.scaleY); minY = min(minY, pose.scaleY)
+                        maxX = max(maxX, pose.scaleX); minX = min(minX, pose.scaleX)
+                        XCTAssertLessThanOrEqual(abs(pose.tilt), DuelMotion.stunTilt + 1e-9)
+                    }
+                }
             }
         }
-        XCTAssertTrue(DuelEdgeProps.layout(width: 0, height: 10).isEmpty)
+        XCTAssertLessThanOrEqual(maxY, DuelMotion.maxStretch + 1e-9)
+        XCTAssertGreaterThanOrEqual(minY, DuelMotion.landSquashY - 0.02 - 1e-9)
+        XCTAssertLessThanOrEqual(maxX, DuelMotion.landSquashX + 0.02 + 1e-9)
+        XCTAssertGreaterThan(minX, 0.9)
+        XCTAssertEqual(maxY, 1.12, accuracy: 1e-9, "a fast fall reaches the full stretch")
     }
 
-    func testClientTracksPeaVelocity() {
-        var s = combatState()
-        let me = s.f(0).id
-        let client = DuelClient(me: me)
-        client.receive(PerkDuel.publicView(s), at: 0)
-        control(&s, 0, aimAt: s.f(0).pos + Vec2(200, 0), fire: true)
-        simulate(&s, 3)
-        client.receive(PerkDuel.publicView(s), at: 0.1)
-        simulate(&s)
-        let view = PerkDuel.publicView(s)
-        client.receive(view, at: 0.14)
-        guard let shot = view.shots.first, let v = client.shotVelocity[DuelClient.shotKey(shot)] else {
-            return XCTFail("a flying pea has a velocity")
+    func testLandingSquashesFor80msThenSettles() {
+        XCTAssertEqual(DuelMotion.landSquash(age: 0), 0, accuracy: 1e-9)
+        XCTAssertEqual(DuelMotion.landSquash(age: DuelMotion.landTime), 1, accuracy: 1e-9)
+        // Full squash on a hard landing: y 0.88, x 1.06.
+        let pose = DuelMotion.pose(velocity: .zero, grounded: true, stunned: false, rollProgress: nil,
+                                   landAge: DuelMotion.landTime, landSpeed: 600, time: 0, phase: 0, reduceMotion: false)
+        XCTAssertEqual(pose.scaleY, 0.88, accuracy: 1e-9)
+        XCTAssertEqual(pose.scaleX, 1.06, accuracy: 1e-9)
+        XCTAssertEqual(DuelMotion.landSquash(age: 0.7), 0)
+        XCTAssertLessThan(abs(DuelMotion.landSquash(age: 0.55)), 0.02)
+        // A soft step down does not squash.
+        XCTAssertEqual(DuelMotion.landStrength(speed: 80), 0)
+    }
+
+    func testRollIsOneFullTurnAndReduceMotionStaysUpright() {
+        XCTAssertEqual(DuelMotion.rollTurn(progress: 1, direction: 1), 2 * .pi, accuracy: 1e-9)
+        XCTAssertEqual(DuelMotion.rollTurn(progress: 1, direction: -1), -2 * .pi, accuracy: 1e-9)
+        XCTAssertEqual(DuelMotion.rollTurn(progress: 0, direction: 1), 0, accuracy: 1e-9)
+        let calm = DuelMotion.pose(velocity: Vec2(400, -500), grounded: false, stunned: true, rollProgress: 0.5, landAge: 0.05,
+                                   landSpeed: 900, time: 1, phase: 0, reduceMotion: true)
+        XCTAssertEqual(calm, DuelMotion.Pose())
+    }
+
+    func testLeanAndStunTilt() {
+        XCTAssertEqual(DuelMotion.lean(vx: PerkDuel.Tuning.runSpeed), 3 * .pi / 180, accuracy: 1e-12)
+        XCTAssertEqual(DuelMotion.lean(vx: -1000), -3 * .pi / 180, accuracy: 1e-12)
+        XCTAssertEqual(DuelMotion.stunLean(vx: 300), -12 * .pi / 180, accuracy: 1e-12)
+    }
+
+    func testSplatsGrowInAndPopsLastNineSteps() {
+        XCTAssertEqual(DuelMotion.patchGrow(age: 0), 0.4, accuracy: 1e-9)
+        XCTAssertGreaterThan(DuelMotion.patchGrow(age: DuelMotion.patchGrowTime), 1)
+        XCTAssertEqual(DuelMotion.patchGrow(age: 1), 1)
+        XCTAssertEqual(DuelMotion.popTime, 0.3, accuracy: 1e-9)
+        XCTAssertNil(DuelMotion.popProgress(age: 0.31))
+        XCTAssertEqual(DuelMotion.popProgress(age: 0.15) ?? 0, 0.5, accuracy: 1e-9)
+    }
+
+    func testCameraNudgeIsSmallAndGoneIn200ms() {
+        var peak = 0.0
+        for k in 0...200 { peak = max(peak, DuelMotion.nudge(age: Double(k) / 1000)) }
+        XCTAssertEqual(peak, 1, accuracy: 0.01)
+        XCTAssertEqual(DuelMotion.nudge(age: 0.2), 0)
+        XCTAssertEqual(DuelMotion.nudge(age: 0), 0)
+        XCTAssertLessThanOrEqual(DuelMotion.nudgeRoll, 0.5 * .pi / 180 + 1e-12)
+    }
+
+    // MARK: Sizes
+
+    func testHealthBarNeverShrinksBelowItsFloor() {
+        XCTAssertEqual(DuelSizes.healthBarSize(scale: 0.5), Vec2(22, 3))
+        XCTAssertEqual(DuelSizes.healthBarSize(scale: 1.5), Vec2(45, 6))
+        XCTAssertEqual(DuelSizes.healthBarSize(scale: .nan), Vec2(22, 3))
+        XCTAssertEqual(DuelSizes.healthNotches(maxHP: 100), 3)
+        XCTAssertEqual(DuelSizes.healthNotches(maxHP: 130), 5)
+    }
+
+    func testPeasAreAtLeastSevenPointsAcross() {
+        for scale in [0.5, 0.8, 1.0, 1.5] {
+            XCTAssertGreaterThanOrEqual(DuelSizes.peaRadius(PerkDuel.Tuning.shotRadius * 0.75, scale: scale) * 2 * scale, 7 - 1e-9)
         }
-        XCTAssertGreaterThan(v.x, 100, "the pea flies along the aim")
-        XCTAssertLessThan(abs(v.y), abs(v.x))
+        XCTAssertEqual(DuelSizes.peaRadius(15, scale: 1.5), 15)
     }
 
-    func testClientTimesTheRoundDropFromTheCountdown() {
-        var s = combatState()
-        s.phase = .countdown
-        s.phaseSteps = PerkDuel.Tuning.countdownSteps - 3   // a tenth of a second in
-        let client = DuelClient(me: s.f(0).id)
-        let view = PerkDuel.publicView(s)
-        client.receive(view, at: 10)
-        XCTAssertEqual(client.roundStartedAt ?? 0, 10 - 3 * PerkDuel.Tuning.dt, accuracy: 0.02)
-        XCTAssertNotNil(client.dropElapsed(round: view.round, at: 10.1))
-        XCTAssertNil(client.dropElapsed(round: view.round, at: 12))
-        XCTAssertNil(client.dropElapsed(round: view.round + 1, at: 10.1))
+    // MARK: Sprites and bitmaps
+
+    func testSpriteKeysSeparateWhatLooksDifferent() {
+        let a = DuelSpriteKey.piece(.cracker, hitPoints: 3, length: 56, pixelsPerUnit: 2)
+        let b = DuelSpriteKey.piece(.cracker, hitPoints: 2, length: 56, pixelsPerUnit: 2)
+        let c = DuelSpriteKey.piece(.cracker, hitPoints: 3, length: 56, pixelsPerUnit: 3)
+        XCTAssertNotNil(a)
+        XCTAssertNotEqual(a, b)
+        XCTAssertNotEqual(a, c)
+        XCTAssertEqual(a, DuelSpriteKey.piece(.cracker, hitPoints: 3, length: 56.2, pixelsPerUnit: 2))
+        // Hit points do not split the key of a piece that cannot break.
+        XCTAssertEqual(DuelSpriteKey.piece(.apple, hitPoints: 3, pixelsPerUnit: 2), DuelSpriteKey.piece(.apple, pixelsPerUnit: 2))
+        XCTAssertNil(DuelSpriteKey.piece(.mug, pixelsPerUnit: 2))
+        XCTAssertNotEqual(DuelSpriteKey(kind: .board, pixelsPerUnit: 0.75), DuelSpriteKey(kind: .board, pixelsPerUnit: 1))
     }
 
-    func testFrameIsRememberedForTheMinimapAndInput() {
-        let s = combatState()
-        let me = s.f(0).id
-        let client = DuelClient(me: me)
-        XCTAssertNil(client.drawnPosition)
-        client.receive(PerkDuel.publicView(s), at: 0)
-        let drawn = client.frame(at: 0.05)
-        XCTAssertEqual(client.lastDrawn, drawn)
-        XCTAssertEqual(client.drawnPosition, drawn?.fighter(me)?.position)
+    func testLipBandsSitOnEveryCounterTop() {
+        let map = MapBuild.cached(.tableEdge, mirror: false)
+        let lips = DuelTerrainArt.lipRects(map)
+        // The table top at y 330 from 110 to 650.
+        XCTAssertTrue(lips.contains { $0.min.x == 110 && $0.max.x == 650 && $0.min.y == 329 && $0.max.y == 333 })
+        // The chair rail and the wall shelf are planks with lips too.
+        XCTAssertTrue(lips.contains { $0.min.y == 213 && $0.min.x == 420 })
     }
+
+    func testBackdropKettleAndParallax() {
+        let map = MapBuild.cached(.hob, mirror: false)
+        let spout = DuelBackdrop.kettleSpout(map)
+        XCTAssertTrue(DuelBackdrop.region(map).contains(spout))
+        // A camera on the map's centre puts every layer where it was painted.
+        XCTAssertEqual(DuelBackdrop.shift(cameraCenter: map.size * 0.5, map: map, parallax: 0.8), .zero)
+        XCTAssertEqual(DuelBackdrop.shift(cameraCenter: map.size * 0.5 + Vec2(100, 0), map: map, parallax: 0.8).x, 20, accuracy: 1e-9)
+    }
+
+    #if canImport(CoreGraphics)
+    func testEveryBitmapBuildsWithinItsCap() {
+        for tier in GraphicsTier.allCases {
+            let detail = DuelDetail(tier: tier)
+            for id in MapID.allCases {
+                for mirror in [false, true] {
+                    let set = DuelAssets.build(DuelAssets.MapKey(map: id, mirror: mirror, tier: tier))
+                    for (name, bitmap) in [("wall", set.wall), ("terrain", set.terrain)] {
+                        guard let b = bitmap else { return XCTFail("\(name) \(id) \(tier)") }
+                        XCTAssertLessThanOrEqual(max(b.image.width, b.image.height), detail.bitmapCap, "\(name) \(id) \(tier)")
+                    }
+                    XCTAssertEqual(set.far != nil, detail.backdropLayers > 1)
+                    // The terrain bitmap covers the whole map.
+                    if let t = set.terrain {
+                        let size = MapBuild.cached(id, mirror: mirror).size
+                        XCTAssertLessThanOrEqual(t.rect.min.x, 0)
+                        XCTAssertGreaterThanOrEqual(t.rect.max.x, size.x)
+                    }
+                }
+            }
+        }
+        for kind in [DuelSpriteKey.Kind.plate, .potLid, .spoon, .apple, .tomato, .soap, .cracker, .sugarCubes, .toast, .board, .pin, .crumb] {
+            for hp in 0...3 {
+                XCTAssertNotNil(DuelSprites.render(DuelSpriteKey(kind: kind, state: hp, pixelsPerUnit: 2)), "\(kind)")
+            }
+        }
+    }
+
+    /// Writes PNGs of every map (backdrop, terrain and sprites at rest) when `SPLAT_DUMP` names a folder. Off in
+    /// normal runs; it is how the art was checked without a phone.
+    func testDumpScenesWhenAsked() throws {
+        guard let folder = ProcessInfo.processInfo.environment["SPLAT_DUMP"], !folder.isEmpty else { return }
+        #if canImport(ImageIO)
+        for id in MapID.allCases {
+            for tier in [GraphicsTier.standard, .high] {
+                let map = MapBuild.cached(id, mirror: false)
+                let set = DuelAssets.build(DuelAssets.MapKey(map: id, mirror: false, tier: tier))
+                let view = AABB(min: Vec2(-160, -140), max: map.size + Vec2(160, 120))
+                let ppu = 2.0
+                let w = Int(view.width * ppu), h = Int(view.height * ppu)
+                guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: DuelPaint.space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+                ctx.setFillColor(DuelPaint(ctx: ctx).color(DuelBackdrop.base))
+                ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+                func put(_ b: DuelBitmap?, at offset: Vec2 = .zero, rotate: Double = 0, pivot: Vec2 = .zero) {
+                    guard let b else { return }
+                    ctx.saveGState()
+                    // CG's origin is bottom left; draw images upright in a y-down world.
+                    ctx.translateBy(x: 0, y: CGFloat(h))
+                    ctx.scaleBy(x: CGFloat(ppu), y: CGFloat(-ppu))
+                    ctx.translateBy(x: CGFloat(-view.min.x), y: CGFloat(-view.min.y))
+                    ctx.translateBy(x: CGFloat(pivot.x + offset.x), y: CGFloat(pivot.y + offset.y))
+                    ctx.rotate(by: CGFloat(rotate))
+                    let r = b.rect
+                    ctx.translateBy(x: CGFloat(r.min.x), y: CGFloat(r.max.y))
+                    ctx.scaleBy(x: 1, y: -1)
+                    ctx.draw(b.image, in: CGRect(x: 0, y: 0, width: r.width, height: r.height))
+                    ctx.restoreGState()
+                }
+                put(set.wall)
+                put(set.far)
+                put(set.terrain)
+                for d in map.dynamic {
+                    let key: DuelSpriteKey?
+                    switch d.role {
+                    case .crumblyPlank: key = DuelSpriteKey.piece(d.kind, hitPoints: d.hitPoints, length: d.end.x - d.home.x, pixelsPerUnit: 2)
+                    case .tippable: key = DuelSpriteKey.piece(d.kind, length: d.halfLength * 2, pixelsPerUnit: 2)
+                    default: key = DuelSpriteKey.piece(d.kind, hitPoints: d.hitPoints, pixelsPerUnit: 2)
+                    }
+                    guard let key, let sprite = DuelSprites.render(key) else { continue }
+                    let anchor = d.role == .crumblyPlank ? (d.home + d.end) * 0.5 : d.home
+                    put(sprite, pivot: anchor)
+                }
+                // Mock figures at the first two spawns, with the canvas's proportions (base disc, capsule body,
+                // head, spoon), and a splat, to judge scale and contrast against the scene.
+                ctx.saveGState()
+                ctx.translateBy(x: 0, y: CGFloat(h))
+                ctx.scaleBy(x: CGFloat(ppu), y: CGFloat(-ppu))
+                ctx.translateBy(x: CGFloat(-view.min.x), y: CGFloat(-view.min.y))
+                mockFigures(DuelPaint(ctx: ctx), map: map)
+                ctx.restoreGState()
+                guard let image = ctx.makeImage() else { continue }
+                if tier == .standard, let shot = mockScreen(image, view: view, ppu: ppu, map: map) {
+                    let url = URL(fileURLWithPath: folder).appendingPathComponent("\(id)-screen-667x375.png")
+                    if let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) {
+                        CGImageDestinationAddImage(dest, shot, nil)
+                        CGImageDestinationFinalize(dest)
+                    }
+                }
+                let url = URL(fileURLWithPath: folder).appendingPathComponent("\(id)-\(tier).png")
+                guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { continue }
+                CGImageDestinationAddImage(dest, image, nil)
+                CGImageDestinationFinalize(dest)
+            }
+        }
+        #endif
+    }
+    /// The figures and a splat as the canvas draws them (same shapes and sizes), for the dump only.
+    private func mockFigures(_ p: DuelPaint, map: MapBuild) {
+        let colours = [HexColor(PlayerTint.deepHex[0]), HexColor(PlayerTint.deepHex[1])]
+        let bright = [PlayerTint(index: 0).hex, PlayerTint(index: 1).hex]
+        for k in 0..<min(2, map.spawns.count) {
+            let feet = map.spawns[k]
+            // A splat on the surface beside the figure.
+            p.fill(CGPath(roundedRect: DuelPaint.rect(feet.x + 18, feet.y - 4, feet.x + 46, feet.y + 3), cornerWidth: 3, cornerHeight: 3,
+                          transform: nil), bright[1 - k], 0.85)
+            p.contactShade(x: feet.x, y: feet.y, width: 26)
+            p.fillEllipse(DuelPaint.rect(feet.x - 10, feet.y - 3, feet.x + 10, feet.y + 2), colours[k])
+            let body = CGPath(roundedRect: DuelPaint.rect(feet.x - 7.5, feet.y - 20, feet.x + 7.5, feet.y - 1.5), cornerWidth: 6.5,
+                              cornerHeight: 6.5, transform: nil)
+            p.solid(body, bright[k], bounds: body.boundingBox, edge: 1.1, gloss: 0.35)
+            p.fillEllipse(DuelPaint.rect(feet.x - 6.8, feet.y - 28, feet.x + 6.8, feet.y - 14.4), KitchenPalette.chalk)
+            p.fillEllipse(DuelPaint.rect(feet.x - 4, feet.y - 25, feet.x + 4, feet.y - 17), bright[k])
+            p.stroke(CGPath(ellipseIn: DuelPaint.rect(feet.x - 6.8, feet.y - 28, feet.x + 6.8, feet.y - 14.4), transform: nil),
+                     colours[k], width: 1.1)
+            let dir = k == 0 ? Vec2(cos(-0.5), sin(-0.5)) : Vec2(-cos(-0.5), sin(-0.5))
+            let shoulder = feet + Vec2(0, -12)
+            p.line(shoulder + dir * 3, shoulder + dir * 13, KitchenPalette.woodDark, width: 2.6)
+            p.line(shoulder + dir * 3, shoulder + dir * 13, KitchenPalette.woodLight, width: 1.5)
+            p.fillEllipse(CGRect(x: shoulder.x + dir.x * 15 - 3, y: shoulder.y + dir.y * 15 - 2.4, width: 6.5, height: 4.8), KitchenPalette.woodLight)
+            // A pea in flight from the first figure.
+            if k == 0 {
+                p.ball(at: feet + Vec2(60, -60), radius: 5, bright[0])
+            }
+            // Health bar 6 u under the feet.
+            p.fill(CGPath(roundedRect: DuelPaint.rect(feet.x - 15, feet.y + 6, feet.x + 15, feet.y + 10), cornerWidth: 2, cornerHeight: 2,
+                          transform: nil), KitchenPalette.chalk)
+            p.fill(CGPath(roundedRect: DuelPaint.rect(feet.x - 15, feet.y + 6, feet.x + 6, feet.y + 10), cornerWidth: 2, cornerHeight: 2,
+                          transform: nil), colours[k])
+        }
+    }
+
+    /// Crops the dump to what a 667 x 375 phone shows with the camera solved for the first two spawns.
+    private func mockScreen(_ image: CGImage, view: AABB, ppu: Double, map: MapBuild) -> CGImage? {
+        let points = map.spawns.prefix(2).map { $0 - Vec2(0, 14) }
+        let screen = Vec2(667, 375)
+        let cam = DuelCamera.solve(points: Array(points), screen: screen, safe: ScreenInsets())
+        let topLeft = cam.toWorld(.zero, screen: screen, safe: ScreenInsets())
+        let bottomRight = cam.toWorld(screen, screen: screen, safe: ScreenInsets())
+        let crop = CGRect(x: (topLeft.x - view.min.x) * ppu, y: (topLeft.y - view.min.y) * ppu,
+                          width: (bottomRight.x - topLeft.x) * ppu, height: (bottomRight.y - topLeft.y) * ppu)
+        return image.cropping(to: crop.integral)
+    }
+    #endif
 }
