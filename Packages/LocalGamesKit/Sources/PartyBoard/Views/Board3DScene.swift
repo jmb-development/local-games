@@ -4,20 +4,38 @@ import RealityKit
 import GameCore
 import AppUI
 
-/// The camera choice the player made: nil for the automatic camera, else a zoom from 0 (the automatic shot) to
-/// 1 (the whole board). Set by a pinch or the whole-board button; cleared when the turn passes on. Also carries
-/// the edge cues for pieces the camera does not show (only the cue layer reads them, so a cue moving re-draws
-/// nothing else).
+/// The camera choices the player made: `zoomOverride` nil for the automatic camera, else a zoom from 0 (the
+/// automatic shot) to 1 (the whole board), set by a pinch or the whole-board button; `pan` how far they slid the
+/// table with a drag (x, z cm). Both are cleared when the turn passes on and when their own roll or fork needs
+/// the composed shot. Also carries the edge cues for pieces the camera does not show and for the road ahead past
+/// the roll shot (only the cue layer reads them, so a cue moving re-draws nothing else).
 @Observable
 @MainActor
 final class BoardCameraControl {
     var zoomOverride: Double?
+    var pan: SIMD2<Double>?
     var cues: [BoardCue] = []
+    var pathCues: [BoardPathCue] = []
+
+    /// Looking somewhere of their own choosing (zoomed or slid away from the automatic shot).
+    var isLookingAround: Bool { zoomOverride != nil || pan != nil }
+
+    /// Back to the automatic shot.
+    func follow() {
+        if zoomOverride != nil { zoomOverride = nil }
+        if pan != nil { pan = nil }
+    }
 }
 
 /// A piece off screen (or under the HUD): its player and where its cue sits.
 struct BoardCue: Identifiable, Equatable {
     let id: PlayerID
+    let cue: BoardEdgeCue
+}
+
+/// The road ahead going on past the roll shot: the space it leads to and where its cue sits.
+struct BoardPathCue: Identifiable, Equatable {
+    let id: Int
     let cue: BoardEdgeCue
 }
 
@@ -63,12 +81,15 @@ struct BoardSceneInput: Equatable {
 /// skin, moved (never rebuilt) every rendered frame: they hop space by space along the host's path, glide
 /// aside when they share a space, and squash a little as they land. The die tumbles over the mover's head.
 ///
-/// The camera frames what matters in each phase (the roller and the road ahead, the whole hop path with the die,
-/// a fork's two branches, the landing) inside the part of the screen the HUD leaves free, and holds still while
-/// the piece hops; a move too long to frame with readable pieces pans along it instead. Pieces it does not show
-/// get a cue on the edge of the free area. A pinch or the overview button widens it until the next turn. The
-/// board stands in a kitchen (`KitchenRoom`) and follows the graphics tier through the kit.
-/// See `PartyBoard+Board3D.swift` for the layout and camera maths, and the framing worked out for the SE.
+/// The camera frames what matters in each phase inside the part of the screen the HUD leaves free: at the roll
+/// the mover at the near end of the shot and the next six spaces along every branch running away from them
+/// (turned up to 30 degrees so the road runs up the tall screen), the whole move with the die, a fork's two
+/// branches, the landing. The turn keeps one yaw from the roll to the landing; a change of shot is a short glide
+/// (`BoardCameraGlide`). Pieces it does not show, and the road past a roll shot that could not hold six spaces,
+/// get a cue on the edge of the free area. A pinch, a drag or the whole-board button looks elsewhere until the
+/// next turn or the player's own decision. The mover stands at the front of anyone sharing their space, with their
+/// name card on the table in front of their feet. The board stands in a kitchen (`KitchenRoom`) and follows the
+/// graphics tier through the kit. See `PartyBoard+Board3D.swift` for the layout and camera maths.
 @MainActor
 final class Board3DScene {
     // Lazy, so a throwaway instance (SwiftUI re-evaluates `@State` defaults) allocates no entities.
@@ -92,20 +113,33 @@ final class Board3DScene {
     private var time: Double = 0
 
     // Camera. The automatic shot is worked out when what it frames changes (`refreshShot`), never per frame;
-    // the shown pose eases toward it on a critically damped spring, so turns and HUD changes glide the shot.
+    // a change of shot glides there (`BoardCameraGlide`) and a stiff spring smooths what is shown.
     private var spring = BoardCameraSpring()
     /// (A cheap placeholder until the first input: SwiftUI may build throwaway instances of this class.)
     private var shotPose = BoardCameraPose(target: .zero, distance: 200, elevation: BoardCamera.overviewElevation)
     private var shotKey: ShotKey?
-    /// A long move's panning shots (one per space reached), empty when the move fits one still shot.
+    /// A long move's push-in shots (one per space reached), empty when the move fits one still shot.
     private var panWindows: [BoardCameraPose] = []
     private var shownCues: [BoardCue] = []
+    private var shownPathCues: [BoardPathCue] = []
+    /// The turn's yaw, chosen at its roll (or fork) and kept for its move and landing.
+    private var turnYaw: Double = 0
+    private var turnYawFor: PlayerID?
+    /// Spaces past the roll shot that get a cue when off screen (where the road goes on).
+    private var cueSpaces: [Int] = []
+    private var glide: BoardCameraGlide?
+    private var wantsGlide = false
+    /// The automatic shot (zoom applied) before the player's slide: what a drag moves from.
+    private var baseGoal: BoardCameraPose?
+    private var lastZoom: Double = 0
+    private var lastPan: SIMD2<Double>?
 
     /// Everything the automatic shot depends on.
     private struct ShotKey: Equatable {
         var phase: PartyBoard.Phase
         var turn: PlayerID?
         var moverSpace: Int?
+        var sharing: Int
         var path: [Int]
         var pathSeq: Int
         var forkFrom: Int?
@@ -283,27 +317,62 @@ final class Board3DScene {
         refreshShot()
     }
 
-    /// Works out the automatic shot again if anything it frames has changed (phase, turn, path, fork, HUD).
+    /// Works out the automatic shot again if anything it frames has changed (phase, turn, path, fork, HUD), and
+    /// asks for a glide to it.
     private func refreshShot() {
         guard let input else { return }
         let moverSpace = input.turn.flatMap { id in input.seats.first { $0.id == id }?.space }
-        let key = ShotKey(phase: input.phase, turn: input.turn, moverSpace: moverSpace, path: input.path,
+        let sharing = moverSpace.map { space in input.seats.filter { $0.space == space }.count } ?? 1
+        let key = ShotKey(phase: input.phase, turn: input.turn, moverSpace: moverSpace, sharing: sharing, path: input.path,
                           pathSeq: input.pathSeq, forkFrom: input.forkFrom, forkOptions: input.forkOptions, viewport: viewport)
         guard key != shotKey else { return }
         shotKey = key
         panWindows = []
-        if input.phase == .moving, input.path.count > 1 {
-            if let still = BoardCameraDirector.moveShot(path: input.path, overview: overviewPose, in: viewport) {
+        cueSpaces = []
+        wantsGlide = true
+        // The turn's yaw: kept from its roll or fork; worked out from where the move starts if we missed those.
+        func yaw(from space: Int) -> Double {
+            if turnYawFor == input.turn, input.turn != nil { return turnYaw }
+            let y = BoardCameraDirector.rollShot(mover: space, overview: overviewPose, in: viewport).pose.yaw
+            turnYaw = y
+            turnYawFor = input.turn
+            return y
+        }
+        switch input.phase {
+        case .roll where moverSpace != nil:
+            let mover = moverSpace ?? 0
+            let shot = BoardCameraDirector.rollShot(mover: mover, sharing: sharing, overview: overviewPose, in: viewport)
+            shotPose = shot.pose
+            turnYaw = shot.pose.yaw
+            turnYawFor = input.turn
+            cueSpaces = BoardCameraDirector.aheadCueSpaces(from: mover, ahead: shot.ahead)
+        case .fork where moverSpace != nil:
+            let from = input.forkFrom ?? moverSpace ?? 0
+            let shot = BoardCameraDirector.forkShot(from: from, options: input.forkOptions ?? [], overview: overviewPose,
+                                                    in: viewport)
+            shotPose = shot.pose
+            turnYaw = shot.pose.yaw
+            turnYawFor = input.turn
+        case .moving where input.path.count > 1:
+            let y = yaw(from: input.path[0])
+            if let still = BoardCameraDirector.moveShot(path: input.path, yaw: y, overview: overviewPose, in: viewport) {
                 shotPose = still
             } else {
-                panWindows = BoardCameraDirector.moveWindows(path: input.path, overview: overviewPose, in: viewport)
+                panWindows = BoardCameraDirector.moveWindows(path: input.path, yaw: y, overview: overviewPose, in: viewport)
                 shotPose = panWindows.first ?? overviewPose
             }
-        } else {
+        default:
+            let y = moverSpace.map { yaw(from: input.path.first ?? $0) }
             shotPose = BoardCameraDirector.shot(phase: input.phase, moverSpace: moverSpace, path: input.path,
-                                                forkFrom: input.forkFrom, forkOptions: input.forkOptions,
-                                                overview: overviewPose, in: viewport)
+                                                forkFrom: input.forkFrom, forkOptions: input.forkOptions, yaw: y,
+                                                sharing: sharing, overview: overviewPose, in: viewport)
         }
+    }
+
+    /// The player slid the table: `start` (where the slide began) plus a drag of `translation` points.
+    func drag(from start: SIMD2<Double>, translation: SIMD2<Double>) {
+        guard let base = baseGoal else { return }
+        control.pan = BoardCameraDirector.dragged(from: start, translation: translation, pose: base, in: viewport)
     }
 
     func apply(_ new: BoardSceneInput) {
@@ -352,8 +421,12 @@ final class Board3DScene {
         }
 
         if new.turn != zoomTurn {
+            // A new turn: back to the composed shot.
             zoomTurn = new.turn
-            if control.zoomOverride != nil { control.zoomOverride = nil }
+            control.follow()
+        } else if new.phase != old?.phase, new.turn == new.me, new.phase == .roll || new.phase == .fork {
+            // My own decision needs the composed shot.
+            control.follow()
         }
 
         // A fresh roll: the die tumbles before the piece sets off.
@@ -397,7 +470,10 @@ final class Board3DScene {
         subscription = nil
         input = nil
         shownCues = []
+        shownPathCues = []
+        glide = nil
         if !control.cues.isEmpty { control.cues = [] }
+        if !control.pathCues.isEmpty { control.pathCues = [] }
     }
 
     // MARK: Per frame
@@ -408,10 +484,12 @@ final class Board3DScene {
         time += dt
         guard let input else { return }
 
-        // Who stands where (pieces in the air don't count), so pieces sharing a space spread round it.
+        // Who stands where (pieces in the air don't count), so pieces sharing a space spread round it. At rest
+        // they face the camera as it turns.
+        let faceCamera = BoardLayout3D.restYaw(cameraYaw: spring.pose?.yaw ?? shotPose.yaw)
         for seat in input.seats {
             guard var rig = pieces[seat.id] else { continue }
-            var wantedYaw = BoardLayout3D.restYaw
+            var wantedYaw = faceCamera
             var flight: Double?
             if let plan = rig.plan {
                 let s = plan.sample(at: time)
@@ -423,8 +501,10 @@ final class Board3DScene {
                     rig.ground = plan.points[min(s.landed, plan.points.count - 1)].y
                 }
                 rig.position = s.position
-                wantedYaw = s.yaw
-                if !s.done && time >= plan.start { flight = s.progress }
+                if !s.done && time >= plan.start {
+                    flight = s.progress
+                    wantedYaw = s.yaw
+                }
                 if s.done { rig.plan = nil }
             } else {
                 let target = restPosition(seat.id, in: input)
@@ -484,10 +564,19 @@ final class Board3DScene {
 
     private func restPosition(_ id: PlayerID, in input: BoardSceneInput) -> SIMD3<Double> {
         guard let seat = input.seats.first(where: { $0.id == id }) else { return BoardLayout3D.centre }
-        // Pieces still in the air don't take a place yet; the others make room once they land.
-        let here = input.seats.filter { $0.space == seat.space && ($0.id == id || pieces[$0.id]?.plan == nil) }
+        // Pieces still on their way here don't take a place yet; the others make room once they land. (A piece
+        // only hopping round its own tile to a new place keeps one, so a shuffle settles in one go.) The player
+        // whose turn it is takes the place nearest the camera (slot 0), the rest go round in seat order.
+        let tile = BoardLayout3D.position(of: seat.space)
+        func placed(_ other: PlayerID) -> Bool {
+            guard other != id, let plan = pieces[other]?.plan, let from = plan.points.first else { return true }
+            let d = from - tile
+            return (d.x * d.x + d.z * d.z).squareRoot() <= BoardShot.crowdRadius + 1
+        }
+        var here = input.seats.filter { $0.space == seat.space && placed($0.id) }
+        if let turn = input.turn, let k = here.firstIndex(where: { $0.id == turn }) { here.insert(here.remove(at: k), at: 0) }
         let slot = here.firstIndex { $0.id == id } ?? 0
-        return BoardLayout3D.piecePosition(space: seat.space, slot: slot, of: here.count)
+        return BoardLayout3D.piecePosition(space: seat.space, slot: slot, of: here.count, cameraYaw: shotPose.yaw)
     }
 
     private func updateDie(_ input: BoardSceneInput, dt: Double) {
@@ -532,8 +621,10 @@ final class Board3DScene {
         } else {
             Self.setEnabled(mePointer, false)
         }
-        // The roller's name card while they decide (the die takes its place once rolled).
-        let badgeWanted: PlayerID? = input.phase == .roll ? input.turn : nil
+        // The roller's name card while they decide, on the table in front of their feet (it covers nobody: they
+        // stand at the front of anyone sharing the space). Not this far out on the whole board, where it is too
+        // small to read and the status row says whose turn it is.
+        let badgeWanted: PlayerID? = input.phase == .roll && (control.zoomOverride ?? 0) < 0.5 ? input.turn : nil
         if badgeWanted != badgeFor {
             for child in Array(badgeAnchor.children) { child.removeFromParent() }
             if let id = badgeWanted, let card = badgeCard(id, players: input.players) {
@@ -542,7 +633,8 @@ final class Board3DScene {
             badgeFor = badgeWanted
         }
         if let id = badgeFor, let rig = pieces[id], !badgeAnchor.children.isEmpty {
-            badgeAnchor.position = Self.float(rig.position) + [0, Float(BoardLayout3D.figureHeight) + 5.5, 0]
+            let foot = SIMD3(rig.position.x, rig.ground, rig.position.z)
+            badgeAnchor.position = Self.float(BoardShot.nameplateCentre(foot: foot, yaw: spring.pose?.yaw ?? shotPose.yaw))
             Self.setEnabled(badgeAnchor, true)
         } else {
             Self.setEnabled(badgeAnchor, false)
@@ -585,7 +677,7 @@ final class Board3DScene {
                 if time >= plan.start {
                     let s = plan.sample(at: time)
                     goal = BoardCameraDirector.panned(panWindows, landed: s.landed, progress: s.progress) ?? goal
-                    omega = 20
+                    omega = 30
                 }
             } else if let last = panWindows.last {
                 goal = last
@@ -593,6 +685,34 @@ final class Board3DScene {
         }
         if let z = control.zoomOverride {
             goal = BoardCameraDirector.pose(zoom: z, shot: goal, overview: overviewPose)
+        }
+        baseGoal = goal
+        if let pan = control.pan {
+            goal = BoardCameraDirector.pose(goal, panned: pan)
+        }
+        // A jump (a new shot, the whole-board button, the slide let go of) glides; a pinch or a drag follows the
+        // fingers through the spring alone.
+        let zoom = control.zoomOverride ?? 0
+        if abs(zoom - lastZoom) > 0.3 || (lastPan != nil && control.pan == nil) { wantsGlide = true }
+        lastZoom = zoom
+        lastPan = control.pan
+        if wantsGlide {
+            wantsGlide = false
+            if let shown = spring.pose {
+                var subject: [SIMD3<Double>] = []
+                if let turn = input.turn, let rig = pieces[turn], control.zoomOverride == nil, control.pan == nil {
+                    subject = BoardShot.column(SIMD3(rig.position.x, rig.ground, rig.position.z),
+                                               radius: BoardLayout3D.figureBaseRadius, height: BoardLayout3D.figureHeight)
+                }
+                glide = BoardCameraGlide.make(from: shown, to: goal, subject: subject, start: time, in: viewport)
+            }
+        }
+        if let g = glide {
+            if time >= g.end {
+                glide = nil
+            } else {
+                goal = g.pose(at: time, toward: goal)
+            }
         }
         let pose = spring.step(toward: goal, dt: dt, omega: omega)
         placeCamera(pose)
@@ -613,6 +733,19 @@ final class Board3DScene {
         if cues != shownCues {
             shownCues = cues
             control.cues = cues
+        }
+        // Where the road goes on past a roll shot that could not hold a full die roll.
+        var pathCues: [BoardPathCue] = []
+        if input.phase == .roll, !control.isLookingAround {
+            for id in cueSpaces {
+                if let cue = viewport.edgeCue(for: pose.project(BoardLayout3D.position(of: id), in: viewport), inset: Self.cueInset) {
+                    pathCues.append(BoardPathCue(id: id, cue: cue.quantised()))
+                }
+            }
+        }
+        if pathCues != shownPathCues {
+            shownPathCues = pathCues
+            control.pathCues = pathCues
         }
     }
 
@@ -1042,13 +1175,15 @@ final class Board3DScene {
     }
 }
 
-/// The RealityView that shows a `Board3DScene`, with a tap on a fork option tile and a pinch to zoom.
+/// The RealityView that shows a `Board3DScene`, with a tap on a fork option tile, a pinch to zoom and a drag to
+/// slide the table and look around.
 struct Board3DView: View {
     let scene: Board3DScene
     let input: BoardSceneInput
     let viewport: BoardViewport
     var onTapSpace: (Int) -> Void
     @State private var pinchStart: Double?
+    @State private var dragStart: SIMD2<Double>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -1077,6 +1212,17 @@ struct Board3DView: View {
                 }
                 .onEnded { _ in pinchStart = nil }
         )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { value in
+                    // Two fingers pinching move too: the pinch wins.
+                    guard pinchStart == nil else { return }
+                    let start = dragStart ?? (scene.control.pan ?? .zero)
+                    dragStart = start
+                    scene.drag(from: start, translation: SIMD2(Double(value.translation.width), Double(value.translation.height)))
+                }
+                .onEnded { _ in dragStart = nil }
+        )
         .onChange(of: input, initial: true) { _, new in scene.apply(new) }
         .onChange(of: viewport, initial: true) { _, new in scene.setViewport(new) }
         .onChange(of: reduceMotion, initial: true) { _, new in scene.reduceMotion = new }
@@ -1085,7 +1231,7 @@ struct Board3DView: View {
         .background(KitchenPalette.wall.color)
         .accessibilityElement()
         .accessibilityLabel(Text("The board"))
-        .accessibilityHint(Text("Pinch to zoom out and see the whole board"))
+        .accessibilityHint(Text("Pinch to zoom out and see the whole board, drag to look around"))
     }
 }
 #endif
