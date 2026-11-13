@@ -5,10 +5,12 @@ import AppUI
 
 /// The board phases' screen (roll, move, fork, standoff, event), portrait: the 3D table fills the whole screen,
 /// with a solid HUD at its edges (glass washes out over the light kitchen). Top: everyone's spoons and crumbs in
-/// one compact strip, then one row with the round, what is happening and the Tip Jar, and (for a moment) what just
-/// happened on a space. Bottom: the action bar (roll, the two ways at a fork, the rivals at a standoff, or my
-/// recipe) with the whole-board button beside it. Nothing floats inside the middle: the camera frames the action in
-/// the free area between the two (`BoardViewport`), and pieces it cannot show get a cue on that area's edge.
+/// one slim strip, then one row with the round, what is happening (on a space, what just happened there, as a
+/// short line) and the Tip Jar. Bottom: the action bar (roll, the two ways at a fork, the rivals at a standoff, or
+/// my recipe) with the whole-board button beside it. Nothing floats inside the middle: the camera frames the action
+/// in the free area between the two (`BoardViewport`, measured here), and pieces it cannot show get a cue on that
+/// area's edge. The top HUD is kept to about a quarter of the screen (228 of 852 pt with the bars), so the road
+/// ahead, which the camera turns up the screen, has room.
 ///
 /// Portrait, not landscape: twelve of the fifteen minigames, the bake-offs and the results are upright, so an
 /// upright board keeps the phone still between turns and minigames on a call, and the tilted camera shows the
@@ -16,11 +18,9 @@ import AppUI
 struct BoardStage: View {
     let context: GameViewContext<PartyBoard>
     let scene: Board3DScene
-    @State private var toast: PartyBoard.Note?
     @State private var sceneFrame: CGRect = .zero
     @State private var topFrame: CGRect = .zero
     @State private var barFrame: CGRect = .zero
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let view = context.publicView
@@ -41,13 +41,7 @@ struct BoardStage: View {
         .overlay(alignment: .top) {
             VStack(spacing: AppTheme.Spacing.xs) {
                 BoardSeatStrip(seats: view.seats, players: context.players, turn: view.turn, me: context.me)
-                BoardStatusRow(view: view, players: context.players, me: context.me)
-                if let toast {
-                    NoteToast(note: toast, mine: context.privateView.note, players: context.players, me: context.me)
-                        .padding(.horizontal, AppTheme.Spacing.s)
-                        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
-                        .id(toast.seq)
-                }
+                BoardStatusRow(view: view, myNote: context.privateView.note, players: context.players, me: context.me)
             }
             .padding(.top, AppTheme.Spacing.xxs)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { topFrame = $0 }
@@ -66,8 +60,6 @@ struct BoardStage: View {
         // scene); otherwise board spaces pass behind the game's name and make it hard to read.
         .toolbarBackground(AppTheme.Surface.base, for: .navigationBar)
         .toolbarBackgroundVisibility(.visible, for: .navigationBar)
-        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: toast?.seq)
-        .task(id: view.note?.seq) { await showToast() }
     }
 
     /// The scene's size and the HUD over its top and bottom edges, for the camera.
@@ -86,18 +78,12 @@ struct BoardStage: View {
         context.send(.path(index))
     }
 
-    private func showToast() async {
-        // Only fresh events (the board screen also reappears after a minigame with the last note still set).
-        guard let note = context.publicView.note, note.seq > 0, context.publicView.phase == .event else { return }
-        try? await Task.sleep(for: .milliseconds(150))
-        toast = note
-        try? await Task.sleep(for: .seconds(PartyBoard.eventShow + 1.2))
-        if toast?.seq == note.seq { toast = nil }
-    }
 }
 
-/// Everyone's spoons and crumbs on one solid strip; the player whose turn it is sits on a butter highlight.
-/// Up to four players show their names; five or six show just the character, its mark and the scores.
+/// Everyone's spoons and crumbs on one slim solid strip; the player whose turn it is sits on a butter highlight.
+/// Up to three: the character beside the name over the scores. Four: a small character beside the name, the
+/// scores under them (51 pt tall with the padding, against 73 pt for the old stacked cell). Five or six: just the
+/// character, its mark and the scores.
 struct BoardSeatStrip: View {
     let seats: [PartyBoard.SeatView]
     let players: [PlayerInfo]
@@ -111,8 +97,9 @@ struct BoardSeatStrip: View {
             ForEach(seats) { seat in
                 let player = partyPlayer(seat.id, in: players)
                 let name = seat.id == me ? "You" : player.name
-                let avatar = PlayerAvatarView(player: player, size: wide ? 30 : 28)
-                    .playerMark(colorIndex: player.colorIndex, avatarSize: wide ? 30 : 28)
+                let size: CGFloat = wide ? 30 : (named ? 20 : 24)
+                let avatar = PlayerAvatarView(player: player, size: size)
+                    .playerMark(colorIndex: player.colorIndex, avatarSize: size)
                 Group {
                     if wide {
                         HStack(spacing: AppTheme.Spacing.xs) {
@@ -122,12 +109,17 @@ struct BoardSeatStrip: View {
                                 ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
                             }
                         }
+                    } else if named {
+                        VStack(spacing: 2) {
+                            HStack(spacing: AppTheme.Spacing.xxs) {
+                                avatar
+                                Text(name).font(.caption2.weight(.bold)).lineLimit(1)
+                            }
+                            ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
+                        }
                     } else {
                         VStack(spacing: 2) {
                             avatar
-                            if named {
-                                Text(name).font(.caption2.weight(.bold)).lineLimit(1)
-                            }
                             ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
                         }
                     }
@@ -158,10 +150,12 @@ struct BoardSeatStrip: View {
     }
 }
 
-/// One solid row under the strip: the round, what is happening (on a terracotta fill when it is about me), my
-/// clock while I decide, and the Tip Jar.
+/// One solid row under the strip: the round, what is happening (on a terracotta fill when it is about me; on a
+/// space, what just happened there as a short line), my clock while I decide, and the Tip Jar.
 struct BoardStatusRow: View {
     let view: PartyBoard.PublicView
+    /// My private copy of the current note (with my secret lines), if the host sent one.
+    var myNote: PartyBoard.Note?
     let players: [PlayerInfo]
     let me: PlayerID
     @Environment(\.self) private var environment
@@ -187,20 +181,24 @@ struct BoardStatusRow: View {
             .accessibilityLabel(Text("Round \(view.round) of \(view.totalRounds)"))
 
             HStack(spacing: AppTheme.Spacing.xs) {
-                if let t = view.boardTurn {
-                    PlayerAvatarView(player: partyPlayer(t, in: players), size: 26)
-                        .transition(.scale.combined(with: .opacity))
-                        .id(t)
+                if view.phase == .event, let note = view.note {
+                    EventLine(note: note, mine: myNote, players: players, me: me)
                 } else {
-                    Image(systemName: view.statusSymbol)
+                    if let t = view.boardTurn {
+                        PlayerAvatarView(player: partyPlayer(t, in: players), size: 26)
+                            .transition(.scale.combined(with: .opacity))
+                            .id(t)
+                    } else {
+                        Image(systemName: view.statusSymbol)
+                            .font(.subheadline.weight(.bold))
+                    }
+                    Text(view.statusLine(me: me, players: players))
                         .font(.subheadline.weight(.bold))
+                        .fontDesign(.rounded)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                        .contentTransition(.opacity)
                 }
-                Text(view.statusLine(me: me, players: players))
-                    .font(.subheadline.weight(.bold))
-                    .fontDesign(.rounded)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                    .contentTransition(.opacity)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(label)
@@ -339,9 +337,10 @@ struct BoardPathCueMarker: View {
     }
 }
 
-/// What just happened on a space, phrased for this phone: "You" for my own events, names for everyone else's,
-/// and my secret lines (which ingredient) only on my phone.
-struct NoteToast: View {
+/// What just happened on a space, as a short line in the status row (no card over the board): the event's
+/// symbol in its tone, the title, and the details on one line under it, phrased for this phone ("You" for my own
+/// events, names for everyone else's, and my secret lines, which ingredient, only on my phone).
+struct EventLine: View {
     let note: PartyBoard.Note
     /// My private copy of the note (with secret lines), if the host sent one.
     var mine: PartyBoard.Note?
@@ -358,43 +357,36 @@ struct NoteToast: View {
             case .neutral, .spoon: return AppTheme.Accent.terracotta
             }
         }()
-        HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
+        HStack(spacing: AppTheme.Spacing.xs) {
             ZStack {
                 if note.tone == .spoon {
-                    SpoonIcon(size: 28)
+                    SpoonIcon(size: 20)
                 } else {
                     Image(systemName: note.symbol)
-                        .font(.title3.weight(.bold))
+                        .font(.subheadline.weight(.bold))
                         .foregroundStyle(tint)
                 }
             }
-            .frame(width: 34, height: 34)
+            .frame(width: 28, height: 28)
             .background(tint.opacity(0.14), in: .circle)
             .symbolEffect(.bounce, value: note.seq)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    if let p = note.player {
-                        PlayerAvatarView(player: partyPlayer(p, in: players), size: 20)
-                    }
-                    Text(text.title)
-                        .textRole(.cardTitle)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(text.title)
+                    .font(.subheadline.weight(.bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if !text.lines.isEmpty {
+                    Text(text.lines.prefix(3).joined(separator: ", "))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppTheme.Ink.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
-                ForEach(Array(text.lines.prefix(3).enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
             }
-            Spacer(minLength: 0)
         }
-        .foregroundStyle(AppTheme.Ink.primary)
         .fontDesign(.rounded)
-        .padding(AppTheme.Spacing.s)
-        .frame(maxWidth: 520)
-        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .transition(.opacity)
+        .id(note.seq)
         .accessibilityElement(children: .combine)
     }
 }

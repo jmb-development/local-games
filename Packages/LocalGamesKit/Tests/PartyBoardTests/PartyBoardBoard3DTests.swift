@@ -66,7 +66,7 @@ final class PartyBoardBoard3DTests: XCTestCase {
             // The first piece stands nearest the camera.
             XCTAssertEqual(offsets.map(\.y).max() ?? 0, offsets[0].y, accuracy: 1e-9)
             // Crowds still stay round their own tile, short of the neighbours' middles.
-            XCTAssertLessThan(L.ringRadius(count) + L.figureBaseRadius, 7.2)
+            XCTAssertLessThan(L.crowdExtent(count), 7.2)
         }
     }
 
@@ -201,8 +201,7 @@ final class PartyBoardBoard3DTests: XCTestCase {
         }
     }
 
-    /// Every move up to six hops: one still shot that holds the whole path, arcs and die included, or (too long
-    /// for readable pieces) a pan whose shot holds the flying piece at every moment of the move.
+    /// Every move up to six hops: the follow holds the flying piece at every moment of the move.
     func testMovesKeepTheMoverInViewEveryFrame() {
         for viewport in [smallestPhone, bigPortrait] {
             let overview = BoardCamera.overview(in: viewport)
@@ -210,10 +209,6 @@ final class PartyBoardBoard3DTests: XCTestCase {
                 for hops in 1...6 {
                     var path = [start]
                     for _ in 0..<hops { path.append(Board.space(path[path.count - 1]).next.last ?? 0) }
-                    if let still = BoardCameraDirector.moveShot(path: path, overview: overview, in: viewport) {
-                        XCTAssertTrue(BoardCamera.fits(BoardShot.move(path: path), still, in: viewport), "\(path)")
-                        continue
-                    }
                     let windows = BoardCameraDirector.moveWindows(path: path, overview: overview, in: viewport)
                     XCTAssertEqual(windows.count, path.count)
                     let plan = HopPlan(points: path.map { L.position(of: $0) }, start: 0, durations: L.hopDurations(path: path))
