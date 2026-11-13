@@ -65,8 +65,10 @@ final class PartyBoardBoard3DTests: XCTestCase {
             }
             // The first piece stands nearest the camera.
             XCTAssertEqual(offsets.map(\.y).max() ?? 0, offsets[0].y, accuracy: 1e-9)
-            // Crowds still stay round their own tile, short of the neighbours' middles.
-            XCTAssertLessThan(L.crowdExtent(count), 7.2)
+            // Crowds still stand round their own tile: every foot short of the neighbours' middles (7.2 cm away at
+            // the closest) by a centimetre. (The four-piece row is wide so that each piece is fully visible; the
+            // camera turns it across the road. See `PartyBoardCameraCompositionTests`.)
+            XCTAssertLessThan(L.crowdExtent(count) - L.figureBaseRadius, 7.2 - 1)
         }
     }
 

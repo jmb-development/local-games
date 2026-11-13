@@ -79,7 +79,8 @@ struct BoardSceneInput: Equatable {
 /// colour with its symbol printed on top; the Cutlery Bridge is a table knife, the Sugar Bowl and the Tip Jar
 /// stand by their spaces and a toaster by its own. Pieces are peg figurines in the players' colours and avatar
 /// skin, moved (never rebuilt) every rendered frame: they hop space by space along the host's path, glide
-/// aside when they share a space, and squash a little as they land. The die tumbles over the mover's head.
+/// aside when they share a space, and squash a little as they land. The die tumbles over the mover's head before
+/// they set off, clear of it, then docks in the status row (`BoardStatusRow`) for the move.
 ///
 /// The camera keeps the mover in the middle of the part of the screen the HUD leaves free, two thirds of the way
 /// down, and turns round the table so the road ahead runs up the screen: at the roll with the next six spaces
@@ -151,6 +152,8 @@ final class Board3DScene {
         var pathSeq: Int
         var forkFrom: Int?
         var forkOptions: [Int]?
+        /// Everyone else, per space (their heads stay clear of the HUD where the shot frames them).
+        var occupied: [Int: Int]
         var viewport: BoardViewport
     }
 
@@ -185,9 +188,10 @@ final class Board3DScene {
     static let burstLife: Double = 1.6
     /// Crumbs in a good-news pop: 14 on high phones, fewer on lower tiers.
     static var crumbCount: Int { GraphicsSettings.profile.particles(14) }
-    /// The die floats this far above a figurine's head.
-    static let dieLift: Float = 4.2
-    static let dieUnit: Float = 2.2
+    /// The die's middle floats this far above a figurine's head (half its diagonal plus 1 cm, so its corners
+    /// clear the head as it tumbles), and its size (the kit's die is 1.6 units across: 2.9 cm).
+    static let dieLift = Float(BoardShot.dieLift)
+    static let dieUnit = Float(BoardShot.dieSize / 1.6)
 
     private struct PieceRig {
         let root: Entity
@@ -253,7 +257,9 @@ final class Board3DScene {
         // The die: one prebuilt die per face, only one shown.
         for face in 1...6 {
             let d = KitchenProps.die(face: face, unit: Self.dieUnit)
-            d.position = [0, -0.8 * Self.dieUnit, 0]
+            // Centred on the root (the kit builds it round its middle), so it tumbles about its own middle and never
+            // swings down onto the head under it.
+            d.position = .zero
             d.isEnabled = face == 1
             dieFaces.append(d)
             dieRoot.addChild(d)
@@ -333,8 +339,11 @@ final class Board3DScene {
         guard let input else { return }
         let moverSpace = input.turn.flatMap { id in input.seats.first { $0.id == id }?.space }
         let sharing = moverSpace.map { space in input.seats.filter { $0.space == space }.count } ?? 1
+        var occupied: [Int: Int] = [:]
+        for seat in input.seats where seat.id != input.turn { occupied[seat.space, default: 0] += 1 }
         let key = ShotKey(phase: input.phase, turn: input.turn, moverSpace: moverSpace, sharing: sharing, path: input.path,
-                          pathSeq: input.pathSeq, forkFrom: input.forkFrom, forkOptions: input.forkOptions, viewport: viewport)
+                          pathSeq: input.pathSeq, forkFrom: input.forkFrom, forkOptions: input.forkOptions,
+                          occupied: occupied, viewport: viewport)
         guard key != shotKey else { return }
         shotKey = key
         panWindows = []
@@ -352,7 +361,8 @@ final class Board3DScene {
         switch input.phase {
         case .roll where moverSpace != nil:
             let mover = moverSpace ?? 0
-            let shot = BoardCameraDirector.rollShot(mover: mover, sharing: sharing, overview: overviewPose, in: viewport)
+            let shot = BoardCameraDirector.rollShot(mover: mover, sharing: sharing, occupied: occupied, overview: overviewPose,
+                                                    in: viewport)
             shotPose = shot.pose
             turnYaw = shot.pose.yaw
             turnYawFor = input.turn
@@ -370,7 +380,8 @@ final class Board3DScene {
             // Followed space by space from the turn's yaw (worked out again from the same yaw if the HUD changes
             // mid-move, so the follow carries on where it was); the landing keeps the yaw the follow ends on.
             let y = yaw(from: input.path[0])
-            panWindows = BoardCameraDirector.moveWindows(path: input.path, yaw: y, overview: overviewPose, in: viewport)
+            panWindows = BoardCameraDirector.moveWindows(path: input.path, yaw: y, occupied: occupied, overview: overviewPose,
+                                                         in: viewport)
             shotPose = panWindows.first ?? overviewPose
             landingYaw = panWindows.last?.yaw
         default:
@@ -591,9 +602,13 @@ final class Board3DScene {
         return BoardLayout3D.piecePosition(space: seat.space, slot: slot, of: here.count, cameraYaw: shotPose.yaw)
     }
 
+    /// The die tumbles over the mover's head while the roll shows (the piece stands still then), its middle
+    /// `dieLift` over the head and bouncing at most 1.5 cm higher, so it never touches the head or floats in
+    /// front of the pieces mid-move. Then it goes: the status row shows the number for the rest of the move.
     private func updateDie(_ input: BoardSceneInput, dt: Double) {
-        let showing = input.die != nil && [.moving, .fork, .duel, .event].contains(input.phase)
-        guard showing, let mover = input.turn, let rig = pieces[mover], let face = input.die else {
+        guard input.phase == .moving, let start = tumbleStart, time - start < PartyBoard.rollShow,
+              let mover = input.turn, let rig = pieces[mover], let face = input.die else {
+            if let start = tumbleStart, time - start >= PartyBoard.rollShow || input.phase != .moving { tumbleStart = nil }
             Self.setEnabled(dieRoot, false)
             diePosition = nil
             return
@@ -602,17 +617,13 @@ final class Board3DScene {
         var p = diePosition ?? head
         p += (head - p) * Float(1 - exp(-10 * dt))
         diePosition = p
-        var shown = face
-        var bounce: Float = 0
-        if let start = tumbleStart, time - start < PartyBoard.rollShow {
-            let t = time - start
-            shown = (Int(t / 0.08) * 5 + face) % 6 + 1
-            bounce = Float(abs(sin(t * 11))) * 1.6
-            dieRoot.orientation = simd_quatf(angle: Float(t * 13), axis: simd_normalize(SIMD3<Float>(1, 0.6, 0.3)))
-        } else {
-            tumbleStart = nil
-            dieRoot.orientation = simd_quatf(angle: 0.35, axis: [0, 1, 0])
-        }
+        let t = time - start
+        // The faces flicker while it turns and it settles on the roll for the last fifth.
+        let settled = t > PartyBoard.rollShow * 0.8
+        let shown = settled ? face : (Int(t / 0.08) * 5 + face) % 6 + 1
+        let bounce = settled ? 0 : Float(abs(sin(t * 11))) * 1.5
+        dieRoot.orientation = settled ? simd_quatf(angle: 0.35, axis: [0, 1, 0])
+            : simd_quatf(angle: Float(t * 13), axis: simd_normalize(SIMD3<Float>(1, 0.6, 0.3)))
         for (k, d) in dieFaces.enumerated() { Self.setEnabled(d, k + 1 == shown) }
         dieRoot.position = p + [0, bounce, 0]
         Self.setEnabled(dieRoot, true)

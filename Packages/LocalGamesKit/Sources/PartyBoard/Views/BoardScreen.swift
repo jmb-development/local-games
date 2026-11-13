@@ -4,13 +4,14 @@ import GameCore
 import AppUI
 
 /// The board phases' screen (roll, move, fork, standoff, event), portrait: the 3D table fills the whole screen,
-/// with a solid HUD at its edges (glass washes out over the light kitchen). Top: everyone's spoons and crumbs in
-/// one slim strip, then one row with the round, what is happening (on a space, what just happened there, as a
-/// short line) and the Tip Jar. Bottom: the action bar (roll, the two ways at a fork, the rivals at a standoff, or
-/// my recipe) with the whole-board button beside it. Nothing floats inside the middle: the camera frames the action
-/// in the free area between the two (`BoardViewport`, measured here), and pieces it cannot show get a cue on that
-/// area's edge. The top HUD is kept to about a quarter of the screen (228 of 852 pt with the bars), so the road
-/// ahead, which the camera turns up the screen, has room.
+/// with a solid HUD at its edges (glass washes out over the light kitchen). Top: one slim strip with the round and
+/// everyone's spoons and crumbs, then one single-line row with what is happening (on a space, what just happened
+/// there), the die once it has landed, my clock and the Tip Jar. Bottom: the action bar (roll, the two ways at a
+/// fork, the rivals at a standoff, or my recipe) with the whole-board button beside it. Nothing floats inside the
+/// middle: the camera frames the action in the free area between the two (`BoardViewport`, measured here), and
+/// pieces it cannot show get a cue on that area's edge. The top HUD is 92 pt under the navigation bar
+/// (`BoardHUD`: 204 of 852 pt with the bars, under a quarter), so the road ahead, which the camera turns up the
+/// screen, has room.
 ///
 /// Portrait, not landscape: twelve of the fifteen minigames, the bake-offs and the results are upright, so an
 /// upright board keeps the phone still between turns and minigames on a call, and the tilted camera shows the
@@ -39,11 +40,12 @@ struct BoardStage: View {
                 .allowsHitTesting(false)
         }
         .overlay(alignment: .top) {
-            VStack(spacing: AppTheme.Spacing.xs) {
-                BoardSeatStrip(seats: view.seats, players: context.players, turn: view.turn, me: context.me)
+            VStack(spacing: BoardHUD.gap) {
+                BoardSeatStrip(seats: view.seats, players: context.players, turn: view.turn, me: context.me,
+                               round: view.round, totalRounds: view.totalRounds)
                 BoardStatusRow(view: view, myNote: context.privateView.note, players: context.players, me: context.me)
             }
-            .padding(.top, AppTheme.Spacing.xxs)
+            .padding(.top, BoardHUD.topPadding)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { topFrame = $0 }
         }
         .safeAreaBar(edge: .bottom) {
@@ -69,7 +71,7 @@ struct BoardStage: View {
         let bottom = barFrame.height > 0 ? sceneFrame.maxY - barFrame.minY : 0
         // Rounded to whole points, so a sub-point layout wobble doesn't re-frame the camera.
         return BoardViewport(width: sceneFrame.width.rounded(), height: sceneFrame.height.rounded(),
-                             top: (top + 8).rounded(), bottom: (bottom + 8).rounded())
+                             top: (top + BoardHUD.air).rounded(), bottom: (bottom + BoardHUD.air).rounded())
     }
 
     private func choose(_ id: Int) {
@@ -80,69 +82,45 @@ struct BoardStage: View {
 
 }
 
-/// Everyone's spoons and crumbs on one slim solid strip; the player whose turn it is sits on a butter highlight.
-/// Up to three: the character beside the name over the scores. Four: a small character beside the name, the
-/// scores under them (51 pt tall with the padding, against 73 pt for the old stacked cell). Five or six: just the
-/// character, its mark and the scores.
+/// The round and everyone's spoons and crumbs on one slim solid strip, 40 pt tall (`BoardHUD.stripHeight`); the
+/// player whose turn it is sits on a butter highlight. Each cell is one row: the character, the name and both
+/// counts on one line where they fit (three players, or short names), otherwise the name over the counts beside
+/// the character, and with five or six on a narrow phone just the character over the counts.
 struct BoardSeatStrip: View {
     let seats: [PartyBoard.SeatView]
     let players: [PlayerInfo]
     let turn: PlayerID?
     let me: PlayerID
+    let round: Int
+    let totalRounds: Int
 
     var body: some View {
-        let wide = seats.count <= 3
-        let named = seats.count <= 4
         HStack(spacing: AppTheme.Spacing.xxs) {
-            ForEach(seats) { seat in
-                let player = partyPlayer(seat.id, in: players)
-                let name = seat.id == me ? "You" : player.name
-                let size: CGFloat = wide ? 30 : (named ? 20 : 24)
-                let avatar = PlayerAvatarView(player: player, size: size)
-                    .playerMark(colorIndex: player.colorIndex, avatarSize: size)
-                Group {
-                    if wide {
-                        HStack(spacing: AppTheme.Spacing.xs) {
-                            avatar
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(name).textRole(.badge).lineLimit(1)
-                                ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
-                            }
-                        }
-                    } else if named {
-                        VStack(spacing: 2) {
-                            HStack(spacing: AppTheme.Spacing.xxs) {
-                                avatar
-                                Text(name).font(.caption2.weight(.bold)).lineLimit(1)
-                            }
-                            ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
-                        }
-                    } else {
-                        VStack(spacing: 2) {
-                            avatar
-                            ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
-                        }
-                    }
-                }
-                .foregroundStyle(AppTheme.Ink.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                // Six players on a 375-wide phone leave about 54 points a cell: keep the padding small there.
-                .padding(.horizontal, named ? AppTheme.Spacing.xs : AppTheme.Spacing.xxs / 2)
+            VStack(spacing: 0) {
+                Text("Round").textRole(.eyebrow)
+                Text("\(round)/\(totalRounds)")
+                    .font(.caption.weight(.heavy))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(AppTheme.Ink.primary)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, AppTheme.Spacing.xxs)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Round \(round) of \(totalRounds)"))
+            Rectangle()
+                .fill(AppTheme.Ink.secondary.opacity(0.25))
+                .frame(width: 1)
                 .padding(.vertical, AppTheme.Spacing.xxs)
-                .frame(maxWidth: .infinity)
-                .background {
-                    if seat.id == turn {
-                        RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
-                            .fill(AppTheme.Accent.butter.opacity(0.55))
-                    }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("\(name): \(seat.spoons) golden \(seat.spoons == 1 ? "spoon" : "spoons"), \(seat.crumbs) crumbs\(seat.id == turn ? ", their turn" : "")"))
+            ForEach(seats) { seat in
+                BoardSeatCell(seat: seat, player: partyPlayer(seat.id, in: players), isMe: seat.id == me,
+                              isTurn: seat.id == turn, crowded: seats.count > 4)
             }
         }
         .fontDesign(.rounded)
-        .padding(AppTheme.Spacing.xxs)
+        .frame(height: BoardHUD.stripRow)
+        .padding(BoardHUD.stripPadding)
         .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .padding(.horizontal, AppTheme.Spacing.s)
         .animation(.snappy, value: turn)
@@ -150,8 +128,56 @@ struct BoardSeatStrip: View {
     }
 }
 
-/// One solid row under the strip: the round, what is happening (on a terracotta fill when it is about me; on a
-/// space, what just happened there as a short line), my clock while I decide, and the Tip Jar.
+/// One player in the strip, fitted to its 32 pt row.
+struct BoardSeatCell: View {
+    let seat: PartyBoard.SeatView
+    let player: PlayerInfo
+    let isMe: Bool
+    let isTurn: Bool
+    /// Five or six players: a smaller character, and the name may give way.
+    let crowded: Bool
+
+    var body: some View {
+        let name = isMe ? "You" : player.name
+        let size: CGFloat = crowded ? 18 : 22
+        let avatar = PlayerAvatarView(player: player, size: size)
+        let scores = ScorePair(spoons: seat.spoons, crumbs: seat.crumbs, compact: true)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: AppTheme.Spacing.xxs) {
+                avatar
+                Text(name).font(.caption.weight(.bold))
+                scores
+            }
+            HStack(spacing: AppTheme.Spacing.xxs) {
+                avatar
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(name).font(.caption2.weight(.bold))
+                    scores
+                }
+            }
+            VStack(spacing: 0) {
+                PlayerAvatarView(player: player, size: 16)
+                scores
+            }
+        }
+        .lineLimit(1)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(.horizontal, crowded ? 2 : AppTheme.Spacing.xxs)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            if isTurn {
+                RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+                    .fill(AppTheme.Accent.butter.opacity(0.55))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(name): \(seat.spoons) golden \(seat.spoons == 1 ? "spoon" : "spoons"), \(seat.crumbs) crumbs\(isTurn ? ", their turn" : "")"))
+    }
+}
+
+/// One solid single-line row under the strip, 36 pt tall (`BoardHUD.statusHeight`): what is happening (on a
+/// terracotta fill when it is about me; on a space, what just happened there), then the die once it has landed
+/// (it tumbles over the mover first, then docks here for the move), my clock while I decide, and the Tip Jar.
 struct BoardStatusRow: View {
     let view: PartyBoard.PublicView
     /// My private copy of the current note (with my secret lines), if the host sent one.
@@ -164,28 +190,14 @@ struct BoardStatusRow: View {
         let mine = view.isMyMove(me)
         let tint: Color? = mine ? AppTheme.Accent.terracotta : nil
         let label = tint.map { Color.readableLabel(on: $0, in: environment) } ?? AppTheme.Ink.primary
-        HStack(spacing: AppTheme.Spacing.xs) {
-            VStack(spacing: 0) {
-                Text("Round").textRole(.eyebrow)
-                Text("\(view.round)/\(view.totalRounds)")
-                    .font(.subheadline.weight(.heavy))
-                    .fontDesign(.rounded)
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .foregroundStyle(AppTheme.Ink.primary)
-            }
-            .padding(.horizontal, AppTheme.Spacing.s)
-            .frame(minHeight: AppTheme.HUD.hitTarget)
-            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text("Round \(view.round) of \(view.totalRounds)"))
-
+        let height = CGFloat(BoardHUD.statusHeight)
+        HStack(spacing: AppTheme.Spacing.xxs) {
             HStack(spacing: AppTheme.Spacing.xs) {
                 if view.phase == .event, let note = view.note {
                     EventLine(note: note, mine: myNote, players: players, me: me)
                 } else {
                     if let t = view.boardTurn {
-                        PlayerAvatarView(player: partyPlayer(t, in: players), size: 26)
+                        PlayerAvatarView(player: partyPlayer(t, in: players), size: 22)
                             .transition(.scale.combined(with: .opacity))
                             .id(t)
                     } else {
@@ -195,28 +207,63 @@ struct BoardStatusRow: View {
                     Text(view.statusLine(me: me, players: players))
                         .font(.subheadline.weight(.bold))
                         .fontDesign(.rounded)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.85)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .contentTransition(.opacity)
                 }
                 Spacer(minLength: 0)
             }
             .foregroundStyle(label)
             .padding(.horizontal, AppTheme.Spacing.s)
-            .padding(.vertical, AppTheme.Spacing.xxs)
-            .frame(maxWidth: .infinity, minHeight: AppTheme.HUD.hitTarget)
+            .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
             .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous), tint: tint)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.updatesFrequently)
 
+            if let face = view.die, [.moving, .fork, .duel, .event].contains(view.phase) {
+                DockedDie(face: face, rollSeq: view.rollSeq, height: height)
+            }
             if let s = view.secs, view.showsClock(me) {
                 SecondsChip(seconds: s)
+                    .frame(maxHeight: height)
             }
-            JarBadge(crumbs: view.jar)
+            JarBadge(crumbs: view.jar, height: height)
         }
+        .frame(height: height)
         .padding(.horizontal, AppTheme.Spacing.s)
         .animation(.snappy, value: view.turn)
         .animation(.snappy, value: mine)
+    }
+}
+
+/// The die docked in the status row: it appears once the 3D die has finished tumbling over the mover
+/// (`PartyBoard.rollShow` after a fresh roll), so it never gives the number away early, and stays for the move.
+struct DockedDie: View {
+    let face: Int
+    let rollSeq: Int
+    let height: CGFloat
+    @State private var shownFor: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if shownFor == rollSeq {
+                Image(systemName: "die.face.\(min(max(face, 1), 6)).fill")
+                    .font(.system(size: 22, weight: .bold))
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .frame(width: height, height: height)
+                    .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                    .accessibilityLabel(Text("Rolled \(face)"))
+            }
+        }
+        .animation(.snappy, value: shownFor)
+        .task(id: rollSeq) {
+            guard shownFor != rollSeq else { return }
+            try? await Task.sleep(for: .seconds(PartyBoard.rollShow))
+            guard !Task.isCancelled else { return }
+            shownFor = rollSeq
+        }
     }
 }
 
@@ -246,6 +293,7 @@ struct WholeBoardButton: View {
 /// How many crumbs wait in the Tip Jar.
 struct JarBadge: View {
     let crumbs: Int
+    var height: CGFloat = AppTheme.HUD.hitTarget
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.xxs) {
@@ -258,7 +306,7 @@ struct JarBadge: View {
         }
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.s)
-        .frame(minHeight: AppTheme.HUD.hitTarget)
+        .frame(height: height)
         .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Tip Jar: \(crumbs) crumbs"))
