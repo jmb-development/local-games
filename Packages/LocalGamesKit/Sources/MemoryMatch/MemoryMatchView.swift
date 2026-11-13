@@ -14,8 +14,9 @@ extension MemoryMatch: GameUI {
 }
 
 #if os(iOS)
-/// The Memory Match table: players and pair counts on top, the turn banner and "what just happened", the card
-/// grid, and a glass status bar (theme, moves, pairs left, solo best) at the bottom.
+/// The Memory Match table: players and pair counts on top, the turn line and "what just happened", the tiles on a
+/// linen tea towel on a wooden table (`MemoryMatchLook.swift`), and a cream status card (theme, moves, pairs
+/// left, solo best) at the bottom.
 /// Rejected moves are toasted globally by `SessionContainerView`, so this view never shows `lastError`; it only
 /// uses it to release a refused tap.
 struct MemoryMatchView: View {
@@ -38,6 +39,7 @@ struct MemoryMatchView: View {
         } hand: {
             MemoryStatusBar(view: view, isSolo: context.isSolo, best: bestMoves, isNewBest: isNewBest)
         }
+        .background { AppBackground() }
         .overlay { celebration(view) }
         .sensoryFeedback(.selection, trigger: tapCount)
         .onChange(of: context.updateCount) { _, _ in
@@ -63,12 +65,12 @@ struct MemoryMatchView: View {
 
     // MARK: - Pieces
 
-    /// Turn banner, "what just happened", and the grid.
+    /// Turn line, "what just happened", and the tiles on the table.
     private func table(_ view: MemoryMatch.PublicView) -> some View {
         let banner = MemoryMatchPresentation.banner(view, me: context.me, isSolo: context.isSolo)
-        return VStack(spacing: 10) {
-            TurnBanner(text: banner.text(name: { context.name($0) }), isMyTurn: banner.isMyTurn,
-                       tint: myTint, systemImage: banner.systemImage)
+        return VStack(spacing: AppTheme.Spacing.xs) {
+            MemoryTurnLine(text: banner.text(name: { context.name($0) }), isMyTurn: banner.isMyTurn,
+                           tint: myTint, systemImage: banner.systemImage, tapsWhenMine: !context.isSolo)
             eventLine(view)
             MemoryGridView(view: view, players: context.players, me: context.me, inFlight: inFlight) { index in
                 flip(index)
@@ -77,40 +79,52 @@ struct MemoryMatchView: View {
             .simultaneousGesture(TapGesture().onEnded { nudges += 1 },
                                  isEnabled: MemoryMatchPresentation.isWaitingForFlipBack(view, me: context.me))
             .sensoryFeedback(.impact(weight: .light, intensity: 0.5), trigger: nudges)
+            // Room for the towel round the tiles, and for a tile's lift and shadow.
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.top, AppTheme.Spacing.m)
+            .padding(.bottom, AppTheme.Spacing.s)
+            .background { MemoryTableTop() }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
+        .padding(.horizontal, AppTheme.Spacing.xs)
+        .padding(.top, AppTheme.Spacing.xxs)
+        .padding(.bottom, AppTheme.Spacing.xs)
     }
 
-    /// Confetti over the cleared board while the last pair settles, before the results screen.
+    /// Paper-cut confetti over the cleared board while the last pair settles, before the results screen: the
+    /// winner's colour (mine, solo) with butter and cream; butter and cream alone on a tie.
     @ViewBuilder
     private func celebration(_ view: MemoryMatch.PublicView) -> some View {
         if view.isComplete {
-            ConfettiView(count: 160, seed: UInt64(clamping: view.moves))
+            ConfettiView(count: 24, seed: UInt64(clamping: view.moves), colors: celebrationColors(view))
                 .ignoresSafeArea()
         }
+    }
+
+    private func celebrationColors(_ view: MemoryMatch.PublicView) -> [Color] {
+        let cream = KitchenPalette.chalk.color, butter = AppTheme.Accent.butter
+        let winner = context.isSolo ? context.me : MemoryMatchPresentation.leader(view)
+        guard let id = winner, let player = context.player(id) else { return [butter, cream] }
+        return [Color(paletteIndex: player.colorIndex), butter, cream]
     }
 
     @ViewBuilder
     private func eventLine(_ view: MemoryMatch.PublicView) -> some View {
         let text = MemoryMatchPresentation.eventText(view, me: context.me, name: { context.name($0) })
-            ?? (context.isSolo ? "Tap any card to start." : "Watch every flip — even on other turns!")
-        Text(text)
+            ?? MemoryMatchPresentation.introLine(isSolo: context.isSolo)
+        SwapText(text)
             .font(.subheadline.weight(.semibold))
             .fontDesign(.rounded)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppTheme.Ink.secondary)
             .multilineTextAlignment(.center)
             .lineLimit(2)
             .minimumScaleFactor(0.8)
-            .contentTransition(.opacity)
-            .animation(.snappy, value: text)
+            .accessibilityAddTraits(.updatesFrequently)
     }
 
-    /// My colour for the banner, unless it is too light for the banner's white text.
+    /// My deep colour for the turn line (its label is picked to read on it).
     private var myTint: Color {
         guard let me = context.player(context.me) else { return AppTheme.accent }
-        return PlayerTint(player: me).prefersDarkText ? AppTheme.accent : Color(player: me)
+        return Color(buttonPaletteIndex: me.colorIndex)
     }
 
     // MARK: - Actions
@@ -147,7 +161,8 @@ struct MemoryMatchView: View {
     }
 }
 
-/// Bottom bar: theme, pairs left and, solo, moves and the best score on this grid size.
+/// Bottom card: theme, pairs left and, solo, moves and the best score on this grid size. Opaque crockery (it is
+/// content docked under the table, not chrome floating over it).
 struct MemoryStatusBar: View {
     let view: MemoryMatch.PublicView
     let isSolo: Bool
@@ -155,51 +170,53 @@ struct MemoryStatusBar: View {
     let isNewBest: Bool
 
     var body: some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 6) {
-                Image(systemName: view.themeSymbol)
-                    .font(.title3.weight(.semibold))
-                    .accessibilityHidden(true)
-                Text(view.themeName)
-                    .font(.subheadline.weight(.bold))
-                    .fontDesign(.rounded)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+        HStack(spacing: AppTheme.Spacing.s) {
+            HStack(spacing: AppTheme.Spacing.xs) {
+                SaucerTile(systemImage: view.themeSymbol, tint: AppTheme.color(for: MemoryMatch.info), size: 36)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Pictures").textRole(.eyebrow)
+                    Text(view.themeName)
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
             }
-            Spacer(minLength: 6)
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: AppTheme.Spacing.xxs)
             // Moves only mean something solo (fewest wins); with others, the race is for pairs.
             if isSolo {
                 stat(MemoryMatchPresentation.movesLabel(view.moves), value: view.moves)
             }
             stat("Pairs left", value: view.pairsLeft)
             if isSolo, let best {
-                stat(isNewBest ? "New best!" : "Best", value: best)
-                    .foregroundStyle(isNewBest ? Color(paletteIndex: 2) : Color.primary)
+                stat(isNewBest ? "New best" : "Best", value: best,
+                     color: isNewBest ? AppTheme.Accent.sage : AppTheme.Ink.primary)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.vertical, AppTheme.Spacing.xs)
         .frame(minHeight: 56)
-        .glassEffect(.regular, in: .rect(cornerRadius: 24))
-        .padding(.horizontal, 12)
-        .padding(.bottom, 4)
-        .animation(.snappy, value: isNewBest)
+        .cardSurface(radius: AppTheme.Radius.card)
+        .padding(.horizontal, AppTheme.Spacing.xs)
+        .padding(.bottom, AppTheme.Spacing.xxs)
+        .animation(AppTheme.Motion.state, value: isNewBest)
     }
 
-    private func stat(_ title: String, value: Int) -> some View {
+    private func stat(_ title: String, value: Int, color: Color = AppTheme.Ink.primary) -> some View {
         VStack(spacing: 0) {
             Text("\(value)")
                 .font(.title3.weight(.heavy))
                 .fontDesign(.rounded)
                 .monospacedDigit()
+                .foregroundStyle(color)
                 .contentTransition(.numericText(value: Double(value)))
-                .animation(.snappy, value: value)
+                .animation(AppTheme.Motion.state, value: value)
             Text(title)
-                .font(.caption2.weight(.semibold))
-                .fontDesign(.rounded)
-                .foregroundStyle(.secondary)
+                .textRole(.eyebrow)
                 .lineLimit(1)
         }
+        .frame(minWidth: 44)
         .accessibilityElement(children: .combine)
     }
 }

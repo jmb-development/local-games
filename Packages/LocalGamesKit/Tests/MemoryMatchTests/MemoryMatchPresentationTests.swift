@@ -12,14 +12,14 @@ final class MemoryMatchPresentationTests: XCTestCase {
         let q = try XCTUnwrap(sim.ids.first { $0 != p })
         let mine = MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false)
         XCTAssertEqual(mine, .myTurn(firstCardUp: false, solo: false))
-        XCTAssertEqual(mine.text(name: name), "Your turn — find a pair!")
+        XCTAssertEqual(mine.text(name: name), "Your turn: find a pair")
         XCTAssertTrue(mine.isMyTurn)
         let theirs = MemoryMatchPresentation.banner(sim.view, me: q, isSolo: false)
-        XCTAssertEqual(theirs.text(name: name), "\(name(p))'s turn — watch closely!")
+        XCTAssertEqual(theirs.text(name: name), "\(name(p))'s turn. Watch closely")
         XCTAssertFalse(theirs.isMyTurn)
 
         try sim.send(.flip(0), as: p)
-        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false).text(name: name), "Now find its partner!")
+        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false).text(name: name), "Now find its partner")
 
         let partnerless = (1..<sim.state.tiles.count).first { sim.state.tiles[$0].symbol != sim.state.tiles[0].symbol }!
         try sim.send(.flip(partnerless), as: p)
@@ -39,7 +39,7 @@ final class MemoryMatchPresentationTests: XCTestCase {
         try sim.matchOne()
         let again = MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false)
         XCTAssertEqual(again, .goAgain(solo: false))
-        XCTAssertEqual(again.text(name: name), "A pair! Go again!")
+        XCTAssertEqual(again.text(name: name), "A pair. Go again")
         XCTAssertTrue(again.isMyTurn)
         XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: next, isSolo: false), .theirTurn(p))
 
@@ -53,7 +53,7 @@ final class MemoryMatchPresentationTests: XCTestCase {
         XCTAssertEqual(sim.view.nextPlayer, next)
         let ready = MemoryMatchPresentation.banner(sim.view, me: next, isSolo: false)
         XCTAssertEqual(ready, .youreNext)
-        XCTAssertEqual(ready.text(name: name), "Not a match! You're next — get ready!")
+        XCTAssertEqual(ready.text(name: name), "Not a match. You're next")
         XCTAssertFalse(ready.isMyTurn)
         XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: last, isSolo: false), .flippingBack(mine: false))
         XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: p, isSolo: false), .flippingBack(mine: true))
@@ -65,7 +65,7 @@ final class MemoryMatchPresentationTests: XCTestCase {
         // Solo: a pair says "find another", and a miss is always "mine".
         var solo = GameSimulator<MemoryMatch>(playerCount: 1, seed: 37)
         try solo.matchOne()
-        XCTAssertEqual(MemoryMatchPresentation.banner(solo.view, me: solo[0], isSolo: true).text(name: name), "A pair! Find another!")
+        XCTAssertEqual(MemoryMatchPresentation.banner(solo.view, me: solo[0], isSolo: true).text(name: name), "A pair. Find another")
         try solo.missOne(fireTick: false)
         XCTAssertEqual(solo.view.nextPlayer, solo[0])
         XCTAssertEqual(MemoryMatchPresentation.banner(solo.view, me: solo[0], isSolo: true), .flippingBack(mine: true))
@@ -103,13 +103,13 @@ final class MemoryMatchPresentationTests: XCTestCase {
 
     func testSoloBannerAndAllFound() throws {
         var sim = GameSimulator<MemoryMatch>(playerCount: 1, seed: 32)
-        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: sim[0], isSolo: true).text(name: name), "Find a pair!")
+        XCTAssertEqual(MemoryMatchPresentation.banner(sim.view, me: sim[0], isSolo: true).text(name: name), "Find a pair")
         XCTAssertNil(MemoryMatchPresentation.eventText(sim.view, me: sim[0], name: name))
         try sim.match(8)
         let banner = MemoryMatchPresentation.banner(sim.view, me: sim[0], isSolo: true)
         XCTAssertEqual(banner, .allFound)
-        XCTAssertEqual(banner.text(name: name), "All pairs found!")
-        XCTAssertEqual(banner.systemImage, "party.popper.fill")
+        XCTAssertEqual(banner.text(name: name), "All pairs found")
+        XCTAssertEqual(banner.systemImage, "checkmark.seal.fill")
     }
 
     func testEventTexts() throws {
@@ -119,10 +119,55 @@ final class MemoryMatchPresentationTests: XCTestCase {
         let (a, _) = try XCTUnwrap(sim.faceDownPair())
         let symbol = sim.state.tiles[a].symbol
         try sim.matchOne()
-        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: p, name: name), "You found the \(MemoryMatch.pictureName(symbol)) pair!")
-        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: q, name: name), "\(name(p)) found the \(MemoryMatch.pictureName(symbol)) pair!")
+        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: p, name: name), "You found the \(MemoryMatch.pictureName(symbol)) pair")
+        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: q, name: name), "\(name(p)) found the \(MemoryMatch.pictureName(symbol)) pair")
         try sim.playerLeft(q)
-        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: p, name: name), "\(name(q)) left — their pairs still count.")
+        XCTAssertEqual(MemoryMatchPresentation.eventText(sim.view, me: p, name: name), "\(name(q)) left. Their pairs still count.")
+    }
+
+    func testCardLooksFollowTheTable() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 2, seed: 41)
+        let p = try XCTUnwrap(sim.current)
+        XCTAssertTrue(sim.view.cells.allSatisfy { MemoryMatchPresentation.cardLook($0, in: sim.view) == .faceDown })
+        let (a, b) = try XCTUnwrap(sim.faceDownMismatch())
+        try sim.send(.flip(a), as: p)
+        XCTAssertEqual(MemoryMatchPresentation.cardLook(sim.view.cells[a], in: sim.view), .faceUp)
+        try sim.send(.flip(b), as: p)
+        XCTAssertEqual(MemoryMatchPresentation.cardLook(sim.view.cells[a], in: sim.view), .miss)
+        XCTAssertEqual(MemoryMatchPresentation.cardLook(sim.view.cells[b], in: sim.view), .miss)
+        try sim.fireScheduledTick()
+        XCTAssertEqual(MemoryMatchPresentation.cardLook(sim.view.cells[a], in: sim.view), .faceDown)
+        try sim.matchOne()
+        XCTAssertEqual(sim.view.cells.filter { MemoryMatchPresentation.cardLook($0, in: sim.view) == .matched }.count, 2)
+    }
+
+    func testWaveDelayRunsFromTheCornerAndIsCapped() {
+        XCTAssertEqual(MemoryMatchPresentation.waveDelay(index: 0, columns: 4), 0)
+        XCTAssertEqual(MemoryMatchPresentation.waveDelay(index: 1, columns: 4), 0.04, accuracy: 1e-9)
+        XCTAssertEqual(MemoryMatchPresentation.waveDelay(index: 4, columns: 4), 0.04, accuracy: 1e-9)
+        XCTAssertEqual(MemoryMatchPresentation.waveDelay(index: 5, columns: 4), 0.08, accuracy: 1e-9)
+        // The far corner of a 5 x 6 grid is 9 steps away: capped at 6.
+        XCTAssertEqual(MemoryMatchPresentation.waveDelay(index: 29, columns: 5), 0.24, accuracy: 1e-9)
+        XCTAssertEqual(MemoryMatchPresentation.waveDelay(index: 3, columns: 0), 0.12, accuracy: 1e-9, "zero columns count as one")
+    }
+
+    func testLeaderIsTheSingleTopScorer() throws {
+        var sim = GameSimulator<MemoryMatch>(playerCount: 2, seed: 42)
+        XCTAssertNil(MemoryMatchPresentation.leader(sim.view), "nobody has a pair yet")
+        let p = try XCTUnwrap(sim.current)
+        try sim.matchOne()
+        XCTAssertEqual(MemoryMatchPresentation.leader(sim.view), p)
+        var tied = sim.view
+        tied.scores = tied.scores.map { MemoryMatch.Score(player: $0.player, pairs: 2, hasLeft: $0.hasLeft) }
+        XCTAssertNil(MemoryMatchPresentation.leader(tied), "a tie celebrates nobody in particular")
+    }
+
+    func testCardLipScalesWithinBounds() {
+        XCTAssertEqual(MemoryMatchPresentation.cardLip(side: 20), 2)
+        XCTAssertEqual(MemoryMatchPresentation.cardLip(side: 60), 4)
+        XCTAssertEqual(MemoryMatchPresentation.cardLip(side: 200), 6)
+        XCTAssertEqual(MemoryMatchPresentation.introLine(isSolo: true), "Tap any card to turn it over.")
+        XCTAssertFalse(MemoryMatchPresentation.introLine(isSolo: false).contains("!"))
     }
 
     func testBadges() {

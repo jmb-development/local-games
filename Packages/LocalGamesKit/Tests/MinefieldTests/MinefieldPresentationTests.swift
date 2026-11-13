@@ -20,7 +20,7 @@ final class MinefieldPresentationTests: XCTestCase {
                        "\(name(current)) is digging your field")
         try sim.send(.dig(48), as: current)
         XCTAssertEqual(MinefieldPresentation.status(sim.view, me: current, role: .sweeper, name: name),
-                       "You found the treasure!")
+                       "You found the treasure")
         XCTAssertEqual(MinefieldPresentation.roundSummary(sim.view, name: name), "\(name(current)) +12 for the treasure")
     }
 
@@ -33,7 +33,7 @@ final class MinefieldPresentationTests: XCTestCase {
         let me = try XCTUnwrap(sim.current)
         try sim.send(.dig(28), as: me)
         XCTAssertEqual(MinefieldPresentation.eventLine(sim.view, me: me, name: name),
-                       "You dug E5: no mines around, and it sparkles!")
+                       "You dug E5: no mines around, and it sparkles")
         try sim.send(.dig(0), as: me)
         XCTAssertEqual(MinefieldPresentation.eventLine(sim.view, me: sim.planter, name: name),
                        "\(name(me)) hit a mine at A1. +2 for \(name(sim.planter))")
@@ -66,6 +66,44 @@ final class MinefieldPresentationTests: XCTestCase {
         try sim.plant()
         let sweeper = try XCTUnwrap(sim.current)
         XCTAssertEqual(MinefieldPresentation.badges(sim.view)[sweeper], "0 pts · 3 lives")
+    }
+
+    func testTileMarksCollectPointersFlagsAndHits() throws {
+        var sim = GameSimulator<Minefield>(playerCount: 3, seed: 3)
+        try sim.plant(Array(0..<10), treasure: 48)
+        let order = sim.view.sweepers
+        let digger = try XCTUnwrap(sim.current)
+        let tile = try XCTUnwrap(sim.safeHiddenTile())
+        XCTAssertEqual(MinefieldPresentation.marks(sim.view, tile: tile), .init(), "nothing on an untouched square")
+
+        let other = try XCTUnwrap(order.first { $0 != digger })
+        try sim.send(.point(tile), as: other)
+        try sim.send(.mark(tile), as: other)
+        var marks = MinefieldPresentation.marks(sim.view, tile: tile)
+        XCTAssertEqual(marks.pointers, [other])
+        XCTAssertFalse(marks.diggerPointing, "only the other sweeper is pointing")
+        XCTAssertEqual(marks.flaggedBy, other)
+
+        try sim.send(.point(tile), as: digger)
+        marks = MinefieldPresentation.marks(sim.view, tile: tile)
+        XCTAssertEqual(Set(marks.pointers), [other, digger])
+        XCTAssertTrue(marks.diggerPointing)
+
+        // A mine dug up remembers who hit it.
+        try sim.send(.dig(0), as: digger)
+        XCTAssertEqual(MinefieldPresentation.marks(sim.view, tile: 0).hitBy, digger)
+        XCTAssertNil(MinefieldPresentation.marks(sim.view, tile: 0).flaggedBy)
+    }
+
+    func testRevealDelayOnlyRipplesAtTheRoundsEnd() throws {
+        var sim = GameSimulator<Minefield>(playerCount: 2, seed: 2)
+        try sim.plant()
+        XCTAssertEqual(MinefieldPresentation.revealDelay(sim.view, tile: 35), 0, "a dig in play answers at once")
+        try sim.finishRoundByTreasure()
+        XCTAssertEqual(sim.view.phase, .roundOver)
+        XCTAssertEqual(MinefieldPresentation.revealDelay(sim.view, tile: 0), 0)
+        XCTAssertEqual(MinefieldPresentation.revealDelay(sim.view, tile: 7), 0.08, accuracy: 1e-9, "B2 on a 6x6 field")
+        XCTAssertEqual(MinefieldPresentation.revealDelay(sim.view, tile: 35), 0.24, accuracy: 1e-9, "capped at six steps")
     }
 
     func testTileSideFitsBothWays() {

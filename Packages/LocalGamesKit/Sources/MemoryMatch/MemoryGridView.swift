@@ -3,7 +3,9 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// The card grid, sized so every card is square and the whole grid fits the space it is given.
+/// The cards laid out on the tea towel, sized so every card is square and the whole grid fits the space it is
+/// given. Each card is `.equatable()`: when one card turns, only the cards whose inputs changed redraw.
+/// Positions never move (cells are row-major and fixed for the game), so the index is a stable identity.
 struct MemoryGridView: View {
     let view: MemoryMatch.PublicView
     let players: [PlayerInfo]
@@ -12,7 +14,7 @@ struct MemoryGridView: View {
     let inFlight: [Int]
     let onFlip: (Int) -> Void
 
-    private let spacing: CGFloat = 8
+    private let spacing: CGFloat = AppTheme.Spacing.xs
 
     var body: some View {
         let columns = max(1, view.columns)
@@ -28,6 +30,7 @@ struct MemoryGridView: View {
                 LazyVGrid(columns: items, spacing: spacing) {
                     ForEach(view.cells.indices, id: \.self) { index in
                         card(at: index, side: side)
+                            .equatable()
                     }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
@@ -35,18 +38,22 @@ struct MemoryGridView: View {
         }
     }
 
-    private func card(at index: Int, side: CGFloat) -> some View {
+    private func card(at index: Int, side: CGFloat) -> MemoryCardView {
         let cell = view.cells[index]
-        let matcher = cell.matchedBy.flatMap { player($0) }
+        let look = MemoryMatchPresentation.cardLook(cell, in: view)
         return MemoryCardView(
             cell: cell,
+            look: look,
+            index: index,
             side: side,
-            matcher: matcher,
+            matcher: cell.matchedBy.flatMap { player($0) },
             showsMatcherBadge: players.count > 1,
-            flipTint: flipTint,
-            backPaletteIndex: MemoryMatch.info.accentIndex,
+            // Only a card turned up this turn wears the turner's colour, so a new turn redraws just those.
+            flipperIndex: look == .faceUp ? currentPlayerIndex : nil,
             isEnabled: MemoryMatchPresentation.canFlip(view, index: index, me: me, inFlight: inFlight),
             isPending: inFlight.contains(index),
+            waveDelay: MemoryMatchPresentation.waveDelay(index: index, columns: view.columns),
+            celebrate: view.isComplete,
             label: MemoryMatchPresentation.cardLabel(cell, index: index, columns: view.columns, name: { id in
                 player(id)?.name ?? "a player"
             }),
@@ -54,10 +61,10 @@ struct MemoryGridView: View {
         )
     }
 
-    /// Outline colour of face-up cards: the colour of the player whose turn it is.
-    private var flipTint: Color {
-        guard let id = view.currentPlayer, let current = player(id) else { return AppTheme.accent }
-        return Color(player: current)
+    /// Palette index of the player whose turn it is.
+    private var currentPlayerIndex: Int? {
+        guard let id = view.currentPlayer else { return nil }
+        return player(id)?.colorIndex
     }
 
     private func player(_ id: PlayerID) -> PlayerInfo? { players.first { $0.id == id } }
