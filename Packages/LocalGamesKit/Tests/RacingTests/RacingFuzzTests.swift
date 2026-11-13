@@ -253,10 +253,10 @@ final class RacingFuzzTests: XCTestCase {
             // Nobody touches anything: inputs expire, cars sit still.
             while !sim.isOver { try sim.tick(Racing.dt * 5) }
             XCTAssertEqual(sim.state.raceSteps, Racing.maxRaceSteps)
-            XCTAssertTrue(sim.effects.contains(.announce("Time's up!")))
+            XCTAssertTrue(sim.effects.contains(.announce("Time's up")))
             let result = try XCTUnwrap(sim.result)
             XCTAssertEqual(result.standings.count, players)
-            XCTAssertEqual(result.headline, players == 1 ? "Time's up!" : "Time's up — Ava was leading")
+            XCTAssertEqual(result.headline, players == 1 ? "Time's up" : "Time's up — Ava was leading")
             XCTAssertEqual(result.standings.first?.detail, "DNF — lap 1 of 3")
         }
     }

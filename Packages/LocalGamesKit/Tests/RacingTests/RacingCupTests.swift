@@ -191,7 +191,7 @@ final class RacingCupTests: XCTestCase {
         XCTAssertEqual(result.standings.map(\.rank), [1, 2, 3])
         XCTAssertEqual(result.standings[0].detail, RaceFormat.points(points[0]))
         XCTAssertEqual(totals.values.reduce(0, +), 4 * 22)
-        XCTAssertEqual(result.headline, "\(sim.players.first { $0.id == result.standings[0].playerID }!.name) wins the Breakfast Cup!")
+        XCTAssertEqual(result.headline, "\(sim.players.first { $0.id == result.standings[0].playerID }!.name) wins the Breakfast Cup")
         XCTAssertNotNil(sim.publicView().cup?.scores, "the podium has the scores")
     }
 

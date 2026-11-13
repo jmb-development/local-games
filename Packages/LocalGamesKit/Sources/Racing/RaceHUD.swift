@@ -37,8 +37,14 @@ struct RaceHUD: View {
     private var closingTotal: Double { Double(Racing.closingSteps) * Racing.dt }
     /// The minimap's side (points).
     static let mapSide: CGFloat = 84
-    /// The track card shows until this many seconds of the countdown are left; the numerals follow it.
-    static let trackCardUntil: Double = 2
+    /// Spacing between the one-line track label and the numeral under it: negative, so the label sits in the
+    /// numeral's own headroom. The 88 pt rounded numeral's line box is about 105 pt with its digit tops about 22 pt
+    /// below the box top; the label is about 26 pt tall (13 pt footnote line of 18 plus 4 above and below). With
+    /// -18 the digits start 26 - 18 + 22 = 30 pt under the top of the middle stack (96 pt down sideways), 8 pt lower
+    /// than the numeral alone sat, so the digits run from about 126 to 188 pt: still above my kart in the grid shot
+    /// (its helmet shows at about 195 pt on 667 x 375 and 204 pt on 852 x 393, see `RaceFraming`), and the label's
+    /// bottom edge (122 pt) stays clear of the digit tops (126 pt).
+    static let trackLabelOverlap: CGFloat = -18
 
     var body: some View {
         GeometryReader { geo in
@@ -93,7 +99,7 @@ struct RaceHUD: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: hitToast?.id)
         .animation(.smooth, value: hint)
         .animation(.smooth, value: view.phase)
-        .animation(.smooth, value: view.phase == .countdown && view.countdown > Self.trackCardUntil)
+        .animation(.smooth, value: view.phase == .countdown && RaceFormat.showsTrackLabel(remaining: view.countdown))
         .animation(.smooth, value: view.raceTime < 1)
         .animation(.smooth, value: mine?.isFinished == true)
         .onChange(of: mine?.lap ?? 0) { old, new in
@@ -149,18 +155,22 @@ struct RaceHUD: View {
                     .id(hint)
             }
             if view.phase == .countdown {
-                // One thing at a time: the track's name for the first second (while the first lamp lights), then
-                // "2" and "1". The countdown itself is three seconds and unchanged.
-                if let circuit, view.countdown > Self.trackCardUntil {
-                    TrackCard(circuit: circuit, cup: view.cup)
-                        .transition(.opacity)
-                } else {
-                    CountdownNumber(seconds: Int(view.countdown.rounded(.up)))
-                        .transition(.opacity)
+                // "3", "2", "1" in the three seconds the countdown has always had. The track's name rides above
+                // the "3" as a small one-line label; its slot is kept (invisible) for "2", "1" and Go so the
+                // numeral never jumps.
+                VStack(spacing: Self.trackLabelOverlap) {
+                    trackLabel(view: view)
+                        .opacity(RaceFormat.showsTrackLabel(remaining: view.countdown) ? 1 : 0)
+                        .accessibilityHidden(!RaceFormat.showsTrackLabel(remaining: view.countdown))
+                    CountdownNumber(seconds: RaceFormat.countdownNumeral(remaining: view.countdown))
                 }
+                .transition(.opacity)
             } else if view.phase == .racing, view.raceTime < 1, mine?.isFinished == false {
-                CountdownNumeral("Go")
-                    .transition(.scale(scale: 1.3).combined(with: .opacity))
+                VStack(spacing: Self.trackLabelOverlap) {
+                    trackLabel(view: view).hidden()
+                    CountdownNumeral("Go")
+                }
+                .transition(.scale(scale: 1.3).combined(with: .opacity))
             }
             if let hitToast {
                 HitToast(hit: hitToast, players: context.players, me: context.me, tint: tint)
@@ -170,6 +180,16 @@ struct RaceHUD: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The small track label over the "3" (an empty slot of the same height when the circuit is not known yet).
+    @ViewBuilder
+    private func trackLabel(view: Racing.PublicView) -> some View {
+        if let circuit {
+            TrackLabel(circuit: circuit, cup: view.cup)
+        } else {
+            TrackLabel.placeholder
+        }
     }
 
     /// The latest flash ("Lap 2 of 3", "Up to 2nd", "Got Cork Shot"): a small pill in my colour tucked under the
@@ -470,48 +490,39 @@ private struct HitToast: View {
     }
 }
 
-/// The circuit's name and how hard it is ("Toy Box Hairpins", "Medium track"), under the HUD while the lights
-/// count down.
-private struct TrackCard: View {
+/// The circuit's name on one small line ("Toy Box Hairpins · Medium track", or "· Race 2 of 4" in a cup), over the
+/// "3" while the first lamp lights.
+private struct TrackLabel: View {
     let circuit: RaceCircuit
     /// The cup this race is part of (nil for a single race).
     var cup: Racing.CupView? = nil
 
-    var body: some View {
-        let info = circuit
-        // Two lines only, so the track card, the numeral under it and the captions by the controls all fit a
-        // phone held sideways.
-        VStack(spacing: 2) {
-            Text(eyebrow)
-                .font(.caption.weight(.bold))
-                .textCase(.uppercase)
-                .tracking(0.6)
-                .foregroundStyle(AppTheme.Ink.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Label(info.name, systemImage: info.symbol)
-                .font(.title3.weight(.bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .fontDesign(.rounded)
-        .foregroundStyle(AppTheme.Ink.primary)
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, AppTheme.Spacing.l)
-        .padding(.vertical, AppTheme.Spacing.xs)
-        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-        .padding(.horizontal, 16)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(spoken))
+    /// An invisible stand-in of the same height.
+    static var placeholder: some View {
+        Text(" ").font(.footnote.weight(.bold)).padding(.vertical, 4).hidden()
     }
-}
 
-extension TrackCard {
-    /// "Breakfast Cup · Race 2 of 4 · Medium track", or just "Medium track" for a single race.
-    private var eyebrow: String {
-        let track = "\(circuit.difficultyLabel) track"
-        guard let cup, let name = cup.cup?.name else { return track }
-        return "\(name) · Race \(cup.race + 1) of \(cup.cup?.tracks.count ?? RaceCups.racesPerCup) · \(track)"
+    var body: some View {
+        Label(text, systemImage: circuit.symbol)
+            .font(.footnote.weight(.bold))
+            .fontDesign(.rounded)
+            .foregroundStyle(AppTheme.Ink.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.vertical, 4)
+            .hudSolid(in: Capsule())
+            .padding(.horizontal, 16)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(spoken))
+    }
+
+    private var text: String {
+        guard let cup, cup.cup != nil else {
+            return RaceFormat.trackLabel(name: circuit.name, difficulty: circuit.difficultyLabel)
+        }
+        return RaceFormat.trackLabel(name: circuit.name, difficulty: circuit.difficultyLabel, cupRace: cup.race,
+                                     cupRaces: cup.cup?.tracks.count ?? RaceCups.racesPerCup)
     }
 
     private var spoken: String {

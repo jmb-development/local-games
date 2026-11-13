@@ -114,7 +114,7 @@ final class RacingRaceTests: XCTestCase {
                 XCTAssertTrue(result.headline.hasPrefix("Time trial: "), result.headline)
             } else {
                 let winner = sim.players.first { $0.id == result.winners.first }!
-                XCTAssertEqual(result.headline, "\(winner.name) wins!")
+                XCTAssertEqual(result.headline, "\(winner.name) wins")
                 XCTAssertTrue(sim.effects.contains { if case let .announce(t) = $0 { return t.contains("finishes 1st") }; return false })
             }
             // Laps take a sensible amount of time (not instant, not forever).
@@ -160,8 +160,8 @@ final class RacingRaceTests: XCTestCase {
         XCTAssertEqual(result.standings.map(\.rank), [1, 2, 3, 4])
         XCTAssertEqual(result.standings[0].detail, RaceFormat.time(sim.racer(fast).finishTime!))
         XCTAssertTrue(result.standings[1].detail!.hasPrefix("DNF — lap "))
-        XCTAssertEqual(result.headline, "Ava wins!")
-        XCTAssertTrue(sim.effects.contains(.announce("Time's up!")))
+        XCTAssertEqual(result.headline, "Ava wins")
+        XCTAssertTrue(sim.effects.contains(.announce("Time's up")))
     }
 
     func testPlacesFollowTheRaceOrder() throws {
@@ -279,11 +279,11 @@ final class RacingRaceTests: XCTestCase {
         XCTAssertEqual(RaceFormat.clock(7.9), "0:07")
         XCTAssertEqual(RaceFormat.clock(62.3), "1:02")
         XCTAssertEqual(RaceFormat.clock(.nan), "0:00")
-        XCTAssertEqual(RaceFormat.finishTitle(place: 1, isSolo: false), "You win!")
-        XCTAssertEqual(RaceFormat.finishTitle(place: 3, isSolo: false), "3rd place!")
-        XCTAssertEqual(RaceFormat.finishTitle(place: 1, isSolo: true), "Finished!")
+        XCTAssertEqual(RaceFormat.finishTitle(place: 1, isSolo: false), "You win")
+        XCTAssertEqual(RaceFormat.finishTitle(place: 3, isSolo: false), "3rd place")
+        XCTAssertEqual(RaceFormat.finishTitle(place: 1, isSolo: true), "Finished")
         XCTAssertNil(RaceFormat.finishCheer(place: 1, isSolo: false, gapToCarAhead: nil))
-        XCTAssertEqual(RaceFormat.finishCheer(place: 2, isSolo: false, gapToCarAhead: 1.4), "So close — try again!")
-        XCTAssertEqual(RaceFormat.finishCheer(place: 3, isSolo: false, gapToCarAhead: 5), "Nice drive!")
+        XCTAssertEqual(RaceFormat.finishCheer(place: 2, isSolo: false, gapToCarAhead: 1.4), "So close — try again")
+        XCTAssertEqual(RaceFormat.finishCheer(place: 3, isSolo: false, gapToCarAhead: 5), "Nice drive")
     }
 }

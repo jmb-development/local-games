@@ -309,7 +309,7 @@ extension Racing {
             } else if s.endedByDepartures {
                 headline = "\(winner) wins the \(cupName) — everyone else left"
             } else {
-                headline = "\(winner) wins the \(cupName)!"
+                headline = "\(winner) wins the \(cupName)"
             }
         } else {
             headline = "Cup abandoned"
