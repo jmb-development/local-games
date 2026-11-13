@@ -129,6 +129,34 @@ final class PerkDuelLookTests: XCTestCase {
         XCTAssertEqual(DuelSizes.healthNotches(maxHP: 130), 5)
     }
 
+    func testLabelsStayOutOfTheTopHUDBand() {
+        let small = Vec2(667, 375)
+        // Room over the head: the label keeps its place there.
+        let free = DuelLabelLayout.top(height: 15, above: 120, below: 200, screen: small, safe: ScreenInsets())
+        XCTAssertEqual(free.y, 105)
+        XCTAssertFalse(free.flipped)
+        // The camera's highest spot for a figure at full zoom: centre 52 + 25.5 = 77.5 pt down, head top
+        // 77.5 - 14 x 1.5 - 8 x 1.5 = 44.5 pt, a name tag 6 pt over it would reach 23.5 pt, under the close button.
+        // It goes under the health bar instead: the bar's centre is 8 u under the feet (77.5 + 21 + 12 = 110.5), it
+        // is 6 pt tall with a 1 pt rim, so its bottom is 114.5 and the tag starts 3 pt under that.
+        let half = DuelCamera.halfBox(scale: 1.5)
+        let centre = DuelCamera.frameTop + half.y
+        let headTop = centre - (PerkDuel.Tuning.bodyHalf.y + DuelSizes.pipLift) * 1.5
+        XCTAssertEqual(headTop, 44.5, accuracy: 1e-9)
+        let tag = DuelLabelLayout.top(height: 15, above: headTop - 6, below: 117.5, screen: small, safe: ScreenInsets())
+        XCTAssertTrue(tag.flipped)
+        XCTAssertEqual(tag.y, 117.5)
+        XCTAssertGreaterThanOrEqual(tag.y, DuelLabelLayout.topBand)
+        // My ammo pips (5 pt) at the same spot flip too; the band is measured from the safe top.
+        XCTAssertTrue(DuelLabelLayout.top(height: 5, above: headTop, below: 117.5, screen: small, safe: ScreenInsets()).flipped)
+        let inset = ScreenInsets(top: 24, leading: 0, bottom: 0, trailing: 0)
+        XCTAssertTrue(DuelLabelLayout.top(height: 15, above: 80, below: 140, screen: small, safe: inset).flipped)
+        XCTAssertFalse(DuelLabelLayout.top(height: 15, above: 92, below: 140, screen: small, safe: inset).flipped)
+        // A flipped label never runs off the bottom of the screen.
+        let low = DuelLabelLayout.top(height: 15, above: 30, below: 370, screen: small, safe: ScreenInsets(top: 0, leading: 0, bottom: 21, trailing: 0))
+        XCTAssertEqual(low.y, 375 - 21 - 2 - 15)
+    }
+
     func testPeasAreAtLeastSevenPointsAcross() {
         for scale in [0.5, 0.8, 1.0, 1.5] {
             XCTAssertGreaterThanOrEqual(DuelSizes.peaRadius(PerkDuel.Tuning.shotRadius * 0.75, scale: scale) * 2 * scale, 7 - 1e-9)
@@ -306,7 +334,7 @@ final class PerkDuelLookTests: XCTestCase {
     private func mockScreen(_ image: CGImage, view: AABB, ppu: Double, map: MapBuild) -> CGImage? {
         let points = map.spawns.prefix(2).map { $0 - Vec2(0, 14) }
         let screen = Vec2(667, 375)
-        let cam = DuelCamera.solve(points: Array(points), screen: screen, safe: ScreenInsets())
+        let cam = DuelCamera.solve(points: Array(points), screen: screen, safe: ScreenInsets(), bounds: DuelCamera.playArea(map))
         let topLeft = cam.toWorld(.zero, screen: screen, safe: ScreenInsets())
         let bottomRight = cam.toWorld(screen, screen: screen, safe: ScreenInsets())
         let crop = CGRect(x: (topLeft.x - view.min.x) * ppu, y: (topLeft.y - view.min.y) * ppu,

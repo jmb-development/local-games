@@ -22,7 +22,10 @@ public enum DuelMaps {
     /// A. One long surface with a drop at both ends: knockback and edges, a plate to hop, a spoon to catapult from.
     public static let tableEdge = MapDef(
         id: .tableEdge, name: "Table edge", size: Vec2(760, 430),
-        spawns: [Vec2(190, 330), Vec2(636, 330), Vec2(380, 290), Vec2(490, 214)],
+        // Seats 0 and 1 start on the table and on the jar, 280 u apart and 48 u apart in height: the first view is
+        // at full zoom with the table near the bottom of the screen. (Both on the table at opposite ends put each in
+        // a thumb corner, and the camera lifted the table to 220 of 375 pt to clear them.)
+        spawns: [Vec2(190, 330), Vec2(470, 282), Vec2(636, 330), Vec2(490, 214)],
         pieces: [
             .slab(110, 330, 650, 430),               // the table, seen end on; open air beyond both ends
             .span(.shelf, 24, 88, 292),              // top rail of a chair, off the left end
@@ -44,7 +47,9 @@ public enum DuelMaps {
     /// the shelves to escape.
     public static let shelfStack = MapDef(
         id: .shelfStack, name: "Pantry shelves", size: Vec2(640, 480),
-        spawns: [Vec2(110, 440), Vec2(530, 440), Vec2(250, 316), Vec2(270, 192)],
+        // Seat 1 starts on the right end of level 2 rather than the floor's right end, for the same reason as on the
+        // table: the first view then has the floor near the bottom of the screen.
+        spawns: [Vec2(110, 440), Vec2(420, 316), Vec2(530, 440), Vec2(270, 192)],
         pieces: [
             .slab(-30, 40, 0, 480),                  // cupboard side: a wall to bounce peas off and cling to
             .slab(0, 440, 226, 480), .slab(410, 440, 640, 480),     // floor, with a gap 226...410
@@ -69,7 +74,8 @@ public enum DuelMaps {
     /// layers within 120 u of each other; the left third is a hole with one perch (the tap) over it.
     public static let dishRack = MapDef(
         id: .dishRack, name: "Dish rack", size: Vec2(780, 440),
-        spawns: [Vec2(420, 360), Vec2(690, 360), Vec2(632, 300), Vec2(105, 250)],
+        // Seat 1 starts on a rack slat, seat 2 on the board's right end (swapped, for the first view).
+        spawns: [Vec2(420, 360), Vec2(632, 300), Vec2(690, 360), Vec2(105, 250)],
         pieces: [
             .slab(0, 330, 40, 440),                  // far rim of the sink
             .slab(210, 360, 780, 440),               // draining board; the sink is the gap 40...210
@@ -85,10 +91,17 @@ public enum DuelMaps {
             .put(.colander, 748, on: 360),           // steel dome at the right end
         ])
 
-    /// D. The cooker top: the hazard map. Two rings take turns to be hot, steam lifts, nearly everything is steel.
+    /// D. The cooker top and the wall above it: the hazard map. Two rings take turns to be hot, steam lifts, nearly
+    /// everything is steel. Four levels, each a jump or a jump and the air jump (72 u and 125 u) above the last:
+    /// the cooker top at 350 with the pan, toast, pot and kettle on it (310 to 332); a spice shelf on the left
+    /// (238), the utensil rail in the middle (222) and a lid shelf over the kettle (226); and the extractor hood's
+    /// lip across the middle (146), reached from the rail, the tallest spice jar or the lid shelf.
     public static let hob = MapDef(
         id: .hob, name: "Hob", size: Vec2(800, 440),
-        spawns: [Vec2(105, 350), Vec2(492, 350), Vec2(360, 222), Vec2(282, 326)],
+        // A two-player round starts on the spice shelf and the lid shelf, so the first view is the whole wall
+        // (both on the cooker top at opposite ends put each in a thumb corner, and the camera had to lift the
+        // cooker top two thirds of the way up the screen to clear them).
+        spawns: [Vec2(170, 238), Vec2(612, 226), Vec2(360, 222), Vec2(282, 326)],
         pieces: [
             .slab(60, 350, 740, 440),                // the cooker top; open at both ends
             .span(.spatula, 4, 60, 350),             // diving board over the left end
@@ -103,11 +116,16 @@ public enum DuelMaps {
             .span(.hobRing, 499, 631, 350, phase: 6),
             .put(.pot, 565, on: 350),                // 525...605, top 294
             .put(.potLid, 565, on: 294),             // 519...611 at y 288
-            .put(.steamVent, 565, on: 288, phase: 2),        // the pot boils on its own 6 s cycle: a lift to the rail
+            .put(.steamVent, 565, on: 288, phase: 2),        // the pot boils on its own 6 s cycle: a lift to the hood
             .put(.kettle, 672, on: 350),             // 640...704, top 296
             .put(.steamVent, 718, on: 330, phase: 3),        // the spout, guarding the right end
             .span(.shelf, 300, 500, 222),            // utensil rail
             .put(.ladle, 400, on: 252),              // hangs under the rail
+            .span(.shelf, 80, 220, 238),             // spice shelf: 112 u over the cooker top, 94 over the pan
+            .put(.saltShaker, 200, on: 238),         // the tall spice jar, 191...209, top 202: a step to the hood
+            .span(.shelf, 586, 700, 226),            // lid shelf over the kettle (70 u up from its lid); clear of
+                                                     // both steam columns (551...579 and 704...732)
+            .span(.shelf, 270, 530, 146),            // the extractor hood's lip: 76 u over the rail
         ])
 
     /// A test floor: 440 u of bare flat floor on the left for exact numbers, then one piece of each class. A wall

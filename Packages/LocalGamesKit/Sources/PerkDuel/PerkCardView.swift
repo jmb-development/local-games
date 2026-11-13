@@ -275,7 +275,7 @@ struct PerkCard: View {
     }
 
     private var kindDisc: some View {
-        let size: CGFloat = compact ? 34 : 44
+        let size: CGFloat = compact ? 30 : (vertical ? 36 : 44)
         return Image(systemName: perk.symbol)
             .font(.system(size: size * 0.45, weight: .semibold))
             .foregroundStyle(PerkStyle.kindSymbolColor(perk.kind))
@@ -345,15 +345,28 @@ struct PerkCard: View {
         }
     }
 
+    /// Rarity and kind side by side when the tile is wide enough, else stacked.
+    private var tags: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                RarityTag(rarity: perk.rarity)
+                kindChip
+            }
+            VStack(alignment: .trailing, spacing: 3) {
+                RarityTag(rarity: perk.rarity)
+                kindChip
+            }
+        }
+    }
+
+    /// A tight tile: the disc with the tags beside it, then title, blurb and downside straight under, and the foot.
+    /// It sizes to its text (the pick panel gives the row the fullest card's height), so there is no empty middle.
     private var tile: some View {
-        VStack(alignment: .leading, spacing: compact ? 3 : 6) {
-            HStack(alignment: .top, spacing: 6) {
+        VStack(alignment: .leading, spacing: compact ? 3 : 5) {
+            HStack(alignment: .center, spacing: 6) {
                 kindDisc
                 Spacer(minLength: 2)
-                VStack(alignment: .trailing, spacing: 4) {
-                    RarityTag(rarity: perk.rarity)
-                    kindChip
-                }
+                tags
                 if isChosen {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.title3)
@@ -375,8 +388,9 @@ struct PerkCard: View {
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .minimumScaleFactor(0.8)
             downside
-            Spacer(minLength: 0)
-            // The foot lines up across the side-by-side cards: where it plugs in, then what it works with.
+            // Only the gap between this card and the fullest one in the row, so the feet line up.
+            Spacer(minLength: compact ? 2 : 4)
+            // The foot: where it plugs in, then what it works with.
             slots
             fitLine
         }

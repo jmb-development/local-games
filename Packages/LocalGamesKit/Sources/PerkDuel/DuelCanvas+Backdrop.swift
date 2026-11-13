@@ -56,6 +56,8 @@ public enum DuelBackdrop {
         let w = map.size.x
         // The pantry's shelves fill its middle, so its far shelf sits above them.
         if map.def.id == .shelfStack { return (w * 0.6, w * 0.96, -34) }
+        // The Hob's hood fills the middle above the rail, so its far shelf sits to the right of the chimney.
+        if map.def.id == .hob { return (w * 0.68, w * 0.98, counterTop(map) - 262) }
         return (w * 0.58, w * 0.94, counterTop(map) - 250)
     }
 
@@ -150,7 +152,8 @@ public enum DuelBackdrop {
         let pantry = map.def.id == .shelfStack
         let w = pantry ? 104.0 : 150.0, h = pantry ? 120.0 : 182.0
         let cx = map.size.x * (pantry ? 0.3 : 0.2)
-        let y1 = pantry ? -16.0 : top - 150, y0 = y1 - h
+        // The Hob's spice shelf is under the window, so its window sits higher.
+        let y1 = pantry ? -16.0 : (map.def.id == .hob ? top - 204 : top - 150), y0 = y1 - h
         // Light on the wall first, falling down and to the right of the window.
         p.glow(at: Vec2(cx + w * 0.7, y1 + 90), radius: 340, KitchenPalette.window, 0.55, squash: 0.7)
         let frame = DuelPaint.round(DuelPaint.rect(cx - w / 2 - 8, y0 - 8, cx + w / 2 + 8, y1 + 8), 3)
@@ -229,7 +232,8 @@ public enum DuelBackdrop {
         }
         // Hanging utensils on a rail on the left half, and a pendant lamp (not in the pantry, whose shelves fill
         // that space and must not be confused with them).
-        guard map.def.id != .shelfStack else { return }
+        // Not on the Hob either: its real rail and hood are there.
+        guard map.def.id != .shelfStack, map.def.id != .hob else { return }
         let railY = top - 240
         let rx0 = w * 0.3, rx1 = w * 0.5
         silhouette(p, soft: soft) {

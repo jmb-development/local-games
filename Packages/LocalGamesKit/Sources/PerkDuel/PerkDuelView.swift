@@ -91,13 +91,14 @@ private struct DuelSnapshotPump: View {
 /// The Splat Pack screen, landscape (spec 3). The arena fills the screen edge to edge and the camera keeps every
 /// figure clear of the HUD and the thumbs (`DuelCamera`).
 ///
-/// Five HUD groups, nothing over the middle: the app's chrome top-leading; the score capsule top-centre; the
-/// auto-flick and Jump button switches top-trailing; the move stick in the left 45% below the top band; and the
-/// aim pad in the rest with Roll (and the optional Jump) bottom-trailing. Health and peas are drawn on the figures.
-/// Positions come from `DuelControlsLayout`, in full-screen points.
+/// Five HUD groups, nothing over the middle: the app's chrome top-leading; the score capsule top-centre with one
+/// short notice line under it; the auto-flick and Jump button switches top-trailing; the move stick in the left 45%
+/// below the top band; and the aim pad in the rest with Roll (and the optional Jump) bottom-trailing. At rest the
+/// sticks are small hints low in the corners; the full ring opens where a thumb lands. Health and peas are drawn on
+/// the figures. Positions come from `DuelControlsLayout`, in full-screen points.
 ///
-/// Controls go out on every change and at least every 33 ms (the host treats silence as hands off). Toasts and the
-/// host's haptics are shown by the app shell; this screen adds the haptics only about me.
+/// Controls go out on every change and at least every 33 ms (the host treats silence as hands off). The host's
+/// announcements are shown by the app shell as toasts; this screen adds the haptics only about me.
 struct PerkDuelView: View {
     let context: GameViewContext<PerkDuel>
     /// Snapshot buffer, prediction and input sender. A plain class, changed without view updates.
@@ -134,6 +135,19 @@ struct PerkDuelView: View {
                     .ignoresSafeArea()
                     .accessibilityElement()
                     .accessibilityLabel(Text(hud.summary))
+
+                // The perk pick sits on a plain linen backdrop, not over a zoomed, dimmed corner of the arena.
+                ZStack {
+                    if hud.phase == .picking {
+                        AppTheme.Surface.base
+                            .opacity(0.94)
+                            .ignoresSafeArea()
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                            .transition(.opacity)
+                    }
+                }
+                .animation(AppTheme.Motion.screen, value: hud.phase == .picking)
 
                 // Flexible and under the safe area, so its own points are full-screen points.
                 controls(layout)
@@ -202,18 +216,25 @@ struct PerkDuelView: View {
             }
 
             if let score = hud.score {
-                VStack(spacing: AppTheme.Spacing.xxs) {
-                    score.equatable()
-                    if let notice {
-                        notice.transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                }
-                // Top-anchored in a fixed box, so the capsule stays put when the notice comes and goes.
-                .frame(width: CGFloat(layout.score.max.x - layout.score.min.x), height: 100, alignment: .top)
-                .position(x: CGFloat(center(layout.score).x), y: CGFloat(layout.score.min.y) + 50)
-                .allowsHitTesting(false)
-                .animation(AppTheme.Motion.state, value: notice?.text)
+                score.equatable()
+                    .frame(width: CGFloat(layout.score.max.x - layout.score.min.x),
+                           height: CGFloat(layout.score.max.y - layout.score.min.y))
+                    .position(center(layout.score))
+                    .allowsHitTesting(false)
             }
+            // The game's own line, in its own place under the capsule and never over it; one at a time.
+            ZStack {
+                if let notice {
+                    notice
+                        .id(notice.text)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .frame(width: CGFloat(layout.notice.max.x - layout.notice.min.x),
+                   height: CGFloat(layout.notice.max.y - layout.notice.min.y))
+            .position(center(layout.notice))
+            .allowsHitTesting(false)
+            .animation(AppTheme.Motion.state, value: notice?.text)
 
             DuelToggles(autoFlick: $autoFlick, jumpButton: $jumpButton)
                 .position(center(layout.toggles))

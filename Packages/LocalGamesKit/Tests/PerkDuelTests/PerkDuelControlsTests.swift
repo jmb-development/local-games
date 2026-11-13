@@ -190,6 +190,21 @@ final class PerkDuelControlsTests: XCTestCase {
 
     // MARK: Layout (spec 3.5)
 
+    private static let phones: [(screen: Vec2, safe: ScreenInsets)] = [
+        (Vec2(667, 375), ScreenInsets()),
+        (Vec2(852, 393), ScreenInsets(top: 0, leading: 59, bottom: 21, trailing: 59)),
+        (Vec2(874, 402), ScreenInsets(top: 0, leading: 62, bottom: 21, trailing: 62)),
+        (Vec2(956, 440), ScreenInsets(top: 0, leading: 62, bottom: 21, trailing: 62)),
+    ]
+
+    private func inside(_ a: AABB, _ b: AABB) -> Bool {
+        a.min.x >= b.min.x - 1e-9 && a.min.y >= b.min.y - 1e-9 && a.max.x <= b.max.x + 1e-9 && a.max.y <= b.max.y + 1e-9
+    }
+
+    private func overlaps(_ a: AABB, _ b: AABB) -> Bool {
+        a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
+    }
+
     func testLayoutOnTheSmallestScreen() {
         let l = DuelControlsLayout(screen: Vec2(667, 375), safe: ScreenInsets())
         func check(_ box: AABB, _ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double, _ name: String) {
@@ -199,16 +214,19 @@ final class PerkDuelControlsTests: XCTestCase {
         check(l.moveZone, 0, 52, 300, 375, "move zone")
         check(l.aimZone, 300, 52, 667, 375, "aim zone")
         check(l.roll, 581, 289, 649, 357, "roll")
-        check(l.jump, 579, 203, 651, 275, "jump")
+        check(l.jump, 587, 225, 643, 281, "jump")
         check(l.score, 213.5, 6, 453.5, 42, "score")
+        check(l.notice, 173.5, 48, 493.5, 72, "notice")
         check(l.toggles, 571, 4, 659, 48, "toggles")
         check(l.chrome, 0, 0, 92, 48, "chrome")
-        XCTAssertEqual(l.moveRest, Vec2(96, 291))
-        XCTAssertEqual(l.aimRest, Vec2(517, 291))
+        XCTAssertEqual(l.moveRest, Vec2(84, 315))
+        XCTAssertEqual(l.aimRest, Vec2(507, 315))
         XCTAssertEqual(l.score.min.x - l.chrome.max.x, 121.5, accuracy: 0.01)
         XCTAssertEqual(l.toggles.min.x - l.score.max.x, 117.5, accuracy: 0.01)
         // Roll and Jump sit inside the aim zone and do not overlap each other.
         XCTAssertTrue(l.roll.min.x >= l.aimZone.min.x && l.jump.max.y < l.roll.min.y)
+        // Roll's left edge is 48 pt clear of the aim hint's right edge.
+        XCTAssertEqual(l.roll.min.x - (l.aimRest.x + DuelControlsLayout.hintSize / 2), 48, accuracy: 1e-9)
     }
 
     func testLayoutMeasuresFromTheSafeEdges() {
@@ -216,29 +234,76 @@ final class PerkDuelControlsTests: XCTestCase {
         let l = DuelControlsLayout(screen: Vec2(852, 393), safe: safe)
         XCTAssertEqual(l.roll.max.x, 852 - 59 - 52 + 34, accuracy: 1e-9)
         XCTAssertEqual(l.roll.max.y, 393 - 21 - 52 + 34, accuracy: 1e-9)
-        XCTAssertEqual(l.moveRest, Vec2(59 + 96, 393 - 21 - 84))
+        XCTAssertEqual(l.moveRest, Vec2(59 + 84, 393 - 21 - 60))
+        XCTAssertEqual(l.aimRest, Vec2(852 - 59 - 160, 393 - 21 - 60))
+        XCTAssertEqual(l.jump.min.y, 393 - 21 - 150, accuracy: 1e-9)
         XCTAssertEqual(l.chrome.min.x, 59)
         XCTAssertEqual(l.moveZone.min.x, 0, "a thumb may land in the inset")
         XCTAssertEqual(l.moveZone.max.x, 59 + 0.45 * (852 - 118), accuracy: 1e-9)
         XCTAssertEqual(l.aimZone.max.x, 852)
         XCTAssertEqual((l.score.min.x + l.score.max.x) / 2, 426, accuracy: 1e-9)
+        XCTAssertEqual((l.notice.min.x + l.notice.max.x) / 2, 426, accuracy: 1e-9)
     }
 
-    func testRestingRingsClearTheButtons() {
-        for (screen, safe) in [(Vec2(667, 375), ScreenInsets()),
-                               (Vec2(852, 393), ScreenInsets(top: 0, leading: 59, bottom: 21, trailing: 59)),
-                               (Vec2(956, 440), ScreenInsets(top: 0, leading: 62, bottom: 21, trailing: 62))] {
+    func testRestingControlsStayInTheCameraThumbCorners() {
+        // The camera never frames a figure under its thumb corners, so every resting control must lie inside them:
+        // then nothing a player tracks is ever under a hint or a button.
+        for (screen, safe) in Self.phones {
+            let l = DuelControlsLayout(screen: screen, safe: safe)
+            let corners = DuelCamera.keepOuts(screen: screen, safe: safe)
+            XCTAssertEqual(corners.count, 2)
+            let controls = l.restingControls
+            XCTAssertTrue(inside(controls[0], corners[0]), "move hint in the leading corner on \(screen)")
+            for (k, box) in controls.enumerated().dropFirst() {
+                XCTAssertTrue(inside(box, corners[1]), "control \(k) in the trailing corner on \(screen)")
+            }
+            // Generous room from the safe edges (and so from the home indicator).
+            let right = screen.x - safe.trailing, bottom = screen.y - safe.bottom
+            for box in controls {
+                XCTAssertGreaterThanOrEqual(right - box.max.x, 18 - 1e-9)
+                XCTAssertGreaterThanOrEqual(bottom - box.max.y, 18 - 1e-9)
+                XCTAssertGreaterThanOrEqual(box.min.x - safe.leading, 18 - 1e-9)
+            }
+            // Nothing rests over the middle half of the safe play area (ART_DIRECTION 5a).
+            let w = right - safe.leading, hgt = bottom - safe.top
+            let middle = AABB(min: Vec2(safe.leading + w * 0.25, safe.top + hgt * 0.25),
+                              max: Vec2(safe.leading + w * 0.75, safe.top + hgt * 0.75))
+            for box in controls + l.topHUD { XCTAssertFalse(overlaps(box, middle), "\(box) over the middle on \(screen)") }
+        }
+    }
+
+    func testFullRingOnTheAimHintClearsTheButtons() {
+        for (screen, safe) in Self.phones {
             let l = DuelControlsLayout(screen: screen, safe: safe)
             let ringRadius = DuelStick.travel + 14
-            // The aim ring's centre is clear of Roll and Jump, so a thumb on its centre aims rather than rolls.
+            // A thumb landing on the aim hint opens a full ring that touches neither Roll nor Jump, and starting
+            // there aims rather than rolls.
             for button in [l.roll, l.jump] {
                 let c = (button.min + button.max) * 0.5
-                XCTAssertGreaterThan(c.distance(to: l.aimRest), (button.max.x - button.min.x) / 2 + 20)
+                XCTAssertGreaterThan(c.distance(to: l.aimRest), ringRadius + (button.max.x - button.min.x) / 2)
             }
-            // The move ring sits inside its zone.
-            XCTAssertGreaterThanOrEqual(l.moveRest.x - ringRadius, l.moveZone.min.x)
-            XCTAssertLessThanOrEqual(l.moveRest.x + ringRadius, l.moveZone.max.x)
-            XCTAssertGreaterThanOrEqual(l.moveRest.y - ringRadius, l.moveZone.min.y)
+            XCTAssertFalse(overlaps(l.roll, l.jump))
+            // Hints sit inside their zones, below the top band.
+            let h = DuelControlsLayout.hintSize / 2
+            XCTAssertTrue(inside(AABB(min: l.moveRest - Vec2(h, h), max: l.moveRest + Vec2(h, h)), l.moveZone))
+            XCTAssertTrue(inside(AABB(min: l.aimRest - Vec2(h, h), max: l.aimRest + Vec2(h, h)), l.aimZone))
+            XCTAssertTrue(inside(l.roll, l.aimZone) && inside(l.jump, l.aimZone))
+        }
+    }
+
+    func testTopHUDLeavesTheNoticeAndTheBandClear() {
+        for (screen, safe) in Self.phones {
+            let l = DuelControlsLayout(screen: screen, safe: safe)
+            // Chrome, score and toggles stay in the top band the camera keeps figures out of.
+            for box in l.topHUD {
+                XCTAssertLessThanOrEqual(box.max.y, safe.top + DuelControlsLayout.topBand)
+                XCTAssertLessThanOrEqual(box.max.y, safe.top + DuelCamera.frameTop)
+            }
+            // The notice has its own slot under the capsule: never over it, the chrome or the toggles.
+            XCTAssertGreaterThan(l.notice.min.y, l.score.max.y)
+            for box in l.topHUD { XCTAssertFalse(overlaps(l.notice, box)) }
+            XCTAssertGreaterThan(l.notice.min.x, l.chrome.max.x)
+            XCTAssertLessThan(l.notice.max.x, l.toggles.min.x)
         }
     }
 }

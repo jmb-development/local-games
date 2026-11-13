@@ -269,7 +269,8 @@ extension DuelRenderer {
         case .splat:
             splatBurst(&w, s, at: p, size: 7, t: t, colour: DuelInk.bright(seatColour), seed: Int(p.x))
         case .bounce:
-            ring(&w, at: p, r: 3 + 7 * ease, colour: DuelInk.chalk.opacity(0.9 * fade), width: 1.4)
+            // A pea glancing off something: a small spark, not an outline (a thin ring read as a stray circle).
+            star(&w, at: p, inner: 1, outer: 2.5 + 4 * ease, points: 4, colour: DuelInk.chalk.opacity(0.9 * fade))
         case .burst:
             let radius = Double(pop.data ?? 34)
             ring(&w, at: p, r: radius * (0.4 + 0.6 * ease), colour: DuelInk.chalk.opacity(0.9 * fade), width: 3 * fade + 0.6)
@@ -290,11 +291,20 @@ extension DuelRenderer {
             star(&w, at: p, inner: 9 * ease, outer: 12 + 14 * ease, points: 6, colour: DuelInk.chalk.opacity(0.9 * fade))
             ring(&w, at: p, r: 14 + 16 * ease, colour: DuelInk.ink.opacity(0.3 * fade), width: 2)
         case .fall:
-            ring(&w, at: p, r: 6 + 18 * ease, colour: DuelInk.chalk.opacity(fade), width: 2)
-            speedLines(&w, at: p, dir: Vec2(0, 1), length: 14, count: 3, t: t)
+            // Where someone left the map (the simulation clamps it to the map's bottom edge, often open air under
+            // the counter): a short streak and drops of their colour falling away, no outline in mid-air.
+            speedLines(&w, at: p - Vec2(0, 18), dir: Vec2(0, 1), length: 16, count: 3, t: t)
+            for k in 0..<3 {
+                let q = p + Vec2(Double(k - 1) * 7, -6 + 22 * ease + Double(k % 2) * 4)
+                let r = 2.6 * fade + 0.6
+                w.fill(Path(ellipseIn: CGRect(x: q.x - r, y: q.y - r, width: r * 2, height: r * 2)),
+                       with: .color(DuelInk.bright(seatColour).opacity(fade)))
+            }
         case .setBack:
-            ring(&w, at: p, r: 26 - 14 * ease, colour: DuelInk.chalk.opacity(fade), width: 1.6)
-            star(&w, at: p + Vec2(0, -20), inner: 1.5, outer: 4 + 3 * ease, points: 4, colour: DuelInk.chalk.opacity(fade))
+            // Back on a counter after a fall: a puff at the feet and two glints, no ring round the figure.
+            dust(&w, at: p + Vec2(0, 13), spread: 16, t: t, count: s.detail.particles(4))
+            star(&w, at: p + Vec2(-11, -18 + 4 * ease), inner: 1.2, outer: 3 + 3 * ease, points: 4, colour: DuelInk.chalk.opacity(fade))
+            star(&w, at: p + Vec2(10, -22 + 4 * ease), inner: 1, outer: 2 + 2.5 * ease, points: 4, colour: DuelInk.chalk.opacity(0.8 * fade))
         case .stomp:
             dust(&w, at: p + Vec2(0, 14), spread: 34, t: t, count: s.detail.particles(8))
             ring(&w, at: p + Vec2(0, 14), r: 10 + 30 * ease, colour: DuelInk.chalk.opacity(0.7 * fade), width: 1.5, squash: 0.3)
@@ -304,7 +314,10 @@ extension DuelRenderer {
             if pop.kind == .breakPiece { dust(&w, at: p, spread: 22, t: t, count: s.detail.particles(6)) }
         case .eat:
             star(&w, at: p + Vec2(0, -6 - 8 * ease), inner: 1.4, outer: 3 + 3 * ease, points: 4, colour: DuelInk.chalk.opacity(fade))
-            ring(&w, at: p, r: 4 + 6 * ease, colour: DuelInk.leaf.opacity(fade), width: 1.2)
+            for k in 0..<3 {
+                let q = p + Vec2(Double(k - 1) * 5, -2 - 6 * ease - Double(k % 2) * 3)
+                w.fill(Path(ellipseIn: CGRect(x: q.x - 1.4, y: q.y - 1.4, width: 2.8, height: 2.8)), with: .color(DuelInk.leaf.opacity(fade)))
+            }
         case .launch, .catapult:
             let big = pop.kind == .catapult
             dust(&w, at: p + Vec2(0, 14), spread: big ? 30 : 20, t: t, count: s.detail.particles(6))

@@ -256,28 +256,45 @@ extension PerkDuel {
 /// side insets gets the same numbers moved in by them. The thumb zones reach the screen's edges: a thumb may land
 /// in an inset.
 ///
-/// On 667 x 375 with no insets: move zone x 0 to 300, aim zone x 300 to 667, both from y 52; Roll x 581 to 649,
-/// y 289 to 357; Jump x 579 to 651, y 203 to 275; score x 213.5 to 453.5, y 6 to 42; toggles x 571 to 659, y 4 to 48;
-/// chrome x 0 to 92, y 0 to 48.
+/// At rest the sticks are only small faint hints (`hintSize`) low in the corners; the full ring is drawn where a
+/// thumb lands. Every resting control sits inside the camera's thumb corners (`DuelCamera.keepOuts`: 150 x 130
+/// bottom-leading, 190 x 150 bottom-trailing), so no figure is framed under them, and nothing rests over the middle.
+///
+/// On 667 x 375 with no insets: move zone x 0 to 300, aim zone x 300 to 667, both from y 52; move hint centred
+/// (84, 315), box 58...110 x 289...341; aim hint centred (507, 315), box 481...533 x 289...341; Roll x 581 to 649,
+/// y 289 to 357 (18 pt from the right and bottom edges); Jump x 587 to 643, y 225 to 281; score x 213.5 to 453.5,
+/// y 6 to 42; notice x 173.5 to 493.5, y 48 to 72; toggles x 571 to 659, y 4 to 48; chrome x 0 to 92, y 0 to 48.
+/// Roll's left edge is 48 pt right of the aim hint, and a full 140 pt ring opened on the aim hint (radius 70)
+/// stops 4 pt short of Roll (centres 108.3 pt apart, 70 + 34 = 104).
+///
+/// On 852 x 393 with 59 pt side insets and a 21 pt home indicator inset: the safe rect is x 59 to 793, y 0 to 372.
+/// Move hint (143, 312), aim hint (633, 312), Roll x 707 to 775, y 286 to 354, Jump x 713 to 769, y 222 to 278,
+/// score x 306 to 546, notice x 266 to 586; the hints sit 34 pt above the safe bottom (55 pt above the glass edge).
 public struct DuelControlsLayout: Hashable, Sendable {
     /// Height of the top band (below the safe top) that no thumb zone reaches.
     public static let topBand = 52.0
     /// Share of the safe width the move zone takes.
     public static let moveShare = 0.45
-    public static let rollSize = 68.0, jumpSize = 72.0
+    public static let rollSize = 68.0, jumpSize = 56.0
+    /// The resting hint of each floating stick.
+    public static let hintSize = 52.0
     public static let scoreSize = Vec2(240, 36)
+    /// The most the one-line notice under the score capsule takes.
+    public static let noticeSize = Vec2(320, 24)
 
     public var screen: Vec2
     public var safe: ScreenInsets
     public var moveZone: AABB
     public var aimZone: AABB
-    /// Where the faint move and aim rings rest before a thumb lands.
+    /// Where the small move and aim hints rest before a thumb lands.
     public var moveRest: Vec2
     public var aimRest: Vec2
     public var roll: AABB
     public var jump: AABB
     /// The largest box the score capsule may take (it hugs its content inside, centred).
     public var score: AABB
+    /// The one short line under the score capsule (the kettle, being knocked out). Momentary, below the top band.
+    public var notice: AABB
     public var toggles: AABB
     public var chrome: AABB
 
@@ -290,14 +307,27 @@ public struct DuelControlsLayout: Hashable, Sendable {
         let zoneTop = top + Self.topBand
         moveZone = AABB(min: Vec2(0, zoneTop), max: Vec2(split, screen.y))
         aimZone = AABB(min: Vec2(split, zoneTop), max: Vec2(screen.x, screen.y))
-        moveRest = Vec2(left + 96, bottom - 84)
-        aimRest = Vec2(right - 150, bottom - 84)
+        moveRest = Vec2(left + 84, bottom - 60)
+        aimRest = Vec2(right - 160, bottom - 60)
         func disc(_ c: Vec2, _ d: Double) -> AABB { AABB(min: c - Vec2(d / 2, d / 2), max: c + Vec2(d / 2, d / 2)) }
         roll = disc(Vec2(right - 52, bottom - 52), Self.rollSize)
-        jump = disc(Vec2(right - 52, bottom - 136), Self.jumpSize)
+        // Straight above Roll with an 8 pt gap, so the thumb slides up to it; its top is 150 pt above the safe
+        // bottom, the top of the camera's trailing thumb corner.
+        jump = disc(Vec2(right - 52, bottom - 52 - Self.rollSize / 2 - 8 - Self.jumpSize / 2), Self.jumpSize)
         let mid = (left + right) / 2
         score = AABB(min: Vec2(mid - Self.scoreSize.x / 2, top + 6), max: Vec2(mid + Self.scoreSize.x / 2, top + 6 + Self.scoreSize.y))
+        notice = AABB(min: Vec2(mid - Self.noticeSize.x / 2, score.max.y + 6),
+                      max: Vec2(mid + Self.noticeSize.x / 2, score.max.y + 6 + Self.noticeSize.y))
         toggles = AABB(min: Vec2(right - 8 - 2 * 44, top + 4), max: Vec2(right - 8, top + 48))
         chrome = AABB(min: Vec2(left, top), max: Vec2(left + 92, top + 48))
+    }
+
+    /// The HUD that stays on screen, all inside the top band: chrome, score capsule, toggles. For the camera.
+    public var topHUD: [AABB] { [chrome, score, toggles] }
+
+    /// Every resting thumb control: both hints, Roll and Jump. All lie inside `DuelCamera.keepOuts`.
+    public var restingControls: [AABB] {
+        func disc(_ c: Vec2, _ d: Double) -> AABB { AABB(min: c - Vec2(d / 2, d / 2), max: c + Vec2(d / 2, d / 2)) }
+        return [disc(moveRest, Self.hintSize), disc(aimRest, Self.hintSize), roll, jump]
     }
 }
