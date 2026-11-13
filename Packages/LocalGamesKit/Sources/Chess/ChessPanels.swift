@@ -3,8 +3,45 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// A player's capsule above or below the board: avatar (glowing on their move), name, a king in their colour, the pieces they
-/// have captured and their material lead.
+// The crockery around the board (docs/ART_DIRECTION.md 4-5): every panel is opaque (cream card, hairline, warm
+// shadow), never glass, because it is content on the table rather than chrome over it.
+
+/// The one-line "whose move" status on solid crockery: cream with ink normally, painted in my deep colour on my
+/// move (tomato when I am in check), with a bounce of its symbol. No haptic of its own: every move already plays
+/// one from the game's effects, and two within 80 ms would blur together.
+struct ChessTurnLine: View {
+    let text: String
+    let isMyTurn: Bool
+    let tint: Color
+    let systemImage: String?
+
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            Image(systemName: systemImage ?? (isMyTurn ? "hand.point.down.fill" : "hourglass"))
+                .symbolEffect(.bounce, value: isMyTurn)
+                .contentTransition(.symbolEffect(.replace))
+            SwapText(text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .font(.headline)
+        .fontDesign(.rounded)
+        .foregroundStyle(isMyTurn ? Color.readableLabel(on: tint, in: environment) : AppTheme.Ink.primary)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .frame(minHeight: 40)
+        .hudSolid(in: Capsule(), tint: isMyTurn ? tint : nil)
+        .animation(AppTheme.Motion.state, value: isMyTurn)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
+    }
+}
+
+/// A player's card above or below the board: avatar with their mark (butter ring on their move), name, which
+/// side they play with a small piece of that wood, and their tray of captured pieces with any material lead.
+/// On their move the card is raised with a 2 pt outline in their deep colour, so the turn never depends on
+/// colour alone.
 struct ChessPlayerBar: View {
     let player: PlayerInfo?
     let name: String
@@ -19,81 +56,128 @@ struct ChessPlayerBar: View {
     let advantage: Int?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private static let radius = AppTheme.Radius.tile
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: AppTheme.Spacing.s) {
             if let player {
-                PlayerAvatarView(player: player, size: 32, isHighlighted: isTurn)
+                PlayerAvatarView(player: player, size: 36, isHighlighted: isTurn)
+                    .playerMark(colorIndex: player.colorIndex, avatarSize: 36)
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(isMe ? "\(name) (you)" : name)
-                    .font(.subheadline.weight(.bold))
-                    .lineLimit(1)
-                HStack(spacing: 4) {
-                    ChessPieceView(piece: Piece(color, .king), size: 16)
-                    Text(color.name)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: AppTheme.Spacing.xxs) {
+                    Text(name)
+                        .textRole(.cardTitle)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    if isMe, let player {
+                        Text("You")
+                            .font(.caption2.weight(.bold))
+                            .fontDesign(.rounded)
+                            .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: player.colorIndex))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Color(buttonPaletteIndex: player.colorIndex), in: .capsule)
+                    }
+                }
+                HStack(spacing: AppTheme.Spacing.xxs) {
+                    ChessPieceView(piece: Piece(color, .king), size: 18, shadow: false)
+                    Text(sideText)
+                        .font(.caption.weight(.semibold))
+                        .fontDesign(.rounded)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
                     if isThinking {
                         Image(systemName: "ellipsis")
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.Ink.secondary)
                             .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                             .transition(.opacity)
                             .accessibilityHidden(true)
                     }
                 }
             }
-            .fontDesign(.rounded)
-            Spacer(minLength: 4)
-            CapturedPiecesView(kinds: captured, color: color.opponent, advantage: advantage)
+            Spacer(minLength: AppTheme.Spacing.xxs)
+            CapturedTray(kinds: captured, color: color.opponent, advantage: advantage)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .glassEffect(isTurn ? Glass.regular.tint(tintColor.opacity(0.35)) : Glass.regular, in: .capsule)
-        .animation(.snappy, value: isTurn)
-        .animation(.snappy, value: isThinking)
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .padding(.vertical, AppTheme.Spacing.xs)
+        .frame(maxWidth: .infinity, minHeight: 56)
+        .cardSurface(radius: Self.radius, raised: isTurn, elevation: .contact)
+        .selectionOutline(isTurn ? deep : nil, radius: Self.radius)
+        .animation(AppTheme.Motion.state, value: isTurn)
+        .animation(AppTheme.Motion.state, value: isThinking)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(accessibilityText))
     }
 
-    private var tintColor: Color { player.map { Color(player: $0) } ?? AppTheme.accent }
+    private var deep: Color { player.map { Color(buttonPaletteIndex: $0.colorIndex) } ?? AppTheme.accent }
+
+    private var sideText: String {
+        guard isTurn else { return color.name }
+        return isThinking ? "\(color.name), thinking" : "\(color.name), to move"
+    }
 
     private var accessibilityText: String {
         var parts = ["\(isMe ? "You, \(name)" : name), \(color.name)"]
         if isTurn { parts.append(isThinking ? "thinking" : "to move") }
         if !captured.isEmpty {
-            parts.append("captured " + CapturedPiecesView.spoken(captured))
+            parts.append("captured " + CapturedTray.spoken(captured))
         }
         if let advantage { parts.append("ahead by \(advantage)") }
         return parts.joined(separator: ", ")
     }
 }
 
-/// Small overlapping glyphs of captured pieces with "+N" for a material lead.
-struct CapturedPiecesView: View {
+/// A small wooden tray the taken pieces are laid in, overlapping, most valuable first, with "+N" for a material
+/// lead. A new piece drops into its place with `Motion.setDown`. Empty, it is just the tray.
+struct CapturedTray: View {
     let kinds: [PieceKind]
     /// Colour of the captured pieces.
     let color: PieceColor
     let advantage: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let pieceSize: CGFloat = 22
 
     var body: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: -9) {
-                ForEach(Array(kinds.enumerated()), id: \.offset) { _, kind in
-                    ChessPieceView(piece: Piece(color, kind), size: 20)
+        HStack(spacing: AppTheme.Spacing.xxs) {
+            HStack(spacing: -Self.pieceSize * 0.5) {
+                ForEach(items) { item in
+                    ChessPieceView(piece: Piece(color, item.kind), size: Self.pieceSize, shadow: false)
+                        .transition(reduceMotion ? AnyTransition.opacity
+                                    : AnyTransition.scale(scale: 1.4).combined(with: .offset(y: -8)).combined(with: .opacity))
                 }
             }
+            .padding(.horizontal, AppTheme.Spacing.xxs)
+            .frame(minWidth: 40, minHeight: Self.pieceSize + 6)
+            .background { TrayWell() }
             if let advantage {
                 Text("+\(advantage)")
-                    .font(.caption.weight(.bold))
-                    .fontDesign(.rounded)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
+                    .textRole(.badge)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .contentTransition(.numericText(value: Double(advantage)))
+                    .transition(.opacity)
             }
         }
-        .animation(.snappy, value: kinds)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: kinds)
+        .animation(AppTheme.Motion.state, value: advantage)
+    }
+
+    /// Stable identities ("knight 2"), so a new capture slides in where it belongs without the rest re-appearing.
+    private struct Item: Identifiable {
+        let id: String
+        let kind: PieceKind
+    }
+
+    private var items: [Item] {
+        var seen: [PieceKind: Int] = [:]
+        return kinds.map { kind in
+            seen[kind, default: 0] += 1
+            return Item(id: "\(kind.rawValue)-\(seen[kind] ?? 0)", kind: kind)
+        }
     }
 
     /// "2 pawns, knight".
@@ -106,7 +190,26 @@ struct CapturedPiecesView: View {
     }
 }
 
-/// The moves in SAN as numbered pairs, newest highlighted and scrolled into view.
+/// The tray itself: a recessed wooden well (the board's walnut-stained oak), darker along its top inside edge
+/// where the rim shades it and lit along the bottom.
+private struct TrayWell: View {
+    var body: some View {
+        let shape = Capsule()
+        shape
+            .fill(LinearGradient(colors: [ChessLook.darkSquare.mixed(with: KitchenPalette.woodDark, amount: 0.35).color,
+                                          ChessLook.darkSquare.color],
+                                 startPoint: .top, endPoint: .bottom))
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [KitchenPalette.contact.color.opacity(0.45),
+                                                           KitchenPalette.chalk.color.opacity(0.35)],
+                                                  startPoint: .top, endPoint: .bottom), lineWidth: 1.5)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// The moves in SAN as numbered pairs on a cream card, the newest on a butter chip (the same butter as the
+/// last-move squares on the board) and scrolled into view.
 struct ChessMoveList: View {
     let san: [String]
     /// Vertical list (landscape side column) or a single scrolling row (portrait).
@@ -117,11 +220,9 @@ struct ChessMoveList: View {
         Group {
             if pairs.isEmpty {
                 Text("No moves yet")
-                    .font(.subheadline)
-                    .fontDesign(.rounded)
-                    .foregroundStyle(.secondary)
+                    .textRole(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: vertical ? .infinity : nil)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, AppTheme.Spacing.xs)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(vertical ? .vertical : .horizontal) {
@@ -131,18 +232,20 @@ struct ChessMoveList: View {
                             ForEach(pairs) { pair in row(pair).id(pair.id) }
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, AppTheme.Spacing.xs)
                         .frame(maxWidth: vertical ? .infinity : nil, alignment: .leading)
                     }
                     .scrollIndicators(.hidden)
                     .onAppear { proxy.scrollTo(pairs.last?.id, anchor: vertical ? .bottom : .trailing) }
                     .onChange(of: san.count) { _, _ in
-                        withAnimation(.snappy) { proxy.scrollTo(pairs.last?.id, anchor: vertical ? .bottom : .trailing) }
+                        withAnimation(AppTheme.Motion.state) {
+                            proxy.scrollTo(pairs.last?.id, anchor: vertical ? .bottom : .trailing)
+                        }
                     }
                 }
             }
         }
-        .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+        .cardSurface(radius: AppTheme.Radius.tile, glaze: false, elevation: .contact)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Moves"))
         .accessibilityValue(Text(spokenMoves(pairs)))
@@ -151,7 +254,7 @@ struct ChessMoveList: View {
     private func row(_ pair: ChessPresentation.MovePair) -> some View {
         HStack(spacing: 6) {
             Text("\(pair.number).")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .monospacedDigit()
             moveText(pair.white, isLast: pair.whiteIndex == san.count - 1)
             if let black = pair.black {
@@ -165,9 +268,10 @@ struct ChessMoveList: View {
     private func moveText(_ text: String, isLast: Bool) -> some View {
         Text(text)
             .fontWeight(isLast ? .bold : .medium)
+            .foregroundStyle(isLast ? AppTheme.Label.onButter : AppTheme.Ink.primary)
             .padding(.horizontal, isLast ? 6 : 0)
             .padding(.vertical, isLast ? 2 : 0)
-            .background(isLast ? AppTheme.accent.opacity(0.2) : Color.clear, in: .capsule)
+            .background(isLast ? AppTheme.Accent.butter : Color.clear, in: .capsule)
     }
 
     private func spokenMoves(_ pairs: [ChessPresentation.MovePair]) -> String {
@@ -176,7 +280,8 @@ struct ChessMoveList: View {
     }
 }
 
-/// Choose the piece a pawn becomes. Dims the screen; tapping outside cancels.
+/// Choose the piece a pawn becomes: a cream card with the four pieces on maple tiles. Dims the screen with a
+/// warm shade; tapping outside cancels.
 struct PromotionPicker: View {
     let color: PieceColor
     let onPick: (PieceKind) -> Void
@@ -184,30 +289,36 @@ struct PromotionPicker: View {
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.25)
+            AppTheme.Shadow.warm.opacity(0.3)
                 .ignoresSafeArea()
                 .onTapGesture(perform: onCancel)
                 .accessibilityHidden(true)
-            VStack(spacing: 14) {
+            VStack(spacing: AppTheme.Spacing.m) {
                 Text("Promote to")
-                    .font(.headline)
-                    .fontDesign(.rounded)
-                HStack(spacing: 10) {
+                    .textRole(.cardTitle)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                HStack(spacing: AppTheme.Spacing.xs) {
                     ForEach(PieceKind.promotionChoices, id: \.self) { kind in
                         Button { onPick(kind) } label: {
                             ChessPieceView(piece: Piece(color, kind), size: 56)
                                 .frame(width: 64, height: 64)
-                                .background(ChessBoardTheme.light, in: .rect(cornerRadius: AppTheme.Radius.small))
+                                .background(ChessLook.lightSquare.color,
+                                            in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+                                        .strokeBorder(AppTheme.Shadow.warm.opacity(0.25), lineWidth: AppTheme.Stroke.hairline)
+                                }
+                                .elevation(.contact)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
                         .accessibilityLabel(Text(kind.name.capitalized))
                     }
                 }
                 Button("Cancel", role: .cancel, action: onCancel)
-                    .buttonStyle(.glass)
+                    .buttonStyle(.capsuleSecondary)
             }
-            .padding(20)
-            .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+            .padding(AppTheme.Spacing.l)
+            .cardSurface(radius: AppTheme.Radius.sheet, raised: true, elevation: .lifted)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isModal)
         }

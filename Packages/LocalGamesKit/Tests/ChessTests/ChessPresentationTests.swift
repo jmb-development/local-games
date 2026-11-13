@@ -66,7 +66,7 @@ final class ChessPresentationTests: XCTestCase {
     func testStatusLines() {
         let me = PlayerID("p1"), them = PlayerID("p2")
         XCTAssertEqual(ChessPresentation.status(view(), me: me, name: names), "Your move")
-        XCTAssertEqual(ChessPresentation.status(view(inCheck: true), me: me, name: names), "Check! Your move")
+        XCTAssertEqual(ChessPresentation.status(view(inCheck: true), me: me, name: names), "Check. Your move")
         XCTAssertEqual(ChessPresentation.status(view(current: "p2"), me: me, name: names), "Ben to move")
         XCTAssertEqual(ChessPresentation.status(view(current: "p2", inCheck: true), me: me, name: names), "Ben is in check")
         let computer: (PlayerID) -> Bool = { $0 == them }
@@ -75,13 +75,13 @@ final class ChessPresentationTests: XCTestCase {
         XCTAssertEqual(ChessPresentation.status(view(), me: me, name: names, isComputer: computer), "Your move")
 
         let mate = view(current: nil, outcome: .checkmate(winner: .white))
-        XCTAssertEqual(ChessPresentation.status(mate, me: me, name: names), "Checkmate! You win")
+        XCTAssertEqual(ChessPresentation.status(mate, me: me, name: names), "Checkmate. You win")
         XCTAssertEqual(ChessPresentation.status(mate, me: them, name: names), "Checkmate. Ava wins")
         let resigned = view(current: nil, outcome: .resignation(winner: .black))
         XCTAssertEqual(ChessPresentation.status(resigned, me: me, name: names), "You resigned")
-        XCTAssertEqual(ChessPresentation.status(resigned, me: them, name: names), "Ava resigned. You win!")
+        XCTAssertEqual(ChessPresentation.status(resigned, me: them, name: names), "Ava resigned. You win")
         let left = view(current: nil, outcome: .forfeit(winner: .white))
-        XCTAssertEqual(ChessPresentation.status(left, me: me, name: names), "Ben left. You win!")
+        XCTAssertEqual(ChessPresentation.status(left, me: me, name: names), "Ben left. You win")
         XCTAssertEqual(ChessPresentation.status(left, me: PlayerID("x"), name: names), "Ben left the game")
         let draw = view(current: nil, outcome: .stalemate)
         XCTAssertEqual(ChessPresentation.status(draw, me: me, name: names), "Stalemate")
@@ -94,5 +94,60 @@ final class ChessPresentationTests: XCTestCase {
                        "Tap a dot to move there")
         XCTAssertNil(ChessPresentation.moveHint(movesPlayed: 4, canMove: true, hasSelection: false))
         XCTAssertNil(ChessPresentation.moveHint(movesPlayed: 1, canMove: false, hasSelection: false))
+    }
+    // MARK: Move motion
+
+    private func motion(_ fen: String, _ uci: String) throws -> ChessPresentation.MoveMotion? {
+        let old = try Position(fen: fen)
+        var new = old
+        let move = try XCTUnwrap(Move(uci: uci))
+        XCTAssertTrue(new.play(move))
+        return ChessPresentation.motion(from: old, to: new, move: move)
+    }
+
+    func testMotionForAQuietMove() throws {
+        let m = try XCTUnwrap(motion(Position.startFEN, "g1f3"))
+        XCTAssertEqual(m.slides, [.init(from: Square("g1")!, to: Square("f3")!)])
+        XCTAssertNil(m.captured)
+        XCTAssertNil(m.capturedAt)
+    }
+
+    func testMotionForACapture() throws {
+        // 1. e4 d5: exd5 takes the pawn on d5.
+        let m = try XCTUnwrap(motion("rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 2", "e4d5"))
+        XCTAssertEqual(m.slides.count, 1)
+        XCTAssertEqual(m.captured, Piece(.black, .pawn))
+        XCTAssertEqual(m.capturedAt, Square("d5"))
+    }
+
+    func testMotionForEnPassantTakesTheBypassingPawn() throws {
+        let m = try XCTUnwrap(motion("rnbqkbnr/ppp1p1pp/8/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq f6 0 3", "e5f6"))
+        XCTAssertEqual(m.captured, Piece(.black, .pawn))
+        XCTAssertEqual(m.capturedAt, Square("f5"))
+    }
+
+    func testMotionForCastlingMovesTheRookToo() throws {
+        let m = try XCTUnwrap(motion("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "e1g1"))
+        XCTAssertEqual(m.slides, [.init(from: Square("e1")!, to: Square("g1")!),
+                                  .init(from: Square("h1")!, to: Square("f1")!)])
+        let q = try XCTUnwrap(motion("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1", "e8c8"))
+        XCTAssertEqual(q.slides.last, .init(from: Square("a8")!, to: Square("d8")!))
+        XCTAssertNil(q.captured)
+    }
+
+    func testMotionForAPromotionCapture() throws {
+        let m = try XCTUnwrap(motion("1r5k/P7/8/8/8/8/8/4K3 w - - 0 1", "a7b8q"))
+        XCTAssertEqual(m.slides, [.init(from: Square("a7")!, to: Square("b8")!)])
+        XCTAssertEqual(m.captured, Piece(.black, .rook))
+    }
+
+    func testNoMotionWhenThePositionDidNotComeFromTheMove() throws {
+        // A rejected move rolling back: the board goes from "after e4" back to the start, with no last move or
+        // with an older one. Neither may animate.
+        var afterE4 = Position()
+        XCTAssertTrue(afterE4.play(Move(uci: "e2e4")!))
+        XCTAssertNil(ChessPresentation.motion(from: afterE4, to: Position(), move: Move(uci: "e2e4")))
+        XCTAssertNil(ChessPresentation.motion(from: afterE4, to: Position(), move: nil))
+        XCTAssertNil(ChessPresentation.motion(from: Position(), to: Position(), move: Move(uci: "e2e4")))
     }
 }

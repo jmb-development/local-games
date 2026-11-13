@@ -14,9 +14,11 @@ extension Chess: GameUI {
 
 #if os(iOS)
 
-/// The chess screen: a status banner, the opponent's bar, the board (from your side), your bar, the move list
-/// and resign / draw controls. In landscape the board sits on the left and everything else in a side column.
-/// Move haptics come from the game's effects; rejected moves are toasted by the session container.
+/// The chess screen: a status line, the opponent's card, the wooden board (from your side), your card, the move
+/// list and resign / draw controls, all opaque crockery on the linen base (no glass: it is all content). In
+/// landscape the board sits on the left and everything else in a side column. Move haptics come from the game's
+/// effects (light for a move, medium for a capture, heavy for check); rejected moves are toasted by the session
+/// container.
 struct ChessView: View {
     @Bindable var context: GameViewContext<Chess>
     @State private var selected: Square?
@@ -39,15 +41,18 @@ struct ChessView: View {
     private var shownMove: Move? { isWaiting ? pendingMove : nil }
     private var position: Position { ChessPresentation.displayed(view, pending: shownMove) }
     private var opponentColor: PieceColor { (myColor ?? .white).opponent }
-    private var tint: Color { AppTheme.color(for: Chess.info) }
+    /// My deep colour: my turn line and my primary buttons.
+    private var myTint: Color {
+        context.player(context.me).map { Color(buttonPaletteIndex: $0.colorIndex) } ?? AppTheme.accent
+    }
 
     var body: some View {
         GeometryReader { geo in
             let position = position
             if geo.size.width > geo.size.height * 1.05 {
-                HStack(alignment: .center, spacing: 16) {
+                HStack(alignment: .center, spacing: AppTheme.Spacing.m) {
                     board(position)
-                    VStack(spacing: 10) {
+                    VStack(spacing: AppTheme.Spacing.xs) {
                         banner
                         playerBar(opponentColor, position: position)
                         moveHint
@@ -58,10 +63,10 @@ struct ChessView: View {
                     }
                     .frame(maxWidth: 360)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.horizontal, AppTheme.Spacing.gutter)
+                .padding(.vertical, AppTheme.Spacing.xs)
             } else {
-                VStack(spacing: 8) {
+                VStack(spacing: AppTheme.Spacing.xs) {
                     banner
                     playerBar(opponentColor, position: position)
                     board(position)
@@ -72,10 +77,11 @@ struct ChessView: View {
                     controls
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.horizontal, AppTheme.Spacing.gutter)
+                .padding(.vertical, AppTheme.Spacing.xs)
             }
         }
+        .background { AppBackground() }
         .overlay {
             if let promotion {
                 PromotionPicker(color: myColor ?? .white) { kind in
@@ -84,19 +90,21 @@ struct ChessView: View {
                 } onCancel: {
                     self.promotion = nil
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
         }
         .overlay {
             if let winner = view.outcome?.winner, winner == myColor {
-                ConfettiView(count: 140, seed: UInt64(view.moveNumber))
+                // Paper cuts in my colour, butter and cream (the results celebration's colours).
+                ConfettiView(count: 60, seed: UInt64(view.moveNumber),
+                             colors: [myTint, AppTheme.Accent.butter, KitchenPalette.chalk.color])
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
             }
         }
-        .animation(.snappy, value: promotion)
-        .animation(.snappy, value: view.drawOfferBy)
-        .animation(.snappy, value: view.outcome)
+        .animation(AppTheme.Motion.setDown, value: promotion)
+        .animation(AppTheme.Motion.state, value: view.drawOfferBy)
+        .animation(AppTheme.Motion.screen, value: view.outcome)
         .confirmationDialog("Resign this game?", isPresented: $confirmingResign, titleVisibility: .visible) {
             Button("Resign", role: .destructive) { context.send(.resign) }
             Button("Keep playing", role: .cancel) {}
@@ -143,8 +151,8 @@ struct ChessView: View {
         let symbol: String? = view.outcome != nil ? "flag.checkered"
             : view.inCheck ? "exclamationmark.shield.fill"
             : computerThinking ? "cpu" : nil
-        return TurnBanner(text: text, isMyTurn: myTurn || view.outcome?.winner == myColor && myColor != nil,
-                          tint: view.inCheck && myTurn ? ChessBoardTheme.check : tint, systemImage: symbol)
+        return ChessTurnLine(text: text, isMyTurn: myTurn || view.outcome?.winner == myColor && myColor != nil,
+                             tint: view.inCheck && myTurn ? AppTheme.Accent.tomato : myTint, systemImage: symbol)
     }
 
     /// "Tap a piece to see where it can go" for the first few moves, swapped in place as the step changes.
@@ -155,11 +163,11 @@ struct ChessView: View {
             Label(hint, systemImage: selected == nil ? "hand.tap.fill" : "circle.fill")
                 .font(.subheadline.weight(.semibold))
                 .fontDesign(.rounded)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .id(hint)
                 .transition(.opacity)
                 .frame(maxWidth: .infinity)
-                .animation(.snappy, value: hint)
+                .animation(AppTheme.Motion.state, value: hint)
         }
     }
 
@@ -169,8 +177,6 @@ struct ChessView: View {
                               interactive: canMove, selected: selected, targets: canMove ? targets : [],
                               lastMove: shownMove ?? view.lastMove,
                               onTap: tap, onDrop: drop, onDragBegan: { selected = $0 })
-            .padding(5)
-            .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.small))
     }
 
     private func playerBar(_ color: PieceColor, position: Position) -> some View {
@@ -190,52 +196,50 @@ struct ChessView: View {
         if view.outcome != nil {
             EmptyView()
         } else if let offer = view.drawOfferBy, offer != context.me, myColor != nil {
-            VStack(spacing: 8) {
+            VStack(spacing: AppTheme.Spacing.xs) {
                 Label("\(context.name(offer)) offers a draw", systemImage: "equal.circle.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .fontDesign(.rounded)
+                    .textRole(.cardTitle)
+                    .foregroundStyle(AppTheme.Ink.primary)
                 // Side by side, or stacked when large text would push them past the edge.
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { drawOfferButtons }
-                    VStack(spacing: 8) { drawOfferButtons }
+                    HStack(spacing: AppTheme.Spacing.s) { drawOfferButtons }
+                    VStack(spacing: AppTheme.Spacing.xs) { drawOfferButtons }
                 }
-                .controlSize(.large)
             }
             .frame(maxWidth: .infinity)
-            .padding(12)
-            .glassEffect(.regular, in: .rect(cornerRadius: AppTheme.Radius.card))
+            .padding(AppTheme.Spacing.s)
+            .cardSurface(radius: AppTheme.Radius.card, raised: true)
+            .transition(.offset(y: AppTheme.Motion.entranceRise).combined(with: .opacity))
         } else if myColor != nil {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { resignAndDraw }
-                VStack(spacing: 8) { resignAndDraw }
+                HStack(spacing: AppTheme.Spacing.s) { resignAndDraw }
+                VStack(spacing: AppTheme.Spacing.xs) { resignAndDraw }
             }
-            .buttonStyle(.glass)
-            .controlSize(.large)
-            .fontDesign(.rounded)
         }
     }
 
     @ViewBuilder
     private var drawOfferButtons: some View {
         Button("Decline", systemImage: "xmark") { context.send(.declineDraw) }
-            .buttonStyle(.glass)
+            .buttonStyle(CapsuleButtonStyle(fill: nil, fullWidth: true))
         Button("Accept draw", systemImage: "checkmark") { context.send(.acceptDraw) }
-            .buttonStyle(.glassProminent)
-            .tint(tint)
+            .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.sage, label: AppTheme.Label.onSage, fullWidth: true))
     }
 
     @ViewBuilder
     private var resignAndDraw: some View {
         Button("Resign", systemImage: "flag.fill") { confirmingResign = true }
+            .buttonStyle(CapsuleButtonStyle(fill: nil, fullWidth: true))
         if view.drawOfferBy == context.me {
             Label("Draw offered", systemImage: "hourglass")
                 .font(.subheadline.weight(.semibold))
                 .fontDesign(.rounded)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .lineLimit(1)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, minHeight: 44)
         } else {
             Button("Offer draw", systemImage: "equal.circle") { confirmingDraw = true }
+                .buttonStyle(CapsuleButtonStyle(fill: nil, fullWidth: true))
                 .disabled(view.canOfferDraw[context.me] != true)
         }
     }

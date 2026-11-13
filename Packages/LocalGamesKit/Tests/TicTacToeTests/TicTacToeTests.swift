@@ -66,7 +66,7 @@ final class TicTacToeTests: XCTestCase {
         var sim = GameSimulator<TicTacToe>(playerCount: 2, seed: 7)
         let x = sim.publicView().seats[0], o = sim.publicView().seats[1]
         let name: (PlayerID) -> String = { $0 == x ? "Dad" : "Robo" }
-        XCTAssertEqual(TicTacToe.statusText(sim.publicView(), me: x, name: name), "Your turn — tap a square")
+        XCTAssertEqual(TicTacToe.statusText(sim.publicView(), me: x, name: name), "Your turn. Tap a square")
         XCTAssertEqual(TicTacToe.statusText(sim.publicView(), me: o, name: name), "Dad's turn")
         try sim.send(.place(0), as: x)
         XCTAssertEqual(TicTacToe.statusText(sim.publicView(), me: x, name: name, isComputer: { $0 == o }),
@@ -75,7 +75,7 @@ final class TicTacToeTests: XCTestCase {
         try sim.send(.place(1), as: x)
         try sim.send(.place(4), as: o)
         try sim.send(.place(2), as: x)
-        XCTAssertEqual(TicTacToe.statusText(sim.publicView(), me: x, name: name), "You win!")
+        XCTAssertEqual(TicTacToe.statusText(sim.publicView(), me: x, name: name), "You win")
         XCTAssertEqual(TicTacToe.statusText(sim.publicView(), me: o, name: name), "Dad wins")
     }
 }
