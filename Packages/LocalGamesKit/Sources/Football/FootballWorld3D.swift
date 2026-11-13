@@ -56,12 +56,12 @@ struct FootballWorld3DView: View {
 final class Football3DScene {
     // Camera: on the +y sideline, looking across the board at about 35 degrees (the tabletop minimum); glides
     // along x after the ball on a critically damped spring (no jerks when the ball is kicked or a kickoff resets it).
-    static let cameraHeight: Float = 330
-    static let cameraBack: Float = 300
+    static let cameraHeight = Float(FootballFraming.cameraHeight)
+    static let cameraBack = Float(FootballFraming.cameraBack)
     /// Vertical field of view (degrees). Vertical, so the whole depth of the board (near frame to far frame,
     /// with the backsplash band above it for the scoreboard) fits on every phone shape: a wider screen shows more
     /// of the board's length rather than cutting off the near touchline. About 57 degrees across at 667x375.
-    static let baseFOV: Float = 34
+    static let baseFOV = Float(FootballFraming.baseFOV)
     static let slowFOV: Float = 29
     /// A gentle lean-in while the goal card is up.
     static let goalFOV: Float = 30.5
@@ -70,13 +70,8 @@ final class Football3DScene {
     static let goalSwingBack: Float = 150
     static let goalSwingHeight: Float = 175
     static let goalSwingSide: Float = 150
-    /// How far the look-at point drifts toward the ball's side of the board (and the most it drifts), small
-    /// enough that the near touchline never slides under the thumbs.
-    static let focusFollow: Double = 0.14
-    static let focusTravel: Double = 22
-    /// Furthest the camera slides from the middle, and how much of the ball's x it follows.
-    static let cameraTravel: Double = 125
-    static let cameraFollow: Double = 0.62
+    // How far it slides after the ball (and keeps the ball clear of the buttons) and how far the look-at point
+    // drifts toward the ball's side: `FootballFraming`.
     /// The follow spring's natural frequency (rad/s): settles in about half a second.
     static let cameraSpring: Double = 4.2
 
@@ -373,11 +368,11 @@ final class Football3DScene {
     /// the goal card is up.
     private func updateCamera(_ view: Football.PublicView, latest: Football.PublicView, ball p: Vec2, delta: Double) {
         let dt = min(max(delta, 0), 0.05)
-        let wanted = min(max(p.x * Self.cameraFollow, -Self.cameraTravel), Self.cameraTravel)
+        let wanted = FootballFraming.cameraX(ballX: p.x)
         let w = Self.cameraSpring
         cameraVX += ((wanted - cameraX) * w * w - 2 * w * cameraVX) * dt
         cameraX += cameraVX * dt
-        let wantedZ = min(max(p.y * Self.focusFollow, -Self.focusTravel), Self.focusTravel)
+        let wantedZ = FootballFraming.focusZ(ballY: p.y)
         focusZ += (wantedZ - focusZ) * (1 - exp(-3 * dt))
         let targetFOV: Float
         if view.scale < 0.9 {
