@@ -4,14 +4,16 @@ import GameCore
 import AppUI
 import Cards
 
-/// Top zone: hand number and blinds, the fairness shield, one menu (history, how the deck stays fair, and the
-/// host's "End game now"), whose turn it is and what just happened. Every line has a fixed height (one line of
-/// text, scaled down rather than wrapped), so the table below never jumps.
+/// Top zone: hand number, blinds and ante, the fairness shield, one menu (table settings, history, how the deck
+/// stays fair, and the host's "End game now"), whose turn it is and what just happened. All on solid crockery
+/// (no glass over the table). Every line has a fixed height (one line of text, scaled down rather than wrapped),
+/// so the table below never jumps.
 struct HoldEmHeader: View {
     let context: GameViewContext<HoldEm>
     let badge: (text: String, symbol: String, isGood: Bool?)?
     let onHistory: () -> Void
     let onHelp: () -> Void
+    let onSettings: () -> Void
     let onEndGame: () -> Void
 
     private var view: HoldEm.PublicView { context.publicView }
@@ -19,80 +21,87 @@ struct HoldEmHeader: View {
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
-                Text(headerTitle)
+                // The blinds capsule is the table settings' one-tap door during play (the full card sits on the
+                // cloth only before the first hand): blinds, ante, the clock and rebuys, read-only once dealt.
+                Button(action: onSettings) {
+                    HStack(spacing: 8) {
+                        Text(headerTitle)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(AppTheme.Ink.secondary)
+                    }
                     .font(.subheadline.weight(.bold))
                     .fontDesign(.rounded)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .padding(.horizontal, 12)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .padding(.leading, 14)
+                    .padding(.trailing, 12)
+                    .frame(minHeight: 40)
+                    .hudSolid(in: Capsule())
                     .frame(minHeight: 44)
-                    .glassEffect(.regular, in: .capsule)
-                    .accessibilityLabel(Text("\(headerTitle). Blinds go up in \(view.handsUntilBlindsRise) hands"))
-                    .layoutPriority(1)
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel(Text("\(headerTitle). \(riseText)"))
+                .accessibilityHint(Text("Shows the table settings"))
+                .layoutPriority(1)
                 Spacer(minLength: 0)
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
-                        if let badge {
-                            // Icon only: green shield when the last deal checked out, red when it didn't. The
-                            // words are in the history sheet it opens, and in its VoiceOver label.
-                            Button(action: onHistory) {
-                                Image(systemName: shieldSymbol(badge))
-                                    .font(.title3.weight(.semibold))
-                                    .foregroundStyle(badgeTint(badge.isGood) ?? Color.secondary)
-                                    .frame(width: 28, height: 28)
-                            }
-                            .buttonStyle(.glass)
-                            .accessibilityLabel(Text(badge.text))
-                            .accessibilityHint(Text("Shows the last hands"))
-                            .transition(.scale.combined(with: .opacity))
+                HStack(spacing: 4) {
+                    if let badge {
+                        // Icon only: sage shield when the last deal checked out, tomato when it didn't. The words
+                        // are in the history sheet it opens, and in its VoiceOver label.
+                        Button(action: onHistory) {
+                            TableIconLabel(systemImage: shieldSymbol(badge), tint: badgeTint(badge.isGood) ?? AppTheme.Ink.secondary)
                         }
-                        Menu {
-                            Button("Last hands", systemImage: "clock.arrow.circlepath", action: onHistory)
-                            Button("How the deck stays fair", systemImage: "lock.shield", action: onHelp)
-                            if context.isHost && !view.isOver {
-                                Divider()
-                                if view.lastHandCalled {
-                                    Button("Keep playing after this hand", systemImage: "arrow.clockwise") {
-                                        context.send(.lastHand(false))
-                                    }
-                                } else {
-                                    Button(view.phase == .waiting ? "Make the next hand the last" : "Make this the last hand",
-                                           systemImage: "flag.checkered") {
-                                        context.send(.lastHand(true))
-                                    }
-                                }
-                                Button("End game now", systemImage: "xmark.octagon", role: .destructive,
-                                       action: onEndGame)
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.title3.weight(.semibold))
-                                .frame(width: 28, height: 28)
-                        }
-                        .buttonStyle(.glass)
-                        .accessibilityLabel(Text("More"))
+                        .buttonStyle(.pressable)
+                        .accessibilityLabel(Text(badge.text))
+                        .accessibilityHint(Text("Shows the last hands"))
+                        .transition(.scale.combined(with: .opacity))
                     }
+                    Menu {
+                        Button("Table settings", systemImage: "slider.horizontal.3", action: onSettings)
+                        Button("Last hands", systemImage: "clock.arrow.circlepath", action: onHistory)
+                        Button("How the deck stays fair", systemImage: "lock.shield", action: onHelp)
+                        if context.isHost && !view.isOver {
+                            Divider()
+                            if view.lastHandCalled {
+                                Button("Keep playing after this hand", systemImage: "arrow.clockwise") {
+                                    context.send(.lastHand(false))
+                                }
+                            } else {
+                                Button(view.phase == .waiting ? "Make the next hand the last" : "Make this the last hand",
+                                       systemImage: "flag.checkered") {
+                                    context.send(.lastHand(true))
+                                }
+                            }
+                            Button("End game now", systemImage: "xmark.octagon", role: .destructive,
+                                   action: onEndGame)
+                        }
+                    } label: {
+                        TableIconLabel(systemImage: "ellipsis")
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel(Text("More"))
                 }
             }
-            .padding(.horizontal, 16)
-            TurnBanner(text: bannerText, isMyTurn: view.actor == context.me,
-                       tint: context.player(context.me).map { Color(buttonPaletteIndex: $0.colorIndex) },
-                       systemImage: bannerSymbol)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            .padding(.horizontal, AppTheme.Spacing.gutter)
+            TableTurnLine(text: bannerText, isMyTurn: view.actor == context.me,
+                          tint: context.player(context.me).map { Color(buttonPaletteIndex: $0.colorIndex) } ?? AppTheme.accent,
+                          systemImage: bannerSymbol)
                 .padding(.horizontal, 12)
             // Swapped by id: the old line goes at once and the new one fades in, never two lines on top of each other.
             // Left blank when it would only repeat the banner ("Shuffling…" twice).
             ZStack {
-                Text(view.headline == bannerText ? " " : view.headline)
+                Text(subline)
                     .font(.footnote.weight(.medium))
                     .fontDesign(.rounded)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
-                    .id(view.headline == bannerText ? "" : view.headline)
+                    .id(subline)
                     .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
             .frame(height: 18)
@@ -103,9 +112,18 @@ struct HoldEmHeader: View {
         .padding(.bottom, 4)
     }
 
-    /// During a hand: its number and blinds. Between hands: the blinds the next hand is played at.
+    /// What just happened, under the banner. Left blank when it would only repeat the banner ("Shuffling…"
+    /// twice), and before the first hand while its countdown runs: the banner already says it is coming up.
+    private var subline: String {
+        if view.headline == bannerText { return " " }
+        if view.handNumber == 0 && view.phase == .waiting && view.timer != nil { return " " }
+        return view.headline
+    }
+
+    /// During a hand: its number, blinds and ante. Between hands: the blinds the next hand is played at.
     private var headerTitle: String {
-        let blinds = "Blinds \(view.blinds.small)/\(view.blinds.big)"
+        let ante = view.ante ?? 0
+        let blinds = "Blinds \(view.blinds.small)/\(view.blinds.big)" + (ante > 0 ? " · Ante \(ante)" : "")
         if view.lastHandCalled { return view.phase == .waiting ? "Last hand next · \(blinds)" : "Last hand · \(blinds)" }
         if view.handNumber == 0 { return blinds }
         if view.phase == .waiting || view.phase == .gameOver { return "Next hand · \(blinds)" }
@@ -123,10 +141,16 @@ struct HoldEmHeader: View {
 
     private func badgeTint(_ isGood: Bool?) -> Color? {
         switch isGood {
-        case true?: return Color(paletteIndex: 2)
-        case false?: return Color(paletteIndex: 0)
+        case true?: return AppTheme.Accent.sage
+        case false?: return AppTheme.Accent.tomato
         case nil: return nil
         }
+    }
+
+    /// For VoiceOver: when the blinds next go up.
+    private var riseText: String {
+        guard view.tableSettings.blindsRise, view.handsUntilBlindsRise > 0 else { return "Blinds stay the same" }
+        return view.handsUntilBlindsRise == 1 ? "Blinds go up after this hand" : "Blinds go up in \(view.handsUntilBlindsRise) hands"
     }
 
     /// Short on purpose (one line): the full story is in the headline under it.
@@ -170,9 +194,10 @@ struct HoldEmHeader: View {
     }
 }
 
-/// My seat, under the table: my two hole cards (read from LocalState — they never travel in a view), what they
-/// make so far, my chips, the dealer button and blinds, and my bet. Before my cards arrive it shows face-down cards
-/// (or empty slots) in the same place, and it always has the same height, so dealing never shifts the table.
+/// My seat, under the table, on a cream crockery plate: my two hole cards (read from LocalState — they never travel
+/// in a view), what they make so far, my chips, the dealer button and blinds, and my bet. On my turn it is raised
+/// and outlined in my deep colour. Before my cards arrive it shows face-down cards (or empty slots) in the same
+/// place, and it always has the same height, so dealing never shifts the table.
 struct MyHandRow: View {
     let context: GameViewContext<HoldEm>
     let cards: [Card]?
@@ -197,24 +222,26 @@ struct MyHandRow: View {
                     Text("You")
                         .font(.subheadline.weight(.heavy))
                         .fontDesign(.rounded)
+                        .foregroundStyle(AppTheme.Ink.primary)
                     if seat?.isDealer == true { DealerButton() }
                     if seat?.isSmallBlind == true || seat?.isBigBlind == true { BlindTag(isBig: seat?.isBigBlind == true) }
                     Spacer(minLength: 4)
-                    Label {
+                    HStack(spacing: 4) {
+                        ChipStackView(amount: max(1, seat?.chips ?? 0), width: 14)
                         Text(chipText)
                             .monospacedDigit()
                             .contentTransition(.numericText(value: Double(seat?.chips ?? 0)))
-                    } icon: {
-                        Image(systemName: "circle.circle.fill").foregroundStyle(Color(paletteIndex: 3))
                     }
                     .font(.subheadline.weight(.bold))
                     .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
                     .lineLimit(1)
                 }
                 ZStack(alignment: .topLeading) {
                     Text(hint)
                         .font(.headline)
                         .fontDesign(.rounded)
+                        .foregroundStyle(AppTheme.Ink.primary)
                         .lineLimit(2)
                         .minimumScaleFactor(0.75)
                         .id(hint)
@@ -226,7 +253,7 @@ struct MyHandRow: View {
                         .font(.caption.weight(.bold))
                         .fontDesign(.rounded)
                         .monospacedDigit()
-                        .foregroundStyle(footnoteIsGood ? Color(paletteIndex: 2) : Color.secondary)
+                        .foregroundStyle(footnoteIsGood ? AppTheme.Accent.sage : AppTheme.Ink.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .contentTransition(.numericText())
@@ -236,14 +263,15 @@ struct MyHandRow: View {
         }
         .padding(10)
         .frame(height: Self.height)
-        .glassEffect(isMyTurn ? Glass.regular.tint(myTint.opacity(0.35)) : Glass.regular, in: .rect(cornerRadius: 24))
-        .padding(.horizontal, 8)
+        .cardSurface(radius: AppTheme.Radius.card, raised: isMyTurn)
+        .selectionOutline(isMyTurn ? myTint : nil, radius: AppTheme.Radius.card)
+        .padding(.horizontal, 10)
         .animation(.snappy, value: isMyTurn)
         .animation(.snappy, value: hint)
         .accessibilityElement(children: .combine)
     }
 
-    private var myTint: Color { context.player(context.me).map { Color(player: $0) } ?? AppTheme.accent }
+    private var myTint: Color { context.player(context.me).map { Color(buttonPaletteIndex: $0.colorIndex) } ?? AppTheme.accent }
 
     @ViewBuilder private var cardsView: some View {
         HStack(spacing: 6) {
@@ -270,7 +298,7 @@ struct MyHandRow: View {
             }
         }
         .frame(width: Self.cardSize.width * 2 + 6, alignment: .leading)
-        .animation(.spring(response: 0.45, dampingFraction: 0.8), value: cards)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: cards)
     }
 
     private var isBeingDealt: Bool {
@@ -297,7 +325,8 @@ struct MyHandRow: View {
         if isBeingDealt { return "Your cards are on the way…" }
         if view.phase == .waiting {
             if view.handNumber == 0 {
-                return view.timer == nil ? "Cards are dealt when the host starts" : "First hand coming up"
+                // The banner above already says the first hand is coming up; say something else here.
+                return view.timer == nil ? "Cards are dealt when the host starts" : "Your cards will appear here"
             }
             return "Next hand coming up"
         }
@@ -323,6 +352,8 @@ struct MyHandRow: View {
 struct HoldEmActionBar: View {
     let context: GameViewContext<HoldEm>
     let timerStart: Date
+    /// Opens the table settings (the host, before the first hand).
+    var onSettings: (() -> Void)? = nil
     @State private var sizing = false
     @State private var raiseValue: Double = 0
     /// An all-in raise tapped once: the bottom row asks to confirm it.
@@ -359,8 +390,10 @@ struct HoldEmActionBar: View {
             if view.isOver {
                 Color.clear
             } else if let seat = mySeat, seat.isSittingOut {
-                Button("Sit back in", systemImage: "arrow.uturn.backward.circle") { context.send(.sitIn) }
-                    .buttonStyle(.bigPrimary)
+                Button { context.send(.sitIn) } label: {
+                    Label("Sit back in", systemImage: "arrow.uturn.backward.circle").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.hudCapsule(fill: AppTheme.Accent.terracotta, minHeight: Self.rowHeight))
             } else if let legal = myLegal {
                 myTurn(legal)
                     .allowsHitTesting(!turnJustArrived)
@@ -423,21 +456,30 @@ struct HoldEmActionBar: View {
         context.send(action)
     }
 
-    /// The button's title, with a spinner in front while its action is on the way to the host.
+    /// The button's title, with a spinner in front while its action is on the way to the host. Fills the button's
+    /// width (the solid capsules size to their label).
     @ViewBuilder
     private func sendingLabel(_ title: String, button: String) -> some View {
-        if sent?.button == button {
-            HStack(spacing: 8) {
-                ProgressView()
+        Group {
+            if sent?.button == button {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text(title)
+                }
+            } else {
                 Text(title)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
-        } else {
-            Text(title)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
         }
+        .frame(maxWidth: .infinity)
     }
+
+    /// Button colours: tokens, never player colours (the player's own colour is their seat outline).
+    private static let callFill = AppTheme.Accent.sage
+    private static let raiseFill = AppTheme.Accent.terracotta
+    private static let allInFill = AppTheme.Accent.tomato
 
     // MARK: My turn
 
@@ -451,6 +493,7 @@ struct HoldEmActionBar: View {
                         .font(.headline)
                         .fontDesign(.rounded)
                         .monospacedDigit()
+                        .foregroundStyle(AppTheme.Ink.primary)
                         .frame(maxWidth: .infinity)
                 } else if legal.canRaise {
                     QuickRaiseRow(legal: legal, pot: view.pot, isSending: isSending, onRaise: quickRaise) {
@@ -461,50 +504,50 @@ struct HoldEmActionBar: View {
                     Text(legal.callIsAllIn ? "Calling puts you all-in" : "No raise possible: call or fold")
                         .font(.subheadline.weight(.semibold))
                         .fontDesign(.rounded)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                         .frame(maxWidth: .infinity)
                 }
             }
             .frame(height: Self.rowHeight)
             .transition(.opacity)
-            GlassEffectContainer(spacing: 10) {
-                HStack(spacing: 10) {
-                    if sizing && legal.canRaise {
-                        let amount = HoldEmPresentation.snapRaise(raiseValue, legal: legal, bigBlind: view.blinds.big)
-                        Button("Back") { sizing = false }
-                            .buttonStyle(.bigSecondary)
-                            .frame(maxWidth: 110)
-                        Button { raise(amount, legal: legal) } label: {
-                            sendingLabel(HoldEmPresentation.raiseTitle(legal, amount: amount), button: "raise")
-                        }
-                        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 5)))
-                        .contentTransition(.numericText(value: Double(amount)))
-                        .disabled(isSending)
-                    } else if let amount = confirmingAllIn {
-                        Button("Cancel") { confirmingAllIn = nil }
-                            .buttonStyle(.bigSecondary)
-                            .frame(maxWidth: 110)
-                        Button { send(.allIn, button: "raise") } label: {
-                            sendingLabel("All-in \(amount)", button: "raise")
-                        }
-                        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 0)))
-                        .disabled(isSending)
-                    } else {
-                        if let timer = view.timer {
-                            clock(timer, size: 40)
-                        } else {
-                            // Keep Fold and Call in the same place whether or not a countdown is running.
-                            Color.clear.frame(width: 40, height: 40)
-                        }
-                        Button { send(.fold, button: "fold") } label: { sendingLabel("Fold", button: "fold") }
-                            .buttonStyle(.bigSecondary)
-                            .disabled(isSending)
-                        Button { send(legal.canCheck ? .check : .call, button: "call") } label: {
-                            sendingLabel(callTitle(legal), button: "call")
-                        }
-                        .buttonStyle(.bigPrimary(tint: Color(buttonPaletteIndex: 2)))
-                        .disabled(isSending)
+            HStack(spacing: 10) {
+                if sizing && legal.canRaise {
+                    let amount = HoldEmPresentation.snapRaise(raiseValue, legal: legal, bigBlind: view.blinds.big)
+                    Button { sizing = false } label: { Text("Back").frame(maxWidth: .infinity) }
+                        .buttonStyle(.hudCapsule(minHeight: Self.rowHeight))
+                        .frame(maxWidth: 110)
+                    Button { raise(amount, legal: legal) } label: {
+                        sendingLabel(HoldEmPresentation.raiseTitle(legal, amount: amount), button: "raise")
                     }
+                    .buttonStyle(.hudCapsule(fill: amount >= legal.maxRaiseTo ? Self.allInFill : Self.raiseFill,
+                                             minHeight: Self.rowHeight))
+                    .contentTransition(.numericText(value: Double(amount)))
+                    .disabled(isSending)
+                } else if let amount = confirmingAllIn {
+                    Button { confirmingAllIn = nil } label: { Text("Cancel").frame(maxWidth: .infinity) }
+                        .buttonStyle(.hudCapsule(minHeight: Self.rowHeight))
+                        .frame(maxWidth: 110)
+                    Button { send(.allIn, button: "raise") } label: {
+                        sendingLabel("All-in \(amount)", button: "raise")
+                    }
+                    .buttonStyle(.hudCapsule(fill: Self.allInFill, minHeight: Self.rowHeight))
+                    .disabled(isSending)
+                } else {
+                    if let timer = view.timer {
+                        clock(timer, size: 44)
+                    } else {
+                        // Keep Fold and Call in the same place whether or not a countdown is running.
+                        Color.clear.frame(width: 50, height: 50)
+                    }
+                    Button { send(.fold, button: "fold") } label: { sendingLabel("Fold", button: "fold") }
+                        .buttonStyle(.hudCapsule(minHeight: Self.rowHeight))
+                        .disabled(isSending)
+                    Button { send(legal.canCheck ? .check : .call, button: "call") } label: {
+                        sendingLabel(callTitle(legal), button: "call")
+                    }
+                    .buttonStyle(.hudCapsule(fill: legal.callIsAllIn ? Self.allInFill : Self.callFill,
+                                             minHeight: Self.rowHeight))
+                    .disabled(isSending)
                 }
             }
             .frame(height: Self.rowHeight)
@@ -534,6 +577,8 @@ struct HoldEmActionBar: View {
         TimelineView(.periodic(from: timerStart, by: 0.25)) { timeline in
             CountdownRing(remaining: timer.seconds - timeline.date.timeIntervalSince(timerStart),
                           total: timer.seconds, size: size)
+                .padding(3)
+                .background(AppTheme.Surface.card, in: .circle)
         }
         .accessibilityLabel(Text(timer.label))
     }
@@ -558,12 +603,10 @@ struct HoldEmActionBar: View {
                         tapCount += 1
                     } label: {
                         Label(action.title, systemImage: isOn ? "checkmark.circle.fill" : "circle")
-                            .font(.subheadline.weight(.bold))
-                            .fontDesign(.rounded)
+                            .contentTransition(.symbolEffect(.replace))
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.glass)
-                    .tint(isOn ? Color(paletteIndex: 2) : nil)
+                    .buttonStyle(.hudCapsule(fill: isOn ? Self.callFill : nil, minHeight: Self.rowHeight))
                     .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
             }
@@ -611,7 +654,7 @@ struct HoldEmActionBar: View {
         }
         .font(.headline)
         .fontDesign(.rounded)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(AppTheme.Ink.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -631,21 +674,37 @@ struct HoldEmActionBar: View {
                 Text(view.headline)
                     .font(.headline)
                     .fontDesign(.rounded)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if context.isHost {
+                if view.handNumber == 0, let onSettings {
+                    // Before the first hand: the table settings, next to the deal.
+                    Button(action: onSettings) {
+                        Label("Settings", systemImage: "slider.horizontal.3").frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.hudCapsule(minHeight: Self.rowHeight))
+                    .frame(maxWidth: 150)
+                }
                 Button { send(.deal, button: "deal") } label: {
                     sendingLabel(view.handNumber == 0 ? "Deal first hand" : "Deal now", button: "deal")
                 }
-                .buttonStyle(.bigPrimary)
+                .buttonStyle(.hudCapsule(fill: Self.raiseFill, minHeight: Self.rowHeight))
                 .disabled(isSending)
             } else if view.timer != nil {
-                Text("Next hand starting…")
+                Text(view.handNumber == 0 ? "Cards when the ring runs out" : "Next hand starting…")
                     .font(.headline)
                     .fontDesign(.rounded)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if view.handNumber == 0 {
+                Text("\(context.name(view.hostID)) deals when everyone is ready")
+                    .font(.headline)
+                    .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }

@@ -121,6 +121,8 @@ extension HoldEm {
         public var eliminatedInHand: Int?
         /// Sat out because their phone stopped responding; they can send `.sitIn` to rejoin from the next hand.
         public var isSittingOut: Bool
+        /// Rebuys this player has left (nil when the table has none).
+        public var rebuysLeft: Int? = nil
         public var id: PlayerID { playerID }
     }
 

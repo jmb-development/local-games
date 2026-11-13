@@ -204,10 +204,10 @@ public struct BettingTable: Codable, Sendable, Hashable {
 
     // MARK: Hand lifecycle
 
-    /// Starts a hand: moves the button, posts blinds and picks the first actor. Returns false (changing nothing)
-    /// when fewer than two seats can play.
+    /// Starts a hand: moves the button, posts antes (dead money: in the pot, but not part of anyone's bet) and
+    /// blinds, and picks the first actor. Returns false (changing nothing) when fewer than two seats can play.
     @discardableResult
-    public mutating func startHand(blinds: BlindLevel) -> Bool {
+    public mutating func startHand(blinds: BlindLevel, ante: Int = 0) -> Bool {
         let players = playable
         guard players.count >= 2 else { return false }
         self.blinds = blinds
@@ -233,6 +233,15 @@ public struct BettingTable: Codable, Sendable, Hashable {
         bigBlindSeat = bb
         street = 0
         currentBet = 0
+        if ante > 0 {
+            for seat in players {
+                let paid = max(0, min(ante, seats[seat].chips))
+                seats[seat].chips -= paid
+                seats[seat].committed += paid
+                if seats[seat].chips == 0 { seats[seat].status = .allIn }
+                seats[seat].lastAction = "Ante \(paid)"
+            }
+        }
         post(sb, blinds.small, label: "Small blind")
         post(bb, blinds.big, label: "Big blind")
         currentBet = blinds.big

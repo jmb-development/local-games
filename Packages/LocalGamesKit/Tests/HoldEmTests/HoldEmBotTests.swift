@@ -207,8 +207,8 @@ final class HoldEmBotTests: XCTestCase {
     @MainActor func testBotsSurvivePlayersLeaving() async throws {
         for seed in [UInt64(21), 22] {
             let arena = BotArena<HoldEm>(skills: [.medium, .expert, .easy, .hard], seed: seed)
-            // An all-bot table deals its first hand after firstDealDelayVsBots (3 s), not 8 s; the leave times
-            // keep the same distance from that first deal as before (22 s and 69 s in).
+            // An all-bot table deals its first hand after firstDealDelayVsBots (5 s), not 8 s; the first leave
+            // comes during the first hand, the second a few hands later.
             arena.advance(by: 25)                                 // first hand under way
             arena.playerLeft(arena.ids[2])
             arena.advance(by: 47)

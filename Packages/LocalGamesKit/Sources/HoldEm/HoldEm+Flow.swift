@@ -15,15 +15,16 @@ extension HoldEm {
     static func startHand(_ state: inout State) -> [GameEffect] {
         var effects: [GameEffect] = []
         let next = state.handNumber + 1
-        let blinds = BlindLevel.forHand(next)
+        let blinds = state.settings.blinds(forHand: next)
+        let ante = state.settings.ante(forHand: next)
         var table = state.table
-        guard table.startHand(blinds: blinds) else {
+        guard table.startHand(blinds: blinds, ante: ante) else {
             state.isOver = true
             state.phase = .gameOver
             return []
         }
         if next > 1 && blinds != state.table.blinds {
-            effects.append(.announce("Blinds are up: \(blinds.small)/\(blinds.big)"))
+            effects.append(.announce("Blinds are up: \(blinds.small)/\(blinds.big)" + (ante > 0 ? ", ante \(ante)" : "")))
         }
         state.table = table
         state.handNumber = next
@@ -189,12 +190,16 @@ extension HoldEm {
         return turnEffects(&state)
     }
 
-    /// Starts the actor's clock. (The view's `TurnBanner` already taps the phone whose turn it becomes, so no
-    /// extra haptic here.)
+    /// Starts the actor's clock, unless the table plays without one. (The view's turn line already taps the phone
+    /// whose turn it becomes, so no extra haptic here.)
     static func turnEffects(_ state: inout State) -> [GameEffect] {
         guard state.table.actor != nil, state.phase.isBetting, state.boardPositions.count == state.board.count else { return [] }
+        guard state.settings.hasClock else {
+            state.timer = nil
+            return []
+        }
         state.timer = .actionClock(count: state.actionCount)
-        return [.scheduleTick(after: actionClock)]
+        return [.scheduleTick(after: actionClock(state))]
     }
 
     /// The actor ran out of time: check if that is free, otherwise fold.
@@ -250,7 +255,7 @@ extension HoldEm {
         refreshWorkDeck(&state)
         state.boardPositions += requested
         state.phase = phase
-        state.headline = state.runOut ? "All in! Dealing the \(phase.title.lowercased())…" : "Dealing the \(phase.title.lowercased())…"
+        state.headline = state.runOut ? "All in. Dealing the \(phase.title.lowercased())…" : "Dealing the \(phase.title.lowercased())…"
         return [scheduleStall(&state)] + advance(&state)
     }
 
@@ -306,7 +311,7 @@ extension HoldEm {
         state.deck = deck
         refreshWorkDeck(&state)
         state.phase = .showdown
-        state.headline = "Showdown! Revealing hands…"
+        state.headline = "Showdown. Revealing hands…"
         return [scheduleStall(&state)] + advance(&state)
     }
 
@@ -441,13 +446,13 @@ extension HoldEm {
         state.handPlayers = []
         state.holePositions = [:]
         state.acked = []
-        var effects = recordEliminations(&state)
+        var effects = recordEliminations(&state, allowRebuys: !state.lastHandCalled)
         let satOut = sittingOut(state)
         if state.table.playable.count + satOut.count <= 1 {
             state.isOver = true
             state.phase = .gameOver
             state.timer = nil
-            if let w = state.table.playable.first { state.headline = "\(name(state, state.table.seats[w].id)) wins the tournament!" }
+            if let w = state.table.playable.first { state.headline = "\(name(state, state.table.seats[w].id)) wins the tournament" }
             return effects
         }
         if state.lastHandCalled {
@@ -478,9 +483,25 @@ extension HoldEm {
         state.table.seats.filter { $0.isGone && $0.chips > 0 && !state.departed.contains($0.id) }.map(\.id)
     }
 
-    /// Knocks out empty stacks after a hand and remembers when.
-    static func recordEliminations(_ state: inout State) -> [GameEffect] {
+    /// Knocks out empty stacks after a hand and remembers when. With rebuys on, a player who lost every chip and
+    /// has a rebuy left buys back in for the starting stack instead (automatically: nobody has to tap anything,
+    /// and computer players rebuy the same way).
+    static func recordEliminations(_ state: inout State, allowRebuys: Bool = false) -> [GameEffect] {
         var effects: [GameEffect] = []
+        if allowRebuys && state.settings.rebuys > 0 {
+            for i in state.table.seats.indices {
+                let seat = state.table.seats[i]
+                guard seat.chips == 0, seat.committed == 0, seat.status != .out, !seat.isGone,
+                      !state.departed.contains(seat.id) else { continue }
+                let used = state.rebuysUsed[seat.id, default: 0]
+                guard used < state.settings.rebuys else { continue }
+                state.rebuysUsed[seat.id] = used + 1
+                state.table.seats[i].chips = state.settings.startingChips
+                let left = state.settings.rebuys - used - 1
+                effects.append(.announce("\(name(state, seat.id)) rebuys for \(TableSettings.formatted(state.settings.startingChips)) chips"
+                                         + (left == 0 ? " (last rebuy)" : "")))
+            }
+        }
         for seat in state.table.finishHand() {
             let id = state.table.seats[seat].id
             state.eliminatedInHand[id] = state.handNumber
