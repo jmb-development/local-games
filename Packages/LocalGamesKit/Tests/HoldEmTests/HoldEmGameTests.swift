@@ -143,7 +143,7 @@ final class HoldEmGameTests: XCTestCase {
             XCTAssertEqual(result.standings.first?.score, 1000 * players)
             XCTAssertEqual(result.scoreUnit.format(1000 * players), "\(1000 * players) chips")
             XCTAssertTrue(result.standings.dropFirst().allSatisfy { $0.detail?.hasPrefix("Knocked out in hand ") == true })
-            XCTAssertEqual(result.headline, "\(sim.players.first { $0.id == winner }!.name) wins the tournament!")
+            XCTAssertEqual(result.headline, "\(sim.players.first { $0.id == winner }!.name) wins the tournament")
             XCTAssertEqual(Set(result.standings.map(\.rank)).count, players, "elimination order ranks everyone")
         }
     }

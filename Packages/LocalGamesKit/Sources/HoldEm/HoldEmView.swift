@@ -14,10 +14,12 @@ import SwiftUI
 import Cards
 import MentalPoker
 
-/// The poker table: header (hand, blinds, whose turn, what just happened, fairness badge), the felt with every
-/// opponent and the board, and docked at the bottom (a safe-area inset, so the table reflows above it) my hand row
-/// and the betting controls. Nothing is drawn over the table: results, raise sizing and the computer's "thinking"
-/// all live in fixed slots, so community cards and hole cards are always visible.
+/// The poker table, in the portrait template (`GameScaffold`): header on top (hand, blinds, whose turn, what just
+/// happened, fairness badge), the cloth on the kitchen table in the middle with every opponent and the board, and
+/// docked at the bottom (a safe-area inset, so the table reflows above it) my hand row and the betting controls.
+/// Nothing is drawn over the table: results, raise sizing and the computer's "thinking" all live in fixed slots, so
+/// community cards and hole cards are always visible. The host sets the table up (`TableSettingsSheet`) before
+/// the first hand; everyone can read the settings from the menu.
 /// Rejected actions and announcements are shown as toasts by the session, so this view never shows `lastError`.
 struct HoldEmTableView: View {
     @Bindable var context: GameViewContext<HoldEm>
@@ -26,6 +28,7 @@ struct HoldEmTableView: View {
     @State private var showingHistory = false
     @State private var showingHelp = false
     @State private var confirmingEnd = false
+    @State private var showingSettings = false
     /// This phone's own audit of each finished hand, by hand id.
     @State private var audits: [String: HoldEm.VerificationStatus] = [:]
     /// When the current timed phase began on this phone (drives the countdown ring).
@@ -40,17 +43,19 @@ struct HoldEmTableView: View {
         GameScaffold {
             HoldEmHeader(context: context, badge: lastHandBadge,
                          onHistory: { showingHistory = true }, onHelp: { showingHelp = true },
-                         onEndGame: { confirmingEnd = true })
+                         onSettings: openSettings, onEndGame: { confirmingEnd = true })
         } table: {
-            PokerTableView(view: view, players: context.players, me: context.me)
+            PokerTableView(view: view, players: context.players, me: context.me, isHost: context.isHost,
+                           onSettings: openSettings)
                 .padding(.horizontal, 6)
-                .padding(.bottom, 4)
+                .padding(.bottom, 6)
         } hand: {
             VStack(spacing: 8) {
                 MyHandRow(context: context, cards: myHole, highlight: winningCards, showsResult: showsResult)
-                HoldEmActionBar(context: context, timerStart: timerStart)
+                HoldEmActionBar(context: context, timerStart: timerStart, onSettings: openSettings)
             }
         }
+        .background { AppBackground() }
         .overlay(alignment: .top) {
             // Kept to the header band, so the celebration never covers the board or the gold winning cards.
             if let record = showdownRecord, record.lines.contains(where: { $0.playerID == context.me && $0.won > 0 }) {
@@ -79,12 +84,33 @@ struct HoldEmTableView: View {
             HandHistorySheet(history: view.history, audits: audits, players: context.players)
         }
         .sheet(isPresented: $showingHelp) { MentalPokerHelpSheet() }
+        .sheet(isPresented: $showingSettings) {
+            TableSettingsSheet(settings: view.tableSettings, editable: canEditSettings) { [context] settings in
+                context.send(.configure(settings))
+            }
+        }
+        .onChange(of: view.handNumber) { _, hand in
+            // The first hand was dealt while the host had the sheet open: it is read-only from now on.
+            if hand > 0 && showingSettings && context.isHost { showingSettings = false }
+        }
         .confirmationDialog("End the tournament now?", isPresented: $confirmingEnd, titleVisibility: .visible) {
             Button("End and rank by chips", role: .destructive) { context.send(.endGame) }
             Button("Keep playing", role: .cancel) {}
         } message: {
             Text("Bets in the current hand go back to their owners. The biggest stack wins.")
         }
+    }
+
+    /// The host may still change the settings: nothing has been dealt yet.
+    private var canEditSettings: Bool {
+        context.isHost && view.phase == .waiting && view.handNumber == 0 && !view.isOver
+    }
+
+    /// Opens the settings. When the host opens them to edit, the first-hand countdown stops (sending the settings
+    /// as they are), so the first hand is never dealt in the middle of choosing.
+    private func openSettings() {
+        if canEditSettings && view.timer != nil { context.send(.configure(view.tableSettings)) }
+        showingSettings = true
     }
 
     /// The hand's result is on the table (winning hand highlighted, winnings moving to the winners).

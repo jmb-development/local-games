@@ -13,14 +13,16 @@ struct ResultLineRow: View {
     var body: some View {
         HStack(spacing: 10) {
             PlayerAvatarView(player: player, size: 34, isHighlighted: line.won > 0)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: 34)
             VStack(alignment: .leading, spacing: 1) {
                 Text(isMe ? "You" : player.name)
                     .font(.subheadline.weight(.bold))
                     .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
                 if let hand = line.handName {
                     Text(hand)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(AppTheme.Ink.secondary)
                         .lineLimit(2)
                 }
             }
@@ -35,7 +37,7 @@ struct ResultLineRow: View {
                     .font(.headline.weight(.heavy))
                     .fontDesign(.rounded)
                     .monospacedDigit()
-                    .foregroundStyle(Color(paletteIndex: 2))
+                    .foregroundStyle(AppTheme.Accent.sage)
             }
         }
     }
@@ -59,10 +61,14 @@ struct HandHistorySheet: View {
                         ForEach(Array(history.reversed())) { record in
                             HistoryRow(record: record, status: audits[record.handID] ?? record.verification,
                                        players: players)
+                                .listRowBackground(AppTheme.Surface.card)
+                                .listRowSeparatorTint(AppTheme.Line.hairline)
                         }
                     }
+                    .scrollContentBackground(.hidden)
                 }
             }
+            .background(AppTheme.Surface.base)
             .navigationTitle("Last hands")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -87,15 +93,17 @@ private struct HistoryRow: View {
                 Text("Hand \(record.handNumber)")
                     .font(.headline)
                     .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
                 Spacer()
                 Label(badge.text, systemImage: badge.symbol)
                     .font(.caption.weight(.bold))
                     .lineLimit(1)
-                    .foregroundStyle(badge.isGood == true ? Color(paletteIndex: 2)
-                                     : badge.isGood == false ? Color(paletteIndex: 0) : Color.secondary)
+                    .foregroundStyle(badge.isGood == true ? AppTheme.Accent.sage
+                                     : badge.isGood == false ? AppTheme.Accent.tomato : AppTheme.Ink.secondary)
             }
             Text(record.summary)
                 .font(.subheadline)
+                .foregroundStyle(AppTheme.Ink.primary)
             if !record.board.isEmpty {
                 HStack(spacing: 3) {
                     ForEach(record.board, id: \.self) { CardView(card: $0, size: .small) }
@@ -133,9 +141,12 @@ struct MentalPokerHelpSheet: View {
                     Text("Before the shuffle each phone commits to its keys with a fingerprint it cannot change later. When the hand is over every phone publishes all its keys, and every phone replays the whole shuffle and deal to check that nobody swapped, marked or faked a card. That's the green shield at the top after each hand (a red one names whoever cheated; tap it to see the last hands). (The published keys also let a phone work out the cards that were folded that hand.)")
                 }
                 .font(.body)
-                .fontDesign(.rounded)
-                .padding(20)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .padding(AppTheme.Spacing.l)
+                .cardSurface()
+                .padding(AppTheme.Spacing.gutter)
             }
+            .background(AppTheme.Surface.base)
             .navigationTitle("A deck nobody controls")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

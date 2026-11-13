@@ -259,6 +259,9 @@ public enum HoldEmPresentation {
         public var boardCardWidth: Double
         /// Top of the felt (the seats sit on its rim).
         public var feltTop: Double
+        /// All the room between the opponents' bets and my bet lane (the board sits in the middle of it). The
+        /// table-settings card uses it before the first hand.
+        public var boardArea: Box
 
         /// The area a seat may draw in, including its action badge above the top edge.
         public func seatBox(_ index: Int) -> Box? {
@@ -323,9 +326,34 @@ public enum HoldEmPresentation {
             guard let c else { continue }
             bets[i] = Point(x: c.x + (boardCenter.x - c.x) * 0.15, y: c.y + seatHeight / 2 + chipLane / 2)
         }
+        let areaHeight = max(available, boardHeight(cardWidth: cardWidth))
         return TableLayout(seatWidth: seatWidth, seatHeight: seatHeight, seatCenters: centers, betPoints: bets,
                            boardCenter: boardCenter, boardCardWidth: cardWidth,
-                           feltTop: others.isEmpty ? 4 : top + seatHeight * 0.45)
+                           feltTop: others.isEmpty ? 4 : top + seatHeight * 0.45,
+                           boardArea: Box(center: boardCenter, width: max(0, width - 24), height: areaHeight))
+    }
+
+    // MARK: Chips
+
+    /// Chip values, largest first. Each has its own glaze on the table (`HoldEmLook.chipGlaze`).
+    public static let chipValues = [1000, 100, 25, 5, 1]
+
+    /// The chips drawn for `amount`, bottom to top: the stack grows with the amount (1 chip under 16, up to
+    /// 5 from about 1,000), and each chip takes the value of the next coin in the amount's change, largest at the
+    /// bottom, so bigger amounts show the more valuable glazes. Empty for nothing.
+    public static func chipStack(_ amount: Int) -> [Int] {
+        guard amount > 0 else { return [] }
+        let count = min(5, max(1, Int((log(Double(amount)) / log(4)).rounded(.down))))
+        var change: [Int] = []
+        var left = amount
+        for value in chipValues {
+            while left >= value && change.count < 64 {
+                change.append(value)
+                left -= value
+            }
+        }
+        if change.isEmpty { change = [1] }
+        return (0..<count).map { change[min($0, change.count - 1)] }
     }
 
     /// The verification badge for a hand: text, SF Symbol and whether it is good news.
