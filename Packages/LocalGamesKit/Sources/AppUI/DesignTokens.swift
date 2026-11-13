@@ -221,6 +221,22 @@ public enum KitchenPalette {
     public static let tableBounce = HexColor(0x8A6A4E)
     /// What outdoor Racing skies are warmed toward (by 10%).
     public static let skyWarmth = HexColor(0xFFE0B8)
+
+    // MARK: The room (`KitchenRoom`)
+
+    /// Painted wall cabinets: a muted sage, quieter than any player colour.
+    public static let cabinet = HexColor(0xB7C2A8)
+    /// Cream painted cabinets (the alternative).
+    public static let cabinetCream = HexColor(0xEFE6D5)
+    /// Plastered wall above the backsplash.
+    public static let plaster = HexColor(0xF1E4CF)
+    /// Backsplash tile grout.
+    public static let grout = HexColor(0xD9C7AE)
+    /// Pale stone worktop and its darker fleck.
+    public static let stone = HexColor(0xE7E0D4)
+    public static let stoneFleck = HexColor(0xB4A896)
+    /// The sky seen through the window: a pale warm duck-egg.
+    public static let windowSky = HexColor(0xDDEBE6)
 }
 
 /// One side of a two-team game: colours plus the non-colour cue that tells the teams apart.

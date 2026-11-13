@@ -466,13 +466,27 @@ public enum KitchenProps {
         return root
     }
 
-    /// A soft contact shadow of `radius` (scene units) lying just above y = 0. Put one under every moving hero and
-    /// scale it by `contactShadowScale(height:unit:)` as the hero leaves the table.
-    public static func contactShadow(radius: Float) -> Entity {
-        let e = model(.generatePlane(width: radius * 2, depth: radius * 2), KitchenMaterial.contactShadow(), name: "contactShadow")
+    /// A soft contact shadow of `radius` (scene units) lying just above y = 0: a round, warm-brown, see-through
+    /// pool that fades out well inside its rim (never a hard dark disc). `opacity` nil uses the graphics tier's
+    /// strength (stronger on low phones, which have no cast shadows). Put one under every moving hero and call
+    /// `settleContactShadow(_:height:unit:)` as the hero leaves the table. Make `radius` about 1.3-1.5 x the
+    /// hero's footprint radius: the visible pool is smaller than the plane.
+    public static func contactShadow(radius: Float, opacity: Float? = nil) -> Entity {
+        let e = model(.generatePlane(width: radius * 2, depth: radius * 2), KitchenMaterial.contactShadow(strength: opacity),
+                      name: "contactShadow")
         e.position.y = radius * 0.01
         castsShadows(e, false)
         return e
+    }
+
+    /// Shrinks and fades a contact shadow for a hero `height` scene units above the table (scale
+    /// `contactShadowScale`, opacity its square), keeping its x / z scale ratio as 1. Cheap; call it per frame.
+    ///
+    ///     KitchenProps.settleContactShadow(ballShadow, height: ballY, unit: 1)
+    public static func settleContactShadow(_ shadow: Entity, height: Float, unit: Float) {
+        let s = contactShadowScale(height: height, unit: unit)
+        shadow.scale = [s, 1, s]
+        shadow.components.set(OpacityComponent(opacity: s * s))
     }
 
     /// Contact-shadow scale for a hero `height` scene units above the table: 1 / (1 + height_cm x 0.02).
@@ -547,9 +561,10 @@ public enum KitchenProps {
 
     // MARK: Private
 
-    private static func prototype(_ name: String, _ unit: Float, _ tint: HexColor, castsShadow: Bool = false,
-                                  build: () -> Entity) -> Entity {
-        let key = "\(name)-\(unit)-\(tint.rgb)-\(KitchenMaterial.lite)"
+    /// Builds a prop once per (name, unit, tint, material quality, graphics tier) and hands out clones.
+    static func prototype(_ name: String, _ unit: Float, _ tint: HexColor, castsShadow: Bool = false,
+                          build: () -> Entity) -> Entity {
+        let key = "\(name)-\(unit)-\(tint.rgb)-\(KitchenMaterial.quality.rawValue)-\(GraphicsSettings.tier.rawValue)"
         if let proto = prototypes[key] { return proto.clone(recursive: true) }
         let proto = build()
         proto.name = proto.name.isEmpty ? name : proto.name
@@ -558,9 +573,9 @@ public enum KitchenProps {
         return proto.clone(recursive: true)
     }
 
-    private static func cm(_ profile: [SIMD2<Float>], _ unit: Float) -> [SIMD2<Float>] { profile.map { $0 * unit } }
+    static func cm(_ profile: [SIMD2<Float>], _ unit: Float) -> [SIMD2<Float>] { profile.map { $0 * unit } }
 
-    private static func box(_ size: SIMD3<Float>, at position: SIMD3<Float>, _ unit: Float, _ material: any RealityKit.Material,
+    static func box(_ size: SIMD3<Float>, at position: SIMD3<Float>, _ unit: Float, _ material: any RealityKit.Material,
                             corner: Float = 0) -> ModelEntity {
         let s = size * unit
         let e = model(.generateBox(width: s.x, height: s.y, depth: s.z, cornerRadius: corner * unit), material)
@@ -568,7 +583,7 @@ public enum KitchenProps {
         return e
     }
 
-    private static func cylinder(radius: Float, height: Float, at position: SIMD3<Float>, _ unit: Float,
+    static func cylinder(radius: Float, height: Float, at position: SIMD3<Float>, _ unit: Float,
                                  _ material: any RealityKit.Material) -> ModelEntity {
         let e = model(.generateCylinder(height: height * unit, radius: radius * unit), material)
         e.position = position * unit

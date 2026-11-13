@@ -40,57 +40,99 @@ struct SessionContainerView: View {
         .onChange(of: session.phase) { _, phase in
             if let runtime = phase.runtime { model.remember(runtime.players) }
         }
-        .animation(AppTheme.Motion.screen, value: session.phase.kind)
-        .animation(AppTheme.Motion.screen, value: active.client?.isReconnecting)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: session.phase.kind)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isJoining)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion),
+                   value: active.client?.isReconnecting)
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// A client whose radio connected but whom the host hasn't welcomed yet.
+    private var isJoining: Bool {
+        guard case .lobby = session.phase, let client = active.client else { return false }
+        return !client.hasJoined
+    }
+
+    /// Shell screens rise 12 pt into place as they fade in and simply fade out (Motion: entrances); a running game
+    /// only cross-fades, so a 3D scene never slides. Reduce Motion: fades only.
+    private var screenTransition: AnyTransition {
+        reduceMotion ? .opacity
+            : .asymmetric(insertion: .opacity.combined(with: .offset(y: AppTheme.Motion.entranceRise)), removal: .opacity)
     }
 
     @ViewBuilder
     private var content: some View {
         switch session.phase {
         case .lobby:
-            if let client = active.client, !client.hasJoined {
-                JoiningView(hostName: hostName) { model.leaveSession() }
+            if isJoining {
+                JoiningView(hostName: hostName, isOnSharePlay: model.isOnSharePlay) { model.leaveSession() }
+                    .transition(.opacity)
             } else {
                 LobbyView(model: model, session: session)
+                    .transition(screenTransition)
             }
         case .starting:
-            StartingView(game: session.selectedGame)
+            StartingView(game: session.selectedGame, players: session.lobby.players)
+                .transition(.opacity)
         case let .playing(game, runtime):
             GameContainerView(model: model, session: session, game: game, runtime: runtime)
+                .transition(.opacity)
         case let .gameOver(game, result):
             GameOverView(model: model, session: session, game: game, result: result)
+                .transition(screenTransition)
         case .disconnected:
             DisconnectedView(ending: SessionEnding(reason: active.client?.endReason, message: session.connectionError,
                                                    hostName: hostName, isOnSharePlay: model.isOnSharePlay)) {
                 model.closeSession()
             }
+            .transition(screenTransition)
         }
     }
 }
 
-/// Waiting for the host's welcome after the radio connected.
+/// Waiting for the host's welcome after the link connected: what a friend sees between tapping Join (in FaceTime or
+/// in the list) and the lobby. On a call it says so with the SharePlay symbol instead of the nearby radar, and
+/// promises the next step in plain words.
 private struct JoiningView: View {
     let hostName: String?
+    let isOnSharePlay: Bool
     let onCancel: () -> Void
 
     var body: some View {
+        // Scrolls only when large text makes it taller than the screen.
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView { content }.scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { AppBackground() }
+    }
+
+    private var content: some View {
         VStack(spacing: AppTheme.Spacing.l) {
-            RadarView()
+            RadarView(systemImage: isOnSharePlay ? "shareplay" : "antenna.radiowaves.left.and.right",
+                      tint: isOnSharePlay ? AppTheme.Accent.sage : AppTheme.Accent.terracotta)
             VStack(spacing: AppTheme.Spacing.xs) {
+                if isOnSharePlay {
+                    Text("On your FaceTime call").textRole(.eyebrow)
+                }
                 Text(title)
                     .textRole(.display)
                     .foregroundStyle(AppTheme.Ink.primary)
                     .multilineTextAlignment(.center)
-                Text("The lobby opens as soon as you're in.")
+                    .accessibilityAddTraits(.isHeader)
+                Text(isOnSharePlay ? "The lobby opens in a moment. Stay on the call."
+                                   : "The lobby opens as soon as you're in.")
                     .textRole(.secondary)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Button("Cancel", action: onCancel)
                 .buttonStyle(.capsuleSecondary)
         }
         .padding(AppTheme.Spacing.xl)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { AppBackground() }
+        .setDownEntrance()
     }
 
     private var title: String {
@@ -148,20 +190,43 @@ private struct ReconnectingOverlay: View {
     }
 }
 
-/// Between the host's "start" and the first views.
+/// Between the host's "start" and the first views: the game's saucer on its board, the serif "Starting …" line and
+/// everyone's avatar set down in a row one after another, so the moment reads as "we're all sitting down to play".
 private struct StartingView: View {
     let game: AnyGame?
+    let players: [PlayerInfo]
 
     var body: some View {
-        VStack(spacing: AppTheme.Spacing.m) {
+        VStack(spacing: AppTheme.Spacing.l) {
             SaucerTile(systemImage: game?.info.symbol ?? "gamecontroller.fill",
-                       tint: game.map { AppTheme.color(for: $0.info) } ?? AppTheme.accent, size: 112)
+                       tint: game.map { AppTheme.color(for: $0.info) } ?? AppTheme.accent, size: 96)
+                .contactShadow(width: 96)
+                .frame(width: 220, height: 148)
+                .background { WoodBoard(seed: game?.info.boardSeed ?? 11, cornerRadius: AppTheme.Radius.card) }
+                .elevation(.resting)
+                .setDownEntrance()
             Text("Starting \(game?.info.title ?? "the game")\u{2026}")
                 .textRole(.display)
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
-            ProgressView()
-                .tint(AppTheme.Ink.secondary)
+                .setDownEntrance(index: 1)
+            if players.count > 1 {
+                // Up to eight 40 pt avatars; a tighter overlap keeps eight inside a 375 pt screen.
+                HStack(spacing: players.count > 5 ? -6 : AppTheme.Spacing.xs) {
+                    ForEach(Array(players.enumerated()), id: \.element.id) { index, player in
+                        PlayerAvatarView(player: player, size: 40)
+                            .playerMark(colorIndex: player.colorIndex, avatarSize: 40)
+                            .padding(2)
+                            .background(AppTheme.Surface.base, in: .circle)
+                            .setDownEntrance(index: index + 2)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("\(players.count) players"))
+            } else {
+                ProgressView()
+                    .tint(AppTheme.Ink.secondary)
+            }
         }
         .padding(AppTheme.Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -182,7 +247,7 @@ struct SessionEnding: Equatable {
         let host = hostName ?? "the host"
         switch reason ?? message.map(ClientSession.EndReason.other) {
         case .hostEnded:
-            self.init(title: "\(host) ended the game", symbol: "house.fill", subtitle: "Thanks for playing!")
+            self.init(title: "\(host) ended the game", symbol: "house.fill", subtitle: "Thanks for playing.")
         case .removed:
             self.init(title: "You were removed from the game", symbol: "person.fill.xmark",
                       subtitle: "You can still play something else from home.")
@@ -200,7 +265,7 @@ struct SessionEnding: Equatable {
         case let .other(text):
             self.init(title: text, symbol: "exclamationmark.circle", subtitle: "Go back home to try again.")
         case nil:
-            self.init(title: "Thanks for playing!", symbol: "house.fill", subtitle: nil)
+            self.init(title: "Thanks for playing", symbol: "house.fill", subtitle: nil)
         }
     }
 

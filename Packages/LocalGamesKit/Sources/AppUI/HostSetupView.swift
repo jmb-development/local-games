@@ -67,6 +67,12 @@ struct HostSetupView: View {
                 }
                 .padding(.vertical, AppTheme.Spacing.xxs)
                 .creamListRow()
+                if isInCall {
+                    // Both phones need KTG: the share is right where the host is telling people how to join.
+                    InviteShareButton(title: "Send KTG to someone on the call")
+                        .padding(.vertical, AppTheme.Spacing.xxs)
+                        .creamListRow()
+                }
                 if !isInCall {
                     Label("Keep phones close with Wi-Fi or Bluetooth on. No internet needed.", systemImage: "wave.3.right")
                         .creamListRow()

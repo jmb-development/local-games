@@ -14,6 +14,11 @@ import UIKit
 /// camera's left at 45 degrees up, so shadows fall right and away from the viewer.
 ///
 /// 3D scenes never switch to dark mode; only the SwiftUI chrome does.
+///
+/// The rig follows the graphics tier (`GraphicsSettings.profile`): the high tier adds a soft warm rim light from
+/// behind the table (no shadows) and the longest shadow range; the standard tier keeps key shadows over a shorter
+/// range; the low tier drops cast shadows and the image-based light (contact shadows then do the grounding, and
+/// are drawn stronger).
 @MainActor
 public enum KitchenLighting {
     /// Key light colour, intensity (lux), azimuth to camera-left and elevation (degrees).
@@ -30,6 +35,11 @@ public enum KitchenLighting {
     public static let fillElevation: Float = 22
     /// Image-based light intensity exponent.
     public static let iblExponent: Float = 0.3
+    /// Rim light intensity (high tier only), elevation (degrees) and how far (degrees) it sits round from
+    /// straight behind the table, toward camera-right, so it rims the side the key leaves in shade.
+    public static let rimIntensity: Float = 650
+    public static let rimElevation: Float = 28
+    public static let rimOffset: Float = 30
 
     /// Set false to skip the generated image-based light (key + fill only, fill raised to 1300, ceramic roughness
     /// 0.45). The IBL initialisers are new; verify on device before relying on them.
@@ -42,6 +52,8 @@ public enum KitchenLighting {
         public let key: DirectionalLight
         /// The cool fill light (no shadows).
         public let fill: DirectionalLight
+        /// The warm rim light from behind the table (no shadows), or nil below the high tier.
+        public let rim: DirectionalLight?
         /// The entity carrying `ImageBasedLightComponent`, or nil without IBL.
         public let environment: Entity?
         /// Where the lights aim.
@@ -49,9 +61,11 @@ public enum KitchenLighting {
         /// Scene size used for shadow range and light placement.
         public let span: Float
 
-        init(key: DirectionalLight, fill: DirectionalLight, environment: Entity?, focus: SIMD3<Float>, span: Float) {
+        init(key: DirectionalLight, fill: DirectionalLight, rim: DirectionalLight? = nil, environment: Entity?,
+             focus: SIMD3<Float>, span: Float) {
             self.key = key
             self.fill = fill
+            self.rim = rim
             self.environment = environment
             self.focus = focus
             self.span = span
@@ -63,6 +77,10 @@ public enum KitchenLighting {
                                   elevation: KitchenLighting.keyElevation, focus: focus, distance: span)
             KitchenLighting.place(fill, yaw: cameraYaw - KitchenLighting.radians(KitchenLighting.keyAzimuth) + .pi,
                                   elevation: KitchenLighting.fillElevation, focus: focus, distance: span)
+            if let rim {
+                KitchenLighting.place(rim, yaw: cameraYaw + .pi + KitchenLighting.radians(KitchenLighting.rimOffset),
+                                      elevation: KitchenLighting.rimElevation, focus: focus, distance: span)
+            }
         }
 
         /// Makes `entity`'s hierarchy receive the image-based light (no-op without IBL). `install` already does
@@ -77,15 +95,20 @@ public enum KitchenLighting {
     /// - Parameters:
     ///   - unit: the size of 1 cm in this scene (Spoon Ball about 0.01, Racing / Kickabout about 1).
     ///   - focus: the point the lights aim at (the middle of the table).
-    ///   - span: about the size of the play area in scene units (shadow range is `span * 1.3`).
+    ///   - span: about the size of the play area in scene units (shadow range is `span * 1.3` on the high tier,
+    ///     `span * 1.1` on standard; none on low).
     ///   - cameraYaw: the camera's horizontal direction from `focus` (radians).
     @discardableResult
     public static func install(on root: Entity, unit: Float, focus: SIMD3<Float>, span: Float, cameraYaw: Float) -> Rig {
+        let profile = GraphicsSettings.profile
         let key = DirectionalLight()
         key.name = "KitchenKeyLight"
         key.light.color = KitchenPalette.keyLight.uiColor
         key.light.intensity = keyIntensity
-        key.shadow = DirectionalLightComponent.Shadow(maximumDistance: max(span * 1.3, unit * 10), depthBias: 1.5)
+        if profile.castsKeyShadows {
+            key.shadow = DirectionalLightComponent.Shadow(maximumDistance: max(span * profile.shadowRange, unit * 10),
+                                                          depthBias: 1.5)
+        }
         root.addChild(key)
 
         let fill = DirectionalLight()
@@ -94,8 +117,18 @@ public enum KitchenLighting {
         fill.light.intensity = fillIntensity
         root.addChild(fill)
 
+        var rim: DirectionalLight?
+        if profile.rimLight {
+            let light = DirectionalLight()
+            light.name = "KitchenRimLight"
+            light.light.color = KitchenPalette.window.uiColor
+            light.light.intensity = rimIntensity
+            root.addChild(light)
+            rim = light
+        }
+
         var environment: Entity?
-        if usesImageBasedLight, let resource = environmentResource(cameraYaw: cameraYaw) {
+        if usesImageBasedLight, profile.imageBasedLight, let resource = environmentResource(cameraYaw: cameraYaw) {
             let ibl = Entity()
             ibl.name = "KitchenEnvironment"
             ibl.components.set(ImageBasedLightComponent(source: .single(resource), intensityExponent: iblExponent))
@@ -109,7 +142,7 @@ public enum KitchenLighting {
             }
         }
 
-        let rig = Rig(key: key, fill: fill, environment: environment, focus: focus, span: max(span, unit))
+        let rig = Rig(key: key, fill: fill, rim: rim, environment: environment, focus: focus, span: max(span, unit))
         rig.aim(cameraYaw: cameraYaw)
         return rig
     }

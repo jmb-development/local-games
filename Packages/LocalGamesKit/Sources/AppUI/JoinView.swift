@@ -305,9 +305,11 @@ private struct HostRow: View {
     }
 }
 
-/// Expanding rings around an antenna while searching: terracotta hairline rings spreading from a cream saucer.
-/// Still under Reduce Motion.
+/// Expanding rings around a symbol while searching or joining: hairline rings in `tint` spreading from a cream
+/// saucer (an antenna in terracotta nearby, SharePlay in sage on a call). Still under Reduce Motion.
 struct RadarView: View {
+    var systemImage = "antenna.radiowaves.left.and.right"
+    var tint: Color = AppTheme.Accent.terracotta
     @State private var expanding = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -316,7 +318,7 @@ struct RadarView: View {
             if !reduceMotion {
                 ForEach(0..<3, id: \.self) { i in
                     Circle()
-                        .stroke(AppTheme.Accent.terracotta.opacity(0.45), lineWidth: 2)
+                        .stroke(tint.opacity(0.45), lineWidth: 2)
                         .scaleEffect(expanding ? 1 : 0.4)
                         .opacity(expanding ? 0 : 0.9)
                         .animation(Animation.easeOut(duration: 2.4).repeatForever(autoreverses: false)
@@ -327,9 +329,9 @@ struct RadarView: View {
                     .stroke(AppTheme.Line.hairline, lineWidth: 2)
                     .frame(width: 150, height: 150)
             }
-            Image(systemName: "antenna.radiowaves.left.and.right")
+            Image(systemName: systemImage)
                 .font(.system(size: 40, weight: .semibold))
-                .foregroundStyle(AppTheme.Accent.terracotta)
+                .foregroundStyle(tint)
                 .symbolEffect(.variableColor.iterative, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 96, height: 96)
                 .background(AppTheme.Surface.card, in: .circle)

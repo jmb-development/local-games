@@ -22,6 +22,7 @@ public enum KitchenMeshes {
         var positions: [SIMD3<Float>] = []
         var normals: [SIMD3<Float>] = []
         var uvs: [SIMD2<Float>] = []
+        var tangents: [SIMD3<Float>] = []
         positions.reserveCapacity(n * (segments + 1))
         for i in 0..<n {
             let t = profileTangent(profile, i)
@@ -34,6 +35,7 @@ public enum KitchenMeshes {
                 positions.append(SIMD3<Float>(profile[i].x * c, profile[i].y, profile[i].x * s))
                 normals.append(SIMD3<Float>(nn.x * c, nn.y, nn.x * s))
                 uvs.append(SIMD2<Float>(Float(j) / Float(segments), lengths[i] / total))
+                tangents.append(SIMD3<Float>(-s, 0, c))      // the direction u grows (around)
             }
         }
         let cols = segments + 1
@@ -46,7 +48,7 @@ public enum KitchenMeshes {
                 indices += [a, c, b, b, c, d]
             }
         }
-        return mesh(positions, normals, uvs, indices)
+        return mesh(positions, normals, uvs, indices, tangents: tangents)
     }
 
     /// A torus segment in the XY plane, centred on the origin, sweeping `sweep` radians centred on +X (a mug
@@ -57,6 +59,7 @@ public enum KitchenMeshes {
         var positions: [SIMD3<Float>] = []
         var normals: [SIMD3<Float>] = []
         var uvs: [SIMD2<Float>] = []
+        var tangents: [SIMD3<Float>] = []
         for i in 0...segments {
             let u = -sweep / 2 + sweep * Float(i) / Float(segments)
             let centre = SIMD3<Float>(major * cos(u), major * sin(u), 0)
@@ -66,6 +69,7 @@ public enum KitchenMeshes {
                 positions.append(centre + normal * minor)
                 normals.append(normal)
                 uvs.append(SIMD2<Float>(Float(i) / Float(segments), Float(k) / Float(sides)))
+                tangents.append(SIMD3<Float>(-sin(u), cos(u), 0))   // along the sweep
             }
         }
         let cols = sides + 1
@@ -78,7 +82,7 @@ public enum KitchenMeshes {
                 appendFacing(&indices, positions, normals, b, c, d)
             }
         }
-        return mesh(positions, normals, uvs, indices)
+        return mesh(positions, normals, uvs, indices, tangents: tangents)
     }
 
     /// A flat ring (or an arc from angle `from` to `to`) in the XZ plane facing up, visible from both sides.
@@ -114,6 +118,61 @@ public enum KitchenMeshes {
         }
     }
 
+    /// An upright rectangle facing +Z, centred on x = 0, from `bottom` to `top`, `width` wide. UVs are the local
+    /// position divided by `uvSize` (so a tiled material lines up across walls of any size). Nil for an empty
+    /// rectangle.
+    ///
+    ///     let wall = KitchenProps.model(KitchenMeshes.wallQuad(width: 600, bottom: 0, top: 220, uvSize: 30),
+    ///                                   KitchenMaterial.wallTiles())
+    public static func wallQuad(width: Float, bottom: Float, top: Float, uvSize: Float = 1) -> MeshResource? {
+        guard width > 0, top > bottom else { return nil }
+        let h = width / 2, k = max(uvSize, 1e-6)
+        let corners: [SIMD3<Float>] = [[-h, bottom, 0], [h, bottom, 0], [-h, top, 0], [h, top, 0]]
+        let uvs = corners.map { SIMD2<Float>($0.x / k, $0.y / k) }
+        return mesh(corners, Array(repeating: SIMD3<Float>(0, 0, 1), count: 4), uvs, [0, 1, 2, 1, 3, 2],
+                    tangents: Array(repeating: SIMD3<Float>(1, 0, 0), count: 4))
+    }
+
+    /// A flat rectangle facing up (+Y) at height `y`, from `min` to `max` in (x, z), UVs in world units divided by
+    /// `uvSize`.
+    public static func floorQuad(min: SIMD2<Float>, max: SIMD2<Float>, y: Float = 0, uvSize: Float = 1) -> MeshResource? {
+        guard max.x > min.x, max.y > min.y else { return nil }
+        let k = Swift.max(uvSize, 1e-6)
+        let corners: [SIMD3<Float>] = [[min.x, y, min.y], [max.x, y, min.y], [min.x, y, max.y], [max.x, y, max.y]]
+        let uvs = corners.map { SIMD2<Float>($0.x / k, -$0.z / k) }
+        return mesh(corners, Array(repeating: SIMD3<Float>(0, 1, 0), count: 4), uvs, [0, 2, 1, 1, 2, 3],
+                    tangents: Array(repeating: SIMD3<Float>(1, 0, 0), count: 4))
+    }
+
+    /// An open vertical cylinder (no caps) of `radius` from y = 0 to `height`, its front faces pointing inward
+    /// (seen from inside). UVs: u around, v = 0.5 at the foot rising to 1 at the top, for the symmetric
+    /// `KitchenTextures.hazeBand`.
+    public static func innerBand(radius: Float, height: Float, segments: Int = 48) -> MeshResource? {
+        guard radius > 0, height > 0, segments >= 3 else { return nil }
+        var positions: [SIMD3<Float>] = []
+        var normals: [SIMD3<Float>] = []
+        var uvs: [SIMD2<Float>] = []
+        var tangents: [SIMD3<Float>] = []
+        for j in 0...segments {
+            let a = Float(j) / Float(segments) * 2 * .pi
+            let c = cos(a), s = sin(a)
+            for (y, v) in [(Float(0), Float(0.5)), (height, Float(1))] {
+                positions.append(SIMD3<Float>(radius * c, y, radius * s))
+                normals.append(SIMD3<Float>(-c, 0, -s))
+                uvs.append(SIMD2<Float>(Float(j) / Float(segments), v))
+                tangents.append(SIMD3<Float>(-s, 0, c))
+            }
+        }
+        var indices: [UInt32] = []
+        for j in 0..<segments {
+            let a = UInt32(j * 2), b = a + 1, c = a + 2, d = a + 3
+            // a, c at the foot; b, d at the top. Keep the triangle whose winding faces the inward normal.
+            appendFacing(&indices, positions, normals, a, c, b)
+            appendFacing(&indices, positions, normals, b, c, d)
+        }
+        return mesh(positions, normals, uvs, indices, tangents: tangents)
+    }
+
     // MARK: Private
 
     private static func profileTangent(_ p: [SIMD2<Float>], _ i: Int) -> SIMD2<Float> {
@@ -133,13 +192,19 @@ public enum KitchenMeshes {
         indices += dot(face, vertex) >= 0 ? [a, b, c] : [a, c, b]
     }
 
+    /// Builds the mesh. `tangents` (the direction texture u grows, one per vertex) let generated normal maps
+    /// shade correctly; bitangents are derived as normal x tangent.
     private static func mesh(_ positions: [SIMD3<Float>], _ normals: [SIMD3<Float>], _ uvs: [SIMD2<Float>],
-                             _ indices: [UInt32]) -> MeshResource? {
+                             _ indices: [UInt32], tangents: [SIMD3<Float>]? = nil) -> MeshResource? {
         guard !positions.isEmpty, !indices.isEmpty else { return nil }
         var descriptor = MeshDescriptor()
         descriptor.positions = MeshBuffers.Positions(positions)
         descriptor.normals = MeshBuffers.Normals(normals)
         descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uvs)
+        if let tangents, tangents.count == positions.count {
+            descriptor.tangents = MeshBuffers.Tangents(tangents)
+            descriptor.bitangents = MeshBuffers.Tangents(zip(normals, tangents).map { simd_cross($0, $1) })
+        }
         descriptor.primitives = .triangles(indices)
         return try? MeshResource.generate(from: [descriptor])
     }

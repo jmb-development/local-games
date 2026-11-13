@@ -88,11 +88,32 @@ struct GameOverView: View {
         .task(id: rows.count) { await reveal(count: rows.count) }
     }
 
-    /// The serif result line on a cream card, with a butter rim when someone won.
+    /// The serif result line on a cream card, with a butter rim when someone won. Above it, the game's wooden
+    /// board: it holds the game's saucer while the standings land, then (as the last beat, after the winner's row)
+    /// the winner is set down on it with a small squash, ringed in butter. Ties put up to three winners there.
     private func headlineCard(roster: [PlayerInfo], rows: [StandingRow], hasWinner: Bool) -> some View {
         let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
-        return VStack(spacing: AppTheme.Spacing.s) {
-            SaucerTile(systemImage: game.info.symbol, tint: AppTheme.color(for: game.info), size: 64)
+        let winners = hasWinner ? Array(rows.filter(\.isWinner).prefix(3)) : []
+        let showWinners = !winners.isEmpty && revealed >= rows.count
+        return VStack(spacing: AppTheme.Spacing.m) {
+            ZStack {
+                if showWinners {
+                    HStack(spacing: AppTheme.Spacing.m) {
+                        ForEach(winners) { row in
+                            WinnerPiece(player: row.playerInfo, size: winners.count == 1 ? 80 : 60)
+                        }
+                    }
+                    .transition(.opacity)
+                } else {
+                    SaucerTile(systemImage: game.info.symbol, tint: AppTheme.color(for: game.info), size: 72)
+                        .contactShadow(width: 72)
+                        .transition(.opacity)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 132)
+            .background { WoodBoard(seed: game.info.boardSeed) }
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: showWinners)
             VStack(spacing: AppTheme.Spacing.xxs) {
                 Text(game.info.title).textRole(.eyebrow)
                 Text(StandingsFormatter.headline(for: result, players: roster, rows: rows))
@@ -108,9 +129,10 @@ struct GameOverView: View {
                         .multilineTextAlignment(.center)
                 }
             }
+            .padding(.horizontal, AppTheme.Spacing.s)
         }
-        .padding(.horizontal, AppTheme.Spacing.l)
-        .padding(.vertical, AppTheme.Spacing.l)
+        .padding(AppTheme.Spacing.s)
+        .padding(.bottom, AppTheme.Spacing.s)
         .frame(maxWidth: 520)
         .background(AppTheme.Surface.card, in: shape)
         .overlay(alignment: .top) {
@@ -213,6 +235,44 @@ struct GameOverView: View {
     }
 }
 
+/// A winner set down on the results board: drops 28 pt as it fades in, squashes for 80 ms on landing (y 0.88,
+/// x 1.06) and springs back with `setDown`, its contact shadow growing as it lands. Butter ring (the current-turn
+/// glow, here "the winner"). Reduce Motion: a plain fade.
+private struct WinnerPiece: View {
+    let player: PlayerInfo
+    let size: CGFloat
+    @State private var landed = false
+    @State private var squash = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        PlayerAvatarView(player: player, size: size, isHighlighted: true)
+            .playerMark(colorIndex: player.colorIndex, avatarSize: size)
+            .scaleEffect(x: squash ? CGFloat(AppTheme.Motion.landSquash.x) : 1,
+                         y: squash ? CGFloat(AppTheme.Motion.landSquash.y) : 1, anchor: .bottom)
+            .offset(y: landed || reduceMotion ? 0 : -28)
+            .opacity(landed ? 1 : 0)
+            .contactShadow(width: size * 0.9, lifted: landed ? 0 : 1)
+            .onAppear {
+                guard !landed else { return }
+                if reduceMotion {
+                    withAnimation(AppTheme.Motion.reduced) { landed = true }
+                    return
+                }
+                withAnimation(.easeIn(duration: 0.2)) {
+                    landed = true
+                } completion: {
+                    withAnimation(AppTheme.Motion.land) {
+                        squash = true
+                    } completion: {
+                        withAnimation(AppTheme.Motion.setDown) { squash = false }
+                    }
+                }
+            }
+            .accessibilityLabel(Text("Winner: \(player.name)"))
+    }
+}
+
 /// Top three on cream blocks of different heights (2nd, 1st, 3rd from left to right), each with a rim band in the
 /// player's colour and their mark, so the order reads without colour.
 private struct PodiumView: View {
@@ -241,6 +301,9 @@ private struct PodiumView: View {
                             .minimumScaleFactor(0.8)
                     }
                     block(row)
+                        // The block grows up from the floor as its player lands (no growth under Reduce Motion,
+                        // where every row is shown at once).
+                        .scaleEffect(x: 1, y: isShown(row) ? 1 : 0.35, anchor: .bottom)
                 }
                 .frame(maxWidth: .infinity)
                 .landing(isShown(row))

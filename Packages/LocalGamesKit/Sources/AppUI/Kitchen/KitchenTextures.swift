@@ -2,6 +2,7 @@
 import CoreGraphics
 import Metal
 import RealityKit
+import simd
 import UIKit
 
 /// Procedural textures for the 3D kitchen, drawn once with CoreGraphics and cached (no bundled images).
@@ -90,12 +91,201 @@ public enum KitchenTextures {
         }
     }
 
-    /// Radial falloff for contact shadows: `KitchenPalette.contact`, opaque at the centre, clear at the rim. The
-    /// material sets the overall strength.
+    /// Radial falloff for contact shadows: `KitchenPalette.contact`, a soft round pool with a slightly denser
+    /// core that fades smoothly to clear well before the rim (no visible edge, never a hard disc). The material
+    /// sets the overall strength.
     public static func contactFalloff() -> TextureResource? {
-        cached("contact") { ctx, s in
-            radial(ctx, s, colour: KitchenPalette.contact, stops: [(0, 1), (0.45, 0.7), (1, 0)])
+        cached("contact-soft") { ctx, s in
+            radial(ctx, s, colour: KitchenPalette.contact, stops: contactStops)
         }
+    }
+
+    /// The contact shadow's alpha by radius (0 centre, 1 rim): (1 - r^2)^2 x (0.55 + 0.45 e^(-6 r^2)).
+    nonisolated static var contactStops: [(CGFloat, CGFloat)] {
+        (0...12).map { k in
+            let r = Double(k) / 12
+            let a = pow(1 - r * r, 2) * (0.55 + 0.45 * exp(-6 * r * r))
+            return (CGFloat(r), CGFloat(a))
+        }
+    }
+
+    /// A soft white light pool (radial, gaussian-like, clear at the rim). Tint it with an unlit transparent
+    /// material for window light on a counter or a lamp glow.
+    public static func softSpot() -> TextureResource? {
+        cached("soft-spot") { ctx, s in
+            let stops: [(CGFloat, CGFloat)] = (0...10).map { k in
+                let r = Double(k) / 10
+                return (CGFloat(r), CGFloat(pow(1 - r * r, 2) * exp(-1.5 * r * r)))
+            }
+            radial(ctx, s, colour: KitchenPalette.chalk, stops: stops)
+        }
+    }
+
+    /// Brick-laid glazed wall tiles: four rows of two tiles (alternate rows offset by half a tile) in `tile`,
+    /// with `grout` lines, a whisper of variation from tile to tile and a soft sheen near the top of each.
+    /// One repeat is two tiles wide and four tall.
+    public static func wallTiles(tile: HexColor = KitchenPalette.ceramic, grout: HexColor = KitchenPalette.grout) -> TextureResource? {
+        cached("wall-tiles-\(tile.rgb)-\(grout.rgb)") { ctx, s in
+            fill(ctx, grout, CGRect(x: 0, y: 0, width: s, height: s))
+            let rowH = s / 4, tileW = s / 2
+            let line = max(2, s * 0.014)
+            for row in 0..<4 {
+                let offset = row % 2 == 0 ? 0 : tileW / 2
+                for k in -1..<3 {
+                    let x = offset + CGFloat(k) * tileW
+                    let shade = ((row * 5 + k * 3) % 4 + 4) % 4
+                    let colour = tile.mixed(with: shade == 0 ? KitchenPalette.chalk : grout, amount: shade == 0 ? 0.25 : 0.04 * Double(shade))
+                    let rect = CGRect(x: x + line / 2, y: CGFloat(row) * rowH + line / 2, width: tileW - line, height: rowH - line)
+                    ctx.setFillColor(colour.uiColor.cgColor)
+                    ctx.fill(rect)
+                    ctx.setFillColor(KitchenPalette.chalk.uiColor(alpha: 0.35).cgColor)
+                    ctx.fill(CGRect(x: rect.minX + rect.width * 0.06, y: rect.minY + rect.height * 0.62,
+                                    width: rect.width * 0.88, height: rect.height * 0.12))
+                }
+            }
+        }
+    }
+
+    /// A pale stone worktop: `base` with soft cloudy variation and a scatter of small `fleck` chips. Tiles in
+    /// both directions.
+    public static func stone(base: HexColor = KitchenPalette.stone, fleck: HexColor = KitchenPalette.stoneFleck) -> TextureResource? {
+        cached("stone-\(base.rgb)-\(fleck.rgb)") { ctx, s in
+            fill(ctx, base, CGRect(x: 0, y: 0, width: s, height: s))
+            var seed: UInt32 = 0x9E37_79B9
+            func next() -> CGFloat {
+                seed = seed &* 1_664_525 &+ 1_013_904_223
+                return CGFloat(seed >> 8) / CGFloat(1 << 24)
+            }
+            // Clouds: large faint blobs (drawn three times across the seam so the tile repeats cleanly).
+            for _ in 0..<14 {
+                let c = CGPoint(x: next() * s, y: next() * s), r = (0.08 + next() * 0.16) * s
+                let colour = (next() > 0.5 ? KitchenPalette.chalk : fleck).uiColor(alpha: 0.06)
+                ctx.setFillColor(colour.cgColor)
+                for dx in [-s, 0, s] { for dy in [-s, 0, s] {
+                    ctx.fillEllipse(in: CGRect(x: c.x + dx - r, y: c.y + dy - r, width: 2 * r, height: 2 * r))
+                } }
+            }
+            // Flecks.
+            for _ in 0..<220 {
+                let c = CGPoint(x: next() * s, y: next() * s), r = (0.002 + next() * 0.006) * s
+                ctx.setFillColor(fleck.uiColor(alpha: 0.35 + next() * 0.45).cgColor)
+                ctx.fillEllipse(in: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+            }
+        }
+    }
+
+    // MARK: Generated detail maps
+
+    /// Surface detail for `detailNormal(_:)` and `detailRoughness(_:)`. Every pattern tiles in both directions.
+    public enum Detail: String, Sendable, CaseIterable {
+        /// Fine over-under cloth threads (linen, gingham, tea towels).
+        case weave
+        /// Wood grain running along the texture's u (x) direction.
+        case grain
+        /// Soft, low bumps of painted plaster.
+        case plaster
+        /// Fine pitting of a stone worktop.
+        case stone
+        /// The gentle ripple of a glaze (tiles, painted cabinets).
+        case glaze
+
+        /// The steepest slope of the generated normals.
+        var slope: Float {
+            switch self {
+            case .weave: return 0.45
+            case .grain: return 0.3
+            case .plaster: return 0.22
+            case .stone: return 0.2
+            case .glaze: return 0.12
+            }
+        }
+    }
+
+    /// A generated tangent-space normal map for `detail` (semantic `.normal`), at the tier's
+    /// `GraphicsProfile.detailTextureSize`. Subtle on purpose: the steepest slope is about 0.2-0.45. Cached.
+    /// Only use it on meshes with texture coordinates (all RealityKit primitives and the kit's quads).
+    public static func detailNormal(_ detail: Detail) -> TextureResource? {
+        let n = GraphicsSettings.profile.detailTextureSize
+        let key = "normal-\(detail.rawValue)-\(n)"
+        if let hit = cache[key] { return hit }
+        let heights = heightField(detail, size: n)
+        var steepest: Float = 1e-6
+        var gradients = [SIMD2<Float>](repeating: .zero, count: n * n)
+        for y in 0..<n {
+            for x in 0..<n {
+                let dx = heights[y * n + (x + 1) % n] - heights[y * n + (x + n - 1) % n]
+                let dy = heights[((y + 1) % n) * n + x] - heights[((y + n - 1) % n) * n + x]
+                let g = SIMD2<Float>(dx, dy)
+                gradients[y * n + x] = g
+                steepest = max(steepest, max(abs(dx), abs(dy)))
+            }
+        }
+        let scale = detail.slope / steepest
+        let image = pixelImage(size: n, linear: true) { x, y in
+            let g = gradients[y * n + x] * scale
+            let normal = simd_normalize(SIMD3<Float>(-g.x, -g.y, 1))
+            return SIMD4<Float>(normal.x * 0.5 + 0.5, normal.y * 0.5 + 0.5, normal.z * 0.5 + 0.5, 1)
+        }
+        guard let image,
+              let tex = try? TextureResource(image: image, withName: "kitchen-\(key)", options: .init(semantic: .normal))
+        else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
+    /// A generated roughness map for `detail` (semantic `.raw`): values around `base`, varying by `spread` with
+    /// the same pattern as `detailNormal` (wood grain lines a little rougher than the wood between them). Cached.
+    public static func detailRoughness(_ detail: Detail, base: Float, spread: Float = 0.1) -> TextureResource? {
+        let n = GraphicsSettings.profile.detailTextureSize
+        let key = "rough-\(detail.rawValue)-\(n)-\(base)-\(spread)"
+        if let hit = cache[key] { return hit }
+        let heights = heightField(detail, size: n)
+        let lo = heights.min() ?? 0, hi = heights.max() ?? 1
+        let range = max(hi - lo, 1e-6)
+        let image = pixelImage(size: n, linear: true) { x, y in
+            let t = (heights[y * n + x] - lo) / range
+            let r = min(max(base + (t - 0.5) * 2 * spread, 0.02), 1)
+            return SIMD4<Float>(r, r, r, 1)
+        }
+        guard let image,
+              let tex = try? TextureResource(image: image, withName: "kitchen-\(key)", options: .init(semantic: .raw))
+        else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
+    // MARK: Atmosphere textures
+
+    /// A haze veil for a vertical sheet: `colour` with alpha 1 across the middle, easing to clear at all four
+    /// edges (symmetric, so the sheet's UV orientation never matters). Tint and strength come from the material.
+    public static func hazeSheet(_ colour: HexColor = KitchenPalette.wall) -> TextureResource? {
+        let key = "haze-sheet-\(colour.rgb)"
+        if let hit = cache[key] { return hit }
+        let n = 128
+        func plateau(_ t: Float) -> Float { smoothstep(0, 0.24, t) * smoothstep(0, 0.24, 1 - t) }
+        let image = pixelImage(size: n, linear: false) { x, y in
+            let a = plateau((Float(x) + 0.5) / Float(n)) * plateau((Float(y) + 0.5) / Float(n))
+            return SIMD4<Float>(Float(colour.red) * a, Float(colour.green) * a, Float(colour.blue) * a, a)
+        }
+        guard let image, let tex = texture(image, name: "kitchen-\(key)") else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
+    /// A haze band for a curtain: `colour` with alpha 1 along the texture's middle row (v = 0.5), easing to clear
+    /// at v = 0 and v = 1 (symmetric, so map the curtain's foot to v = 0.5 and its top to either edge).
+    public static func hazeBand(_ colour: HexColor = KitchenPalette.wall) -> TextureResource? {
+        let key = "haze-band-\(colour.rgb)"
+        if let hit = cache[key] { return hit }
+        let n = 128
+        let image = pixelImage(size: n, linear: false) { _, y in
+            let t = abs((Float(y) + 0.5) / Float(n) - 0.5) * 2
+            let a = pow(1 - smoothstep(0, 1, t), 1.6)
+            return SIMD4<Float>(Float(colour.red) * a, Float(colour.green) * a, Float(colour.blue) * a, a)
+        }
+        guard let image, let tex = texture(image, name: "kitchen-\(key)") else { return nil }
+        cache[key] = tex
+        return tex
     }
 
     /// Radial horizon fade for the edge of a table: clear inside 65% of the radius, `colour` (default `wall`) at
@@ -156,6 +346,71 @@ public enum KitchenTextures {
     }
 
     // MARK: Drawing helpers
+
+    /// Hermite smoothstep: 0 below `e0`, 1 above `e1`.
+    nonisolated static func smoothstep(_ e0: Float, _ e1: Float, _ x: Float) -> Float {
+        let t = min(max((x - e0) / max(e1 - e0, 1e-6), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    /// An RGBA image whose pixels come from `pixel(x, y)` (components 0...1, premultiplied; row 0 is the top).
+    /// `linear` stores the values as they are (for normal and roughness data) instead of as sRGB colour.
+    private static func pixelImage(size n: Int, linear: Bool, pixel: (Int, Int) -> SIMD4<Float>) -> CGImage? {
+        var bytes = [UInt8](repeating: 0, count: n * n * 4)
+        for y in 0..<n {
+            for x in 0..<n {
+                let p = pixel(x, y)
+                let i = (y * n + x) * 4
+                bytes[i] = UInt8(min(max(p.x, 0), 1) * 255 + 0.5)
+                bytes[i + 1] = UInt8(min(max(p.y, 0), 1) * 255 + 0.5)
+                bytes[i + 2] = UInt8(min(max(p.z, 0), 1) * 255 + 0.5)
+                bytes[i + 3] = UInt8(min(max(p.w, 0), 1) * 255 + 0.5)
+            }
+        }
+        let space = (linear ? CGColorSpace(name: CGColorSpace.linearSRGB) : CGColorSpace(name: CGColorSpace.sRGB))
+            ?? CGColorSpaceCreateDeviceRGB()
+        return bytes.withUnsafeMutableBytes { raw -> CGImage? in
+            guard let ctx = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            return ctx.makeImage()
+        }
+    }
+
+    /// The height field (any range) behind a detail pattern, `size` x `size`, tiling in both directions.
+    private static func heightField(_ detail: Detail, size n: Int) -> [Float] {
+        let tau = 2 * Float.pi
+        // Fixed waves (integer frequencies, so every pattern repeats exactly across the tile).
+        let plaster: [(Float, Float, Float, Float)] = [(2, 1, 1.0, 0.3), (-1, 3, 0.8, 1.9), (3, -2, 0.6, 4.1),
+                                                       (5, 4, 0.35, 2.2), (-6, 5, 0.3, 5.3), (7, -3, 0.25, 0.7),
+                                                       (-9, -8, 0.15, 3.3), (11, 6, 0.12, 1.1)]
+        let stone: [(Float, Float, Float, Float)] = [(13, 7, 0.5, 0.4), (-11, 17, 0.45, 2.0), (19, -14, 0.4, 4.4),
+                                                     (-23, -9, 0.35, 1.6), (29, 21, 0.3, 3.7), (-31, 26, 0.25, 5.9),
+                                                     (37, -33, 0.2, 2.8), (3, 2, 0.3, 0.9)]
+        let glaze: [(Float, Float, Float, Float)] = [(1, 2, 1.0, 0.2), (3, -1, 0.7, 2.5), (-2, 4, 0.5, 4.0), (5, 3, 0.3, 1.2)]
+        var h = [Float](repeating: 0, count: n * n)
+        for y in 0..<n {
+            let v = Float(y) / Float(n)
+            for x in 0..<n {
+                let u = Float(x) / Float(n)
+                var value: Float = 0
+                switch detail {
+                case .weave:
+                    let f: Float = 24
+                    value = sin(tau * f * u) * sin(tau * f * v) * 0.6 + sin(tau * f * 2 * u) * 0.15
+                case .grain:
+                    let wobble = 0.06 * sin(tau * 2 * u + 1.3) + 0.02 * sin(tau * 5 * u + 0.4)
+                    value = sin(tau * (7 * v + wobble)) * 0.6
+                        + sin(tau * (31 * v + 0.5 * wobble)) * 0.25
+                        + sin(tau * (61 * v + 3 * u)) * 0.1
+                case .plaster, .stone, .glaze:
+                    let waves = detail == .plaster ? plaster : (detail == .stone ? stone : glaze)
+                    for w in waves { value += w.2 * sin(tau * (w.0 * u + w.1 * v) + w.3) }
+                }
+                h[y * n + x] = value
+            }
+        }
+        return h
+    }
 
     private static func fill(_ ctx: CGContext, _ colour: HexColor, _ rect: CGRect) {
         ctx.setFillColor(colour.uiColor.cgColor)

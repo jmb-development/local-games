@@ -134,42 +134,120 @@ final class SharePlayController {
     }
 }
 
-/// Home's "You're on FaceTime" card, shown only while this phone is on a call: one Play on FaceTime button that
-/// starts SharePlay for everyone on the call. Off a call there is no card at all; the only way to start SharePlay
-/// is from a live call. A cream card (content, not glass) with the sage button as Home's call-to-action.
+/// Home's call card, shown only while this phone is on a call: the shortest way from "we're on FaceTime" to "we're
+/// both in a game". A sage band and a "On a FaceTime call" eyebrow mark it as live; three plain beats show what
+/// happens (you start, they tap Join in FaceTime, you pick a game together); one big Play on FaceTime button does
+/// it; and because the other person needs KTG too, "Send them KTG" sits right under it. Off a call there is no card:
+/// SharePlay starts only from a live call. A cream card (content, not glass); the sage button is Home's one
+/// call-to-action while on a call.
 struct SharePlayCard: View {
     let controller: SharePlayController
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            HStack(spacing: AppTheme.Spacing.xs) {
+                Circle()
+                    .fill(AppTheme.Accent.sage)
+                    .frame(width: 8, height: 8)
+                    .accessibilityHidden(true)
+                Text("On a FaceTime call").textRole(.eyebrow)
+                Spacer(minLength: 0)
+            }
             HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
-                SaucerTile(systemImage: "shareplay", tint: AppTheme.Accent.sage, size: 44)
+                SaucerTile(systemImage: "shareplay", tint: AppTheme.Accent.sage, size: 48)
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                    Text("You're on FaceTime")
+                    Text("Play with everyone on the call")
                         .textRole(.cardTitle)
                         .foregroundStyle(AppTheme.Ink.primary)
-                    Text("Start a game and everyone on the call can join, wherever they are. Each person needs KTG.")
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("They tap Join at the top of FaceTime and land in your lobby, wherever they are.")
                         .textRole(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            beats
             Button {
                 Task { await controller.startOnCall() }
             } label: {
                 Label(controller.isStarting ? "Starting\u{2026}" : "Play on FaceTime", systemImage: "shareplay")
                     .contentTransition(.opacity)
+                    .frame(minHeight: 36)
             }
             .buttonStyle(.capsulePrimary(tint: AppTheme.Accent.sage, label: AppTheme.Label.onSage, fullWidth: true))
             .disabled(controller.isStarting)
-            Text("Or tap any game below to start it for everyone.")
-                .font(.footnote)
-                .foregroundStyle(AppTheme.Ink.secondary)
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
+            .sensoryFeedback(.impact(weight: .light), trigger: controller.isStarting) { _, new in new }
+            Divider().overlay(AppTheme.Line.hairline)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AppTheme.Spacing.s) {
+                    inviteText
+                    Spacer(minLength: 0)
+                    InviteShareButton(title: "Send them KTG")
+                        .fixedSize()
+                }
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    inviteText
+                    InviteShareButton(title: "Send them KTG", fullWidth: true)
+                }
+            }
         }
         .padding(AppTheme.Spacing.m)
+        .padding(.top, AppTheme.Spacing.xxs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .cardSurface()
+        .background(AppTheme.Surface.card, in: shape)
+        // Live: a sage band along the top edge, clipped to the card's curve.
+        .overlay(alignment: .top) {
+            Rectangle().fill(AppTheme.Accent.sage).frame(height: 4).accessibilityHidden(true)
+        }
+        .clipShape(shape)
+        .glazeFinish(shape)
+        .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+        .elevation(.resting)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var inviteText: some View {
+        Text("Someone on the call doesn't have KTG?")
+            .font(.footnote)
+            .foregroundStyle(AppTheme.Ink.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// The three beats, as small numbered pills in a row (stacked at very large text).
+    @ViewBuilder
+    private var beats: some View {
+        let layout = dynamicTypeSize > .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xxs))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: AppTheme.Spacing.xxs))
+        layout {
+            beat(1, "You start")
+            beat(2, "They tap Join")
+            beat(3, "Pick a game")
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func beat(_ number: Int, _ text: String) -> some View {
+        HStack(spacing: AppTheme.Spacing.xxs) {
+            Text("\(number)")
+                .textRole(.badge)
+                .foregroundStyle(AppTheme.Label.onSage)
+                .frame(width: 18, height: 18)
+                .background(AppTheme.Accent.sage, in: .circle)
+            Text(text)
+                .font(.caption.weight(.semibold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.leading, AppTheme.Spacing.xxs)
+        .padding(.trailing, AppTheme.Spacing.xs)
+        .padding(.vertical, AppTheme.Spacing.xxs)
+        .frame(maxWidth: dynamicTypeSize > .xxLarge ? nil : .infinity, alignment: .leading)
+        .background(AppTheme.Surface.oat, in: .capsule)
     }
 }
 
