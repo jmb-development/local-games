@@ -33,13 +33,18 @@ struct PokerTableView: View {
             let deck = CGPoint(x: layout.deckCenter.x, y: layout.deckCenter.y)
             let winning = HoldEmPresentation.winningCards(seats: view.seats, board: view.community)
             ZStack {
-                // The near corners: tea on the left, biscuits on the right, half off the table's edge.
+                // The near corners: tea on the left, biscuits on the right, both whole and on the cloth (half off
+                // the edge they read as clipped by the screen). The mug's drawing (handle to cup rim) spans x 3...50
+                // of its 52 pt frame, so a frame from 6 puts it at 9...56; the plate spans 2...64 of 66, so a frame
+                // ending 4 pt in puts it at w - 68...w - 6. Both stay clear of the deck (its left edge is at
+                // w / 2 - 83, at least 98 pt in on the narrowest phone, w = 363) and of my bet at the near middle;
+                // the pot label may run over the plate when there are side pots (it is drawn on top: decoration).
                 MugProp()
                     .frame(width: 52, height: 46)
-                    .position(x: 12, y: h - 40)
+                    .position(x: 6 + 26, y: h - 40)
                 BiscuitPlateProp()
                     .frame(width: 66, height: 46)
-                    .position(x: w - 8, y: h - 38)
+                    .position(x: w - 4 - 33, y: h - 38)
 
                 if showsSettings {
                     let area = layout.boardArea

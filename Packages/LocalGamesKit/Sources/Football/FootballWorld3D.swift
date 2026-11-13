@@ -108,13 +108,31 @@ final class Football3DScene {
     static let badgeY: Float = 72
     /// A piece's soft contact shadow: about 1.42 x its foot radius, so the visible pool sits just round the foot.
     static let shadowScale: Float = 1.42
-    /// The controlling player's cue on the board: a ring in their colour just outside the foot (this much past
-    /// it, this wide) and a cream token carrying their shape mark in their deep colour, on the ring's camera
-    /// side. The token is `tokenRadius` round (16 across: about 17 x 10 pt at centre court on the smallest
-    /// landscape phone, see `FootballPieces`), so the shape reads as well as the colour.
+    /// The controlling player's cue on the board: a ring in their deep colour just outside the foot (this much past
+    /// it, this wide) laid on a wider chalk ring (`ringEdge` showing each side), and a token carrying their shape
+    /// mark: a deep-colour disc with a chalk face and the shape in their deep colour, on the ring's camera side.
+    ///
+    /// Readability, on the smallest landscape phone at centre court (1.07 pt per unit, `FootballPieces`; the ring
+    /// is seen 35 degrees down, so across the view it is foreshortened to sin 35 = 0.57): the deep band is 3.6
+    /// units, 3.9 pt wide side to side (2.2 pt front and back), with 1.2 pt of chalk either side, where the old
+    /// band was 2.6 units of the light player colour straight on the green (faint). The chalk edge is what keeps
+    /// two pieces apart when they stand together: their rings (radius 18.4 against 15 + 15 between centres at the
+    /// closest) cross, and each crossing shows chalk-deep-chalk rather than one colour running into the other.
+    /// Each figurine's cue sits a little higher than the last (`markerLift`), so where two cross, one is cleanly on
+    /// top instead of flickering.
+    ///
+    /// The token is `tokenRadius` round (19 across: about 20 x 12 pt at centre court), so the shape (circle,
+    /// square, triangle...) reads as well as the colour: the controlled piece is told apart by its shape token
+    /// and by my pointer over mine, not by colour alone.
     static let ringGap: Float = 4
-    static let ringWidth: Float = 2.6
-    static let tokenRadius: Float = 7.5
+    static let ringWidth: Float = 3.6
+    static let ringEdge: Float = 1.1
+    static let tokenRadius: Float = 9.5
+    static let markerLift: Float = 0.25
+    /// The ball carrier's ring: chalk, dashed (so it never reads as a team's solid ring, and never as Mustard's
+    /// yellow as the old butter ring did), well outside the controller's ring.
+    static let carrierRadius: Float = 32
+    static let carrierDashes = 14
 
     private(set) lazy var root = Entity()
     var me: PlayerID? {
@@ -228,6 +246,7 @@ final class Football3DScene {
 
         for f in 0..<4 {
             let rig = makeFigure(team: Football.team(ofFigure: f))
+            rig.marker.position.y += Float(f) * Self.markerLift
             root.addChild(rig.root)
             figures.append(rig)
         }
@@ -242,8 +261,14 @@ final class Football3DScene {
         ballShadow = KitchenProps.contactShadow(radius: Float(Football.ballRadius) * 1.45)
         root.addChild(ballShadow)
 
-        if let ring = KitchenMeshes.ring(radius: 32, width: 3) {
-            let e = ModelEntity(mesh: ring, materials: [KitchenMaterial.unlit(KitchenPalette.butter)])
+        // Dashes, each 60% of its share of the circle, built once.
+        let dashMaterial = KitchenMaterial.unlit(KitchenPalette.chalk)
+        let share = 2 * Float.pi / Float(Self.carrierDashes)
+        for k in 0..<Self.carrierDashes {
+            let from = Float(k) * share
+            guard let dash = KitchenMeshes.ring(radius: Self.carrierRadius, width: 3, from: from, to: from + share * 0.6,
+                                                segments: 4) else { continue }
+            let e = ModelEntity(mesh: dash, materials: [dashMaterial])
             e.components.set(DynamicLightShadowComponent(castsShadow: false))
             carrierRing.addChild(e)
         }
@@ -301,7 +326,8 @@ final class Football3DScene {
 
         // Who has the ball.
         if let o = view.ball.owner, o < view.figures.count {
-            carrierRing.position = Self.world(view.figures[o].position, y: 0.55)
+            // Under the controllers' cues (0.6 and up), so where they cross the team ring stays on top.
+            carrierRing.position = Self.world(view.figures[o].position, y: 0.4)
             Self.setEnabled(carrierRing, true)
         } else {
             Self.setEnabled(carrierRing, false)
@@ -559,31 +585,43 @@ final class Football3DScene {
                          pointer: pointer, stars: stars, badge: badge, shadow: shadow)
     }
 
-    /// The controller's cue under a piece with a foot of `foot`: a ring in the player's colour just outside the
-    /// foot, and on its camera side (+Z) a cream token with their shape mark in their deep colour. Opaque, unlit
-    /// and flat on the board like the chalk lines; casts no shadow.
+    /// The controller's cue under a piece with a foot of `foot`: a ring in the player's deep colour just outside
+    /// the foot on a wider chalk ring, and on its camera side (+Z) a token with their shape mark (a deep-colour rim,
+    /// a chalk face, the shape in their deep colour). Opaque, unlit and flat on the board like the chalk lines;
+    /// casts no shadow. See `ringWidth` for the sizes.
     private static func controlMark(colorIndex: Int, foot: Float) -> Entity {
         let mark = Entity()
         let ringRadius = foot + ringGap
+        let deep = PlayerTint(buttonIndex: colorIndex).hex
+        if let edge = KitchenMeshes.ring(radius: ringRadius, width: ringWidth + 2 * ringEdge) {
+            mark.addChild(KitchenProps.model(edge, KitchenMaterial.unlit(KitchenPalette.chalk), name: "ring-edge"))
+        }
         if let ring = KitchenMeshes.ring(radius: ringRadius, width: ringWidth) {
-            mark.addChild(KitchenProps.model(ring, KitchenMaterial.unlit(PlayerTint(index: colorIndex).hex), name: "ring"))
+            let band = KitchenProps.model(ring, KitchenMaterial.unlit(deep), name: "ring")
+            band.position.y = 0.1
+            mark.addChild(band)
         }
         let token = Entity()
         token.position = [0, 0, ringRadius + tokenRadius * 0.45]
-        let disc = KitchenProps.model(.generateCylinder(height: 0.2, radius: tokenRadius),
+        let rim = KitchenProps.model(.generateCylinder(height: 0.2, radius: tokenRadius),
+                                     KitchenMaterial.unlit(deep), name: "token-rim")
+        rim.position = [0, 0.15, 0]
+        token.addChild(rim)
+        let disc = KitchenProps.model(.generateCylinder(height: 0.2, radius: tokenRadius - 1.4),
                                       KitchenMaterial.unlit(KitchenPalette.chalk), name: "token")
-        disc.position = [0, 0.15, 0]
+        disc.position = [0, 0.22, 0]
         token.addChild(disc)
         let symbol = PlayerTint.markSymbol(forIndex: colorIndex)
         if let texture = KitchenTextures.markDecal(symbol: symbol) {
-            let size = tokenRadius * 1.7
+            // Inside the chalk face (radius tokenRadius - 1.4), as on the old all-chalk token.
+            let size = (tokenRadius - 1.4) * 1.7
             let decal = KitchenProps.model(.generatePlane(width: size, height: size),
                                            KitchenMaterial.unlitTexture(texture, tint: PlayerTint(buttonIndex: colorIndex).hex,
                                                                         key: symbol),
                                            name: "mark")
             // Flat on the token, the shape's top away from the camera (so it stands upright on screen).
             decal.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
-            decal.position = [0, 0.3, 0]
+            decal.position = [0, 0.42, 0]   // over the chalk face's top (0.32)
             token.addChild(decal)
         }
         mark.addChild(token)

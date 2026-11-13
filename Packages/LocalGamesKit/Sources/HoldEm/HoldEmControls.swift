@@ -452,6 +452,15 @@ struct HoldEmActionBar: View {
                 waiting
             } else if canPreAct {
                 preActions
+            } else if let soFar = HoldEmPresentation.handSoFar(view) {
+                // Nothing to press (folded, out, or the deal is running): the status on top and the hand so far
+                // written large under it, so the bottom of the screen still follows the hand. Same two-row height
+                // as the buttons, so nothing moves when they come back.
+                VStack(spacing: 8) {
+                    status.frame(height: Self.rowHeight)
+                    HandSoFarRow(soFar: soFar)
+                        .frame(height: Self.rowHeight)
+                }
             } else {
                 status
             }
@@ -760,6 +769,49 @@ struct HoldEmActionBar: View {
             }
         }
         .frame(maxHeight: .infinity)
+    }
+}
+
+/// The hand so far in three short columns written on the cloth (street, pot, players still in), shown in the action
+/// bar's lower row while I have nothing to press. Plain words on the table's fixed ink, no crockery, so it never
+/// reads as a button.
+struct HandSoFarRow: View {
+    let soFar: HoldEmPresentation.HandSoFar
+
+    var body: some View {
+        HStack(spacing: 0) {
+            column(soFar.street, caption: "Street")
+            divider
+            column("\(soFar.pot)", caption: "Pot")
+                .contentTransition(.numericText(value: Double(soFar.pot)))
+            divider
+            column("\(soFar.stillIn)", caption: soFar.stillIn == 1 ? "Player in" : "Players in")
+        }
+        .animation(.snappy, value: soFar)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("\(soFar.street), pot \(soFar.pot), \(soFar.stillIn) still in"))
+    }
+
+    private func column(_ value: String, caption: String) -> some View {
+        VStack(spacing: 0) {
+            Text(value)
+                .font(.title3.weight(.heavy))
+                .monospacedDigit()
+                .foregroundStyle(HoldEmLook.ink.color)
+            Text(caption)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(HoldEmLook.inkSecondary.color)
+        }
+        .fontDesign(.rounded)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(HoldEmLook.inkSecondary.color.opacity(0.3))
+            .frame(width: 1, height: 30)
     }
 }
 #endif

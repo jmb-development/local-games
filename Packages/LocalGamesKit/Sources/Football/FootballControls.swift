@@ -61,8 +61,8 @@ struct FootballControls: View, Equatable {
                         .allowsHitTesting(false)
                 }
                 buttons
-                    .padding(.trailing, 20)
-                    .padding(.bottom, 18)
+                    .padding(.trailing, FootballButtonsLayout.trailing)
+                    .padding(.bottom, FootballButtonsLayout.bottom)
             }
         }
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hasBall)
@@ -89,7 +89,8 @@ struct FootballControls: View, Equatable {
                             onBegan: onShootBegan, onMoved: onShootMoved, onEnded: onShootEnded)
             } else {
                 ActionButton(title: diveReady ? "Dive" : "Tackle", symbol: diveReady ? "figure.fall" : "figure.soccer",
-                             size: 108, team: team, isEnabled: isEnabled, isReady: tackleReady, wait: tackleWait,
+                             size: FootballButtonsLayout.tackleSize, team: team, isEnabled: isEnabled,
+                             isReady: tackleReady, wait: tackleWait,
                              action: onTackle)
             }
         }
@@ -118,17 +119,19 @@ private struct FootballStickZone: View {
 
     var body: some View {
         GeometryReader { geo in
-            let rest = CGPoint(x: min(110, geo.size.width / 2), y: max(80, geo.size.height - 90))
+            let hint = FootballStickHint.center(zoneHeight: geo.size.height)
             ZStack {
                 Rectangle()
                     .fill(.clear)
                     .contentShape(.rect)
                 // Two branches (not one view whose origin changes), so the ring appears under the thumb instead
-                // of sliding over from its resting spot.
+                // of sliding over from its resting spot. At rest only a small faint hint sits low in the corner:
+                // the full ring at rest covered pieces and the left goal mouth.
                 if let touch {
                     StickVisual(origin: touch.origin, knob: knob(touch), tint: tint, isActive: true, stamina: stamina)
                 } else {
-                    StickVisual(origin: rest, knob: nil, tint: tint, isActive: false, stamina: stamina)
+                    RestingStickHint(stamina: stamina, tint: tint)
+                        .position(x: hint.x, y: hint.y)
                 }
             }
             .gesture(
@@ -156,9 +159,47 @@ private struct FootballStickZone: View {
     }
 }
 
-/// The stick as drawn: the shared `JoystickRing` (faint at rest, so it no longer covers the left goal mouth
-/// while nobody steers; solid with a team-coloured knob under the thumb), and the sprint stamina arc round it.
-/// No glass: a glass ring over the live 3D board re-sampled the scene every frame.
+/// The stick at rest: a small faint knob with the four-way arrows, low in the corner of the stick's half
+/// (`FootballStickHint`), and while my sprint refills, a thin stamina arc round it. Says "the stick lives here"
+/// without covering the board; the full ring only appears under the thumb.
+private struct RestingStickHint: View {
+    let stamina: () -> (value: Double, winded: Bool)?
+    let tint: Color
+
+    var body: some View {
+        let size = CGFloat(FootballStickHint.size)
+        ZStack {
+            Circle()
+                .fill(AppTheme.Surface.card)
+                .overlay { Circle().strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+                .overlay {
+                    Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
+                        .font(.system(size: size * 0.36, weight: .bold))
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                }
+                .frame(width: size, height: size)
+                .opacity(FootballStickHint.opacity)
+            // Only while refilling (hidden when full), as on the live ring.
+            TimelineView(.animation(minimumInterval: 1.0 / 10)) { _ in
+                if let st = stamina(), st.value <= 0.995 || st.winded {
+                    Circle()
+                        .trim(from: 0, to: max(0.001, st.value))
+                        .stroke(st.winded ? FootballColors.tomato : tint,
+                                style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: st.winded ? [3, 3] : []))
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: size + 8, height: size + 8)
+                        .opacity(0.6)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The stick as drawn under the thumb: the shared `JoystickRing` (solid, with a team-coloured knob), and the sprint
+/// stamina arc round it. At rest `RestingStickHint` is drawn instead. No glass: a glass ring over the live 3D board
+/// re-sampled the scene every frame.
 private struct StickVisual: View {
     let origin: CGPoint
     let knob: CGPoint?
@@ -342,6 +383,14 @@ private struct ShootButton: View {
     }
 }
 
+/// Where the Tackle (or Shoot) button sits, so HUD notes about it ("Dizzy") can sit just above it: the buttons are
+/// laid out bottom-trailing with these paddings, and the big button is `tackleSize` (Shoot is 112).
+enum FootballButtonsLayout {
+    static let trailing: CGFloat = 20
+    static let bottom: CGFloat = 18
+    static let tackleSize: CGFloat = 108
+}
+
 /// The goal's mouth as the shooter sees it: the rim in the defending team's colour, the dark net inside, the board
 /// cutting across the bottom, and the reticle where the shot is aimed (a solid chalk ring when on target, a dashed
 /// tomato ring when wide, so the shape changes too).
@@ -444,3 +493,27 @@ struct AimPad: View {
     }
 }
 #endif
+
+/// The stick's resting hint: a small faint knob low in the corner of the stick's half of the screen (the stick zone:
+/// the left half of the safe area, below `AppChromeClearance.top`), in place of the full 172 pt ring that used to sit
+/// at rest over the left goal mouth and the pieces near it. The full ring appears only under the thumb.
+///
+/// Where it lands (the zone starts 64 pt down; landscape safe areas: none on a 667 x 375 phone, 59 pt each side
+/// and 21 pt at the bottom on an 852 x 393 one):
+/// - 667 x 375: zone 333 x 311, hint centre (34, 277) in the zone, so on screen x 14...54, y 321...361.
+/// - 852 x 393: zone 367 x 308, hint centre (34, 274), so on screen x 73...113, y 318...358.
+/// Both are under the board's near-left corner, well below the left sieve (which ends about 230 pt down), and far
+/// from the menu corner and the scoreboard.
+enum FootballStickHint {
+    /// The hint's diameter in points (a 44 pt touch is still anywhere in the zone; this is only a picture).
+    static let size: Double = 40
+    /// Gap from the zone's leading and bottom edges.
+    static let margin: Double = 14
+    /// How strongly it shows.
+    static let opacity: Double = 0.45
+
+    /// The hint's centre in the stick zone's coordinates, for a zone `zoneHeight` tall.
+    static func center(zoneHeight: Double) -> (x: Double, y: Double) {
+        (margin + size / 2, max(size / 2 + margin, zoneHeight - margin - size / 2))
+    }
+}

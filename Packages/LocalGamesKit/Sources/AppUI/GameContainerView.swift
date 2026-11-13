@@ -122,15 +122,11 @@ struct GameContainerView: View {
                 .sharedBackgroundVisibility(.hidden)
                 if host != nil && !isSolo {
                     ToolbarItem(placement: .primaryAction) {
-                        Menu {
+                        ChromeMenuCircle(systemImage: "ellipsis") {
                             Button("End this round", systemImage: "arrow.uturn.backward") {
                                 confirmingEndRound = true
                             }
-                        } label: {
-                            ChromeCircleLabel(systemImage: "ellipsis")
                         }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
                         .accessibilityLabel("Round options")
                     }
                     .sharedBackgroundVisibility(.hidden)
@@ -193,15 +189,13 @@ private struct LandscapeControls: View {
             HStack(spacing: 0) {
                 Button(action: onLeave) { ChromeCircleLabel(systemImage: "xmark") }
                     .accessibilityLabel("Leave")
-                Menu {
+                // Same 32 pt circle as Leave: the glass sits behind the menu (see `ChromeMenuCircle`).
+                ChromeMenuCircle(systemImage: "ellipsis") {
                     Button("How to play", systemImage: "questionmark.circle", action: onRules)
                     if let onEndRound {
                         Button("End this round", systemImage: "arrow.uturn.backward", action: onEndRound)
                     }
-                } label: {
-                    ChromeCircleLabel(systemImage: "ellipsis")
                 }
-                .menuStyle(.button)
                 .accessibilityLabel("Game options")
             }
             .buttonStyle(.plain)
