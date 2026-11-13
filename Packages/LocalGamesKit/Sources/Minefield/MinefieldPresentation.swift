@@ -18,9 +18,9 @@ public enum MinefieldPresentation {
         case .roundOver:
             let last = view.history.last
             if let finder = last?.finder {
-                return finder == me ? "You found the treasure!" : "\(name(finder)) found the treasure"
+                return finder == me ? "You found the treasure" : "\(name(finder)) found the treasure"
             }
-            return view.planter == me ? "Your treasure stayed hidden!" : "\(planter) kept the treasure"
+            return view.planter == me ? "Your treasure stayed hidden" : "\(planter) kept the treasure"
         case .finished:
             return "Game over"
         }
@@ -58,7 +58,7 @@ public enum MinefieldPresentation {
         case .safe:
             guard let t = e.tile, view.tiles.indices.contains(t), let count = view.tiles[t].count else { return nil }
             let what = count == 0 ? "no mines around" : count == 1 ? "1 mine around" : "\(count) mines around"
-            let sparkle = view.tiles[t].sparkles ? ", and it sparkles!" : ""
+            let sparkle = view.tiles[t].sparkles ? ", and it sparkles" : ""
             return "\(who) dug \(spot(t, view)): \(what)\(sparkle)"
         case .mine:
             return "\(who) hit a mine at \(spot(e.tile ?? 0, view)). +\(e.points) for \(view.planter.map(name) ?? "the Planter")"
@@ -115,6 +115,36 @@ public enum MinefieldPresentation {
         let w = (width - spacing * Double(columns - 1)) / Double(columns)
         let h = (height - spacing * Double(rows - 1)) / Double(rows)
         return max(0, floor(min(w, h)))
+    }
+
+    /// What sits on one square besides its tile: who is pointing at it (at most three, in pointer order), whether
+    /// the sweeper whose turn it is is one of them, whose pencil flag is on it and who dug it up if it is a mine.
+    public struct TileMarks: Hashable, Sendable {
+        public var pointers: [PlayerID] = []
+        public var diggerPointing = false
+        public var flaggedBy: PlayerID?
+        public var hitBy: PlayerID?
+    }
+
+    /// The marks on square `tile`. Flags only show on hidden squares (digging clears them anyway).
+    public static func marks(_ view: Minefield.PublicView, tile: Int) -> TileMarks {
+        var out = TileMarks()
+        let pointing = view.pointers.filter { $0.tile == tile }.map(\.player)
+        out.pointers = Array(pointing.prefix(3))
+        out.diggerPointing = view.currentSweeper.map { pointing.contains($0) } ?? false
+        if view.tiles.indices.contains(tile), view.tiles[tile].isHidden {
+            out.flaggedBy = view.marks.first { $0.tile == tile }?.player
+        }
+        out.hitBy = view.hits.first { $0.tile == tile }?.player
+        return out
+    }
+
+    /// Delay of square `tile` in the end-of-round reveal: the tiles lift off in a wave from the top-left corner,
+    /// one 40 ms step per row and column, capped at six steps. Zero while a round is in play, so a dig answers at
+    /// once.
+    public static func revealDelay(_ view: Minefield.PublicView, tile: Int) -> Double {
+        guard view.phase == .roundOver || view.phase == .finished, view.columns > 0, tile >= 0 else { return 0 }
+        return Double(min(tile / view.columns + tile % view.columns, 6)) * 0.04
     }
 
     /// The round line: "Round 2 of 4".

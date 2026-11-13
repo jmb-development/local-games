@@ -3,141 +3,275 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// One square card. Flips with a 3D rotation when it turns up or back; a found pair shrinks a little, fades
-/// slightly, takes the finder's colour and throws a burst of sparkles.
-struct MemoryCardView: View {
+/// One card: a thick glazed tile on the tea towel (see `MemoryMatchLook.swift`). It turns over with its edge
+/// showing, lifting off the cloth and settling back with one small overshoot; a found pair is pressed flat in
+/// the finder's colour with a short butter glint; a miss sits a little askew until it turns back.
+///
+/// Equatable on everything it draws (not `onTap`), and the grid wraps it in `.equatable()`, so a flip redraws
+/// the cards that changed, not the whole grid.
+struct MemoryCardView: View, Equatable {
     let cell: MemoryMatch.Cell
+    let look: MemoryMatchPresentation.CardLook
+    let index: Int
     let side: CGFloat
     /// Who found this pair, if anyone.
     let matcher: PlayerInfo?
     /// Show the finder's avatar in the corner (multiplayer only).
     let showsMatcherBadge: Bool
-    /// Outline colour of a face-up card (the player who turned it).
-    let flipTint: Color
-    /// Palette index of the card backs (the game's accent).
-    let backPaletteIndex: Int
+    /// Palette index of the player who turned this card up (face-up cards only), for its outline.
+    let flipperIndex: Int?
     let isEnabled: Bool
     /// Tapped, waiting for the host.
     let isPending: Bool
+    /// Delay of this card in the deal and in the cleared-board wave.
+    let waveDelay: Double
+    /// The board is cleared: every card does one small hop, in a wave.
+    let celebrate: Bool
     let label: String
     let onTap: () -> Void
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The last picture seen on this card, so it is still drawn while the card turns back face down (the view
+    /// stops carrying the symbol the moment the host turns it back).
+    @State private var lastSymbol: String?
+    @State private var placed = false
+    @State private var hop = false
+    /// 0 hidden, 1 a butter ring at the tile's edge, 2 spread out and faded.
+    @State private var glintPhase = 0
 
-    private static let flipDuration = MemoryMatchPresentation.cardFlipDuration
+    static func == (a: MemoryCardView, b: MemoryCardView) -> Bool {
+        a.cell == b.cell && a.look == b.look && a.index == b.index && a.side == b.side && a.matcher == b.matcher
+            && a.showsMatcherBadge == b.showsMatcherBadge && a.flipperIndex == b.flipperIndex
+            && a.isEnabled == b.isEnabled && a.isPending == b.isPending && a.waveDelay == b.waveDelay
+            && a.celebrate == b.celebrate && a.label == b.label
+    }
 
-    private var corner: CGFloat { max(8, side * 0.16) }
-    private var isMatched: Bool { cell.matchedBy != nil }
-    private var matcherColor: Color { matcher.map { Color(player: $0) } ?? flipTint }
-    /// Black or white, whichever reads best on the card back.
-    private var backInk: Color { Color.readableText(onPaletteIndex: backPaletteIndex) }
+    private var showsFace: Bool { look != .faceDown }
+    private var lip: CGFloat { CGFloat(MemoryMatchPresentation.cardLip(side: Double(side))) }
+    private var corner: CGFloat { MemoryLook.corner(side: side) }
 
     var body: some View {
-        Button(action: onTap) { content }
+        Button(action: onTap) { tile }
             .buttonStyle(MemoryCardButtonStyle())
+            // The style never dims a disabled card (everyone is reading the pictures), and a disabled card still
+            // takes the grid's "not yet" nudge gesture.
             .disabled(!isEnabled)
             .accessibilityLabel(Text(label))
-    }
-
-    /// The flipping card, shrunk while waiting for the host or once its pair is found.
-    private var content: some View {
-        let scale: CGFloat = isMatched ? 0.86 : (isPending ? 0.95 : 1)
-        let fade: Double = isMatched ? 0.8 : 1
-        return flipper(showsFace: cell.showsFace)
-            .scaleEffect(scale)
-            .opacity(fade)
-            .animation(matchAnimation, value: isMatched)
-            .animation(.snappy, value: isPending)
-            .overlay {
-                if isMatched {
-                    SparkleBurst(tint: matcherColor, size: side)
-                }
+            .onChange(of: cell.symbol, initial: true) { _, symbol in
+                if let symbol { lastSymbol = symbol }
             }
-            .contentShape(.rect(cornerRadius: corner))
+            .onChange(of: look) { old, new in
+                if new == .matched && old != .matched { playGlint() }
+            }
+            .task(id: celebrate) { await playHop() }
+            .onAppear(perform: deal)
     }
 
-    /// Back and front stacked; the stack turns half a revolution (the front is pre-turned, so it reads the
-    /// right way round when it comes into view).
-    private func flipper(showsFace: Bool) -> some View {
-        let turned: Double = !reduceMotion && showsFace ? 180 : 0
-        let preTurned: Double = reduceMotion ? 0 : 180
-        return ZStack {
-            back
-                .opacity(showsFace ? 0 : 1)
-                .animation(faceSwap, value: showsFace)
-            front
-                .rotation3DEffect(.degrees(preTurned), axis: (x: 0, y: 1, z: 0))
-                .opacity(showsFace ? 1 : 0)
-                .animation(faceSwap, value: showsFace)
+    private var tile: some View {
+        MemoryTileFlip(turn: showsFace && !reduceMotion ? 1 : 0, side: side, lip: lip, corner: corner,
+                       crossFade: reduceMotion, faceShown: showsFace, pressed: look == .matched) {
+            MemoryTileBack()
+        } face: {
+            face
         }
+        // The turn: a set-down spring, so the tile lands with one small overshoot (it dips into the cloth).
+        // Reduce Motion: a short cross-fade of the two sides instead.
+        .animation(reduceMotion ? AppTheme.Motion.reduced : AppTheme.Motion.setDown, value: showsFace)
+        .overlay { glintRing }
+        .rotationEffect(.degrees(look == .miss && !reduceMotion ? (index.isMultiple(of: 2) ? 2 : -2) : 0))
+        .scaleEffect(isPending ? 0.96 : 1)
+        .offset(y: hop ? -side * 0.12 : (placed || reduceMotion ? 0 : AppTheme.Motion.entranceRise))
+        .opacity(placed ? 1 : 0)
+        .animation(AppTheme.Motion.setDown, value: look == .miss)
+        .animation(AppTheme.Motion.press, value: isPending)
         .frame(width: side, height: side)
-        .rotation3DEffect(.degrees(turned), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
-        .animation(.easeInOut(duration: Self.flipDuration), value: showsFace)
+        .contentShape(.rect(cornerRadius: corner))
     }
 
-    /// A found pair settles (shrinks and fades a little) once the flip has finished.
-    private var matchAnimation: Animation {
-        .spring(response: 0.45, dampingFraction: 0.55).delay(isMatched ? Self.flipDuration : 0)
-    }
+    // MARK: Face
 
-    /// The faces swap at the half-way point of the flip, when the card is edge-on (instantly), or cross-fade
-    /// when Reduce Motion is on.
-    private var faceSwap: Animation {
-        reduceMotion ? .easeInOut(duration: 0.25) : .linear(duration: 0.01).delay(Self.flipDuration / 2)
-    }
-
-    /// Dashes of the inner border; solid on a tiny card (an all-zero dash pattern is invalid in Core Graphics).
-    private var backDash: [CGFloat] { side >= 12 ? [side / 12, side / 18] : [] }
-
-    private var back: some View {
-        RoundedRectangle(cornerRadius: corner, style: .continuous)
-            .fill(Color(paletteIndex: backPaletteIndex).gradient)
-            .overlay {
-                RoundedRectangle(cornerRadius: corner * 0.7, style: .continuous)
-                    .strokeBorder(backInk.opacity(0.35),
-                                  style: StrokeStyle(lineWidth: max(2, side / 30), dash: backDash))
-                    .padding(side * 0.08)
-            }
-            .overlay {
-                Image(systemName: "questionmark")
-                    .font(.system(size: side * 0.36, weight: .heavy, design: .rounded))
-                    .foregroundStyle(backInk.opacity(0.85))
-            }
-            .shadow(color: Color.black.opacity(0.18), radius: 3, y: 2)
-    }
-
-    private var front: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(.background)
-            if isMatched {
-                RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .fill(matcherColor.opacity(0.3))
-            }
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .strokeBorder(isMatched ? matcherColor : flipTint, lineWidth: max(2.5, side / 22))
-            if let symbol = cell.symbol {
+    private var face: some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        let matcherIndex = matcher?.colorIndex
+        return ZStack {
+            shape.fill(MemoryLook.face.color)
+            if let symbol = cell.symbol ?? lastSymbol {
                 Image(systemName: symbol)
                     .font(.system(size: side * 0.42, weight: .semibold))
-                    .foregroundStyle(Self.faceColor(symbol).gradient)
+                    .foregroundStyle(MemoryLook.pictureColor(symbol))
+                    .symbolEffect(.bounce, value: look == .matched)
+                    .offset(y: matcherIndex == nil ? 0 : -side * 0.04)
+                    .accessibilityHidden(true)
+            }
+            if let matcherIndex {
+                // The finder's colour as a band along the bottom edge, like a glazed rim.
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Rectangle()
+                        .fill(Color(paletteIndex: matcherIndex, shade: .deep))
+                        .frame(height: max(4, side * 0.08))
+                }
+                .clipShape(shape)
+            }
+            MemoryTileSheen(shape: shape)
+            shape.strokeBorder(outline, lineWidth: outlineWidth)
+        }
+        .overlay(alignment: .topTrailing) {
+            if let matcherIndex, showsMatcherBadge {
+                // Colour is never the only cue: the finder's mark sits on the tile too.
+                PlayerMarkBadge(colorIndex: matcherIndex, size: max(10, min(16, side * 0.22)))
+                    .padding(max(2, side * 0.05))
                     .accessibilityHidden(true)
             }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if isMatched, showsMatcherBadge, let matcher {
-                PlayerAvatarView(player: matcher, size: side * 0.3)
-                    .overlay { Circle().strokeBorder(Color.white.opacity(0.8), lineWidth: 1.5) }
-                    .offset(x: side * 0.06, y: side * 0.06)
-                    .accessibilityHidden(true)
-            }
-        }
-        .shadow(color: Color.black.opacity(0.12), radius: 3, y: 2)
     }
 
-    /// A stable colour per picture (same on every phone), skipping yellow, which is hard to see on white.
-    static func faceColor(_ symbol: String) -> Color {
-        let palette = [0, 1, 2, 4, 5, 6, 7]
-        let hash = symbol.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
-        return Color(paletteIndex: palette[hash % palette.count])
+    private var outline: Color {
+        if look == .faceUp, let flipperIndex { return Color(paletteIndex: flipperIndex, shade: .deep) }
+        if look == .miss { return MemoryLook.bodyDeep.color }
+        return AppTheme.Shadow.warm.opacity(0.18)
+    }
+
+    private var outlineWidth: CGFloat {
+        switch look {
+        case .faceUp: return flipperIndex == nil ? 1 : max(2, side / 28)
+        case .miss: return max(1.5, side / 40)
+        default: return 1
+        }
+    }
+
+    // MARK: Moments
+
+    /// A short butter ring that spreads from a freshly found tile once it has landed.
+    @ViewBuilder private var glintRing: some View {
+        if look == .matched && glintPhase > 0 {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .strokeBorder(AppTheme.Accent.butter, lineWidth: max(2, side / 22))
+                .frame(height: side - lip)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .scaleEffect(glintPhase == 2 ? 1.22 : 1)
+                .opacity(glintPhase == 1 ? 0.95 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Once the tile has landed face up: the ring appears at its edge, then spreads and fades.
+    private func playGlint() {
+        guard !reduceMotion else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(MemoryMatchPresentation.cardFlipDuration))
+            withAnimation(.easeOut(duration: 0.08)) { glintPhase = 1 }
+            try? await Task.sleep(for: .seconds(0.1))
+            withAnimation(.easeOut(duration: 0.5)) { glintPhase = 2 }
+            try? await Task.sleep(for: .seconds(0.55))
+            glintPhase = 0
+        }
+    }
+
+    /// The deal: 12 pt rise and fade, staggered from the top-left corner.
+    private func deal() {
+        guard !placed else { return }
+        withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion).delay(waveDelay)) {
+            placed = true
+        }
+    }
+
+    /// The cleared-board wave: each card hops once and is set back down.
+    private func playHop() async {
+        guard celebrate, !reduceMotion else { return }
+        try? await Task.sleep(for: .seconds(MemoryMatchPresentation.cardFlipDuration + waveDelay * 2))
+        guard !Task.isCancelled else { return }
+        withAnimation(AppTheme.Motion.hop) { hop = true }
+        try? await Task.sleep(for: .seconds(0.16))
+        withAnimation(AppTheme.Motion.setDown) { hop = false }
+    }
+}
+
+// MARK: - The turning tile
+
+/// A tile of `side` points that turns over about its vertical axis, drawn in 2D so its thickness can show:
+/// `turn` 0 is face down, 1 face up. As it turns, the face narrows to `side * |cos|` while the tile's edge (its
+/// fired body) widens to `lip * sin`, on the side that faces the viewer; the tile lifts off the cloth (scale,
+/// rise, a wider and softer shadow) and comes back down. A spring with a small overshoot carries `turn` past 1
+/// for a moment, which reads as the tile pressing into the cloth as it lands.
+/// With `crossFade` (Reduce Motion) the tile never turns: the two sides cross-fade by `faceShown`.
+struct MemoryTileFlip<Back: View, Face: View>: View, Animatable {
+    var turn: Double
+    let side: CGFloat
+    let lip: CGFloat
+    let corner: CGFloat
+    let crossFade: Bool
+    let faceShown: Bool
+    /// A found pair sits pressed flat (a tighter shadow and a smaller lip).
+    let pressed: Bool
+    let back: Back
+    let face: Face
+
+    init(turn: Double, side: CGFloat, lip: CGFloat, corner: CGFloat, crossFade: Bool, faceShown: Bool,
+         pressed: Bool, @ViewBuilder back: () -> Back, @ViewBuilder face: () -> Face) {
+        self.turn = turn
+        self.side = side
+        self.lip = lip
+        self.corner = corner
+        self.crossFade = crossFade
+        self.faceShown = faceShown
+        self.pressed = pressed
+        self.back = back()
+        self.face = face()
+    }
+
+    var animatableData: Double {
+        get { turn }
+        set { turn = newValue }
+    }
+
+    var body: some View {
+        let angle = turn * .pi
+        let c = CGFloat(cos(angle)), s = CGFloat(sin(angle))
+        let lift = max(0, s)              // 0 at rest, 1 edge-on
+        let press = min(0, s)             // below 0 only while the spring overshoots on landing
+        let rest = pressed ? lip * 0.5 : lip
+        let faceHeight = side - lip
+        let faceWidth = max(0.5, side * abs(c))
+        let edge = lip * 1.6 * lift       // the tile's side, seen while it turns
+        // Before half-way the leading edge faces the viewer; after it, the trailing one.
+        let edgeLeading = c > 0
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        ZStack(alignment: .top) {
+            // Contact shadow on the cloth: tight at rest, wider, softer and lighter while the tile is up.
+            shape
+                .fill(AppTheme.Shadow.warm.opacity((pressed ? 0.2 : 0.3) - 0.16 * Double(lift)))
+                .frame(width: faceWidth + edge, height: faceHeight)
+                .blur(radius: 1.5 + 5 * lift)
+                .offset(y: rest + 1 + 7 * lift)
+            ZStack(alignment: .top) {
+                // The fired body: shows as the lip under the face and as the edge while turning.
+                shape
+                    .fill(LinearGradient(colors: [MemoryLook.body.color, MemoryLook.bodyDeep.color],
+                                         startPoint: .top, endPoint: .bottom))
+                    .frame(width: faceWidth + edge, height: faceHeight + rest)
+                Group {
+                    if crossFade {
+                        ZStack {
+                            back.opacity(faceShown ? 0 : 1)
+                            face.opacity(faceShown ? 1 : 0)
+                        }
+                    } else if c < 0 {
+                        face
+                    } else {
+                        back
+                    }
+                }
+                .frame(width: faceWidth, height: faceHeight)
+                .clipShape(shape)
+                .offset(x: edgeLeading ? edge / 2 : -edge / 2)
+            }
+            .offset(y: pressed ? lip * 0.5 : 0)
+            .scaleEffect(1 + 0.08 * lift + 0.25 * press)
+            .offset(y: -lip * 2 * lift)
+        }
+        .frame(width: side, height: side, alignment: .top)
     }
 }
 
@@ -145,55 +279,8 @@ struct MemoryCardView: View {
 private struct MemoryCardButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.93 : 1)
-            .animation(.spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
-    }
-}
-
-/// Little stars that pop out of a freshly found pair, then fade away. Nothing when Reduce Motion is on.
-private struct SparkleBurst: View {
-    let tint: Color
-    let size: CGFloat
-    /// 0 hidden, 1 popped out, 2 flown away.
-    @State private var phase = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        ZStack {
-            ForEach(0..<8, id: \.self) { i in
-                sparkle(i)
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .task {
-            guard !reduceMotion else { return }
-            try? await Task.sleep(for: .seconds(MemoryMatchPresentation.cardFlipDuration))
-            withAnimation(.easeOut(duration: 0.22)) { phase = 1 }
-            try? await Task.sleep(for: .seconds(0.25))
-            withAnimation(.easeIn(duration: 0.6)) { phase = 2 }
-        }
-    }
-
-    /// Star `i` of 8, spread every 45°: big yellow sparkles alternate with small stars in the finder's colour.
-    private func sparkle(_ i: Int) -> some View {
-        let big = i.isMultiple(of: 2)
-        let glyph: CGFloat = big ? 0.2 : 0.13
-        let color: Color = big ? .yellow : tint
-        let scale: CGFloat
-        let distance: CGFloat
-        switch phase {
-        case 0: scale = 0.2; distance = 0.1
-        case 1: scale = 1; distance = 0.42
-        default: scale = 0.6; distance = 0.7
-        }
-        return Image(systemName: big ? "sparkle" : "star.fill")
-            .font(.system(size: size * glyph, weight: .heavy))
-            .foregroundStyle(color)
-            .scaleEffect(scale)
-            .offset(y: -size * distance)
-            .rotationEffect(.degrees(Double(i) * 45))
-            .opacity(phase == 1 ? 1 : 0)
+            .scaleEffect(configuration.isPressed ? AppTheme.Motion.pressScale : 1)
+            .animation(AppTheme.Motion.press, value: configuration.isPressed)
     }
 }
 #endif

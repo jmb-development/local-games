@@ -23,13 +23,13 @@ public enum MemoryMatchPresentation {
         public func text(name: (PlayerID) -> String) -> String {
             switch self {
             case let .myTurn(firstCardUp, solo):
-                if firstCardUp { return "Now find its partner!" }
-                return solo ? "Find a pair!" : "Your turn — find a pair!"
-            case let .goAgain(solo): return solo ? "A pair! Find another!" : "A pair! Go again!"
-            case let .theirTurn(player): return "\(name(player))'s turn — watch closely!"
-            case let .flippingBack(mine): return mine ? "Not a match! Remember them…" : "Not a match! Flipping back…"
-            case .youreNext: return "Not a match! You're next — get ready!"
-            case .allFound: return "All pairs found!"
+                if firstCardUp { return "Now find its partner" }
+                return solo ? "Find a pair" : "Your turn: find a pair"
+            case let .goAgain(solo): return solo ? "A pair. Find another" : "A pair. Go again"
+            case let .theirTurn(player): return "\(name(player))'s turn. Watch closely"
+            case let .flippingBack(mine): return mine ? "Not a match. Remember them" : "Not a match. Turning back over"
+            case .youreNext: return "Not a match. You're next"
+            case .allFound: return "All pairs found"
             case .waiting: return "Waiting…"
             }
         }
@@ -42,7 +42,7 @@ public enum MemoryMatchPresentation {
             case .theirTurn: return "eye.fill"
             case .flippingBack: return "hourglass"
             case .youreNext: return "hand.raised.fill"
-            case .allFound: return "party.popper.fill"
+            case .allFound: return "checkmark.seal.fill"
             case .waiting: return "hourglass"
             }
         }
@@ -77,12 +77,12 @@ public enum MemoryMatchPresentation {
         let who = event.player == me ? "You" : name(event.player)
         switch event.kind {
         case .match:
-            guard let symbol = event.symbol else { return "\(who) found a pair!" }
-            return "\(who) found the \(MemoryMatch.pictureName(symbol)) pair!"
+            guard let symbol = event.symbol else { return "\(who) found a pair" }
+            return "\(who) found the \(MemoryMatch.pictureName(symbol)) pair"
         case .miss:
             return event.player == me ? "No match this time." : "No match for \(who)."
         case .left:
-            return "\(who) left — their pairs still count."
+            return "\(who) left. Their pairs still count."
         }
     }
 
@@ -147,6 +147,54 @@ public enum MemoryMatchPresentation {
         if let by = cell.matchedBy { return "\(position), \(cell.symbol.map(MemoryMatch.pictureName) ?? "picture"), found by \(name(by))" }
         if cell.faceUp { return "\(position), \(cell.symbol.map(MemoryMatch.pictureName) ?? "picture")" }
         return "\(position), face down"
+    }
+
+    // MARK: - The table
+
+    /// How a card sits on the table right now.
+    public enum CardLook: Hashable, Sendable {
+        /// Face down, waiting to be turned.
+        case faceDown
+        /// Turned up this turn.
+        case faceUp
+        /// Turned up this turn, and not the partner of the other one: it shows until it turns back over.
+        case miss
+        /// One of a found pair, set aside in the finder's colour.
+        case matched
+    }
+
+    /// The look of `cell` while `view` is on screen.
+    public static func cardLook(_ cell: MemoryMatch.Cell, in view: MemoryMatch.PublicView) -> CardLook {
+        if cell.matchedBy != nil { return .matched }
+        if cell.faceUp { return view.pendingFlipBack ? .miss : .faceUp }
+        return .faceDown
+    }
+
+    /// The line under the banner before anything has happened.
+    public static func introLine(isSolo: Bool) -> String {
+        isSolo ? "Tap any card to turn it over." : "Watch every card that turns, even on other turns."
+    }
+
+    /// Delay of the card at `index` in the deal and in the cleared-board wave: one 40 ms step per row and column
+    /// from the top-left corner, capped at six steps (the art direction's entrance stagger), so a big grid still
+    /// lands in a quarter of a second.
+    public static func waveDelay(index: Int, columns: Int) -> Double {
+        let cols = max(1, columns)
+        let steps = min(index / cols + index % cols, 6)
+        return Double(max(0, steps)) * 0.04
+    }
+
+    /// The player to celebrate when the board is cleared: the one with the most pairs, or `nil` on a tie (or
+    /// before anyone has a pair).
+    public static func leader(_ view: MemoryMatch.PublicView) -> PlayerID? {
+        guard let best = view.scores.map(\.pairs).max(), best > 0 else { return nil }
+        let top = view.scores.filter { $0.pairs == best }
+        return top.count == 1 ? top[0].player : nil
+    }
+
+    /// Height of the lip under a card of `side` points: the card's thickness seen from above the table.
+    public static func cardLip(side: Double) -> Double {
+        min(6, max(2, (side * 0.06).rounded()))
     }
 
     /// The caption under the solo move count: "Move" for exactly one, otherwise "Moves".

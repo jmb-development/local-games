@@ -52,7 +52,8 @@ There is no per-match settings screen in the game contract yet, so timers are al
 | `MinefieldSolver.swift` | What the dug tiles prove: certain safes/mines, mine chances, treasure candidates |
 | `MinefieldBot.swift` | The computer player and `BotPlayable` conformance |
 | `MinefieldPresentation.swift` | Banner text, event lines, coordinates, VoiceOver labels, tile sizing (tested on Linux) |
-| `MinefieldView.swift`, `MinefieldGridView.swift` | SwiftUI (iOS only) |
+| `MinefieldView.swift`, `MinefieldGridView.swift` | SwiftUI (iOS only): the screen, the field and its tiles |
+| `MinefieldLook.swift` | The look (iOS only): wooden tray, glazed tiles, clay bed, number colours, turn line |
 
 ## Actions and views
 
