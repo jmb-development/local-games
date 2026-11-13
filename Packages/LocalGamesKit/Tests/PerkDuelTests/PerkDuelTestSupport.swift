@@ -3,64 +3,149 @@ import GameCore
 import RealtimeKit
 @testable import PerkDuel
 
-typealias Perk = PerkDuel.Perk
+// Kernel-stage helpers: rooms built from a few pieces, bodies put down in them and stepped with scripted inputs.
+// The game stage adds `combatState`, `simulate`, `control` and `flick` on top of these.
+
+typealias T = PerkDuel.Tuning
+typealias DuelInput = PerkDuel.DuelInput
 let dt = PerkDuel.Tuning.dt
 
-/// Spots on the bare table `combatState` sets (no clutter; set `layout` for a real one).
-let topLeft = Vec2(40, 40), topRight = Vec2(280, 40), bottomLeft = Vec2(40, 360), bottomRight = Vec2(280, 360)
+/// Floor height used by the test rooms: a slab whose top is at this y.
+let floorY = 300.0
 
-/// A state in combat with fighters at the given spots holding the given perks, healed and with full bowls.
-func combatState(at spots: [Vec2] = [topLeft, topRight], perks: [[Perk]] = [], seed: UInt64 = 1) -> PerkDuel.State {
-    var s = PerkDuel.initialState(players: .sample(spots.count), seed: seed)
-    s.phase = .combat
-    s.phaseSteps = 0
-    s.layout = PerkDuel.Arena.bareLayout
-    s.mirror = false
+/// A room made of `pieces` (on the practice id, so it never touches the cached maps).
+func room(_ pieces: [Placement], size: Vec2 = Vec2(1200, 360), mirror: Bool = false) -> World {
+    World(map: MapBuild(def: MapDef(id: .practice, name: "Test", size: size, spawns: [], pieces: pieces), mirror: mirror))
+}
+
+/// A bare floor from x 0 to 1200 with its top at `floorY`, plus `extra` pieces.
+func flatRoom(_ extra: [Placement] = []) -> World {
+    room([.slab(0, floorY, 1200, 360)] + extra)
+}
+
+/// A body at rest with its feet at (`x`, `y`), already grounded on whatever is there.
+func standing(_ world: World, x: Double, y: Double = floorY, params: MoveParams = MoveParams()) -> Body {
+    var body = Body(feet: Vec2(x, y))
+    body.airJumpsLeft = params.airJumps
+    body.rollCharges = params.rollCharges
+    body.grounded = true
+    _ = Movement.step(&body, input: .idle, params: params, world: world, dt: dt)
+    return body
+}
+
+/// Steps `body` `steps` times; `input` gives the controls for each step index. Returns every step's result.
+@discardableResult
+func drive(_ body: inout Body, in world: World, steps: Int, params: MoveParams = MoveParams(),
+         input: (Int) -> DuelInput = { _ in .idle }) -> [MoveResult] {
+    (0..<steps).map { Movement.step(&body, input: input($0), params: params, world: world, dt: dt) }
+}
+
+extension Body {
+    var feetY: Double { pos.y + T.bodyHalf.y }
+}
+
+extension Array where Element == MoveResult {
+    /// Index of the first step that reported `event`.
+    func first(_ event: MoveEvents) -> Int? { firstIndex { $0.events.contains(event) } }
+}
+
+/// A small fixed pseudo-random sequence for scripted inputs (never `SystemRandomNumberGenerator`).
+struct Script {
+    var state: UInt64
+    mutating func next() -> Double {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return Double((state >> 33) % 10_000) / 10_000
+    }
+}
+
+// MARK: - Game-stage helpers: whole states put straight into a fight
+
+typealias Perk = PerkDuel.Perk
+typealias Hit = PerkDuel.Hit
+
+func infos(_ n: Int) -> [PlayerInfo] {
+    (0..<n).map { PlayerInfo(id: PlayerID("p\($0)"), name: ["Ava", "Sam", "Kit", "Bo"][$0 % 4], colorIndex: $0) }
+}
+
+/// A match already in combat on `map` (never mirrored): fighter `i` holds `perks[i]`, stands at rest on start spot
+/// `i` with full health and a full bowl. Seats count as having sent input, so no heartbeat is needed; use
+/// `simulate` to step it (it keeps the controls from going stale).
+func combatState(players n: Int = 2, perks: [[Perk]] = [], map: MapID = .practice, seed: UInt64 = 1) -> PerkDuel.State {
+    var s = PerkDuel.initialState(players: infos(n), seed: seed)
     for i in s.fighters.indices {
         s.fighters[i].perks = i < perks.count ? perks[i] : []
-        let stats = s.fighters[i].stats
-        s.fighters[i].pos = spots[i]
-        s.fighters[i].vel = .zero
-        s.fighters[i].hp = stats.maxHP
-        s.fighters[i].ammo = stats.magazine
-        s.fighters[i].shield = stats.shields
-        s.fighters[i].aim = 0
+        s.fighters[i].offer = []
+        s.fighters[i].picksLeft = 0
+        s.fighters[i].everSentInput = true
     }
+    s.silentChecked = true
+    s.mapOrder = [map]
+    // The mirror is a seeded roll inside `startRound`: roll again until it comes up unmirrored.
+    for _ in 0..<64 {
+        s.round = 0
+        PerkDuel.startRound(&s)
+        if !s.mirror { break }
+    }
+    precondition(!s.mirror)
+    let world = s.world
+    for i in s.fighters.indices {
+        let spawn = world.map.spawns[i % world.map.spawns.count]
+        let params = s.fighters[i].stats.moveParams(seat: i, status: PerkDuel.StatusBlock())
+        var body = Body(feet: spawn)
+        body.airJumpsLeft = params.airJumps
+        body.rollCharges = params.rollCharges
+        body.grounded = true
+        body.facing = s.fighters[i].body.facing
+        _ = Movement.step(&body, input: .idle, params: params, world: world, dt: dt)
+        s.fighters[i].body = body
+    }
+    s.phase = .combat
+    s.phaseSteps = 0
     return s
 }
 
-/// Runs `steps` host ticks.
+/// Steps `state` `steps` times as the host would, keeping every seat's controls fresh. `each` runs before each
+/// step (set controls there). Returns every effect emitted.
 @discardableResult
-func simulate(_ s: inout PerkDuel.State, _ steps: Int = 1) -> [GameEffect] {
+func simulate(_ state: inout PerkDuel.State, steps: Int, each: ((inout PerkDuel.State, Int) -> Void)? = nil) -> [GameEffect] {
     var effects: [GameEffect] = []
-    for _ in 0..<steps { effects += try! PerkDuel.reduce(&s, .tick(elapsed: dt)) }
+    for k in 0..<steps {
+        each?(&state, k)
+        for i in state.fighters.indices { state.fighters[i].inputAge = 0 }
+        PerkDuel.step(&state, effects: &effects)
+        if state.phase == .finished { break }
+    }
     return effects
 }
 
-/// Sets a fighter's controls directly (bypassing seq checks).
-func control(_ s: inout PerkDuel.State, _ seat: Int, move: Vec2 = .zero, aimAt target: Vec2? = nil,
-             fire: Bool = false, dodges: Int? = nil) {
-    let f = s.fighters[seat]
-    let aim = target.map { ($0 - f.pos).normalized } ?? Vec2(angle: f.aim)
-    s.fighters[seat].input = PerkDuel.DuelInput(move: move, aim: aim, fire: fire, dodges: dodges ?? f.input.dodges)
-    s.fighters[seat].inputAge = 0
+/// Sets seat `seat`'s controls.
+func control(_ state: inout PerkDuel.State, _ seat: Int, _ input: DuelInput) {
+    state.fighters[seat].input = input
+    state.fighters[seat].inputAge = 0
 }
 
-/// Fires exactly one pea from `seat` toward `target` and stops firing.
-func flick(_ s: inout PerkDuel.State, _ seat: Int, at target: Vec2) {
-    control(&s, seat, aimAt: target, fire: true)
-    simulate(&s)
-    control(&s, seat, aimAt: target, fire: false)
+/// Makes seat `seat` flick once along `aim` at `power`, at once (ammo, cooldown, hooks and recoil as in play).
+/// Returns the peas it made, already in `state.shots`.
+@discardableResult
+func flick(_ state: inout PerkDuel.State, _ seat: Int, aim: Vec2, power: Double = 1) -> [Shot] {
+    let before = Set(state.shots.map(\.id))
+    PerkDuel.flick(&state, seat, state.fighters[seat].stats, aim: aim, power: power)
+    PerkDuel.flushSpawned(&state)
+    return state.shots.filter { !before.contains($0.id) }
 }
 
-extension PerkDuel.State {
-    func f(_ seat: Int) -> PerkDuel.Fighter { fighters[seat] }
+/// Puts seat `seat` at rest with its feet at (`x`, `y`) on whatever is there.
+func stand(_ state: inout PerkDuel.State, _ seat: Int, x: Double, y: Double) {
+    let params = state.fighters[seat].stats.moveParams(seat: seat, status: PerkDuel.StatusBlock())
+    var body = Body(feet: Vec2(x, y))
+    body.airJumpsLeft = params.airJumps
+    body.rollCharges = params.rollCharges
+    body.grounded = true
+    body.jumpsSeen = state.fighters[seat].body.jumpsSeen
+    body.dodgesSeen = state.fighters[seat].body.dodgesSeen
+    _ = Movement.step(&body, input: .idle, params: params, world: state.world, dt: dt)
+    state.fighters[seat].body = body
 }
 
-extension GameSimulator where G == PerkDuel {
-    mutating func step(_ count: Int = 1) throws {
-        for _ in 0..<count { try tick(dt) }
-    }
-
-    func fighter(_ id: PlayerID) -> PerkDuel.Fighter { state.fighters.first { $0.id == id }! }
-}
+/// The y of the practice map's bare floor.
+let practiceFloor = 340.0

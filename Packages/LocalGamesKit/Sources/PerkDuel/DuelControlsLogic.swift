@@ -1,0 +1,303 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+// The thumb controls' arithmetic (spec 3.1 and 3.2): the floating move stick with jump on the up gesture, the
+// floating aim stick with power from drag length, tap detection, aim assist and auto-flick. Plain Swift so every
+// threshold is tested off the phone (`PerkDuelControlsTests`); `DuelControls.swift` only draws and forwards.
+
+/// The floating thumb sticks' maths (move and aim). Wherever a thumb lands is that stick's centre. Points in
+/// screen space (y down, the same way up as the world).
+public enum DuelStick {
+    /// Drag distance (points) for a full push.
+    public static let travel = 56.0
+    /// Pushes shorter than this share of `travel` count as no push.
+    public static let deadZone = 0.1
+    /// Share of the response that is linear; the rest is quadratic.
+    public static let linearShare = 0.3
+    /// The move stick pushed up past `jumpOn` (as a share of travel) is a jump press; it re-arms above `jumpOff`,
+    /// and the jump stays held (full height) while the stick is beyond `jumpOff`.
+    public static let jumpOn = -0.55, jumpOff = -0.35
+    /// The move stick pushed down past this is "down" (`my = 1`: drop through a plank, fast-fall).
+    public static let downOn = 0.6
+    /// Points the aim thumb must move before the drag aims; released sooner than `tapTime` without that is a tap.
+    public static let aimThreshold = 14.0, tapTime = 0.18
+
+    /// Strength (0...1) for a raw deflection `length` (0...1 of travel, longer is clamped).
+    public static func response(_ length: Double) -> Double {
+        guard length.isFinite, length > deadZone else { return 0 }
+        let t = (min(length, 1) - deadZone) / (1 - deadZone)
+        return linearShare * t + (1 - linearShare) * t * t
+    }
+
+    /// Run (-1...1) from the horizontal part of the push.
+    public static func run(origin: Vec2, touch: Vec2) -> Double {
+        guard origin.isFinite, touch.isFinite else { return 0 }
+        let dx = (touch.x - origin.x) / travel
+        return (dx < 0 ? -1 : 1) * response(abs(dx))
+    }
+
+    /// The vertical part of the push as a share of travel, -1 up ... 1 down.
+    public static func vertical(origin: Vec2, touch: Vec2) -> Double {
+        guard origin.isFinite, touch.isFinite else { return 0 }
+        return min(max((touch.y - origin.y) / travel, -1), 1)
+    }
+
+    /// The jump gesture: `held` while the stick is beyond `jumpOff`, `pressed` on the step it first passes `jumpOn`
+    /// after re-arming.
+    public static func jumpState(wasHeld: Bool, vertical: Double) -> (held: Bool, pressed: Bool) {
+        guard vertical.isFinite else { return (false, false) }
+        if wasHeld { return (vertical < jumpOff, false) }
+        let pressed = vertical < jumpOn
+        return (pressed, pressed)
+    }
+
+    /// The stick as the input carries it: x = run (-1...1); y = 1 when pushed down past `downOn`, otherwise the
+    /// vertical push through the same curve as running (negative up), which only the roll direction, a ceiling
+    /// grip and the pop-up roll read.
+    public static func move(origin: Vec2, touch: Vec2) -> Vec2 {
+        guard origin.isFinite, touch.isFinite else { return .zero }
+        let v = vertical(origin: origin, touch: touch)
+        let y = v > downOn ? 1 : (v < 0 ? -1 : 1) * response(abs(v))
+        return Vec2(run(origin: origin, touch: touch), y)
+    }
+
+    /// The aim vector (direction times power 0.55...1) for the aim thumb at `touch` on a stick centred at
+    /// `origin`, or nil while it is within `aimThreshold` of the centre. Full power at `travel` points.
+    public static func aim(origin: Vec2, touch: Vec2) -> Vec2? {
+        guard origin.isFinite, touch.isFinite else { return nil }
+        let d = touch - origin
+        let length = d.length
+        guard length >= aimThreshold else { return nil }
+        return d / length * power(dragLength: length)
+    }
+
+    /// Flick power for a drag of `length` points: 0.55 at the threshold, 1 at full travel.
+    public static func power(dragLength length: Double) -> Double {
+        guard length.isFinite else { return PerkDuel.Tuning.minPower }
+        let t = min(max((length - aimThreshold) / (travel - aimThreshold), 0), 1)
+        return PerkDuel.Tuning.minPower + (1 - PerkDuel.Tuning.minPower) * t
+    }
+
+    /// The stick's centre after the thumb moved to `touch` (it trails the thumb past full travel).
+    public static func followedOrigin(origin: Vec2, touch: Vec2) -> Vec2 {
+        let d = touch - origin
+        let length = d.length
+        guard length > travel, length.isFinite else { return origin }
+        return touch - d / length * travel
+    }
+
+    /// A touch on the aim pad released after `duration` seconds is a tap when it never aimed and was quick.
+    public static func isTap(duration: Double, dragged: Bool) -> Bool {
+        !dragged && duration.isFinite && duration >= 0 && duration < tapTime
+    }
+}
+
+/// One thumb on the aim pad, from touch-down to lift. Pure state; the view feeds it the thumb's positions and the
+/// input loop reads it.
+///
+/// Holding flicks, but only once the touch has shown it is not a tap: it has aimed (dragged past the threshold),
+/// or it has been down for `tapTime`. Otherwise a quick tap would also send a hold flick in the old aim direction
+/// before its auto-aimed flick.
+public struct DuelAimTouch: Equatable, Sendable {
+    /// When the thumb went down (seconds, the view's clock).
+    public var downAt: Double
+    /// The stick's centre (it trails the thumb past full travel).
+    public var origin: Vec2
+    /// Where the thumb is now.
+    public var location: Vec2
+    /// The last aim this touch made: kept while the thumb eases back inside the threshold, so the aim never snaps.
+    public var aimed: Vec2?
+    /// True once this touch has passed the aim threshold.
+    public var dragged = false
+
+    public init(downAt: Double, at point: Vec2) {
+        self.downAt = downAt
+        origin = point
+        location = point
+    }
+
+    /// The thumb moved to `point`.
+    public mutating func move(to point: Vec2) {
+        guard point.isFinite else { return }
+        origin = DuelStick.followedOrigin(origin: origin, touch: point)
+        location = point
+        if let a = DuelStick.aim(origin: origin, touch: point) {
+            aimed = a
+            dragged = true
+        }
+    }
+
+    /// Whether the figure should be flicking now.
+    public func fires(at now: Double) -> Bool { dragged || now - downAt >= DuelStick.tapTime }
+
+    /// Whether lifting the thumb at `now` makes this touch a tap.
+    public func isTap(liftedAt now: Double) -> Bool { DuelStick.isTap(duration: now - downAt, dragged: dragged) }
+}
+
+/// Aim help on the phone (spec 3.2): the gentle nudge on a dragged aim, and the auto-flick check. Both look for a
+/// solved arc (`Ballistics.solve`) that really reaches a rival through the room (`Ballistics.trace`), the same way
+/// the host aims a tap flick.
+public enum DuelAimAssist {
+    /// A dragged aim this close (radians, 6 degrees) to a solved arc toward a rival is nudged toward it.
+    public static let cone = 6.0 * .pi / 180
+    /// The most of the gap the nudge closes (when nearly on target; less toward the cone's edge).
+    public static let strength = 0.5
+    /// Pepper Sneeze's cloud radius (spec 5.3): inside a rival's cloud there is no aim help.
+    public static let pepperCloudRadius = 64.0
+
+    /// The pea speed and gravity a fighter with `stats` flicks at `power`, as the host makes it.
+    public static func flight(_ stats: PerkDuel.Stats, power: Double) -> (speed: Double, gravity: Double) {
+        let speed = min(PerkDuel.Tuning.shotSpeed * stats.shotSpeedMul * min(max(power, 0.05), 2), PerkDuel.Tuning.maxShotSpeed)
+        return (speed, PerkDuel.Tuning.shotGravity * stats.shotGravityMul)
+    }
+
+    /// The solved launch angles (low first) at `speed` from a fighter at `pos` that fly through the room and reach
+    /// the rival at `target` (`seat` is only a label for the trace).
+    public static func clearArcs(from pos: Vec2, to target: Vec2, seat: Int, speed: Double, gravity: Double,
+                                 radius: Double, world: World) -> [Double] {
+        guard pos.isFinite, target.isFinite,
+              let arcs = Ballistics.solve(from: pos + PerkDuel.Tuning.muzzleOffset, to: target, speed: speed, gravity: gravity)
+        else { return [] }
+        var out: [Double] = []
+        for angle in [arcs.low, arcs.high] where !out.contains(where: { abs($0 - angle) < 1e-9 }) {
+            if reaches(angle, from: pos, to: target, seat: seat, speed: speed, gravity: gravity, radius: radius, world: world) {
+                out.append(angle)
+            }
+        }
+        return out
+    }
+
+    static func reaches(_ angle: Double, from pos: Vec2, to target: Vec2, seat: Int, speed: Double, gravity: Double,
+                        radius: Double, world: World) -> Bool {
+        let dir = Vec2(angle: angle)
+        let trace = Ballistics.trace(from: Ballistics.muzzle(pos: pos, aim: dir), velocity: dir * speed, gravity: gravity,
+                                     radius: radius, world: world, bounces: 0, restitution: 0,
+                                     maxTime: PerkDuel.Tuning.shotLife,
+                                     targets: [(seat: seat, center: target, radius: PerkDuel.Tuning.hurtRadius)])
+        return trace.hitsSeat == seat
+    }
+
+    /// `aim` (direction times power) nudged toward the nearest solved arc to a rival when one lies within `cone`
+    /// of it. The power is kept; the direction moves at most `strength` of the gap, fading to nothing at the cone's
+    /// edge so sweeping the thumb across a rival never jumps. Unchanged when nothing qualifies.
+    public static func assisted(_ aim: Vec2, from pos: Vec2, rivals: [(seat: Int, pos: Vec2)], stats: PerkDuel.Stats,
+                                world: World) -> Vec2 {
+        let power = aim.length
+        guard aim.isFinite, power > 1e-9, pos.isFinite else { return aim }
+        let heading = aim.angle
+        let (speed, gravity) = flight(stats, power: power)
+        var best: Double?
+        for rival in rivals where rival.pos.isFinite && rival.pos.distance(to: pos) > 1 {
+            guard let arcs = Ballistics.solve(from: pos + PerkDuel.Tuning.muzzleOffset, to: rival.pos, speed: speed,
+                                              gravity: gravity) else { continue }
+            for angle in [arcs.low, arcs.high] {
+                let gap = AngleMath.shortestDifference(from: heading, to: angle)
+                guard abs(gap) <= cone, abs(gap) < abs(best ?? .infinity),
+                      reaches(angle, from: pos, to: rival.pos, seat: rival.seat, speed: speed, gravity: gravity,
+                              radius: stats.shotRadius, world: world) else { continue }
+                best = gap
+            }
+        }
+        guard let gap = best else { return aim }
+        let edge = gap / cone
+        return Vec2(angle: heading + gap * strength * (1 - edge * edge)) * power
+    }
+
+    /// The seat of the nearest rival a full-power flick can reach by a clear arc, or nil.
+    public static func autoFlickTarget(from pos: Vec2, rivals: [(seat: Int, pos: Vec2)], stats: PerkDuel.Stats,
+                                       world: World) -> Int? {
+        let (speed, gravity) = flight(stats, power: 1)
+        let sorted = rivals.filter { $0.pos.isFinite }.sorted { $0.pos.distance(to: pos) < $1.pos.distance(to: pos) }
+        for rival in sorted where !clearArcs(from: pos, to: rival.pos, seat: rival.seat, speed: speed, gravity: gravity,
+                                             radius: stats.shotRadius, world: world).isEmpty {
+            return rival.seat
+        }
+        return nil
+    }
+
+    /// True when `pos` is inside a pepper cloud that is not `mySeat`'s own.
+    public static func inRivalPepper(_ objects: [PerkDuel.ObjectView], mySeat: Int?, at pos: Vec2) -> Bool {
+        objects.contains { $0.kind == .pepperCloud && $0.owner != mySeat && $0.position.distance(to: pos) <= pepperCloudRadius }
+    }
+}
+
+extension PerkDuel {
+    /// Rivals standing in `view` (seat and position), for the aim helpers.
+    static func aimRivals(_ view: PublicView, mySeat: Int?) -> [(seat: Int, pos: Vec2)] {
+        zip(view.fighters, view.seatList).compactMap { f, seat in
+            f.alive && seat != mySeat ? (seat, f.position) : nil
+        }
+    }
+
+    /// The aim help for my dragged `aim` as I stand at `pos` (spec 3.2). `view` should have perk lists filled in
+    /// (`DuelClient.resolved`).
+    public static func assistedAim(_ aim: Vec2, _ view: PublicView, me: PlayerID, from pos: Vec2, world: World) -> Vec2 {
+        guard let mine = view.fighter(me) else { return aim }
+        let seat = view.seat(of: me)
+        if DuelAimAssist.inRivalPepper(view.objects, mySeat: seat, at: pos) { return aim }
+        return DuelAimAssist.assisted(aim, from: pos, rivals: aimRivals(view, mySeat: seat), stats: Stats(perks: mine.perks),
+                                      world: world)
+    }
+
+    /// Whether auto-flick should tap now: a rival is reachable from `pos` and I have a pea. Waits inside a rival's
+    /// pepper cloud.
+    public static func autoFlickReady(_ view: PublicView, me: PlayerID, from pos: Vec2, world: World) -> Bool {
+        guard let mine = view.fighter(me), mine.alive, mine.ammo > 0 else { return false }
+        let seat = view.seat(of: me)
+        if DuelAimAssist.inRivalPepper(view.objects, mySeat: seat, at: pos) { return false }
+        return DuelAimAssist.autoFlickTarget(from: pos, rivals: aimRivals(view, mySeat: seat), stats: Stats(perks: mine.perks),
+                                             world: world) != nil
+    }
+}
+
+/// Where every control and HUD group sits (spec 3.4 and 3.5), in full-screen points (y down, origin at the screen's
+/// top-leading corner, safe insets included). All positions are measured from the safe edges, so a phone with
+/// side insets gets the same numbers moved in by them. The thumb zones reach the screen's edges: a thumb may land
+/// in an inset.
+///
+/// On 667 x 375 with no insets: move zone x 0 to 300, aim zone x 300 to 667, both from y 52; Roll x 581 to 649,
+/// y 289 to 357; Jump x 579 to 651, y 203 to 275; score x 213.5 to 453.5, y 6 to 42; toggles x 571 to 659, y 4 to 48;
+/// chrome x 0 to 92, y 0 to 48.
+public struct DuelControlsLayout: Hashable, Sendable {
+    /// Height of the top band (below the safe top) that no thumb zone reaches.
+    public static let topBand = 52.0
+    /// Share of the safe width the move zone takes.
+    public static let moveShare = 0.45
+    public static let rollSize = 68.0, jumpSize = 72.0
+    public static let scoreSize = Vec2(240, 36)
+
+    public var screen: Vec2
+    public var safe: ScreenInsets
+    public var moveZone: AABB
+    public var aimZone: AABB
+    /// Where the faint move and aim rings rest before a thumb lands.
+    public var moveRest: Vec2
+    public var aimRest: Vec2
+    public var roll: AABB
+    public var jump: AABB
+    /// The largest box the score capsule may take (it hugs its content inside, centred).
+    public var score: AABB
+    public var toggles: AABB
+    public var chrome: AABB
+
+    public init(screen: Vec2, safe: ScreenInsets) {
+        self.screen = screen
+        self.safe = safe
+        let left = safe.leading, right = screen.x - safe.trailing
+        let top = safe.top, bottom = screen.y - safe.bottom
+        let split = left + Self.moveShare * max(right - left, 0)
+        let zoneTop = top + Self.topBand
+        moveZone = AABB(min: Vec2(0, zoneTop), max: Vec2(split, screen.y))
+        aimZone = AABB(min: Vec2(split, zoneTop), max: Vec2(screen.x, screen.y))
+        moveRest = Vec2(left + 96, bottom - 84)
+        aimRest = Vec2(right - 150, bottom - 84)
+        func disc(_ c: Vec2, _ d: Double) -> AABB { AABB(min: c - Vec2(d / 2, d / 2), max: c + Vec2(d / 2, d / 2)) }
+        roll = disc(Vec2(right - 52, bottom - 52), Self.rollSize)
+        jump = disc(Vec2(right - 52, bottom - 136), Self.jumpSize)
+        let mid = (left + right) / 2
+        score = AABB(min: Vec2(mid - Self.scoreSize.x / 2, top + 6), max: Vec2(mid + Self.scoreSize.x / 2, top + 6 + Self.scoreSize.y))
+        toggles = AABB(min: Vec2(right - 8 - 2 * 44, top + 4), max: Vec2(right - 8, top + 48))
+        chrome = AABB(min: Vec2(left, top), max: Vec2(left + 92, top + 48))
+    }
+}

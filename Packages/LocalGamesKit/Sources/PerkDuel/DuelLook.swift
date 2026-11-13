@@ -2,164 +2,358 @@ import Foundation
 import AppUI
 import RealtimeKit
 
-// How the Splat Pack table looks and moves, as plain numbers so they are tested off the phone: how much the
-// table draws on this phone (`DuelDetail`, from the app's graphics tier), the toy motion of figures and splats
-// (`DuelMotion`), and the set pieces laid on the wooden table round the cloth (`DuelEdgeProps`). Nothing here
-// touches the simulation or the wire.
+// How Splat Pack looks and moves, as plain numbers so they are tested off the phone (`PerkDuelLookTests`): how
+// much the scene draws on this phone (`DuelDetail`, spec 7.5), the toy motion of the figures, splats and pops
+// (`DuelMotion`, spec 7.4), the keys of the sprite cache (`DuelSpriteKey`) and the on-screen size rules for health
+// bars and peas (`DuelSizes`). Nothing here touches the simulation or the wire.
 
-/// How much the table draws on this phone. Worked out once per screen from `GraphicsSettings.tier` (on the main
+/// How much the scene draws on this phone. Worked out once per screen from `GraphicsSettings.tier` (on the main
 /// actor) and handed to the renderer, which never reads the setting itself.
 public struct DuelDetail: Hashable, Sendable {
+    /// Shadows under figures and loose bodies.
+    public enum Shadows: Int, Hashable, Sendable {
+        /// Flat ellipses, no blur.
+        case flat
+        /// Soft (radial falloff) under figures, flat under loose bodies.
+        case softFighters
+        /// Soft under figures and loose bodies.
+        case softAll
+    }
+
     /// The tier this is for.
     public let tier: GraphicsTier
-    /// The tier's knobs (prop density, particle scale).
+    /// The tier's knobs (particle scale, texture cap, transparency).
     public let profile: GraphicsProfile
-    /// Soft, layered shadows (a wide faint falloff plus a tight contact) under clutter, figures and peas. Off: one
-    /// flat offset shadow each.
-    public let softShadows: Bool
-    /// A warm pool of window light across the cloth.
-    public let lightPool: Bool
-    /// Side, in pixels, of the generated cloth and wood tiles.
-    public let textureSize: Int
-    /// Droplets a fresh splat throws.
-    public let splashDroplets: Int
-    /// A short tapered streak behind each flying pea.
-    public let peaStreaks: Bool
-    /// The wet gloss on a fresh splat, drying off.
-    public let wetSheen: Bool
+    /// Pixels per world unit of the static terrain and sprite bitmaps (before the texture cap).
+    public let pixelsPerUnit: Double
+    /// Pixels per world unit of the backdrop (it is far away and drawn soft on purpose).
+    public let backdropPixelsPerUnit: Double
+    /// Backdrop bitmaps: 1 (wall and far kitchen together) or 2 (a separate far-kitchen layer at its own parallax).
+    public let backdropLayers: Int
+    /// The far kitchen's silhouettes get soft edges (low: hard flat shapes).
+    public let softBackdrop: Bool
+    public let shadows: Shadows
+    /// Segments of the streak behind a flying pea (0 = none).
+    public let peaStreakSegments: Int
+    /// Lobes round a splat blob.
+    public let splatLobes: Int
+    /// Sticky drips and trait marks animated (flames flicker, gloss moves).
+    public let animatedTraits: Bool
+    /// Extra drips hanging off splats.
+    public let splatDrips: Bool
+    /// Highest frame rate the arena asks for.
+    public let maxFramesPerSecond: Int
+    /// Steam and pepper drawn see-through (off: flat chalk shapes).
+    public let transparency: Bool
+    /// Droplets thrown by a pop's splat burst.
+    public let burstDroplets: Int
+    /// Puffs in a steam column.
+    public let steamPuffs: Int
 
     public init(tier: GraphicsTier) {
         self.tier = tier
         profile = tier.profile
-        softShadows = tier >= .standard
-        lightPool = profile.atmosphere
-        textureSize = tier == .low ? 256 : 512
-        splashDroplets = profile.particles(8)
-        peaStreaks = tier >= .standard
-        wetSheen = tier == .high
-    }
-
-    /// The edge set pieces this tier keeps, spread evenly through the full list.
-    public func keeps(edgeProp index: Int) -> Bool { profile.includesProp(at: index) }
-}
-
-/// Toy motion for the table: a figure hops a little as it walks and leans into its run, drops onto the cloth at
-/// the start of a round and settles with one small squash, and a splat lands with a quick grow and overshoot.
-/// Times are local seconds; lengths are table units.
-public enum DuelMotion {
-    /// Hop height at full walking speed.
-    public static let hopHeight: Double = 2.4
-    /// Hops per second.
-    public static let hopRate: Double = 3.4
-    /// Most a running figure stretches along its run (a share of its size).
-    public static let maxStretch: Double = 0.06
-
-    /// Share (0...1) of plain walking speed for `speed` table units per second.
-    public static func pace(_ speed: Double) -> Double {
-        guard speed.isFinite, speed > 0 else { return 0 }
-        return min(speed / PerkDuel.Tuning.moveSpeed, 1)
-    }
-
-    /// How high a walking figure is off the cloth: a bouncing hop that grows with its pace (nothing while it
-    /// stands). `phase` staggers figures so they don't hop in step.
-    public static func hop(speed: Double, time: Double, phase: Double = 0) -> Double {
-        let f = pace(speed)
-        guard f > 0.05, time.isFinite, phase.isFinite else { return 0 }
-        return hopHeight * f * abs(sin((time * hopRate + phase) * .pi))
-    }
-
-    /// Length scale along the run (1 standing, up to `1 + maxStretch` at full pace).
-    public static func stretch(speed: Double) -> Double { 1 + maxStretch * pace(speed) }
-
-    /// The drop onto the cloth when a round's countdown begins: a fall, then a squash that springs back.
-    public static let dropHeight: Double = 30
-    public static let dropTime: Double = 0.32
-    public static let settleTime: Double = 0.36
-    /// The deepest squash on landing (height scale).
-    public static let landSquash: Double = 0.86
-
-    /// Height above the cloth and height scale (1 = round) for `elapsed` seconds since the countdown began.
-    public static func dropIn(elapsed: Double) -> (lift: Double, squash: Double) {
-        guard elapsed.isFinite else { return (0, 1) }
-        if elapsed <= 0 { return (dropHeight, 1) }
-        if elapsed < dropTime {
-            let t = elapsed / dropTime
-            return (dropHeight * (1 - t * t), 1)   // falling, gathering speed
+        switch tier {
+        case .low:
+            pixelsPerUnit = 1
+            backdropPixelsPerUnit = 0.5
+            backdropLayers = 1
+            softBackdrop = false
+            shadows = .flat
+            peaStreakSegments = 0
+            splatLobes = 5
+        case .standard:
+            pixelsPerUnit = 2
+            backdropPixelsPerUnit = 0.75
+            backdropLayers = 1
+            softBackdrop = true
+            shadows = .softFighters
+            peaStreakSegments = 2
+            splatLobes = 7
+        case .high:
+            pixelsPerUnit = 3
+            backdropPixelsPerUnit = 1
+            backdropLayers = 2
+            softBackdrop = true
+            shadows = .softAll
+            peaStreakSegments = 3
+            splatLobes = 9
         }
-        let k = (elapsed - dropTime) / settleTime
-        guard k < 1 else { return (0, 1) }
-        // Squash to `landSquash`, then a damped spring back with one small overshoot.
-        return (0, 1 - (1 - landSquash) * exp(-5 * k) * cos(k * .pi * 2.2))
+        animatedTraits = tier == .high
+        splatDrips = tier == .high
+        maxFramesPerSecond = profile.maxFramesPerSecond
+        transparency = profile.transparency
+        burstDroplets = profile.particles(12)
+        steamPuffs = profile.particles(12)
     }
 
-    /// Whether the drop is still playing at `elapsed`.
-    public static func isDropping(elapsed: Double) -> Bool { elapsed < dropTime + settleTime }
+    /// Particles for an effect whose full count is `full` (half on low, three quarters on standard).
+    public func particles(_ full: Int) -> Int { profile.particles(full) }
 
-    /// How long a fresh splat takes to land and throw its droplets.
-    public static let splashTime: Double = 0.34
+    /// Longest side, in pixels, of any one bitmap.
+    public var bitmapCap: Int { profile.detailTextureSize * 4 }
 
-    /// A splat's size scale `age` seconds after it landed: from 0.55 to a little over full, settling at 1.
-    public static func splatGrow(age: Double) -> Double {
-        guard age.isFinite, age < splashTime else { return 1 }
-        let t = max(age, 0) / splashTime
-        return 1 - 0.45 * exp(-6 * t) * cos(t * .pi * 1.6)
-    }
-
-    /// Progress (0...1) of a fresh splat's droplets flying out, nil once they have landed.
-    public static func splashProgress(age: Double) -> Double? {
-        guard age.isFinite, age >= 0, age < splashTime else { return nil }
-        return age / splashTime
-    }
-
-    /// The wet gloss on a splat (1 fresh, drying to 0 over two seconds).
-    public static func wetness(age: Double) -> Double {
-        guard age.isFinite else { return 0 }
-        return min(max(1 - age / 2, 0), 1)
+    /// Pixels per unit for a bitmap covering `size` world units: `pixelsPerUnit`, lowered so the longest side
+    /// stays within `bitmapCap`.
+    public func pixelsPerUnit(covering size: Vec2) -> Double {
+        let longest = max(size.x, size.y, 1)
+        return min(pixelsPerUnit, Double(bitmapCap) / longest)
     }
 }
 
-/// A set piece lying on the wooden table just past the cloth's edge: cutlery, a folded napkin, a bread board, a
-/// salt dish, a mug. Decoration only (outside the play area, so nothing collides with it); the camera's wooden
-/// margin (`DuelCamera.edgeMargin`) shows the near part of each.
-public struct DuelEdgeProp: Hashable, Sendable {
-    public enum Kind: Int, CaseIterable, Sendable {
-        case knife, fork, spoon, napkin, breadBoard, saltDish, mug
+/// Toy motion: figures squash on landing and stretch when fast, lean into a run, turn over in a roll, tilt back
+/// when stunned; splats grow in; pops burst over nine steps; the camera takes one small push on a hit. Times are
+/// seconds, lengths world units, angles radians (positive turns clockwise on screen, since y grows down).
+public enum DuelMotion {
+    // MARK: Landing (ART_DIRECTION `land`: 80 ms squash to y 0.88, x 1.06, then `setDown` back)
+
+    public static let landTime: Double = 0.08
+    public static let landSquashY: Double = 0.88
+    public static let landSquashX: Double = 1.06
+    /// `setDown` spring (response 0.42 s, damping 0.74).
+    public static let setDownResponse: Double = 0.42
+    public static let setDownDamping: Double = 0.74
+    /// Landing speeds that give no squash and a full one.
+    public static let landSpeedNone: Double = 120
+    public static let landSpeedFull: Double = 450
+
+    /// How hard a landing at `speed` u/s squashes (0...1).
+    public static func landStrength(speed: Double) -> Double {
+        guard speed.isFinite, speed > landSpeedNone else { return 0 }
+        return min((speed - landSpeedNone) / (landSpeedFull - landSpeedNone), 1)
+    }
+
+    /// The squash share (0 = none, 1 = full squash) `age` seconds after landing: 80 ms in, then the `setDown`
+    /// spring back with its one small overshoot. 0 once settled.
+    public static func landSquash(age: Double) -> Double {
+        guard age.isFinite, age >= 0 else { return 0 }
+        if age < landTime {
+            let t = age / landTime
+            return 1 - (1 - t) * (1 - t)
+        }
+        let t = age - landTime
+        guard t < 0.6 else { return 0 }
+        let w0 = 2 * Double.pi / setDownResponse
+        let z = setDownDamping
+        let wd = w0 * (1 - z * z).squareRoot()
+        return exp(-z * w0 * t) * (cos(wd * t) + z * w0 / wd * sin(wd * t))
+    }
+
+    // MARK: Stretch, lean, roll, stun
+
+    /// Most a fast-moving figure stretches along its fall or rise.
+    public static let maxStretch: Double = 1.12
+    /// Vertical speeds that start a stretch and give the full one.
+    public static let stretchFrom: Double = 220
+    public static let stretchFull: Double = 620
+    /// Lean into a run at full run speed.
+    public static let runLean: Double = 3 * .pi / 180
+    /// Tilt back while stunned.
+    public static let stunTilt: Double = 12 * .pi / 180
+    /// Walking bob height and rate (steps a second).
+    public static let bobHeight: Double = 1.6
+    public static let bobRate: Double = 3.6
+
+    /// Height stretch for vertical speed `vy` (1 slow, up to `maxStretch`).
+    public static func stretch(vy: Double) -> Double {
+        guard vy.isFinite else { return 1 }
+        let t = min(max((abs(vy) - stretchFrom) / (stretchFull - stretchFrom), 0), 1)
+        return 1 + (maxStretch - 1) * t
+    }
+
+    /// Lean into a run: `runLean` at full speed, the way it is going.
+    public static func lean(vx: Double) -> Double {
+        guard vx.isFinite else { return 0 }
+        return runLean * min(max(vx / PerkDuel.Tuning.runSpeed, -1), 1)
+    }
+
+    /// One full turn over a roll, the way it goes (`direction` < 0 turns anticlockwise).
+    public static func rollTurn(progress: Double, direction: Double) -> Double {
+        let p = min(max(progress.isFinite ? progress : 1, 0), 1)
+        let eased = p * p * (3 - 2 * p)
+        return 2 * .pi * eased * (direction < 0 ? -1 : 1)
+    }
+
+    /// Tilt back while stunned: the top leans against the way the figure is being moved.
+    public static func stunLean(vx: Double) -> Double {
+        guard vx.isFinite, abs(vx) > 1 else { return 0 }
+        return vx > 0 ? -stunTilt : stunTilt
+    }
+
+    /// Walking bob height at `speed` (only while running on the ground).
+    public static func bob(speed: Double, time: Double, phase: Double = 0) -> Double {
+        guard speed.isFinite, time.isFinite, phase.isFinite else { return 0 }
+        let pace = min(abs(speed) / PerkDuel.Tuning.runSpeed, 1)
+        guard pace > 0.08 else { return 0 }
+        return bobHeight * pace * abs(sin((time * bobRate + phase) * .pi))
+    }
+
+    /// A figure's whole pose for one frame.
+    public struct Pose: Hashable, Sendable {
+        /// Width and height scale about the feet.
+        public var scaleX = 1.0
+        public var scaleY = 1.0
+        /// Turn about the feet (lean, stun) and about the body's middle (roll), radians.
+        public var tilt = 0.0
+        public var spin = 0.0
+        /// Height off the surface (walking bob), world units.
+        public var lift = 0.0
+
+        public init() {}
+    }
+
+    /// The pose of a figure moving at `velocity`. `landAge` is seconds since it last landed (with `landSpeed`),
+    /// `rollProgress` 0...1 while rolling, `time` its animation clock. Reduce Motion keeps it upright and unsquashed
+    /// (the roll turn becomes no turn; the figure fades instead, drawn by the caller).
+    public static func pose(velocity v: Vec2, grounded: Bool, stunned: Bool, rollProgress: Double?, landAge: Double?,
+                            landSpeed: Double, time: Double, phase: Double, reduceMotion: Bool) -> Pose {
+        var pose = Pose()
+        guard !reduceMotion else { return pose }
+        if let roll = rollProgress {
+            pose.spin = rollTurn(progress: roll, direction: v.x)
+            return pose
+        }
+        var sy = 1.0, sx = 1.0
+        if !grounded {
+            let st = stretch(vy: v.y)
+            sy = st
+            sx = 1 / st.squareRoot()
+        } else {
+            pose.lift = bob(speed: v.x, time: time, phase: phase)
+        }
+        if let age = landAge {
+            let squash = landSquash(age: age) * landStrength(speed: landSpeed)
+            sy *= 1 - (1 - landSquashY) * squash
+            sx *= 1 + (landSquashX - 1) * squash
+        }
+        pose.scaleX = min(max(sx, 1 / maxStretch.squareRoot()), landSquashX + 0.02)
+        pose.scaleY = min(max(sy, landSquashY - 0.02), maxStretch)
+        pose.tilt = stunned ? stunLean(vx: v.x) : (grounded ? lean(vx: v.x) : 0)
+        return pose
+    }
+
+    // MARK: Splats and pops
+
+    /// A new splat grows in over this long.
+    public static let patchGrowTime: Double = 0.15
+
+    /// A splat's size scale `age` seconds after it landed: from 0.4 up past full and back to 1.
+    public static func patchGrow(age: Double) -> Double {
+        guard age.isFinite, age < patchGrowTime * 2 else { return 1 }
+        let t = max(age, 0) / patchGrowTime
+        if t < 1 { return 0.4 + 0.68 * (1 - (1 - t) * (1 - t)) }
+        return 1.08 - 0.08 * (t - 1)
+    }
+
+    /// A pop plays over `Tuning.popSteps` steps (0.3 s).
+    public static var popTime: Double { Double(PerkDuel.Tuning.popSteps) * PerkDuel.Tuning.dt }
+
+    /// Progress 0...1 of a pop `age` seconds old, nil once it is over.
+    public static func popProgress(age: Double) -> Double? {
+        guard age.isFinite, age >= 0, age < popTime else { return nil }
+        return age / popTime
+    }
+
+    /// Lobes in a splat burst.
+    public static let burstLobes = 12
+
+    // MARK: Hit feel
+
+    /// Figures' animation clocks hold this long after a hit (positions never pause).
+    public static let hitPause: Double = 0.05
+    /// Camera push on a hit involving me, and on my knockout, points.
+    public static let nudgeHit: Double = 2
+    public static let nudgeKnockout: Double = 4
+    /// The push is over after this long.
+    public static let nudgeTime: Double = 0.2
+    /// Most the camera rolls with a push, radians (ART_DIRECTION: at most 0.5 degrees).
+    public static let nudgeRoll: Double = 0.5 * .pi / 180
+
+    /// Share (0...1) of a camera push `age` seconds after it started: critically damped, peaks at 40 ms, gone by
+    /// `nudgeTime`.
+    public static func nudge(age: Double) -> Double {
+        guard age.isFinite, age >= 0, age < nudgeTime else { return 0 }
+        let tau = 0.04
+        let x = age / tau
+        let value = x * exp(1 - x)
+        // Fade the tail to exactly zero at nudgeTime.
+        let tail = min((nudgeTime - age) / 0.05, 1)
+        return value * tail
+    }
+
+    /// The "it's you" chevron over my figure shows for this long at the start of a round.
+    public static let chevronTime: Double = 3
+}
+
+/// The sprite cache key (spec 7.3 layer 6): what is drawn, in which state, at which resolution.
+public struct DuelSpriteKey: Hashable, Sendable {
+    public enum Kind: Int, Hashable, Sendable {
+        case plate, potLid, spoon, apple, tomato, soap, cracker, sugarCubes, toast, board, pin, crumb
     }
 
     public var kind: Kind
-    /// Centre, in table units (outside the cloth).
-    public var position: Vec2
-    /// Direction of the long axis, radians.
-    public var angle: Double
-    /// Length along the long axis.
-    public var length: Double
+    /// Damage state for crumbly pieces (hit points left), or a size class for others.
+    public var state: Int
+    /// Length in world units (planks), 0 when fixed by the kind.
+    public var length: Int
+    /// Pixels per unit, in quarters (so 0.75 and 1 are different keys and nothing rounds to the same image).
+    public var quarterPixels: Int
+
+    public init(kind: Kind, state: Int = 0, length: Double = 0, pixelsPerUnit: Double) {
+        self.kind = kind
+        self.state = state
+        self.length = Int(length.isFinite ? length.rounded() : 0)
+        self.quarterPixels = max(1, Int(((pixelsPerUnit.isFinite ? pixelsPerUnit : 1) * 4).rounded()))
+    }
+
+    /// The sprite for a moving map piece of `kind`, nil when the kind is not drawn as a sprite.
+    public static func piece(_ kind: PieceKind, hitPoints: Int = 0, length: Double = 0, pixelsPerUnit: Double) -> DuelSpriteKey? {
+        let k: Kind
+        switch kind {
+        case .plateOnCup: k = .plate
+        case .potLid: k = .potLid
+        case .spoonSeesaw: k = .spoon
+        case .apple: k = .apple
+        case .tomato: k = .tomato
+        case .soap: k = .soap
+        case .cracker: k = .cracker
+        case .sugarCubes: k = .sugarCubes
+        case .toast: k = .toast
+        default: return nil
+        }
+        let crumbly = k == .cracker || k == .sugarCubes || k == .toast
+        return DuelSpriteKey(kind: k, state: crumbly ? max(hitPoints, 0) : 0, length: length, pixelsPerUnit: pixelsPerUnit)
+    }
 }
 
-public enum DuelEdgeProps {
-    /// Pieces on the largest tier (lower tiers keep an even spread of them, `DuelDetail.keeps`).
-    public static let fullCount = 12
-    /// How far past the cloth's edge a piece's centre lies (cutlery; bigger pieces lie further out).
-    public static let gap: Double = 15
+/// On-screen size rules (points) that hold at every zoom.
+public enum DuelSizes {
+    /// Health bar in world units, and its floor on screen.
+    public static let healthBar = Vec2(30, 4)
+    public static let healthBarMinimum = Vec2(22, 3)
+    /// Gap between the feet and the health bar, world units.
+    public static let healthBarGap: Double = 6
+    /// A pea is never drawn smaller than this across, points.
+    public static let peaMinimum: Double = 7
+    /// Ammo pips: across, gap, height above the head (world units); floor on screen.
+    public static let pip: Double = 3.4
+    public static let pipGap: Double = 1.4
+    public static let pipLift: Double = 8
+    public static let pipMinimum: Double = 3.5
+    public static let maxPips = 8
 
-    /// Every piece round a `width` x `height` cloth, in placement order (alternating sides so any even spread of
-    /// them is balanced). Pure and fixed per table size.
-    public static func layout(width w: Double, height h: Double) -> [DuelEdgeProp] {
-        guard w > 0, h > 0, w.isFinite, h.isFinite else { return [] }
-        let top = -gap, bottom = h + gap, left = -gap - 3, right = w + gap + 3
-        let across = 0.0, down = Double.pi / 2
-        return [
-            DuelEdgeProp(kind: .fork, position: Vec2(w * 0.24, top), angle: across, length: 58),
-            DuelEdgeProp(kind: .knife, position: Vec2(w * 0.76, bottom), angle: across, length: 66),
-            DuelEdgeProp(kind: .napkin, position: Vec2(left - 4, h * 0.5), angle: down, length: 46),
-            DuelEdgeProp(kind: .breadBoard, position: Vec2(right + 26, h * 0.5), angle: down, length: 96),
-            DuelEdgeProp(kind: .spoon, position: Vec2(w * 0.76, top), angle: across, length: 54),
-            DuelEdgeProp(kind: .fork, position: Vec2(w * 0.24, bottom), angle: .pi, length: 58),
-            DuelEdgeProp(kind: .saltDish, position: Vec2(-gap - 8, -gap - 8), angle: 0, length: 24),
-            DuelEdgeProp(kind: .mug, position: Vec2(w + gap + 14, h + gap + 14), angle: 0, length: 34),
-            DuelEdgeProp(kind: .knife, position: Vec2(w * 0.5, top), angle: .pi, length: 66),
-            DuelEdgeProp(kind: .spoon, position: Vec2(w * 0.5, bottom), angle: across, length: 54),
-            DuelEdgeProp(kind: .spoon, position: Vec2(left, h * 0.2), angle: down, length: 54),
-            DuelEdgeProp(kind: .knife, position: Vec2(right, h * 0.8), angle: -down, length: 66),
-        ]
+    /// The health bar's size on screen at `scale` points per unit.
+    public static func healthBarSize(scale: Double) -> Vec2 {
+        let s = scale.isFinite ? max(scale, 0) : 0
+        return Vec2(max(healthBar.x * s, healthBarMinimum.x), max(healthBar.y * s, healthBarMinimum.y))
     }
+
+    /// A pea's drawn radius in world units at `scale`: its own radius, or more so it is `peaMinimum` points across.
+    public static func peaRadius(_ radius: Double, scale: Double) -> Double {
+        let s = scale.isFinite && scale > 0 ? scale : 1
+        return max(radius.isFinite ? radius : 0, peaMinimum / 2 / s)
+    }
+
+    /// Notches on a health bar, one per 25 health (not at the ends).
+    public static func healthNotches(maxHP: Int) -> Int { max(0, (max(maxHP, 0) - 1) / 25) }
 }

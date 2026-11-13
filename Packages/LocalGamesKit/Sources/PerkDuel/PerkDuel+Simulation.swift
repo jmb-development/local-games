@@ -2,63 +2,77 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-// MARK: - Fixed-step simulation
+// MARK: - Fixed-step simulation (spec 2.5, 12.3)
+//
+// One combat step, in order: input timeouts; kettle and silent-seat checks; terrain, hazards and loose bodies
+// advance; each living fighter in seat order (timers and statuses, `onFighterTick`, `adjustMove`, hazards,
+// `Movement.step`, `onMove`, fall check, aim and flick); fighters push apart; peas move; splats act and age;
+// crumbs fall and are eaten; `onTick`; knockouts; round end. Fighters, peas and pieces are always visited in
+// index order and only `state.rng` is used, so the same inputs give the same match.
 
 extension PerkDuel {
     static let dt = Tuning.dt
 
-    /// Sets the table for the next round: the next table (the first one is a seeded roll; then breakfast,
-    /// picnic and party take turns) in one of its arrangements, everyone healed at a start spot, bowls full.
+    // MARK: Round flow
+
+    /// Sets up the next round: the next map in this match's order (mirrored or not by a seeded roll), everyone
+    /// healed and dropped in at a start spot, bowls full.
     static func startRound(_ state: inout State) {
-        let previousTheme = Arena.theme(layout: state.layout).rawValue
         state.round += 1
-        let firstTheme = state.round == 1 ? state.rng.int(in: 0...(TableTheme.allCases.count - 1)) : previousTheme + 1
-        let arrangement = state.rng.int(in: 0...(Arena.arrangements - 1))
-        state.layout = Arena.layout(round: 1, firstTheme: firstTheme, arrangement: arrangement)
+        let order = state.mapOrder.isEmpty ? [MapID.tableEdge] : state.mapOrder
+        state.map = order[(state.round - 1) % order.count]
         state.mirror = state.rng.int(in: 0...1) == 1
         state.shots = []
         state.spawned = []
-        state.slicks = []
-        state.pops = []
+        state.patches = []
         state.objects = []
+        state.crumbs = []
+        state.crumbLife = []
+        state.pops = []
         state.roundSteps = 0
         state.lastRoundWinner = nil
+        state.patchesChangedAt = state.clock.tick
+        let map = state.mapBuild
+        state.dyn = DynState(map: map)
+        let world = state.world
         var present = state.fighters.indices.filter { state.fighters[$0].isPresent }
-        if state.round % 2 == 0 { present.reverse() }   // swap corners every round
-        let arena = state.arena
+        if state.round % 2 == 0 { present.reverse() }   // swap start spots every round
         for (k, i) in present.enumerated() {
-            state.fighters[i].borrowed = nil   // Copycat Cook borrows again in `onRoundStart`
-            let stats = state.fighters[i].stats
             var f = state.fighters[i]
-            f.pos = arena.spawns[k % arena.spawns.count]
-            arena.resolve(&f.pos, radius: stats.radius, obstacles: state.obstacles)
-            f.vel = .zero
-            f.aim = (arena.center - f.pos).angle
+            let stats = f.stats
+            let params = stats.moveParams(seat: i, status: StatusBlock())
+            let spawn = map.spawns.isEmpty ? Vec2(map.size.x / 2, 0) : map.spawns[k % map.spawns.count]
+            Movement.place(&f.body, feet: Vec2(spawn.x, spawn.y - Tuning.setBackHeight), params: params)
+            world.resolve(&f.body.pos, half: params.half)
+            f.body.facing = spawn.x <= map.size.x / 2 ? 1 : -1
+            f.body.jumpsSeen = f.input.jumps
+            f.body.dodgesSeen = f.input.dodges
+            f.tapsSeen = f.input.tap
+            f.aim = Vec2(Double(f.body.facing), 0)
+            f.power = 1
             f.hp = stats.maxHP
             f.ammo = stats.magazine
             f.reload = 0
             f.cooldown = 0
             f.sinceShot = 0
-            f.dodgeTime = 0
-            f.dodgeCooldown = 0
-            f.rollCharges = stats.rollCharges
-            f.rollPeas = []
+            f.shield = stats.shields
             f.untouchable = 0
             f.status = StatusBlock()
-            f.shield = stats.shields
-            f.slowTime = 0
-            f.sinceHurt = 99
-            f.lastHitBy = nil
-            f.lastHitAt = 0
             f.alive = true
             f.offer = []
             f.picksLeft = 0
-            f.redeeming = false
             f.lastPick = nil
-            f.slickClock = 0
+            f.lastHitBy = nil
+            f.lastHitAt = 0
+            f.flickCount = 0
+            f.splatCount = 0
+            f.rollGrace = 0
+            f.hobClock = 0
+            f.wasFiring = false
             state.fighters[i] = f
         }
         for p in perkPackages { p.onRoundStart(&state) }
+        flushSpawned(&state)
         state.phase = .countdown
         state.phaseSteps = Tuning.countdownSteps
     }
@@ -68,22 +82,36 @@ extension PerkDuel {
         for i in state.fighters.indices {
             state.fighters[i].inputAge += 1
             if state.fighters[i].inputAge > Tuning.inputTimeoutSteps {
-                // Hands off: stop and hold fire, but keep the aim and the dodge counter.
-                let d = state.fighters[i].input.dodges
-                let aim = state.fighters[i].input.aim
-                state.fighters[i].input = DuelInput(aim: aim, dodges: d)
+                // Hands off: stop and hold fire, but keep the press counters (and the aim, by sending none).
+                let old = state.fighters[i].input
+                state.fighters[i].input = DuelInput(jumps: old.jumps, dodges: old.dodges, tap: old.tap)
             }
         }
-        for i in state.pops.indices { state.pops[i].steps -= 1 }
-        state.pops.removeAll { $0.steps <= 0 }
+        if !state.pops.isEmpty {
+            for i in state.pops.indices { state.pops[i].steps -= 1 }
+            state.pops.removeAll { $0.steps <= 0 }
+        }
 
         switch state.phase {
         case .countdown:
+            // Figures drop onto the map; controls are live for aiming only.
+            let world = state.world
             for i in state.fighters.indices where state.fighters[i].alive {
-                let aim = state.fighters[i].input.aim
-                if aim.lengthSquared > 1e-6 { state.fighters[i].aim = aim.angle }
-                // Presses during the countdown don't bank a roll for later.
-                state.fighters[i].dodgesSeen = state.fighters[i].input.dodges
+                var f = state.fighters[i]
+                let aim = f.input.aim
+                if aim.lengthSquared > 1e-6 {
+                    f.aim = aim.normalized
+                    f.power = min(max(aim.length, Tuning.minPower), 1)
+                }
+                // Presses during the countdown don't bank a jump, a roll or a flick for later.
+                f.body.jumpsSeen = f.input.jumps
+                f.body.dodgesSeen = f.input.dodges
+                f.tapsSeen = f.input.tap
+                var params = f.stats.moveParams(seat: i, status: f.status)
+                params.canMove = false
+                params.canRoll = false
+                _ = Movement.step(&f.body, input: f.input, params: params, world: world, dt: dt)
+                state.fighters[i] = f
             }
             state.phaseSteps -= 1
             if state.phaseSteps <= 0 {
@@ -112,10 +140,8 @@ extension PerkDuel {
         }
     }
 
-    // MARK: Round flow
-
-    /// Ends the round once at most one fighter is standing (or time runs out). A toasting fighter (Back for
-    /// Seconds) is still `alive`, so it counts as standing.
+    /// Ends the round once at most one fighter is standing, or at the hard cap (the healthiest wins; an exact
+    /// tie is a tied round).
     static func checkRoundEnd(_ state: inout State, effects: inout [GameEffect]) {
         guard state.phase == .combat else { return }
         let standing = state.fighters.filter { $0.isPresent && $0.alive }
@@ -134,7 +160,7 @@ extension PerkDuel {
         state.spawned = []
         if let winner, let i = state.index(of: winner) {
             state.fighters[i].wins += 1
-            effects.append(.announce("\(name(winner, in: state)) wins round \(state.round)!"))
+            effects.append(.announce("\(name(winner, in: state)) wins round \(state.round)"))
             effects.append(.haptic(.success, players: [winner]))
         } else {
             effects.append(.announce("Round \(state.round) is a tie"))
@@ -143,7 +169,7 @@ extension PerkDuel {
         state.phaseSteps = Tuning.roundOverSteps
     }
 
-    /// After the round banner: the match ends, or the losers pick perks.
+    /// After the round banner: the match ends, or everyone who did not win picks a perk.
     static func afterRound(_ state: inout State, effects: inout [GameEffect]) {
         if let champ = state.fighters.first(where: { $0.isPresent && $0.wins >= state.winsToTake }) {
             state.matchWinner = champ.id
@@ -162,397 +188,406 @@ extension PerkDuel {
 
     // MARK: Combat
 
-    static func combatStep(_ state: inout State, effects: inout [GameEffect]) {
-        let statsList = state.fighters.map(\.stats)
-
-        // Timers, statuses, rolls, movement, firing.
-        for i in state.fighters.indices where state.fighters[i].alive && state.fighters[i].isPresent {
-            fighterStep(&state, i, statsList[i], effects: &effects)
-        }
-        flushSpawned(&state)
-        let blockers = state.blockers
-
-        // Fighters push each other apart.
-        for a in state.fighters.indices where state.fighters[a].alive && state.fighters[a].isPresent {
-            for b in state.fighters.indices where b > a && state.fighters[b].alive && state.fighters[b].isPresent {
-                var pa = state.fighters[a].pos, pb = state.fighters[b].pos
-                if Collision.resolveCircles(&pa, radiusA: statsList[a].radius, &pb, radiusB: statsList[b].radius) != nil {
-                    state.arena.resolve(&pa, radius: statsList[a].radius, obstacles: blockers)
-                    state.arena.resolve(&pb, radius: statsList[b].radius, obstacles: blockers)
-                    state.fighters[a].pos = pa
-                    state.fighters[b].pos = pb
-                }
-            }
-        }
-
-        moveShots(&state, stats: statsList, obstacles: blockers)
-        tickObjects(&state)
-        for p in perkPackages { p.onTick(&state, statsList, &effects) }
-        flushSpawned(&state)
-
-        // Safe zone and wilting.
-        let t = state.roundTime
-        let arena = state.arena
-        let zone = arena.zoneRadius(atRoundTime: t)
-        for i in state.fighters.indices where state.fighters[i].alive && state.fighters[i].isPresent {
-            var dps = 0.0
-            if state.fighters[i].pos.distance(to: arena.center) > zone {
-                dps += perkPackages.reduce(Tuning.zoneDPS) { $0 * $1.zoneFactor(state, i) }
-            }
-            if t >= Tuning.zoneEnd { dps += Tuning.spoilDPS + Tuning.spoilRamp * (t - Tuning.zoneEnd) }
-            if dps > 0 {
-                state.fighters[i].hp -= dps * dt
-                state.fighters[i].sinceHurt = 0
-            }
-        }
-
-        // Knockouts, credited to whoever hurt the fighter last (if recently).
-        for i in state.fighters.indices where state.fighters[i].alive && state.fighters[i].hp <= 0 {
-            var kept = false
-            for p in perkPackages where p.preventKnockout(&state, i, &effects) {
-                kept = true
-                break
-            }
-            if kept && state.fighters[i].hp > 0 { continue }
-            state.fighters[i].alive = false
-            state.fighters[i].hp = 0
-            addPop(&state, at: state.fighters[i].pos, .knockout)
-            effects.append(.haptic(.heavy, players: [state.fighters[i].id]))
-            let victim = state.fighters[i]
-            var credited: Int?
-            if let seat = victim.lastHitBy, seat != victim.seat,
-               state.roundSteps - victim.lastHitAt <= Tuning.knockCreditSteps,
-               let k = state.fighters.firstIndex(where: { $0.seat == seat }) {
-                state.fighters[k].knockouts += 1
-                credited = k
-                effects.append(.announce("\(name(state.fighters[k].id, in: state)) splatted \(name(victim.id, in: state))!"))
-            } else {
-                effects.append(.announce("\(name(victim.id, in: state)) wilted!"))
-            }
-            for p in perkPackages { p.onKnockout(&state, i, credited: credited, &effects) }
-        }
-        flushSpawned(&state)
-
-        for i in state.slicks.indices { state.slicks[i].life -= dt }
-        state.slicks.removeAll { $0.life <= 0 }
-        if state.slicks.count > Tuning.maxSlicks { state.slicks.removeFirst(state.slicks.count - Tuning.maxSlicks) }
+    /// What the phones are sent of a patch; when this changes the slow list goes out again.
+    static func patchSignature(_ state: State) -> [Int] {
+        state.patches.flatMap { [$0.surface.code, Int($0.x.rounded()), $0.traits.rawValue, $0.owner, $0.stacks] }
     }
 
-    /// One living fighter's step: timers and statuses, package tick, roll, movement, aim and flick.
-    static func fighterStep(_ state: inout State, _ i: Int, _ stats: Stats, effects: inout [GameEffect]) {
-        var f = state.fighters[i]
-        f.cooldown = max(0, f.cooldown - dt)
-        f.slowTime = max(0, f.slowTime - dt)
-        f.untouchable = max(0, f.untouchable - dt)
-        f.sinceHurt += dt
-        f.sinceShot += dt
-        // Roll charges recharge one at a time.
-        if f.rollCharges < stats.rollCharges {
-            f.dodgeCooldown = max(0, f.dodgeCooldown - dt)
-            if f.dodgeCooldown <= 0 {
-                f.rollCharges += 1
-                if f.rollCharges < stats.rollCharges { f.dodgeCooldown = stats.dodgeCooldown }
-            }
-        } else {
-            f.dodgeCooldown = 0
+    static func combatStep(_ state: inout State, effects: inout [GameEffect]) {
+        let patchesBefore = patchSignature(state)
+
+        // The kettle boils: from now on a fall is a knockout and every shove grows.
+        if state.roundSteps == Int((Tuning.kettleStart * Tuning.stepRate).rounded()) {
+            let size = state.mapBuild.size
+            addPop(&state, at: Vec2(size.x / 2, size.y / 2), .kettle)
+            effects.append(.haptic(.medium, players: []))
+            effects.append(.announce("The kettle is boiling"))
         }
+
+        // A phone on an old build never sends an input (spec 8.6): its seat is dropped 3 s into the first fight.
+        if state.round == 1, !state.silentChecked, state.roundSteps >= Tuning.silentSeatSteps {
+            state.silentChecked = true
+            for i in state.fighters.indices where state.fighters[i].isPresent && !state.fighters[i].everSentInput {
+                effects.append(.announce("\(name(seat: i, in: state))'s phone needs the latest KTG to play Splat Pack"))
+                leave(&state, i, effects: &effects)
+                if state.phase != .combat { return }
+            }
+        }
+
+        // Terrain: tippables turn, crumbly planks wear, loose bodies roll and fall. Perk objects age.
+        let riders = riders(state)
+        let moved = withWorld(&state) { $0.advance(riders: riders, dt: dt) }
+        apply(moved, to: &state)
+        if !state.objects.isEmpty {
+            for k in state.objects.indices { state.objects[k].life -= dt }
+            state.objects.removeAll { $0.life <= 1e-9 }
+        }
+
+        for i in state.fighters.indices where state.fighters[i].alive { fighterStep(&state, i, effects: &effects) }
+        pushApart(&state)
+        flushSpawned(&state)
+
+        stepShots(&state)
+        flushSpawned(&state)
+
+        patchEffects(&state)
+        if !state.patches.isEmpty { withWorld(&state) { $0.agePatches(dt: dt) } }
+        crumbStep(&state)
+
+        let stats = state.fighters.map(\.stats)
+        for p in perkPackages { p.onTick(&state, stats, &effects) }
+        flushSpawned(&state)
+
+        for i in state.fighters.indices where state.fighters[i].alive && state.fighters[i].hp <= 0 {
+            knockOut(&state, i, credited: creditedSeat(state, i), effects: &effects)
+        }
+        if patchSignature(state) != patchesBefore { state.patchesChangedAt = state.clock.tick }
+    }
+
+    /// The rival who gets credit for what happens to fighter `i` now: whoever hit it in the last 3 s.
+    static func creditedSeat(_ state: State, _ i: Int) -> Int? {
+        let f = state.fighters[i]
+        guard let s = f.lastHitBy, s != i, state.fighters.indices.contains(s), state.fighters[s].isPresent,
+              state.roundSteps - f.lastHitAt <= Tuning.fallCreditSteps else { return nil }
+        return s
+    }
+
+    static func knockOut(_ state: inout State, _ i: Int, credited: Int?, effects: inout [GameEffect]) {
+        guard state.fighters[i].alive else { return }
+        state.fighters[i].alive = false
+        state.fighters[i].hp = 0
+        if let credited { state.fighters[credited].knockouts += 1 }
+        addPop(&state, at: state.fighters[i].body.pos, .knockout, data: i)
+        effects.append(.haptic(.heavy, players: [state.fighters[i].id]))
+        for p in perkPackages { p.onKnockout(&state, i, credited: credited, &effects) }
+    }
+
+    /// One living fighter's step.
+    static func fighterStep(_ state: inout State, _ i: Int, effects: inout [GameEffect]) {
+        var f = state.fighters[i]
+        let stats = f.stats
+
+        // Timers and the bowl.
+        f.cooldown = max(0, f.cooldown - dt)
+        f.sinceShot += dt
+        f.untouchable = max(0, f.untouchable - dt)
+        if f.untouchable <= 1e-9 { f.untouchable = 0 }
+        if f.rollGrace > 0 { f.rollGrace -= 1 }
+        f.hobClock = max(0, f.hobClock - dt)
         if f.reload > 0 {
             f.reload -= dt
-            if f.reload <= 0 {
+            if f.reload <= 1e-9 {
                 f.reload = 0
                 f.ammo = stats.magazine
             }
-        } else if stats.idleReload && f.ammo < stats.magazine && !f.input.fire && f.sinceShot >= Tuning.idleReloadDelay {
+        } else if f.ammo <= 0 || (f.ammo < stats.magazine && f.sinceShot >= Tuning.idleReloadDelay) {
             f.reload = stats.reloadTime
         }
-        // Burn ticks (credited to the burner), then the other timers.
-        let burning = f.status.burning
-        let burnDamage = burning ? f.status.burnDPS * min(dt, f.status.burnTime) : 0
-        let burnOwner = f.status.burnOwner
-        f.status.tick(dt)
-        if stats.regen > 0 && f.sinceHurt >= Tuning.regenDelay && !burning {
-            f.hp = min(stats.maxHP, f.hp + stats.regen * stats.healingMul * dt)
-        }
-        state.fighters[i] = f
-        if burnDamage > 0 {
-            hurt(&state, i, Hit(source: .burn, shooter: burnOwner, amount: burnDamage))
-        }
-        for p in perkPackages { p.onFighterTick(&state, i, stats, &effects) }
-        f = state.fighters[i]
-        guard f.alive else { return }
+        f.ammo = min(f.ammo, stats.magazine)
+        f.hp = min(f.hp, stats.maxHP)
 
-        // Dodge roll.
-        var rollStarted = false
-        if f.input.dodges != f.dodgesSeen {
-            f.dodgesSeen = f.input.dodges
-            if stats.canRoll && f.rollCharges > 0 && f.dodgeTime <= 0 {
-                if f.rollCharges >= stats.rollCharges { f.dodgeCooldown = stats.dodgeCooldown }
-                f.rollCharges -= 1
-                let move = f.input.move
-                f.dodgeDir = move.lengthSquared > 0.01 ? move.normalized : Vec2(angle: f.aim)
-                f.dodgeTime = stats.dodgeTime + Double(stats.butter) * Tuning.butterDodgeBonus
-                f.slickClock = Tuning.slickEverySteps
-                f.rollPeas = []
-                f.status.burnTime = 0
-                f.status.burnDPS = 0
-                f.status.burnOwner = nil
-                f.status.freezeTime = 0
-                rollStarted = true
+        // Statuses.
+        let burn: (dps: Double, owner: Int?)? = f.status.burning ? (f.status.burnDPS, f.status.burnOwner) : nil
+        f.status.tick(dt)
+        state.fighters[i] = f
+        if let burn { hurt(&state, i, Hit(source: .burn, shooter: burn.owner, amount: burn.dps * dt)) }
+
+        for p in perkPackages { p.onFighterTick(&state, i, stats, &effects) }
+        guard state.fighters[i].alive else { return }
+
+        var params = stats.moveParams(seat: i, status: state.fighters[i].status)
+        for p in perkPackages { p.adjustMove(state, i, stats, &params) }
+        let world = state.world
+
+        // The map's own hazards: steam burns (its lift is inside `Movement.step`), a hot ring burns and makes
+        // whoever stands on it hop.
+        let before = state.fighters[i].body
+        let steam = world.hazardBurn(at: before.pos)
+        if steam > 0 { hurt(&state, i, Hit(source: .hazard, shooter: nil, amount: steam * dt)) }
+        if before.grounded, world.isHot(before.support, at: before.pos.x) {
+            hurt(&state, i, Hit(source: .hazard, shooter: nil, amount: Tuning.hobDamage * dt))
+            if state.fighters[i].hobClock <= 0, state.fighters[i].untouchable <= 0 {
+                state.fighters[i].hobClock = Tuning.hobHopEvery
+                Movement.launch(&state.fighters[i].body, velocity: Vec2(before.vel.x, -Tuning.hobHopSpeed))
             }
         }
-        if rollStarted {
-            state.fighters[i] = f
-            for p in perkPackages { p.onRollStart(&state, i, stats) }
-            f = state.fighters[i]
-        }
 
-        // Movement.
-        var rollEnded = false
-        let blockers = state.blockers
-        if f.dodgeTime > 0 {
-            f.vel = f.dodgeDir * (stats.speed * Tuning.dodgeSpeedFactor)
-            f.dodgeTime = max(0, f.dodgeTime - dt)
-            if stats.butter > 0 {
-                f.slickClock += 1
-                if f.slickClock >= Tuning.slickEverySteps {
-                    f.slickClock = 0
-                    state.slicks.append(Slick(pos: f.pos, owner: f.seat,
-                                              life: Tuning.slickLife + Double(stats.butter - 1)))
+        var body = state.fighters[i].body
+        let input = state.fighters[i].input
+        let result = Movement.step(&body, input: input, params: params, world: world, dt: dt)
+        state.fighters[i].body = body
+
+        if result.events.contains(.rollStarted) {
+            // A roll puts out a burn.
+            state.fighters[i].status.burnTime = 0
+            state.fighters[i].status.burnDPS = 0
+            state.fighters[i].status.burnOwner = nil
+        }
+        if result.events.contains(.rollEnded) { state.fighters[i].rollGrace = Tuning.rollGraceSteps }
+        if result.events.contains(.landed) {
+            if case .dynamic? = result.landedOn {
+                // The spoon throws whoever is on its other half.
+                let riders = riders(state)
+                let thrown = withWorld(&state) {
+                    $0.landed(on: result.landedOn, at: body.pos.x, speed: result.landingSpeed, weight: stats.weight, seat: i, riders: riders)
+                }
+                apply(thrown, to: &state)
+            }
+            if result.landingSpeed > Tuning.jellyBounceMinSpeed, !result.events.contains(.launched), !result.events.contains(.pogoed) {
+                // A rival's bouncy splat throws the lander back up, out of control for a moment.
+                for k in world.patches(under: result.landedOn, at: body.pos.x)
+                where world.patches[k].traits.contains(.bouncy) && world.patches[k].owner != i {
+                    shove(&state, i, velocity: Vec2(body.vel.x, -Tuning.jellyBounceSpeed), by: world.patches[k].owner,
+                          stun: Tuning.jellyBounceStun)
+                    addPop(&state, at: body.pos, .launch, data: i)
+                    break
                 }
             }
-            if f.dodgeTime == 0 {
-                f.vel = f.vel * 0.3
-                rollEnded = true
-            }
-        } else {
-            let onSlick = !stats.statusImmune && state.slicks.contains {
-                $0.owner != f.seat && $0.pos.distanceSquared(to: f.pos) <= pow(Tuning.slickRadius + stats.radius * 0.5, 2)
-            }
-            var move = MoveTuning(speed: stats.speed * (f.slowTime > 0 ? Tuning.slowFactor : 1),
-                                  accel: onSlick ? min(Tuning.slickAccel, stats.accel) : stats.accel,
-                                  canMove: !f.status.frozen)
-            state.fighters[i] = f
-            for p in perkPackages { p.adjustMove(state, i, stats, &move) }
-            if move.canMove {
-                let desired = f.input.move.clamped(length: 1) * move.speed
-                f.vel += (desired - f.vel) * min(1, move.accel * dt)
-            } else {
-                f.vel = .zero
-            }
         }
-        f.pos += f.vel * dt
-        if let contact = state.arena.contact(center: f.pos, radius: stats.radius, obstacles: blockers), contact.depth > 0 {
-            f.vel = Collision.bounce(velocity: f.vel, normal: contact.normal, restitution: 0)
-        }
-        state.arena.resolve(&f.pos, radius: stats.radius, obstacles: blockers)
+        if result.events.contains(.launched) { addPop(&state, at: body.pos, .launch, data: i) }
 
-        // Aim and flick.
-        let aim = f.input.aim
-        if aim.lengthSquared > 1e-6 { f.aim = aim.angle }
-        state.fighters[i] = f
-        if f.input.fire && f.cooldown <= 0 && f.ammo > 0 && f.dodgeTime <= 0 && !f.status.frozen
-            && peaCount(state, owner: f.seat) < Tuning.maxShotsPerOwner
-            && perkPackages.allSatisfy({ $0.canFire(state, i) }) {
-            flick(&state, i, stats)
+        for p in perkPackages { p.onMove(&state, i, stats, result) }
+
+        if state.fighters[i].alive, world.map.hasFallen(pos: state.fighters[i].body.pos, half: params.half) {
+            fall(&state, i, effects: &effects)
         }
-        if rollEnded {
-            for p in perkPackages { p.onRollEnd(&state, i, stats) }
-        }
+        guard state.fighters[i].alive else { return }
+        aimAndFlick(&state, i, stats)
     }
 
-    /// One flick from fighter `i`: the main pea through the `onFire` hooks, then ammo and cooldown.
-    static func flick(_ state: inout State, _ i: Int, _ stats: Stats) {
-        state.fighters[i].reload = 0   // flicking cancels a top-up reload of a part-full bowl
-        var shot = makeShot(state, i, stats: stats, angle: state.fighters[i].aim)
-        shot.volley = state.nextVolley
-        state.nextVolley = state.nextVolley % 1_000_000 + 1
-        if state.fighters[i].status.soggy {
-            shot.kind = ShotKind.soggy.rawValue
-            shot.damage *= 0.5
-            shot.vel *= 0.8
-            state.fighters[i].status.soggyCount -= 1
+    /// Fighter `i` went over the edge: 40 health and a set-back, or a knockout once the kettle has boiled.
+    static func fall(_ state: inout State, _ i: Int, effects: inout [GameEffect]) {
+        let credited = creditedSeat(state, i)
+        state.fighters[i].falls += 1
+        for p in perkPackages { p.onFall(&state, i, credited: credited) }
+        guard state.fighters[i].alive else { return }
+        let map = state.mapBuild
+        let pos = state.fighters[i].body.pos
+        addPop(&state, at: Vec2(min(max(pos.x, 0), map.size.x), min(pos.y, map.size.y)), .fall, data: i)
+        effects.append(.haptic(.medium, players: [state.fighters[i].id]))
+        if let credited {
+            effects.append(.announce("\(name(seat: credited, in: state)) knocked \(name(seat: i, in: state)) off the counter"))
+        }
+        state.fighters[i].hp = state.kettleBoiling ? 0 : max(0, state.fighters[i].hp - Tuning.fallDamage)
+        if state.fighters[i].hp <= 0 {
+            knockOut(&state, i, credited: credited, effects: &effects)
+            return
+        }
+        // Set back in play above the start spot furthest from every living rival.
+        let rivals = state.fighters.indices.filter { $0 != i && state.fighters[$0].alive }.map { state.fighters[$0].body.pos }
+        var best = map.spawns.first ?? Vec2(map.size.x / 2, 0)
+        var bestGap = -1.0
+        for spawn in map.spawns {
+            let gap = rivals.map { $0.distance(to: spawn) }.min() ?? 0
+            if gap > bestGap {
+                bestGap = gap
+                best = spawn
+            }
+        }
+        teleport(&state, i, feet: Vec2(best.x, best.y - Tuning.setBackHeight))
+        state.fighters[i].untouchable = Tuning.setBackUntouchable
+        state.fighters[i].status = StatusBlock()
+        state.fighters[i].rollGrace = 0
+        addPop(&state, at: state.fighters[i].body.pos, .setBack, data: i)
+    }
+
+    // MARK: Aiming and flicking
+
+    /// Takes the aim from the controls and flicks when the thumb is down (at the fire interval) or was tapped
+    /// (one auto-aimed flick per tap).
+    static func aimAndFlick(_ state: inout State, _ i: Int, _ stats: Stats) {
+        var f = state.fighters[i]
+        let input = f.input
+        let a = input.aim
+        if a.lengthSquared > 1e-6 {
+            f.aim = a.normalized
+            f.power = min(max(a.length, Tuning.minPower), 1)
+        }
+        // The first pea of a hold leaves a moment after touch-down, so a drag has time to form.
+        if input.fire && !f.wasFiring { f.cooldown = max(f.cooldown, Tuning.firstFlickDelay) }
+        f.wasFiring = input.fire
+        if input.tap < f.tapsSeen { f.tapsSeen = input.tap }
+        let tapped = input.tap > f.tapsSeen
+        // A tap on an empty bowl is spent, not saved up for after the reload.
+        if tapped && f.ammo <= 0 { f.tapsSeen = input.tap }
+        state.fighters[i] = f
+        guard tapped || input.fire, f.ammo > 0, f.cooldown <= 1e-9, !f.status.frozen else { return }
+        for p in perkPackages where !p.canFire(state, i) { return }
+        var aim = f.aim, power = f.power
+        if tapped {
+            state.fighters[i].tapsSeen = input.tap
+            if let auto = autoAim(state, i, stats) {
+                aim = auto
+                power = 1
+                state.fighters[i].aim = auto
+                state.fighters[i].power = 1
+            }
+        }
+        flick(&state, i, stats, aim: aim, power: power)
+    }
+
+    /// Where a tap flick goes: at the nearest rival in sight (else the nearest), by the low arc if it is clear,
+    /// else the high arc, else straight at them. Nil when there is no rival.
+    static func autoAim(_ state: State, _ i: Int, _ stats: Stats) -> Vec2? {
+        let me = state.fighters[i].body.pos
+        let from = me + Tuning.muzzleOffset
+        let world = state.world
+        var target: (seat: Int, pos: Vec2, score: Double)?
+        for j in state.fighters.indices where j != i && state.fighters[j].alive {
+            let pos = state.fighters[j].body.pos
+            // A rival out of sight counts as much further away.
+            let score = pos.distance(to: me) + (world.clearSegment(from, pos, radius: 0) ? 0 : 10_000)
+            if target == nil || score < target!.score { target = (j, pos, score) }
+        }
+        guard let target else { return nil }
+        let speed = min(Tuning.shotSpeed * stats.shotSpeedMul, Tuning.maxShotSpeed)
+        let gravity = Tuning.shotGravity * stats.shotGravityMul
+        let straight = (target.pos - from).normalized
+        guard let arcs = Ballistics.solve(from: from, to: target.pos, speed: speed, gravity: gravity) else {
+            return straight == .zero ? nil : straight
+        }
+        for angle in [arcs.low, arcs.high] {
+            let dir = Vec2(angle: angle)
+            let trace = Ballistics.trace(from: Ballistics.muzzle(pos: me, aim: dir), velocity: dir * speed, gravity: gravity,
+                                         radius: stats.shotRadius, world: world, bounces: 0, restitution: stats.restitution,
+                                         maxTime: Tuning.shotLife,
+                                         targets: [(seat: target.seat, center: target.pos, radius: Tuning.hurtRadius)])
+            if trace.hitsSeat == target.seat { return dir }
+        }
+        return straight == .zero ? Vec2(angle: arcs.low) : straight
+    }
+
+    /// One flick: the pea (or a fan of pellets) leaves, a pea of ammo is spent, the shooter recoils.
+    static func flick(_ state: inout State, _ i: Int, _ stats: Stats, aim: Vec2, power: Double) {
+        var shot = makeShot(state, i, stats: stats, aim: aim, power: power)
+        shot.id = takeShotID(&state)
+        shot.volley = takeVolley(&state)
+        let pellets = stats.pellets
+        if pellets > 1 {
+            shot.kind = .pellet
+            shot.damage *= stats.pelletDamageMul
         }
         var ctx = FireContext()
         for p in perkPackages { p.onFire(&state, i, stats, &shot, &ctx) }
-        if !ctx.dud, let id = spawnShot(&state, shot) { shot.id = id }
+
         var f = state.fighters[i]
-        f.cooldown = stats.fireInterval * ctx.cooldownMul
+        f.ammo = max(0, f.ammo - max(0, ctx.ammoCost))
+        f.cooldown = max(stats.fireInterval * max(ctx.cooldownMul, 0), Tuning.minFireInterval)
         f.sinceShot = 0
-        f.ammo = max(0, f.ammo - ctx.ammoCost)
-        if f.ammo <= 0 { f.reload = stats.reloadTime }
+        f.reload = 0
+        f.flickCount += 1
         state.fighters[i] = f
-        for p in perkPackages { p.afterFire(&state, i, stats, shot) }
-        flushSpawned(&state)
-    }
 
-    static func addPop(_ state: inout State, at pos: Vec2, _ kind: PopKind, data: Int? = nil) {
-        state.pops.append(Pop(pos: pos, kind: kind, steps: Tuning.popSteps, data: data))
-        if state.pops.count > Tuning.maxPops { state.pops.removeFirst(state.pops.count - Tuning.maxPops) }
-    }
+        if !ctx.dud {
+            // The main pea keeps its id (the phone's ghost pea hands over to it); the rest of a fan are copies.
+            spawnShot(&state, shot)
+            if pellets > 1 {
+                for k in 0..<pellets {
+                    let offset = (Double(k) - Double(pellets - 1) / 2) * Tuning.pelletSpread
+                    guard abs(offset) > 1e-9 else { continue }
+                    var s = shot
+                    s.id = 0
+                    s.vel = shot.vel.rotated(by: offset)
+                    spawnShot(&state, s)
+                }
+            }
+        }
 
-    /// Moves every pea. Peas are processed in place (index order); hooks may mark other peas `dead` and spawn
-    /// new ones with `spawnShot` (they fly from the next step).
-    static func moveShots(_ state: inout State, stats: [Stats], obstacles: [Obstacle]) {
-        var k = 0
-        let count = state.shots.count
-        while k < count {
-            defer { k += 1 }
-            guard !state.shots[k].dead else { continue }
-            var shot = state.shots[k]
-            shot.age += dt
-            if shot.hangLeft > 0 {
-                shot.hangLeft = max(0, shot.hangLeft - dt)
+        // Recoil (Kickback Ladle): once per flick, opposite the aim. On the ground the sideways part is halved;
+        // aimed well downward it is a full upward kick.
+        let recoil = min(stats.recoil * max(ctx.recoilMul, 0), Tuning.maxRecoil)
+        if recoil > 0 {
+            let d = aim.normalized
+            let kick = d * -recoil
+            var body = state.fighters[i].body
+            if body.grounded {
+                if d.y > sin(Tuning.recoilHopAngle) {
+                    Movement.launch(&body, velocity: Vec2(body.vel.x + kick.x * 0.5, kick.y))
+                } else {
+                    body.vel.x += kick.x * 0.5
+                }
             } else {
-                shot.life -= dt
+                var v = body.vel
+                if kick.y < 0 { v.y = min(v.y, 0) }   // an upward kick first cancels the fall
+                Movement.launch(&body, velocity: v + kick)
             }
-            if shot.life <= 0 {
-                if !endShot(&state, &shot, .expired) || shot.life <= 0 {
-                    shot.dead = true
-                    state.shots[k] = shot
-                    continue
-                }
-            }
+            state.fighters[i].body = body
+        }
+        for p in perkPackages { p.afterFire(&state, i, stats, shot) }
+    }
 
-            // Homing nudge toward the nearest rival in range.
-            if shot.homing > 0 && !shot.returning {
-                var best: (Int, Double)?
-                for (j, f) in state.fighters.enumerated()
-                where f.alive && f.isPresent && f.seat != shot.owner && f.untouchable <= 0 {
-                    let d = f.pos.distanceSquared(to: shot.pos)
-                    if best == nil || d < best!.1 { best = (j, d) }
-                }
-                if let (j, d) = best, d <= Tuning.homingRange * Tuning.homingRange {
-                    let speed = shot.vel.length
-                    let heading = AngleMath.rotate(shot.vel.angle, toward: (state.fighters[j].pos - shot.pos).angle,
-                                                   maxDelta: shot.homing * dt)
-                    shot.vel = Vec2(angle: heading, length: speed)
-                }
-            }
-            for p in perkPackages { p.onShotTick(&state, &shot) }
+    // MARK: Fighters, patches, crumbs
 
-            // Split Pea: break into pieces once, early in the flight (piece 0 keeps the id and slot).
-            if shot.splits > 0 && shot.age >= Tuning.splitAge && !shot.noProc {
-                let pieces = shot.splits + 1
-                let speed = shot.vel.length, heading = shot.vel.angle
-                var first = shot
-                for n in 0..<pieces {
-                    var piece = shot
-                    let offset = (Double(n) - Double(pieces - 1) / 2) * Tuning.splitSpread
-                    piece.vel = Vec2(angle: heading + offset, length: speed)
-                    piece.damage = shot.damage * Tuning.splitDamage
-                    piece.radius = max(2, shot.radius * Tuning.splitRadius)
-                    piece.splits = 0
-                    if n == 0 { first = piece } else { spawnShot(&state, piece) }
-                }
-                state.shots[k] = first   // pieces fly from the next step on (they already moved as the parent)
+    /// Overlapping fighters drift apart sideways (never into a wall).
+    static func pushApart(_ state: inout State) {
+        let living = state.fighters.indices.filter { state.fighters[$0].alive }
+        guard living.count > 1 else { return }
+        var world: World?
+        let half = Tuning.bodyHalf
+        for a in living.indices {
+            for b in living.indices where b > a {
+                let i = living[a], j = living[b]
+                if state.fighters[i].body.isRolling || state.fighters[j].body.isRolling { continue }
+                let pi = state.fighters[i].body.pos, pj = state.fighters[j].body.pos
+                let overlapX = 2 * half.x - abs(pj.x - pi.x), overlapY = 2 * half.y - abs(pj.y - pi.y)
+                guard overlapX > 0, overlapY > 4 else { continue }
+                let push = min(overlapX / 2, Tuning.pushApartSpeed * dt)
+                let side: Double = pj.x >= pi.x ? 1 : -1
+                if world == nil { world = state.world }
+                let ni = Vec2(pi.x - side * push, pi.y), nj = Vec2(pj.x + side * push, pj.y)
+                if world!.solidTouch(center: ni, half: half) == nil { state.fighters[i].body.pos = ni }
+                if world!.solidTouch(center: nj, half: half) == nil { state.fighters[j].body.pos = nj }
+            }
+        }
+    }
+
+    /// Hot splats burn rivals touching them (standing on one, or against one on a wall or an underside).
+    static func patchEffects(_ state: inout State) {
+        guard state.patches.contains(where: { $0.traits.contains(.hot) }) else { return }
+        let world = state.world
+        let half = Tuning.bodyHalf
+        for i in state.fighters.indices where state.fighters[i].alive {
+            let pos = state.fighters[i].body.pos
+            var worst: (dps: Double, owner: Int)?
+            for patch in state.patches where patch.traits.contains(.hot) && patch.owner != i && patch.life > 0 {
+                guard let at = world.point(on: patch.surface, along: patch.x) else { continue }
+                let along = at.normal.perpendicular
+                guard abs(pos.x - at.point.x) <= half.x + patch.halfWidth * abs(along.x) + 2,
+                      abs(pos.y - at.point.y) <= half.y + patch.halfWidth * abs(along.y) + 2 else { continue }
+                let dps = Tuning.hotPatchDPS * Double(max(1, patch.stacks))
+                if worst == nil || dps > worst!.dps { worst = (dps, patch.owner) }
+            }
+            if let worst { hurt(&state, i, Hit(source: .burn, shooter: worst.owner, amount: worst.dps * dt)) }
+        }
+    }
+
+    /// Crumbs drop until they rest, dry up after a while, and are eaten on touch for a pea and a little health.
+    static func crumbStep(_ state: inout State) {
+        guard !state.crumbs.isEmpty else { return }
+        let world = state.world
+        let killY = world.map.killY
+        var k = 0
+        while k < state.crumbs.count {
+            state.crumbLife[k] -= dt
+            let p = world.crumbAfterStep(state.crumbs[k], dt: dt)
+            state.crumbs[k] = p
+            if state.crumbLife[k] <= 1e-9 || p.y > killY {
+                state.crumbs.remove(at: k)
+                state.crumbLife.remove(at: k)
                 continue
             }
-
-            if !advance(&shot, state: &state, stats: stats, obstacles: obstacles) { shot.dead = true }
-            state.shots[k] = shot
-        }
-        flushSpawned(&state)
-    }
-
-    /// Moves a shot through clutter, objects and fighters in small sub-steps. Returns false when it is used up.
-    static func advance(_ shot: inout Shot, state: inout State, stats: [Stats], obstacles: [Obstacle]) -> Bool {
-        let speed = shot.hangLeft > 0 ? 0 : shot.vel.length
-        let travel = speed * dt
-        let parts = max(1, Int((travel / 5).rounded(.up)))
-        let stepDt = dt / Double(parts)
-        for _ in 0..<parts {
-            let from = shot.pos
-            if shot.hangLeft <= 0 { shot.pos += shot.vel * stepDt }
-            shot.travelled += from.distance(to: shot.pos)
-
-            // Fighters.
-            for i in state.fighters.indices {
-                let f = state.fighters[i]
-                guard f.alive, f.isPresent, f.seat != shot.owner || shot.hitsOwner, !shot.hit.contains(f.seat) else { continue }
-                let reach = Collision.distanceToSegment(f.pos, from, shot.pos)
-                if f.dodgeTime > 0 {
-                    // Rolling: the pea whizzes past (a close one is a perfect roll).
-                    if f.seat != shot.owner, reach <= stats[i].radius + Tuning.perfectRollMargin,
-                       !state.fighters[i].rollPeas.contains(shot.id) {
-                        state.fighters[i].rollPeas.append(shot.id)
-                        for p in perkPackages { p.onPerfectRoll(&state, i, &shot) }
-                    }
-                    continue
-                }
-                guard reach <= stats[i].radius + shot.radius, f.untouchable <= 0 else { continue }
-                shot.hit.append(f.seat)
-                let result = hurt(&state, i, peaHit(shot, amount: shot.damage, dir: shot.vel.normalized))
-                switch result {
-                case .blocked, .parried, .prevented:
-                    endShot(&state, &shot, .spent)
-                    return false
-                case .ignored:
-                    continue
-                case .dealt:
-                    addPop(&state, at: shot.pos, .hit)
-                    if shot.splash > 0 { splash(shot, at: shot.pos, skip: f.seat, state: &state, stats: stats) }
-                    if shot.pierce > 0 {
-                        shot.pierce -= 1
-                    } else {
-                        endShot(&state, &shot, .spent)
-                        return false
-                    }
-                }
+            if let i = state.fighters.indices.first(where: {
+                state.fighters[$0].alive && World.crumbTouches(p, body: state.fighters[$0].body.pos)
+            }) {
+                state.crumbs.remove(at: k)
+                state.crumbLife.remove(at: k)
+                giveAmmo(&state, i, Tuning.crumbPeas)
+                heal(&state, i, Tuning.crumbHealth)
+                addPop(&state, at: p, .eat, data: i)
+                for pkg in perkPackages { pkg.onPickup(&state, i, crumbAt: p) }
+                continue
             }
-
-            // Table objects that catch rival peas.
-            for k in state.objects.indices where k < state.objects.count {
-                let o = state.objects[k]
-                guard o.catchesPeas, o.owner != shot.owner,
-                      sweptTouch(from, shot.pos, radius: shot.radius, o.pos, o.radius) else { continue }
-                if perkPackages.contains(where: { $0.onObjectStruck(&state, k, &shot) }) {
-                    addPop(&state, at: shot.pos, .wall)
-                    endShot(&state, &shot, .spent)
-                    return false
-                }
-            }
-
-            // Clutter, boards and table edges.
-            if let contact = state.arena.contact(center: shot.pos, radius: shot.radius, obstacles: obstacles) {
-                let isEdge = contact.point.x <= 0 || contact.point.y <= 0
-                    || contact.point.x >= state.arena.width || contact.point.y >= state.arena.height
-                if perkPackages.contains(where: { $0.onShotContact(&state, &shot, contact, isEdge: isEdge) }) {
-                    continue
-                }
-                if shot.bounces > 0 {
-                    shot.bounces -= 1
-                    shot.bounced += 1
-                    shot.pos += contact.normal * (contact.depth + 0.01)
-                    shot.vel = shot.vel.reflected(normal: contact.normal)
-                    addPop(&state, at: contact.point, .wall)
-                    for p in perkPackages { p.onShotBounce(&state, &shot) }
-                } else {
-                    if shot.splash > 0 { splash(shot, at: shot.pos, skip: nil, state: &state, stats: stats) }
-                    addPop(&state, at: contact.point, .wall)
-                    endShot(&state, &shot, .wall)
-                    return false
-                }
-            }
-        }
-        return true
-    }
-
-    /// Tells the packages a pea is going; true when one of them kept it (the rest are then not asked).
-    @discardableResult
-    static func endShot(_ state: inout State, _ shot: inout Shot, _ reason: ShotEnd) -> Bool {
-        for p in perkPackages where p.onShotEnd(&state, &shot, reason) { return true }
-        return false
-    }
-
-    /// Popcorn Pop: everyone (but the shooter and the fighter hit directly) near the burst takes part damage.
-    static func splash(_ shot: Shot, at point: Vec2, skip: Int?, state: inout State, stats: [Stats]) {
-        addPop(&state, at: point, .splash)
-        for i in state.fighters.indices {
-            let f = state.fighters[i]
-            guard f.alive, f.isPresent, f.seat != shot.owner, f.seat != skip, f.dodgeTime <= 0, f.untouchable <= 0 else { continue }
-            guard f.pos.distance(to: point) <= shot.splash + stats[i].radius else { continue }
-            hurt(&state, i, peaHit(shot, amount: shot.damage * Tuning.splashFactor, source: .splash,
-                                   dir: (f.pos - point).normalized))
+            k += 1
         }
     }
 }

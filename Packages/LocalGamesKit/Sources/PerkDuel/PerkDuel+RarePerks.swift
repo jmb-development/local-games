@@ -2,814 +2,719 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-// MARK: - Package D: rare and legendary specials (perks 101, 103, 104, 106–111, 113–119)
+// Rares and legendaries (spec 5.3). Wire ids 60 to 67.
 //
-// Owned by its package. Hooks from `PerkPackage` (PerkDuel+Hooks.swift) live in `RarePerks`. Per-fighter / per-pea /
-// per-table scratch lives in the three structs below. All timers are whole steps (30 Hz) so they never drift.
-// The matching drawing lives in DuelCanvas+RarePerks.swift.
+// None of these is a stat card: every one works through hooks and the engine verbs.
 //
-// Counterplay, perk by perk (spec §4 Package D):
-// - Drain Plughole: the plughole pea is slow and dark; the 60 px/s pull is half a walk, rolling ignores it.
-// - Back for Seconds: the toaster sits still for 1.5 s; camp the spot, it comes back at 30% and can't flick at once.
-// - Watermelon Lob: the ready ring shows; the melon is slow; a bubble eats it whole.
-// - Sous Chef: 40 HP, can't roll, shoot it first.
-// - Copycat Cook: the leader's build is public; take stats to give nothing away.
-// - Two Spoons: half-damage peas; bubbles soak them.
-// - Salt Mill: 30 HP; break line of sight.
-// - Gummy Bounce: stay off walls.  Cling Wrap: spread out.  Bendy Straw: roll late.
-// - Pepper Sneeze: step out of the cloud before flicking.  Cutting Board: walk round it, 4 s.
-// - Oven Mitts: wilting still applies.  Hot Potato: run it into the thrower, or roll away from friends.
-// - Soggy Cereal: wait 3 s.  Microwave Reheat: finish with burn, zone, mines; cover the old spot.
+//   Kettle Steam      every 8 s the next splat on a floor opens a vent: 0.5 s warning, then 2.5 s of lifting steam
+//   Pepper Sneeze     being hurt leaves a pepper cloud (5 s cooldown); rivals in it hop and flick off line
+//   Ice Cube          every third hit on the same rival freezes them for 0.7 s, and that hit already shoves x1.5
+//   Rolling Pin       every 9 s the next flick is a pin that becomes a roller where it lands
+//   Tablecloth Trick  a ground roll (6 s cooldown) trips everyone and everything on the same surface
+//   Drain Plughole    every sixth flick opens a whirlpool where the pea lands
+//   Watermelon Lob    every fifth flick is a watermelon: big hit, burst, seeds and a hard jolt
+//   Plate Swap        a pea hit while you are in the air swaps you with the rival (7 s cooldown)
+//
+// The objects these make (vents, clouds, whirlpools, rollers) are moved and applied here: the kernel only knows
+// boards and tomatoes. Everything they do to fighters goes through `hurt`, `knock` and `teleport`; the lift and
+// pull on loose map pieces is written straight into `state.dyn`, because no verb pushes a loose body.
 
 extension PerkDuel {
-    enum RarePerks: PerkPackage {}
-
-    /// Package scratch on every fighter (`Fighter.rare`). Reset each round.
+    /// Per-fighter scratch for this family (`fighter.rare`). Everything here is per round (`onRoundStart`).
     public struct RareFighterData: Codable, Sendable, Equatable {
-        /// Drain Plughole: non-melon flicks this round (every 7th is a plughole).
-        public var flicks = 0
-        /// Two Spoons: flicks this round (every 2nd sends a free pea).
-        public var spoonFlicks = 0
-        /// Watermelon Lob: steps charged (ready at `RarePerks.melonSteps`).
-        public var melonSteps = 0
-        /// Back for Seconds: steps left as a toaster, whether it was used this round, steps before flicking again.
-        public var toastSteps = 0
-        public var toastUsed = false
-        public var noFireSteps = 0
-        /// Microwave Reheat: used this round, and a ring of (pos, hp) for the last 2 s.
-        public var reheatUsed = false
-        public var historyPos: [Vec2] = []
-        public var historyHP: [Double] = []
-        public var historyNext = 0
-        /// Hot Potato thrower: steps charged (ready at 8 s).
-        public var potatoCharge = 0
-        /// Hot Potato carrier: fuse steps left (0 = not carrying), who threw it, steps before it can pass on.
-        public var potatoFuse = 0
-        public var potatoOwner: Int?
-        public var potatoLock = 0
-        /// Pepper Sneeze cooldown steps.
-        public var sneezeSteps = 0
-        /// Cutting Board: steps since the last board (starts ready).
-        public var boardSteps = RarePerks.boardEvery
+        /// Kettle Steam: seconds until the next splat vents (0 = ready).
+        public var steamWait = 0.0
+        /// Pepper Sneeze: seconds until being hurt puffs another cloud.
+        public var cloudWait = 0.0
+        /// Seconds spent inside a rival's pepper cloud since the last sneeze (0 when outside).
+        public var sneezeClock = 0.0
+        /// Inside a rival's pepper cloud this step.
+        public var inCloud = false
+        /// A sneeze has knocked the next flick off line by `sneezeTurn` radians.
+        public var sneezePending = false
+        public var sneezeTurn = 0.0
+        /// The aim and tap counter before this step's flick, to undo a tap's auto-aim inside a cloud.
+        public var aimBefore = Vec2(1, 0)
+        public var tapsBefore = 0
+        /// Ice Cube: hits so far on each seat, and the flick (volley) each last count came from.
+        public var iceHits: [Int] = []
+        public var iceVolley: [Int] = []
+        /// Rolling Pin: seconds until the next flick is a pin (0 = ready).
+        public var pinWait = 0.0
+        /// `roundSteps` when my roller last hurt each seat.
+        public var rollerHitAt: [Int] = []
+        /// Tablecloth Trick: seconds until a ground roll yanks again (0 = ready).
+        public var clothWait = 0.0
+        /// What I stood on at the start of this step (a ground roll leaves it during the step).
+        public var supportBefore: SurfaceRef?
+        /// Plate Swap: seconds until a hit from the air swaps again (0 = ready).
+        public var swapWait = 0.0
+
         public init() {}
     }
 
-    /// Package scratch on every pea (`Shot.rare`).
+    /// Per-pea scratch for this family (`shot.rare`).
     public struct RareShotData: Codable, Sendable, Equatable {
-        /// Sous Chef peas and Salt Mill grains: no perk effects at all.
-        public var plain = false
-        /// Gummy Bounce pea, and how much it has grown (max +3).
-        public var gummy = false
-        public var grown = 0
-        /// Bendy Straw pea and its heading after the last step.
-        public var bendy = false
-        public var heading: Double = 0
-        /// A plughole pea that already opened its whirlpool.
-        public var opened = false
+        /// Drain Plughole: this pea opens a whirlpool where it lands.
+        public var plughole = false
+
         public init() {}
     }
 
-    /// Package scratch on the table (`State.rare`).
+    /// Per-match scratch for this family (`state.rare`).
     public struct RareStateData: Codable, Sendable, Equatable {
-        /// Wins per fighter index at the last round start (to find who won the round since).
-        public var winsAtStart: [Int] = []
-        /// Seat that won the last round (Copycat Cook tie-break).
-        public var lastWinnerSeat: Int?
         public init() {}
     }
-}
 
-// MARK: - Tuning and helpers
+    enum RarePerks: PerkPackage {
+        static let rows: [PerkRow] = [
+            .init(.kettleSteam, "Kettle Steam", "Every 8 s, your next splat vents steam.", .rare, stacks: 1, tags: [.summon, .control, .patch], likes: [.volume, .knockback, .patch], symbol: "humidity.fill", botValue: 6),
+            .init(.pepperSneeze, "Pepper Sneeze", "Getting hit puffs pepper. Rivals in it sneeze.", .rare, stacks: 1, tags: [.onHurt, .control, .summon], likes: [.tank, .shield], symbol: "cloud.fog.fill", botValue: 5),
+            .init(.iceCube, "Ice Cube", "Every third hit freezes a rival into a sliding block.", .rare, stacks: 1, tags: [.onHit, .status, .control], likes: [.volume, .knockback, .patch], symbol: "cube.transparent", botValue: 7),
+            .init(.rollingPin, "Rolling Pin", "Every 9 s, your next flick is a rolling pin.", .rare, stacks: 1, tags: [.summon, .knockback, .bigShot], likes: [.knockback, .terrain], symbol: "capsule.fill", botValue: 6),
+            .init(.tableclothTrick, "Tablecloth Trick", "Roll on the ground to yank it from under everyone.", .legendary, stacks: 1, tags: [.roll, .control, .terrain], likes: [.roll, .stomp, .knockback], terrain: [.tippable, .loose], symbol: "rectangle.split.3x3", botValue: 7),
+            .init(.drainPlughole, "Drain Plughole", "Every sixth pea opens a whirlpool where it lands.", .legendary, stacks: 1, tags: [.summon, .control], likes: [.control, .knockback, .bigShot, .volume], symbol: "tornado", botValue: 8),
+            .init(.watermelonLob, "Watermelon Lob", "Every fifth flick is a watermelon.", .legendary, stacks: 1, tags: [.bigShot, .burst, .knockback], likes: [.burst, .knockback, .magazine], symbol: "circle.inset.filled", botValue: 8),
+            .init(.plateSwap, "Plate Swap", "Hit a rival while you are in the air to swap places.", .legendary, stacks: 1, tags: [.air, .control, .onHit], likes: [.air, .recoil, .mobility], symbol: "arrow.left.arrow.right", botValue: 6),
+        ]
 
-extension PerkDuel.RarePerks {
-    typealias Fighter = PerkDuel.Fighter
-    typealias Perk = PerkDuel.Perk
-    typealias Hit = PerkDuel.Hit
-    typealias TableObject = PerkDuel.TableObject
-    typealias Kind = PerkDuel.TableObjectKind
+        // MARK: Numbers (spec 5.3; tune here)
 
-    static let dt = PerkDuel.Tuning.dt
-    static func steps(_ seconds: Double) -> Int { Int((seconds * PerkDuel.Tuning.stepRate).rounded()) }
+        // Kettle Steam
+        static let steamEvery = 8.0
+        static let ventWarning = 0.5
+        static let ventOn = 2.5
+        static let ventHalfWidth = 15.0          // a column 30 u wide
+        static let ventHeight = 150.0
+        static let ventLift = 2600.0             // u/s², upward
+        static let ventDPS = 10.0
+        // Pepper Sneeze
+        static let cloudEvery = 5.0
+        static let cloudRadius = 64.0
+        static let cloudLife = 3.0
+        static let sneezeEvery = 0.6
+        static let sneezeHop = 230.0
+        static let sneezeMaxTurnDegrees = 14
+        // Ice Cube
+        static let iceHitsToFreeze = 3
+        static let iceFreeze = 0.7
+        // Rolling Pin
+        static let pinEvery = 9.0
+        static let pinRadius = 9.0
+        static let pinDamage = 12.0
+        static let rollerRadius = 9.0
+        static let rollerMass = 3.0
+        static let rollerSpeed = 260.0
+        static let rollerLife = 3.0
+        static let rollerDamage = 10.0
+        static let rollerKnock = 240.0
+        static let rollerHitEverySteps = 15      // 0.5 s
+        // Tablecloth Trick
+        static let clothEvery = 6.0
+        static let clothTripSide = 220.0
+        static let clothTripUp = 280.0
+        static let clothStun = 0.35
+        static let clothLoose = 260.0
+        // Drain Plughole
+        static let plugholeEvery = 6
+        static let whirlLife = 3.0
+        static let whirlRadius = 130.0
+        static let whirlPull = 520.0             // u/s², toward the centre
+        static let whirlCoreRadius = 16.0
+        static let whirlDPS = 12.0
+        /// Ground friction left for a rival standing in a whirlpool. At full friction (1800 u/s²) the 520 u/s² pull
+        /// never moves anyone who is standing still; at this share it drags them, and running out still works.
+        static let whirlFriction = 0.1
+        // Watermelon Lob
+        static let melonEvery = 5
+        static let melonRadius = 15.0
+        static let melonDamage = 40.0
+        static let melonKnockMul = 1.8
+        static let melonSpeedMul = 0.85
+        static let melonGravityMul = 1.3
+        static let melonBurstRadius = 64.0
+        static let melonBurstShare = 0.5
+        static let melonSeeds = 6
+        static let seedDamageShare = 0.3
+        static let seedPower = 0.6
+        static let seedRadiusMul = 0.7
+        static let melonJoltRadius = 120.0
+        static let melonJoltStrength = 2.0
+        // Plate Swap
+        static let swapEvery = 7.0
+        static let swapUntouchable = 0.2
 
-    static let plugholeEvery = 7
-    static let plugholeOpenAge = 0.7
-    static let whirlpoolRadius: Double = 70
-    static let whirlpoolLife = 1.6
-    static let whirlpoolPull: Double = 60
-    static let whirlpoolCore: Double = 14
-    static let whirlpoolDPS: Double = 25
+        static let dt = Tuning.dt
 
-    static let toastTime = steps(1.5)
-    static let toastNoFire = steps(0.4)
-    static let toastHP = 0.3
-    static let toastLateCutoff: Double = 3
+        // MARK: Round flow
 
-    static let melonSteps = steps(8)
-    static let melonDamage = 2.5
-    static let melonRadius: Double = 12
-    static let melonSpeed = 0.6
-    static let melonShove: Double = 12
-    static let seedSpread: [Double] = [-0.6, -0.2, 0.2, 0.6]
-
-    static let chefHP: Double = 40
-    static let chefRadius: Double = 7
-    static let chefTrail: Double = 30
-
-    static let millLife: Double = 5
-    static let millHP: Double = 30
-    static let millRadius: Double = 8
-    static let millEvery = 0.5
-    static let saltDamage: Double = 8
-    static let saltSpeed: Double = 260 * PerkDuel.Tuning.reachScale
-    static let saltRange: Double = 280 * PerkDuel.Tuning.reachScale
-
-    static let clingTag = 1101
-    static let potatoTag = 1117
-    static let potatoCharge = steps(8)
-    static let potatoFuse = steps(3)
-    static let potatoPassLock = steps(0.5)
-    static let potatoDamage: Double = 30
-    static let potatoRadius: Double = 45
-
-    static let sneezeCooldown = steps(4)
-    static let cloudRadius: Double = 45
-    static let cloudLife = 2.5
-    static let cloudScatter = 0.5
-
-    static let boardEvery = steps(10)
-    static let boardLife: Double = 4
-
-    static let bendRate: Double = 3
-    static let decoyLure: Double = 120 * PerkDuel.Tuning.reachScale
-    static let decoyCone = 0.35
-    static let melonBotRange: Double = 170 * PerkDuel.Tuning.reachScale
-    static let reheatSteps = 60
-
-    /// How many of `p` fighter `f` holds this round (perks plus the Copycat loan).
-    static func stacks(_ f: Fighter, _ p: Perk) -> Int {
-        var n = 0
-        for q in f.perks where q == p { n += 1 }
-        if f.borrowed == p { n += 1 }
-        return n
-    }
-
-    static func holds(_ f: Fighter, _ p: Perk) -> Bool { stacks(f, p) > 0 }
-
-    /// True when fighter `i`'s next flick is a Watermelon Lob melon (for other packages' `onFire`: skip pellets).
-    static func isMelonFlick(_ state: State, _ i: Int) -> Bool {
-        let f = state.fighters[i]
-        return f.rare.melonSteps >= melonSteps && holds(f, .watermelonLob)
-    }
-
-    /// True while fighter `i` is a Back for Seconds toaster.
-    static func isToasting(_ state: State, _ i: Int) -> Bool { state.fighters[i].rare.toastSteps > 0 }
-
-    /// A fighter that can be hit by package effects right now.
-    static func targetable(_ f: Fighter) -> Bool { f.alive && f.isPresent && f.untouchable <= 0 }
-
-    /// True when fighter `i` stands in a rival's pepper cloud.
-    static func inRivalCloud(_ state: State, _ i: Int) -> Bool {
-        let f = state.fighters[i]
-        return state.objects.contains {
-            $0.kind == .pepperCloud && $0.owner != f.seat && $0.pos.distance(to: f.pos) <= $0.radius
-        }
-    }
-
-    /// A plain extra pea from fighter `i` (no perk effects), for the Sous Chef and the Salt Mill.
-    static func plainShot(_ state: inout State, _ i: Int, stats: Stats, from: Vec2, angle: Double, speed: Double,
-                          radius: Double, damage: Double, life: Double, kind: PerkDuel.ShotKind) -> Shot {
-        var s = PerkDuel.makeShot(state, i, stats: stats, angle: angle, from: from)
-        s.vel = Vec2(angle: angle, length: speed)
-        s.radius = radius
-        s.damage = damage
-        s.life = life
-        s.bounces = 0
-        s.pierce = 0
-        s.splits = 0
-        s.homing = 0
-        s.splash = 0
-        s.slow = 0
-        s.lifesteal = 0
-        s.shove = 0
-        s.knock = PerkDuel.Tuning.knockback * 0.4
-        s.kind = kind.rawValue
-        s.noProc = true
-        s.rare.plain = true
-        s.volley = state.nextVolley
-        state.nextVolley = state.nextVolley % 1_000_000 + 1
-        return s
-    }
-
-    /// Removes fighter seat `owner`'s objects of `kind` (one-per-player objects).
-    static func removeOwned(_ state: inout State, owner: Int, where match: (Kind) -> Bool) {
-        state.objects.removeAll { $0.owner == owner && match($0.kind) }
-    }
-
-    /// Opens (or moves) seat `owner`'s whirlpool at `pos`.
-    static func openWhirlpool(_ state: inout State, owner: Int, at pos: Vec2) {
-        removeOwned(&state, owner: owner) { $0 == .whirlpool }
-        let p = Vec2(min(max(pos.x, 0), state.arena.width), min(max(pos.y, 0), state.arena.height))
-        PerkDuel.addObject(&state, TableObject(kind: .whirlpool, pos: p, owner: owner, life: whirlpoolLife,
-                                               radius: whirlpoolRadius))
-    }
-
-    /// The fighter index of the rival Copycat Cook borrows from, and the perk, or nil.
-    static func copycatLoan(_ state: State, _ i: Int) -> Perk? {
-        let me = state.fighters[i]
-        let rivals = state.fighters.indices.filter { $0 != i && state.fighters[$0].isPresent }
-        guard let best = rivals.map({ state.fighters[$0].wins }).max(), me.wins <= best else { return nil }
-        let top = rivals.filter { state.fighters[$0].wins == best }
-        let leader = top.first { state.fighters[$0].seat == state.rare.lastWinnerSeat } ?? top[0]
-        guard let p = state.fighters[leader].perks.last(where: { $0.kind == .behaviour && $0.rarity != .legendary })
-        else { return nil }
-        let held = me.perks.filter { $0 == p }.count
-        guard held + 1 <= p.maxStacks, !me.perks.contains(where: { p.conflicts(with: $0) }) else { return nil }
-        return p
-    }
-}
-
-// MARK: - Hooks
-
-extension PerkDuel.RarePerks {
-    // MARK: Stats
-
-    static func applyStats(_ s: inout Stats) {
-        s.bounces += s.counts[.gummyBounce]
-    }
-
-    // MARK: Round flow
-
-    static func onRoundStart(_ state: inout State) {
-        // Who won the round just played (wins went up since the last round start).
-        let wins = state.fighters.map(\.wins)
-        if state.rare.winsAtStart.count == wins.count {
-            let up = wins.indices.first { wins[$0] > state.rare.winsAtStart[$0] }
-            state.rare.lastWinnerSeat = up.map { state.fighters[$0].seat }
-        }
-        state.rare.winsAtStart = wins
-
-        for i in state.fighters.indices {
-            state.fighters[i].rare = PerkDuel.RareFighterData()
-            guard state.fighters[i].isPresent else { continue }
-            // Copycat Cook: borrow, then refill anything the loan changed (max HP, bowl, bubbles, rolls).
-            if holds(state.fighters[i], .copycatCook), let loan = copycatLoan(state, i) {
-                state.fighters[i].borrowed = loan
-                let st = state.fighters[i].stats
-                state.fighters[i].hp = st.maxHP
-                state.fighters[i].ammo = st.magazine
-                state.fighters[i].shield = st.shields
-                state.fighters[i].rollCharges = st.rollCharges
-            }
-            // Sous Chef: a helper beside you for the round.
-            if holds(state.fighters[i], .sousChef) {
-                let f = state.fighters[i]
-                var p = f.pos + Vec2(angle: f.aim + .pi, length: chefTrail)
-                state.arena.resolve(&p, radius: chefRadius, obstacles: state.blockers)
-                PerkDuel.addObject(&state, TableObject(kind: .sousChef, pos: p, owner: f.seat, life: 10_000,
-                                                       hp: chefHP, radius: chefRadius, catchesPeas: true))
+        static func onRoundStart(_ state: inout State) {
+            let n = state.fighters.count
+            for i in state.fighters.indices {
+                var r = RareFighterData()
+                r.steamWait = steamEvery
+                r.pinWait = pinEvery
+                r.iceHits = Array(repeating: 0, count: n)
+                r.iceVolley = Array(repeating: 0, count: n)
+                r.rollerHitAt = Array(repeating: -10_000, count: n)
+                r.aimBefore = state.fighters[i].aim
+                r.tapsBefore = state.fighters[i].tapsSeen
+                state.fighters[i].rare = r
             }
         }
-    }
 
-    // MARK: Fighters
+        // MARK: Fighters
 
-    static func onFighterTick(_ state: inout State, _ i: Int, _ stats: Stats, _ effects: inout [GameEffect]) {
-        var f = state.fighters[i]
-        let c = stats.counts
-        if c.has(.watermelonLob) { f.rare.melonSteps = min(melonSteps, f.rare.melonSteps + 1) }
-        if c.has(.hotPotato) { f.rare.potatoCharge = min(potatoCharge, f.rare.potatoCharge + 1) }
-        if f.rare.sneezeSteps > 0 { f.rare.sneezeSteps -= 1 }
-        if f.rare.noFireSteps > 0 { f.rare.noFireSteps -= 1 }
-        if f.rare.boardSteps < boardEvery { f.rare.boardSteps += 1 }
-        if f.rare.toastSteps > 0 {
-            f.rare.toastSteps -= 1
-            f.vel = .zero
-            if f.rare.toastSteps == 0 {
-                // Pop back up: 30% health, a full bowl, a moment before the first flick.
-                f.hp = max(1, stats.maxHP * toastHP)
-                f.ammo = stats.magazine
-                f.reload = 0
-                f.untouchable = 0
-                f.rare.noFireSteps = toastNoFire
-            } else {
-                f.untouchable = max(f.untouchable, Double(f.rare.toastSteps) * dt)
+        static func onFighterTick(_ state: inout State, _ i: Int, _ stats: Stats, _ effects: inout [GameEffect]) {
+            var r = state.fighters[i].rare
+            r.steamWait = max(0, r.steamWait - dt)
+            r.cloudWait = max(0, r.cloudWait - dt)
+            r.pinWait = max(0, r.pinWait - dt)
+            r.clothWait = max(0, r.clothWait - dt)
+            r.swapWait = max(0, r.swapWait - dt)
+            let body = state.fighters[i].body
+            r.supportBefore = body.grounded ? body.support : nil
+            r.aimBefore = state.fighters[i].aim
+            r.tapsBefore = state.fighters[i].tapsSeen
+            r.inCloud = false
+            state.fighters[i].rare = r
+            guard !state.objects.isEmpty else {
+                state.fighters[i].rare.sneezeClock = 0
+                return
             }
-        } else if c.has(.microwaveReheat) {
-            if f.rare.historyPos.count < reheatSteps {
-                f.rare.historyPos.append(f.pos)
-                f.rare.historyHP.append(f.hp)
-            } else {
-                f.rare.historyPos[f.rare.historyNext] = f.pos
-                f.rare.historyHP[f.rare.historyNext] = f.hp
-                f.rare.historyNext = (f.rare.historyNext + 1) % reheatSteps
+
+            // Rivals' vents, whirlpools and clouds act on this fighter before it moves.
+            let untouchable = state.fighters[i].untouchable > 0
+            var lift = 0.0, pull = Vec2.zero
+            var burns: [(dps: Double, owner: Int)] = []
+            for o in state.objects where o.owner != i && o.life > 0 {
+                let p = state.fighters[i].body.pos
+                switch o.kind {
+                case .vent where inVent(p, o.pos):
+                    lift += ventLift
+                    burns.append((ventDPS, o.owner))
+                case .whirlpool:
+                    let to = o.pos - p
+                    let d = to.length
+                    guard d <= whirlRadius else { break }
+                    if d > 1e-6 { pull += to / d * whirlPull }
+                    if d <= whirlCoreRadius { burns.append((whirlDPS, o.owner)) }
+                case .pepperCloud where p.distance(to: o.pos) <= cloudRadius:
+                    state.fighters[i].rare.inCloud = true
+                default:
+                    break
+                }
+            }
+            for b in burns where state.fighters[i].alive {
+                hurt(&state, i, Hit(source: .hazard, shooter: b.owner, amount: b.dps * dt))
+            }
+            guard state.fighters[i].alive else { return }
+            if !untouchable, lift > 0 || pull != .zero {
+                var body = state.fighters[i].body
+                var vel = body.vel + pull * dt
+                vel.y -= lift * dt
+                if body.grounded, lift > 0 {
+                    Movement.launch(&body, velocity: vel)
+                } else {
+                    body.vel = Vec2(min(max(vel.x, -Tuning.maxBodySpeed), Tuning.maxBodySpeed),
+                                    min(max(vel.y, -Tuning.maxBodySpeed), Tuning.maxBodySpeed))
+                }
+                state.fighters[i].body = body
+            }
+            sneezeStep(&state, i, untouchable: untouchable)
+        }
+
+        /// A rival's whirlpool loosens the footing of whoever stands in it, so the pull drags them along the ground.
+        static func adjustMove(_ state: State, _ i: Int, _ stats: Stats, _ params: inout MoveParams) {
+            guard !state.objects.isEmpty, state.fighters[i].untouchable <= 0 else { return }
+            let p = state.fighters[i].body.pos
+            for o in state.objects where o.kind == .whirlpool && o.owner != i && o.life > 0 && p.distance(to: o.pos) <= whirlRadius {
+                params.friction *= whirlFriction
+                return
             }
         }
-        state.fighters[i] = f
-    }
 
-    static func adjustMove(_ state: State, _ i: Int, _ stats: Stats, _ move: inout PerkDuel.MoveTuning) {
-        if isToasting(state, i) { move.canMove = false }
-    }
-
-    static func canFire(_ state: State, _ i: Int) -> Bool {
-        let r = state.fighters[i].rare
-        return r.toastSteps == 0 && r.noFireSteps == 0
-    }
-
-    static func onFire(_ state: inout State, _ i: Int, _ stats: Stats, _ shot: inout Shot,
-                       _ ctx: inout PerkDuel.FireContext) {
-        // Pepper Sneeze: a rival's cloud spoils this flick's aim.
-        if inRivalCloud(state, i) {
-            let a = Double(state.rng.int(in: -500...500)) / 1000 * cloudScatter * 2
-            shot.vel = shot.vel.rotated(by: a)
+        /// Pepper Sneeze, on the rival side: every 0.6 s inside a cloud, a hop and a flick knocked off line.
+        static func sneezeStep(_ state: inout State, _ i: Int, untouchable: Bool) {
+            guard state.fighters[i].rare.inCloud else {
+                state.fighters[i].rare.sneezeClock = 0
+                return
+            }
+            state.fighters[i].rare.sneezeClock += dt
+            guard state.fighters[i].rare.sneezeClock >= sneezeEvery - 1e-9 else { return }
+            state.fighters[i].rare.sneezeClock = 0
+            let turn = Double(state.rng.int(in: -sneezeMaxTurnDegrees...sneezeMaxTurnDegrees)) * .pi / 180
+            state.fighters[i].rare.sneezePending = true
+            state.fighters[i].rare.sneezeTurn = turn
+            let body = state.fighters[i].body
+            if !untouchable, !body.isRolling, !body.hanging {
+                var b = body
+                Movement.launch(&b, velocity: Vec2(body.vel.x, min(body.vel.y, 0) - sneezeHop))
+                state.fighters[i].body = b
+            }
+            addPop(&state, at: body.pos, .sneeze, data: i)
         }
-        let c = stats.counts
-        var melon = false
-        if c.has(.watermelonLob) && state.fighters[i].rare.melonSteps >= melonSteps && !ctx.dud {
-            melon = true
-            state.fighters[i].rare.melonSteps = 0
-            shot.kind = PerkDuel.ShotKind.watermelon.rawValue
-            shot.radius = melonRadius
-            shot.vel *= melonSpeed
-            shot.damage *= melonDamage
-            shot.legendary = true
-            shot.pierce = 99
-            shot.shove += melonShove
-            shot.bounces = 0
-            shot.splits = 0
+
+        static func inVent(_ p: Vec2, _ base: Vec2) -> Bool {
+            abs(p.x - base.x) <= ventHalfWidth && p.y <= base.y && p.y >= base.y - ventHeight
+        }
+
+        static func onMove(_ state: inout State, _ i: Int, _ stats: Stats, _ result: MoveResult) {
+            guard result.events.contains(.rollStarted), !result.rollWasAirborne,
+                  stats.counts.has(.tableclothTrick), state.fighters[i].rare.clothWait <= 0 else { return }
+            let body = state.fighters[i].body
+            guard let support = state.fighters[i].rare.supportBefore ?? (body.grounded ? body.support : nil) else { return }
+            state.fighters[i].rare.clothWait = clothEvery
+            let side: Double = abs(body.rollDir.x) > 1e-6 ? (body.rollDir.x > 0 ? 1 : -1) : Double(body.facing)
+            yank(&state, by: i, support: support, side: side)
+        }
+
+        /// Tablecloth Trick: trips every rival on `support`, sends its loose bodies sliding and tips its tippables.
+        static func yank(_ state: inout State, by i: Int, support: SurfaceRef, side: Double) {
+            addPop(&state, at: state.fighters[i].body.pos, .yank, data: i)
+            for j in state.fighters.indices where j != i {
+                let f = state.fighters[j]
+                guard f.alive, f.body.grounded, f.body.support == support, !f.isPassThrough else { continue }
+                knock(&state, j, impulse: Vec2(side * clothTripSide, -clothTripUp), by: i, stun: clothStun)
+            }
+
+            let world = state.world
+            let map = world.map
+            let top: (Double) -> Double? = { x in
+                if let b = world.box(support) { return x >= b.min.x && x <= b.max.x ? b.min.y : nil }
+                if let p = world.plank(support) { return x >= p.a.x && x <= p.b.x ? p.y(at: x) : nil }
+                return nil
+            }
+            var dyn = state.dyn
+            for (k, piece) in map.dynamic.enumerated() {
+                switch piece.role {
+                case .looseBall, .looseBox:
+                    guard k < dyn.looseGone.count, dyn.looseGone[k] <= 0 else { continue }
+                    let pos = dyn.loosePos[k]
+                    let bottom = pos.y + (piece.role == .looseBall ? piece.radius : piece.half.y)
+                    let onIt = support == .dynamic(k) || top(pos.x).map { abs(bottom - $0) <= 3 } == true
+                    guard onIt else { continue }
+                    dyn.looseVel[k].x = side * clothLoose
+                    dyn.lastPushedBy[k] = i
+                case .tippable:
+                    guard k < dyn.angle.count else { continue }
+                    // The surface itself, or a plate or lid whose pivot stands on it.
+                    let standsOnIt = top(piece.home.x).map { $0 - piece.home.y >= 0 && $0 - piece.home.y <= 40 } == true
+                    guard support == .dynamic(k) || standsOnIt else { continue }
+                    dyn.angle[k] = side * piece.maxTilt
+                    dyn.angularHold[k] = Tuning.joltHold
+                default:
+                    break
+                }
+            }
+            state.dyn = dyn
+            for k in state.objects.indices where state.objects[k].kind == .perkTomato && state.objects[k].life > 0 {
+                let o = state.objects[k]
+                let bottom = o.pos.y + WorldObject.tomatoRadius
+                guard support == .loose(o.serial) || top(o.pos.x).map({ abs(bottom - $0) <= 3 }) == true else { continue }
+                state.objects[k].vel.x = side * clothLoose
+                state.objects[k].data = i
+            }
+        }
+
+        // MARK: Flicks
+
+        static func onFire(_ state: inout State, _ i: Int, _ stats: Stats, _ shot: inout Shot, _ ctx: inout FireContext) {
+            let counts = stats.counts
+            let f = state.fighters[i]
+            let number = f.flickCount + 1          // this flick's number in the round
+            var r = f.rare
+
+            // Pepper Sneeze: a tap inside a rival's cloud gets no auto-aim; a sneeze knocks the flick off line.
+            if r.inCloud, f.tapsSeen != r.tapsBefore {
+                var dir = r.aimBefore.normalized
+                if dir == .zero { dir = Vec2(Double(f.body.facing), 0) }
+                retarget(&shot, dir: dir, from: f.body.pos)
+                state.fighters[i].aim = dir
+            }
+            if r.sneezePending {
+                r.sneezePending = false
+                retarget(&shot, dir: shot.vel.normalized.rotated(by: r.sneezeTurn), from: f.body.pos)
+            }
+
+            if counts.has(.watermelonLob), number % melonEvery == 0 {
+                shot.kind = .watermelon
+                shot.radius = melonRadius
+                shot.damage = melonDamage
+                shot.knock *= melonKnockMul
+                shot.vel = shot.vel * melonSpeedMul
+                shot.gravityMul *= melonGravityMul
+                plain(&shot)
+                shot.legendary = true
+            } else if counts.has(.rollingPin), r.pinWait <= 0 {
+                r.pinWait = pinEvery
+                shot.kind = .pin
+                shot.radius = pinRadius
+                shot.damage = pinDamage
+                plain(&shot)
+            }
+            if counts.has(.drainPlughole), number % plugholeEvery == 0 { shot.rare.plughole = true }
+            state.fighters[i].rare = r
+        }
+
+        /// Turns a pea that has not left yet to `dir`, keeping its speed.
+        static func retarget(_ shot: inout Shot, dir: Vec2, from pos: Vec2) {
+            guard dir != .zero, dir.isFinite else { return }
+            shot.vel = dir * shot.vel.length
+            shot.pos = Ballistics.muzzle(pos: pos, aim: dir)
+        }
+
+        /// Strips the pea slot from a pea that becomes something else (a pin, a watermelon).
+        static func plain(_ shot: inout Shot) {
+            shot.bouncesLeft = 0
+            shot.splitPieces = 0
+            shot.growPerBounce = false
             shot.homing = 0
-        } else if c.has(.drainPlughole) && !ctx.dud {
-            state.fighters[i].rare.flicks += 1
-            if state.fighters[i].rare.flicks % plugholeEvery == 0 {
-                shot.kind = PerkDuel.ShotKind.plughole.rawValue
-                shot.radius = 7
-                shot.vel *= 0.7
-                shot.splits = 0
-            }
+            shot.burstRadius = 0
+            shot.fuse = 0
         }
-        if c.has(.gummyBounce) && !melon { shot.rare.gummy = true }
-        if c.has(.bendyStraw) && !melon {
-            shot.rare.bendy = true
-            shot.rare.heading = shot.vel.angle
-        }
-    }
 
-    static func afterFire(_ state: inout State, _ i: Int, _ stats: Stats, _ shot: Shot) {
-        let c = stats.counts
-        let f = state.fighters[i]
-        let rivals = state.fighters.indices.filter { $0 != i && targetable(state.fighters[$0]) }
-
-        // Two Spoons: every 2nd flick, a free half pea at the nearest rival you're not aiming at.
-        if c.has(.twoSpoons) {
-            state.fighters[i].rare.spoonFlicks += 1
-            if state.fighters[i].rare.spoonFlicks % 2 == 0, !rivals.isEmpty {
-                let aimed = rivals.min { a, b in
-                    abs(AngleMath.shortestDifference(from: f.aim, to: (state.fighters[a].pos - f.pos).angle))
-                        < abs(AngleMath.shortestDifference(from: f.aim, to: (state.fighters[b].pos - f.pos).angle))
-                }!
-                let others = rivals.filter { $0 != aimed }
-                let pick = others.min {
-                    state.fighters[$0].pos.distanceSquared(to: f.pos) < state.fighters[$1].pos.distanceSquared(to: f.pos)
-                } ?? aimed
-                var extra = PerkDuel.makeShot(state, i, stats: stats, angle: (state.fighters[pick].pos - f.pos).angle)
-                extra.damage *= 0.5
-                extra.splits = 0
-                extra.bounces = 0
-                extra.noProc = true
-                extra.volley = state.nextVolley
-                state.nextVolley = state.nextVolley % 1_000_000 + 1
-                PerkDuel.spawnShot(&state, extra)
+        static func afterFire(_ state: inout State, _ i: Int, _ stats: Stats, _ shot: Shot) {
+            // The core copies the main pea for every pellet of a fan. A pin or a watermelon is one thing, and only
+            // the main pea opens a whirlpool.
+            guard shot.kind == .pin || shot.kind == .watermelon || shot.rare.plughole, shot.volley != 0 else { return }
+            if shot.kind == .pin || shot.kind == .watermelon {
+                state.spawned.removeAll { $0.volley == shot.volley && $0.owner == i && $0.id != shot.id }
+            } else {
+                for k in state.spawned.indices where state.spawned[k].volley == shot.volley && state.spawned[k].id != shot.id {
+                    state.spawned[k].rare.plughole = false
+                }
             }
         }
 
-        // Sous Chef: the helper flicks a plain pea at the same aim point.
-        if c.has(.sousChef), let k = state.objects.firstIndex(where: { $0.kind == .sousChef && $0.owner == f.seat && $0.hp > 0 }) {
-            let chef = state.objects[k].pos
-            let reach = rivals.map { state.fighters[$0].pos.distance(to: f.pos) }.min().map { max(60, $0) } ?? 160
-            let point = f.pos + Vec2(angle: f.aim, length: reach)
-            let toPoint = point - chef
-            let angle = toPoint.lengthSquared > 1 ? toPoint.angle : f.aim
-            let from = chef + Vec2(angle: angle, length: chefRadius + 4)
-            let pea = plainShot(&state, i, stats: stats, from: from, angle: angle, speed: stats.shotSpeed, radius: 3,
-                                damage: stats.damage * 0.5, life: stats.shotLife, kind: .plain)
-            PerkDuel.spawnShot(&state, pea)
-        }
+        // MARK: Peas
 
-        // Salt Mill: an empty bowl drops a turret just behind you.
-        if c.has(.saltMill) && state.fighters[i].ammo <= 0 {
-            removeOwned(&state, owner: f.seat) { $0 == .saltMill }
-            var p = f.pos - Vec2(angle: f.aim, length: stats.radius + millRadius + 2)
-            state.arena.resolve(&p, radius: millRadius, obstacles: state.blockers)
-            var mill = TableObject(kind: .saltMill, pos: p, owner: f.seat, life: millLife, hp: millHP,
-                                   radius: millRadius, catchesPeas: true)
-            mill.data = millEvery
-            PerkDuel.addObject(&state, mill)
-        }
-    }
-
-    static func onRollStart(_ state: inout State, _ i: Int, _ stats: Stats) {
-        if isToasting(state, i) {
-            // A toaster can't roll: give the charge back.
-            state.fighters[i].dodgeTime = 0
-            state.fighters[i].rollCharges = min(stats.rollCharges, state.fighters[i].rollCharges + 1)
-            return
-        }
-        // Cutting Board: drop a board behind the roll, across it.
-        let f = state.fighters[i]
-        guard stats.counts.has(.cuttingBoard), f.rare.boardSteps >= boardEvery else { return }
-        let dir = f.dodgeDir.lengthSquared > 1e-6 ? f.dodgeDir.normalized : Vec2(angle: f.aim)
-        let pos = f.pos - dir * (stats.radius + 6)
-        removeOwned(&state, owner: f.seat) { $0.isBoard }
-        PerkDuel.addObject(&state, TableObject(kind: Kind.board(angle: dir.angle + .pi / 2), pos: pos, owner: f.seat,
-                                               life: boardLife, radius: 22))
-        state.fighters[i].rare.boardSteps = 0
-    }
-
-    // MARK: Peas
-
-    static func onShotTick(_ state: inout State, _ shot: inout Shot) {
-        // Drain Plughole: open the whirlpool after 0.7 s.
-        if shot.kind == PerkDuel.ShotKind.plughole.rawValue && !shot.rare.opened && shot.age >= plugholeOpenAge {
-            shot.rare.opened = true
-            openWhirlpool(&state, owner: shot.owner, at: shot.pos)
-            shot.dead = true
-            shot.vel = .zero
-            shot.hit = state.fighters.map(\.seat)
-            return
-        }
-        // Bendy Straw: turn toward the shooter's current aim (Sniffer homing: the larger turn wins).
-        guard shot.rare.bendy, !shot.returning, state.fighters.indices.contains(shot.owner) else { return }
-        let owner = state.fighters[shot.owner]
-        guard owner.alive else { return }
-        let speed = shot.vel.length
-        guard speed > 0 else { return }
-        let current = shot.vel.angle
-        let previous = shot.rare.heading
-        let maxBend = bendRate * dt
-        // A rival Cookie Cutter decoy near the pea and close to the aim line lures it.
-        var aim = owner.aim
-        let lure = state.objects.filter {
-            $0.kind == .decoy && $0.catchesPeas && $0.owner != shot.owner && $0.pos.distance(to: shot.pos) <= decoyLure
-                && abs(AngleMath.shortestDifference(from: owner.aim, to: ($0.pos - shot.pos).angle)) <= decoyCone
-        }.min { $0.pos.distanceSquared(to: shot.pos) < $1.pos.distanceSquared(to: shot.pos) }
-        if let d = lure { aim = (d.pos - shot.pos).angle }
-        var heading = AngleMath.rotate(current, toward: aim, maxDelta: maxBend)
-        if shot.homing > 0 {
-            let homingTurn = abs(AngleMath.shortestDifference(from: previous, to: current))
-            if homingTurn <= shot.homing * dt + 1e-9 {
-                let bent = AngleMath.rotate(previous, toward: aim, maxDelta: maxBend)
-                heading = abs(AngleMath.shortestDifference(from: previous, to: bent)) > homingTurn ? bent : current
+        static func onShotTick(_ state: inout State, _ shot: inout Shot) {
+            // Rival whirlpools drag peas in.
+            for o in state.objects where o.kind == .whirlpool && o.owner != shot.owner && o.life > 0 {
+                let to = o.pos - shot.pos
+                let d = to.length
+                guard d <= whirlRadius, d > 1e-6 else { continue }
+                shot.vel += to / d * (whirlPull * dt)
             }
         }
-        shot.vel = Vec2(angle: heading, length: speed)
-        shot.rare.heading = heading
-    }
 
-    static func onShotBounce(_ state: inout State, _ shot: inout Shot) {
-        if shot.rare.bendy { shot.rare.heading = shot.vel.angle }
-        guard shot.rare.gummy else { return }
-        shot.damage *= 1.25
-        let speed = min(shot.vel.length * 1.1, PerkDuel.Tuning.maxShotSpeed)
-        shot.vel = shot.vel.normalized * speed
-        if shot.rare.grown < 3 {
-            shot.rare.grown += 1
-            shot.radius += 1
-        }
-    }
-
-    static func onShotEnd(_ state: inout State, _ shot: inout Shot, _ reason: PerkDuel.ShotEnd) -> Bool {
-        if shot.kind == PerkDuel.ShotKind.plughole.rawValue && !shot.rare.opened {
-            shot.rare.opened = true
-            openWhirlpool(&state, owner: shot.owner, at: shot.pos)
-        }
-        if shot.kind == PerkDuel.ShotKind.watermelon.rawValue && reason != .spent
-            && state.fighters.indices.contains(shot.owner) {
-            // The melon bursts into a fan of seeds (back off clutter, onward on expiry).
-            let stats = state.fighters[shot.owner].stats
-            let base = reason == .wall ? shot.vel.angle + .pi : shot.vel.angle
-            let from = shot.pos + Vec2(angle: base, length: reason == .wall ? 4 : 0)
-            for offset in seedSpread {
-                var seed = plainShot(&state, shot.owner, stats: stats, from: from, angle: base + offset, speed: 220,
-                                     radius: 3, damage: shot.damage / melonDamage * 0.5, life: 0.4, kind: .seed)
-                seed.rare.plain = false
-                seed.volley = shot.volley
-                PerkDuel.spawnShot(&state, seed)
+        static func onShotReflect(_ state: inout State, _ shot: inout Shot, _ touch: Touch, free: Bool) {
+            // A pin or a watermelon never bounces: steel, springy pieces and jelly end it like any other surface.
+            switch shot.kind {
+            case .pin:
+                startRoller(&state, shot, touch, direction: shot.vel.x)
+                endShot(&state, &shot, at: shot.pos, skip: nil)
+            case .watermelon:
+                endShot(&state, &shot, at: shot.pos, skip: nil)
+            default:
+                break
             }
         }
-        return false
-    }
 
-    static func onObjectStruck(_ state: inout State, _ k: Int, _ shot: inout Shot) -> Bool {
-        let o = state.objects[k]
-        guard o.kind == .sousChef || o.kind == .saltMill, o.hp > 0 else { return false }
-        state.objects[k].hp -= shot.damage
-        if state.objects[k].hp <= 0 {
-            state.objects[k].hp = 0
-            state.objects[k].life = 0
-            state.objects[k].catchesPeas = false
-            PerkDuel.addPop(&state, at: o.pos, .crumble)
-        }
-        return true
-    }
-
-    // MARK: Hit pipeline
-
-    static func preventFatalHit(_ state: inout State, _ i: Int, _ hit: Hit) -> Bool {
-        // Microwave Reheat: the first fatal pea each round rewinds you 2 s.
-        let f = state.fighters[i]
-        guard hit.source == .pea, !f.rare.reheatUsed, holds(f, .microwaveReheat), !f.rare.historyPos.isEmpty else {
+        static func onShotSplat(_ state: inout State, _ shot: inout Shot, _ touch: Touch) -> Bool {
+            let owner = shot.owner
+            guard state.fighters.indices.contains(owner) else { return false }
+            let perks = state.fighters[owner].perks
+            let onTerrain = !touch.classes.contains(.loose)
+            if shot.rare.plughole, shot.gen == 0, perks.contains(.drainPlughole) {
+                shot.rare.plughole = false
+                openWhirlpool(&state, owner: owner, at: touch.point)
+            }
+            if onTerrain, touch.normal.y <= -0.5, perks.contains(.kettleSteam), state.fighters[owner].rare.steamWait <= 0 {
+                // Steam rises from a floor, a shelf or a lid, never from a wall or an underside.
+                if addObject(&state, WorldObject(kind: .ventWarning, owner: owner, pos: touch.point, life: ventWarning)) != nil {
+                    state.fighters[owner].rare.steamWait = steamEvery
+                }
+            }
+            if shot.kind == .pin {
+                startRoller(&state, shot, touch, direction: shot.vel.x)
+                endShot(&state, &shot, at: shot.pos, skip: nil)
+                return true
+            }
             return false
         }
-        let k = f.rare.historyPos.count < reheatSteps ? 0 : f.rare.historyNext
-        let stats = f.stats
-        var back = f.rare.historyPos[k]
-        state.arena.resolve(&back, radius: stats.radius, obstacles: state.blockers)
-        let hp = max(1, min(f.rare.historyHP[k], stats.maxHP * 0.5))
-        state.fighters[i].rare.reheatUsed = true
-        state.fighters[i].pos = back
-        state.fighters[i].vel = .zero
-        state.fighters[i].hp = hp
-        // Both spots pop; the arrival one carries the departure spot so phones draw the dotted line.
-        PerkDuel.addPop(&state, at: f.pos, .rewind)
-        PerkDuel.addPop(&state, at: back, .rewind, data: packed(f.pos))
-        return true
-    }
 
-    /// A table point as one small int (x·1000 + y), for a pop's `data`.
-    static func packed(_ p: Vec2) -> Int {
-        let x = Int(min(max(p.x, 0), 999).rounded())
-        let y = Int(min(max(p.y, 0), 999).rounded())
-        return x * 1000 + y
-    }
-
-    static func unpacked(_ data: Int) -> Vec2 { Vec2(Double(data / 1000), Double(data % 1000)) }
-
-    static func onHit(_ state: inout State, _ hit: Hit, target: Int, dealt: Double) {
-        guard let s = hit.shooter, state.fighters.indices.contains(s), hit.source == .pea else { return }
-        if hit.shot?.rare.plain == true { return }
-        let shooter = state.fighters[s]
-
-        // Soggy Cereal: the target's next 2 (3) flicks within 3 s are soggy.
-        let soggy = stacks(shooter, .soggyCereal)
-        if soggy > 0 { PerkDuel.applySoggy(&state, target, count: soggy >= 2 ? 3 : 2, seconds: 3) }
-
-        // Hot Potato: a charged hit hands over a potato.
-        if holds(shooter, .hotPotato), shooter.rare.potatoCharge >= potatoCharge, state.fighters[target].alive,
-           state.fighters[target].rare.potatoFuse == 0 {
-            state.fighters[s].rare.potatoCharge = 0
-            state.fighters[target].rare.potatoFuse = potatoFuse
-            state.fighters[target].rare.potatoOwner = s
-            state.fighters[target].rare.potatoLock = potatoPassLock
+        static func onShotEnd(_ state: inout State, _ shot: Shot, at point: Vec2) {
+            guard shot.kind == .watermelon, state.fighters.indices.contains(shot.owner) else { return }
+            // Ran out of time or fell off the map: no impact.
+            if shot.age >= shot.life - 1e-9 || state.mapBuild.hasFallen(pos: point, half: .zero) { return }
+            let owner = shot.owner
+            let skip = shot.hit.last
+            burst(&state, at: point, radius: melonBurstRadius, damage: shot.damage * melonBurstShare,
+                  knock: shot.knock * Tuning.burstKnockShare, owner: owner, skip: skip)
+            let stats = state.fighters[owner].stats
+            for k in 0..<melonSeeds {
+                // An upward fan from 150 to 30 degrees above the horizon.
+                let angle = -(150.0 - 120.0 * Double(k) / Double(melonSeeds - 1)) * .pi / 180
+                var seed = makeShot(state, owner, stats: stats, aim: Vec2(angle: angle), power: seedPower, from: point, gen: 1)
+                seed.kind = .seed
+                seed.damage = stats.damage * seedDamageShare
+                seed.radius = max(2, stats.shotRadius * seedRadiusMul)
+                seed.hit = shot.hit
+                spawnShot(&state, seed)
+            }
+            jolt(&state, at: point, radius: melonJoltRadius, strength: melonJoltStrength, owner: owner)
         }
 
-        // Cling Wrap: half the damage jumps to the nearest other rival.
-        let cling = stacks(shooter, .clingWrap)
-        if cling > 0, hit.tag != clingTag, dealt > 0 {
-            let range: Double = cling >= 2 ? 120 : 90
-            let from = state.fighters[target].pos
-            let near = state.fighters.indices.filter {
-                $0 != s && $0 != target && targetable(state.fighters[$0]) && state.fighters[$0].dodgeTime <= 0
-                    && state.fighters[$0].pos.distance(to: from) <= range
-            }.min { state.fighters[$0].pos.distanceSquared(to: from) < state.fighters[$1].pos.distanceSquared(to: from) }
-            if let j = near {
-                var jump = Hit(source: .blast, shooter: s, amount: dealt * 0.5)
-                jump.dir = (state.fighters[j].pos - from).normalized
-                jump.tag = clingTag
-                PerkDuel.hurt(&state, j, jump)
-                if let pop = PerkDuel.PopKind(rawValue: PerkDuel.PopKind.chain0.rawValue + state.fighters[j].seat) {
-                    PerkDuel.addPop(&state, at: from, pop)
+        static func openWhirlpool(_ state: inout State, owner: Int, at p: Vec2) {
+            guard addObject(&state, WorldObject(kind: .whirlpool, owner: owner, pos: p, life: whirlLife)) != nil else { return }
+            addPop(&state, at: p, .whirl, data: owner)
+        }
+
+        /// A pin that reached terrain becomes a roller there, heading the way it was going.
+        static func startRoller(_ state: inout State, _ shot: Shot, _ touch: Touch, direction: Double) {
+            var side: Double = direction > 1e-6 ? 1 : direction < -1e-6 ? -1 : 0
+            if side == 0, state.fighters.indices.contains(shot.owner) { side = Double(state.fighters[shot.owner].body.facing) }
+            var n = touch.normal.normalized
+            if n == .zero { n = Vec2(0, -1) }
+            let pos = touch.point + n * (rollerRadius + 0.5)
+            spawnLoose(&state, LooseBody(kind: .pinRoller, owner: shot.owner, pos: pos, vel: Vec2(side * rollerSpeed, 0),
+                                         radius: rollerRadius, mass: rollerMass, life: rollerLife))
+        }
+
+        // MARK: Hits
+
+        /// True when this pea hit is the one that completes Ice Cube's count on `target`.
+        static func freezesNow(_ state: State, _ hit: Hit, target: Int) -> Bool {
+            guard hit.source == .pea, let s = hit.shooter, s != target, state.fighters.indices.contains(s),
+                  state.fighters.indices.contains(target), state.fighters[s].perks.contains(.iceCube),
+                  !state.fighters[target].status.frozen, countsForIce(state.fighters[s].rare, hit, target: target) else { return false }
+            let r = state.fighters[s].rare
+            return (target < r.iceHits.count ? r.iceHits[target] : 0) + 1 >= iceHitsToFreeze
+        }
+
+        /// Pellets and pieces of one flick count once.
+        static func countsForIce(_ r: RareFighterData, _ hit: Hit, target: Int) -> Bool {
+            guard let volley = hit.shot?.volley, volley != 0, target < r.iceVolley.count else { return true }
+            return r.iceVolley[target] != volley
+        }
+
+        static func adjustHit(_ state: State, _ hit: inout Hit, target: Int) {
+            // The freezing hit already shoves like a hit on a frozen block.
+            if freezesNow(state, hit, target: target) { hit.knock *= Tuning.frozenKnockMul }
+        }
+
+        static func onHit(_ state: inout State, _ hit: Hit, target: Int, dealt: Double) {
+            guard let s = hit.shooter, state.fighters.indices.contains(s) else { return }
+            let perks = state.fighters[s].perks
+
+            if perks.contains(.iceCube), hit.source == .pea, !state.fighters[target].status.frozen,
+               countsForIce(state.fighters[s].rare, hit, target: target) {
+                let n = state.fighters.count
+                var r = state.fighters[s].rare
+                if r.iceHits.count < n { r.iceHits += Array(repeating: 0, count: n - r.iceHits.count) }
+                if r.iceVolley.count < n { r.iceVolley += Array(repeating: 0, count: n - r.iceVolley.count) }
+                r.iceHits[target] += 1
+                r.iceVolley[target] = hit.shot?.volley ?? 0
+                let freeze = r.iceHits[target] >= iceHitsToFreeze
+                if freeze { r.iceHits[target] = 0 }
+                state.fighters[s].rare = r
+                if freeze { applyFreeze(&state, target, seconds: iceFreeze) }
+            }
+
+            if perks.contains(.drainPlughole), hit.source == .pea, let shot = hit.shot, shot.gen == 0, shot.rare.plughole {
+                openWhirlpool(&state, owner: s, at: shot.pos)
+            }
+
+            if perks.contains(.plateSwap), hit.source == .pea, state.fighters[s].rare.swapWait <= 0,
+               state.fighters[s].alive, state.fighters[target].alive,
+               !state.fighters[s].body.grounded, !state.fighters[s].body.hanging {
+                swap(&state, s, target)
+            }
+        }
+
+        /// Plate Swap: the two trade places, stop dead and cannot be touched for a moment.
+        static func swap(_ state: inout State, _ a: Int, _ b: Int) {
+            let half = Tuning.bodyHalf.y
+            let pa = state.fighters[a].body.pos, pb = state.fighters[b].body.pos
+            teleport(&state, a, feet: Vec2(pb.x, pb.y + half), restore: false)
+            teleport(&state, b, feet: Vec2(pa.x, pa.y + half), restore: false)
+            for k in [a, b] {
+                state.fighters[k].untouchable = max(state.fighters[k].untouchable, swapUntouchable)
+                addPop(&state, at: state.fighters[k].body.pos, .swap, data: k)
+            }
+            state.fighters[a].rare.swapWait = swapEvery
+        }
+
+        static func onHurt(_ state: inout State, _ i: Int, _ hit: Hit, dealt: Double) {
+            guard hit.source.isBlockable, dealt > 0, state.fighters[i].alive, state.fighters[i].rare.cloudWait <= 0,
+                  state.fighters[i].perks.contains(.pepperSneeze) else { return }
+            let at = state.fighters[i].body.pos
+            if addObject(&state, WorldObject(kind: .pepperCloud, owner: i, pos: at, life: cloudLife)) != nil {
+                state.fighters[i].rare.cloudWait = cloudEvery
+            }
+        }
+
+        // MARK: Objects
+
+        static func onTick(_ state: inout State, _ stats: [Stats], _ effects: inout [GameEffect]) {
+            guard !state.objects.isEmpty else { return }
+
+            // A vent's warning turns into steam (the core removes objects when their life runs out).
+            for k in state.objects.indices where state.objects[k].kind == .ventWarning && state.objects[k].life <= dt + 1e-9 {
+                state.objects[k].kind = .vent
+                state.objects[k].life = ventOn + dt
+                addPop(&state, at: state.objects[k].pos, .steamStart, data: state.objects[k].owner)
+            }
+
+            // Steam lifts and whirlpools drag the loose pieces (every vent and whirlpool, the owner's too).
+            let movers = state.objects.filter { ($0.kind == .vent || $0.kind == .whirlpool) && $0.life > 0 }
+            if !movers.isEmpty {
+                let map = state.mapBuild
+                var dyn = state.dyn
+                for (k, piece) in map.dynamic.enumerated() where piece.isLoose && k < dyn.loosePos.count && dyn.looseGone[k] <= 0 {
+                    dyn.looseVel[k] += looseForce(at: dyn.loosePos[k], movers) * dt
+                }
+                state.dyn = dyn
+                for k in state.objects.indices where state.objects[k].kind == .perkTomato && state.objects[k].life > 0 {
+                    state.objects[k].vel += looseForce(at: state.objects[k].pos, movers) * dt
                 }
             }
+
+            if state.objects.contains(where: { $0.kind == .pinRoller }) { stepRollers(&state) }
         }
-    }
 
-    static func onHurt(_ state: inout State, _ i: Int, _ hit: Hit, dealt: Double) {
-        // Pepper Sneeze: a rival's hit puffs a cloud here (once per 4 s).
-        let f = state.fighters[i]
-        guard dealt > 0, f.rare.sneezeSteps == 0, let s = hit.shooter, s != i,
-              ([.pea, .splash, .blast, .contact] as [PerkDuel.HitSource]).contains(hit.source), holds(f, .pepperSneeze) else { return }
-        state.fighters[i].rare.sneezeSteps = sneezeCooldown
-        removeOwned(&state, owner: f.seat) { $0 == .pepperCloud }
-        PerkDuel.addObject(&state, TableObject(kind: .pepperCloud, pos: f.pos, owner: f.seat, life: cloudLife,
-                                               radius: cloudRadius))
-    }
-
-    static func zoneFactor(_ state: State, _ i: Int) -> Double {
-        let f = state.fighters[i]
-        return f.rare.toastSteps > 0 || holds(f, .ovenMitts) ? 0 : 1
-    }
-
-    // MARK: World
-
-    static func onTick(_ state: inout State, _ stats: [Stats], _ effects: inout [GameEffect]) {
-        // Objects by serial: hooks fired from here may add or evict objects.
-        let serials = state.objects.filter { ([.whirlpool, .sousChef, .saltMill] as [Kind]).contains($0.kind) }.map(\.serial)
-        for serial in serials {
-            guard let k = state.objects.firstIndex(where: { $0.serial == serial }) else { continue }
-            let o = state.objects[k]
-            switch o.kind {
-            case .whirlpool: whirlpoolTick(&state, o)
-            case .sousChef: chefTick(&state, k, stats)
-            case .saltMill: millTick(&state, k, stats)
-            default: break
-            }
-        }
-        potatoTick(&state, stats)
-    }
-
-    static func whirlpoolTick(_ state: inout State, _ o: TableObject) {
-        for j in state.fighters.indices {
-            let f = state.fighters[j]
-            guard f.seat != o.owner, targetable(f), f.dodgeTime <= 0 else { continue }
-            let d = f.pos.distance(to: o.pos)
-            guard d <= o.radius else { continue }
-            let step = min(whirlpoolPull * dt, d)
-            if step > 0.01 { PerkDuel.shove(&state, j, o.pos - f.pos, step) }
-            if state.fighters[j].pos.distance(to: o.pos) <= whirlpoolCore {
-                PerkDuel.hurt(&state, j, Hit(source: .aura, shooter: o.owner, amount: whirlpoolDPS * dt))
-            }
-        }
-        for k in state.shots.indices where !state.shots[k].dead && state.shots[k].owner != o.owner
-            && state.shots[k].pos.distance(to: o.pos) <= o.radius {
-            state.shots[k].dead = true
-        }
-    }
-
-    static func chefTick(_ state: inout State, _ k: Int, _ stats: [Stats]) {
-        let o = state.objects[k]
-        guard state.fighters.indices.contains(o.owner) else { return }
-        let f = state.fighters[o.owner]
-        guard f.alive else { return }
-        let back = f.vel.lengthSquared > 25 ? f.vel.normalized : Vec2(angle: f.aim)
-        let goal = f.pos - back * chefTrail
-        let gap = goal - o.pos
-        let move = min(stats[o.owner].speed * dt, gap.length)
-        var p = o.pos + gap.normalized * move
-        state.arena.resolve(&p, radius: chefRadius, obstacles: state.blockers)
-        state.objects[k].pos = p
-    }
-
-    static func millTick(_ state: inout State, _ k: Int, _ stats: [Stats]) {
-        state.objects[k].data -= dt
-        guard state.objects[k].data <= 1e-9 else { return }
-        state.objects[k].data += millEvery
-        let o = state.objects[k]
-        guard state.fighters.indices.contains(o.owner) else { return }
-        let blockers = state.blockers
-        let target = state.fighters.indices.filter {
-            $0 != o.owner && targetable(state.fighters[$0]) && !PerkDuel.RollPerks.isHidden(state, $0)
-                && state.fighters[$0].pos.distance(to: o.pos) <= saltRange
-                && PerkDuel.Arena.clearLine(o.pos, state.fighters[$0].pos, inflate: 3, obstacles: blockers)
-        }.min { state.fighters[$0].pos.distanceSquared(to: o.pos) < state.fighters[$1].pos.distanceSquared(to: o.pos) }
-        guard let t = target else { return }
-        let angle = (state.fighters[t].pos - o.pos).angle
-        let grain = plainShot(&state, o.owner, stats: stats[o.owner], from: o.pos + Vec2(angle: angle, length: o.radius + 4),
-                              angle: angle, speed: saltSpeed, radius: 3, damage: saltDamage, life: 1.1, kind: .salt)
-        PerkDuel.spawnShot(&state, grain)
-    }
-
-    static func potatoTick(_ state: inout State, _ stats: [Stats]) {
-        let carriers = state.fighters.indices.filter { state.fighters[$0].rare.potatoFuse > 0 }
-        for i in carriers {
-            guard state.fighters[i].rare.potatoFuse > 0 else { continue }
-            var f = state.fighters[i]
-            guard f.alive, f.isPresent else {
-                clearPotato(&state, i)
-                continue
-            }
-            f.rare.potatoFuse -= 1
-            if f.rare.potatoLock > 0 { f.rare.potatoLock -= 1 }
-            state.fighters[i] = f
-            if f.rare.potatoFuse == 0 {
-                // Boom: everyone near the carrier, carrier included, credited to the thrower.
-                let owner = f.rare.potatoOwner
-                clearPotato(&state, i)
-                PerkDuel.addPop(&state, at: f.pos, .boom)
-                for j in state.fighters.indices where targetable(state.fighters[j])
-                    && state.fighters[j].pos.distance(to: f.pos) <= potatoRadius {
-                    var h = Hit(source: .blast, shooter: owner, amount: potatoDamage)
-                    h.dir = (state.fighters[j].pos - f.pos).normalized
-                    h.tag = potatoTag
-                    PerkDuel.hurt(&state, j, h)
+        /// Acceleration on a loose piece at `p` from steam and whirlpools.
+        static func looseForce(at p: Vec2, _ movers: [WorldObject]) -> Vec2 {
+            var a = Vec2.zero
+            for o in movers {
+                if o.kind == .vent {
+                    if inVent(p, o.pos) { a.y -= ventLift }
+                } else {
+                    let to = o.pos - p
+                    let d = to.length
+                    if d <= whirlRadius, d > 1e-6 { a += to / d * whirlPull }
                 }
-                continue
             }
-            guard f.rare.potatoLock == 0 else { continue }
-            // Touching another fighter passes it on.
-            let to = state.fighters.indices.first { j in
-                j != i && targetable(state.fighters[j]) && state.fighters[j].rare.potatoFuse == 0
-                    && state.fighters[j].pos.distance(to: f.pos) <= stats[i].radius + stats[j].radius + 2
-            }
-            if let j = to {
-                state.fighters[j].rare.potatoFuse = f.rare.potatoFuse
-                state.fighters[j].rare.potatoOwner = f.rare.potatoOwner
-                state.fighters[j].rare.potatoLock = potatoPassLock
-                clearPotato(&state, i)
-            }
+            return a
         }
-    }
 
-    static func clearPotato(_ state: inout State, _ i: Int) {
-        state.fighters[i].rare.potatoFuse = 0
-        state.fighters[i].rare.potatoOwner = nil
-        state.fighters[i].rare.potatoLock = 0
-    }
-
-    static func preventKnockout(_ state: inout State, _ i: Int, _ effects: inout [GameEffect]) -> Bool {
-        let f = state.fighters[i]
-        if f.rare.toastSteps > 0 {
-            state.fighters[i].hp = 1   // a toaster can't be splatted
-            return true
-        }
-        guard holds(f, .backForSeconds), !f.rare.toastUsed,
-              state.roundTime < PerkDuel.Tuning.roundCap - toastLateCutoff else { return false }
-        // Back for Seconds: become a toaster for 1.5 s. The splat still counts for the shooter.
-        if let seat = f.lastHitBy, seat != f.seat, state.roundSteps - f.lastHitAt <= PerkDuel.Tuning.knockCreditSteps,
-           let k = state.fighters.firstIndex(where: { $0.seat == seat }) {
-            state.fighters[k].knockouts += 1
-            effects.append(.announce("\(PerkDuel.name(state.fighters[k].id, in: state)) splatted \(PerkDuel.name(f.id, in: state))!"))
-        }
-        effects.append(.haptic(.heavy, players: [f.id]))
-        PerkDuel.addPop(&state, at: f.pos, .knockout)
-        var t = f
-        t.hp = 1
-        t.vel = .zero
-        t.dodgeTime = 0
-        t.status = PerkDuel.StatusBlock()
-        t.slowTime = 0
-        t.lastHitBy = nil
-        t.rare.toastUsed = true
-        t.rare.toastSteps = toastTime
-        t.untouchable = Double(toastTime) * dt
-        t.rare.potatoFuse = 0
-        t.rare.potatoOwner = nil
-        state.fighters[i] = t
-        return true
-    }
-
-    static func onKnockout(_ state: inout State, _ victim: Int, credited: Int?, _ effects: inout [GameEffect]) {
-        let seat = state.fighters[victim].seat
-        for k in state.objects.indices where state.objects[k].kind == .sousChef && state.objects[k].owner == seat {
-            state.objects[k].life = 0
-            state.objects[k].catchesPeas = false
-        }
-        clearPotato(&state, victim)
-    }
-
-    // MARK: Snapshot
-
-    static func decorate(_ view: inout PerkDuel.FighterView, _ state: State, _ i: Int) {
-        let f = state.fighters[i]
-        var fl = view.flags ?? 0
-        if f.rare.melonSteps >= melonSteps && holds(f, .watermelonLob) { fl |= PerkDuel.FighterFlag.melonReady }
-        if f.rare.toastSteps > 0 { fl |= PerkDuel.FighterFlag.toasting }
-        if f.rare.potatoFuse > 0 { fl |= PerkDuel.FighterFlag.hotPotato }
-        view.flags = fl
-        if let b = f.borrowed { view.borrowedID = b.rawValue }
-    }
-
-    // MARK: Bots
-
-    static func botMoveTerm(_ scene: PerkDuel.BotScene, probe: Vec2) -> Double {
-        var score = 0.0
-        let me = scene.me
-        // Oven Mitts: cancel the zone-margin term (wilting is the same everywhere).
-        if scene.myPerks.has(.ovenMitts) {
-            let zone = scene.view.arena.zoneRadius(atRoundTime: scene.view.roundTime + 1.5)
-            let margin = zone - probe.distance(to: scene.view.arena.center)
-            if margin < 30 { score -= (margin - 30) / 15 }
-        }
-        let rivals = zip(scene.view.fighters, scene.view.seatList).filter { $0.1 != scene.mySeat && $0.0.alive }
-        // Rival pepper clouds spoil aim: stay out.
-        for o in scene.view.objects where o.objectKind == .pepperCloud && o.seat != scene.mySeat
-            && probe.distance(to: o.position) < cloudRadius {
-            score -= 0.6
-        }
-        if me.has(PerkDuel.FighterFlag.hotPotato) {
-            // Carrying a potato: run into the nearest rival to pass it on.
-            if let near = rivals.min(by: { $0.0.position.distance(to: me.position) < $1.0.position.distance(to: me.position) }) {
-                score += (me.position.distance(to: near.0.position) - probe.distance(to: near.0.position)) / 13
-            }
-        } else {
-            // Keep clear of a rival carrying one.
-            for (r, _) in rivals where r.has(PerkDuel.FighterFlag.hotPotato) && probe.distance(to: r.position) < 60 {
-                score -= 1.5
+        /// Rolling pins: roll at a steady speed along whatever they are on, turn back off walls, fall off edges,
+        /// hurt rivals they touch and shove loose pieces.
+        static func stepRollers(_ state: inout State) {
+            let world = state.world
+            let r = rollerRadius
+            let half = Vec2(r, r)
+            var k = 0
+            while k < state.objects.count {
+                var o = state.objects[k]
+                guard o.kind == .pinRoller, o.life > 0 else { k += 1; continue }
+                var pos = o.pos, vel = o.vel
+                var side: Double = vel.x >= 0 ? 1 : -1
+                vel.y = min(vel.y + Tuning.looseGravity * dt, Tuning.maxBodySpeed)
+                let parts = max(1, Int((max(abs(vel.x), abs(vel.y)) * dt / 4).rounded(.up)))
+                let h = dt / Double(parts)
+                var grounded = false
+                for _ in 0..<parts {
+                    pos.x += vel.x * h
+                    if let t = world.solidTouch(center: pos, half: half), abs(t.normal.x) > 0.5 {
+                        if let b = world.box(t.surface), pos.y + r - b.min.y >= 0, pos.y + r - b.min.y <= 6 {
+                            pos.y = b.min.y - r          // a lip it can roll up
+                        } else {
+                            pos.x += t.normal.x * (t.depth + 0.01)
+                            side = t.normal.x > 0 ? 1 : -1
+                            vel.x = side * abs(vel.x)
+                        }
+                    }
+                    let before = pos.y + r
+                    pos.y += vel.y * h
+                    if vel.y >= 0 {
+                        if let t = world.solidTouch(center: pos, half: half), t.normal.y < -0.5 {
+                            pos.y = t.point.y - r
+                            vel.y = 0
+                            grounded = true
+                        } else if let t = world.plankUnder(feet: Vec2(pos.x, pos.y + r), previousFeetY: before - 3, halfWidth: 0) {
+                            pos.y = t.point.y - r
+                            vel.y = 0
+                            grounded = true
+                        }
+                    } else if let t = world.solidTouch(center: pos, half: half), t.normal.y > 0.5 {
+                        pos.y = t.point.y + r
+                        vel.y = 0
+                    }
+                    if let t = world.ballTouch(center: pos, radius: r), !t.classes.contains(.loose) {
+                        pos += t.normal * t.depth
+                        let into = vel.dot(t.normal)
+                        if into < 0 { vel -= t.normal * into }
+                        if t.normal.y < -0.5 { grounded = true }
+                    }
+                }
+                if grounded { vel.x = side * rollerSpeed }
+                guard pos.isFinite, vel.isFinite, !world.map.hasFallen(pos: pos, half: half) else {
+                    state.objects.remove(at: k)
+                    continue
+                }
+                o.pos = pos
+                o.vel = vel
+                state.objects[k] = o
+                rollerContacts(&state, o)
+                k += 1
             }
         }
-        return score
-    }
 
-    static func botAdjustFire(_ scene: PerkDuel.BotScene, _ fire: inout Bool, _ lead: inout Double,
-                              _ suppressRoll: inout Bool) {
-        // A loaded melon is slow: hold it until the target is close enough not to sidestep it.
-        if scene.me.has(PerkDuel.FighterFlag.melonReady), let t = scene.target,
-           t.position.distance(to: scene.me.position) > melonBotRange {
-            fire = false
+        /// What a roller touches this step: rivals take a knock (once per 0.5 s each), loose pieces are pushed.
+        static func rollerContacts(_ state: inout State, _ o: WorldObject) {
+            let owner = o.owner
+            guard state.fighters.indices.contains(owner) else { return }
+            let side: Double = o.vel.x >= 0 ? 1 : -1
+            for j in state.fighters.indices where j != owner {
+                let f = state.fighters[j]
+                guard f.alive, !f.isPassThrough,
+                      Geometry.circleBox(center: o.pos, radius: rollerRadius, box: Box(center: f.body.pos, half: Tuning.bodyHalf)) != nil else { continue }
+                var r = state.fighters[owner].rare
+                if r.rollerHitAt.count < state.fighters.count {
+                    r.rollerHitAt += Array(repeating: -10_000, count: state.fighters.count - r.rollerHitAt.count)
+                }
+                guard state.roundSteps - r.rollerHitAt[j] >= rollerHitEverySteps else { continue }
+                r.rollerHitAt[j] = state.roundSteps
+                state.fighters[owner].rare = r
+                hurt(&state, j, Hit(source: .contact, shooter: owner, amount: rollerDamage, dir: Vec2(side, -0.3),
+                                    knock: rollerKnock))
+            }
+            let push = side * rollerSpeed
+            let map = state.mapBuild
+            var dyn = state.dyn
+            var pushed = false
+            for (k, piece) in map.dynamic.enumerated() where piece.isLoose && k < dyn.loosePos.count && dyn.looseGone[k] <= 0 {
+                let p = dyn.loosePos[k]
+                let touching = piece.role == .looseBall
+                    ? p.distance(to: o.pos) <= piece.radius + rollerRadius
+                    : Geometry.circleBox(center: o.pos, radius: rollerRadius, box: Box(center: p, half: piece.half)) != nil
+                guard touching else { continue }
+                let target = push * min(1, rollerMass / max(piece.mass, 0.1))
+                if dyn.looseVel[k].x * side < abs(target) { dyn.looseVel[k].x = target }
+                dyn.lastPushedBy[k] = owner
+                pushed = true
+            }
+            if pushed { state.dyn = dyn }
+            for k in state.objects.indices where state.objects[k].kind == .perkTomato && state.objects[k].life > 0 {
+                guard state.objects[k].pos.distance(to: o.pos) <= WorldObject.tomatoRadius + rollerRadius else { continue }
+                if state.objects[k].vel.x * side < rollerSpeed { state.objects[k].vel.x = push }
+                state.objects[k].data = owner
+            }
         }
-    }
 
-    static func botTargetTerm(_ scene: PerkDuel.BotScene, rival: PerkDuel.FighterView, seat: Int) -> Double {
-        // A toaster can't be hit; aim elsewhere until it pops up.
-        rival.has(PerkDuel.FighterFlag.toasting) ? 200 : 0
+        // MARK: Snapshot and bots
+
+        static func decorate(_ view: inout FighterView, _ state: State, _ i: Int) {
+            guard state.fighters.indices.contains(i), state.fighters[i].alive, state.fighters[i].rare.inCloud else { return }
+            view.flags = (view.flags ?? 0) | FighterFlag.sneezing
+        }
+
+        /// Tablecloth Trick: roll on the ground when a rival stands on the same surface within reach.
+        static func botWantsRoll(_ scene: BotScene) -> Bool {
+            guard scene.myPerks.has(.tableclothTrick), scene.me.isGrounded, !scene.me.isRolling,
+                  let mine = surface(under: scene.me, scene.world) else { return false }
+            for rival in scene.view.fighters where rival.id != scene.me.id && rival.alive && rival.isGrounded {
+                guard abs(rival.x - scene.me.x) < 260, surface(under: rival, scene.world) == mine else { continue }
+                return true
+            }
+            return false
+        }
+
+        static func surface(under f: FighterView, _ world: World) -> SurfaceRef? {
+            world.groundUnder(feet: f.feet, halfWidth: Tuning.bodyHalf.x, up: 2, down: 4, current: nil)?.surface
+        }
     }
 }

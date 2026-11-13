@@ -2,159 +2,64 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-/// Splat Pack: a top-down perk-duel shooter on a kitchen table. Little vinyl figures flick peas at each other
-/// from behind mugs, cereal boxes and salt shakers; the last one standing wins the round. Everyone who did not win
-/// the round picks one of three perks that change their build for the rest of the match, so the underdogs
-/// snowball into wild builds. First to `winsToTake` round wins takes the table.
+/// Splat Pack: a side-on scrap between small toy figures on a cross-section of a kitchen. Run, jump and lob
+/// arcing peas; every hit shoves, and the edge of the counter is as dangerous as running out of health. Before
+/// the first round everyone picks a starter perk, and after each round everyone who did not win it picks another.
+/// First to `winsToTake` round wins takes the match.
 ///
-/// Real time: the host simulates in fixed 30 Hz steps (`FixedStep`) — movement, shots, perks, the shrinking safe
-/// zone — and the public view is a compact full snapshot (short keys, quantised numbers, capped lists). Inputs
-/// are latest-state controls with a sequence number on a heartbeat; perk picks are ordinary one-shot actions, so
-/// actions stay on the reliable channel (`sendsActionsUnreliably` is false) while snapshots go unreliably.
+/// Real time: the host simulates in fixed 30 Hz steps (`FixedStep`) and sends a compact snapshot every step
+/// (unreliably). Inputs are latest-state controls with press counters on a heartbeat; perk picks are ordinary
+/// one-shot actions, so actions stay on the reliable channel.
 public enum PerkDuel: GameDefinition {
-    // MARK: Tuning
-
-    public enum Tuning {
-        public static let stepRate: Double = 30
-        public static let dt: Double = 1 / stepRate
-
-        public static let fighterRadius: Double = 12
-        public static let minFighterRadius: Double = 7
-        public static let baseHP: Double = 100
-        public static let moveSpeed: Double = 140
-        public static let maxMoveSpeed: Double = 250
-        /// How quickly movement reaches the stick's speed (per second), and on butter.
-        public static let accel: Double = 18
-        public static let slickAccel: Double = 2.5
-        public static let slowFactor: Double = 0.55
-
-        public static let damage: Double = 20
-        public static let fireInterval: Double = 0.28
-        public static let minFireInterval: Double = 0.08
-        public static let shotSpeed: Double = 330
-        public static let maxShotSpeed: Double = 660
-        public static let shotRadius: Double = 4
-        public static let maxShotRadius: Double = 13
-        public static let shotLife: Double = 1.15
-        public static let magazine = 6
-        public static let maxMagazine = 18
-        public static let reloadTime: Double = 1.4
-        /// Not firing for this long with a part-empty bowl starts a reload by itself.
-        public static let idleReloadDelay: Double = 0.7
-        public static let knockback: Double = 110
-
-        public static let dodgeTime: Double = 0.22
-        public static let butterDodgeBonus: Double = 0.08
-        public static let dodgeSpeedFactor: Double = 3
-        public static let dodgeCooldown: Double = 2.2
-
-        public static let regenDelay: Double = 2.5
-        public static let splashFactor: Double = 0.5
-        public static let splitAge: Double = 0.2
-        public static let splitSpread: Double = 0.28
-        public static let splitDamage: Double = 0.6
-        public static let splitRadius: Double = 0.8
-        public static let homingRange: Double = 190
-        /// How much further a flick reaches on the wide table than on the old portrait one (380 / 330). Perk
-        /// ranges that are about finding or reaching a rival (not the size of an effect round a figure) are
-        /// written as their old value times this, so they keep the same share of a fight's distance.
-        public static let reachScale: Double = (shotSpeed * shotLife) / (300 * 1.1)
-
-        // Pace for the wide table (840 x 480 for two): a little quicker on foot and a longer flick than on the
-        // old portrait table, so rivals still find each other within a few seconds of the start.
-
-        /// Safe zone: starts shrinking at `zoneStart` s and is smallest at `zoneEnd` s; outside it hurts.
-        public static let zoneStart: Double = 15
-        public static let zoneEnd: Double = 30
-        public static let zoneMinRadius: Double = 48
-        public static let zoneDPS: Double = 18
-        /// After `zoneEnd` everyone spoils: this much damage per second, growing by `spoilRamp` every second.
-        public static let spoilDPS: Double = 8
-        public static let spoilRamp: Double = 3
-        /// Hard stop: the healthiest fighter takes the round.
-        public static let roundCap: Double = 60
-
-        public static let countdownSteps = 60
-        public static let roundOverSteps = 75
-        public static let pickSteps = 450
-        public static let matchOverSteps = 105
-
-        public static let offerSize = 3
-        public static let maxShots = 40
-        /// Peas one owner may have in the air (sous chef and turret peas count); the table holds `maxShots`.
-        public static let maxShotsPerOwner = 14
-        /// Peas per snapshot (the nearest to anyone first); the host simulates up to `maxShots`.
-        public static let maxShotsSent = 32
-        public static let maxSlicks = 16
-        /// Table objects (decoys, mines, boards…) alive at once; the creator's oldest goes first when full.
-        public static let maxObjects = 10
-        /// A rival pea passing this close to a rolling fighter's edge is a perfect roll.
-        public static let perfectRollMargin: Double = 10
-        public static let maxPops = 12
-        public static let slickRadius: Double = 16
-        public static let slickLife: Double = 3
-        public static let slickEverySteps = 2
-        public static let popSteps = 9
-
-        /// An input older than this (1 s of silence) counts as hands off.
-        public static let inputTimeoutSteps = 30
-        /// Inputs at most this far below the newest `seq` are late copies and are ignored; further below means the
-        /// phone restarted its numbering, so it is accepted. Early on (newest `seq` under twice this) the window is
-        /// half the newest `seq`, so a phone that restarts in the first seconds is not shut out until it catches up.
-        public static let staleInputWindow = 60
-        /// A knockout within this many steps of being hit is credited to the shooter (zone or wilting finishing
-        /// off a hurt fighter still counts).
-        public static let knockCreditSteps = 90
-        /// Pea ids count up to this and wrap; a pea lives about a second, and interpolation also checks the owner
-        /// and distance, so a reused id is never mistaken for another pea.
-        public static let maxShotID = 999
-
-        /// True when an input numbered `seq` is a late copy of something already handled, given the newest `seq`
-        /// seen (`last`). Unnumbered inputs (0) are never stale. Anything further below `last` than the window is
-        /// a phone that restarted its numbering.
-        public static func isStale(seq: Int, last: Int) -> Bool {
-            guard seq != 0, seq < last else { return false }
-            return last - seq <= min(staleInputWindow, last / 2)
-        }
-
-        /// Round wins needed to take the match.
-        public static func winsToTake(players: Int) -> Int { players <= 2 ? 5 : 4 }
-    }
-
     // MARK: Types
 
     public enum Phase: String, Codable, Sendable, Hashable {
-        /// "3-2-1": everyone at their spot, aiming allowed.
+        /// Figures drop onto the map; controls are live for aiming only.
         case countdown
         case combat
         /// The round's winner is shown.
         case roundOver
-        /// Everyone who did not win the round picks a perk.
+        /// Perk picks: the starter pick before round 1 (`round == 0`), then everyone who did not win the round.
         case picking
         /// The match winner is shown; the result follows.
         case matchOver
         case finished
     }
 
-    /// Latest-state controls. Move and aim are vectors (move is clamped to length 1; a zero aim keeps the old
-    /// aim). `fire` is held. `dodges` counts dodge-button presses since the screen opened: each increase rolls.
+    /// Latest-state controls (spec 8.2). Presses are counters, so a late copy is harmless: each increase of
+    /// `jumps` is one jump press, of `dodges` one roll press, of `tap` one auto-aimed flick.
     public struct DuelInput: Codable, Sendable, Hashable {
+        /// Run, -1...1.
         public var mx: Double
+        /// -1 up ... 1 down (drop through, fast fall, roll direction).
         public var my: Double
+        public var jumpHeld: Bool
+        public var jumps: Int
+        public var dodges: Int
+        /// Aim vector; its length is the power 0.55...1. (0, 0) keeps the last aim.
         public var ax: Double
         public var ay: Double
+        /// The aim thumb is down.
         public var fire: Bool
-        public var dodges: Int
+        public var tap: Int
 
-        enum CodingKeys: String, CodingKey { case mx = "x", my = "y", ax = "u", ay = "v", fire = "f", dodges = "d" }
-
-        public init(move: Vec2 = .zero, aim: Vec2 = .zero, fire: Bool = false, dodges: Int = 0) {
-            mx = move.x; my = move.y; ax = aim.x; ay = aim.y
-            self.fire = fire
-            self.dodges = dodges
+        enum CodingKeys: String, CodingKey {
+            case mx = "x", my = "y", jumpHeld = "j", jumps = "J", dodges = "d", ax = "u", ay = "v", fire = "f", tap = "t"
         }
 
-        public var move: Vec2 { Vec2(mx, my) }
+        public init(mx: Double = 0, my: Double = 0, jumpHeld: Bool = false, jumps: Int = 0, dodges: Int = 0,
+                    aim: Vec2 = .zero, fire: Bool = false, tap: Int = 0) {
+            self.mx = mx
+            self.my = my
+            self.jumpHeld = jumpHeld
+            self.jumps = jumps
+            self.dodges = dodges
+            ax = aim.x
+            ay = aim.y
+            self.fire = fire
+            self.tap = tap
+        }
+
         public var aim: Vec2 { Vec2(ax, ay) }
         public static let idle = DuelInput()
 
@@ -164,81 +69,73 @@ public enum PerkDuel: GameDefinition {
     public enum Action: Codable, Sendable, Hashable {
         /// Controls; `seq` increases with every send (0 = unnumbered) and is echoed back as `ack`.
         case input(DuelInput, seq: Int)
-        /// Take one of the perks on offer (a Rain Check break takes two picks).
+        /// Take one of the perks on offer.
         case pick(Perk)
     }
 
-    /// One fighter (host only).
+    /// One fighter (host only). Its index in `State.fighters` is its seat.
     public struct Fighter: Codable, Sendable, Equatable {
         public var id: PlayerID
         public var seat: Int
-        public var pos: Vec2 = .zero
-        public var vel: Vec2 = .zero
-        public var aim: Double = 0
-        public var hp: Double = Tuning.baseHP
-        public var ammo: Int = Tuning.magazine
+        public var body = DuelBody()
+        /// Unit vector the spoon points along.
+        public var aim: Vec2 = Vec2(1, 0)
+        /// Flick power, `Tuning.minPower`...1.
+        public var power = 1.0
+        public var hp = Tuning.baseHP
+        public var ammo = Tuning.magazine
         /// Seconds of reload left (0 = not reloading).
-        public var reload: Double = 0
-        /// Seconds until the next shot may leave.
-        public var cooldown: Double = 0
-        public var sinceShot: Double = 0
-        public var dodgeTime: Double = 0
-        public var dodgeCooldown: Double = 0
-        public var dodgeDir: Vec2 = .zero
+        public var reload = 0.0
+        /// Seconds until the next flick may leave.
+        public var cooldown = 0.0
+        public var sinceShot = 0.0
         /// Shield bubbles left this round.
-        public var shield: Int = 0
-        public var slowTime: Double = 0
-        public var sinceHurt: Double = 99
+        public var shield = 0
+        /// Seconds during which nothing can hurt or shove this fighter (set back after a fall, perk effects).
+        public var untouchable = 0.0
+        public var status = StatusBlock()
         public var alive = true
         public var hasLeft = false
+        /// False until this seat's first input arrives (spec 8.6: an old build never sends one).
+        public var everSentInput = false
         public var wins = 0
-        public var perks: [Perk] = []
-        public var input: DuelInput = .idle
-        public var inputAge = 0
-        public var lastSeq = 0
-        /// The last `DuelInput.dodges` value acted on.
-        public var dodgesSeen = 0
-        /// Seat of the rival whose pea last hurt this fighter this round, and when (`roundSteps`), for knockout
-        /// credit.
-        public var lastHitBy: Int?
-        public var lastHitAt = 0
-        /// Rivals splatted this match.
+        /// Rivals knocked out this match.
         public var knockouts = 0
+        /// Times this fighter fell off this match.
+        public var falls = 0
+        public var perks: [Perk] = []
         /// Perks on offer while picking (empty otherwise).
         public var offer: [Perk] = []
-        /// The perk taken in the current pick break.
-        public var lastPick: Perk?
-        /// Steps since the last butter patch was dropped.
-        public var slickClock = 0
-
-        // Rolls
-        /// Rolls ready (Double Dip holds 2); `dodgeCooldown` recharges one at a time.
-        public var rollCharges = 1
-        /// Ids of rival peas already counted as a perfect roll during the current roll.
-        public var rollPeas: [Int] = []
-        /// Seconds during which peas pass through (a hop landing, toasting). Set by packages.
-        public var untouchable: Double = 0
-
-        /// Burn, freeze, mark and soggy (slow is `slowTime`).
-        public var status = StatusBlock()
-        /// A perk on loan for this round (Copycat Cook), counted in `stats`.
-        public var borrowed: Perk?
-
-        // Offers (host only)
         /// The previous offer (not repeated next time unless nothing else fits).
         public var lastOffer: [Perk] = []
-        /// Offers in a row with nothing rare or better (pity after 3).
-        public var dryOffers = 0
-        /// Picks still to make from `offer` (2 when redeeming a Rain Check).
+        /// The perk taken in the current pick break.
+        public var lastPick: Perk?
+        /// Picks still to make from `offer`.
         public var picksLeft = 0
-        /// This break redeems a held Rain Check (the marker goes after the last pick).
-        public var redeeming = false
-
-        // Package scratch (see PerkDuel+Hooks.swift)
-        public var tradeOff = TradeOffFighterData()
+        /// Offers in a row with nothing rare or better.
+        public var dryOffers = 0
+        public var input = DuelInput.idle
+        public var inputAge = 0
+        public var lastSeq = 0
+        /// The last `DuelInput.tap` value acted on.
+        public var tapsSeen = 0
+        /// Seat of the rival who last hurt or shoved this fighter this round, and when (`roundSteps`).
+        public var lastHitBy: Int?
+        public var lastHitAt = 0
+        /// Flicks made this round (a flick of several pellets counts once; perk-made peas never count).
+        public var flickCount = 0
+        /// Splats made on terrain this round.
+        public var splatCount = 0
+        /// Steps left of the pass-through window after a roll ends.
+        public var rollGrace = 0
+        /// Seconds stood on a hot ring since the last forced hop.
+        public var hobClock = 0.0
+        /// The aim thumb was down last step (for the first-flick delay).
+        public var wasFiring = false
+        // Package scratch (each package owns its struct; see PerkDuel+Hooks.swift)
         public var pea = PeaFighterData()
-        public var roll = RollFighterData()
-        public var ground = GroundFighterData()
+        public var bodyData = BodyFighterData()
+        public var kitchen = KitchenFighterData()
         public var rare = RareFighterData()
 
         public init(id: PlayerID, seat: Int) {
@@ -246,134 +143,99 @@ public enum PerkDuel: GameDefinition {
             self.seat = seat
         }
 
-        public var stats: Stats { Stats(perks: borrowed.map { perks + [$0] } ?? perks) }
-        public var isRolling: Bool { dodgeTime > 0 }
+        /// This fighter's numbers after every perk (rebuilt each call; perks are the only thing stored).
+        public var stats: Stats { Stats(perks: perks) }
         public var isPresent: Bool { !hasLeft }
         public var isPicking: Bool { !offer.isEmpty }
-    }
-
-    /// A flying pea (host only). Its behaviour is copied from the shooter's perks when it is flicked.
-    public struct Shot: Codable, Sendable, Equatable {
-        public var id: Int
-        public var owner: Int
-        public var pos: Vec2
-        public var vel: Vec2
-        public var radius: Double
-        public var damage: Double
-        public var bounces: Int
-        public var pierce: Int
-        public var life: Double
-        public var age: Double = 0
-        public var splits: Int
-        public var homing: Double
-        public var splash: Double
-        public var slow: Double
-        public var knock: Double
-        public var lifesteal: Double
-        /// Seats already hit (a piercing shot hits each fighter once).
-        public var hit: [Int] = []
-        /// `ShotKind` raw value (sent to phones when not 0).
-        public var kind: Int = 0
-        /// A spawned extra: never spawns extras, returns, hangs, splits or crumbles.
-        public var noProc = false
-        /// The flick it came from (split pieces and pellets share it; per-hit counters count a volley once).
-        public var volley: Int = 0
-        /// Distance flown so far.
-        public var travelled: Double = 0
-        /// Bounces made so far.
-        public var bounced: Int = 0
-        /// Flying back to its owner (Ladle Return).
-        public var returning = false
-        /// Seconds left hanging in place (Drying Rack): still harmful, life paused.
-        public var hangLeft: Double = 0
-        /// Made by a legendary effect: damage cap 100.
-        public var legendary = false
-        /// Can hit its own shooter (Pinball Peas after a bounce).
-        public var hitsOwner = false
-        /// Paring Knife: ignores bubbles, parries, coasters and orbiters.
-        public var cutsBlocks = false
-        /// Direct shove in px on a hit.
-        public var shove: Double = 0
-        /// Removed at the end of the step (set it instead of removing peas from `state.shots`).
-        public var dead = false
-        // Package scratch
-        public var tradeOff = TradeOffShotData()
-        public var pea = PeaShotData()
-        public var roll = RollShotData()
-        public var ground = GroundShotData()
-        public var rare = RareShotData()
-    }
-
-    /// What a pea is, for drawing (`ShotView` 6th element).
-    public enum ShotKind: Int, Codable, Sendable {
-        case plain = 0, plughole, watermelon, seed, salt, soggy, thorn, parried
-    }
-
-    /// A butter patch left by Butter Slide.
-    public struct Slick: Codable, Sendable, Equatable {
-        public var pos: Vec2
-        public var owner: Int
-        public var life: Double
+        /// Peas, bursts and contact pass through: rolling (plus the grace steps after it) or untouchable.
+        public var isPassThrough: Bool { body.isRolling || rollGrace > 0 || untouchable > 0 }
     }
 
     public enum PopKind: Int, Codable, Sendable, Hashable {
-        case hit = 0, splash, shield, wall, knockout
-        case rewind = 5, yank = 6
-        /// Cling Wrap jump to seat 0–3.
-        case chain0 = 10, chain1, chain2, chain3
-        case blink = 20, shave, pickle, slam, drop, boom, crack, parry, crumble, swap
+        case hit = 0, splat, bounce, burst, shield, parry, knockout, fall, setBack, stomp, crumb, eat,
+             launch, catapult, breakPiece, steamStart, sneeze, freeze, swap, yank, panic, whirl, kettle
     }
 
-    /// A short-lived visual effect.
+    /// A short-lived visual effect, sent to the phones for `Tuning.popSteps` steps.
     public struct Pop: Codable, Sendable, Equatable {
         public var pos: Vec2
         public var kind: PopKind
         public var steps: Int
-        /// Extra detail for the phones (e.g. a direction in whole degrees), sent as a 4th element.
+        /// Extra detail for the phones (a seat, a radius, a direction in whole degrees), by kind.
         public var data: Int?
+
+        public init(pos: Vec2, kind: PopKind, steps: Int = Tuning.popSteps, data: Int? = nil) {
+            self.pos = pos
+            self.kind = kind
+            self.steps = steps
+            self.data = data
+        }
     }
 
     public struct State: Codable, Sendable, Equatable {
         public var rng: GameRNG
         public var names: [PlayerID: String]
         public var clock = FixedStep(rate: Tuning.stepRate, maxSteps: 5)
-        public var phase: Phase = .countdown
+        public var phase: Phase = .picking
         /// Steps left in a timed phase (countdown, roundOver, picking, matchOver).
-        public var phaseSteps: Int = Tuning.countdownSteps
+        public var phaseSteps: Int = Tuning.pickSteps
+        /// 0 during the starter pick, then the round being played.
         public var round = 0
         /// Steps since the round's combat began.
         public var roundSteps = 0
         public var winsToTake: Int
+        /// The maps in this match's order; round `r` plays `mapOrder[(r - 1) % mapOrder.count]`.
+        public var mapOrder: [MapID]
+        public var map: MapID
+        public var mirror = false
         public var fighters: [Fighter]
         public var shots: [Shot] = []
-        public var slicks: [Slick] = []
+        /// Peas made this step, merged into `shots` by `flushSpawned`.
+        public var spawned: [Shot] = []
+        public var dyn: DynState
+        public var patches: [Patch] = []
+        public var objects: [WorldObject] = []
+        public var crumbs: [Vec2] = []
+        /// Seconds left for each crumb (same order as `crumbs`).
+        public var crumbLife: [Double] = []
         public var pops: [Pop] = []
         public var nextShotID = 1
         public var nextVolley = 1
-        /// Peas made this step, merged into `shots` (with the caps) by `flushSpawned`.
-        public var spawned: [Shot] = []
-        /// Decoys, mines, boards, whirlpools… in creation order (at most `Tuning.maxObjects`).
-        public var objects: [TableObject] = []
         public var nextObjectSerial = 1
-        // Package scratch
-        public var tradeOff = TradeOffStateData()
-        public var pea = PeaStateData()
-        public var roll = RollStateData()
-        public var ground = GroundStateData()
-        public var rare = RareStateData()
-        public var layout = 0
-        public var mirror = false
+        /// `clock.tick` when the patch list last changed (for the slow list in the snapshot).
+        public var patchesChangedAt = 0
         public var lastRoundWinner: PlayerID?
         public var matchWinner: PlayerID?
         public var startedWith: Int
         public var endedByDepartures = false
+        /// The silent-seat check (spec 8.6) has run.
+        public var silentChecked = false
+        // Package scratch
+        public var pea = PeaStateData()
+        public var bodyData = BodyStateData()
+        public var kitchen = KitchenStateData()
+        public var rare = RareStateData()
 
-        /// This match's table (sized by how many players it started with).
-        public var arena: Arena { Arena(players: startedWith) }
-        public var obstacles: [Obstacle] { arena.obstacles(layout: layout, mirror: mirror) }
-        /// Clutter plus table objects that block fighters and peas (cutting boards), in array order.
-        public var blockers: [Obstacle] { obstacles + objects.compactMap(\.obstacle) }
+        public init(rng: GameRNG, names: [PlayerID: String], winsToTake: Int, mapOrder: [MapID], fighters: [Fighter]) {
+            self.rng = rng
+            self.names = names
+            self.winsToTake = winsToTake
+            self.mapOrder = mapOrder
+            map = mapOrder.first ?? .tableEdge
+            self.fighters = fighters
+            dyn = DynState(map: MapBuild.cached(map, mirror: false))
+            startedWith = fighters.count
+        }
+
+        /// This round's map, built.
+        public var mapBuild: MapBuild { MapBuild.cached(map, mirror: mirror) }
+        /// The room as it is now. Building it lists every collider, so fetch it once per phase of a step, not per
+        /// query; after changing `dyn`, `patches` or `objects` fetch it again.
+        public var world: World { World(map: mapBuild, dyn: dyn, patches: patches, objects: objects, roundSteps: roundSteps) }
         public var roundTime: Double { Double(roundSteps) * Tuning.dt }
+        /// Knockback multiplier from the kettle: 1 until it boils, then growing every second.
+        public var kettleMul: Double { 1 + Tuning.kettleRamp * max(0, roundTime - Tuning.kettleStart) }
+        public var kettleBoiling: Bool { phase == .combat && roundTime >= Tuning.kettleStart }
 
         func index(of id: PlayerID) -> Int? { fighters.firstIndex { $0.id == id && !$0.hasLeft } }
     }
@@ -383,17 +245,19 @@ public enum PerkDuel: GameDefinition {
     public static let info = GameInfo(
         id: "splat-pack",
         title: "Splat Pack",
-        tagline: "Flick peas, grab perks, rule the kitchen table!",
+        tagline: "Flick peas, grab perks, knock them off the table.",
         rules: """
-        Everyone is a little figure on the kitchen table with a pea flicker. Knock out everyone else to win the round. The first player to win 5 rounds (4 with three or more players) takes the table.
+        Everyone is a small toy figure in the kitchen with a pea flicker. Be the last one standing to win the round. The first player to win 5 rounds takes the match (4 rounds with three or four players).
 
-        Move with the stick on the left. Drag on the right side to aim — you flick peas while your finger is down. A quick tap flicks toward the nearest rival. Your bowl holds 6 peas, then you reload by yourself. Tap the roll button to dodge: you can't be hit while rolling.
+        The left thumb moves. Slide to run, push up to jump and again in the air for a second jump, push down to drop through a ledge. The right thumb aims. Push toward where the pea should go and hold to keep flicking. A quick tap flicks at the nearest rival. Roll to slip through peas.
 
-        The table is bigger than your screen: the view follows your figure, the map in the corner shows the whole table, and arrows at the edge point to rivals out of sight. Each round moves to the next table: breakfast, picnic or birthday party. Hide behind mugs, plates, baskets and presents — peas can't go through them. After a while the tablecloth starts folding in: stay inside the bright circle or you'll take damage. Hang on too long and everyone starts to wilt, so every round ends.
+        Every hit shoves, and shoves harder the lower your health. Peas leave splats that change the footing. Plates tip, crackers break and loose things roll when they are hit or landed on.
 
-        After each round, everyone who didn't win picks one of three perks. Cards are common, uncommon, rare or, from the second break, legendary; trade-offs are strong with a catch. Perks last for the whole match and stack, so builds get wild: bouncing peas, burning hot sauce, mines, whirlpools, soap bubbles, butter trails and more. You have 15 seconds to choose, or one is picked for you.
+        Fall off and you lose 40 health and are set back in play. After 25 seconds the kettle boils. From then on a fall knocks you out and every shove keeps growing. At 45 seconds the round goes to whoever has the most health.
 
-        Prefer one thumb? Switch on auto-flick and your figure flicks at the nearest rival it can see while you move.
+        Everyone picks a perk before the first round. After each round everyone who did not win it picks another, and a player two rounds behind the leader picks two. Perks last for the whole match and work together.
+
+        Everyone needs the latest KTG.
         """,
         symbol: "circle.hexagongrid.fill",
         categories: [.realtime, .party],
@@ -409,11 +273,16 @@ public enum PerkDuel: GameDefinition {
             names[p.id] = p.name
             fighters.append(Fighter(id: p.id, seat: fighters.count))
         }
-        var state = State(rng: GameRNG(seed: seed), names: names,
-                          winsToTake: Tuning.winsToTake(players: fighters.count),
-                          fighters: fighters, startedWith: fighters.count)
+        var rng = GameRNG(seed: seed)
+        let order = rng.shuffled(DuelMaps.all.map(\.id))
+        var state = State(rng: rng, names: names, winsToTake: Tuning.winsToTake(players: fighters.count),
+                          mapOrder: order.isEmpty ? [.tableEdge] : order, fighters: fighters)
         if fighters.isEmpty {
             state.phase = .finished
+        } else if makeOffers(&state) {
+            // The starter pick: one card each before round 1.
+            state.phase = .picking
+            state.phaseSteps = Tuning.pickSteps
         } else {
             startRound(&state)
         }
@@ -428,18 +297,27 @@ public enum PerkDuel: GameDefinition {
             guard state.phase != .finished else { throw GameError.gameOver }
             guard let i = state.index(of: player) else { throw GameError("You're not at the table") }
             guard controls.isFinite else { throw GameError("Those controls didn't make sense") }
-            guard seq >= 0, controls.dodges >= 0 else { throw GameError("Those controls arrived scrambled") }
+            guard seq >= 0, controls.jumps >= 0, controls.dodges >= 0, controls.tap >= 0 else {
+                throw GameError("Those controls arrived scrambled")
+            }
             let last = state.fighters[i].lastSeq
             if Tuning.isStale(seq: seq, last: last) { return [] }   // late copy
-            // The phone rebuilt its screen: its dodge counter started again too, so take it as already seen
-            // (otherwise any difference from the old count would roll at once).
-            if seq != 0 && seq < last { state.fighters[i].dodgesSeen = controls.dodges }
+            // The phone rebuilt its screen: its press counters started again too, so take them as already seen
+            // (presses only count when a counter rises above what was seen).
+            if seq != 0 && seq < last {
+                state.fighters[i].body.jumpsSeen = controls.jumps
+                state.fighters[i].body.dodgesSeen = controls.dodges
+                state.fighters[i].tapsSeen = controls.tap
+            }
             var c = controls
-            let move = c.move.clamped(length: 1)
-            c.mx = move.x
-            c.my = move.y
+            c.mx = min(max(c.mx, -1), 1)
+            c.my = min(max(c.my, -1), 1)
+            let aim = c.aim.clamped(length: 1)
+            c.ax = aim.x
+            c.ay = aim.y
             state.fighters[i].input = c
             state.fighters[i].inputAge = 0
+            state.fighters[i].everSentInput = true
             if seq != 0 { state.fighters[i].lastSeq = seq }
             return []
 
@@ -472,34 +350,44 @@ public enum PerkDuel: GameDefinition {
 
         case let .playerLeft(player):
             guard state.phase != .finished, let i = state.index(of: player) else { return [] }
-            state.fighters[i].hasLeft = true
-            state.fighters[i].alive = false
-            state.fighters[i].offer = []
-            state.fighters[i].input = .idle
             var effects: [GameEffect] = [.announce("\(name(player, in: state)) left the table")]
-            let present = state.fighters.filter(\.isPresent)
-            if present.count < 2 && state.startedWith >= 2 || present.isEmpty {
-                state.endedByDepartures = true
-                state.matchWinner = present.first?.id
-                state.phase = .finished
-                if let w = present.first { effects.append(.haptic(.success, players: [w.id])) }
-                return effects
-            }
-            switch state.phase {
-            case .combat:
-                checkRoundEnd(&state, effects: &effects)
-            case .picking:
-                if !state.fighters.contains(where: { $0.isPresent && $0.isPicking }) { startRound(&state) }
-            default:
-                break
-            }
+            leave(&state, i, effects: &effects)
             return effects
+        }
+    }
+
+    /// Takes seat `i` out of the match and ends or continues it as the old rules did.
+    static func leave(_ state: inout State, _ i: Int, effects: inout [GameEffect]) {
+        state.fighters[i].hasLeft = true
+        state.fighters[i].alive = false
+        state.fighters[i].offer = []
+        state.fighters[i].picksLeft = 0
+        state.fighters[i].input = .idle
+        let present = state.fighters.filter(\.isPresent)
+        if present.count < 2 && state.startedWith >= 2 || present.isEmpty {
+            state.endedByDepartures = true
+            state.matchWinner = present.first?.id
+            state.phase = .finished
+            if let w = present.first { effects.append(.haptic(.success, players: [w.id])) }
+            return
+        }
+        switch state.phase {
+        case .combat:
+            checkRoundEnd(&state, effects: &effects)
+        case .picking:
+            if !state.fighters.contains(where: { $0.isPresent && $0.isPicking }) { startRound(&state) }
+        default:
+            break
         }
     }
 
     static func name(_ id: PlayerID?, in state: State) -> String {
         guard let id else { return "Nobody" }
         return state.names[id] ?? "A player"
+    }
+
+    static func name(seat: Int, in state: State) -> String {
+        state.fighters.indices.contains(seat) ? name(state.fighters[seat].id, in: state) : "A player"
     }
 
     // MARK: Result
@@ -531,19 +419,19 @@ public enum PerkDuel: GameDefinition {
         }
         let headline: String
         if let w = state.matchWinner {
-            headline = state.endedByDepartures ? "\(name(w, in: state)) wins — everyone else left"
-                                               : "\(name(w, in: state)) takes the table!"
+            headline = state.endedByDepartures ? "\(name(w, in: state)) wins. Everyone else left."
+                                               : "\(name(w, in: state)) takes the match"
         } else {
             headline = "Table cleared"
         }
         return GameResult(standings: standings, headline: headline, scoreUnit: .rounds)
     }
 
-    /// What the result row adds to the round count: splats, then the perks taken (by name when there are at
+    /// What the result row adds to the round count: knockouts, then the perks taken (by name when there are at
     /// most two different ones, else a count). Nil when there is nothing to tell.
     static func resultDetail(_ f: Fighter) -> String? {
         var parts: [String] = []
-        if f.knockouts > 0 { parts.append(f.knockouts == 1 ? "1 splat" : "\(f.knockouts) splats") }
+        if f.knockouts > 0 { parts.append(f.knockouts == 1 ? "1 knockout" : "\(f.knockouts) knockouts") }
         var kinds: [Perk] = []
         for perk in f.perks where !kinds.contains(perk) { kinds.append(perk) }
         if kinds.count > 2 {
@@ -551,7 +439,7 @@ public enum PerkDuel: GameDefinition {
         } else if !kinds.isEmpty {
             parts.append(kinds.map { perk -> String in
                 let n = f.perks.filter { $0 == perk }.count
-                return n > 1 ? "\(perk.title) ×\(n)" : perk.title
+                return n > 1 ? "\(perk.title) x\(n)" : perk.title
             }.joined(separator: ", "))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

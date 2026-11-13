@@ -4,253 +4,226 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// One thumb on a floating stick: where it landed (the centre, trailing the thumb past full travel), where it
-/// is now, and (aim stick) the last aim this touch made.
-struct DuelStickTouch: Equatable {
-    var origin: CGPoint
-    var location: CGPoint
-    var aimed: Vec2?
+// The thumb controls (spec 3.1 to 3.3): the floating move stick, the floating aim pad, Roll and the optional Jump.
+// They draw and report; the arithmetic is in `DuelControlsLogic.swift` and the screen turns reports into input
+// (`PerkDuelView.pushInput`). Thumb state lives in gesture state, so a cancelled touch can never leave the figure
+// running or flicking.
 
-    /// The next state for a drag; the centre starts where the thumb landed.
-    static func next(_ state: DuelStickTouch?, start: CGPoint, location: CGPoint) -> DuelStickTouch {
-        let from = state.map { Vec2($0.origin) } ?? Vec2(start)
-        let origin = DuelStick.followedOrigin(origin: from, touch: Vec2(location))
-        let aimed = DuelStick.heldAim(origin: origin, touch: Vec2(location), previous: state?.aimed)
-        return DuelStickTouch(origin: origin.cgPoint, location: location, aimed: aimed)
+/// One thumb on the move stick: where it landed (the centre, trailing the thumb past full travel) and where it is.
+struct DuelMoveTouch: Equatable {
+    var origin: Vec2
+    var location: Vec2
+
+    func moved(to point: Vec2) -> DuelMoveTouch {
+        DuelMoveTouch(origin: DuelStick.followedOrigin(origin: origin, touch: point), location: point)
     }
 
     /// Where to draw the knob: under the thumb, held inside the ring.
-    var knob: CGPoint {
-        let offset = (Vec2(location) - Vec2(origin)).clamped(length: DuelStick.travel)
-        return (Vec2(origin) + offset).cgPoint
-    }
+    var knob: CGPoint { (origin + (location - origin).clamped(length: DuelStick.travel)).cgPoint }
 }
 
-/// The left half of the screen: a floating move stick. The value resets by itself when the touch ends or is
-/// cancelled (gesture state), so the figure can never get stuck walking.
-struct MoveStick: View {
-    @Binding var value: Vec2
+/// The move zone: a floating stick wherever the left thumb lands. Draws the kit's joystick ring (faint at its
+/// resting spot until the first touch, solid in my deep colour under the thumb) and reports every change.
+struct DuelMoveStick: View {
+    /// The ring's resting centre, in this zone's own points.
+    let rest: CGPoint
     let tint: Color
-    /// Where the ring rests, in points up from the zone's bottom edge (nil: the zone's centre).
-    var restFromBottom: CGFloat? = nil
-    /// Where the ring rests, in points in from the screen's leading edge (nil: the zone's centre).
-    var restFromSide: CGFloat? = nil
-    @GestureState private var touch: DuelStickTouch? = nil
+    let onChange: (DuelMoveTouch?) -> Void
+    @GestureState private var touch: DuelMoveTouch? = nil
+    @State private var everTouched = false
 
     var body: some View {
-        GeometryReader { geo in
-            let rest = CGPoint(x: restFromSide.map { min($0, geo.size.width / 2) } ?? geo.size.width / 2,
-                               y: restFromBottom.map { max(geo.size.height - $0, geo.size.height / 2) } ?? geo.size.height / 2)
-            ZStack {
-                Rectangle()
-                    .fill(.clear)
-                    .contentShape(.rect)
-                DuelStickRing(origin: touch?.origin ?? rest, knob: touch?.knob ?? rest, tint: tint,
-                              isActive: touch != nil)
-            }
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($touch) { drag, state, _ in
-                        state = DuelStickTouch.next(state, start: drag.startLocation, location: drag.location)
-                    }
-            )
+        ZStack {
+            Rectangle()
+                .fill(.clear)
+                .contentShape(.rect)
+            JoystickRing(origin: touch?.origin.cgPoint ?? rest, knob: touch?.knob, isActive: touch != nil, tint: tint,
+                         travel: CGFloat(DuelStick.travel), idle: everTouched ? .hidden : .faint)
         }
-        .onChange(of: touch) { _, t in
-            let v = t.map { DuelStick.vector(origin: Vec2($0.origin), touch: Vec2($0.location)) } ?? .zero
-            if v != value { value = v }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .updating($touch) { drag, state, _ in
+                    let point = Vec2(drag.location)
+                    state = (state ?? DuelMoveTouch(origin: Vec2(drag.startLocation), location: point)).moved(to: point)
+                }
+        )
+        .onChange(of: touch) { _, now in
+            if now != nil && !everTouched { everTouched = true }
+            onChange(now)
         }
         .accessibilityElement()
         .accessibilityLabel(Text("Move stick"))
-        .accessibilityHint(Text("Drag anywhere on the left half of the screen to walk your figure around the table"))
+        .accessibilityHint(Text("Drag left or right to run, push up to jump, push down to drop through a ledge"))
     }
 }
 
-/// A floating stick's look: the kit's joystick ring (faint at rest, solid in my deep colour under the thumb, the
-/// same in every game), plus while pushed an ink chevron just past the rim pointing the way, clear of the thumb.
-private struct DuelStickRing: View {
-    let origin: CGPoint
-    let knob: CGPoint
+/// The aim zone: a floating stick wherever the right thumb lands. Push toward where the pea should go; the
+/// longer the push, the further it flies. Holding keeps flicking; a quick tap flicks at the nearest rival.
+struct DuelAimPad: View {
+    /// The ring's resting centre, in this zone's own points.
+    let rest: CGPoint
+    /// My deep colour, for the knob under the thumb.
     let tint: Color
-    let isActive: Bool
-    static let knobSize: CGFloat = 56
+    /// My colour on glass and cards, for the arrow.
+    let mark: Color
+    /// The clock the input loop reads, so a touch's age is measured on one timeline.
+    let now: () -> Double
+    let onChange: (_ old: DuelAimTouch?, _ new: DuelAimTouch?) -> Void
+    let onTap: () -> Void
+    @GestureState private var touch: DuelAimTouch? = nil
 
     var body: some View {
-        let ring = CGFloat(DuelStick.travel) * 2 + Self.knobSize * 0.5
-        let offset = Vec2(Double(knob.x - origin.x), Double(knob.y - origin.y))
-        let push = DuelStick.response(offset.length / DuelStick.travel)
         ZStack {
-            JoystickRing(origin: origin, knob: knob, isActive: isActive, tint: tint, travel: CGFloat(DuelStick.travel),
-                         knobSize: Self.knobSize)
-            if isActive && push > 0 {
-                Image(systemName: "chevron.compact.up")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(DuelPalette.tableInk.color)   // on the (always light) cloth, past the ring
-                    .scaleEffect(0.7 + 0.5 * push)
-                    .rotationEffect(.radians(offset.angle + .pi / 2))
-                    .position((Vec2(origin) + offset.normalized * Double(ring / 2 + 6)).cgPoint)
+            Rectangle()
+                .fill(.clear)
+                .contentShape(.rect)
+            if let touch {
+                let knob = (touch.origin + (touch.location - touch.origin).clamped(length: DuelStick.travel)).cgPoint
+                JoystickRing(origin: touch.origin.cgPoint, knob: knob, isActive: true, tint: tint,
+                             travel: CGFloat(DuelStick.travel))
+                if let aimed = touch.aimed {
+                    AimArrow(direction: aimed, color: mark)
+                        .position(touch.origin.cgPoint)
+                }
+            } else {
+                AimRest(color: AppTheme.Ink.secondary)
+                    .position(rest)
             }
         }
-        .allowsHitTesting(false)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .updating($touch) { drag, state, _ in
+                    if state == nil { state = DuelAimTouch(downAt: now(), at: Vec2(drag.startLocation)) }
+                    state?.move(to: Vec2(drag.location))
+                }
+        )
+        .onChange(of: touch) { old, new in onChange(old, new) }
+        .accessibilityElement()
+        .accessibilityLabel(Text("Aim and flick"))
+        .accessibilityHint(Text("Drag toward where the pea should go and hold to keep flicking. A tap flicks at the nearest rival."))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onTap() }
     }
 }
 
-/// The right half of the screen: a floating aim stick. Touching flicks; dragging from the touch point aims that
-/// way (an arrow on the ring and a guide line on the table show where). A tap aims at the nearest rival; once a
-/// touch has aimed by hand it keeps that aim until the thumb lifts, so easing back to the centre never snaps it.
-struct AimPad: View {
-    @Binding var aim: Vec2?
-    @Binding var held: Bool
-    /// My colour for the ring and aim arrow on glass (`DuelPalette.playerMarkColor`).
-    let markTint: Color
-    /// Where the pad rests, in points up from the zone's bottom edge (nil: the zone's centre).
-    var restFromBottom: CGFloat? = nil
-    /// Where the pad rests, in points in from the screen's trailing edge (nil: the zone's centre).
-    var restFromSide: CGFloat? = nil
-    @GestureState private var touch: DuelStickTouch? = nil
+/// The aim pad at rest: a faint ring the size of the stick with a scope in it, so the right thumb has a place.
+private struct AimRest: View {
+    let color: Color
 
     var body: some View {
-        GeometryReader { geo in
-            let rest = CGPoint(x: restFromSide.map { max(geo.size.width - $0, geo.size.width / 2) } ?? geo.size.width / 2,
-                               y: restFromBottom.map { max(geo.size.height - $0, geo.size.height / 2) } ?? geo.size.height / 2)
-            let ring = CGFloat(DuelStick.travel * 2 + 24)
-            ZStack {
-                Rectangle()
-                    .fill(.clear)
-                    .contentShape(.rect)
-                if let touch {
-                    ZStack {
-                        // The same see-through ring as the move stick (no glass over the light cloth).
-                        Circle()
-                            .fill(AppTheme.Surface.card.opacity(0.4))
-                            .overlay { Circle().strokeBorder(KitchenPalette.chalk.color.opacity(0.9), lineWidth: 2.5) }
-                        Circle()
-                            .strokeBorder(markTint, lineWidth: 3)
-                            .padding(4)
-                        if let aimed = touch.aimed {
-                            // The arrow sits at the top of a ring-sized frame, which turns about its centre.
-                            Image(systemName: "arrowtriangle.up.fill")
-                                .font(.system(size: 22, weight: .bold))
-                                .foregroundStyle(markTint)
-                                .padding(.top, 10)
-                                .frame(width: ring, height: ring, alignment: .top)
-                                .rotationEffect(.radians(aimed.angle + .pi / 2))
-                        } else {
-                            Image(systemName: "scope")
-                                .font(.system(size: 24, weight: .bold))
-                                .foregroundStyle(AppTheme.Ink.primary)
-                        }
-                    }
-                    .frame(width: ring, height: ring)
-                    .position(touch.origin)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                } else {
-                    VStack(spacing: AppTheme.Spacing.xxs) {
-                        Image(systemName: "scope")
-                            .font(.system(size: 30, weight: .bold))
-                        Text("Aim")
-                            .textRole(.hudCaption)
-                    }
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .frame(width: 128, height: 128)
-                    .hudSolid(in: Circle())
-                    .opacity(0.8)
-                    .position(rest)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                }
-            }
-            .animation(.snappy(duration: 0.15), value: touch == nil)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .updating($touch) { drag, state, _ in
-                        state = DuelStickTouch.next(state, start: drag.startLocation, location: drag.location)
-                    }
-            )
+        let ring = CGFloat(DuelStick.travel) * 2 + 28
+        ZStack {
+            Circle()
+                .fill(AppTheme.Surface.card.opacity(0.2))
+                .overlay { Circle().strokeBorder(KitchenPalette.chalk.color.opacity(0.9), lineWidth: 2.5) }
+                .overlay { Circle().strokeBorder(AppTheme.Shadow.warm.opacity(0.22), lineWidth: 1).padding(2.5) }
+            Image(systemName: "scope")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(color)
         }
-        .onChange(of: touch) { _, t in
-            if held != (t != nil) { held = t != nil }
-            if aim != t?.aimed { aim = t?.aimed }
-        }
-        .sensoryFeedback(.impact(weight: .light), trigger: held) { _, new in new }
-        .accessibilityElement()
-        .accessibilityLabel(Text("Flick"))
-        .accessibilityHint(Text("Hold to flick peas. Drag to aim; a tap aims at the nearest rival."))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { held.toggle() }
+        .frame(width: ring, height: ring)
+        .opacity(0.3)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
-/// Roll out of the way (can't be hit while rolling): a painted disc in my deep colour (the HUD's one tinted
-/// control), with a ring filling back up while it recharges.
-struct DodgeButton: View {
+/// While aiming, a small arrow just outside the ring pointing the way the pea will leave (the arc itself is drawn
+/// in the world by the arena).
+private struct AimArrow: View {
+    let direction: Vec2
+    let color: Color
+
+    var body: some View {
+        let ring = CGFloat(DuelStick.travel) * 2 + 28
+        Image(systemName: "arrowtriangle.up.fill")
+            .font(.system(size: 16, weight: .bold))
+            .foregroundStyle(color)
+            .frame(width: ring + 34, height: ring + 34, alignment: .top)
+            .rotationEffect(.radians(direction.angle + .pi / 2))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A `.hudControl` button that also reports the moment a finger comes down and lifts (a plain Button only acts on
+/// lift, which would make Roll and Jump late by the length of the press).
+private struct PressReportingStyle: ButtonStyle {
+    let base: HUDControlButtonStyle
+    let onPress: (Bool) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        base.makeBody(configuration: configuration)
+            .onChange(of: configuration.isPressed) { _, pressed in onPress(pressed) }
+    }
+}
+
+/// Roll: a 68 pt disc painted in my deep colour while a roll is ready, cream with a ring sweeping round while it
+/// recharges. Rolls the moment the finger comes down. ("wind", not "figure.roll": that symbol is a wheelchair
+/// user.)
+struct DuelRollButton: View {
+    /// Recharge left, 1 ... 0 (nil: ready).
     let wait: Double?
-    /// The ready fill (my deep colour).
+    /// My deep colour (the ready fill).
     let tint: Color
-    /// The recharge ring on glass (my mark colour, readable in both modes).
+    /// My colour on cards, for the recharge ring.
     let ringTint: Color
     let isEnabled: Bool
     let action: () -> Void
+    @State private var lastTouch = -Double.infinity
 
     var body: some View {
         let ready = wait == nil && isEnabled
-        Button(action: action) {
-            // Not "figure.roll": that symbol is a wheelchair user, not a dodge roll.
+        Button {
+            // A finger already rolled on touch-down; this is for VoiceOver and other activations.
+            if ProcessInfo.processInfo.systemUptime - lastTouch > 0.3 { action() }
+        } label: {
             Image(systemName: "wind")
                 .overlay {
                     if let wait {
                         Circle()
-                            .trim(from: 0, to: 1 - wait)
-                            .stroke(ringTint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                            .trim(from: 0, to: 1 - min(max(wait, 0), 1))
+                            .stroke(ringTint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                             .rotationEffect(.degrees(-90))
-                            .frame(width: 66, height: 66)
+                            .frame(width: DuelControlsLayout.rollSize - 8, height: DuelControlsLayout.rollSize - 8)
                     }
                 }
         }
-        .buttonStyle(.hudControl(fill: ready ? tint : nil, size: 76, surface: .solid))
+        .buttonStyle(PressReportingStyle(base: .hudControl(fill: ready ? tint : nil, size: DuelControlsLayout.rollSize,
+                                                             surface: .solid)) { pressed in
+            lastTouch = ProcessInfo.processInfo.systemUptime
+            if pressed { action() }
+        })
+        .disabled(!isEnabled)
         .animation(AppTheme.Motion.state, value: ready)
-        .accessibilityLabel(Text("Dodge roll"))
+        .accessibilityLabel(Text("Roll"))
         .accessibilityValue(Text(ready ? "Ready" : "Recharging"))
+        .accessibilityHint(Text("Roll out of the way. Peas pass through you while you roll."))
     }
 }
 
-/// The pea bowl: one pea per shot left, or a filling bar while it refills.
-struct AmmoBowl: View {
-    let ammo: Int
-    let magazine: Int
-    let reload: Double?
+/// Jump (only with the Jump button switch on): a 72 pt cream disc above Roll. Jumps the moment the finger comes
+/// down; holding it jumps higher.
+struct DuelJumpButton: View {
+    let isEnabled: Bool
+    let onPress: () -> Void
+    let onHeld: (Bool) -> Void
+    @State private var lastTouch = -Double.infinity
 
     var body: some View {
-        Group {
-            if let reload {
-                HStack(spacing: AppTheme.Spacing.xxs) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(AppTheme.Ink.secondary)
-                    ProgressView(value: min(max(reload, 0), 1))
-                        .tint(DuelPalette.pea.color)
-                        .frame(width: 58)
-                }
-            } else {
-                let columns = Array(repeating: GridItem(.fixed(8), spacing: 3), count: min(max(magazine, 1), 6))
-                LazyVGrid(columns: columns, spacing: 3) {
-                    ForEach(0..<max(magazine, 0), id: \.self) { i in
-                        // A filled pea per shot left, a hollow ink ring per shot spent.
-                        Circle()
-                            .fill(i < ammo ? DuelPalette.pea.color : Color.clear)
-                            .overlay(Circle().strokeBorder(i < ammo ? KitchenPalette.contact.color.opacity(0.3)
-                                                                    : AppTheme.Ink.secondary, lineWidth: i < ammo ? 0.75 : 1))
-                            .frame(width: 8, height: 8)
-                    }
-                }
-                .frame(width: 66)
-            }
+        Button {
+            if ProcessInfo.processInfo.systemUptime - lastTouch > 0.3 { onPress() }
+        } label: {
+            Image(systemName: "arrow.up")
         }
-        .padding(.horizontal, AppTheme.Spacing.s)
-        .padding(.vertical, AppTheme.Spacing.xs)
-        .hudSolid()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(reload != nil ? "Refilling peas" : "\(ammo) of \(magazine) peas"))
+        .buttonStyle(PressReportingStyle(base: .hudControl(size: DuelControlsLayout.jumpSize, surface: .solid)) { pressed in
+            lastTouch = ProcessInfo.processInfo.systemUptime
+            if pressed { onPress() }
+            onHeld(pressed)
+        })
+        .disabled(!isEnabled)
+        .accessibilityLabel(Text("Jump"))
+        .accessibilityHint(Text("Press again in the air to jump a second time"))
     }
 }
 #endif
