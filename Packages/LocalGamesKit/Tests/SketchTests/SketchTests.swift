@@ -625,7 +625,7 @@ final class SketchTests: XCTestCase {
         XCTAssertEqual(sim.publicView().phase, .drawing)
         try sim.playerLeft(gs[2])
         XCTAssertEqual(sim.publicView().phase, .reveal)
-        XCTAssertEqual(sim.publicView().summary?.note, "Everyone got it!")
+        XCTAssertEqual(sim.publicView().summary?.note, "Everyone got it")
     }
 
     func testGuesserLeavingWithNobodySolvedKeepsDrawing() throws {

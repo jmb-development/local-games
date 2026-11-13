@@ -111,7 +111,7 @@ extension Sketch {
         var effects: [GameEffect] = [.haptic(.success, players: [player])]
         if let drawer = currentDrawer(state) { effects.append(.haptic(.light, players: [drawer])) }
         if allGuessersSolved(state) {
-            effects += endRound(&state, note: guessers(state).count > 1 ? "Everyone got it!" : nil)
+            effects += endRound(&state, note: guessers(state).count > 1 ? "Everyone got it" : nil)
         }
         return effects
     }
@@ -266,7 +266,7 @@ extension Sketch {
             return [.announce("\(who) left. The word was \"\(word)\".")] + endRound(&state, note: "\(who) left")
         case .drawing:
             var effects: [GameEffect] = [.announce("\(who) left the game.")]
-            if allGuessersSolved(state) { effects += endRound(&state, note: "Everyone got it!") }
+            if allGuessersSolved(state) { effects += endRound(&state, note: "Everyone got it") }
             return effects
         case .reveal:
             state.ready.remove(player)

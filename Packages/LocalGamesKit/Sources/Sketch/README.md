@@ -25,7 +25,9 @@ keeps the banter going.
 | `SketchWords.swift` | About 400 original, family-friendly words in three tiers (`SketchTier`) |
 | `SketchPad.swift` | The drawer's local pad: strokes show at once, are batched into chunks, and merge with the host's page (undo and clear included) |
 | `SketchPresentation.swift` | Display text (status line, feed lines, spoken patterns, reveal lines), tested on Linux |
-| `SketchView.swift`, `SketchCanvasView.swift` | SwiftUI (iOS only) |
+| `SketchLook.swift` | The look (iOS only): the wooden table, the paper stack, and the two ink layers (finished strokes, redrawn only when they change, and the line in progress) |
+| `SketchCanvasView.swift` | The drawer's drawing surface (the line under the finger is local state on its own layer) and the tool tray |
+| `SketchView.swift`, `SketchStages.swift` | The screen and its stages (iOS only). The drawer's `SketchPad` sits in a plain class, so a moving finger never re-renders the screen |
 
 ## Rules as implemented
 

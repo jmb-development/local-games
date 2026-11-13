@@ -37,7 +37,7 @@ public extension WhoSaidIt {
             if me.passed { return "Skipped. \(waitingText)" }
             return me.myAnswer == nil ? "Write your answer" : "Answer in. \(waitingText)"
         case .guessing:
-            if me.isMyAnswer { return me.myGuess == nil ? "This one's yours. Act natural!" : "Nice bluff. \(waitingText)" }
+            if me.isMyAnswer { return me.myGuess == nil ? "This one's yours. Pick someone anyway." : "Decoy in. \(waitingText)" }
             return me.myGuess == nil ? "Who wrote this?" : "Guess in. \(waitingText)"
         case .reveal:
             return me.isReady ? waitingText : "Talk about it, then tap Next"
@@ -88,8 +88,8 @@ public extension WhoSaidIt {
         let guessed = reveal.guesses.count
         let right = reveal.correctGuessers.count
         if guessed == 0 { return "Nobody guessed in time" }
-        if right == 0 { return guessed == 1 ? "Fooled them!" : "Fooled everyone!" }
-        if right == guessed { return guessed == 1 ? "Spotted!" : "Everyone knew it!" }
+        if right == 0 { return guessed == 1 ? "Fooled them" : "Fooled everyone" }
+        if right == guessed { return guessed == 1 ? "Spotted" : "Everyone knew it" }
         return right == 1 ? "Only 1 got it right" : "\(right) of \(guessed) got it right"
     }
 
@@ -100,7 +100,7 @@ public extension WhoSaidIt {
             let both = names.count == 2 ? "\(names[0]) and \(names[1]) both" :
                 names.dropLast().joined(separator: ", ") + " and \(names.last ?? "") all"
             let points = reveal.authorPoints > 0 ? " (+\(reveal.authorPoints) each)" : ""
-            return "Jinx! \(both) wrote this\(points)"
+            return "Jinx. \(both) wrote this\(points)"
         }
         let who = name(reveal.author)
         switch reveal.fooledCount {
@@ -145,5 +145,22 @@ public extension WhoSaidIt {
         if let prompt = view.prompt { parts.append(prompt) }
         parts.append(text)
         return parts.joined(separator: ". ")
+    }
+
+    /// Who picked whom at a reveal: every candidate (in the order given, normally seat order) with the guessers
+    /// who picked them, in seat order. Picks of someone not in `candidates` are left out.
+    static func picks(_ reveal: Reveal, candidates: [PlayerID]) -> [(player: PlayerID, pickedBy: [PlayerID])] {
+        candidates.map { candidate in
+            (player: candidate, pickedBy: reveal.guesses.filter { $0.picked == candidate }.map(\.guesser))
+        }
+    }
+
+    /// The short label over a guess-tile pick count, e.g. "2 picks" (nil for none).
+    static func pickCount(_ count: Int) -> String? {
+        switch count {
+        case 0: return nil
+        case 1: return "1 pick"
+        default: return "\(count) picks"
+        }
     }
 }
