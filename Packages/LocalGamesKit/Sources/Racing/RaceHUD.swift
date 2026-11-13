@@ -5,8 +5,8 @@ import AppUI
 
 /// Everything drawn over the track, laid out for a phone held sideways: one slim row along the top (lap / place /
 /// time and my place, clear of the Leave capsule in the top-leading corner; the tilt switch and the minimap at the
-/// top-trailing corner). Under that row, in one column so nothing draws over anything else: the track card and the
-/// 3-2-1 numeral during the countdown, "Ava corked Ben" toasts, "what just happened" flashes and coaching hints
+/// top-trailing corner). Under that row, in one column so nothing draws over anything else: the track card, then
+/// the numerals, during the countdown, "Ava corked Ben" toasts, "what just happened" flashes and coaching hints
 /// while racing. The column hangs from the top, so nothing covers my kart (it sits in the lower middle, between the
 /// thumbs). The finish card replaces that column once I have crossed the line. The how-to captions sit beside the
 /// controls (`RaceControls`).
@@ -37,6 +37,8 @@ struct RaceHUD: View {
     private var closingTotal: Double { Double(Racing.closingSteps) * Racing.dt }
     /// The minimap's side (points).
     static let mapSide: CGFloat = 84
+    /// The track card shows until this many seconds of the countdown are left; the numerals follow it.
+    static let trackCardUntil: Double = 2
 
     var body: some View {
         GeometryReader { geo in
@@ -91,6 +93,7 @@ struct RaceHUD: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: hitToast?.id)
         .animation(.smooth, value: hint)
         .animation(.smooth, value: view.phase)
+        .animation(.smooth, value: view.phase == .countdown && view.countdown > Self.trackCardUntil)
         .animation(.smooth, value: view.raceTime < 1)
         .animation(.smooth, value: mine?.isFinished == true)
         .onChange(of: mine?.lap ?? 0) { old, new in
@@ -134,8 +137,8 @@ struct RaceHUD: View {
         }
     }
 
-    /// Under the top row while racing or counting down, top to bottom: the coaching hint, the track card and the
-    /// big numeral (or Go), the hit toast and the flash. All of it hangs from the top, clear of my kart.
+    /// Under the top row while racing or counting down, top to bottom: the coaching hint, the track card or (after
+    /// it) the big numeral, or Go, the hit toast and the flash. All of it hangs from the top, clear of my kart.
     @ViewBuilder
     private func middle(view: Racing.PublicView, mine: Racing.CarView?) -> some View {
         VStack(spacing: 8) {
@@ -146,11 +149,15 @@ struct RaceHUD: View {
                     .id(hint)
             }
             if view.phase == .countdown {
-                if let circuit {
+                // One thing at a time: the track's name for the first second (while the first lamp lights), then
+                // "2" and "1". The countdown itself is three seconds and unchanged.
+                if let circuit, view.countdown > Self.trackCardUntil {
                     TrackCard(circuit: circuit, cup: view.cup)
                         .transition(.opacity)
+                } else {
+                    CountdownNumber(seconds: Int(view.countdown.rounded(.up)))
+                        .transition(.opacity)
                 }
-                CountdownNumber(seconds: Int(view.countdown.rounded(.up)))
             } else if view.phase == .racing, view.raceTime < 1, mine?.isFinished == false {
                 CountdownNumeral("Go")
                     .transition(.scale(scale: 1.3).combined(with: .opacity))
@@ -225,7 +232,7 @@ struct RaceHUD: View {
     }
 }
 
-/// "Wrong way!" / "Steer left to get back on the road" coaching bubble, under the top row.
+/// "Wrong way" / "Steer left to get back on the road" coaching bubble, under the top row.
 private struct HintBubble: View {
     let hint: RaceHint
 
@@ -250,7 +257,7 @@ private struct HintBubble: View {
 }
 
 /// My place (big, heavy rounded), then "LAP 2 / 3" over the race time, on one solid panel. In a time trial, the
-/// best lap instead of a place. A "Hurry!" ring once someone has finished. Takes only what it shows, so it redraws
+/// best lap instead of a place. A "hurry" ring once someone has finished. Takes only what it shows, so it redraws
 /// when one of those changes (about once a second), not on every snapshot.
 private struct StatusPanel: View, Equatable {
     /// My place (nil in a time trial).
@@ -299,7 +306,7 @@ private struct StatusPanel: View, Equatable {
             if let closing {
                 CountdownRing(remaining: closing, total: Double(Racing.closingSteps) * Racing.dt, size: 36,
                               tint: AppTheme.Accent.terracotta)
-                    .accessibilityLabel(Text("Hurry! \(Int(closing.rounded(.up))) seconds left to finish"))
+                    .accessibilityLabel(Text("Hurry, \(Int(closing.rounded(.up))) seconds left to finish"))
             }
         }
         .fontDesign(.rounded)

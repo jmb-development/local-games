@@ -4,32 +4,41 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// Before the first race, held sideways: on the left "what are we racing" (everyone votes for a cup of four races,
-/// or a single race on one circuit or Random), on the right "my kart" (each player builds theirs in the garage while
-/// they wait). Tapping a card is a vote; tap another to change it. Each card shows who voted for it, the header shows
-/// the countdown and what we are waiting for, and the race starts as soon as everyone has picked.
+/// Before the first race: "what are we racing" (everyone votes for a cup of four races, or a single race on one
+/// circuit or Random) and "my kart" (each player builds theirs in the garage while they wait). Tapping a card is a
+/// vote; tap another to change it. Each card shows who voted for it, the header shows the countdown and what we are
+/// waiting for, and the race starts as soon as everyone has picked.
 ///
-/// Layout budget (landscape, points). Safe area: 852 x 393 phone, 59 each side and 21 at the bottom, so 734 x 372;
-/// 667 x 375 phone, no insets, so 667 x 375. Both columns are inset by `m` (16) at the sides and `xs` (8) at the
-/// bottom, with `l` (20) between them.
-/// - Widths. 852: 734 - 32 = 702 inside; garage 702 x 0.44 = 309; vote column 702 - 309 - 20 = 373.
-///   667: 667 - 32 = 635 inside; garage max(290, 279) = 290; vote column 635 - 290 - 20 = 325.
-///   Header row: Leave/menu corner 92 from the safe edge, so the title starts 92 - 16 = 76 into the column; the ring
-///   sits in a 48 x 48 frame at the trailing end, so the title and status line get 373 - 76 - 48 - 16 = 233 (852)
-///   and 325 - 76 - 48 - 16 = 185 (667). "Vote for a race" in title3 serif is about 150, the status line about 165.
-///   The ring is 40 across; its 4.4 pt stroke and the 1.06 urgent pulse reach 23.6 from the centre, inside the
-///   24 half-width of its frame, and the header is outside the scroll view, so nothing clips it.
-///   Cup card track row: 325 - 24 padding - 3 x 8 gaps = 277, so four 69 pt cells of "n" + a 40 pt outline.
-///   Garage: 290 - 24 padding = 266 inside; kart picture up to 112 + 12 + stat bars 142 (16 + 6 + 44 + 6 + 70) = 266.
-/// - Heights, vote column. Header 48 (row with the corner chrome) + 8 + 36 (mode switch) = 92, then 8. The list gets
-///   372 - 8 - 100 = 264 (852) and 375 - 8 - 100 = 267 (667). Cups: 4 margin + 18 caption + 8 + 112 card + 8 + 112
-///   card = 262, so two whole cups always show (the third peeks on taller phones), and the list scrolls for more.
-///   Card: 12 + 40 (40 pt saucer beside title and blurb) + 8 + 40 (track outlines) + 12 = 112.
-/// - Heights, garage. Card from 8 to the bottom inset: 364 - 8 = 356 (852), 367 - 8 = 359 (667). Pinned top:
-///   12 + 82 (title 22 + 4 + kart picture 56, beside the 64 tall stat bars) + 12 + 1 hairline = 107, leaving 249 /
-///   252 for the options. Options: 12 margin + 3 slots x 64 (16 caption + 4 + 44 chip row) + 2 x 12 = 228, so Body,
-///   Wheels and Topping always show (the last chip ends at 224, where the 24 pt bottom fade starts at 225 on the
-///   852 phone) and the Steering heading rises out of the fade below them, which says the panel scrolls.
+/// The layout follows the size the view is actually given, not the orientation it was asked for: side by side when
+/// it is wider than tall (vote column on the left, garage on the right), stacked when it is taller than wide (vote
+/// list, then the garage, in one scroll), so the moment before the phone turns sideways shows a proper portrait
+/// screen instead of the landscape one squeezed.
+///
+/// Budget (points). Phones: 852 x 393 landscape with 59 each side and 21 at the bottom (safe 734 x 372); 667 x 375
+/// with no insets; 393 x 852 portrait with 59 top and 34 bottom (safe 393 x 759); 375 x 667 with 20 top.
+/// - Both layouts run down to the screen's bottom edge (the safe area's bottom inset is added back), so lists scroll
+///   on under the home indicator instead of stopping on a blank strip; each list's bottom margin is that inset plus
+///   its fade plus 8, so its last card always scrolls fully clear of the fade.
+/// - Header. 6 top + a 48 row + 8 + 32 to 36 (mode switch) = 94 to 98, then 8: lists start 106 down at most.
+///   The row clears the Leave and menu circles by 12 (it starts at `GameChrome.landscapeCorner.width` (92) + 12 =
+///   104 from the safe area's leading edge; the visible circles end at 84, so 20 of air). Its centre is 30 down, the
+///   circles' 24: the 6 pt shift is what gives the ring room above it.
+/// - Ring. 36 across, stroke max(4, 36 / 9) = 4, so it reaches 20 from its centre at rest and 21.2 at the urgent
+///   1.06 pulse, inside its 48 frame (24) with 2.8 to spare; 4 trailing padding puts it 6.8 to 8 from the column's
+///   edge. Top: 6 + 24 - 21.2 = 8.8 from the safe top at the pulse peak, 10 at rest (in landscape the safe top is
+///   the screen's top; in portrait it is below the Dynamic Island). Bottom: 6 + 24 + 20 = 50, then 4 + 8 to the
+///   switch. The Dynamic Island sits in the side inset in landscape, which neither column enters.
+/// - Widths, side by side. Inside the 16 pt side margins: 852 702, 667 635. Garage (702 - 20) x 0.47 = 320 (852),
+///   clamped to 290 on 667; vote column 702 - 320 - 20 = 362 (852), 635 - 290 - 20 = 325 (667). Title and status get
+///   362 - 88 - 8 - 48 - 4 = 214 (852) and 177 (667): "Vote for a race" is about 130, the status line about 170 and
+///   may take its second line on the 667 phone.
+/// - Heights, side by side. Vote list: 852 393 - 106 = 287, 667 375 - 106 = 269. Cups: 4 + 18 caption + 8 + 112 +
+///   8 + 112 = 262, so two whole cups always show and on the 852 phone the third peeks into the 16 pt fade.
+///   Garage card: 8 from the top to 8 above the screen's bottom (852 377 tall, 667 359): pinned summary 107 (12 +
+///   82 + 12 + hairline), options 270 / 252: Body, Wheels and Topping (12 + 3 x 64 + 2 x 12 = 228) always show and
+///   the Steering heading rises into the 24 pt fade, which says the panel scrolls.
+/// - Widths, stacked. 375 - 32 = 343 and 393 - 32 = 361 for everything; the garage's chips wrap onto rows there
+///   (the card's inside is 319 / 337, so two or three chips a row).
 /// - Larger Dynamic Type: at accessibility sizes the header and the kart summary move into their scroll views, so
 ///   nothing is pinned that could fill a column; below that every text can wrap and each column scrolls.
 struct RaceSetupView: View {
@@ -40,8 +49,23 @@ struct RaceSetupView: View {
     @AppStorage(RaceGarage.storageKey) private var savedBuild = 0
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// The faded strip at the bottom of a scrolling panel, telling the player there is more below.
-    private static let bottomFade: CGFloat = 24
+    /// The faded strip at the bottom of the garage panel, telling the player there is more below.
+    private static let garageFade: CGFloat = 24
+    /// The faded strip at the bottom of the vote list (shallower, so it never dims a whole row of track outlines).
+    private static let listFade: CGFloat = 16
+    /// The header's drop from the safe top, which gives the countdown ring clearance above it.
+    private static let headerTop: CGFloat = 6
+    /// The countdown ring's diameter and its square frame (see the budget above).
+    private static let ringSize: CGFloat = 36
+    private static let ringFrame: CGFloat = 48
+
+    /// Stacked (portrait) when the space given is taller than it is wide.
+    static func stacks(_ size: CGSize) -> Bool { size.width < size.height }
+
+    /// The garage column's width beside the vote column, from the width inside the side margins.
+    static func garageWidth(inside width: CGFloat) -> CGFloat {
+        min(340, max(290, (width - AppTheme.Spacing.l) * 0.47))
+    }
 
     var body: some View {
         let view = context.publicView
@@ -49,40 +73,90 @@ struct RaceSetupView: View {
         // At accessibility sizes nothing stays pinned: the header and the kart summary scroll with the rest.
         let pins = !dynamicTypeSize.isAccessibilitySize
         GeometryReader { geo in
-            // The garage takes a bit under half the width (290 on a small phone, so the vote list keeps 325).
-            let garageWidth = min(320, max(290, geo.size.width * 0.44))
-            HStack(alignment: .top, spacing: AppTheme.Spacing.l) {
-                VStack(spacing: AppTheme.Spacing.xs) {
-                    if pins { header(view, myVote: myVote) }
-                    ScrollView {
-                        VStack(spacing: AppTheme.Spacing.xs) {
-                            if !pins { header(view, myVote: myVote) }
-                            choices(view, myVote: myVote)
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
-                    // The scroll view reaches 8 pt past the column on each side, so the cards' shadows and my
-                    // pick's 2 pt outline are never cut by its edge; the cards still line up with the header.
-                    .contentMargins(.horizontal, AppTheme.Spacing.xs, for: .scrollContent)
-                    .contentMargins(.vertical, AppTheme.Spacing.xxs, for: .scrollContent)
-                    .padding(.horizontal, -AppTheme.Spacing.xs)
+            let bottomInset = geo.safeAreaInsets.bottom
+            Group {
+                if Self.stacks(geo.size) {
+                    stacked(view, myVote: myVote, pins: pins, bottomInset: bottomInset)
+                } else {
+                    sideBySide(view, myVote: myVote, pins: pins, bottomInset: bottomInset,
+                               garageWidth: Self.garageWidth(inside: geo.size.width - 2 * AppTheme.Spacing.m))
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-                garage(pinsSummary: pins)
-                    .frame(width: garageWidth)
-                    .frame(maxHeight: .infinity, alignment: .top)
             }
+            .padding(.horizontal, AppTheme.Spacing.m)
+            // Down to the screen's bottom edge, under the home indicator: the lists' bottom margins add the inset
+            // back, so nothing that matters ends up under it.
+            .frame(width: geo.size.width, height: geo.size.height + bottomInset, alignment: .top)
         }
-        .padding(.horizontal, AppTheme.Spacing.m)
-        .padding(.bottom, AppTheme.Spacing.xs)
         .fontDesign(.rounded)
         .background(AppTheme.Surface.base.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: myVote)
         .onAppear {
             // Open on the list that holds my vote (a screen rebuilt mid-vote).
             if let myVote { showCups = myVote.isCup }
+        }
+    }
+
+    // MARK: Layouts
+
+    /// Held sideways: the vote column on the left, the garage panel on the right.
+    private func sideBySide(_ view: Racing.PublicView, myVote: RaceChoice?, pins: Bool, bottomInset: CGFloat,
+                            garageWidth: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: AppTheme.Spacing.l) {
+            VStack(spacing: AppTheme.Spacing.xs) {
+                if pins { header(view, myVote: myVote) }
+                voteList(bottomInset: bottomInset) {
+                    if !pins { header(view, myVote: myVote) }
+                    choices(view, myVote: myVote)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            garagePanel(pinsSummary: pins, bottomInset: bottomInset)
+                .frame(width: garageWidth)
+                .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+
+    /// Upright (the moment before the phone turns, or a phone that will not rotate): the header pinned, then one
+    /// scroll with the vote list and the whole garage under it.
+    private func stacked(_ view: Racing.PublicView, myVote: RaceChoice?, pins: Bool, bottomInset: CGFloat) -> some View {
+        VStack(spacing: AppTheme.Spacing.xs) {
+            if pins { header(view, myVote: myVote) }
+            voteList(bottomInset: bottomInset) {
+                if !pins { header(view, myVote: myVote) }
+                choices(view, myVote: myVote)
+                garageCard
+                    .padding(.top, AppTheme.Spacing.s)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    /// The vote column's scroll: it reaches 8 pt past the column on each side, so the cards' shadows and my pick's
+    /// 2 pt outline are never cut by its edge (the cards still line up with the header), runs to the screen's bottom
+    /// and fades there, and lets its last card scroll clear of the fade and the home indicator.
+    private func voteList<Content: View>(bottomInset: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(spacing: AppTheme.Spacing.xs) {
+                content()
+            }
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .contentMargins(.horizontal, AppTheme.Spacing.xs, for: .scrollContent)
+        .contentMargins(.top, AppTheme.Spacing.xxs, for: .scrollContent)
+        .contentMargins(.bottom, bottomInset + Self.listFade + AppTheme.Spacing.xs, for: .scrollContent)
+        // The margins above already allow for the home indicator; this stops the scroll view adding it again.
+        .ignoresSafeArea(.container, edges: .bottom)
+        .mask { Self.bottomFadeMask(Self.listFade) }
+        .padding(.horizontal, -AppTheme.Spacing.xs)
+    }
+
+    private static func bottomFadeMask(_ fade: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Rectangle().fill(.black)
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: fade)
         }
     }
 
@@ -101,13 +175,15 @@ struct RaceSetupView: View {
                     status(view, myVote: myVote)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                CountdownRing(remaining: view.countdown, total: timerTotal(view), size: 40, tint: myTint)
-                    .frame(width: 48, height: 48)
+                CountdownRing(remaining: view.countdown, total: timerTotal(view), size: Self.ringSize, tint: myTint)
+                    .frame(width: Self.ringFrame, height: Self.ringFrame)
+                    .padding(.trailing, AppTheme.Spacing.xxs)
             }
-            // Clear of the Leave and menu circles in the top-leading corner (measured from the safe area's edge,
+            // 12 clear of the Leave and menu circles in the top-leading corner (measured from the safe area's edge,
             // and this column already starts `m` in from it).
-            .padding(.leading, GameChrome.landscapeCorner.width - AppTheme.Spacing.m)
-            .frame(minHeight: GameChrome.landscapeCorner.height)
+            .padding(.leading, GameChrome.landscapeCorner.width - AppTheme.Spacing.m + AppTheme.Spacing.s)
+            .frame(minHeight: max(GameChrome.landscapeCorner.height, Self.ringFrame))
+            .padding(.top, Self.headerTop)
             Picker("Race type", selection: $showCups) {
                 Text("Cup").tag(true)
                 Text("Single race").tag(false)
@@ -117,6 +193,7 @@ struct RaceSetupView: View {
     }
 
     /// One line under the title: what to do, who we are waiting for (people only), or that the race is starting.
+    /// This is the only hint on the screen; nothing floats over the cards.
     private func status(_ view: Racing.PublicView, myVote: RaceChoice?) -> some View {
         let here = Set(view.cars.map(\.id))
         let waiting = context.players.filter { here.contains($0.id) && !$0.isBot && view.vote(of: $0.id) == nil }
@@ -193,10 +270,11 @@ struct RaceSetupView: View {
         }
     }
 
-    // MARK: Garage column
+    // MARK: Garage
 
-    /// My kart: the picture and stat bars stay put at the top while the part rows and steering scroll under them.
-    private func garage(pinsSummary: Bool) -> some View {
+    /// Beside the vote column: my kart, its picture and stat bars pinned at the top while the part rows (one
+    /// sideways row per slot) and steering scroll under them. The card runs to 8 above the screen's bottom edge.
+    private func garagePanel(pinsSummary: Bool, bottomInset: CGFloat) -> some View {
         let build = KartBuild(code: savedBuild) ?? .standard
         return VStack(alignment: .leading, spacing: 0) {
             if pinsSummary {
@@ -211,26 +289,42 @@ struct RaceSetupView: View {
                     if !pinsSummary {
                         KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: true)
                     }
-                    KartGarageOptions(context: context, savedBuild: $savedBuild, edgeInset: AppTheme.Spacing.s)
+                    KartGarageOptions(context: context, savedBuild: $savedBuild, wrapsChips: false,
+                                      edgeInset: AppTheme.Spacing.s)
                 }
                 .padding(.horizontal, AppTheme.Spacing.s)
             }
             .scrollBounceBehavior(.basedOnSize)
             .contentMargins(.top, AppTheme.Spacing.s, for: .scrollContent)
-            // Room to scroll the last row clear of the fade.
-            .contentMargins(.bottom, Self.bottomFade, for: .scrollContent)
-            .mask {
-                VStack(spacing: 0) {
-                    Rectangle().fill(.black)
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Self.bottomFade)
-                }
-            }
+            // Room to scroll the last row clear of the fade, and of the home indicator where the card reaches it
+            // (852: 24 + (21 - 8) + 4 = 41; 667: 28).
+            .contentMargins(.bottom, Self.garageFade + max(0, bottomInset - AppTheme.Spacing.xs) + AppTheme.Spacing.xxs,
+                            for: .scrollContent)
+            .ignoresSafeArea(.container, edges: .bottom)
+            .mask { Self.bottomFadeMask(Self.garageFade) }
         }
         .foregroundStyle(AppTheme.Ink.primary)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .cardSurface()
-        .padding(.top, AppTheme.Spacing.xs)
+        .padding(.vertical, AppTheme.Spacing.xs)
+    }
+
+    /// Under the vote list when stacked: the whole garage in one card, the chips wrapped onto rows.
+    private var garageCard: some View {
+        let build = KartBuild(code: savedBuild) ?? .standard
+        return VStack(alignment: .leading, spacing: 0) {
+            KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: true)
+                .padding(AppTheme.Spacing.s)
+            Rectangle()
+                .fill(AppTheme.Line.hairline)
+                .frame(height: AppTheme.Stroke.hairline)
+            KartGarageOptions(context: context, savedBuild: $savedBuild, wrapsChips: true,
+                              edgeInset: AppTheme.Spacing.s)
+                .padding(AppTheme.Spacing.s)
+        }
+        .foregroundStyle(AppTheme.Ink.primary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardSurface()
     }
 
     // MARK: Helpers
@@ -252,6 +346,7 @@ struct RaceSetupView: View {
         Color(buttonPaletteIndex: colorIndex)
     }
 }
+
 
 // MARK: - Cards
 

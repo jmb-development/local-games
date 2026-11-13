@@ -98,4 +98,148 @@ final class RaceSceneryTests: XCTestCase {
             XCTAssertEqual(piece, RaceScenery.trackPiece, accuracy: 30)
         }
     }
+
+    // MARK: Camera framing
+
+    /// The two landscape screens that matter: the smallest supported phone and a current one, with their safe
+    /// areas (no inset on the SE; the Dynamic Island side and the home indicator on the 852).
+    private let screens = [RaceFraming.Viewport(width: 667, height: 375),
+                           RaceFraming.Viewport(width: 852, height: 393, top: 0, leading: 59, bottom: 21, trailing: 59)]
+
+    /// The corners of my kart's box (30 long, 20 wide, 21 tall to the helmet) on the deck, for a rig's camera.
+    private func kartBox(_ rig: RaceFraming.Rig, on v: RaceFraming.Viewport, at x: Double = 0,
+                         z: Double = 0) -> [RaceFraming.ScreenPoint?] {
+        var out: [RaceFraming.ScreenPoint?] = []
+        for dx in [-15.0, 15] { for y in [0.0, 21] { for dz in [-10.0, 10] {
+            out.append(RaceFraming.project((x + dx, y, z + dz), eye: (-rig.back, rig.height, 0),
+                                           target: (rig.lookAhead, 4, 0), fov: rig.fov, width: v.width, height: v.height))
+        } } }
+        return out
+    }
+
+    func testTheGridShotFramesMyKartBetweenTheNumeralAndTheCaption() {
+        for v in screens {
+            let box = kartBox(RaceFraming.gridWide, on: v).compactMap { $0 }
+            XCTAssertEqual(box.count, 8)
+            let top = box.map(\.y).min() ?? 0, bottom = box.map(\.y).max() ?? 0
+            let left = box.map(\.x).min() ?? 0, right = box.map(\.x).max() ?? 0
+            // Under the HUD row (96) and most of the 88 pt numeral hanging from it.
+            XCTAssertGreaterThan(top, 170, "\(v.width)")
+            // Above the one-line caption: 8 pt off the safe area's bottom and about 30 pt tall.
+            XCTAssertLessThan(bottom, v.height - v.bottom - 8 - 30, "\(v.width)")
+            // In the middle, between the thumbs, and big enough to read (wider than 80 pt).
+            XCTAssertEqual((left + right) / 2, v.width / 2, accuracy: 1)
+            XCTAssertGreaterThan(right - left, 80)
+        }
+        // The chase camera alone would put the kart's wheels behind the caption on the bigger phone.
+        let chase = kartBox(RaceFraming.chaseWide, on: screens[1]).compactMap { $0 }
+        XCTAssertGreaterThan(chase.map(\.y).max() ?? 0, screens[1].height - screens[1].bottom - 8 - 30)
+    }
+
+    func testTheGridShotEasesIntoTheChaseCameraAfterGo() {
+        XCTAssertEqual(RaceFraming.rig(wide: true, countingDown: true, raceTime: 0), RaceFraming.gridWide)
+        XCTAssertEqual(RaceFraming.rig(wide: true, countingDown: false, raceTime: RaceFraming.handOff),
+                       RaceFraming.chaseWide)
+        XCTAssertEqual(RaceFraming.rig(wide: true, countingDown: false, raceTime: 60), RaceFraming.chaseWide)
+        XCTAssertEqual(RaceFraming.rig(wide: false, countingDown: true, raceTime: 0), RaceFraming.chaseTall)
+        var last = -1.0
+        for k in 0...24 {
+            let t = RaceFraming.chaseBlend(countingDown: false, raceTime: Double(k) * 0.05)
+            XCTAssertGreaterThanOrEqual(t, last)
+            last = t
+        }
+        // Both look gently down the road, and the camera's elevation over my kart (its height over its distance
+        // back) stays at or above the Racing chase camera's floor of 18 degrees (`AppTheme.TabletopCamera`).
+        for rig in [RaceFraming.gridWide, RaceFraming.chaseWide] {
+            XCTAssertGreaterThan(rig.pitch, 10)
+            XCTAssertLessThan(rig.pitch, 25)
+            XCTAssertGreaterThanOrEqual(atan2(rig.height - 9, rig.back) * 180 / .pi, 18)
+        }
+    }
+
+    func testOnTheGridRacersBehindMeAreHiddenAndFadeInAfterGo() {
+        // The grid: the kart one row back in my column is 34 behind, the other column 17 ahead or behind.
+        XCTAssertEqual(RaceFraming.rivalOpacity(along: -34, distance: 70, countingDown: true, raceTime: 0), 0)
+        XCTAssertEqual(RaceFraming.rivalOpacity(along: -17, distance: 100, countingDown: true, raceTime: 0), 0)
+        XCTAssertEqual(RaceFraming.rivalOpacity(along: 17, distance: 120, countingDown: true, raceTime: 0), 1)
+        // Side by side is not behind.
+        XCTAssertEqual(RaceFraming.rivalOpacity(along: -3, distance: 104, countingDown: true, raceTime: 0), 1)
+        // After Go they fade in, then stay solid.
+        let half = RaceFraming.rivalOpacity(along: -34, distance: 120, countingDown: false, raceTime: RaceFraming.fadeIn / 2)
+        XCTAssertEqual(half, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(RaceFraming.rivalOpacity(along: -34, distance: 120, countingDown: false, raceTime: 5), 1)
+    }
+
+    func testARivalRightInFrontOfTheCameraTurnsSeeThroughButOneAlongsideMeDoesNot() {
+        let rig = RaceFraming.chaseWide
+        // Alongside me, a column over (30 to the side): about 85 from the camera.
+        let alongside = (rig.back * rig.back + 30 * 30 + (rig.height - 9) * (rig.height - 9)).squareRoot()
+        XCTAssertEqual(RaceFraming.rivalOpacity(along: 0, distance: alongside, countingDown: false, raceTime: 30), 1)
+        // A row behind me in my lane: about 49 from the camera, between it and my kart.
+        let behind = ((rig.back - 34) * (rig.back - 34) + (rig.height - 9) * (rig.height - 9)).squareRoot()
+        let o = RaceFraming.rivalOpacity(along: -34, distance: behind, countingDown: false, raceTime: 30)
+        XCTAssertLessThan(o, 0.6)
+        XCTAssertGreaterThanOrEqual(o, RaceFraming.nearFloor)
+        XCTAssertEqual(RaceFraming.rivalOpacity(along: -60, distance: 5, countingDown: false, raceTime: 30),
+                       RaceFraming.nearFloor)
+    }
+
+    func testNameCardsKeepOffTheHUDTheControlsAndTheBottom() {
+        for v in screens {
+            // In the middle of the road ahead: shows.
+            XCTAssertTrue(RaceFraming.nameCardFits(x: v.width / 2, y: v.height * 0.4, halfWidth: 50, halfHeight: 17,
+                                                   in: v, shown: false))
+            // Over the HUD row: hidden.
+            XCTAssertFalse(RaceFraming.nameCardFits(x: v.width / 2, y: 90, halfWidth: 50, halfHeight: 17, in: v, shown: true))
+            // Over the item button above Drift in the bottom-trailing corner: hidden.
+            let itemTop = v.height - v.bottom - 8 - 108 - 12 - 64
+            XCTAssertFalse(RaceFraming.nameCardFits(x: v.width - v.trailing - 60, y: itemTop + 10, halfWidth: 50,
+                                                    halfHeight: 17, in: v, shown: true))
+            // Down by the steering arrows or my kart: hidden.
+            XCTAssertFalse(RaceFraming.nameCardFits(x: 200, y: v.height - 60, halfWidth: 50, halfHeight: 17, in: v,
+                                                    shown: true))
+            // Off screen: hidden.
+            XCTAssertFalse(RaceFraming.nameCardFits(x: -80, y: v.height * 0.4, halfWidth: 50, halfHeight: 17, in: v,
+                                                    shown: true))
+        }
+        // "Rivet" at Go in the owner's screenshot (852 x 393): a card centred at (655, 232), 126 x 50 pt, right
+        // beside the item button. Hidden now.
+        XCTAssertFalse(RaceFraming.nameCardFits(x: 655, y: 232, halfWidth: 63, halfHeight: 25, in: screens[1], shown: true))
+    }
+
+    func testANameCardOnTheEdgeDoesNotFlicker() {
+        let v = screens[1]
+        // The HUD edge is at 100: a card whose top is 4 below it keeps showing but does not come back yet.
+        let y = v.top + RaceFraming.hudBand + 4 + 17
+        XCTAssertTrue(RaceFraming.nameCardFits(x: v.width / 2, y: y, halfWidth: 50, halfHeight: 17, in: v, shown: true))
+        XCTAssertFalse(RaceFraming.nameCardFits(x: v.width / 2, y: y, halfWidth: 50, halfHeight: 17, in: v, shown: false))
+    }
+
+    func testProjectionPutsTheTargetInTheMiddle() {
+        let p = RaceFraming.project((90, 4, 0), eye: (-74, 38, 0), target: (90, 4, 0), fov: 84, width: 852, height: 393)
+        XCTAssertEqual(p?.x ?? 0, 426, accuracy: 1e-6)
+        XCTAssertEqual(p?.y ?? 0, 196.5, accuracy: 1e-6)
+        // Behind the camera: nothing.
+        XCTAssertNil(RaceFraming.project((-200, 0, 0), eye: (-74, 38, 0), target: (90, 4, 0), fov: 84, width: 852,
+                                         height: 393))
+        // Right of travel (+z) lands right of the middle.
+        let right = RaceFraming.project((0, 4, 30), eye: (-74, 38, 0), target: (90, 4, 0), fov: 84, width: 852, height: 393)
+        XCTAssertGreaterThan(right?.x ?? 0, 426)
+    }
+
+    // MARK: The track's look
+
+    func testEveryCircuitsFondantStandsOutFromItsWaferAndIcing() {
+        let ids = (0..<RaceTracks.count).map { RaceTrackID.classic($0) }
+            + (1...24).map { RaceTrackID.generated(seed: UInt32($0) * 7919) }
+        for id in ids {
+            let fondant = RaceTrackLook.fondant(RaceCircuit.local(id).theme)
+            // A colour, never grey tarmac.
+            XCTAssertGreaterThan(RaceTrackLook.saturation(fondant), 0.12, "\(id)")
+            // Lighter than the wafer kerbs and darker than the piped icing, so both edges read.
+            XCTAssertGreaterThan(fondant.luminance, RaceTrackLook.wafer.luminance, "\(id)")
+            XCTAssertGreaterThanOrEqual(fondant.contrast(with: RaceTrackLook.wafer), 1.3, "\(id)")
+            XCTAssertGreaterThanOrEqual(fondant.contrast(with: RaceTrackLook.icing), 1.15, "\(id)")
+        }
+    }
 }

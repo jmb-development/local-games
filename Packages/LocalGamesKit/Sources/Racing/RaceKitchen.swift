@@ -7,8 +7,9 @@ import RealtimeKit
 /// The kitchen round a circuit (docs/LAUNCH_NOTES.md, Racing polish plan): the toy track sits on a tablecloth on
 /// a butcher-block worktop inside a real kitchen (backsplash, cabinets, a window, everyday things along the walls),
 /// with warm haze between the circuit and the walls instead of a sky and a cloth running to the horizon; big
-/// counter-top things stand right beside the road for scale and speed; and the road itself is snap-together toy
-/// track instead of asphalt with lane dashes. Layout comes from `RaceScenery` (pure, tested); this builds it.
+/// counter-top things stand right beside the road for scale and speed; and the track is made of food, never road:
+/// a fondant icing ribbon edged with piped icing on toasted wafer, with a gingham ribbon for the start line
+/// (`RaceTrackLook`). Layout comes from `RaceScenery` (pure, tested); this builds it.
 ///
 /// Every piece follows the graphics tier: the room thins its props and drops haze and glass on low phones, the
 /// landmarks and scattered props thin with `GraphicsProfile.includesProp(at:)`, and materials fall back to
@@ -97,64 +98,238 @@ enum RaceKitchen {
 
     // MARK: Toy track
 
-    /// The road colour: the theme's road softened toward cream, so a grey "asphalt" theme becomes warm grey toy
-    /// plastic and a coloured road becomes a pastel one.
+    /// The minimap's road colour: the theme's road softened toward cream (warm grey on a grey theme).
     static func plastic(_ theme: RaceTheme) -> HexColor {
         RaceLook.safe(theme.road).mixed(with: KitchenPalette.ceramic, amount: 0.45)
     }
 
     private static var materials: [String: any RealityKit.Material] = [:]
 
-    /// Snap-together plastic track: the piece texture (a moulded lip along each edge, a seam across each end) in
-    /// satin plastic. Expects `ribbon` UVs (u along the road in pieces, v across it). Cached per colour and tier.
+    /// The driving surface: rolled fondant in the circuit's pastel (`RaceTrackLook.fondant`), with rolling-pin
+    /// ridges across it, a sparkle of sugar and a row of piped icing beads along both edges. Satin, not glossy.
+    /// Expects `ribbon` UVs (u along the road in pieces, v across it). Cached per colour and tier.
     static func trackMaterial(_ theme: RaceTheme) -> any RealityKit.Material {
-        let base = plastic(theme)
+        let base = RaceTrackLook.fondant(theme)
         let quality = KitchenMaterial.quality
-        let key = "track-\(base.rgb)-\(quality.rawValue)"
+        let key = "fondant-\(base.rgb)-\(quality.rawValue)"
         if let hit = materials[key] { return hit }
         let material: any RealityKit.Material
-        if quality == .simple {
-            material = SimpleMaterial(color: base.uiColor, roughness: 0.55, isMetallic: false)
-        } else if let texture = pieceTexture(base) {
+        if quality != .simple, let texture = fondantTexture(base) {
             var m = PhysicallyBasedMaterial()
             m.baseColor = .init(tint: .white, texture: KitchenTextures.repeating(texture))
-            m.roughness = .init(floatLiteral: 0.5)
+            m.roughness = .init(floatLiteral: 0.72)
             m.metallic = .init(floatLiteral: 0)
-            m.clearcoat = .init(floatLiteral: 0.45)
-            m.clearcoatRoughness = .init(floatLiteral: 0.25)
+            m.clearcoat = .init(floatLiteral: 0.12)
+            m.clearcoatRoughness = .init(floatLiteral: 0.5)
+            if quality == .detailed, let normal = KitchenTextures.detailNormal(.plaster) {
+                m.normal = .init(texture: KitchenTextures.repeating(normal))
+            }
             material = m
         } else {
-            material = SimpleMaterial(color: base.uiColor, roughness: 0.55, isMetallic: false)
+            material = SimpleMaterial(color: base.uiColor, roughness: 0.75, isMetallic: false)
         }
         materials[key] = material
         return material
     }
 
-    /// One track piece, drawn once: x runs along the road (the seam at x = 0), y across it (lips at both edges).
-    private static func pieceTexture(_ base: HexColor) -> TextureResource? {
-        KitchenTextures.cached("race-track-\(base.rgb)") { ctx, s in
-            let lip = base.mixed(with: KitchenPalette.woodDark, amount: 0.12)
-            let groove = base.mixed(with: KitchenPalette.chocolate, amount: 0.22)
-            let shine = base.mixed(with: KitchenPalette.chalk, amount: 0.35)
+    /// One track piece of fondant, drawn once: x runs along the road (a piece is about 110 long), y across it
+    /// (the road's 140 width). Beads are drawn as ellipses so they come out round on the road.
+    private static func fondantTexture(_ base: HexColor) -> TextureResource? {
+        KitchenTextures.cached("race-fondant-\(base.rgb)") { ctx, s in
+            let shade = base.mixed(with: KitchenPalette.chocolate, amount: 0.12)
+            let shine = base.mixed(with: KitchenPalette.chalk, amount: 0.5)
             ctx.setFillColor(base.uiColor.cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))
-            // A soft sheen band down the middle of the piece, so the plastic isn't flat colour.
-            ctx.setFillColor(shine.uiColor(alpha: 0.18).cgColor)
-            ctx.fill(CGRect(x: 0, y: s * 0.3, width: s, height: s * 0.4))
-            // The moulded lips along both edges, each with a groove on its inner side.
-            for edge in [0, 1] as [CGFloat] {
-                let y = edge == 0 ? 0 : s * 0.92
-                ctx.setFillColor(lip.uiColor.cgColor)
-                ctx.fill(CGRect(x: 0, y: y, width: s, height: s * 0.08))
-                ctx.setFillColor(groove.uiColor.cgColor)
-                ctx.fill(CGRect(x: 0, y: edge == 0 ? s * 0.08 : s * 0.905, width: s, height: s * 0.015))
+            // Rolling-pin ridges across the road: soft light bands with a faint shadow after each (they also
+            // give a sense of speed).
+            for k in 0..<3 {
+                let x0 = s * (0.08 + 0.33 * CGFloat(k))
+                for j in 0..<6 {
+                    let a = 0.11 * (1 - abs(CGFloat(j) - 2.5) / 3)
+                    ctx.setFillColor(shine.uiColor(alpha: a).cgColor)
+                    ctx.fill(CGRect(x: x0 + CGFloat(j) * s * 0.012, y: 0, width: s * 0.012, height: s))
+                }
+                ctx.setFillColor(shade.uiColor(alpha: 0.07).cgColor)
+                ctx.fill(CGRect(x: x0 + s * 0.075, y: 0, width: s * 0.02, height: s))
             }
-            // The seam where two pieces snap together: a dark joint with a light edge after it.
-            ctx.setFillColor(groove.uiColor.cgColor)
-            ctx.fill(CGRect(x: 0, y: 0, width: max(3, s * 0.014), height: s))
-            ctx.setFillColor(shine.uiColor(alpha: 0.7).cgColor)
-            ctx.fill(CGRect(x: max(3, s * 0.014), y: 0, width: max(2, s * 0.008), height: s))
+            // A sparkle of sugar (deterministic).
+            var seed: UInt32 = 0x2545_F491
+            func next() -> CGFloat {
+                seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5
+                return CGFloat(seed % 10_000) / 10_000
+            }
+            for _ in 0..<260 {
+                let r = 0.6 + next() * 0.9
+                ctx.setFillColor(KitchenPalette.chalk.uiColor(alpha: 0.35 + next() * 0.35).cgColor)
+                ctx.fillEllipse(in: CGRect(x: next() * s, y: s * 0.1 + next() * s * 0.8, width: r, height: r))
+            }
+            // The fondant's rolled edge, a touch darker, then a row of piped icing beads just inside it.
+            let rim = max(2, s * 0.012)
+            ctx.setFillColor(shade.uiColor(alpha: 0.6).cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: s, height: rim))
+            ctx.fill(CGRect(x: 0, y: s - rim, width: s, height: rim))
+            let beads = 15
+            let w = s / CGFloat(beads) * 0.94, h = w * 110 / 140
+            for edge in [0.048, 0.952] as [CGFloat] {
+                for i in 0..<beads {
+                    let cx = (CGFloat(i) + 0.5) * s / CGFloat(beads), cy = s * edge
+                    let bead = CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
+                    ctx.setFillColor(shade.uiColor(alpha: 0.5).cgColor)
+                    ctx.fillEllipse(in: bead.offsetBy(dx: 0.6, dy: -1.2))
+                    ctx.setFillColor(RaceTrackLook.icing.uiColor.cgColor)
+                    ctx.fillEllipse(in: bead)
+                    ctx.setFillColor(UIColor(white: 1, alpha: 0.8).cgColor)
+                    ctx.fillEllipse(in: CGRect(x: cx - w * 0.22, y: cy, width: w * 0.24, height: h * 0.26))
+                }
+            }
         }
+    }
+
+    /// Toasted wafer for the kerb lips and the slab's sides: golden with two cream filling layers and grooves, all
+    /// running along the road (the sweep's u runs across each face), so a long or short segment never stretches
+    /// the pattern. `toasted` bakes every other piece a little darker, so the kerbs read as biscuits laid end to end.
+    static func wafer(toasted: Bool) -> any RealityKit.Material {
+        let quality = KitchenMaterial.quality
+        let tone = toasted ? RaceTrackLook.wafer.mixed(with: KitchenPalette.chocolate, amount: 0.1) : RaceTrackLook.wafer
+        let key = "wafer-\(tone.rgb)-\(quality.rawValue)"
+        if let hit = materials[key] { return hit }
+        let material: any RealityKit.Material
+        if quality != .simple, let texture = waferTexture(tone) {
+            var m = PhysicallyBasedMaterial()
+            m.baseColor = .init(tint: .white, texture: KitchenTextures.repeating(texture))
+            m.roughness = .init(floatLiteral: 0.85)
+            m.metallic = .init(floatLiteral: 0)
+            material = m
+        } else {
+            material = SimpleMaterial(color: tone.uiColor, roughness: 0.85, isMetallic: false)
+        }
+        materials[key] = material
+        return material
+    }
+
+    private static func waferTexture(_ tone: HexColor) -> TextureResource? {
+        KitchenTextures.cached("race-wafer-\(tone.rgb)") { ctx, s in
+            let groove = tone.mixed(with: KitchenPalette.chocolate, amount: 0.35)
+            let light = tone.mixed(with: KitchenPalette.butter, amount: 0.3)
+            ctx.setFillColor(tone.uiColor.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))
+            ctx.setFillColor(light.uiColor(alpha: 0.5).cgColor)
+            for x in [0.04, 0.46, 0.82] as [CGFloat] { ctx.fill(CGRect(x: s * x, y: 0, width: s * 0.1, height: s)) }
+            ctx.setFillColor(KitchenPalette.ceramic.uiColor.cgColor)
+            for x in [0.3, 0.64] as [CGFloat] { ctx.fill(CGRect(x: s * x, y: 0, width: s * 0.08, height: s)) }
+            ctx.setFillColor(groove.uiColor.cgColor)
+            for x in [0.18, 0.56, 0.95] as [CGFloat] { ctx.fill(CGRect(x: s * x, y: 0, width: max(2, s * 0.012), height: s)) }
+        }
+    }
+
+    /// Re-dresses the toy track's pieces (`RaceTrackPieces.build`, found by their part names) in the kitchen
+    /// idea: wafer kerbs and sides, biscuit clips, sugar-glazed rails in the theme's barrier colour and
+    /// marshmallow-cream posts. Geometry and collision are untouched.
+    static func dress(_ toyTrack: Entity, theme: RaceTheme) {
+        let swaps: [String: any RealityKit.Material] = [
+            "kerbA": wafer(toasted: false),
+            "kerbB": wafer(toasted: true),
+            "clip": KitchenMaterial.matteFood(RaceTrackLook.wafer.mixed(with: KitchenPalette.chocolate, amount: 0.35)),
+            "rail": KitchenMaterial.glazedFood(RaceLook.softened(theme.barrier, amount: 0.18)),
+            "post": KitchenMaterial.matteFood(KitchenPalette.ceramic),
+        ]
+        for case let model as ModelEntity in toyTrack.children {
+            if let material = swaps[model.name] { model.model?.materials = [material] }
+        }
+    }
+
+    /// A round bead of piped royal icing along the outer top edge of the slab on both sides (over hills and up
+    /// the banked lips), so the track's edge and thickness read from far away. Purely visual: it sits outside the
+    /// deck, on the wafer's outer rim.
+    static func icingEdge(_ f: RaceTrackPieces.Frame) -> Entity {
+        let edge = Float(RaceTrackShape.slabEdge(halfWidth: f.halfWidth))
+        let radius: Float = 1.5
+        // Clockwise round the bead (seen with the road's right to the right), so every face's normal points out.
+        let angles: [Float] = [180, 150, 120, 90, 60, 30, 0, -35, -70].map { $0 * .pi / 180 }
+        func section(_ top: Float) -> [SIMD2<Float>] {
+            let c = SIMD2<Float>(edge - 0.2, top + 0.4)
+            return angles.map { c + radius * SIMD2<Float>(cos($0), sin($0)) }
+        }
+        var batch = RaceBatch()
+        batch.add("icing", KitchenMaterial.matteFood(RaceTrackLook.icing)) { g in
+            RaceTrackPieces.sweep(&g, f) { i in section(Float(RaceTrackShape.lipTop(berm: f.berms[i], side: 1))) }
+            RaceTrackPieces.sweep(&g, f) { i in
+                // The mirror image, reversed so it still runs left to right.
+                Array(section(Float(RaceTrackShape.lipTop(berm: f.berms[i], side: -1))).map { SIMD2<Float>(-$0.x, $0.y) }.reversed())
+            }
+        }
+        let entity = batch.entity(name: "icingEdge")
+        KitchenProps.castsShadows(entity, false)
+        return entity
+    }
+
+    /// The start line: a gingham ribbon laid across the road (dark checks on cream, the chequered flag in kitchen
+    /// cloth), with a darker hem along both sides. `y` is its height.
+    static func startRibbon(_ track: Track, y: Float) -> Entity {
+        let pose = track.pose(atDistance: 0)
+        let f = Vec2(angle: pose.heading), r = f.perpendicular
+        let hw = track.halfWidth, half = 9.0, check = 9.0   // one gingham repeat (two checks) is 9 long
+        func corner(_ along: Double, _ across: Double) -> SIMD3<Float> {
+            Race3DScene.world(pose.position + f * along + r * across, y: y)
+        }
+        let entity = Entity()
+        entity.name = "startRibbon"
+        // The cloth.
+        let positions = [corner(-half, -hw), corner(half, -hw), corner(-half, hw), corner(half, hw)]
+        let uvs = [SIMD2<Float>(0, 0), SIMD2<Float>(Float(2 * half / check), 0), SIMD2<Float>(0, Float(2 * hw / check)),
+                   SIMD2<Float>(Float(2 * half / check), Float(2 * hw / check))]
+        if let mesh = flat(positions, uvs) {
+            entity.addChild(ModelEntity(mesh: mesh, materials: [ribbonMaterial()]))
+        }
+        // The hems: thin bands a hair above the cloth.
+        var hems = RaceBatch()
+        hems.add("hem", KitchenMaterial.matteFood(KitchenPalette.rubber.mixed(with: KitchenPalette.chalk, amount: 0.15))) { g in
+            for side in [-1.0, 1.0] {
+                let a = side * half, b = side * (half - 1.4)
+                let up = SIMD3<Float>(0, 1, 0)
+                let p = [corner(a, -hw), corner(b, -hw), corner(b, hw), corner(a, hw)].map { $0 + [0, 0.06, 0] }
+                g.append(p, [up, up, up, up], [[0, 0], [1, 0], [1, 1], [0, 1]], [0, 1, 2, 0, 2, 3])
+            }
+        }
+        hems.add(to: entity)
+        KitchenProps.castsShadows(entity, false)
+        return entity
+    }
+
+    private static func ribbonMaterial() -> any RealityKit.Material {
+        let quality = KitchenMaterial.quality
+        let key = "ribbon-\(quality.rawValue)"
+        if let hit = materials[key] { return hit }
+        let dark = KitchenPalette.rubber, light = KitchenPalette.chalk
+        let material: any RealityKit.Material
+        if quality != .simple, let texture = KitchenTextures.gingham(check: dark, base: light, opacity: 1) {
+            var m = PhysicallyBasedMaterial()
+            m.baseColor = .init(tint: .white, texture: KitchenTextures.repeating(texture))
+            m.roughness = .init(floatLiteral: 0.9)
+            m.metallic = .init(floatLiteral: 0)
+            m.sheen = .init(tint: UIColor(white: 0.3, alpha: 1))
+            material = m
+        } else {
+            material = SimpleMaterial(color: dark.mixed(with: light, amount: 0.45).uiColor, roughness: 0.9, isMetallic: false)
+        }
+        materials[key] = material
+        return material
+    }
+
+    /// An upward-facing mesh from four corners (two triangles: 0 1 2 and 1 3 2, wound to face up) and their UVs.
+    private static func flat(_ p: [SIMD3<Float>], _ uv: [SIMD2<Float>]) -> MeshResource? {
+        guard p.count == 4, uv.count == 4 else { return nil }
+        var indices: [UInt32] = []
+        for tri in [[UInt32(0), 1, 2], [1, 3, 2]] {
+            let a = p[Int(tri[0])], b = p[Int(tri[1])], c = p[Int(tri[2])]
+            indices += cross(b - a, c - a).y >= 0 ? tri : [tri[0], tri[2], tri[1]]
+        }
+        var descriptor = MeshDescriptor()
+        descriptor.positions = MeshBuffers.Positions(p)
+        descriptor.normals = MeshBuffers.Normals(Array(repeating: SIMD3<Float>(0, 1, 0), count: 4))
+        descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uv)
+        descriptor.primitives = .triangles(indices)
+        return try? MeshResource.generate(from: [descriptor])
     }
 
     /// The road surface between lateral offsets `from` and `to` along the closed centreline, with track-piece UVs:
