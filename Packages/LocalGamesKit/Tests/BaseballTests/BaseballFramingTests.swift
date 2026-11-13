@@ -42,7 +42,7 @@ final class BaseballFramingTests: XCTestCase {
         XCTAssertLessThanOrEqual(F.fieldOfView, 45)
         XCTAssertGreaterThanOrEqual(F.elevation, 35)
         XCTAssertLessThanOrEqual(F.elevation, 55)
-        XCTAssertEqual(F.elevation, 40, accuracy: 0.2)
+        XCTAssertEqual(F.elevation, 38, accuracy: 0.2)
         XCTAssertEqual(F.eye.x, 0)
         XCTAssertGreaterThan(F.eye.z, 0, "behind home plate")
     }
@@ -54,7 +54,7 @@ final class BaseballFramingTests: XCTestCase {
                 XCTAssertGreaterThan(s.x, 12, "\(name) on \(size)")
                 XCTAssertLessThan(s.x, size.x - 12, "\(name) on \(size)")
                 XCTAssertGreaterThan(s.y, 12, "\(name) on \(size)")
-                XCTAssertLessThan(s.y, size.y - 60, "\(name) on \(size): above the bottom edge and the home bar")
+                XCTAssertLessThan(s.y, size.y - 28, "\(name) on \(size): above the bottom edge and the home bar")
             }
             // The fence (its feet) too, corner to corner.
             for degrees in stride(from: -45.0, through: 45.0, by: 15) {
@@ -64,20 +64,46 @@ final class BaseballFramingTests: XCTestCase {
         }
     }
 
-    /// Nobody to track sits under the scoreboard (top-right), the turn pill (top-left) or the catch button
-    /// (bottom-right) in the field shot.
+    /// Nobody to track sits under the scoreboard (top-right), the turn pill (top-left), the catch button
+    /// (bottom-right) or the call slot (bottom-left) in the field shot, on either phone.
     func testTheHUDCornersStayClear() throws {
-        let size: SIMD2<Float> = [667, 375]
-        let scoreboard = CGRect(x: 470, y: 0, width: 197, height: 72)
-        let turnPill = CGRect(x: 0, y: 0, width: 300, height: 52)
-        let button = CGRect(x: 543, y: 251, width: 124, height: 124)
-        for (name, p) in tracked {
-            let s = try XCTUnwrap(F.project(p, width: size.x, height: size.y))
-            let point = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
-            for (rect, what) in [(scoreboard, "scoreboard"), (turnPill, "turn pill"), (button, "button")] {
-                XCTAssertFalse(rect.contains(point), "\(name) under the \(what) at \(s)")
+        for phone in phones {
+            let size = phone.size
+            for (name, p) in tracked {
+                let s = try XCTUnwrap(F.project(p, width: size.x, height: size.y))
+                let point = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
+                for (rect, what) in [(phone.scoreboard, "scoreboard"), (phone.turnPill, "turn pill"),
+                                     (phone.swingDisc, "button"), (phone.callSlot, "call slot")] {
+                    XCTAssertFalse(rect.contains(point), "\(name) under the \(what) at \(s) on \(size)")
+                }
+            }
+            // A runner coming home down the third-base line (half a piece's width either side of it) stays clear
+            // of the call slot.
+            for k in 0...10 {
+                let u = Float(k) / 10
+                let third = fieldPoint(B.basePosition(3), F.boardTop)
+                let p = third * (1 - u) + SIMD3<Float>(0, F.boardTop, 0) * u
+                let s = try XCTUnwrap(F.project(p - [F.figureRadius, 0, 0], width: size.x, height: size.y))
+                XCTAssertFalse(phone.callSlot.contains(CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))), "runner home at \(u) on \(size)")
             }
         }
+    }
+
+    /// The pieces read on the smallest phone: even the shortest (a salt shaker) in the deep outfield stands at
+    /// least 30 pt tall in the field shot, and the whole diamond still fits (the test above).
+    func testThePiecesAreBigEnoughInTheFieldShot() throws {
+        let size: SIMD2<Float> = [667, 375]
+        let salt = SpoonBallPieces.height(.saltShaker), foot = SpoonBallPieces.footRadius(.saltShaker)
+        for i in 6...8 {
+            let feet = fieldPoint(B.fielderHomes[i], F.placematTop)
+            let top = try XCTUnwrap(F.project(feet + [0, salt, 0], width: size.x, height: size.y))
+            let front = try XCTUnwrap(F.project(feet + [0, 0, foot], width: size.x, height: size.y))
+            XCTAssertGreaterThan(front.y - top.y, 30, "outfielder \(i)")
+        }
+        XCTAssertEqual(SpoonBallPieces.kind(team: 0), .saltShaker, "Tomatoes")
+        XCTAssertEqual(SpoonBallPieces.kind(team: 1), .pepperMill, "Basils")
+        XCTAssertEqual(SpoonBallPieces.height(.pepperMill), F.figureHeight, accuracy: 1e-5)
+        XCTAssertGreaterThan(SpoonBallPieces.height(.pepperMill), SpoonBallPieces.height(.saltShaker) + 2, "they differ by silhouette")
     }
 
     // MARK: The close shots (a pitch being aimed and thrown)
@@ -85,32 +111,39 @@ final class BaseballFramingTests: XCTestCase {
     /// A phone shape and where its HUD sits (points, landscape, from the safe-area insets and the HUD layout).
     private struct Screen {
         var size: SIMD2<Float>
+        /// The Dynamic Island's inset on each side.
+        var inset: Float
         var turnPill: CGRect
         var scoreboard: CGRect
         var swingDisc: CGRect
         var chips: CGRect
         var pad: CGRect
-        /// Below this the pitch / moment notes and the home indicator.
+        /// The call slot and the pitch note under it (`SpoonBallHUD`: 12 pt margin + 200 pt wide, up to about 120 pt
+        /// above the bottom of the safe area, which is 21 pt up on the 852 x 393 phone).
+        var callSlot: CGRect
+        /// Below this the home indicator and the bottom edge.
         var notesTop: Float
     }
 
     /// iPhone SE (no insets in landscape) and an 852 x 393 phone (59 pt Dynamic Island insets left and right, 21 at
     /// the bottom).
     private let phones: [Screen] = [
-        Screen(size: [667, 375],
+        Screen(size: [667, 375], inset: 0,
                turnPill: CGRect(x: 0, y: 0, width: 300, height: 52),
                scoreboard: CGRect(x: 470, y: 0, width: 197, height: 72),
                swingDisc: CGRect(x: 543, y: 251, width: 124, height: 124),
                chips: CGRect(x: 0, y: 175, width: 190, height: 200),
                pad: CGRect(x: 470, y: 195, width: 197, height: 180),
-               notesTop: 325),
-        Screen(size: [852, 393],
+               callSlot: CGRect(x: 0, y: 250, width: 215, height: 125),
+               notesTop: 345),
+        Screen(size: [852, 393], inset: 59,
                turnPill: CGRect(x: 0, y: 0, width: 410, height: 52),
                scoreboard: CGRect(x: 600, y: 0, width: 252, height: 72),
                swingDisc: CGRect(x: 669, y: 249, width: 183, height: 144),
                chips: CGRect(x: 0, y: 170, width: 245, height: 223),
                pad: CGRect(x: 595, y: 195, width: 257, height: 198),
-               notesTop: 343),
+               callSlot: CGRect(x: 0, y: 245, width: 275, height: 148),
+               notesTop: 363),
     ]
 
     private let pitchKinds: [B.PitchRecord] = [
@@ -120,18 +153,23 @@ final class BaseballFramingTests: XCTestCase {
         B.PitchRecord(number: 4, kind: .sizzler, x: -1.3, y: -1.3, aimX: 0, aimY: 0),
     ]
 
-    /// What must be seen while a pitch is up, in either close shot: the pitcher (feet and head), the hand, the
-    /// ball all along its flight for pitches to every corner, the plate and the zone frame, the batter, and the
-    /// closed timing ring round the plate.
+    /// What must be seen while a pitch is up: the pitcher (feet, head and both sides), the ball in the hand and
+    /// all along its drawn flight for pitches to every corner, the plate and the zone frame, the batter (and the
+    /// far side of their foot), and the closed timing ring round the plate.
     private var pitchMustSee: [(String, SIMD3<Float>)] {
         let ring = F.plateRingRadius, h = F.boardTop
         let moundTop = F.boardTop + 1.08   // the cookie mound (`SpoonBallScene.moundTop`)
+        let pitcher = F.world(B.fielderHomes[0], height: moundTop)
         var all: [(String, SIMD3<Float>)] = [
-            ("pitcher feet", F.world(B.fielderHomes[0], height: moundTop)),
-            ("pitcher head", F.world(B.fielderHomes[0], height: moundTop + F.figureHeight)),
+            ("pitcher feet", pitcher),
+            ("pitcher head", pitcher + [0, F.figureHeight, 0]),
+            ("pitcher left", pitcher + [-F.figureRadius, F.figureHeight / 2, 0]),
+            ("pitcher right", pitcher + [F.figureRadius, F.figureHeight / 2, 0]),
+            ("ball in hand", F.handSpot),
             ("plate", [0, h, 0]),
             ("batter feet", F.batterSpot),
             ("batter head", F.batterSpot + [0, F.figureHeight, 0]),
+            ("batter far side", F.batterSpot - [F.figureRadius, 0, 0]),
         ]
         all += circle("closed ring", radius: ring, height: h)
         let edge = F.zoneScale * 1.12
@@ -141,7 +179,7 @@ final class BaseballFramingTests: XCTestCase {
         for pitch in pitchKinds {
             for k in 0...10 {
                 let t = B.windup + pitch.flight * Double(k) / 10
-                all.append(("\(pitch.kind) \(pitch.x),\(pitch.y) at \(k)", F.pitchWorld(B.pitchPoint(pitch, at: t))))
+                all.append(("\(pitch.kind) \(pitch.x),\(pitch.y) at \(k)", F.drawnPitch(B.pitchPoint(pitch, at: t))))
             }
         }
         return all
@@ -160,10 +198,10 @@ final class BaseballFramingTests: XCTestCase {
         let size = phone.size
         for (name, p) in points {
             let s = try XCTUnwrap(shot.project(p, width: size.x, height: size.y), name, file: file, line: line)
-            XCTAssertGreaterThan(s.x, 16, "\(name) on \(size)", file: file, line: line)
-            XCTAssertLessThan(s.x, size.x - 16, "\(name) on \(size)", file: file, line: line)
+            XCTAssertGreaterThan(s.x, phone.inset + 16, "\(name) on \(size)", file: file, line: line)
+            XCTAssertLessThan(s.x, size.x - phone.inset - 16, "\(name) on \(size)", file: file, line: line)
             XCTAssertGreaterThan(s.y, 16, "\(name) on \(size)", file: file, line: line)
-            XCTAssertLessThan(s.y, phone.notesTop, "\(name) on \(size): above the notes and the bottom edge", file: file, line: line)
+            XCTAssertLessThan(s.y, phone.notesTop, "\(name) on \(size): above the bottom edge", file: file, line: line)
             let point = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
             for (rect, what) in rects {
                 XCTAssertFalse(rect.contains(point), "\(name) under the \(what) at \(s) on \(size)", file: file, line: line)
@@ -171,17 +209,80 @@ final class BaseballFramingTests: XCTestCase {
         }
     }
 
-    func testTheCloseShotsMayGoLowButNotBelowTheFloor() {
+    /// The pitch shot is centred and square on from behind the plate, inside the tabletop grammar, and the
+    /// pitcher's phone sees the same picture as everyone else's.
+    func testThePitchShotIsCentredBehindThePlate() {
         for shot in [F.batting, F.pitching] {
             XCTAssertGreaterThanOrEqual(shot.fieldOfView, 38)
             XCTAssertLessThanOrEqual(shot.fieldOfView, 45)
-            XCTAssertGreaterThanOrEqual(shot.elevation, 25, "the tabletop grammar's hard minimum")
+            XCTAssertGreaterThanOrEqual(shot.elevation, 35)
             XCTAssertLessThanOrEqual(shot.elevation, 55)
+            XCTAssertEqual(shot.azimuth, 0, accuracy: 0.01, "straight behind home")
+            XCTAssertEqual(shot.eye.x, 0)
+            XCTAssertEqual(shot.look.x, 0)
+            XCTAssertGreaterThan(shot.eye.z, 0, "behind the plate")
         }
-        XCTAssertEqual(F.batting.elevation, 30, accuracy: 0.3)
-        XCTAssertEqual(F.batting.azimuth, 50, accuracy: 0.5, "from the first-base side")
-        XCTAssertEqual(F.pitching.elevation, 32, accuracy: 0.3)
-        XCTAssertEqual(F.pitching.azimuth, 12, accuracy: 0.5, "behind home, a touch to the first-base side")
+        XCTAssertEqual(F.batting.elevation, 45, accuracy: 0.3)
+        XCTAssertEqual(F.batting, F.pitching)
+        // The plate is in the middle of the screen across, the pitcher straight above it.
+        for size in screens {
+            let plate = F.batting.project([0, F.boardTop, 0], width: size.x, height: size.y)!
+            let mound = F.batting.project(F.world(B.fielderHomes[0], height: 0), width: size.x, height: size.y)!
+            XCTAssertEqual(plate.x, size.x / 2, accuracy: 1)
+            XCTAssertEqual(mound.x, size.x / 2, accuracy: 1)
+            XCTAssertLessThan(mound.y, plate.y)
+        }
+    }
+
+    /// Nothing stands between the pitch camera and the plate: the stepped-aside catcher's silhouette (and the
+    /// batter's) covers none of the plate's ring, the zone frame or the pitch's last stretch.
+    func testNobodyStandsOverThePlateInThePitchShot() throws {
+        let ring = F.plateRingRadius
+        var guarded: [SIMD3<Float>] = circle("ring", radius: ring, height: F.boardTop).map(\.1)
+        let edge = F.zoneScale * 1.12
+        guarded += [[-edge, F.zoneY + edge, 0], [edge, F.zoneY + edge, 0], [-edge, F.zoneY - edge, 0], [edge, F.zoneY - edge, 0]]
+        for phone in phones {
+            let size = phone.size
+            for (who, spot) in [("catcher", F.catcherCloseSpot), ("batter", F.batterSpot)] {
+                var xs: [Float] = [], ys: [Float] = []
+                for k in 0..<12 {
+                    let a = Float(k) / 12 * 2 * .pi
+                    for h in [Float(0), F.figureHeight] {
+                        let p = try XCTUnwrap(F.batting.project(spot + [F.figureRadius * cos(a), h, F.figureRadius * sin(a)],
+                                                                width: size.x, height: size.y))
+                        xs.append(p.x)
+                        ys.append(p.y)
+                    }
+                }
+                let box = CGRect(x: CGFloat(xs.min()!), y: CGFloat(ys.min()!), width: CGFloat(xs.max()! - xs.min()!),
+                                 height: CGFloat(ys.max()! - ys.min()!))
+                for p in guarded {
+                    let s = try XCTUnwrap(F.batting.project(p, width: size.x, height: size.y))
+                    XCTAssertFalse(box.contains(CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))), "the \(who) covers \(p) on \(size)")
+                }
+            }
+        }
+    }
+
+    /// The tomato waits beside the pitcher, not over the head, and leaves the hand onto its true line.
+    func testTheBallWaitsBesideThePitcher() throws {
+        let pitcher = F.world(B.fielderHomes[0], height: 0)
+        XCTAssertGreaterThan(F.handSpot.x - pitcher.x, F.figureRadius + F.ballRadius, "out to the side")
+        XCTAssertLessThan(F.handSpot.y, F.figureHeight, "below the top of the piece")
+        for phone in phones {
+            let size = phone.size
+            let hand = try XCTUnwrap(F.batting.project(F.handSpot, width: size.x, height: size.y))
+            let side = try XCTUnwrap(F.batting.project(pitcher + [F.figureRadius, F.figureHeight / 2, 0], width: size.x, height: size.y))
+            XCTAssertGreaterThan(hand.x, side.x + 8, "clear of the pitcher's body on \(size)")
+        }
+        let held = B.PitchPoint(x: B.releasePoint.x, y: B.releasePoint.y, depth: 0, released: false)
+        XCTAssertEqual(F.drawnPitch(held), F.handSpot)
+        let start = B.PitchPoint(x: B.releasePoint.x, y: B.releasePoint.y, depth: 0, released: true)
+        XCTAssertEqual(simd_distance(F.drawnPitch(start), F.handSpot), 0, accuracy: 1e-4, "no jump at the release")
+        let later = B.PitchPoint(x: 0.5, y: -0.2, depth: F.handBlend + 0.01, released: true)
+        XCTAssertEqual(F.drawnPitch(later), F.pitchWorld(later), "on the true line after the blend")
+        let atPlate = B.PitchPoint(x: 0.5, y: -0.2, depth: 1, released: true)
+        XCTAssertEqual(F.drawnPitch(atPlate), F.pitchWorld(atPlate))
     }
 
     /// The batting shot: the pitcher, the whole flight to every corner, the plate, the batter and the ring are all
@@ -196,7 +297,8 @@ final class BaseballFramingTests: XCTestCase {
                 points.append(("shadow of \(name)", [p.x, F.boardTop, p.z]))
             }
             try check(F.batting, points, on: phone,
-                      avoiding: [(phone.turnPill, "turn pill"), (phone.scoreboard, "scoreboard"), (phone.swingDisc, "swing disc")])
+                      avoiding: [(phone.turnPill, "turn pill"), (phone.scoreboard, "scoreboard"), (phone.swingDisc, "swing disc"),
+                                 (phone.callSlot, "call slot")])
         }
     }
 
@@ -205,12 +307,12 @@ final class BaseballFramingTests: XCTestCase {
         for phone in phones {
             try check(F.pitching, pitchMustSee, on: phone,
                       avoiding: [(phone.turnPill, "turn pill"), (phone.scoreboard, "scoreboard"), (phone.chips, "chips"),
-                                 (phone.pad, "pad")])
+                                 (phone.pad, "pad"), (phone.callSlot, "call slot")])
         }
     }
 
-    /// The pitch travels far across the batting shot (it went about 75 pt in the old fixed camera), with a big
-    /// ball, and the ring is clearly bigger than the ball.
+    /// The pitch travels a long way down the batting shot toward the player (it went about 75 pt in the field
+    /// camera), the tomato grows as it comes, and the ring is clearly bigger than the ball.
     func testThePitchTravelsALongWayInTheBattingShot() throws {
         let release = F.pitchWorld(B.PitchPoint(x: B.releasePoint.x, y: B.releasePoint.y, depth: 0, released: true))
         let contact = SIMD3<Float>(0, F.zoneY, 0)
@@ -220,15 +322,18 @@ final class BaseballFramingTests: XCTestCase {
                 - XCTUnwrap(F.field.project(contact, width: size.x, height: size.y))
             let from = try XCTUnwrap(F.batting.project(release, width: size.x, height: size.y))
             let to = try XCTUnwrap(F.batting.project(contact, width: size.x, height: size.y))
-            XCTAssertLessThan(simd_length(old), 85, "the old camera's short flight")
-            XCTAssertGreaterThan(simd_length(from - to), 200, "a long flight across the screen on \(size)")
-            XCTAssertGreaterThan(from.x - to.x, 150, "mostly across, right to left")
+            XCTAssertLessThan(simd_length(old), 105, "the field camera's short flight (87 pt on the SE)")
+            XCTAssertGreaterThan(simd_length(from - to), 115, "a long flight on \(size)")
+            XCTAssertGreaterThan(to.y - from.y, 110, "down the screen, toward the player")
+            XCTAssertEqual(to.x, size.x / 2, accuracy: 1, "into the middle of the screen")
             // The ball at the plate.
             let left = try XCTUnwrap(F.batting.project(contact - [F.ballRadius, 0, 0], width: size.x, height: size.y))
             let right = try XCTUnwrap(F.batting.project(contact + [F.ballRadius, 0, 0], width: size.x, height: size.y))
             let (depth, _) = try XCTUnwrap(F.batting.depthAndPoint(contact, width: size.x, height: size.y))
             let focal = size.y / 2 / tan(F.batting.fieldOfView / 2 * .pi / 180)
-            XCTAssertGreaterThan(2 * F.ballRadius * focal / depth, 30, "the tomato is about 33 pt across")
+            XCTAssertGreaterThan(2 * F.ballRadius * focal / depth, 20, "the tomato is about 22 pt across at the plate")
+            let (handDepth, _) = try XCTUnwrap(F.batting.depthAndPoint(F.handSpot, width: size.x, height: size.y))
+            XCTAssertGreaterThan(handDepth / depth, 1.15, "and grows on the way in")
             XCTAssertGreaterThan(simd_length(right - left), 15)
             // The closed ring spans well over twice the ball.
             let ringL = try XCTUnwrap(F.batting.project([-F.plateRingRadius, F.boardTop, 0], width: size.x, height: size.y))

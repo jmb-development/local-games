@@ -18,10 +18,12 @@ import SwiftUI
 /// The whole match in landscape: the 3D tabletop diamond full-bleed (a close shot for the pitch, the wide field
 /// once the ball is in play: `SpoonBallFraming`), and a solid, warm HUD
 /// round its edges (docs/ART_DIRECTION.md 5a; solid, because glass washes out over the light kitchen): who is up
-/// in the top-left beside the app's Leave button, the scoreboard in the top-right, the call set down in the upper
-/// middle, how the pitch came out in the bottom-left, how my swing or catch went in the bottom middle, and my
-/// controls: tap anywhere to swing (bottom-right disc) when I bat, the pitch chips and zone pad when I pitch, tap
-/// anywhere to catch (bottom-right disc) when a ball comes to my side's glove.
+/// in the top-left beside the app's Leave button, the scoreboard in the top-right, and in the bottom-left one
+/// reserved call slot (what to do, how my swing or catch went, then the call, one at a time, each replacing the
+/// last) over how the pitch came out; and my controls: tap anywhere to swing (bottom-right disc) when I bat, the
+/// pitch chips and zone pad when I pitch, tap anywhere to catch (bottom-right disc) when a ball comes to my
+/// side's glove. The slot sits in foul ground in every shot (`SpoonBallFraming`), so a call never covers a piece,
+/// and it is never shown while the switch-sides card is up.
 struct SpoonBallView: View {
     let context: GameViewContext<Baseball>
     @State private var client: BaseballClient
@@ -167,6 +169,13 @@ struct TeamMark: View {
 }
 
 struct SpoonBallHUD: View {
+    /// The bottom-left column's width and the pitch note's reserved row: with the 12 pt margin the slot ends at
+    /// x = 212 on a 667 pt screen (x = 271 behind a 59 pt Dynamic Island inset), and its top stands at most about
+    /// 120 pt up from the bottom of the safe area (10 + 34 + 8 + a two-line card of about 66); `SpoonBallFraming`
+    /// keeps everything a player watches out of that corner.
+    static let slotWidth: CGFloat = 200
+    static let pitchNoteHeight: CGFloat = 34
+
     let view: Baseball.PublicView
     let client: BaseballClient
     let clock: SystemClock
@@ -188,30 +197,27 @@ struct SpoonBallHUD: View {
             .padding(.top, 6)
             .padding(.trailing, AppTheme.Spacing.s)
 
-            // Bottom: how the pitch came out (left) and how my swing or catch went, or what to do (middle).
+            // Bottom-left: the call slot over how the pitch came out. The pitch note's row is always reserved, so
+            // the slot never moves.
             VStack {
                 Spacer()
-                ZStack(alignment: .bottom) {
-                    HStack {
+                HStack {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                        CallSlot(view: view, client: client, clock: clock, me: me)
                         PitchNote(view: view)
-                        Spacer()
+                            .frame(height: Self.pitchNoteHeight, alignment: .bottomLeading)
                     }
-                    MomentNote(view: view, client: client, me: me)
+                    .frame(maxWidth: Self.slotWidth, alignment: .leading)
+                    Spacer(minLength: 0)
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.bottom, 10)
             .allowsHitTesting(false)
 
-            switch view.phase {
-            case .play:
-                CallBanner(view: view, client: client, clock: clock)
-                    .padding(.bottom, 120)
-            case .switchSides:
+            if view.phase == .switchSides {
                 SwitchSidesCard(view: view, me: me)
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
-            default:
-                EmptyView()
             }
         }
     }
@@ -395,58 +401,129 @@ private struct PitchNote: View {
     }
 }
 
-/// The bottom-middle note: how my swing went the moment I tap (and everyone's swing once the call is in), how my
-/// catch went the moment I tap, or, while waiting, what to do.
-private struct MomentNote: View {
+/// The one place a call is made, in the bottom-left: while waiting, what to do; the moment I tap, how my swing or
+/// catch went (everyone's swing once the call is in); and once the ball has landed, been caught or been called,
+/// the call itself, which replaces whatever was there. One card at a time, set down with a small pop; nothing
+/// here is ever drawn over another card or over the play.
+private struct CallSlot: View {
     let view: Baseball.PublicView
     let client: BaseballClient
+    let clock: SystemClock
     let me: PlayerID
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
-        Group {
-            if let note = content {
-                let (text, icon, fill, big) = note
-                HStack(spacing: AppTheme.Spacing.xs) {
-                    Image(systemName: icon)
-                    Text(text)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-                .font(big ? .title3.weight(.heavy) : .subheadline.weight(.bold))
-                .fontDesign(.rounded)
-                .foregroundStyle(fill.map { DesignTokens.label(on: $0).color } ?? AppTheme.Ink.primary)
-                .padding(.horizontal, big ? AppTheme.Spacing.m : AppTheme.Spacing.s)
-                .padding(.vertical, big ? AppTheme.Spacing.xs : 6)
-                .hudSolid(in: Capsule(), tint: fill?.color)
-                .frame(maxWidth: 300)
-                .id(text)
-                .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.85).combined(with: .opacity))
-            }
-        }
-        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: content?.0)
+    /// What the slot holds: a short note (a capsule) or a call (a card with a line under it).
+    private struct Item: Equatable {
+        var title: String
+        var sub: String?
+        var symbol: String?
+        /// The card's fill (nil: cream) for a note; the line's dot for a call.
+        var fill: HexColor?
+        var isCall: Bool
+        var big: Bool
+        var key: String { "\(isCall)|\(title)|\(sub ?? "")" }
     }
 
-    /// Text, symbol, fill (nil: cream) and whether it is a big moment.
-    private var content: (String, String, HexColor?, Bool)? {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: view.phase != .play)) { _ in
+            let item = current
+            ZStack(alignment: .bottomLeading) {
+                if let item {
+                    card(item)
+                        .id(item.key)
+                        .transition(reduceMotion ? AnyTransition.opacity
+                                    : AnyTransition.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .bottomLeading)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: item?.key)
+        }
+    }
+
+    @ViewBuilder
+    private func card(_ item: Item) -> some View {
+        if item.isCall {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(item.big ? .title2.weight(.heavy) : .title3.weight(.heavy))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                if let sub = item.sub {
+                    HStack(spacing: AppTheme.Spacing.xxs) {
+                        if let fill = item.fill {
+                            Circle()
+                                .fill(fill.color)
+                                .overlay { Circle().strokeBorder(AppTheme.Ink.primary.opacity(0.25), lineWidth: 0.5) }
+                                .frame(width: 9, height: 9)
+                        }
+                        Text(sub)
+                            .font(.subheadline.weight(.semibold))
+                            .fontDesign(.rounded)
+                            .foregroundStyle(AppTheme.Ink.secondary)
+                    }
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.vertical, AppTheme.Spacing.xs)
+            .overlay(alignment: .leading) {
+                // A bar in the call's colour down the leading edge: whose good news it is, at a glance.
+                if let fill = item.fill {
+                    Capsule().fill(fill.color).frame(width: 4).padding(.vertical, AppTheme.Spacing.xs).padding(.leading, 3)
+                }
+            }
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+            .accessibilityElement(children: .combine)
+        } else {
+            HStack(spacing: AppTheme.Spacing.xs) {
+                if let symbol = item.symbol { Image(systemName: symbol) }
+                Text(item.title)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .font(item.big ? .title3.weight(.heavy) : .subheadline.weight(.bold))
+            .fontDesign(.rounded)
+            .foregroundStyle(item.fill.map { DesignTokens.label(on: $0).color } ?? AppTheme.Ink.primary)
+            .padding(.horizontal, item.big ? AppTheme.Spacing.m : AppTheme.Spacing.s)
+            .padding(.vertical, item.big ? AppTheme.Spacing.xs : 6)
+            .hudSolid(in: Capsule(), tint: item.fill?.color)
+        }
+    }
+
+    /// The call once it is revealed, otherwise the moment note; nothing between half-innings or at the end.
+    private var current: Item? {
+        guard view.phase == .aim || view.phase == .pitch || view.phase == .play else { return nil }
+        if view.phase == .play, client.playTime(at: clock.now()) >= revealTime, let call = call { return call }
+        return moment
+    }
+
+    // MARK: The moment note
+
+    private var moment: Item? {
         // My catch, at once.
         if view.phase == .play, let made = client.myCatchMade {
-            return made ? ("Got it", "checkmark.circle.fill", DesignTokens.Accent.sage.light, true)
-                : ("Missed it", "xmark.circle.fill", nil, true)
+            return made ? Item(title: "Got it", symbol: "checkmark.circle.fill", fill: DesignTokens.Accent.sage.light,
+                               isCall: false, big: true)
+                : Item(title: "Missed it", symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
         }
         // A swing: mine at once, anyone's once the call is in.
         if let report = swingReport {
             switch report.grade {
-            case .perfect?: return ("Perfect", "star.fill", DesignTokens.Accent.butter.light, true)
-            case .good?: return (report.line, "checkmark.circle.fill", DesignTokens.Accent.sage.light, true)
-            case .early?, .late?: return (report.line, "circle.lefthalf.filled", nil, true)
-            case nil: return (report.line, "xmark.circle.fill", nil, false)
+            case .perfect?: return Item(title: "Perfect", symbol: "star.fill", fill: DesignTokens.Accent.butter.light,
+                                        isCall: false, big: true)
+            case .good?: return Item(title: report.line, symbol: "checkmark.circle.fill", fill: DesignTokens.Accent.sage.light,
+                                     isCall: false, big: true)
+            case .early?, .late?: return Item(title: report.line, symbol: "circle.lefthalf.filled", fill: nil, isCall: false, big: true)
+            case nil: return Item(title: report.line, symbol: "xmark.circle.fill", fill: nil, isCall: false, big: false)
             }
         }
         // What to do now.
-        if view.batter == me, view.phase == .aim { return ("Tap when the ring meets the plate", "hand.tap.fill", nil, false) }
+        if view.batter == me, view.phase == .aim {
+            return Item(title: "Tap when the ring closes", symbol: "hand.tap.fill", fill: nil, isCall: false, big: false)
+        }
         if view.phase == .play, view.chance != nil, view.isFielding(me) {
-            return ("Tap as the ring closes", "hand.raised.fill", nil, false)
+            return Item(title: "Tap as the ring closes", symbol: "hand.raised.fill", fill: nil, isCall: false, big: false)
         }
         return nil
     }
@@ -456,70 +533,32 @@ private struct MomentNote: View {
         guard view.phase == .play, let pitch = view.pitch, let swing = view.swing else { return nil }
         return Baseball.swingReport(pitch: pitch, swing: swing)
     }
-}
 
-/// The call, set down in the upper middle once the ball has landed or been caught: big ink letters with a chalk
-/// edge, and a small capsule (team or accent fill) for the count, the runs or how the fielder did.
-private struct CallBanner: View {
-    let view: Baseball.PublicView
-    let client: BaseballClient
-    let clock: SystemClock
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    // MARK: The call
 
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
-            let t = client.playTime(at: clock.now())
-            let (text, sub, fill) = content
-            let reveal = revealTime
-            if t >= reveal, !text.isEmpty {
-                let pop = min(1, (t - reveal) / 0.22)
-                VStack(spacing: AppTheme.Spacing.xs) {
-                    ChalkEdgedText(text: text, size: isBig ? 56 : 42)
-                    if let sub {
-                        Text(sub)
-                            .textRole(.cardTitle)
-                            .foregroundStyle(DesignTokens.label(on: fill).color)
-                            .padding(.horizontal, AppTheme.Spacing.s)
-                            .padding(.vertical, AppTheme.Spacing.xxs)
-                            .hudSolid(in: Capsule(), tint: fill.color)
-                    }
-                }
-                .scaleEffect(reduceMotion ? 1 : Self.setDown(pop))
-                .opacity(pop)
-                .allowsHitTesting(false)
-            }
-        }
-    }
-
-    /// A set-down curve: rises to 1 with one small overshoot.
-    private static func setDown(_ p: Double) -> Double {
-        let c = 1.6
-        let x = p - 1
-        return 0.82 + 0.18 * (1 + (c + 1) * x * x * x + c * x * x)
-    }
-
-    private var isBig: Bool { view.hit?.kind == .homeRun || view.call == .strikeout || view.call == .walk }
-
-    /// Seconds after the play began before the banner shows (once the ball lands, is caught or fielded).
+    /// Seconds after the play began before the call shows (once the ball lands, is caught or fielded).
     private var revealTime: Double {
         guard let hit = view.hit else { return view.chance == nil ? 0.2 : .infinity }
         if let chance = hit.chance { return chance.time + 0.2 }
         return hit.kind.isHit ? max(0.5, min(hit.hang, hit.fieldTime)) : max(0.5, hit.hang > 0 ? hit.hang : hit.fieldTime)
     }
 
-    private var content: (String, String?, HexColor) {
+    private var call: Item? {
         let batting = SpoonBallColors.style(view.battingTeam).deep
         let pitching = SpoonBallColors.style(view.pitchingTeam).deep
         let count = "\(view.balls) and \(view.strikes)"
+        func item(_ title: String, _ sub: String?, _ fill: HexColor, big: Bool = false) -> Item {
+            Item(title: title, sub: sub, symbol: nil, fill: fill, isCall: true, big: big)
+        }
         switch view.call {
-        case .ball: return ("Ball", count, DesignTokens.Accent.sage.light)
-        case .strike: return ("Strike", count, pitching)
-        case .whiff: return ("Swing and a miss", count, pitching)
-        case .foul: return ("Foul ball", count, DesignTokens.Accent.terracotta.light)
-        case .walk: return ("Walk", "Take your base", batting)
-        case .strikeout: return ("Strikeout", nil, pitching)
+        case .ball: return item("Ball", count, DesignTokens.Accent.sage.light)
+        case .strike: return item("Strike", count, pitching)
+        case .whiff: return item("Swing and a miss", count, pitching)
+        case .foul: return item("Foul ball", count, DesignTokens.Accent.terracotta.light)
+        case .walk: return item("Walk", "Take your base", batting, big: true)
+        case .strikeout: return item("Strikeout", nil, pitching, big: true)
         case .inPlay:
-            guard let hit = view.hit else { return ("", nil, batting) }
+            guard let hit = view.hit else { return nil }
             var title = hit.kind.title
             var sub: String?
             if let chance = hit.chance {
@@ -530,34 +569,9 @@ private struct CallBanner: View {
                 }
             }
             if hit.runs > 0 { sub = hit.runs == 1 ? "1 run scores" : "\(hit.runs) runs score" }
-            return (title, sub, hit.kind.isHit ? batting : pitching)
-        case nil: return ("", nil, batting)
+            return item(title, sub, hit.kind.isHit ? batting : pitching, big: hit.kind == .homeRun)
+        case nil: return nil
         }
-    }
-}
-
-/// Heavy rounded ink with a 1.5 pt chalk edge and a warm shadow (the countdown look, at any size), so it reads over
-/// the cloth, the board and the stone.
-private struct ChalkEdgedText: View {
-    let text: String
-    let size: CGFloat
-
-    var body: some View {
-        let font = Font.system(size: size, weight: .heavy, design: .rounded)
-        ZStack {
-            ForEach(0..<8, id: \.self) { k in
-                let a = Double(k) * .pi / 4
-                Text(text).font(font).foregroundStyle(KitchenPalette.chalk.color)
-                    .offset(x: 1.5 * cos(a), y: 1.5 * sin(a))
-            }
-            Text(text).font(font).foregroundStyle(AppTheme.Ink.onFill)
-        }
-        .lineLimit(1)
-        .minimumScaleFactor(0.6)
-        .compositingGroup()
-        .shadow(color: AppTheme.Shadow.warm.opacity(0.4), radius: 4, y: 2)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(text))
     }
 }
 
