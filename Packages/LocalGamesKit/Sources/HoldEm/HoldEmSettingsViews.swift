@@ -3,45 +3,71 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// The table settings on the cloth while the first hand is coming up, so everyone sees what they are playing:
-/// a crockery card with every rule, or (on a short table) the same in two lines.
+/// The table settings while the first hand is coming up, written on a recipe card lying on the table (the house
+/// rules, set out before the game like the placemats and the bowl): cream card stock, a red rule under the title
+/// and faint blue lines under each row, a little crooked, in fixed ink since the table stays light in dark mode. On
+/// a short table the same rules fit in two lines.
 struct TableSettingsCard: View {
     let settings: HoldEm.TableSettings
     let isHost: Bool
 
     var body: some View {
         ViewThatFits(in: .vertical) {
-            full
-            compact
-            Text(settings.headline)
+            card(full)
+            card(compact)
+            card(Text(settings.headline)
                 .font(.caption.weight(.semibold))
                 .fontDesign(.rounded)
-                .foregroundStyle(AppTheme.Ink.primary)
+                .foregroundStyle(ink)
                 .lineLimit(2)
-                .minimumScaleFactor(0.8)
-                .padding(.horizontal, AppTheme.Spacing.s)
-                .padding(.vertical, AppTheme.Spacing.xs)
-                .cardSurface(radius: AppTheme.Radius.small, elevation: .contact)
+                .minimumScaleFactor(0.8))
         }
+        .rotationEffect(.degrees(-1.2))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Table settings, \(name). \(settings.headline). \(settings.detailLine)"))
     }
 
+    private let ink = HoldEmLook.ink.color
+    private let inkSecondary = HoldEmLook.inkSecondary.color
+    /// The ruled lines of a recipe card.
+    private let rule = KitchenPalette.ginghamBlue.color.opacity(0.22)
+
     private var name: String { settings.preset.map { "\($0.name) game" } ?? "Custom game" }
 
+    private func card<Content: View>(_ content: Content) -> some View {
+        content
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.vertical, AppTheme.Spacing.xs + 2)
+            .background(KitchenPalette.cardStock.color, in: RoundedRectangle(cornerRadius: AppTheme.Radius.tiny, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: AppTheme.Radius.tiny, style: .continuous)
+                    .strokeBorder(HoldEmLook.placematWeave.mixed(with: KitchenPalette.contact, amount: 0.15).color, lineWidth: 0.8)
+            }
+            .shadow(color: HoldEmLook.contact.color.opacity(0.22), radius: 6, y: 4)
+    }
+
     private var title: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text("Table settings").textRole(.eyebrow)
-            Spacer(minLength: AppTheme.Spacing.xs)
-            Text(name)
-                .textRole(.badge)
-                .foregroundStyle(AppTheme.Ink.primary)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Table settings")
+                    .font(.caption2.weight(.semibold))
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+                    .foregroundStyle(DesignTokens.Accent.terracotta.light.color)
+                Spacer(minLength: AppTheme.Spacing.xs)
+                Text(name)
+                    .font(.caption.weight(.bold))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(ink)
+            }
+            // The red rule under a recipe card's title.
+            Rectangle().fill(KitchenPalette.tomato.color.opacity(0.55)).frame(height: 1.5)
         }
     }
 
     private var full: some View {
         let rows = settings.rows
-        return VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs + 2) {
             title
             Grid(alignment: .leading, horizontalSpacing: AppTheme.Spacing.s, verticalSpacing: AppTheme.Spacing.xxs) {
                 ForEach(0..<3, id: \.self) { r in
@@ -49,29 +75,29 @@ struct TableSettingsCard: View {
                         cell(rows[r * 2])
                         cell(rows[r * 2 + 1])
                     }
+                    .padding(.bottom, 2)
+                    .overlay(alignment: .bottom) { Rectangle().fill(rule).frame(height: 1) }
                 }
             }
             if isHost {
                 Text("Tap this card or Settings to change them before the first deal.")
                     .font(.caption)
-                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .foregroundStyle(inkSecondary)
                     .lineLimit(2)
             }
         }
-        .padding(AppTheme.Spacing.s)
-        .cardSurface(radius: AppTheme.Radius.tile, elevation: .resting)
     }
 
     private func cell(_ row: (label: String, value: String)) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(row.label)
                 .font(.caption2)
-                .foregroundStyle(AppTheme.Ink.secondary)
+                .foregroundStyle(inkSecondary)
             Text(row.value)
                 .font(.subheadline.weight(.semibold))
                 .fontDesign(.rounded)
                 .monospacedDigit()
-                .foregroundStyle(AppTheme.Ink.primary)
+                .foregroundStyle(ink)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.8)
@@ -82,15 +108,13 @@ struct TableSettingsCard: View {
             title
             Text(settings.headline)
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(AppTheme.Ink.primary)
+                .foregroundStyle(ink)
             Text(settings.detailLine)
                 .font(.caption)
-                .foregroundStyle(AppTheme.Ink.secondary)
+                .foregroundStyle(inkSecondary)
         }
         .lineLimit(1)
         .minimumScaleFactor(0.75)
-        .padding(AppTheme.Spacing.s)
-        .cardSurface(radius: AppTheme.Radius.tile, elevation: .resting)
     }
 }
 

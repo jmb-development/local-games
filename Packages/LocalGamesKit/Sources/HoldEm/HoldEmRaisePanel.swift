@@ -15,10 +15,11 @@ struct QuickRaiseRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            // Written on the tablecloth, so in the table's fixed ink.
             Text(HoldEmPresentation.quickRaiseLead(legal))
                 .font(.caption.weight(.bold))
                 .fontDesign(.rounded)
-                .foregroundStyle(AppTheme.Ink.secondary)
+                .foregroundStyle(HoldEmLook.ink.color)
                 // One line ("Raise to", never "Raise / to"); the chips give up the width instead.
                 .lineLimit(1)
                 .fixedSize()
@@ -72,30 +73,76 @@ struct QuickRaiseRow: View {
     }
 }
 
-/// The slider for any raise from the minimum to all-in (snapped to the big blind), with the bounds either side, on
-/// a solid crockery capsule. Its confirm button is in the action bar's bottom row.
-struct RaiseSlider: View {
+/// Any raise from the minimum to all-in (snapped to the big blind), sized by pushing a stack of stakes along a
+/// groove: drag (or tap) anywhere on it. The stack grows from one piece at the minimum to six at all-in, the groove
+/// fills behind it, and a selection tick plays at each step; the bounds sit either end. On a solid crockery capsule;
+/// its confirm button ("Raise to 120") is in the action bar's bottom row. VoiceOver adjusts it a big blind at a time.
+struct StackSlider: View {
     let legal: LegalActions
     let bigBlind: Int
     @Binding var value: Double
 
+    private static let thumb: CGFloat = 24
+
     var body: some View {
+        let low = Double(legal.minRaiseTo), high = Double(max(legal.maxRaiseTo, legal.minRaiseTo + 1))
         let amount = HoldEmPresentation.snapRaise(value, legal: legal, bigBlind: bigBlind)
-        Slider(value: $value, in: Double(legal.minRaiseTo)...Double(max(legal.maxRaiseTo, legal.minRaiseTo + 1))) {
-            Text("Raise amount")
-        } minimumValueLabel: {
-            Text("\(legal.minRaiseTo)").font(.caption2.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(AppTheme.Ink.secondary)
-        } maximumValueLabel: {
-            Text("\(legal.maxRaiseTo)").font(.caption2.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(AppTheme.Ink.secondary)
+        let fraction = min(1, max(0, (Double(amount) - low) / (high - low)))
+        let isAllIn = amount >= legal.maxRaiseTo
+        HStack(spacing: AppTheme.Spacing.xs) {
+            bound(legal.minRaiseTo)
+            GeometryReader { geo in
+                let w = geo.size.width, h = geo.size.height
+                let x = Self.thumb / 2 + (w - Self.thumb) * fraction
+                let groove = h * 0.7
+                ZStack(alignment: .topLeading) {
+                    Capsule()
+                        .fill(AppTheme.Surface.oat)
+                        .frame(width: w, height: 8)
+                        .position(x: w / 2, y: groove)
+                    Capsule()
+                        .fill(isAllIn ? AppTheme.Accent.tomato : AppTheme.Accent.terracotta)
+                        .frame(width: max(8, x), height: 8)
+                        .position(x: max(8, x) / 2, y: groove)
+                    let pieces = HoldEmPresentation.sliderStack(amount: amount, fraction: fraction)
+                    let stackHeight = StakeArt.stackHeight(pieces, width: Self.thumb - 4)
+                    StakeStackView(pieces: pieces, width: Self.thumb - 4)
+                        .position(x: x, y: groove + 4 - stackHeight / 2)
+                        .animation(.snappy(duration: 0.18), value: pieces)
+                }
+                .contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                    let f = (drag.location.x - Self.thumb / 2) / max(1, w - Self.thumb)
+                    value = low + min(1, max(0, Double(f))) * (high - low)
+                })
+            }
+            bound(legal.maxRaiseTo)
         }
-        .tint(amount >= legal.maxRaiseTo ? AppTheme.Accent.tomato : AppTheme.Accent.terracotta)
         .padding(.horizontal, 14)
         .frame(maxHeight: .infinity)
         .hudSolid(in: Capsule())
         .sensoryFeedback(.selection, trigger: amount)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Raise amount"))
         .accessibilityValue(Text(HoldEmPresentation.raiseTitle(legal, amount: amount)))
+        .accessibilityAdjustableAction { direction in
+            let step = max(1, bigBlind)
+            switch direction {
+            case .increment: value = Double(min(legal.maxRaiseTo, amount + step))
+            case .decrement: value = Double(max(legal.minRaiseTo, amount - step))
+            @unknown default: break
+            }
+        }
+    }
+
+    private func bound(_ amount: Int) -> some View {
+        Text("\(amount)")
+            .font(.caption2.weight(.semibold))
+            .fontDesign(.rounded)
+            .monospacedDigit()
+            .foregroundStyle(AppTheme.Ink.secondary)
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 #endif

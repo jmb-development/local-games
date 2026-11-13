@@ -15,8 +15,9 @@ import Cards
 import MentalPoker
 
 /// The poker table, in the portrait template (`GameScaffold`): header on top (hand, blinds, whose turn, what just
-/// happened, fairness badge), the cloth on the kitchen table in the middle with every opponent and the board, and
-/// docked at the bottom (a safe-area inset, so the table reflows above it) my hand row and the betting controls.
+/// happened, fairness badge), then the kitchen table (a gingham cloth on wood, `KitchenTableBackdrop`) from there
+/// to the bottom of the screen: every opponent's placemat, the chopping board and the pot bowl in the middle, and
+/// docked at the bottom (a safe-area inset, so the table reflows above it) my own placemat and the betting controls.
 /// Nothing is drawn over the table: results, raise sizing and the computer's "thinking" all live in fixed slots, so
 /// community cards and hole cards are always visible. The host sets the table up (`TableSettingsSheet`) before
 /// the first hand; everyone can read the settings from the menu.
@@ -31,8 +32,10 @@ struct HoldEmTableView: View {
     @State private var showingSettings = false
     /// This phone's own audit of each finished hand, by hand id.
     @State private var audits: [String: HoldEm.VerificationStatus] = [:]
-    /// When the current timed phase began on this phone (drives the countdown ring).
+    /// When the current timed phase began on this phone (drives the countdown ring and the placemat clock).
     @State private var timerStart = Date()
+    /// The header's height: the table's cloth starts under it.
+    @State private var headerHeight: CGFloat = 122
 
     private var view: HoldEm.PublicView { context.publicView }
     private var myHole: [Card]? { previewHole ?? context.localState.holeCards(for: view.handID) }
@@ -44,16 +47,25 @@ struct HoldEmTableView: View {
             HoldEmHeader(context: context, badge: lastHandBadge,
                          onHistory: { showingHistory = true }, onHelp: { showingHelp = true },
                          onSettings: openSettings, onEndGame: { confirmingEnd = true })
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
         } table: {
             PokerTableView(view: view, players: context.players, me: context.me, isHost: context.isHost,
-                           onSettings: openSettings)
+                           timerStart: timerStart, onSettings: openSettings)
                 .padding(.horizontal, 6)
                 .padding(.bottom, 6)
         } hand: {
             VStack(spacing: 8) {
-                MyHandRow(context: context, cards: myHole, highlight: winningCards, showsResult: showsResult)
+                MyHandRow(context: context, cards: myHole, highlight: winningCards, showsResult: showsResult,
+                          timerStart: timerStart)
                 HoldEmActionBar(context: context, timerStart: timerStart, onSettings: openSettings)
             }
+        }
+        // The kitchen table runs from under the header to the bottom of the screen, so my placemat and the
+        // buttons lie on the same cloth as everyone else's (it is drawn once per size: nothing in it changes).
+        .background(alignment: .top) {
+            KitchenTableBackdrop()
+                .padding(.top, headerHeight)
+                .ignoresSafeArea(.container, edges: .bottom)
         }
         .background { AppBackground() }
         .overlay(alignment: .top) {

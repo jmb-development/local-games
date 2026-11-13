@@ -194,16 +194,19 @@ struct HoldEmHeader: View {
     }
 }
 
-/// My seat, under the table, on a cream crockery plate: my two hole cards (read from LocalState — they never travel
-/// in a view), what they make so far, my chips, the dealer button and blinds, and my bet. On my turn it is raised
-/// and outlined in my deep colour. Before my cards arrive it shows face-down cards (or empty slots) in the same
-/// place, and it always has the same height, so dealing never shifts the table.
+/// My placemat, at the near edge of the table: my two hole cards lying on it (read from LocalState — they never
+/// travel in a view), what they make so far, my stack, the jar lids for the dealer and blinds, and my bet. On my
+/// turn the mat lifts and its band, in my colour, thickens and runs down like a clock if the table has a turn
+/// timer. Before my cards arrive it shows face-down cards (or empty places) in the same spot, and it always has the
+/// same height, so dealing never shifts the table. A medium tap when my stakes go in, a success tap when I win.
 struct MyHandRow: View {
     let context: GameViewContext<HoldEm>
     let cards: [Card]?
     /// Winning cards while the hand's result is up.
     let highlight: Set<Card>
     let showsResult: Bool
+    /// When the current turn's clock started on this phone.
+    var timerStart = Date()
 
     static let cardSize = CardSize.medium
     static let height: CGFloat = CardSize.medium.height + 20
@@ -213,35 +216,40 @@ struct MyHandRow: View {
     private var view: HoldEm.PublicView { context.publicView }
     private var seat: HoldEm.SeatView? { view.seat(context.me) }
     private var isMyTurn: Bool { view.actor == context.me }
+    private var iWon: Bool { showsResult && (seat?.won ?? 0) > 0 }
 
     var body: some View {
         HStack(spacing: 12) {
             cardsView
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+                HStack(spacing: 5) {
                     Text("You")
                         .font(.subheadline.weight(.heavy))
                         .fontDesign(.rounded)
-                        .foregroundStyle(AppTheme.Ink.primary)
-                    if seat?.isDealer == true { DealerButton() }
-                    if seat?.isSmallBlind == true || seat?.isBigBlind == true { BlindTag(isBig: seat?.isBigBlind == true) }
+                        .foregroundStyle(HoldEmLook.ink.color)
+                    if seat?.isDealer == true { JarLidView(kind: .dealer, diameter: 20) }
+                    if seat?.isBigBlind == true { JarLidView(kind: .bigBlind, diameter: 20) }
+                    else if seat?.isSmallBlind == true { JarLidView(kind: .smallBlind, diameter: 20) }
                     Spacer(minLength: 4)
                     HStack(spacing: 4) {
-                        ChipStackView(amount: max(1, seat?.chips ?? 0), width: 14)
+                        if let seat, seat.chips > 0 {
+                            StakeStackView(amount: seat.chips, width: 13)
+                                .equatable()
+                        }
                         Text(chipText)
                             .monospacedDigit()
                             .contentTransition(.numericText(value: Double(seat?.chips ?? 0)))
                     }
                     .font(.subheadline.weight(.bold))
                     .fontDesign(.rounded)
-                    .foregroundStyle(AppTheme.Ink.primary)
+                    .foregroundStyle(HoldEmLook.ink.color)
                     .lineLimit(1)
                 }
                 ZStack(alignment: .topLeading) {
                     Text(hint)
                         .font(.headline)
                         .fontDesign(.rounded)
-                        .foregroundStyle(AppTheme.Ink.primary)
+                        .foregroundStyle(HoldEmLook.ink.color)
                         .lineLimit(2)
                         .minimumScaleFactor(0.75)
                         .id(hint)
@@ -253,7 +261,7 @@ struct MyHandRow: View {
                         .font(.caption.weight(.bold))
                         .fontDesign(.rounded)
                         .monospacedDigit()
-                        .foregroundStyle(footnoteIsGood ? AppTheme.Accent.sage : AppTheme.Ink.secondary)
+                        .foregroundStyle(iWon ? HoldEmLook.winInk.color : HoldEmLook.inkSecondary.color)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .contentTransition(.numericText())
@@ -261,26 +269,52 @@ struct MyHandRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
         .frame(height: Self.height)
-        .cardSurface(radius: AppTheme.Radius.card, raised: isMyTurn)
-        .selectionOutline(isMyTurn ? myTint : nil, radius: AppTheme.Radius.card)
+        .background { mat }
+        .selectionOutline(iWon ? AppTheme.Accent.butter : nil, radius: 18)
+        .shadow(color: HoldEmLook.contact.color.opacity(isMyTurn ? 0.2 : 0), radius: 10, y: 6)
+        .scaleEffect(isMyTurn && !reduceMotion ? 1.01 : 1)
         .padding(.horizontal, 10)
-        .animation(.snappy, value: isMyTurn)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: isMyTurn)
         .animation(.snappy, value: hint)
+        // My stakes set down on the table (a bet, a call, a blind), and the pot coming my way.
+        .sensoryFeedback(.impact(weight: .medium), trigger: seat?.betThisRound ?? 0) { old, new in new > old }
+        .sensoryFeedback(.success, trigger: iWon) { _, new in new }
         .accessibilityElement(children: .combine)
     }
 
     private var myTint: Color { context.player(context.me).map { Color(buttonPaletteIndex: $0.colorIndex) } ?? AppTheme.accent }
 
+    /// My placemat; on my timed turn its band runs down.
+    @ViewBuilder private var mat: some View {
+        if isMyTurn, let timer = view.timer, timer.seconds > 0 {
+            TimelineView(.periodic(from: timerStart, by: 0.25)) { timeline in
+                let left = max(0, timer.seconds - timeline.date.timeIntervalSince(timerStart))
+                PlacematBackground(band: myTint, bandWidth: 4.5, drain: left / timer.seconds, radius: 18)
+                    .animation(.linear(duration: 0.25), value: left)
+            }
+        } else {
+            PlacematBackground(band: myTint, bandWidth: isMyTurn ? 4.5 : 3, radius: 18)
+        }
+    }
+
     @ViewBuilder private var cardsView: some View {
         HStack(spacing: 6) {
             if let cards {
-                ForEach(cards, id: \.self) { card in
+                ForEach(Array(cards.enumerated()), id: \.element) { i, card in
+                    // Dealt from the deck up the table, each lying a little crooked on the mat.
                     HighlightedCard(card: card, size: Self.cardSize, isHighlighted: showsResult && highlight.contains(card),
                                     isDimmed: seat?.status == .folded
                                         || (showsResult && !highlight.isEmpty && !highlight.contains(card)))
-                        .transition(.asymmetric(insertion: .move(edge: .top).combined(with: .opacity), removal: .opacity))
+                        .rotationEffect(.degrees(i == 0 ? -3 : 2.5))
+                        .transition(.asymmetric(
+                            insertion: AnyTransition.laidDown(from: CGSize(width: 40, height: -150), tilt: -14,
+                                                              reduceMotion: reduceMotion)
+                                .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion)
+                                    .delay(reduceMotion ? 0 : Double(i) * 0.1)),
+                            removal: .opacity))
                 }
             } else if isBeingDealt {
                 if reduceMotion {
@@ -294,7 +328,7 @@ struct MyHandRow: View {
                         .transition(.opacity)
                 }
             } else {
-                ForEach(0..<2, id: \.self) { _ in CardSlotView(size: Self.cardSize) }
+                ForEach(0..<2, id: \.self) { _ in MatCardPlace(size: Self.cardSize) }
             }
         }
         .frame(width: Self.cardSize.width * 2 + 6, alignment: .leading)
@@ -340,13 +374,30 @@ struct MyHandRow: View {
         if seat.betThisRound > 0 { return "Bet \(seat.betThisRound)" }
         return seat.lastAction
     }
-
-    private var footnoteIsGood: Bool { showsResult && (seat?.won ?? 0) > 0 }
 }
 
-/// What I can do now, in a zone of fixed height so the table never moves:
+/// An empty place on my placemat where a hole card will lie: a faint pressed outline in the weave.
+struct MatCardPlace: View {
+    let size: CardSize
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous)
+            .fill(HoldEmLook.placematWeave.color.opacity(0.35))
+            .overlay {
+                RoundedRectangle(cornerRadius: size.cornerRadius, style: .continuous)
+                    .strokeBorder(HoldEmLook.placematWeave.mixed(with: KitchenPalette.contact, amount: 0.2).color.opacity(0.7),
+                                  style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+            }
+            .frame(width: size.width, height: size.height)
+            .accessibilityHidden(true)
+    }
+}
+
+/// What I can do now, in a zone of fixed height so the table never moves. It sits on the tablecloth, so any words
+/// written straight on it are in the table's fixed ink (the buttons are crockery and follow the shell):
 /// - my turn: one-tap quick raises (min, half pot, pot, all-in with a confirmation) above one-tap fold and
-///   check/call; the slider button swaps the quick raises for a slider and its own confirm button;
+///   check/call; the slider button swaps the quick raises for the stack slider (a stack pushed forward that grows
+///   as it goes) and its own confirm button;
 /// - someone else's turn while I'm in the hand: "Check/Fold" or "Check" chosen in advance (played on my turn);
 /// - between hands: the host's Deal button and the countdown; when sat out, "Sit back in".
 struct HoldEmActionBar: View {
@@ -487,13 +538,13 @@ struct HoldEmActionBar: View {
         VStack(spacing: 8) {
             Group {
                 if sizing && legal.canRaise {
-                    RaiseSlider(legal: legal, bigBlind: view.blinds.big, value: $raiseValue)
+                    StackSlider(legal: legal, bigBlind: view.blinds.big, value: $raiseValue)
                 } else if let amount = confirmingAllIn {
                     Text("Go all-in for \(amount)?")
                         .font(.headline)
                         .fontDesign(.rounded)
                         .monospacedDigit()
-                        .foregroundStyle(AppTheme.Ink.primary)
+                        .foregroundStyle(HoldEmLook.ink.color)
                         .frame(maxWidth: .infinity)
                 } else if legal.canRaise {
                     QuickRaiseRow(legal: legal, pot: view.pot, isSending: isSending, onRaise: quickRaise) {
@@ -504,7 +555,7 @@ struct HoldEmActionBar: View {
                     Text(legal.callIsAllIn ? "Calling puts you all-in" : "No raise possible: call or fold")
                         .font(.subheadline.weight(.semibold))
                         .fontDesign(.rounded)
-                        .foregroundStyle(AppTheme.Ink.secondary)
+                        .foregroundStyle(HoldEmLook.ink.color)
                         .frame(maxWidth: .infinity)
                 }
             }
@@ -654,7 +705,7 @@ struct HoldEmActionBar: View {
         }
         .font(.headline)
         .fontDesign(.rounded)
-        .foregroundStyle(AppTheme.Ink.secondary)
+        .foregroundStyle(HoldEmLook.ink.color)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -674,7 +725,7 @@ struct HoldEmActionBar: View {
                 Text(view.headline)
                     .font(.headline)
                     .fontDesign(.rounded)
-                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .foregroundStyle(HoldEmLook.ink.color)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -696,13 +747,13 @@ struct HoldEmActionBar: View {
                 Text(view.handNumber == 0 ? "Cards when the ring runs out" : "Next hand starting…")
                     .font(.headline)
                     .fontDesign(.rounded)
-                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .foregroundStyle(HoldEmLook.ink.color)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else if view.handNumber == 0 {
                 Text("\(context.name(view.hostID)) deals when everyone is ready")
                     .font(.headline)
                     .fontDesign(.rounded)
-                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .foregroundStyle(HoldEmLook.ink.color)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .frame(maxWidth: .infinity, alignment: .leading)

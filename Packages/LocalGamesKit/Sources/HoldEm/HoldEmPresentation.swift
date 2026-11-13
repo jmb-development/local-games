@@ -193,6 +193,18 @@ public enum HoldEmPresentation {
         }
     }
 
+    /// A seat's last action for its badge, without the amount (the amount lies with the stakes in front of the
+    /// seat): "Raise to 80" → "Raise", "All-in 480" → "All-in", "Call 20" → "Call". Blinds have no badge (the jar
+    /// lid says it); anything else stays as it is.
+    public static func shortAction(_ action: String?) -> String? {
+        guard let action else { return nil }
+        if action.hasPrefix("Small blind") || action.hasPrefix("Big blind") { return nil }
+        var words = action.split(separator: " ").map(String.init)
+        if words.count > 1, let last = words.last, Int(last) != nil { words.removeLast() }
+        if words.count > 1, words.last == "to" { words.removeLast() }
+        return words.joined(separator: " ")
+    }
+
     /// The cards that make up every winner's hand at a showdown (their hole cards and the board cards they use),
     /// for highlighting. Empty when nobody showed (everyone else folded).
     public static func winningCards(seats: [HoldEm.SeatView], board: [Card]) -> Set<Card> {
@@ -242,25 +254,44 @@ public enum HoldEmPresentation {
         }
     }
 
-    /// Where everything sits on the felt. Opponents sit in one gentle arc along the top (clockwise from my left);
-    /// my own seat is not drawn on the felt (it is the hand row under the table), so the board and pot get the
-    /// rest of the height and no seat can ever cover a community card.
+    /// Where everything sits on the kitchen table. Opponents' placemats sit in one gentle arc along the far edge
+    /// (clockwise from my left), each with its bet in a lane under it; the chopping board with the community cards
+    /// sits in the middle with the pot row under it (the deck on its side, the pot bowl, its label and the
+    /// side-pot saucers); my bet has a lane along the near edge. My own placemat is not drawn here (it is the hand
+    /// row under the table), so no seat can ever cover a community card.
+    ///
+    /// The sums, for the largest table (six seats, five opponents):
+    ///
+    /// iPhone SE, 375 x 667 pt: the table gets about 363 x 250 (667 - 20 status bar - 44 navigation bar - 122
+    /// header - 227 hand row and actions - 6 padding; 375 - 2 x 6 wide).
+    ///   Seats: badge 10 + 2, placemats 82 tall -> bottom at 94. Bet lane 22 -> 116. My bet lane 228...250.
+    ///   Board and pot row share 116...228 = 112: board 1.4w + 14, gap 4, pot row 38 -> w = (112 - 56) / 1.4 = 40.
+    ///   By width: (363 - 24 margin - 22 board padding - 16 card gaps) / 5 = 60, so 40 pt cards. The board is
+    ///   238 x 70 (116...186), the pot row 190...228, my bet 228...250. Placemats are (363 - 8) / 5 - 4 = 67 wide.
+    ///
+    /// iPhone 15/16, 393 x 852 pt: the table gets about 381 x 360 (852 - 59 - 44 - 122 - 227 - 34 home bar - 6).
+    ///   Outer placemats drop min(20, (360 - 280) x 0.3) = 20 -> seats bottom 114, bets 114...136.
+    ///   Room 136...338 = 202; by width (381 - 62) / 5 = 63.8, by height (202 - 56) / 1.4 = 104 -> 63 pt cards.
+    ///   Board 353 x 102; the 58 pt to spare gives a 21 pt gap over the pot row and 20 pt above and below.
+    ///   Placemats are (381 - 8) / 5 - 4 = 70.6 wide.
     public struct TableLayout: Hashable, Sendable {
-        /// Width and height of an opponent's seat.
+        /// Width and height of an opponent's placemat.
         public var seatWidth: Double
         public var seatHeight: Double
         /// Centre of each seat, by index into the seats; nil for my own seat.
         public var seatCenters: [Point?]
-        /// Where each seat's bet (and winnings) sits; mine is just above the bottom edge.
+        /// Where each seat's bet (and winnings) sits; mine is in the lane along the near edge.
         public var betPoints: [Point]
-        /// Centre of the board (the five card slots with the pot underneath).
+        /// Centre of the chopping board that holds the five community cards.
         public var boardCenter: Point
         /// Width of one community card.
         public var boardCardWidth: Double
-        /// Top of the felt (the seats sit on its rim).
-        public var feltTop: Double
-        /// All the room between the opponents' bets and my bet lane (the board sits in the middle of it). The
-        /// table-settings card uses it before the first hand.
+        /// Centre of the pot bowl (the pot row under the board: deck, bowl, label and side-pot saucers).
+        public var potCenter: Point
+        /// Centre of the deck, lying on its side at the left of the bowl. Cards are dealt from here.
+        public var deckCenter: Point
+        /// All the room between the opponents' bets and the pot row. The table settings card lies here before
+        /// the first hand.
         public var boardArea: Box
 
         /// The area a seat may draw in, including its action badge above the top edge.
@@ -271,27 +302,54 @@ public enum HoldEmPresentation {
             return box
         }
 
-        /// The board's five cards and the pot pill under them.
+        /// The chopping board with the five cards on it.
         public var boardBox: Box {
-            Box(center: boardCenter, width: boardCardWidth * 5 + HoldEmPresentation.boardCardSpacing * 4,
+            Box(center: boardCenter, width: HoldEmPresentation.boardWidth(cardWidth: boardCardWidth),
                 height: HoldEmPresentation.boardHeight(cardWidth: boardCardWidth))
+        }
+
+        /// The pot row's band, the table's full width (the label and saucers grow to the right of the bowl).
+        public func potRowBox(width: Double) -> Box {
+            Box(center: Point(x: width / 2, y: potCenter.y), width: width, height: HoldEmPresentation.potRowHeight)
+        }
+
+        /// Centre of community card `index` (0...4) on the board.
+        public func boardCardCenter(_ index: Int) -> Point {
+            let board = boardBox
+            return Point(x: board.minX + HoldEmPresentation.boardPadLeading + boardCardWidth / 2
+                            + Double(index) * (boardCardWidth + HoldEmPresentation.boardCardSpacing),
+                         y: board.minY + HoldEmPresentation.boardPadTop + (boardCardWidth * 1.4).rounded() / 2)
         }
     }
 
-    /// Height of an opponent's seat (avatar or cards, name, chips).
-    public static let seatHeight = 92.0
+    /// Height of an opponent's placemat (avatar or cards, name, stack).
+    public static let seatHeight = 82.0
     /// Room above a seat for its action badge ("Raise 80", the hand name at a showdown, "thinking").
     public static let seatBadgeAllowance = 10.0
-    /// Height kept for the bet chips between the seats and the board, and between the board and the bottom edge.
-    public static let chipLane = 26.0
-    /// Height of the pot pill under the board, and the gap above it.
-    public static let potHeight = 30.0
-    public static let boardGap = 8.0
+    /// Height kept for the bet chips under the seats, and for my bet along the near edge.
+    public static let chipLane = 22.0
+    /// Height of the pot row (deck, bowl, label, saucers) and its smallest gap under the board.
+    public static let potRowHeight = 38.0
+    public static let potGap = 4.0
+    /// Width of the pot bowl, and of the deck lying on its side.
+    public static let bowlWidth = 62.0
+    public static let deckWidth = 42.0
+    /// Gap between community cards, and the chopping board's border round them (the trailing end is wider: it has
+    /// the hanging hole; the bottom includes the board's front edge).
     public static let boardCardSpacing = 4.0
+    public static let boardPadLeading = 8.0
+    public static let boardPadTrailing = 14.0
+    public static let boardPadTop = 6.0
+    public static let boardPadBottom = 8.0
 
-    /// Height of the board (cards, gap, pot) for a card width.
+    /// Width of the chopping board for a card width.
+    public static func boardWidth(cardWidth: Double) -> Double {
+        cardWidth * 5 + boardCardSpacing * 4 + boardPadLeading + boardPadTrailing
+    }
+
+    /// Height of the chopping board for a card width.
     public static func boardHeight(cardWidth: Double) -> Double {
-        (cardWidth * 1.4).rounded() + boardGap + potHeight
+        (cardWidth * 1.4).rounded() + boardPadTop + boardPadBottom
     }
 
     /// Lays out a table of `count` seats in `width` × `height` points, with `anchor` (my seat) under the table.
@@ -304,7 +362,7 @@ public enum HoldEmPresentation {
         let margin = 4.0
         let slot = (width - 2 * margin) / Double(max(others.count, 1))
         let seatWidth = min(84, max(54, slot - 4))
-        // The outer seats sit a little lower, like around a real table, when there is height to spare.
+        // The outer seats sit a little lower, like chairs round a real table, when there is height to spare.
         let drop = others.count >= 3 ? min(20, max(0, (height - 280) * 0.3)) : 0
         var centers = [Point?](repeating: nil, count: count)
         let top = seatBadgeAllowance + 2
@@ -312,38 +370,103 @@ public enum HoldEmPresentation {
             let t = others.count == 1 ? 0 : Double(k) / Double(others.count - 1) * 2 - 1
             centers[seat] = Point(x: margin + slot * (Double(k) + 0.5), y: top + seatHeight / 2 + drop * t * t)
         }
-        // The board fills what is left between the bets under the seats and my bet lane at the bottom.
+        // The board and the pot row fill what is left between the bets under the seats and my bet lane.
         let seatsBottom = others.isEmpty ? 0 : top + seatHeight + drop
-        let boardTop = seatsBottom + chipLane
-        let boardBottom = height - chipLane
-        let available = max(0, boardBottom - boardTop)
-        let byWidth = (width - 32 - boardCardSpacing * 4) / 5
-        let byHeight = (available - boardGap - potHeight) / 1.4
-        let cardWidth = max(26, min(64, byWidth, byHeight))
-        let boardCenter = Point(x: width / 2, y: boardTop + max(available, boardHeight(cardWidth: cardWidth)) / 2)
+        let regionTop = seatsBottom + chipLane
+        let regionBottom = height - chipLane
+        let region = max(0, regionBottom - regionTop)
+        let byWidth = (width - 24 - boardPadLeading - boardPadTrailing - boardCardSpacing * 4) / 5
+        let byHeight = (region - potGap - potRowHeight - boardPadTop - boardPadBottom) / 1.4
+        let cardWidth = max(26, min(64, byWidth, byHeight)).rounded(.down)
+        let boardH = boardHeight(cardWidth: cardWidth)
+        // Room to spare: a little more air over the pot row, the rest split above and below.
+        let extra = max(0, region - boardH - potGap - potRowHeight)
+        let gap = potGap + min(extra * 0.3, 20)
+        let topPad = max(0, (extra - (gap - potGap)) / 2)
+        let boardCenter = Point(x: width / 2, y: regionTop + topPad + boardH / 2)
+        let potCenter = Point(x: width / 2, y: boardCenter.y + boardH / 2 + gap + potRowHeight / 2)
+        let deckCenter = Point(x: width / 2 - bowlWidth / 2 - 10 - deckWidth / 2, y: potCenter.y)
         var bets = [Point](repeating: Point(x: width / 2, y: height - chipLane / 2), count: count)
         for (i, c) in centers.enumerated() {
             guard let c else { continue }
             bets[i] = Point(x: c.x + (boardCenter.x - c.x) * 0.15, y: c.y + seatHeight / 2 + chipLane / 2)
         }
-        let areaHeight = max(available, boardHeight(cardWidth: cardWidth))
+        let areaTop = regionTop, areaBottom = potCenter.y - potRowHeight / 2 - potGap
+        let area = Box(center: Point(x: width / 2, y: (areaTop + areaBottom) / 2), width: max(0, width - 24),
+                       height: max(0, areaBottom - areaTop))
         return TableLayout(seatWidth: seatWidth, seatHeight: seatHeight, seatCenters: centers, betPoints: bets,
-                           boardCenter: boardCenter, boardCardWidth: cardWidth,
-                           feltTop: others.isEmpty ? 4 : top + seatHeight * 0.45,
-                           boardArea: Box(center: boardCenter, width: max(0, width - 24), height: areaHeight))
+                           boardCenter: boardCenter, boardCardWidth: cardWidth, potCenter: potCenter,
+                           deckCenter: deckCenter, boardArea: area)
     }
 
-    // MARK: Chips
+    // MARK: Stakes (the chips)
 
-    /// Chip values, largest first. Each has its own glaze on the table (`HoldEmLook.chipGlaze`).
-    public static let chipValues = [1000, 100, 25, 5, 1]
+    /// The kitchen things played for, one per chip value, told apart by colour and by shape or marking, never by
+    /// colour alone: a cream sewing button (four holes), a blue bottle cap (crimped edge), a round biscuit (pricked
+    /// holes, thicker) and a square of chocolate (square, scored).
+    public enum Stake: Int, CaseIterable, Sendable {
+        case button = 5
+        case cap = 25
+        case biscuit = 100
+        case chocolate = 500
 
-    /// The chips drawn for `amount`, bottom to top: the stack grows with the amount (1 chip under 16, up to
-    /// 5 from about 1,000), and each chip takes the value of the next coin in the amount's change, largest at the
-    /// bottom, so bigger amounts show the more valuable glazes. Empty for nothing.
+        /// The stake for a chip value.
+        public init(value: Int) {
+            switch value {
+            case 500...: self = .chocolate
+            case 100...: self = .biscuit
+            case 25...: self = .cap
+            default: self = .button
+            }
+        }
+
+        /// What is drawn on a stake besides its colour.
+        public enum Marking: Sendable, CaseIterable { case fourHoles, crimpedEdge, prickedHoles, scoredSquare }
+
+        /// What is drawn on its face (the cue that is not colour).
+        public var marking: Marking {
+            switch self {
+            case .button: return .fourHoles
+            case .cap: return .crimpedEdge
+            case .biscuit: return .prickedHoles
+            case .chocolate: return .scoredSquare
+            }
+        }
+
+        /// Square pieces stack as rounded squares, the rest as discs.
+        public var isSquare: Bool { self == .chocolate }
+
+        /// Thickness as a share of the width: the biscuit and chocolate are fatter than a button or a cap.
+        public var thickness: Double {
+            switch self {
+            case .button: return 0.13
+            case .cap: return 0.16
+            case .biscuit, .chocolate: return 0.21
+            }
+        }
+    }
+
+    /// Chip values, largest first. Each is its own stake on the table (`Stake`).
+    public static let chipValues = Stake.allCases.map(\.rawValue).sorted(by: >)
+
+    /// The chips drawn for `amount`, bottom to top: the stack grows with the amount (1 piece under 16, up to
+    /// 5 from about 1,000), and each piece takes the value of the next coin in the amount's change, largest at the
+    /// bottom, so bigger amounts show the more valuable stakes. Empty for nothing.
     public static func chipStack(_ amount: Int) -> [Int] {
         guard amount > 0 else { return [] }
         let count = min(5, max(1, Int((log(Double(amount)) / log(4)).rounded(.down))))
+        return change(amount, pieces: count)
+    }
+
+    /// The stack on the raise slider's thumb: it grows from one piece at the minimum to six at all-in as the slider
+    /// is pushed, in the stakes of `amount`.
+    public static func sliderStack(amount: Int, fraction: Double) -> [Int] {
+        let f = fraction.isFinite ? min(max(fraction, 0), 1) : 0
+        return change(max(amount, 1), pieces: 1 + Int((f * 5).rounded()))
+    }
+
+    /// The first `pieces` coins of `amount`'s change, largest first (repeating the smallest when short).
+    static func change(_ amount: Int, pieces: Int) -> [Int] {
         var change: [Int] = []
         var left = amount
         for value in chipValues {
@@ -352,8 +475,21 @@ public enum HoldEmPresentation {
                 left -= value
             }
         }
-        if change.isEmpty { change = [1] }
-        return (0..<count).map { change[min($0, change.count - 1)] }
+        if change.isEmpty { change = [chipValues.last ?? 5] }
+        return (0..<max(1, pieces)).map { change[min($0, change.count - 1)] }
+    }
+
+    /// How many stakes lie in the pot bowl for `amount` already collected: none when empty, then one more piece
+    /// each time the pot grows by about 60%, up to 18 (a full bowl) from about 20,000.
+    public static func potFill(_ amount: Int) -> Int {
+        guard amount > 0 else { return 0 }
+        let n = (log(max(1, Double(amount) / 5)) / log(1.6)).rounded()
+        return min(18, max(1, Int(n)))
+    }
+
+    /// Chips already in the pot, not counting the bets still in front of the players this round.
+    public static func collected(pot: Int, seats: [HoldEm.SeatView]) -> Int {
+        max(0, pot - seats.reduce(0) { $0 + $1.betThisRound })
     }
 
     /// The verification badge for a hand: text, SF Symbol and whether it is good news.
