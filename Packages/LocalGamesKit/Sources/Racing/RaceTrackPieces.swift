@@ -214,9 +214,10 @@ enum RaceTrackPieces {
 
     // MARK: Start gantry
 
-    /// The start gantry: two pillars outside the rails, a cream beam across the whole track with a chequered
-    /// banner facing the grid, and three lamps hanging under it that light red one by one through the countdown
-    /// and all green at the start.
+    /// The start gantry: two posts outside the rails with a thin cream ribbon strung between them, chequered on
+    /// the side facing the grid, and three lamps hanging under it that light red one by one through the countdown
+    /// and all green at the start. The ribbon's height is `RaceFraming.ribbonBottom`/`ribbonTop`, chosen so the
+    /// grid shot shows it under the HUD cards and above the numeral.
     struct Gantry {
         let entity: Entity
         /// Each lamp's dark, red and green faces (one is switched on at a time).
@@ -232,30 +233,41 @@ enum RaceTrackPieces {
         root.orientation = Race3DScene.rotation(heading: pose.heading)
         let wall = Float(RaceTrackShape.railInner(halfWidth: track.halfWidth))
         let reach = wall + 14
-        let beamY: Float = 50
+        let ribbonBottom = Float(RaceFraming.ribbonBottom), ribbonTop = Float(RaceFraming.ribbonTop)
+        let ribbonMid = (ribbonBottom + ribbonTop) / 2
+        let ribbonDepth = Float(RaceFraming.ribbonDepth)
+        let postTop = ribbonTop + 2.5
+        // The lamp pod hangs just under the ribbon's middle.
+        let podY = ribbonBottom - 4.2
 
         var b = RaceBatch()
         b.add("pillar", KitchenMaterial.toyPaint(RaceLook.softened(theme.barrier, amount: 0.18))) { g in
             for side in [Float(-1), 1] {
-                g.box([9, beamY, 9], corner: 2.5, place: RaceGeometry.Place(at: [0, beamY / 2, side * reach]))
+                g.box([6, postTop, 6], corner: 2, place: RaceGeometry.Place(at: [0, postTop / 2, side * reach]))
+                g.sphere(radius: 4.2, segments: 14, rings: 8,
+                         place: RaceGeometry.Place(at: [0, postTop + 2, side * reach]))
             }
         }
         b.add("foot", KitchenMaterial.toyPaintDeep(RaceLook.softened(theme.barrier, amount: 0.05))) { g in
             for side in [Float(-1), 1] {
-                g.box([16, 3, 16], corner: 1.2, place: RaceGeometry.Place(at: [0, 1.5, side * reach]))
+                g.box([14, 3, 14], corner: 1.2, place: RaceGeometry.Place(at: [0, 1.5, side * reach]))
             }
         }
+        // The ribbon itself: a thin cream strip from post to post, its chequered face toward the grid.
         b.add("beam", KitchenMaterial.enamel(tint: KitchenPalette.chalk)) { g in
-            g.box([8, 9, 2 * reach + 9], corner: 2, place: RaceGeometry.Place(at: [0, beamY, 0]))
+            g.box([ribbonDepth, ribbonTop - ribbonBottom, 2 * reach], corner: 0.4,
+                  place: RaceGeometry.Place(at: [0, ribbonMid, 0]))
         }
         b.add("pod", KitchenMaterial.rubber) { g in
-            g.box([4, 8, 25], corner: 1.6, place: RaceGeometry.Place(at: [-1, beamY - 9, 0]))
+            g.box([4, 8, 25], corner: 1.6, place: RaceGeometry.Place(at: [0, podY, 0]))
         }
-        // The chequered banner on the beam's face toward the grid (-x): two rows of squares.
-        let square: Float = 3.2
-        let columns = Int((2 * (reach - 8) / square).rounded(.down))
+        // The chequers on the ribbon's face toward the grid (-x): two rows of small squares inside a cream edge.
+        let edge: Float = 0.4
+        let square: Float = (ribbonTop - ribbonBottom - 2 * edge) / 2
+        let columns = Int((2 * (reach - 6) / square).rounded(.down))
         let start = -Float(columns) * square / 2
-        let faceX: Float = -4.05
+        let faceX: Float = -ribbonDepth / 2 - 0.05
+        let beamY = ribbonBottom + edge + square
         let unlitDark = KitchenMaterial.unlit(KitchenPalette.rubber), unlitLight = KitchenMaterial.unlit(KitchenPalette.chalk)
         for (key, material, parity) in [("chequerDark", unlitDark, 0), ("chequerLight", unlitLight, 1)] {
             b.add(key, material) { g in
@@ -280,7 +292,7 @@ enum RaceTrackPieces {
         for z in [Float(-7.5), 0, 7.5] {
             let faces = [dim, red, green].map { material -> Entity in
                 let e = ModelEntity(mesh: disc, materials: [material])
-                e.position = [-3.1, beamY - 9, z]
+                e.position = [-2.1, podY, z]
                 e.orientation = faceOut
                 root.addChild(e)
                 return e

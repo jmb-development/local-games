@@ -296,9 +296,11 @@ struct RaceSetupView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .contentMargins(.top, AppTheme.Spacing.s, for: .scrollContent)
-            // Room to scroll the last row clear of the fade, and of the home indicator where the card reaches it
-            // (852: 24 + (21 - 8) + 4 = 41; 667: 28).
-            .contentMargins(.bottom, Self.garageFade + max(0, bottomInset - AppTheme.Spacing.xs) + AppTheme.Spacing.xxs,
+            // Room to scroll the last row (the Steering choice, or the karts on the grid under it) fully clear of
+            // the fade, and of the home indicator where the card reaches it, with 16 of air under it
+            // (852: 24 + (21 - 8) + 16 = 53; 667: 40). Even if the scroll's frame ran on the 8 past the card's
+            // bottom edge, the last row would end 53 - 8 = 45 above that edge and the fade start 24 - 8 = 16 above it.
+            .contentMargins(.bottom, Self.garageFade + max(0, bottomInset - AppTheme.Spacing.xs) + AppTheme.Spacing.m,
                             for: .scrollContent)
             .ignoresSafeArea(.container, edges: .bottom)
             .mask { Self.bottomFadeMask(Self.garageFade) }

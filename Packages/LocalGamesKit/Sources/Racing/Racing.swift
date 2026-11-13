@@ -472,9 +472,9 @@ public enum Racing: GameDefinition {
     public static let info = GameInfo(
         id: "racing",
         title: "Racing",
-        tagline: "Kart round giant kitchen tables — race one track or a whole cup!",
+        tagline: "Kart round giant kitchen tables — race one track or a whole cup",
         rules: """
-        Everyone races little karts round the same track — a breakfast table, a toy box, a bubble bath and lots more. Finish 3 laps before anyone else to win! Playing on your own? It's a time trial — try to beat your best time.
+        Everyone races little karts round the same track — a breakfast table, a toy box, a bubble bath and lots more. Finish 3 laps before anyone else to win. Playing on your own? It's a time trial — try to beat your best time.
 
         First, pick what to race. Tap a Cup for four races in a row: every finish scores points (10 for 1st, then 7, 5, 3, 2 and 1) and the most points after the last race wins the cup. Or tap Single race and pick a track, or Surprise me. Everyone taps their favourite and the most votes wins; tap another card to change your mind. The race starts as soon as everyone has picked.
 
@@ -482,13 +482,13 @@ public enum Racing: GameDefinition {
 
         Turn your phone sideways to race. Your kart drives forward by itself. Pick how you steer in the Garage. Simple: hold the left half of the screen to steer left and the right half to steer right. Hold both halves to brake (keep holding to back up). Already steering? Add your other thumb to drift. Your item button sits at the bottom in the middle. Buttons: your left thumb steers with the two arrows, and your right thumb has Drift, Brake and your item; you can also switch on tilt steering. The little map in the corner shows where everyone is.
 
-        Wait for 3-2-1-GO! Hold Brake (or both halves) during the countdown and let go right at GO for a rocket start. Stay on the road: off it your kart slows right down.
+        Wait for 3, 2, 1, Go. Hold Brake (or both halves) during the countdown and let go right at GO for a rocket start. Stay on the road: off it your kart slows right down.
 
-        Fast karts can't turn quite as sharply, so ease off or drift through the tightest bends. To drift, hold Drift as you turn (or, steering with Simple, put your other thumb down while you turn): your kart slides round the bend with sparks flying from its wheels. While you slide, steer into the bend to turn tighter or away to go wider. The longer you slide, the bigger the sparks — blue, then orange, then purple. Let go of Drift to zoom off with a boost! Driving over a glowing arrow pad gives you a boost too.
+        Fast karts can't turn quite as sharply, so ease off or drift through the tightest bends. To drift, hold Drift as you turn (or, steering with Simple, put your other thumb down while you turn): your kart slides round the bend with sparks flying from its wheels. While you slide, steer into the bend to turn tighter or away to go wider. The longer you slide, the bigger the sparks — blue, then orange, then purple. Let go of Drift to zoom off with a boost. Driving over a glowing arrow pad gives you a boost too.
 
-        The tracks are covered in kitchen stuff. Drive off the end of a giant spoon fast and you fly — you can't steer in the air, so line up first, and land on the road for a little boost. Butter slicks make you zoom but slide. Steaks are chewy and slow you down, so go round them or jump them. Bump a meatball and you bounce off. Some tracks climb right over a giant loaf of bread!
+        The tracks are covered in kitchen stuff. Drive off the end of a giant spoon fast and you fly — you can't steer in the air, so line up first, and land on the road for a little boost. Butter slicks make you zoom but slide. Steaks are chewy and slow you down, so go round them or jump them. Bump a meatball and you bounce off. Some tracks climb right over a giant loaf of bread.
 
-        Drive through a gift-wrapped sugar cube to get an item, then tap the item button to use it. Pepper Puff is a quick boost. Jelly Shield blocks the next hit. Marble Drop leaves a marble behind you. Cork Shot fires at the kart ahead. Syrup Storm slows down whoever is in front. Toaster Rocket is a huge boost nothing can stop. Karts near the back get the best items!
+        Drive through a gift-wrapped sugar cube to get an item, then tap the item button to use it. Pepper Puff is a quick boost. Jelly Shield blocks the next hit. Marble Drop leaves a marble behind you. Cork Shot fires at the kart ahead. Syrup Storm slows down whoever is in front. Toaster Rocket is a huge boost nothing can stop. Karts near the back get the best items.
 
         Karts bump like bumper cars: the faster one wins, and boosting or shielded karts push hardest. Get hit by an item and you spin for a moment — then off you go again.
 
@@ -771,12 +771,12 @@ public enum Racing: GameDefinition {
         let winner = name(first.id, in: state)
         if state.startedWith == 1 {
             if let t = first.finishTime { return "Time trial: \(RaceFormat.time(t))" }
-            return first.hasLeft ? "Race abandoned" : "Time's up!"
+            return first.hasLeft ? "Race abandoned" : "Time's up"
         }
         if first.hasLeft && first.finishTime == nil { return "Race abandoned" }
         if state.endedByDepartures && first.finishTime == nil { return "\(winner) wins — everyone else left" }
         // Nobody crossed the line in time (the 10-minute safety net): the leader takes it.
         if first.finishTime == nil { return "Time's up — \(winner) was leading" }
-        return "\(winner) wins!"
+        return "\(winner) wins"
     }
 }

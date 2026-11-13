@@ -247,6 +247,25 @@ public enum RaceFraming {
     /// Seconds after Go that the grid shot takes to ease into the chase camera.
     public static let handOff: Double = 1.2
 
+    // MARK: Start gantry
+
+    /// The start gantry's chequered ribbon, strung between two posts across the start line: its bottom and top
+    /// edges above the road (the gantry stands on the road's base, `RaceTrackShape.deckTop` under the deck the
+    /// camera heights are measured from), and its thickness along the road.
+    ///
+    /// Why here: the grid shot's eye is 48.4 above the road base, and anything at that height sits on one line
+    /// across the screen however far away it is. The old banner on a thick beam (45.5 to 54.5) ran across the
+    /// whole screen from about 50 to 80 pt down on an 852 x 393 phone, straight behind the HUD cards (they end
+    /// about 56 pt down). A thin ribbon from 46.8 to 50.6 lands 62 to 78 pt down on the 852 screen and 82 to 95 pt
+    /// on the 667 x 375 one, for every grid slot from pole (26 behind the line) to sixth (111 behind): under the
+    /// HUD cards and well above the countdown numeral (its digits start about 126 pt down). It cannot go below the
+    /// camera: the camera passes the gantry after Go at 40.7 (a normal start) to 44.7 (a rocket start from pole,
+    /// part way through the hand-off), so the ribbon's bottom keeps 2 clear of that. Unit-tested in
+    /// `RaceSceneryTests`.
+    public static let ribbonBottom: Double = 46.8
+    public static let ribbonTop: Double = 50.6
+    public static let ribbonDepth: Double = 1.2
+
     /// How far the camera has moved from the grid shot (0) to the chase camera (1).
     public static func chaseBlend(countingDown: Bool, raceTime: Double) -> Double {
         guard !countingDown else { return 0 }

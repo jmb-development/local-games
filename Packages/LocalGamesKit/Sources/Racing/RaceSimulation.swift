@@ -214,10 +214,10 @@ enum RaceSimulation {
             s.phase = .finished
         } else if let closing = s.closingAt, s.raceSteps >= closing {
             s.phase = .finished
-            effects.append(.announce("Time's up!"))
+            effects.append(.announce("Time's up"))
         } else if s.raceSteps >= Racing.maxRaceSteps {
             s.phase = .finished
-            effects.append(.announce("Time's up!"))
+            effects.append(.announce("Time's up"))
         }
     }
 }

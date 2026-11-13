@@ -136,6 +136,49 @@ final class RaceSceneryTests: XCTestCase {
         XCTAssertGreaterThan(chase.map(\.y).max() ?? 0, screens[1].height - screens[1].bottom - 8 - 30)
     }
 
+    func testTheStartRibbonSitsUnderTheHUDCardsAndAboveTheNumeralFromEveryGridSlot() {
+        let rig = RaceFraming.gridWide
+        for v in screens {
+            for slot in 0..<6 {
+                // My kart's distance behind the line (`RaceGrid.pose`), and the ribbon's grid-facing side.
+                let row = Double(slot / 2), right = slot % 2 == 1
+                let behind = RaceGrid.firstRow + row * RaceGrid.rowSpacing + (right ? RaceGrid.rowSpacing / 2 : 0)
+                let x = behind - RaceFraming.ribbonDepth / 2
+                func y(_ h: Double) -> Double {
+                    RaceFraming.project((x, h - RaceTrackShape.deckTop, 0), eye: (-rig.back, rig.height, 0),
+                                        target: (rig.lookAhead, 4, 0), fov: rig.fov, width: v.width,
+                                        height: v.height)?.y ?? -1
+                }
+                let top = y(RaceFraming.ribbonTop), bottom = y(RaceFraming.ribbonBottom)
+                // Under the HUD cards (they end about 56 pt down) and over the numeral's digits (from 126 pt).
+                XCTAssertGreaterThan(top, 60, "\(v.width) slot \(slot)")
+                XCTAssertLessThan(bottom, 110, "\(v.width) slot \(slot)")
+            }
+        }
+        // Above the camera as it passes after Go: at most 44.7 over the road base (a rocket start from pole while
+        // the grid shot is still easing down), so the camera never goes through the ribbon.
+        XCTAssertGreaterThanOrEqual(RaceFraming.ribbonBottom - 2, 44.7)
+        XCTAssertGreaterThan(RaceFraming.ribbonBottom, RaceFraming.chaseWide.height + RaceTrackShape.deckTop + 4)
+    }
+
+    func testTheCountdownShowsThreeTwoOneWithTheTrackLabelOverTheThreeOnly() {
+        // Three seconds, three numerals: the first second is "3" (it used to be the track card instead).
+        XCTAssertEqual(Double(Racing.countdownSteps) * Racing.dt, 3, accuracy: 1e-9)
+        XCTAssertEqual(RaceFormat.countdownNumeral(remaining: 3), 3)
+        XCTAssertEqual(RaceFormat.countdownNumeral(remaining: 2.01), 3)
+        XCTAssertEqual(RaceFormat.countdownNumeral(remaining: 2), 2)
+        XCTAssertEqual(RaceFormat.countdownNumeral(remaining: 1.5), 2)
+        XCTAssertEqual(RaceFormat.countdownNumeral(remaining: 0.2), 1)
+        XCTAssertEqual(RaceFormat.countdownNumeral(remaining: 0), 1)
+        XCTAssertTrue(RaceFormat.showsTrackLabel(remaining: 2.5))
+        XCTAssertFalse(RaceFormat.showsTrackLabel(remaining: 1.5))
+        XCTAssertFalse(RaceFormat.showsTrackLabel(remaining: 0.5))
+        XCTAssertEqual(RaceFormat.trackLabel(name: "Toy Box Hairpins", difficulty: "Medium"),
+                       "Toy Box Hairpins · Medium track")
+        XCTAssertEqual(RaceFormat.trackLabel(name: "Toy Box Hairpins", difficulty: "Medium", cupRace: 1, cupRaces: 4),
+                       "Toy Box Hairpins · Race 2 of 4")
+    }
+
     func testTheGridShotEasesIntoTheChaseCameraAfterGo() {
         XCTAssertEqual(RaceFraming.rig(wide: true, countingDown: true, raceTime: 0), RaceFraming.gridWide)
         XCTAssertEqual(RaceFraming.rig(wide: true, countingDown: false, raceTime: RaceFraming.handOff),

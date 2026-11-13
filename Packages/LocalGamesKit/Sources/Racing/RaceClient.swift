@@ -287,7 +287,7 @@ public enum RaceHint: String, Sendable, Hashable {
 
     public var text: String {
         switch self {
-        case .wrongWay: return "Wrong way! Turn around"
+        case .wrongWay: return "Wrong way. Turn around"
         case .offRoadSteerLeft: return "Steer left to get back on the road"
         case .offRoadSteerRight: return "Steer right to get back on the road"
         }
