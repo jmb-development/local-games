@@ -3,21 +3,27 @@ import GameCore
 import RealtimeKit
 
 /// **Spoon Ball**: baseball on the kitchen table. The bat is a wooden spoon, the ball a cherry tomato, the bases
-/// bottle caps and the pitcher's mound a cookie, on a placemat diamond with a fence of mugs.
+/// saucers and the pitcher's mound a cookie, on a placemat diamond with a fence of mugs.
 ///
 /// Two teams (seats alternate: Tomatoes are seats 0 and 2, Basils seats 1 and 3) take turns at bat for
-/// `innings` innings. One pitch at a time:
-/// 1. **Aim** (`Phase.aim`): the pitcher picks a pitch, places a target and holds the wind-up gauge, letting go in
-///    its band; the client sends `.pitch(Aim)` with the needle's position. The host grades it (Perfect, Good,
-///    hanging, wild), drifts the target by the miss (its RNG) and releases.
+/// `innings` innings. One pitch at a time, and every part of it is one thumb and one moment:
+/// 1. **Aim** (`Phase.aim`): the pitcher picks a pitch, presses the zone pad where it should go (the wind-up
+///    needle climbs while the thumb is down) and lets go in the gauge's band; the client sends `.pitch(Aim)` with
+///    the needle's position. The host grades it (Perfect, Good, hanging, wild), drifts the target by the miss
+///    (its RNG) and releases.
 /// 2. **Pitch** (`Phase.pitch`): every phone animates the same deterministic flight (`PitchRecord`) from when the
-///    view arrived. The **batter's phone judges contact** against its own touch timing (latency-free on a call) and
-///    sends `.swing(Swing)` with the raw inputs: seconds since the pitch arrived, the spoon ring's spot and power. The host
-///    checks the timing is possible (not ahead of what it has simulated, not stale), recomputes the same contact
-///    with `contact(pitch:swing:)` and resolves the play. A batter who lets it go sends `.take`; the host also
-///    times out a silent batter.
-/// 3. **Play** (`Phase.play`): the result (`HitRecord` or a call) is shown for a moment (the ball-in-play
-///    animation is computed on each phone from the record), then the next pitch or batter.
+///    view arrived, with a ring closing on the plate as the ball comes in. The batter taps once: the **batter's
+///    phone judges contact** against its own touch timing (latency-free on a call) and sends `.swing(Swing)` with
+///    the seconds since the pitch arrived. Contact is graded by timing alone (Perfect, Good, Early, Late); a
+///    pitch far outside the zone cannot be reached. The host checks the timing is possible (not ahead of what it
+///    has simulated, not stale), recomputes the same contact with `contact(pitch:swing:)` and resolves the play.
+///    A batter who lets it go sends `.take`; the host also times out a silent batter.
+/// 3. **Play** (`Phase.play`): a ball a fielder can get to is a **fielding chance** (`FieldChance`): a ring closes
+///    on the spot where the ball reaches the glove, and any fielding-team player taps once (`.field`), judged on
+///    their own phone like a swing. In time it is caught (or fielded and thrown out); otherwise it drops or gets
+///    through for a hit. The host waits for the tap until the window has closed (plus `fieldGrace` for the
+///    call's lag), then settles the play into a `HitRecord`; the animation keeps running from the same start, so
+///    nothing jumps. Clean hits and home runs need no tap.
 /// 4. **Switch sides** after 3 outs or `runLimit` runs in a half-inning.
 ///
 /// Real-time host (30 Hz ticks for timers and bots), but the view changes only at events, so it is sent reliably
@@ -44,18 +50,21 @@ public enum Baseball: GameDefinition {
     public static let runLimit = 5
 
     /// Seconds the pitcher has to aim before a gentle pitch is thrown for them.
-    public static let aimSeconds: Double = 20
+    public static let aimSeconds: Double = 12
     /// The pitcher's wind-up before the release (every phone shows it).
     public static let windup: Double = 0.8
     /// After the ball reaches the plate the host waits this long for a swing or take before calling a take.
-    public static let takeGrace: Double = 1.6
+    public static let takeGrace: Double = 1.0
     /// A swing may claim up to this much more time than the host has simulated (tick rounding, clock jitter).
     public static let timingTolerance: Double = 0.12
     /// A swing claiming a moment more than this long before it reached the host is too stale to count.
     public static let maxSwingLag: Double = 1.5
     /// How long a ball/strike call stays up, and the side-switch card.
-    public static let callSeconds: Double = 1.4
-    public static let switchSidesSeconds: Double = 2.8
+    public static let callSeconds: Double = 1.1
+    public static let switchSidesSeconds: Double = 2.4
+    /// After a fielding chance's window closes the host waits this much longer for the tap (it left the fielder's
+    /// phone in time but is still on its way over the call), then calls it a miss.
+    public static let fieldGrace: Double = 0.35
 
     // MARK: Types
 
@@ -286,9 +295,8 @@ public enum Baseball: GameDefinition {
     }
 
     /// The batter's swing, measured on their phone: `time` seconds after the pitch view arrived (the moment the
-    /// thumb let go), where the spoon's sweet spot was on the zone (`x`, `height`, zone units like `PitchRecord`)
-    /// and `power` (0...1, how long the swing was charged). `x` nil means the spoon covered the plate side to
-    /// side (an older phone).
+    /// thumb went down). Contact is judged on timing alone; `height`, `power` and `x` are kept on the wire for
+    /// older phones (which sent a spoon ring and a charged swing) and are only range-checked.
     public struct Swing: Codable, Sendable, Hashable {
         public var pitch: Int
         public var time: Double
@@ -298,7 +306,7 @@ public enum Baseball: GameDefinition {
         enum CodingKeys: String, CodingKey { case pitch = "n", time = "t", height = "h", power = "p", x }
 
         /// Values are rounded (ms / thousandths) so the batter's preview and the host compute the same contact.
-        public init(pitch: Int, time: Double, height: Double, power: Double, x: Double? = nil) {
+        public init(pitch: Int, time: Double, height: Double = 0, power: Double = 0.5, x: Double? = nil) {
             self.pitch = pitch
             self.time = Baseball.round(time, 3)
             self.height = Baseball.round(height, 3)
@@ -314,6 +322,20 @@ public enum Baseball: GameDefinition {
         case swing(Swing)
         /// Batter: let pitch `number` go (sent once it has passed on the batter's screen).
         case take(Int)
+        /// Fielding team: try for the fielding chance on the play from pitch `CatchAttempt.pitch`.
+        case field(CatchAttempt)
+    }
+
+    /// A fielder's tap on a fielding chance, measured on their phone: `time` seconds after the play view arrived.
+    public struct CatchAttempt: Codable, Sendable, Hashable {
+        public var pitch: Int
+        public var time: Double
+        enum CodingKeys: String, CodingKey { case pitch = "n", time = "t" }
+
+        public init(pitch: Int, time: Double) {
+            self.pitch = pitch
+            self.time = Baseball.round(time, 3)
+        }
     }
 
     /// The umpire's call on the last pitch.
@@ -386,6 +408,10 @@ public enum Baseball: GameDefinition {
         public var swing: Swing?
         /// Contact quality of the last swing (0...1), nil for a miss.
         public var contactQuality: Double?
+        /// A fielding chance waiting for its tap, and how the play ends either way.
+        public var chance: FieldChance?
+        public var ifFielded: HitRecord?
+        public var ifMissed: HitRecord?
         /// The last at-bat ended (walk, strikeout or ball in play): the next batter steps up after the play.
         public var atBatOver = false
         public var stats: [PlayerID: BatterStats] = [:]
@@ -414,13 +440,16 @@ public enum Baseball: GameDefinition {
         public var swing: Swing?
         /// Contact quality in percent, for the pop on everyone's screen.
         public var contact: Int?
+        /// A fielding chance waiting for its tap (the ball is on its way to the glove; `hit` is nil until it is
+        /// settled, and the settled `hit` carries the chance too).
+        public var chance: FieldChance?
         /// Seconds the current timed phase lasts from when this view arrived (aim clock, play length).
         public var phaseSeconds: Double
         public var finished: Bool
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
-            case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", phaseSeconds = "ps"
+            case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
             case finished = "f"
         }
 
@@ -432,6 +461,8 @@ public enum Baseball: GameDefinition {
         /// The team at bat.
         public var battingTeam: Int { half }
         public var pitchingTeam: Int { 1 - half }
+        /// Whether `player` is on the fielding side (and so may try for a fielding chance).
+        public func isFielding(_ player: PlayerID) -> Bool { teams.indices.contains(pitchingTeam) && teams[pitchingTeam].contains(player) }
         public func hasRunner(on base: Int) -> Bool { bases & (1 << (base - 1)) != 0 }
     }
 
@@ -447,19 +478,21 @@ public enum Baseball: GameDefinition {
         Two teams take turns at bat for 3 innings. Players alternate seats: with 2 players it is one on one, with \
         3 or 4 it is two teams. Computer players can fill in.
 
-        Batting: drag your thumb on the left half of the screen to move the spoon ring over the strike zone and \
-        line it up with where the tomato will cross. Press and hold the right half to load up the swing (the power \
-        arc fills), and let go to swing: the moment you let go is your timing. More power hits harder, but the \
-        ring gets a little smaller. After each swing you see if you were early, late or on time, and where the \
-        spoon was. Leave a pitch outside the box alone for a ball.
+        Batting: a ring closes on home plate as the tomato comes in. Tap anywhere when the ring meets the plate. \
+        Right on time is Perfect and hits hardest; a little early pulls the ball to the left, a little late pushes \
+        it to the right. High pitches fly, low pitches go along the ground. Leave a pitch outside the box alone \
+        for a ball: you can reach one just outside, but not far outside.
 
-        Pitching: pick a Sizzler (fast, straight), a Swirl (curls in sideways) or a Simmer (slow, drops late), \
-        then tap the strike zone to aim. Hold the wind-up button: the needle climbs the gauge. Let go in the green \
+        Pitching: pick a Sizzler (fast, straight), a Swirl (curls in sideways) or a Simmer (slow, rises then \
+        drops). Press the zone where you want it to go and hold: the needle climbs the gauge. Let go in the green \
         band for a Perfect pitch (faster, more curl, right on target) or in the yellow for a Good one. Let go too \
-        soon and it hangs over the middle; hold too long and it goes wild. Faster pitches have smaller bands.
+        soon and it hangs over the middle; hold too long and it goes wild. Low pitches are harder to hit far.
 
-        Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. The \
-        fielders and runners take care of themselves. Most runs after 3 innings wins.
+        Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. Anyone on the \
+        fielding side taps once when it closes to catch it or field it. Miss, and it drops for a hit.
+
+        Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. Most \
+        runs after 3 innings wins.
         """,
         symbol: "baseball.fill",
         categories: [.realtime, .party, .kids],
@@ -505,6 +538,9 @@ public enum Baseball: GameDefinition {
                     throw GameError("The pitch hasn't reached you yet")
                 }
                 return resolveTake(&state, pitch: pitch)
+            case let .field(attempt):
+                let chance = try validateCatch(state, attempt, from: player)
+                return resolveCatch(&state, fielded: abs(attempt.time - chance.time) <= chance.window)
             }
 
         case let .tick(elapsed):
@@ -589,6 +625,23 @@ public enum Baseball: GameDefinition {
         guard elapsed - swing.time <= maxSwingLag else {
             throw GameError("That swing arrived too late")
         }
+    }
+
+    /// The fielding chance a tap refers to, if the sender is on the fielding side and the chance is still open and
+    /// the tap's claimed moment is possible (same rules as a swing).
+    static func validateCatch(_ state: State, _ attempt: CatchAttempt, from player: PlayerID) throws -> FieldChance {
+        guard state.teams.indices.contains(1 - state.half), state.teams[1 - state.half].contains(player) else {
+            throw GameError("You're not fielding")
+        }
+        guard state.phase == .play, let chance = state.chance, attempt.pitch == state.pitchNumber else {
+            throw GameError("That play is already over")
+        }
+        let elapsed = phaseElapsed(state)
+        guard attempt.time.isFinite, attempt.time >= 0, attempt.time <= elapsed + timingTolerance else {
+            throw GameError("That catch didn't line up with the ball")
+        }
+        guard elapsed - attempt.time <= maxSwingLag else { throw GameError("That catch arrived too late") }
+        return chance
     }
 
     /// Seconds the host has simulated since the current phase began.
@@ -694,11 +747,37 @@ public enum Baseball: GameDefinition {
             beginPhase(&state, .play, seconds: callSeconds + 0.3)
             return []
         }
-        let hit = fieldBall(ball, bases: state.bases, outs: state.outs, rng: &state.rng)
-        return applyHit(&state, hit)
+        let auto = fieldBall(ball, bases: state.bases, outs: state.outs, rng: &state.rng)
+        if let contest = fieldingChance(ball, auto: auto, bases: state.bases, outs: state.outs, rng: &state.rng) {
+            // A fielder can get there: the play waits for the fielding side's tap (or the window to close).
+            state.call = .inPlay
+            state.hit = nil
+            state.chance = contest.chance
+            state.ifFielded = contest.fielded
+            state.ifMissed = contest.missed
+            beginPhase(&state, .play, seconds: contest.chance.time + contest.chance.window + fieldGrace)
+            return []
+        }
+        return applyHit(&state, auto)
     }
 
-    static func applyHit(_ state: inout State, _ hit: HitRecord) -> [GameEffect] {
+    /// Settles a waiting fielding chance: the fielded or the missed ending, on the same clock as the ball already
+    /// in the air (the play keeps its start).
+    static func resolveCatch(_ state: inout State, fielded: Bool) -> [GameEffect] {
+        guard let chance = state.chance, var hit = fielded ? state.ifFielded : state.ifMissed else { return [] }
+        hit.chance = chance
+        hit.fielded = fielded
+        state.chance = nil
+        state.ifFielded = nil
+        state.ifMissed = nil
+        var effects = applyHit(&state, hit, continuing: true)
+        if fielded { effects.append(.haptic(.medium, players: state.teams[1 - state.half])) }
+        return effects
+    }
+
+    /// Puts a settled ball in play on the board. `continuing`: the play phase already began (a fielding chance
+    /// was waiting), so its clock carries on and only its length changes.
+    static func applyHit(_ state: inout State, _ hit: HitRecord, continuing: Bool = false) -> [GameEffect] {
         state.call = .inPlay
         state.hit = hit
         state.atBatOver = true
@@ -719,7 +798,12 @@ public enum Baseball: GameDefinition {
         if hit.kind == .homeRun {
             effects.append(.haptic(.success, players: state.teams[state.half]))
         }
-        beginPhase(&state, .play, seconds: hit.duration)
+        if continuing {
+            let elapsed = state.step - state.phaseStep
+            state.phaseSteps = max(Int((hit.duration * stepRate).rounded()), elapsed + Int((0.9 * stepRate).rounded()))
+        } else {
+            beginPhase(&state, .play, seconds: hit.duration)
+        }
         return effects
     }
 
@@ -748,6 +832,8 @@ public enum Baseball: GameDefinition {
             return resolveTake(&state, pitch: pitch)
         case .play:
             guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
+            // Nobody tapped in time: the ball drops or gets through.
+            if state.chance != nil { return resolveCatch(&state, fielded: false) }
             return afterPlay(&state)
         case .switchSides:
             guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
@@ -809,6 +895,9 @@ public enum Baseball: GameDefinition {
         state.swing = nil
         state.call = nil
         state.contactQuality = nil
+        state.chance = nil
+        state.ifFielded = nil
+        state.ifMissed = nil
         state.batter = nextBatter(&state)
         state.pitcher = nextPitcher(&state)
         beginPhase(&state, .switchSides, seconds: switchSidesSeconds)
@@ -862,6 +951,7 @@ public enum Baseball: GameDefinition {
                    hit: state.phase == .play ? state.hit : nil,
                    swing: state.phase == .play ? state.swing : nil,
                    contact: state.phase == .play ? state.contactQuality.map { Int(($0 * 100).rounded()) } : nil,
+                   chance: state.phase == .play ? state.chance : nil,
                    phaseSeconds: Double(state.phaseSteps) * dt,
                    finished: state.finished)
     }

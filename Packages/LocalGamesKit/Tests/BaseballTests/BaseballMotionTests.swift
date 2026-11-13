@@ -23,49 +23,94 @@ final class BaseballMotionTests: XCTestCase {
         XCTAssertLessThan(B.pitchPoint(swirl, at: B.windup + 0.5).x, 0, "a Swirl sweeps out on the far side first")
     }
 
+    /// Over many swings: every kind of play happens, a good share hangs on a fielding tap, and the hit rate
+    /// depends on the fielders (all taps made versus none) while staying in a sensible range.
     func testFieldingOutcomesCoverTheGame() {
         var rng = GameRNG(seed: 1)
         var kinds: [B.HitKind: Int] = [:]
-        var fouls = 0
-        let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)
+        var fouls = 0, fair = 0, chances = 0, dives = 0, hitsIfFielded = 0, hitsIfMissed = 0
         for _ in 0..<4000 {
+            let y = Double.random(in: -1...1, using: &rng)
+            let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: y, aimX: 0, aimY: y)
             let late = Double.random(in: -0.2...0.2, using: &rng)
-            let under = Double.random(in: -0.5...0.5, using: &rng)
-            let power = Double.random(in: 0.2...1, using: &rng)
-            let swing = B.Swing(pitch: 1, time: pitch.plateTime + late, height: under, power: power)
+            let swing = B.Swing(pitch: 1, time: pitch.plateTime + late)
             guard let contact = B.contact(pitch: pitch, swing: swing) else { continue }
             let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
             if ball.isFoul { fouls += 1; continue }
-            let hit = B.fieldBall(ball, bases: Int.random(in: 0...7, using: &rng), outs: Int.random(in: 0...2, using: &rng),
-                                  rng: &rng)
-            kinds[hit.kind, default: 0] += 1
-            XCTAssertEqual(hit.runners.count, 4)
-            XCTAssertTrue(hit.duration > 1 && hit.duration <= 6.5)
-            // Animation stays finite and ends where the record says.
-            let (end, height) = B.ballInPlay(hit, at: hit.duration)
-            XCTAssertTrue(end.x.isFinite && end.y.isFinite && height.isFinite)
+            fair += 1
+            let bases = Int.random(in: 0...7, using: &rng), outs = Int.random(in: 0...2, using: &rng)
+            let auto = B.fieldBall(ball, bases: bases, outs: outs, rng: &rng)
+            var endings = [auto]
+            if let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: outs, rng: &rng) {
+                chances += 1
+                if contest.chance.dive { dives += 1 }
+                XCTAssertFalse(contest.fielded.kind.isHit)
+                XCTAssertTrue(contest.missed.kind.isHit)
+                XCTAssertGreaterThan(contest.chance.window, 0.05)
+                XCTAssertLessThan(contest.chance.window, 0.3)
+                endings = [contest.fielded, contest.missed]
+                if contest.fielded.kind.isHit { hitsIfFielded += 1 }
+                hitsIfMissed += 1
+            } else if auto.kind.isHit {
+                hitsIfFielded += 1
+                hitsIfMissed += 1
+            }
+            for hit in endings {
+                kinds[hit.kind, default: 0] += 1
+                XCTAssertEqual(hit.runners.count, 4)
+                XCTAssertTrue(hit.duration > 1 && hit.duration <= 5, "\(hit.kind) \(hit.duration)")
+                // Animation stays finite and ends where the record says.
+                let (end, height) = B.ballInPlay(hit, at: hit.duration)
+                XCTAssertTrue(end.x.isFinite && end.y.isFinite && height.isFinite)
+            }
         }
-        let total = kinds.values.reduce(0, +)
-        let hits = kinds.filter { $0.key.isHit }.values.reduce(0, +)
-        print("Spoon Ball contact outcomes: \(kinds.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }), fouls=\(fouls), hit rate \(Double(hits) / Double(total))")
-        for kind in [B.HitKind.single, .double, .homeRun, .groundOut, .flyOut] {
+        let caughtRate = Double(hitsIfFielded) / Double(fair), droppedRate = Double(hitsIfMissed) / Double(fair)
+        print("Spoon Ball outcomes: \(kinds.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }), fouls=\(fouls), chances \(Double(chances) / Double(fair)) (dives \(dives)), hit rate \(caughtRate) if every chance is taken, \(droppedRate) if none")
+        for kind in [B.HitKind.single, .double, .homeRun, .groundOut, .flyOut, .lineOut] {
             XCTAssertGreaterThan(kinds[kind] ?? 0, 0, "\(kind) never happens")
         }
-        XCTAssertGreaterThan(Double(hits) / Double(total), 0.3)
-        XCTAssertLessThan(Double(hits) / Double(total), 0.7)
+        XCTAssertGreaterThan(Double(chances) / Double(fair), 0.35, "the fielders have plenty to do")
+        XCTAssertGreaterThan(caughtRate, 0.15)
+        XCTAssertLessThan(caughtRate, 0.55)
+        XCTAssertGreaterThan(droppedRate, caughtRate + 0.2)
     }
 
-    func testPerfectFullPowerSwingCanLeaveThePark() {
+    /// A Perfect swing at a high pitch can leave the park; at a low one it stays in.
+    func testPerfectSwingOnAHighPitchCanLeaveThePark() {
         var rng = GameRNG(seed: 2)
-        let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: 0, y: 0, aimX: 0, aimY: 0)
-        var homers = 0
-        for _ in 0..<50 {
-            let swing = B.Swing(pitch: 1, time: pitch.plateTime, height: -0.12, power: 1)
-            let contact = try! XCTUnwrap(B.contact(pitch: pitch, swing: swing))
-            let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
-            if !ball.isFoul, B.fieldBall(ball, bases: 0, outs: 0, rng: &rng).kind == .homeRun { homers += 1 }
+        func homers(y: Double) -> Int {
+            let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: 0, y: y, aimX: 0, aimY: y)
+            var n = 0
+            for _ in 0..<50 {
+                let contact = B.contact(pitch: pitch, swing: B.Swing(pitch: 1, time: pitch.plateTime))!
+                let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
+                if !ball.isFoul, B.fieldBall(ball, bases: 0, outs: 0, rng: &rng).kind == .homeRun { n += 1 }
+            }
+            return n
         }
-        XCTAssertGreaterThan(homers, 10)
+        XCTAssertGreaterThan(homers(y: 0.7), 25)
+        XCTAssertEqual(homers(y: -0.8), 0)
+    }
+
+    /// The preview flight leaves the spoon along the same line the host's ball will take (before its spread).
+    func testPreviewFlightStartsOnTheSpoon() {
+        let ball = B.BattedBall(speed: 50, launch: 20, spray: -10, isFoul: false)
+        let start = B.previewFlight(ball, at: 0)
+        XCTAssertEqual(start.position.length, 0, accuracy: 1e-9)
+        XCTAssertEqual(start.height, 1, accuracy: 1e-9)
+        let later = B.previewFlight(ball, at: 0.2)
+        XCTAssertLessThan(later.position.x, 0, "pulled to left field")
+        XCTAssertGreaterThan(later.height, 1)
+    }
+
+    /// The fielder on a chance gets to the glove spot with the ball.
+    func testChanceFielderArrivesWithTheBall() {
+        let chance = B.FieldChance(fielder: 4, x: -6, y: 30, time: 0.9, window: 0.2, hang: 0, dive: false)
+        XCTAssertEqual((B.fielderPosition(4, hit: nil, chance: chance, at: 0) - B.fielderHomes[4]).length, 0, accuracy: 1e-9)
+        XCTAssertLessThan((B.fielderPosition(4, hit: nil, chance: chance, at: chance.time) - chance.point).length, 1e-6)
+        XCTAssertEqual((B.fielderPosition(7, hit: nil, chance: chance, at: 0.5) - B.fielderHomes[7]).length, 0, accuracy: 1e-9)
+        XCTAssertLessThan((B.ballToGlove(chance, at: chance.time).position - chance.point).length, 1e-9)
+        XCTAssertLessThan(B.pendingRunner(start: 0, at: 5), 0.5)
     }
 
     func testForceAdvance() {

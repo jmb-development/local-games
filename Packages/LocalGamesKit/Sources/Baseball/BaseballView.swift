@@ -15,18 +15,23 @@ extension Baseball: GameUI {
 #if os(iOS)
 import SwiftUI
 
-/// The whole match in landscape: the 3D tabletop diamond full-bleed, the scoreboard (top-trailing, clear of the
-/// app's Leave capsule), who is up (top centre), the umpire's call in the middle, notes on the pitch and the swing
-/// at the bottom, and my controls: the spoon-ring pad and swing dial when I bat, the pitch picker, aim pad and
-/// wind-up gauge when I pitch.
+/// The whole match in landscape: the 3D tabletop diamond full-bleed (a close shot for the pitch, the wide field
+/// once the ball is in play: `SpoonBallFraming`), and a solid, warm HUD
+/// round its edges (docs/ART_DIRECTION.md 5a; solid, because glass washes out over the light kitchen): who is up
+/// in the top-left beside the app's Leave button, the scoreboard in the top-right, the call set down in the upper
+/// middle, how the pitch came out in the bottom-left, how my swing or catch went in the bottom middle, and my
+/// controls: tap anywhere to swing (bottom-right disc) when I bat, the pitch chips and zone pad when I pitch, tap
+/// anywhere to catch (bottom-right disc) when a ball comes to my side's glove.
 struct SpoonBallView: View {
     let context: GameViewContext<Baseball>
     @State private var client: BaseballClient
     private let clock = SystemClock()
     /// Haptic triggers.
+    @State private var perfects = 0
     @State private var contacts = 0
     @State private var whiffs = 0
     @State private var thrown = 0
+    @State private var catches = 0
 
     init(context: GameViewContext<Baseball>) {
         self.context = context
@@ -43,23 +48,12 @@ struct SpoonBallView: View {
 
             SpoonBallHUD(view: view, client: client, clock: clock, me: context.me, players: context.players)
 
-            if client.isBatting && (view.phase == .aim || view.phase == .pitch) {
-                BattingControls(client: client, clock: clock, isLive: view.phase == .pitch,
-                                onPress: { client.beginCharge(at: clock.now()) },
-                                onRelease: releaseSwing,
-                                onAccessibleSwing: { send(client.swing(power: 0.6, at: clock.now())) })
-                    .transition(.opacity)
-            } else if client.isPitching && view.phase == .aim {
-                PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds,
-                                 onPress: { client.beginWindUp(at: clock.now()) },
-                                 onRelease: throwPitch,
-                                 onAccessibleThrow: accessibleThrow)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            controls(view)
         }
         .background(SpoonBallScene.backdrop)
         .gameOrientation(.landscape)
         .animation(.smooth(duration: 0.3), value: view.phase)
+        .animation(.smooth(duration: 0.25), value: view.chance != nil)
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, at: clock.now())
             client.resetAimIfNeeded()
@@ -76,23 +70,46 @@ struct SpoonBallView: View {
                 try? await Task.sleep(for: .milliseconds(20))
             }
         }
-        // Ball contact is a light tap (heavy is kept for big moments); a miss is softer still.
+        // Ball contact is a light tap, a Perfect one firmer; a miss is softer still.
+        .sensoryFeedback(.impact(weight: .medium, intensity: 1), trigger: perfects)
         .sensoryFeedback(.impact(weight: .light, intensity: 1), trigger: contacts)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.4), trigger: whiffs)
-        .sensoryFeedback(.selection, trigger: client.isBatting && view.phase == .pitch ? view.pitchNumber : 0)
         .sensoryFeedback(.impact(weight: .medium), trigger: thrown)
+        .sensoryFeedback(.impact(weight: .medium), trigger: catches)
+        .sensoryFeedback(.selection, trigger: client.isBatting && view.phase == .pitch ? view.pitchNumber : 0)
     }
 
-    private func releaseSwing() {
-        send(client.releaseSwing(at: clock.now()))
-    }
-
-    private func send(_ action: Baseball.Action?) {
-        guard let action else { return }
-        context.send(action)
-        if case .swing = action {
-            if client.myContact != nil { contacts += 1 } else { whiffs += 1 }
+    @ViewBuilder
+    private func controls(_ view: Baseball.PublicView) -> some View {
+        let myTeam = view.team(of: context.me) ?? 0
+        let tint = SpoonBallColors.style(myTeam).deep
+        if client.isBatting && (view.phase == .aim || view.phase == .pitch) {
+            BattingControls(client: client, tint: tint, onSwing: swing)
+                .transition(.opacity)
+        } else if client.isPitching && view.phase == .aim {
+            PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds,
+                             onRelease: throwPitch, onAccessibleThrow: accessibleThrow)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if client.isFielding && view.phase == .play && view.chance != nil {
+            FieldingControls(client: client, tint: tint, onCatch: field)
+                .transition(.opacity)
         }
+    }
+
+    private func swing() {
+        guard let action = client.swing(at: clock.now()) else { return }
+        context.send(action)
+        switch client.myContact?.grade {
+        case .perfect?: perfects += 1
+        case nil: whiffs += 1
+        default: contacts += 1
+        }
+    }
+
+    private func field() {
+        guard let action = client.field(at: clock.now()) else { return }
+        context.send(action)
+        if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
     }
 
     private func throwPitch() {
@@ -101,11 +118,11 @@ struct SpoonBallView: View {
         thrown += 1
     }
 
-    /// VoiceOver: a Good release on the current target.
+    /// VoiceOver: a Good release on the current target (or down the middle).
     private func accessibleThrow() {
-        guard client.isPitching, context.publicView.phase == .aim, let target = client.aimTarget else { return }
+        guard client.isPitching, context.publicView.phase == .aim else { return }
         let kind = client.pitchKind
-        context.send(.pitch(BaseballClient.aim(kind: kind, target: target,
+        context.send(.pitch(BaseballClient.aim(kind: kind, target: client.aimTarget ?? .zero,
                                                release: kind.sweetSpot + (kind.perfectBand + kind.goodBand) / 2)))
         thrown += 1
     }
@@ -131,17 +148,20 @@ enum SpoonBallColors {
     static func team(_ index: Int) -> Color { style(index).deep.color }
 }
 
-/// A team's mark (circle for Tomatoes, leaf for Basils) in its deep colour: the non-colour team cue.
+/// A team's mark (circle for Tomatoes, leaf for Basils) in its deep colour on a chalk disc ringed in its bright
+/// colour: the non-colour team cue next to every team name.
 struct TeamMark: View {
     let team: Int
     var size: CGFloat = 12
 
     var body: some View {
-        Image(systemName: SpoonBallColors.style(team).markSymbol)
-            .font(.system(size: size * 0.62, weight: .bold))
-            .foregroundStyle(SpoonBallColors.team(team))
+        let style = SpoonBallColors.style(team)
+        Image(systemName: style.markSymbol)
+            .font(.system(size: size * 0.55, weight: .bold))
+            .foregroundStyle(style.deep.color)
             .frame(width: size, height: size)
             .background(KitchenPalette.chalk.color, in: .circle)
+            .overlay { Circle().strokeBorder(style.bright.color, lineWidth: max(1.2, size * 0.1)) }
             .accessibilityHidden(true)
     }
 }
@@ -155,29 +175,40 @@ struct SpoonBallHUD: View {
 
     var body: some View {
         ZStack {
+            // Top corners: who is up (beside the app's Leave button) and the scoreboard.
             VStack {
                 HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
-                    Spacer(minLength: GameChrome.landscapeCorner.width)
-                    UpNextPill(view: view, me: me, players: players)
+                    TurnPill(view: view, me: me, players: players)
+                        .padding(.leading, GameChrome.landscapeCorner.width + AppTheme.Spacing.xxs)
                     Spacer(minLength: AppTheme.Spacing.s)
                     Scoreboard(view: view)
                 }
                 Spacer()
             }
             .padding(.top, 6)
-            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.trailing, AppTheme.Spacing.s)
 
+            // Bottom: how the pitch came out (left) and how my swing or catch went, or what to do (middle).
             VStack {
-                SwingAndPitchNotes(view: view, client: client, clock: clock, me: me)
                 Spacer()
+                ZStack(alignment: .bottom) {
+                    HStack {
+                        PitchNote(view: view)
+                        Spacer()
+                    }
+                    MomentNote(view: view, client: client, me: me)
+                }
             }
-            .padding(.top, 64)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.bottom, 10)
+            .allowsHitTesting(false)
 
             switch view.phase {
             case .play:
-                CallBanner(view: view, client: client, clock: clock, me: me)
+                CallBanner(view: view, client: client, clock: clock)
+                    .padding(.bottom, 120)
             case .switchSides:
-                SwitchSidesCard(view: view, me: me, players: players)
+                SwitchSidesCard(view: view, me: me)
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
             default:
                 EmptyView()
@@ -187,15 +218,15 @@ struct SpoonBallHUD: View {
 }
 
 /// Who is batting and who is pitching, with my role called out.
-private struct UpNextPill: View {
+private struct TurnPill: View {
     let view: Baseball.PublicView
     let me: PlayerID
     let players: [PlayerInfo]
 
     var body: some View {
-        HStack(spacing: AppTheme.Spacing.s) {
+        HStack(spacing: AppTheme.Spacing.xs) {
             if let batter = view.batter, let player = players.first(where: { $0.id == batter }) {
-                role(player, label: batter == me ? "Your swing" : "At bat", team: view.battingTeam)
+                role(player, label: batter == me ? "Your swing" : "Batting", team: view.battingTeam)
             }
             Text("vs")
                 .textRole(.eyebrow)
@@ -205,56 +236,57 @@ private struct UpNextPill: View {
         }
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.s)
-        .padding(.vertical, 6)
-        .hudGlass()
+        .padding(.vertical, 5)
+        .hudSolid(in: Capsule())
         .animation(AppTheme.Motion.state, value: view.batter)
         .animation(AppTheme.Motion.state, value: view.pitcher)
+        .accessibilityElement(children: .combine)
     }
 
     private func role(_ player: PlayerInfo, label: String, team: Int) -> some View {
-        HStack(spacing: 6) {
-            PlayerAvatarView(player: player, size: 30, isHighlighted: player.id == me)
-                .playerMark(colorIndex: player.colorIndex, avatarSize: 30)
+        HStack(spacing: 5) {
+            PlayerAvatarView(player: player, size: 26, isHighlighted: player.id == me)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: 26)
             VStack(alignment: .leading, spacing: 0) {
                 Text(player.id == me ? "You" : player.name)
                     .font(.subheadline.weight(.bold))
                     .fontDesign(.rounded)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 HStack(spacing: 3) {
-                    TeamMark(team: team, size: 11)
+                    TeamMark(team: team, size: 10)
                     Text(label)
-                        .textRole(.hudCaption)
+                        .font(.caption2.weight(.semibold))
+                        .fontDesign(.rounded)
                         .foregroundStyle(AppTheme.Ink.secondary)
+                        .lineLimit(1)
                 }
             }
         }
     }
 }
 
-/// Runs, inning, count and runners at a glance.
+/// Runs, inning, runners and count at a glance, in a compact solid tile for the top-right corner.
 private struct Scoreboard: View {
     let view: Baseball.PublicView
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(0..<2, id: \.self) { team in
-                    HStack(spacing: 6) {
-                        TeamMark(team: team, size: 14)
-                        Text(Baseball.teamNames[team])
-                            .textRole(.hudCaption)
-                            .frame(width: 62, alignment: .leading)
+                    HStack(spacing: 5) {
+                        TeamMark(team: team, size: 16)
                         Text("\(view.runs[team])")
                             .font(.headline.weight(.heavy).monospacedDigit())
                             .fontDesign(.rounded)
                             .contentTransition(.numericText())
+                            .frame(minWidth: 20, alignment: .leading)
                         // At bat: a butter dot (the current-turn colour).
                         Circle()
                             .fill(AppTheme.Accent.butter)
                             .overlay { Circle().strokeBorder(AppTheme.Ink.primary.opacity(0.25), lineWidth: 0.5) }
                             .frame(width: 7, height: 7)
                             .opacity(view.battingTeam == team && !view.finished ? 1 : 0)
-                            .accessibilityHidden(true)
                     }
                 }
             }
@@ -268,19 +300,18 @@ private struct Scoreboard: View {
                         .fontDesign(.rounded)
                 }
                 BasesDiamond(bases: view.bases)
-                    .frame(width: 30, height: 22)
+                    .frame(width: 30, height: 20)
             }
             VStack(alignment: .leading, spacing: 3) {
                 CountDots(label: "B", filled: view.balls, total: Baseball.ballsForWalk - 1, color: AppTheme.Accent.sage)
-                CountDots(label: "S", filled: view.strikes, total: Baseball.strikesForOut - 1,
-                          color: AppTheme.Accent.butter)
+                CountDots(label: "S", filled: view.strikes, total: Baseball.strikesForOut - 1, color: AppTheme.Accent.butter)
                 CountDots(label: "O", filled: view.outs, total: Baseball.outsPerHalf - 1, color: AppTheme.Accent.tomato)
             }
         }
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.s)
         .padding(.vertical, AppTheme.Spacing.xs)
-        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .animation(AppTheme.Motion.state, value: view.runs)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(Baseball.teamNames[0]) \(view.runs[0]), \(Baseball.teamNames[1]) \(view.runs[1]), "
@@ -289,7 +320,7 @@ private struct Scoreboard: View {
     }
 }
 
-/// A count row: its letter, then filled dots (with a hairline so butter reads on light glass).
+/// A count row: its letter, then filled dots (with a hairline so butter reads on cream).
 private struct CountDots: View {
     let label: String
     let filled: Int
@@ -321,7 +352,7 @@ private struct BasesDiamond: View {
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            let s: CGFloat = min(w, h) * 0.42
+            let s: CGFloat = min(w, h) * 0.46
             ForEach(1...3, id: \.self) { base in
                 let on = bases & (1 << (base - 1)) != 0
                 let center: CGPoint = base == 1 ? CGPoint(x: w - s / 2 - 1, y: h - s / 2 - 1)
@@ -341,13 +372,98 @@ private struct BasesDiamond: View {
     }
 }
 
-/// The call, set down in the middle: big ink letters with a chalk edge, and a small capsule (team or accent fill)
-/// for the count or the runs. A ball in play waits until it lands (or is caught) to say what it was.
+/// How the pitch came out of the wind-up, from the throw to the end of the play, for everyone (the pitcher's
+/// feedback): sage for Perfect, butter for Good, cream for a miss (the words carry it too).
+private struct PitchNote: View {
+    let view: Baseball.PublicView
+
+    var body: some View {
+        if let pitch = view.pitch, let grade = pitch.grade, view.phase == .pitch || view.phase == .play {
+            let fill: HexColor? = grade == .perfect ? DesignTokens.Accent.sage.light
+                : grade == .good ? DesignTokens.Accent.butter.light : nil
+            Label("\(pitch.kind.title): \(grade.title)", systemImage: pitch.kind.symbol)
+                .font(.subheadline.weight(.bold))
+                .fontDesign(.rounded)
+                .lineLimit(1)
+                .foregroundStyle(fill.map { DesignTokens.label(on: $0).color } ?? AppTheme.Ink.primary)
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .padding(.vertical, 6)
+                .hudSolid(in: Capsule(), tint: fill?.color)
+                .transition(.scale(scale: 0.9).combined(with: .opacity))
+                .id(pitch.number)
+        }
+    }
+}
+
+/// The bottom-middle note: how my swing went the moment I tap (and everyone's swing once the call is in), how my
+/// catch went the moment I tap, or, while waiting, what to do.
+private struct MomentNote: View {
+    let view: Baseball.PublicView
+    let client: BaseballClient
+    let me: PlayerID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if let note = content {
+                let (text, icon, fill, big) = note
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    Image(systemName: icon)
+                    Text(text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+                .font(big ? .title3.weight(.heavy) : .subheadline.weight(.bold))
+                .fontDesign(.rounded)
+                .foregroundStyle(fill.map { DesignTokens.label(on: $0).color } ?? AppTheme.Ink.primary)
+                .padding(.horizontal, big ? AppTheme.Spacing.m : AppTheme.Spacing.s)
+                .padding(.vertical, big ? AppTheme.Spacing.xs : 6)
+                .hudSolid(in: Capsule(), tint: fill?.color)
+                .frame(maxWidth: 300)
+                .id(text)
+                .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.85).combined(with: .opacity))
+            }
+        }
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: content?.0)
+    }
+
+    /// Text, symbol, fill (nil: cream) and whether it is a big moment.
+    private var content: (String, String, HexColor?, Bool)? {
+        // My catch, at once.
+        if view.phase == .play, let made = client.myCatchMade {
+            return made ? ("Got it", "checkmark.circle.fill", DesignTokens.Accent.sage.light, true)
+                : ("Missed it", "xmark.circle.fill", nil, true)
+        }
+        // A swing: mine at once, anyone's once the call is in.
+        if let report = swingReport {
+            switch report.grade {
+            case .perfect?: return ("Perfect", "star.fill", DesignTokens.Accent.butter.light, true)
+            case .good?: return (report.line, "checkmark.circle.fill", DesignTokens.Accent.sage.light, true)
+            case .early?, .late?: return (report.line, "circle.lefthalf.filled", nil, true)
+            case nil: return (report.line, "xmark.circle.fill", nil, false)
+            }
+        }
+        // What to do now.
+        if view.batter == me, view.phase == .aim { return ("Tap when the ring meets the plate", "hand.tap.fill", nil, false) }
+        if view.phase == .play, view.chance != nil, view.isFielding(me) {
+            return ("Tap as the ring closes", "hand.raised.fill", nil, false)
+        }
+        return nil
+    }
+
+    private var swingReport: Baseball.SwingReport? {
+        if view.batter == me, view.phase == .pitch || view.phase == .play, let mine = client.myReport { return mine }
+        guard view.phase == .play, let pitch = view.pitch, let swing = view.swing else { return nil }
+        return Baseball.swingReport(pitch: pitch, swing: swing)
+    }
+}
+
+/// The call, set down in the upper middle once the ball has landed or been caught: big ink letters with a chalk
+/// edge, and a small capsule (team or accent fill) for the count, the runs or how the fielder did.
 private struct CallBanner: View {
     let view: Baseball.PublicView
     let client: BaseballClient
     let clock: SystemClock
-    let me: PlayerID
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -358,15 +474,14 @@ private struct CallBanner: View {
             if t >= reveal, !text.isEmpty {
                 let pop = min(1, (t - reveal) / 0.22)
                 VStack(spacing: AppTheme.Spacing.xs) {
-                    ChalkEdgedText(text: text, size: isBig ? 60 : 44)
+                    ChalkEdgedText(text: text, size: isBig ? 56 : 42)
                     if let sub {
                         Text(sub)
                             .textRole(.cardTitle)
                             .foregroundStyle(DesignTokens.label(on: fill).color)
                             .padding(.horizontal, AppTheme.Spacing.s)
                             .padding(.vertical, AppTheme.Spacing.xxs)
-                            .background(fill.color, in: .capsule)
-                            .elevation(.contact)
+                            .hudSolid(in: Capsule(), tint: fill.color)
                     }
                 }
                 .scaleEffect(reduceMotion ? 1 : Self.setDown(pop))
@@ -385,19 +500,16 @@ private struct CallBanner: View {
 
     private var isBig: Bool { view.hit?.kind == .homeRun || view.call == .strikeout || view.call == .walk }
 
-    /// Seconds after the play arrived before the banner shows.
+    /// Seconds after the play began before the banner shows (once the ball lands, is caught or fielded).
     private var revealTime: Double {
-        guard let hit = view.hit else { return 0.25 }
+        guard let hit = view.hit else { return view.chance == nil ? 0.2 : .infinity }
+        if let chance = hit.chance { return chance.time + 0.2 }
         return hit.kind.isHit ? max(0.5, min(hit.hang, hit.fieldTime)) : max(0.5, hit.hang > 0 ? hit.hang : hit.fieldTime)
     }
 
     private var content: (String, String?, HexColor) {
         let batting = SpoonBallColors.style(view.battingTeam).deep
         let pitching = SpoonBallColors.style(view.pitchingTeam).deep
-        var quality: String?
-        if let contact = view.contact {
-            if contact >= 90 { quality = "Sweet spot" } else if contact >= 70 { quality = "Solid contact" }
-        }
         let count = "\(view.balls) and \(view.strikes)"
         switch view.call {
         case .ball: return ("Ball", count, DesignTokens.Accent.sage.light)
@@ -408,86 +520,24 @@ private struct CallBanner: View {
         case .strikeout: return ("Strikeout", nil, pitching)
         case .inPlay:
             guard let hit = view.hit else { return ("", nil, batting) }
-            var sub = quality
+            var title = hit.kind.title
+            var sub: String?
+            if let chance = hit.chance {
+                if hit.fielded == true {
+                    if chance.dive { title = "Diving catch" }
+                } else {
+                    sub = chance.hang > 0 ? "Dropped" : "Through the infield"
+                }
+            }
             if hit.runs > 0 { sub = hit.runs == 1 ? "1 run scores" : "\(hit.runs) runs score" }
-            return (hit.kind.title, sub, hit.kind.isHit ? batting : pitching)
+            return (title, sub, hit.kind.isHit ? batting : pitching)
         case nil: return ("", nil, batting)
         }
     }
 }
 
-/// Short notes under the top pill: how the pitch came out of the wind-up (from the throw on, for everyone; the
-/// pitcher sees it at once) and, after a swing, how it was timed and where the spoon was (at once on the batter's
-/// phone, for everyone once the call is in).
-private struct SwingAndPitchNotes: View {
-    let view: Baseball.PublicView
-    let client: BaseballClient
-    let clock: SystemClock
-    let me: PlayerID
-
-    var body: some View {
-        HStack(spacing: AppTheme.Spacing.xs) {
-            if let pitch = view.pitch, let grade = pitch.grade, view.phase == .pitch || view.phase == .play {
-                Note(icon: pitch.kind.symbol, text: "\(pitch.kind.title): \(grade.title)", fill: fill(for: grade))
-            }
-            if let report {
-                Note(icon: report.hit ? "checkmark.circle.fill" : "xmark.circle.fill", text: report.line,
-                     fill: report.timing.isOnTime && report.spot == .onIt ? DesignTokens.Accent.sage.light : nil)
-            }
-        }
-        .animation(AppTheme.Motion.state, value: view.pitch?.number)
-        .animation(AppTheme.Motion.state, value: report)
-        .allowsHitTesting(false)
-    }
-
-    private var report: Baseball.SwingReport? {
-        if view.batter == me, view.phase == .pitch || view.phase == .play, let mine = client.myReport { return mine }
-        guard view.phase == .play, let pitch = view.pitch, let swing = view.swing else { return nil }
-        return Baseball.swingReport(pitch: pitch, swing: swing)
-    }
-
-    /// Perfect is sage, Good butter, a miss plain glass (the words carry it too).
-    private func fill(for grade: Baseball.PitchGrade) -> HexColor? {
-        switch grade {
-        case .perfect: return DesignTokens.Accent.sage.light
-        case .good: return DesignTokens.Accent.butter.light
-        case .hanging, .wild: return nil
-        }
-    }
-
-    private struct Note: View {
-        let icon: String
-        let text: String
-        let fill: HexColor?
-
-        var body: some View {
-            let label = Label(text, systemImage: icon)
-                .font(.subheadline.weight(.bold))
-                .fontDesign(.rounded)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .padding(.horizontal, AppTheme.Spacing.s)
-                .padding(.vertical, 6)
-            Group {
-                if let fill {
-                    label
-                        .foregroundStyle(DesignTokens.label(on: fill).color)
-                        .background(fill.color, in: .capsule)
-                        .elevation(.contact)
-                } else {
-                    label
-                        .foregroundStyle(AppTheme.Ink.primary)
-                        .hudGlass()
-                }
-            }
-            .frame(maxWidth: 300)
-            .transition(.scale(scale: 0.9).combined(with: .opacity))
-        }
-    }
-}
-
-/// Heavy rounded ink with a 1 pt chalk edge and a warm shadow (the countdown look, at any size), so it reads over
-/// the cloth, the board and the sky.
+/// Heavy rounded ink with a 1.5 pt chalk edge and a warm shadow (the countdown look, at any size), so it reads over
+/// the cloth, the board and the stone.
 private struct ChalkEdgedText: View {
     let text: String
     let size: CGFloat
@@ -515,7 +565,6 @@ private struct ChalkEdgedText: View {
 private struct SwitchSidesCard: View {
     let view: Baseball.PublicView
     let me: PlayerID
-    let players: [PlayerInfo]
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.s) {
@@ -527,7 +576,7 @@ private struct SwitchSidesCard: View {
                 Text("\(Baseball.teamNames[view.battingTeam]) bat")
                     .textRole(.cardTitle)
                 if let mine = view.team(of: me) {
-                    Text(mine == view.battingTeam ? "Your turn to swing" : "Your turn to pitch")
+                    Text(mine == view.battingTeam ? "Your turn to swing" : "Your turn to pitch and field")
                         .textRole(.secondary)
                 }
             }

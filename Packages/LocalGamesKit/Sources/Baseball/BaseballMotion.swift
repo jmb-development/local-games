@@ -15,8 +15,8 @@ extension Baseball {
         public var released: Bool
     }
 
-    /// Where the pitcher lets go, in zone units at depth 0.
-    public static let releasePoint = Vec2(0.35, 2.4)
+    /// Where the pitcher lets go, in zone units at depth 0: just above the top of the zone, a touch to the side.
+    public static let releasePoint = Vec2(0.3, 1.1)
 
     public static func pitchPoint(_ pitch: PitchRecord, at time: Double) -> PitchPoint {
         let u = (time - windup) / pitch.flight
@@ -41,8 +41,32 @@ extension Baseball {
         return PitchPoint(x: x, y: y, depth: clamped, released: true)
     }
 
-    /// The ball during a play, `time` seconds after the play's view arrived: field position and height.
+    /// How far the timing ring has closed on the plate, `time` seconds after the pitch view arrived: 0 at the
+    /// release, 1 the moment the ball crosses the plate (when to swing), past 1 after. Linear in time, so the ring
+    /// closes at a steady speed for each pitch (faster pitches close faster).
+    public static func ringClosure(_ pitch: PitchRecord, at time: Double) -> Double {
+        (time - windup) / pitch.flight
+    }
+
+    /// The ball on its way to a fielding chance's glove spot, `time` seconds after the play began: an arc for a
+    /// ball in the air (landing in the glove, about 1.2 up, at `chance.time`), a roll that slows for a grounder.
+    public static func ballToGlove(_ chance: FieldChance, at time: Double) -> (position: Vec2, height: Double) {
+        let u = Easing.clamp01(time / max(chance.time, 0.01))
+        if chance.hang > 0 {
+            let peak = gravity * chance.hang * chance.hang / 8
+            return (Vec2.lerp(.zero, chance.point, u), 1.0 * (1 - u) + gloveHeight * u + 4 * peak * u * (1 - u))
+        }
+        return (Vec2.lerp(.zero, chance.point, Easing.easeOut(u)), 0.2)
+    }
+
+    /// Height of a fielder's glove (field units) where a fielding chance meets the ball.
+    public static let gloveHeight = 1.2
+
+    /// The ball during a play, `time` seconds after the play's view arrived: field position and height. A play
+    /// that came from a fielding chance follows `ballToGlove` up to the glove, so it matches what every phone drew
+    /// while the chance was open.
     public static func ballInPlay(_ hit: HitRecord, at time: Double) -> (position: Vec2, height: Double) {
+        if let chance = hit.chance, time <= chance.time { return ballToGlove(chance, at: time) }
         let dir = polar(1, hit.spray)
         let field = Vec2(hit.fieldX, hit.fieldY)
         let caught = !hit.kind.isHit && hit.hang > 0
@@ -56,7 +80,7 @@ extension Baseball {
         }
         if caught {
             // In the glove, then tossed back in to the pitcher.
-            let toss = min(max((time - hit.hang - 0.4) / 0.8, 0), 1)
+            let toss = Easing.clamp01((time - hit.hang - 0.35) / 0.7)
             return (Vec2.lerp(field, fielderHomes[0], toss), 2 + 3 * 4 * toss * (1 - toss))
         }
         if hit.kind == .homeRun {
@@ -64,37 +88,69 @@ extension Baseball {
             let u = max(0, time - hit.hang)
             return (dir * (hit.distance + 14 * u), max(0, 2 - 2 * u))
         }
-        // Rolling (after a bounce, or a grounder from the start) to where the fielder picks it up.
-        let rollStart = hit.hang > 0 ? dir * hit.distance : .zero
-        let rollFrom = hit.hang
+        // Rolling to where the fielder picks it up: after a bounce, on from a glove that missed it, or from the
+        // spoon for a grounder.
+        let rollStart: Vec2, rollFrom: Double
+        if hit.hang > 0 {
+            rollStart = dir * hit.distance
+            rollFrom = hit.hang
+        } else if let chance = hit.chance {
+            rollStart = chance.point
+            rollFrom = chance.time
+        } else {
+            rollStart = .zero
+            rollFrom = 0
+        }
         if time <= hit.fieldTime {
-            let u = (time - rollFrom) / max(0.01, hit.fieldTime - rollFrom)
-            let eased = Easing.easeOut(min(max(u, 0), 1))
-            let bounce = hit.hang > 0 ? 1.5 * abs(sin(min(u, 1) * .pi * 2)) * (1 - u) : 0.2
+            let u = Easing.clamp01((time - rollFrom) / max(0.01, hit.fieldTime - rollFrom))
+            let bounce = hit.hang > 0 ? 1.5 * abs(sin(u * .pi * 2)) * (1 - u) : 0.2
+            // Slowing steadily (it starts at twice its average speed, so the rules time rolls to match).
+            let eased = 1 - (1 - u) * (1 - u)
             return (Vec2.lerp(rollStart, field, eased), bounce)
         }
         // Thrown: to first on a ground out / double play, otherwise back to second.
         let target = hit.kind == .groundOut || hit.kind == .doublePlay ? basePosition(1) : basePosition(2)
         let throwTime = max(0.3, (target - field).length / throwSpeed)
-        let u = min(max((time - hit.fieldTime - 0.25) / throwTime, 0), 1)
+        let u = Easing.clamp01((time - hit.fieldTime - 0.25) / throwTime)
         return (Vec2.lerp(field, target, u), 1.5 + 3 * 4 * u * (1 - u))
     }
 
-    /// Fielder `index` during a play (`hit` nil: standing at home position).
-    public static func fielderPosition(_ index: Int, hit: HitRecord?, at time: Double) -> Vec2 {
+    /// The batter's own phone, between the swing and the host's play arriving: the ball leaves the spoon along
+    /// the preview's line (`ballPreview`, without the host's small random spread), so contact never freezes.
+    public static func previewFlight(_ ball: BattedBall, at time: Double) -> (position: Vec2, height: Double) {
+        let t = max(0, time)
+        let a = ball.launch * .pi / 180
+        let along = ball.speed * cos(a) * t
+        let height = max(0, 1 + ball.speed * sin(a) * t - gravity * t * t / 2)
+        return (polar(along, ball.spray), height)
+    }
+
+    /// Fielder `index` during a play. `chance` is a fielding chance still waiting for its tap (or nil; a settled
+    /// `hit` carries its own). The chance's fielder runs to the glove spot, arriving with the ball, and after a
+    /// fumble chases the ball down; whoever picks up a clean hit runs to it; the first baseman covers the bag on
+    /// a grounder. Everyone else stands at home.
+    public static func fielderPosition(_ index: Int, hit: HitRecord?, chance pending: FieldChance? = nil,
+                                       at time: Double) -> Vec2 {
         let home = fielderHomes[index]
-        guard let hit, index == hit.fielder else {
-            // Covering first on a grounder.
-            if let hit, index == 2, hit.fielder != 2, hit.kind == .groundOut || hit.kind == .doublePlay {
-                let u = min(max(time / 1.2, 0), 1)
-                return Vec2.lerp(home, basePosition(1) + Vec2(-1.5, 0), Easing.easeOut(u))
-            }
-            return home
+        if let chance = pending ?? hit?.chance, index == chance.fielder {
+            let arrive = max(0.3, chance.time - 0.08)
+            let toGlove = Vec2.lerp(home, chance.point, Easing.easeInOut(Easing.clamp01(time / arrive)))
+            guard let hit, time > chance.time, hit.fielder == index, hit.fielded == false else { return toGlove }
+            let u = (time - chance.time) / max(0.3, hit.fieldTime - chance.time)
+            return Vec2.lerp(chance.point, Vec2(hit.fieldX, hit.fieldY), Easing.easeInOut(Easing.clamp01(u)))
         }
-        let target = Vec2(hit.fieldX, hit.fieldY)
-        let arrive = max(0.3, hit.kind == .homeRun ? hit.hang : hit.fieldTime)
-        let u = min(max(time / arrive, 0), 1)
-        return Vec2.lerp(home, target, Easing.easeInOut(u))
+        guard let hit else { return home }
+        if index == hit.fielder {
+            let target = Vec2(hit.fieldX, hit.fieldY)
+            let arrive = max(0.3, hit.kind == .homeRun ? hit.hang : hit.fieldTime)
+            return Vec2.lerp(home, target, Easing.easeInOut(Easing.clamp01(time / arrive)))
+        }
+        // Covering first on a grounder.
+        if index == 2, hit.kind == .groundOut || hit.kind == .doublePlay {
+            let u = Easing.clamp01(time / 1.2)
+            return Vec2.lerp(home, basePosition(1) + Vec2(-1.5, 0), Easing.easeOut(u))
+        }
+        return home
     }
 
     /// A point on the base path, `s` bases from home (0 = home, 1 = first, ... 4 = home again).
@@ -108,11 +164,17 @@ extension Baseball {
     /// Returns the base-path parameter and whether they are still on the field (an out fades away).
     public static func runner(start: Int, end: Int, hit: HitRecord, at time: Double) -> (s: Double, out: Bool) {
         let run = hit.duration - 0.8
-        let u = min(max(time / max(0.5, run), 0), 1)
+        let u = Easing.clamp01(time / max(0.5, run))
         if end == 0 {
             // Out: runs most of the way to the next base, then is tagged.
             return (Double(start) + 0.8 * Easing.easeOut(u), u >= 1)
         }
         return (Double(start) + Double(end - start) * Easing.easeInOut(u), false)
+    }
+
+    /// A runner while a fielding chance is still open: everyone breaks for the next base, cautiously, until the
+    /// play is settled (`runner` takes over from about the same spot).
+    public static func pendingRunner(start: Int, at time: Double) -> Double {
+        Double(start) + min(0.45, max(0, time) * 0.22)
     }
 }
