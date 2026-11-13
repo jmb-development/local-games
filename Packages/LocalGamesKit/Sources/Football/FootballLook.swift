@@ -62,12 +62,16 @@ enum FootballLook {
         return m
     }
 
+    /// Glazed tiles by the graphics tier: a flat colour on simple materials (low phones), the generated tile
+    /// texture with a clearcoat on standard ones, plus the kit's gentle glaze ripple as a normal map on high ones
+    /// (the meshes carry tangents: `KitchenMeshes.floorQuad` / `wallQuad`).
     private static func tiled(_ key: String, texture: TextureResource?, fallback: HexColor, roughness: Float,
                               clearcoat: Float) -> any RealityKit.Material {
-        let full = "\(key)-\(KitchenMaterial.lite)"
+        let quality = KitchenMaterial.quality
+        let full = "\(key)-q\(quality.rawValue)"
         if let hit = cache[full] { return hit }
         let material: any RealityKit.Material
-        if KitchenMaterial.lite || texture == nil {
+        if quality == .simple || texture == nil {
             material = SimpleMaterial(color: fallback.uiColor, roughness: .float(roughness), isMetallic: false)
         } else {
             var m = PhysicallyBasedMaterial()
@@ -76,6 +80,9 @@ enum FootballLook {
             m.metallic = .init(floatLiteral: 0)
             m.clearcoat = .init(floatLiteral: clearcoat)
             m.clearcoatRoughness = .init(floatLiteral: 0.25)
+            if quality == .detailed, let ripple = KitchenTextures.detailNormal(.glaze) {
+                m.normal = .init(texture: KitchenTextures.repeating(ripple))
+            }
             material = m
         }
         cache[full] = material
@@ -252,20 +259,145 @@ enum FootballLook {
         return (goal, basket)
     }
 
+    // MARK: The pieces
+
+    private static var pieces: [String: Entity] = [:]
+
+    /// A team's table piece (`FootballPieces`): a salt shaker for Mint, a pepper mill for Mustard, standing on
+    /// y = 0 and facing +X. The returned entity is the whole piece (lean, tip and squash it as one); it casts
+    /// shadows. Built once per team, material quality and graphics tier, then cloned, so every piece of a team
+    /// shares its meshes and materials.
+    ///
+    /// Salt: a deep-colour foot, a glazed ceramic body in the team colour, a steel dome cap with a rosette of
+    /// holes (standard and high tiers) and a pouring spout over the front. Mill: a deep-colour foot, a painted body
+    /// in the team colour with the cream band, a light wooden cap and knob, and a steel crank over the front with a
+    /// wooden handle. Both carry a cream chevron painted on the front of the body. No faces.
+    static func piece(team: Int) -> Entity {
+        let t = min(max(team, 0), 1)
+        let key = "piece-\(t)-\(KitchenMaterial.quality.rawValue)-\(GraphicsSettings.tier.rawValue)"
+        if let proto = pieces[key] { return proto.clone(recursive: true) }
+        let style = TeamColor.kickabout[t]
+        let kind = FootballPieces.kind(team: t)
+        let root = Entity()
+        root.name = kind == .saltShaker ? "saltShaker" : "pepperMill"
+        let deep = KitchenMaterial.toyPaintDeep(style.deep)
+        let cream = KitchenMaterial.enamel(tint: KitchenPalette.ceramic)
+        let steel = KitchenMaterial.steel
+        let wood = KitchenMaterial.wood(.light)
+        func lathe(_ profile: [SIMD2<Float>], _ material: any RealityKit.Material, _ name: String, segments: Int = 28) {
+            root.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: profile, segments: segments), material, name: name))
+        }
+
+        switch kind {
+        case .saltShaker:
+            lathe(FootballPieces.saltFoot, deep, "foot")
+            lathe(FootballPieces.saltBody, KitchenMaterial.ceramic(tint: style.bright), "body")
+            lathe(FootballPieces.saltCap, steel, "cap")
+            // The spout: a steel tube on the cap's front shoulder, tilted up and out over the front.
+            let spout = FootballPieces.saltSpout
+            let tube = KitchenProps.model(.generateCylinder(height: spout.length, radius: spout.radius), steel, name: "spout")
+            // A cylinder stands along +Y; turning it by -(pi/2 - tilt) about Z points it along (cos tilt, sin tilt).
+            tube.orientation = simd_quatf(angle: -(.pi / 2 - spout.tilt), axis: [0, 0, 1])
+            tube.position = [spout.centre.x, spout.centre.y, 0]
+            root.addChild(tube)
+            if GraphicsSettings.profile.materials > .simple {
+                // The holes: one on top and a ring of five, sunk most of the way into the dome so each shows as a
+                // small dark spot. One of the five sits dead ahead, so no pair of holes straddles the front (a
+                // pair there would read as eyes).
+                let holes = FootballPieces.saltHoles
+                let mesh = MeshResource.generateSphere(radius: holes.radius)
+                let dark = KitchenMaterial.unlit(KitchenPalette.rubber)
+                let top = KitchenProps.model(mesh, dark, name: "hole")
+                top.position = [0, (FootballPieces.saltCap.last?.y ?? 36) - 0.55, 0]
+                root.addChild(top)
+                for k in 0..<holes.count {
+                    let a = Float(k) / Float(holes.count) * 2 * .pi
+                    let hole = KitchenProps.model(mesh, dark, name: "hole")
+                    hole.position = [cos(a) * holes.ring, holes.ringHeight - 0.45, sin(a) * holes.ring]
+                    root.addChild(hole)
+                }
+            }
+        case .pepperMill:
+            lathe(FootballPieces.millFoot, deep, "foot")
+            lathe(FootballPieces.millBody, KitchenMaterial.toyPaint(style.bright), "body")
+            if style.hasCreamBand {
+                lathe(FootballPieces.millBand, KitchenMaterial.toyPaint(KitchenPalette.ceramic), "band")
+            }
+            lathe(FootballPieces.millCap, wood, "cap")
+            // The crank: a steel arm from the knob's neck out over the front, and an upright wooden handle.
+            let crank = FootballPieces.millCrank
+            let arm = KitchenProps.model(.generateBox(width: crank.reach, height: crank.thickness, depth: crank.width,
+                                                      cornerRadius: crank.thickness * 0.4), steel, name: "crank")
+            arm.position = [crank.reach / 2, crank.height, 0]
+            root.addChild(arm)
+            let handle = KitchenProps.model(.generateCylinder(height: crank.handleHeight, radius: crank.handleRadius), wood,
+                                            name: "handle")
+            handle.position = [crank.reach - crank.handleRadius - 0.3,
+                               crank.height + crank.thickness / 2 + crank.handleHeight / 2 - 0.3, 0]
+            root.addChild(handle)
+        }
+
+        // The chevron: two short cream bars meeting in an upward point on the front of the body, each laid along
+        // the curve (turned round the axis to where its middle sits) so it hugs the surface.
+        let chevron = FootballPieces.chevron(kind)
+        let slope: Float = 0.7   // each bar's angle from the horizontal (40 degrees)
+        let bar = MeshResource.generateBox(width: 1.8, height: chevron.thickness, depth: chevron.bar,
+                                           cornerRadius: min(0.8, chevron.thickness * 0.35))
+        for side in [-1, 1] as [Float] {
+            let half = chevron.bar / 2
+            let z = side * half * cos(slope)
+            let y = chevron.apex - half * sin(slope)
+            let around = asin(min(max(z / chevron.surface, -1), 1))
+            let r = chevron.surface - 0.25
+            let e = KitchenProps.model(bar, cream, name: "chevron")
+            e.position = [r * cos(around), y, r * sin(around)]
+            // Down and out from the point: about +X by `slope` on the +Z side, then turned round the axis.
+            e.orientation = simd_quatf(angle: -around, axis: [0, 1, 0]) * simd_quatf(angle: side * slope, axis: [1, 0, 0])
+            root.addChild(e)
+        }
+
+        KitchenProps.castsShadows(root, true)
+        pieces[key] = root
+        return root.clone(recursive: true)
+    }
+
+    /// The "this is you" pointer: a small glossy drop, point down, `height` tall, standing on its point at y = 0.
+    /// Shared mesh; paint it in the player's colour.
+    static func pointerMesh() -> MeshResource? {
+        if let hit = pointerCache { return hit }
+        let profile: [SIMD2<Float>] = [[0, 0], [1.1, 1.0], [2.9, 3.6], [4.2, 6.2], [4.6, 7.8], [4.2, 9.3], [2.8, 10.4],
+                                       [0, 10.9]]
+        let mesh = KitchenMeshes.lathe(profile: profile, segments: 20)
+        pointerCache = mesh
+        return mesh
+    }
+    private static var pointerCache: MeshResource?
+
     // MARK: Set dressing
 
     /// A glass storage jar, `height` tall and `radius` round, filled most of the way with `fill` and topped with
-    /// a wooden lid.
+    /// a wooden lid. Where the graphics tier has no see-through materials (low phones) it is a cream glazed
+    /// canister with a band of the contents' colour instead, as the kit's own jar does.
     static func jar(height: Float, radius: Float, fill: HexColor, level: Float = 0.7) -> Entity {
         let root = Entity()
         root.name = "jar"
-        let contents = KitchenProps.model(.generateCylinder(height: height * level, radius: radius * 0.9),
-                                          KitchenMaterial.matteFood(fill), name: "contents")
-        contents.position = [0, height * level / 2 + 1, 0]
-        root.addChild(contents)
         let profile: [SIMD2<Float>] = [[0, 0], [radius - 2, 0], [radius, 2], [radius, height - 4], [radius - 2, height - 2],
                                        [radius - 3, height]]
-        root.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: profile, segments: 28), KitchenMaterial.glass, name: "glass"))
+        if GraphicsSettings.profile.transparency {
+            let contents = KitchenProps.model(.generateCylinder(height: height * level, radius: radius * 0.9),
+                                              KitchenMaterial.matteFood(fill), name: "contents")
+            contents.position = [0, height * level / 2 + 1, 0]
+            root.addChild(contents)
+            root.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: profile, segments: 28), KitchenMaterial.glass,
+                                             name: "glass"))
+        } else {
+            root.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: profile, segments: 28),
+                                             KitchenMaterial.ceramic(tint: KitchenPalette.ceramic), name: "canister"))
+            let band = KitchenProps.model(.generateCylinder(height: height * 0.22, radius: radius + 0.4),
+                                          KitchenMaterial.matteFood(fill), name: "band")
+            band.position = [0, height * 0.45, 0]
+            root.addChild(band)
+        }
         let lid = KitchenProps.model(.generateCylinder(height: 9, radius: radius - 1), KitchenMaterial.wood(.light, grain: true),
                                      name: "lid")
         lid.position = [0, height + 3.5, 0]

@@ -403,6 +403,33 @@ public struct DrawSmoother: Sendable {
     }
 }
 
+/// `DrawSmoother` for the ball's height: picked up out of the air (a chip arriving) or handed between sources, the
+/// drawn height eases down instead of dropping to the board in one frame. Never below the board.
+public struct HeightSmoother: Sendable {
+    public static let snapHeight: Double = 120
+
+    public private(set) var offset: Double = 0
+    private var lastDrawn: Double?
+    private var source: Int?
+
+    public init() {}
+
+    /// Where to draw for `target` from `source`, `dt` seconds after the last call.
+    public mutating func draw(_ target: Double, source: Int, dt: Double) -> Double {
+        guard target.isFinite else { return target }
+        if let old = lastDrawn, self.source != nil, self.source != source {
+            let jump = old - target
+            offset = abs(jump) < Self.snapHeight ? jump : 0
+        }
+        self.source = source
+        offset *= exp(-DrawSmoother.rate * min(max(dt, 0), 0.1))
+        if abs(offset) < 0.05 { offset = 0 }
+        let out = max(0, target + offset)
+        lastDrawn = out
+        return out
+    }
+}
+
 /// What to draw this frame.
 public struct FootballFrame {
     /// Others interpolated ~100 ms behind, my figurine predicted at "now" (and the ball with it when I dribble,
@@ -426,6 +453,8 @@ public final class FootballClient {
     public static let nearBallBlend: Double = 150
     /// The furthest a loose ball is brought forward (seconds).
     public static let maxBallLead: Double = 0.4
+    /// The most the near-ball blend changes per second while the ball stays in the same hands.
+    public static let ballLeadRate: Double = 8
 
     /// How far behind "now" a phone draws the snapshots: 100 ms covers FaceTime jitter.
     public static let networkDelay: Double = 0.1
@@ -453,6 +482,10 @@ public final class FootballClient {
     private var hostStamina: (value: Double, winded: Bool)?
     private var figureSmooth = [DrawSmoother](repeating: DrawSmoother(), count: 4)
     private var ballSmooth = DrawSmoother()
+    private var ballHeight = HeightSmoother()
+    /// The near-ball blend drawn last frame (see `ballLeadWeight`) and the ball's source then.
+    public private(set) var ballLead: Double = 0
+    private var lastBallSource: Int?
     private var lastFrame: Double?
     private var latestArrival: Double = 0
 
@@ -628,19 +661,46 @@ public final class FootballClient {
         if let o = view.ball.owner, o < view.figures.count {
             ballTarget = FootballPhysics.dribbleSpot(position: view.figures[o].position, facing: view.figures[o].facing)
             view.ball.z = 0
-        } else if latest.phase == .play, let f = predicted, let present = presentBall(latest, at: time) {
-            let d = present.position.distance(to: view.figures[f].position)
-            let w = min(max((Self.nearBall + Self.nearBallBlend - d) / Self.nearBallBlend, 0), 1)
-            if w > 0 {
-                ballTarget = view.ball.position + (present.position - view.ball.position) * w
-                view.ball.z += (present.z - view.ball.z) * w
-            }
         }
         let ballSource = view.ball.owner.map { 1 + $0 } ?? 0
+        let present = view.ball.owner == nil && (latest.phase == .play || latest.phase == .goal)
+            ? presentBall(latest, at: time) : nil
+        let w = ballLeadWeight(latest, view: view, predicted: predicted, present: present, source: ballSource, dt: dt)
+        if let present, w > 0 {
+            ballTarget = view.ball.position + (present.position - view.ball.position) * w
+            view.ball.z += (present.z - view.ball.z) * w
+        }
         let drawnBall = ballSmooth.draw(ballTarget, source: ballSource, dt: dt)
         view.ball.x = drawnBall.x
         view.ball.y = drawnBall.y
+        view.ball.z = ballHeight.draw(view.ball.z, source: ballSource, dt: dt)
         return FootballFrame(view: view, latest: latest, mine: mine)
+    }
+
+    /// How much of a loose ball near me to draw in my (predicted) time this frame: by its distance from my
+    /// figurine, changing at most `ballLeadRate` per second unless the ball changed hands this frame (the draw
+    /// smoother covers that jump), and held through the goal card. Dropping it at once (my prediction stops when
+    /// the goal card goes up, or control moves to the other figurine) pulled the ball back along its path by up
+    /// to a fifth of a second of flight, so a close-range goal was seen to go in twice.
+    func ballLeadWeight(_ latest: Football.PublicView, view: Football.PublicView, predicted: Int?,
+                        present: (position: Vec2, z: Double)?, source: Int, dt: Double) -> Double {
+        var target = 0.0
+        if let present {
+            if latest.phase == .goal {
+                target = ballLead
+            } else if latest.phase == .play, let f = predicted, f < view.figures.count {
+                let d = present.position.distance(to: view.figures[f].position)
+                target = min(max((Self.nearBall + Self.nearBallBlend - d) / Self.nearBallBlend, 0), 1)
+            }
+        }
+        if source != lastBallSource || present == nil {
+            ballLead = target
+        } else {
+            let step = Self.ballLeadRate * dt
+            ballLead += min(max(target - ballLead, -step), step)
+        }
+        lastBallSource = source
+        return ballLead
     }
 
     /// The loose ball of the newest snapshot moved forward by the time since it arrived plus a round trip (the

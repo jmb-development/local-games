@@ -9,10 +9,13 @@ import RealtimeKit
 /// leans in during slow motion and on a goal), drawn from `FootballFrame`s every rendered frame (RealityKit's own
 /// update event, so the figurines and the ball move at the display rate, not the 30 Hz step rate). Everything is
 /// built once from the shared kitchen kit (`AppUI/Kitchen`) and `FootballLook`: warm key light with soft
-/// shadows, a glazed-tile court in a wooden frame on a butcher-block counter, kitchen sieves for goals, peg
-/// figurines in the team colours and a cherry tomato; jars, a utensil crock and crockery stand along a tiled
-/// backsplash behind the far touchline, out of the way of the play. Nothing is created per frame: the goal
-/// sprinkles come from a fixed pool.
+/// shadows, a glazed-tile court in a wooden frame on a butcher-block counter in a kitchen (`KitchenRoom`: tiled
+/// backsplash, wall cabinets, a window, a soft haze), kitchen sieves for goals, salt shakers (Mint) and pepper
+/// mills (Mustard) for the players (`FootballPieces`, built by `FootballLook.piece`) and a cherry tomato; jars, a
+/// utensil crock and crockery stand along the backsplash behind the far touchline, out of the way of the play. The
+/// pieces' body language (facing, lean, stride, kick) comes from `FigureAnimator`, and they tip on the edge of
+/// their feet (`FigureAnimator.tipOffset`). Nothing is created per frame: the goal sprinkles come from a fixed pool, sized by the
+/// graphics tier, and props, glass and haze follow the tier too.
 ///
 /// World mapping (as in Racing's `RaceWorld3D`): a 2D point `(x, y)` sits at `(x, height, y)` in 3D, so the 2D
 /// +y side (toward the camera) is RealityKit's +z, and a 2D facing `h` is a rotation of `-h` about +Y. One scene
@@ -77,8 +80,8 @@ final class Football3DScene {
     /// The follow spring's natural frequency (rad/s): settles in about half a second.
     static let cameraSpring: Double = 4.2
 
-    /// Kit scales (1 cm of the kit = this many scene units).
-    static let figureUnit: Float = 10          // a 43-tall figurine on a 14-radius base (figureRadius 15)
+    /// Kit scales (1 cm of the kit = this many scene units). The pieces are built in scene units
+    /// (`FootballPieces`: a 36-tall salt on a 14.4 foot, a 47-tall mill on 14; the rules' figureRadius is 15).
     static let tomatoUnit: Float = Float(Football.ballRadius) / 1.3
     /// The counter sits this far below the court's surface (the court frame's height).
     static let tableY: Float = -12
@@ -86,16 +89,32 @@ final class Football3DScene {
     static let rim: Float = 12
     /// How far behind the goal line the sieve's rim stands (just behind the frame).
     static let sieveBehind: Float = 14
-    /// The backsplash's distance behind the middle of the board.
-    static let splashZ: Float = -350
+    /// The kitchen round the board (`KitchenRoom`): 1 cm of its furniture is this many scene units (a kettle
+    /// stands a little taller than a figurine), and its back wall stands this far behind the board's far frame,
+    /// so the wall sits where the old backsplash did (z = -350) with the jars and crockery in front of it.
+    static let roomUnit: Float = 3
+    static let roomGap: Float = 168
+    /// Half the board's footprint (x, z) including the frame and the goal sieves with their handles.
+    static let boardHalfExtent = SIMD2<Float>(Float(Football.halfLength) + 100, Float(Football.halfWidth) + 12)
 
     /// Goal sprinkles: pool size and how long a burst lasts (seconds).
     static let sprinkleCount = 36
     static let sprinkleLife: Double = 2.4
 
-    static let markerHeight: Float = 56
-    static let badgeHeight: Float = 14
-    static let badgeY: Float = 66
+    /// Name signs: larger than the first build's 14 (they were hard to read at phone size), centred high enough
+    /// that the card's bottom edge (badgeY - badgeHeight / 2 = 61.5) clears the tallest piece (the mill, 47.4,
+    /// plus its hop) and the dizzy stars over it (52.4 + 2.2).
+    static let badgeHeight: Float = 21
+    static let badgeY: Float = 72
+    /// A piece's soft contact shadow: about 1.42 x its foot radius, so the visible pool sits just round the foot.
+    static let shadowScale: Float = 1.42
+    /// The controlling player's cue on the board: a ring in their colour just outside the foot (this much past
+    /// it, this wide) and a cream token carrying their shape mark in their deep colour, on the ring's camera
+    /// side. The token is `tokenRadius` round (16 across: about 17 x 10 pt at centre court on the smallest
+    /// landscape phone, see `FootballPieces`), so the shape reads as well as the colour.
+    static let ringGap: Float = 4
+    static let ringWidth: Float = 2.6
+    static let tokenRadius: Float = 7.5
 
     private(set) lazy var root = Entity()
     var me: PlayerID? {
@@ -135,6 +154,8 @@ final class Football3DScene {
     private var goalEnd: Double = 1
     private var time: Double = 0
     private var lastBall: Vec2?
+    /// Who had the ball last frame (a change away from a figurine that isn't dizzy is a kick).
+    private var lastOwner: Int?
     /// The goal sprinkles (a fixed pool) and the live burst.
     private var sprinkles: [Sprinkle] = []
     private var sprinkleMaterials: [any RealityKit.Material] = []
@@ -151,20 +172,28 @@ final class Football3DScene {
         var landed = false
     }
 
-    /// One figurine and its decorations.
+    /// One piece and its decorations.
     private struct FigureRig {
         let root: Entity
-        /// Leans for lunges and wobbles when dizzy (purely visual): the kit figure's "body".
+        /// Leans for lunges and wobbles when dizzy (purely visual): the whole piece, tipped on its foot's rim.
         let body: Entity
-        /// The controlling player's shape mark on the board, in their colour.
+        /// The piece's foot radius (it tips on that rim) and where my pointer floats over it.
+        let footRadius: Float
+        let pointerTip: Float
+        /// The controlling player's ring and shape mark on the board, in their colour. Kept square to the world
+        /// (not turned with the piece), so the mark stays upright and on the camera's side.
         let marker: Entity
         /// The "this is you" pointer floating over my figurine.
         let pointer: ModelEntity
         let stars: Entity
         let badge: Entity
+        /// The soft round contact shadow under the base.
+        let shadow: Entity
         var badgeFor: PlayerID?
         var markerFor: PlayerID?
         var markerIndex: Int?
+        /// Facing, lean, stride and kick (see `FigureAnimator`).
+        var animator = FigureAnimator()
     }
 
     init() {}
@@ -187,7 +216,7 @@ final class Football3DScene {
         KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 640, cameraYaw: 0)
 
         root.addChild(KitchenProps.skyDome(radius: 3000))
-        root.addChild(Self.makeCounter())
+        root.addChild(Self.makeRoom())
         root.addChild(Self.makeCourt())
         for team in 0...1 {
             let (goal, basket) = Self.makeGoal(defendedBy: team)
@@ -210,7 +239,7 @@ final class Football3DScene {
         ballSpin.addChild(fruit)
         ball.addChild(ballSpin)
         root.addChild(ball)
-        ballShadow = KitchenProps.contactShadow(radius: Float(Football.ballRadius) * 1.3)
+        ballShadow = KitchenProps.contactShadow(radius: Float(Football.ballRadius) * 1.45)
         root.addChild(ballShadow)
 
         if let ring = KitchenMeshes.ring(radius: 32, width: 3) {
@@ -235,27 +264,40 @@ final class Football3DScene {
         guard let frame else { return }
         let view = frame.view
         time += delta
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let owner = view.ball.owner
 
-        for (f, rig) in figures.enumerated() where f < view.figures.count {
+        for f in figures.indices where f < view.figures.count {
             let fig = view.figures[f]
+            // The ball just left this figurine's feet, and not because it was tackled (the victim goes dizzy):
+            // a pass or a shot.
+            if let last = lastOwner, last == f, owner != f, !fig.isStunned {
+                figures[f].animator.kick(reduceMotion: reduceMotion)
+            }
+            let pose = figures[f].animator.update(FigureAnimator.Input(fig), dt: delta, scale: view.scale,
+                                                  reduceMotion: reduceMotion)
+            let rig = figures[f]
             rig.root.position = Self.world(fig.position, y: 0)
-            rig.root.orientation = Self.rotation(heading: fig.facing)
-            var lean: Float = 0
-            if fig.isSprinting { lean = 0.14 }
-            if fig.isLunging { lean = 0.55 }
-            if fig.isDiving { lean = 1.2 }
-            if fig.isAiming { lean = -0.15 }
-            let speed = Float(min(fig.velocity.length / 230, 1))
-            let stride: Float = fig.isSprinting ? 19 : 14
-            let bob = fig.isBusy ? 0 : abs(sin(Float(time) * stride)) * 2.2 * speed
-            var wobble: Float = 0
-            if fig.isStunned && !fig.isDiving { wobble = sin(Float(time) * 12) * 0.25 }
-            rig.body.position = [0, bob, 0]
-            rig.body.orientation = simd_quatf(angle: -lean, axis: [0, 0, 1]) * simd_quatf(angle: wobble, axis: [1, 0, 0])
+            rig.root.orientation = Self.rotation(heading: pose.yaw)
+            // Lean forward about -Z (local +X is the facing), sideways about +X (toward local +Z, the left), the
+            // piece tipping on the edge of its foot rather than sinking it into the board.
+            let tip = FigureAnimator.tipOffset(pitch: pose.pitch, roll: pose.roll, radius: Double(rig.footRadius))
+            rig.body.position = [Float(tip.forward), Float(pose.bob + tip.up), Float(tip.left)]
+            rig.body.orientation = simd_quatf(angle: Float(-pose.pitch), axis: [0, 0, 1])
+                * simd_quatf(angle: Float(pose.roll), axis: [1, 0, 0])
+            let squash = Float(pose.squash)
+            let wide = 1 + (1 - squash) / 2
+            let scale = SIMD3<Float>(wide, squash, wide)
+            if rig.body.scale != scale { rig.body.scale = scale }
+            // The shadow tightens a touch at the top of each hop.
+            KitchenProps.settleContactShadow(rig.shadow, height: Float(pose.bob), unit: 1)
             Self.setEnabled(rig.stars, fig.isStunned)
             if fig.isStunned { rig.stars.orientation = simd_quatf(angle: Float(time * 5), axis: [0, 1, 0]) }
             dressController(f, controller: fig.controller)
+            // The ring and mark stay square to the world (undoing the piece's turn), the mark on the camera side.
+            if rig.marker.isEnabled { rig.marker.orientation = simd_quatf(angle: Float(pose.yaw), axis: [0, 1, 0]) }
         }
+        lastOwner = owner
 
         // Who has the ball.
         if let o = view.ball.owner, o < view.figures.count {
@@ -281,8 +323,7 @@ final class Football3DScene {
         }
         lastBall = p
         ballShadow.position = Self.world(p, y: 0.5)
-        let s = KitchenProps.contactShadowScale(height: Float(b.z), unit: 1)
-        ballShadow.scale = [s, 1, s]
+        KitchenProps.settleContactShadow(ballShadow, height: Float(b.z), unit: 1)
 
         // The aim marker while someone charges a shot.
         if let aim = view.aim, aim.figure < view.figures.count {
@@ -387,7 +428,8 @@ final class Football3DScene {
                              KitchenMaterial.toyPaint(KitchenPalette.butter),
                              KitchenMaterial.toyPaint(KitchenPalette.chalk),
                              KitchenMaterial.toyPaint(KitchenPalette.glazes[2])]
-        for i in 0..<Self.sprinkleCount {
+        // Fewer on lower tiers (36 / 27 / 18).
+        for i in 0..<GraphicsSettings.profile.particles(Self.sprinkleCount) {
             let e = ModelEntity(mesh: mesh, materials: [sprinkleMaterials[i % sprinkleMaterials.count]])
             e.components.set(DynamicLightShadowComponent(castsShadow: false))
             e.isEnabled = false
@@ -470,26 +512,28 @@ final class Football3DScene {
 
     // MARK: Figurines
 
-    /// A kit peg figurine in the team's toy paint (Mustard with its cream collar band, the non-colour team cue),
-    /// with a contact shadow, the controller's mark on the board, my pointer, dizzy stars and a name-sign anchor.
+    /// A team's table piece (`FootballLook.piece`: a salt shaker or a pepper mill) with its soft contact shadow,
+    /// an anchor for the controller's ring and mark on the board, my pointer, dizzy stars and a name-sign anchor.
     private func makeFigure(team: Int) -> FigureRig {
-        let style = TeamColor.kickabout[min(max(team, 0), 1)]
+        let kind = FootballPieces.kind(team: team)
+        let foot = FootballPieces.footRadius(kind)
         let root = Entity()
-        let figure = KitchenProps.figure(paint: style.bright, deep: style.deep, markIndex: nil,
-                                         band: style.hasCreamBand, unit: Self.figureUnit)
-        root.addChild(figure)
-        let body = figure.findEntity(named: "body") ?? figure
-        root.addChild(KitchenProps.contactShadow(radius: 2.1 * Self.figureUnit))
+        let body = FootballLook.piece(team: team)
+        root.addChild(body)
+        // The kit's soft, round, see-through warm pool (strength by graphics tier), not a dark disc.
+        let shadow = KitchenProps.contactShadow(radius: Self.shadowScale * foot)
+        root.addChild(shadow)
 
         let marker = Entity()
         marker.position = [0, 0.6, 0]
         marker.isEnabled = false
         root.addChild(marker)
 
-        let pointer = ModelEntity(mesh: .generateCone(height: 15, radius: 9),
-                                  materials: [KitchenMaterial.unlit(KitchenPalette.chalk)])
-        pointer.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])   // point down
-        pointer.position = [0, Self.markerHeight, 0]
+        // A small glossy drop in the player's colour (painted in `dressController`), point down.
+        let pointerTip = FootballPieces.pointerTip(kind)
+        let pointer = KitchenProps.model(FootballLook.pointerMesh(), KitchenMaterial.toyPaint(KitchenPalette.chalk),
+                                         name: "pointer")
+        pointer.position = [0, pointerTip, 0]
         pointer.components.set(DynamicLightShadowComponent(castsShadow: false))
         pointer.isEnabled = false
         root.addChild(pointer)
@@ -500,7 +544,7 @@ final class Football3DScene {
         for k in 0..<3 {
             let star = ModelEntity(mesh: starMesh, materials: [starMaterial])
             let a = Float(k) * 2 * .pi / 3
-            star.position = [cos(a) * 12, 50, sin(a) * 12]
+            star.position = [cos(a) * 12, FootballPieces.starsHeight(kind), sin(a) * 12]
             stars.addChild(star)
         }
         KitchenProps.castsShadows(stars, false)
@@ -511,7 +555,40 @@ final class Football3DScene {
         badge.position = [0, Self.badgeY, 0]
         badge.isEnabled = false
         root.addChild(badge)
-        return FigureRig(root: root, body: body, marker: marker, pointer: pointer, stars: stars, badge: badge)
+        return FigureRig(root: root, body: body, footRadius: foot, pointerTip: pointerTip, marker: marker,
+                         pointer: pointer, stars: stars, badge: badge, shadow: shadow)
+    }
+
+    /// The controller's cue under a piece with a foot of `foot`: a ring in the player's colour just outside the
+    /// foot, and on its camera side (+Z) a cream token with their shape mark in their deep colour. Opaque, unlit
+    /// and flat on the board like the chalk lines; casts no shadow.
+    private static func controlMark(colorIndex: Int, foot: Float) -> Entity {
+        let mark = Entity()
+        let ringRadius = foot + ringGap
+        if let ring = KitchenMeshes.ring(radius: ringRadius, width: ringWidth) {
+            mark.addChild(KitchenProps.model(ring, KitchenMaterial.unlit(PlayerTint(index: colorIndex).hex), name: "ring"))
+        }
+        let token = Entity()
+        token.position = [0, 0, ringRadius + tokenRadius * 0.45]
+        let disc = KitchenProps.model(.generateCylinder(height: 0.2, radius: tokenRadius),
+                                      KitchenMaterial.unlit(KitchenPalette.chalk), name: "token")
+        disc.position = [0, 0.15, 0]
+        token.addChild(disc)
+        let symbol = PlayerTint.markSymbol(forIndex: colorIndex)
+        if let texture = KitchenTextures.markDecal(symbol: symbol) {
+            let size = tokenRadius * 1.7
+            let decal = KitchenProps.model(.generatePlane(width: size, height: size),
+                                           KitchenMaterial.unlitTexture(texture, tint: PlayerTint(buttonIndex: colorIndex).hex,
+                                                                        key: symbol),
+                                           name: "mark")
+            // Flat on the token, the shape's top away from the camera (so it stands upright on screen).
+            decal.orientation = simd_quatf(angle: -.pi / 2, axis: [1, 0, 0])
+            decal.position = [0, 0.3, 0]
+            token.addChild(decal)
+        }
+        mark.addChild(token)
+        KitchenProps.castsShadows(mark, false)
+        return mark
     }
 
     /// Shows who controls figurine `f`: their shape mark on the board in their colour, the pointer over mine, a
@@ -530,17 +607,17 @@ final class Football3DScene {
                 if let made = rig.marker.children.first(where: { $0.name == name }) {
                     Self.setEnabled(made, true)
                 } else {
-                    let mark = KitchenProps.playerMarker(index: player.colorIndex, radius: 26)
+                    let mark = Self.controlMark(colorIndex: player.colorIndex, foot: rig.footRadius)
                     mark.name = name
                     rig.marker.addChild(mark)
                 }
-                rig.pointer.model?.materials = [KitchenMaterial.unlit(PlayerTint(index: player.colorIndex).hex)]
+                rig.pointer.model?.materials = [KitchenMaterial.toyPaint(PlayerTint(index: player.colorIndex).hex)]
             }
             rig.markerFor = controller
             rig.markerIndex = player?.colorIndex
         }
         if controller == me {
-            rig.pointer.position.y = Self.markerHeight + Float(sin(time * 4)) * 2.5
+            rig.pointer.position.y = rig.pointerTip + Float(sin(time * 4)) * 2
         }
         // Name signs over other players' figurines (mine has the pointer instead).
         let signFor: PlayerID? = (controller != nil && controller != me) ? controller : nil
@@ -576,18 +653,24 @@ final class Football3DScene {
 
     // MARK: The counter, the court and the goals
 
-    /// The kitchen counter: a butcher-block worktop (melting into the wall far away) with a cream tiled
-    /// backsplash behind the board.
-    static func makeCounter() -> Entity {
-        let counter = Entity()
-        counter.name = "counter"
-        let top = KitchenProps.tableTop(span: 5000, cloth: .wood, unit: 1)
-        counter.addChild(top)
-        let splash = FootballLook.backsplashWall(width: 2400, height: 420)
-        splash.position = [0, 0, splashZ]
-        counter.addChild(splash)
-        counter.position = [0, tableY, 0]
-        return counter
+    /// The kitchen round the board (the shared `KitchenRoom`): a butcher-block worktop under it, and behind the
+    /// far touchline a tiled backsplash, plaster, sage wall cabinets either side of a bright window, a pool of the
+    /// window's light on the worktop and a faint warm haze in front of the wall, so the board stays the
+    /// sharpest, most colourful thing on screen. The room's own counter props are off: the board keeps its
+    /// jars and crockery (`makeProps`).
+    ///
+    /// Framing (the broadcast camera: eye 330 up and 470 out from the middle, 34 degrees vertical field of
+    /// view): the top edge of the screen meets the wall (z = -350) about 74 units above the worktop, so in play
+    /// the wall shows as the backsplash band behind the jars with the scoreboard over it; the goal swing (eye 175
+    /// up, looking just below level) sees up to about 190, the bottom of the cabinets. Sideways the swing's
+    /// widest ray reaches x = 1180 at the wall; the wall runs to x = 1318 (KitchenRoomPlan: 2 x (gap + half
+    /// width + max(half width, 250 cm x unit))), so its end never shows.
+    static func makeRoom() -> Entity {
+        let room = KitchenRoom.build(around: boardHalfExtent, unit: roomUnit, enclosure: .back, counter: .butcherBlock,
+                                     wallGap: roomGap, cabinetTint: KitchenPalette.cabinet, window: true,
+                                     props: false, haze: true, seed: 0)
+        room.position = [0, tableY, 0]
+        return room
     }
 
     /// The court: a glazed-tile surface in light and dark bands, crisp chalk markings (touchlines, goal lines,
@@ -605,8 +688,10 @@ final class Football3DScene {
                                                    cornerRadius: 3), frameWood, name: "slab")
         slab.position = [0, tableY / 2 - 0.05, 0]
         court.addChild(slab)
-        court.addChild(KitchenProps.model(FootballLook.floor(min: [-L, -W], max: [L, W], y: 0,
-                                                             uvRepeat: FootballLook.courtRepeat),
+        // The kit's quad carries tangents, so the high tier's glaze ripple shades correctly (same UVs as before:
+        // world units / courtRepeat, v = -z).
+        court.addChild(KitchenProps.model(KitchenMeshes.floorQuad(min: [-L, -W], max: [L, W], y: 0,
+                                                                  uvSize: FootballLook.courtRepeat),
                                           FootballLook.court(), name: "tiles"))
 
         // Chalk markings, just above the tiles.
@@ -693,16 +778,25 @@ final class Football3DScene {
     }
 
     /// The set dressing along the backsplash, all behind the far side of the frame (so, seen from the near
-    /// sideline, always above the play on screen and never in front of it): glass jars of pasta, lentils and
-    /// flour, a utensil crock, a stack of plates, a bowl of lemons, a salt shaker and a rolling pin.
+    /// sideline, always above the play on screen and never in front of it): jars of pasta, lentils and flour, a
+    /// utensil crock, a stack of plates, a bowl of lemons, a salt shaker and a rolling pin in the middle, and
+    /// further out (seen when the camera follows the ball to an end, and on the goal swing) a kettle, a cereal
+    /// packet, a potted herb, a mug stack and a toaster. Lower graphics tiers keep an even spread of fewer props
+    /// (`GraphicsProfile.includesProp`); the jars turn into opaque canisters where glass is off.
     static func makeProps() -> Entity {
         let props = Entity()
         props.name = "props"
-        func add(_ e: Entity, _ x: Float, _ z: Float, yaw: Float = 0, y: Float = 0) {
+        let profile = GraphicsSettings.profile
+        var index = 0
+        func add(_ make: @autoclosure () -> Entity, _ x: Float, _ z: Float, yaw: Float = 0, y: Float = 0) {
+            defer { index += 1 }
+            guard profile.includesProp(at: index) else { return }
+            let e = make()
             e.position = [x, tableY + y, z]
             if yaw != 0 { e.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0]) }
             props.addChild(e)
         }
+        let u = roomUnit
         add(FootballLook.utensilCrock(height: 58, radius: 22), -400, -300)
         add(FootballLook.jar(height: 74, radius: 22, fill: KitchenPalette.butter.mixed(with: KitchenPalette.crust, amount: 0.25)),
             -300, -315)
@@ -710,15 +804,37 @@ final class Football3DScene {
         add(FootballLook.jar(height: 66, radius: 20, fill: KitchenPalette.linen, level: 0.75), -190, -322)
         add(KitchenProps.saltShaker(unit: 5.5), -110, -290)
         add(KitchenProps.rollingPin(unit: 4), 30, -275, yaw: 0.12)
+        // The plates and the lemon bowl are one group each, so they come and go whole.
         let plate: Float = 3.4
-        for k in 0..<3 {
-            add(KitchenProps.plate(unit: plate, tint: k == 1 ? KitchenPalette.glazes[1] : KitchenPalette.ceramic),
-                200, -292, yaw: Float(k) * 0.4, y: Float(k) * 2.4 * plate)
-        }
-        add(KitchenProps.bowl(unit: 4.5, tint: KitchenPalette.glazes[3]), 330, -295)
-        add(KitchenProps.lemon(unit: 5), 322, -292, yaw: 0.3, y: 18)
-        add(KitchenProps.lemon(unit: 5), 342, -302, yaw: -0.9, y: 20)
+        add({ () -> Entity in
+            let stack = Entity()
+            for k in 0..<3 {
+                let p = KitchenProps.plate(unit: plate, tint: k == 1 ? KitchenPalette.glazes[1] : KitchenPalette.ceramic)
+                p.position = [0, Float(k) * 2.4 * plate, 0]
+                p.orientation = simd_quatf(angle: Float(k) * 0.4, axis: [0, 1, 0])
+                stack.addChild(p)
+            }
+            return stack
+        }(), 200, -292)
+        add({ () -> Entity in
+            let bowl = Entity()
+            bowl.addChild(KitchenProps.bowl(unit: 4.5, tint: KitchenPalette.glazes[3]))
+            for (dx, dz, turn, lift) in [(Float(-8), Float(3), Float(0.3), Float(18)), (12, -7, -0.9, 20)] {
+                let lemon = KitchenProps.lemon(unit: 5)
+                lemon.position = [dx, lift, dz]
+                lemon.orientation = simd_quatf(angle: turn, axis: [0, 1, 0])
+                bowl.addChild(lemon)
+            }
+            return bowl
+        }(), 330, -295)
         add(FootballLook.jar(height: 62, radius: 20, fill: KitchenPalette.cookie, level: 0.55), 430, -312)
+        // Further out along the counter.
+        add(KitchenProps.kettle(unit: u), -520, -298, yaw: 0.5)
+        add(KitchenProps.cerealBox(unit: u, tint: KitchenPalette.butter), 540, -318, yaw: -0.18)
+        add(KitchenProps.pottedHerb(unit: u), -640, -305)
+        add(KitchenProps.mugStack(unit: u, count: 3), 660, -300, yaw: 0.6)
+        add(KitchenProps.toaster(unit: u), -790, -305, yaw: 0.08)
+        add(KitchenProps.plateStack(unit: u, count: 4, tint: KitchenPalette.ceramic, accent: KitchenPalette.glazes[1]), 800, -300)
         KitchenProps.castsShadows(props, false)
         return props
     }
