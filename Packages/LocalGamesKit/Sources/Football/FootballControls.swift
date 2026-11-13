@@ -1,3 +1,5 @@
+import Foundation
+
 #if os(iOS)
 import SwiftUI
 import GameCore
@@ -70,28 +72,43 @@ struct FootballControls: View, Equatable {
         .defersSystemGestures(on: .all)
     }
 
+    /// The big and small buttons swap (Tackle for Shoot, Switch for Pass) without ever showing both: the old one
+    /// fades out in 0.08 s, and only then does the new one scale up into its place.
+    private static var swap: AnyTransition {
+        .asymmetric(insertion: AnyTransition.scale(scale: 0.7).combined(with: .opacity)
+                        .animation(.spring(response: 0.22, dampingFraction: 0.8).delay(0.09)),
+                    removal: AnyTransition.opacity.animation(.easeOut(duration: 0.08)))
+    }
+
     @ViewBuilder
     private var buttons: some View {
-        HStack(alignment: .bottom, spacing: 14) {
+        HStack(alignment: .bottom, spacing: FootballButtonsLayout.spacing) {
+            // The small button is one view that changes in place (Pass with the ball, Switch without), so the two
+            // are never on screen together.
             VStack {
-                if hasBall {
-                    ActionButton(title: "Pass", symbol: "arrow.turn.up.right", size: 78, team: team,
-                                 isEnabled: isEnabled && charge == nil, action: onPass)
-                } else if canSwitch {
-                    ActionButton(title: "Switch", symbol: "arrow.left.arrow.right", size: 78,
-                                 team: team, isEnabled: isEnabled, action: onSwitch)
+                if hasBall || canSwitch {
+                    ActionButton(title: hasBall ? "Pass" : "Switch",
+                                 symbol: hasBall ? "arrow.turn.up.right" : "arrow.left.arrow.right",
+                                 size: FootballButtonsLayout.smallSize, team: team,
+                                 isEnabled: hasBall ? isEnabled && charge == nil : isEnabled,
+                                 action: hasBall ? onPass : onSwitch)
+                        .transition(Self.swap)
                 }
             }
-            .padding(.bottom, 54)
-            if hasBall {
-                ShootButton(team: team, isEnabled: isEnabled, slowReady: slowReady,
-                            isCharging: charge != nil, charge: chargeFraction,
-                            onBegan: onShootBegan, onMoved: onShootMoved, onEnded: onShootEnded)
-            } else {
-                ActionButton(title: diveReady ? "Dive" : "Tackle", symbol: diveReady ? "figure.fall" : "figure.soccer",
-                             size: FootballButtonsLayout.tackleSize, team: team, isEnabled: isEnabled,
-                             isReady: tackleReady, wait: tackleWait,
-                             action: onTackle)
+            .padding(.bottom, FootballButtonsLayout.smallLift)
+            ZStack {
+                if hasBall {
+                    ShootButton(team: team, isEnabled: isEnabled, slowReady: slowReady,
+                                isCharging: charge != nil, charge: chargeFraction,
+                                onBegan: onShootBegan, onMoved: onShootMoved, onEnded: onShootEnded)
+                        .transition(Self.swap)
+                } else {
+                    ActionButton(title: diveReady ? "Dive" : "Tackle", symbol: diveReady ? "figure.fall" : "figure.soccer",
+                                 size: FootballButtonsLayout.tackleSize, team: team, isEnabled: isEnabled,
+                                 isReady: tackleReady, wait: tackleWait,
+                                 action: onTackle)
+                        .transition(Self.swap)
+                }
             }
         }
     }
@@ -308,7 +325,7 @@ private struct ShootButton: View {
     /// ends the charge too, so a cancelled hold can't swallow the next press.
     @GestureState private var isDown = false
 
-    private let size: CGFloat = 112
+    private let size: CGFloat = FootballButtonsLayout.shootSize
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isCharging)) { _ in
@@ -381,14 +398,6 @@ private struct ShootButton: View {
             onEnded()
         }
     }
-}
-
-/// Where the Tackle (or Shoot) button sits, so HUD notes about it ("Dizzy") can sit just above it: the buttons are
-/// laid out bottom-trailing with these paddings, and the big button is `tackleSize` (Shoot is 112).
-enum FootballButtonsLayout {
-    static let trailing: CGFloat = 20
-    static let bottom: CGFloat = 18
-    static let tackleSize: CGFloat = 108
 }
 
 /// The goal's mouth as the shooter sees it: the rim in the defending team's colour, the dark net inside, the board
@@ -493,6 +502,100 @@ struct AimPad: View {
     }
 }
 #endif
+
+/// Where the buttons sit, so HUD notes about them ("Dizzy") can sit just above and the camera can keep the ball out
+/// from under them (`FootballFraming`). They are laid out bottom-trailing inside the safe area with these paddings:
+/// the big button (Tackle `tackleSize`, Shoot `shootSize`) in the corner, the small one (Pass or Switch) to its
+/// leading side, `spacing` away and lifted `smallLift` off the same bottom line.
+///
+/// Their rectangles (points, from the screen's top-left): 667 x 375 (no insets): Shoot x 535...647, y 245...357;
+/// Pass x 443...521, y 225...303. 852 x 393 (59 each side, 21 at the bottom): Shoot x 661...773, y 242...354; Pass
+/// x 569...647, y 222...300.
+enum FootballButtonsLayout {
+    static let trailing: CGFloat = 20
+    static let bottom: CGFloat = 18
+    static let tackleSize: CGFloat = 108
+    static let shootSize: CGFloat = 112
+    static let smallSize: CGFloat = 78
+    static let spacing: CGFloat = 14
+    static let smallLift: CGFloat = 54
+
+    /// A screen rectangle (points, from the top-left).
+    struct Rect: Equatable {
+        var minX: Double, minY: Double, maxX: Double, maxY: Double
+
+        func contains(x: Double, y: Double, margin: Double = 0) -> Bool {
+            x > minX - margin && x < maxX + margin && y > minY - margin && y < maxY + margin
+        }
+    }
+
+    /// The big and the small button's rectangles (the larger of Shoot and Tackle) on a `width` x `height` landscape
+    /// screen with the given trailing and bottom safe-area insets.
+    static func rects(width: Double, height: Double, trailingInset: Double, bottomInset: Double) -> [Rect] {
+        let right = width - trailingInset - Double(trailing), bottomEdge = height - bottomInset - Double(bottom)
+        let big = Double(max(shootSize, tackleSize)), small = Double(smallSize)
+        let smallRight = right - big - Double(spacing), smallBottom = bottomEdge - Double(smallLift)
+        return [Rect(minX: right - big, minY: bottomEdge - big, maxX: right, maxY: bottomEdge),
+                Rect(minX: smallRight - small, minY: smallBottom - small, maxX: smallRight, maxY: smallBottom)]
+    }
+}
+
+/// The broadcast camera's framing as pure maths (`Football3DScene` draws with it; `FootballFramingTests` checks it):
+/// where the eye sits, how far it slides along the board after the ball, and where a point on the board lands on
+/// screen.
+///
+/// The buttons sit over the board's near-right corner. With the camera following 62% of the ball's x up to 125
+/// either side (the old rule), a ball near the right-hand corner landed under Shoot or Pass: at x = 285 the camera
+/// stopped at 125, so the ball was 160 right of centre, which is 160 x 1.48 = 236 pt right of the middle of an
+/// 852 x 393 screen (at the near touchline 1 unit is about 1.48 pt there, 1.41 pt on 667 x 375), straight under
+/// Shoot. Now the camera also never lets the ball get more than `ballLead` (60) to either side of its centre: 60
+/// units is at most 89 pt on the 852 screen (ball at 515 pt, Pass starts at 569) and 85 pt on the 667 one (418,
+/// Pass at 443), so the ball and the pieces round it stay left of the buttons wherever it goes, and the corner
+/// flag is in view whenever the ball is near it. `cameraTravel` grows to 240 to allow that (x = 300 - 60); in
+/// the middle of the board nothing changes (the lead only bites past x = 158).
+enum FootballFraming {
+    static let cameraHeight: Double = 330
+    static let cameraBack: Double = 300
+    /// Vertical field of view (degrees) in normal play.
+    static let baseFOV: Double = 34
+    /// Furthest the camera slides from the middle, and how much of the ball's x it follows.
+    static let cameraTravel: Double = 240
+    static let cameraFollow: Double = 0.62
+    /// The most the ball may sit to either side of the camera's centre (board units).
+    static let ballLead: Double = 60
+    /// How far the look-at point drifts toward the ball's side of the board (and the most it drifts).
+    static let focusFollow: Double = 0.14
+    static let focusTravel: Double = 22
+
+    /// Where the camera wants to be along the board for a ball at `ballX`.
+    static func cameraX(ballX: Double) -> Double {
+        let follow = min(max(ballX * cameraFollow, ballX - ballLead), ballX + ballLead)
+        return min(max(follow, -cameraTravel), cameraTravel)
+    }
+
+    /// Where the look-at point wants to be across the board for a ball at `ballY`.
+    static func focusZ(ballY: Double) -> Double {
+        min(max(ballY * focusFollow, -focusTravel), focusTravel)
+    }
+
+    /// Where board point (`x` along, `height` up, `y` across, +y toward the camera) lands on a `width` x
+    /// `screenHeight` screen with the camera at `cameraX` looking at depth `focusZ`, or nil behind the camera.
+    static func project(x: Double, height: Double, y: Double, cameraX: Double, focusZ: Double, fov: Double = baseFOV,
+                        width: Double, screenHeight: Double) -> (x: Double, y: Double)? {
+        let eye = (x: cameraX, y: cameraHeight, z: Football.halfWidth + cameraBack)
+        var f = (x: 0.0, y: -eye.y, z: focusZ - eye.z)
+        let n = (f.y * f.y + f.z * f.z).squareRoot()
+        f = (0, f.y / n, f.z / n)
+        // Screen right is world +x; up = right x forward.
+        let up = (y: -f.z, z: f.y)
+        let v = (x: x - eye.x, y: height - eye.y, z: y - eye.z)
+        let depth = v.y * f.y + v.z * f.z
+        guard depth > 1 else { return nil }
+        let k = (screenHeight / 2) / tan(fov / 2 * .pi / 180)
+        let upward = v.y * up.y + v.z * up.z
+        return (width / 2 + v.x / depth * k, screenHeight / 2 - upward / depth * k)
+    }
+}
 
 /// The stick's resting hint: a small faint knob low in the corner of the stick's half of the screen (the stick zone:
 /// the left half of the safe area, below `AppChromeClearance.top`), in place of the full 172 pt ring that used to sit
