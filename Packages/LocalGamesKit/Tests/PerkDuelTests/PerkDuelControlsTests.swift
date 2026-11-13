@@ -272,6 +272,56 @@ final class PerkDuelControlsTests: XCTestCase {
         }
     }
 
+    func testAFigureUnderAHintOrTheNoticeIsSeen() {
+        let l = DuelControlsLayout(screen: Vec2(667, 375), safe: ScreenInsets())
+        XCTAssertEqual(l.noticeLow, AABB(min: Vec2(173.5, 345), max: Vec2(493.5, 369)))
+        XCTAssertEqual(l.cover([]), DuelHUDCover())
+        // A figure standing over the aim hint (481...533 x 289...341).
+        let onAim = AABB(min: Vec2(500, 280), max: Vec2(530, 320))
+        XCTAssertEqual(l.cover([onAim]), DuelHUDCover(aimHint: true))
+        // A figure high in the middle is in the notice's place: the notice goes low.
+        let high = AABB(min: Vec2(320, 50), max: Vec2(350, 90))
+        let c = l.cover([high])
+        XCTAssertTrue(c.notice)
+        XCTAssertTrue(c.noticeGoesLow)
+        // Both places taken: it stays up top.
+        let low = AABB(min: Vec2(320, 330), max: Vec2(350, 360))
+        XCTAssertFalse(l.cover([high, low]).noticeGoesLow)
+        // Boxes from a camera: a figure drawn at the aim hint's centre covers it.
+        let cam = DuelCamera(center: Vec2(400, 200), scale: 1.5)
+        let frame = DuelCamera.frameRect(screen: l.screen, safe: l.safe)
+        let world = cam.center + (l.aimRest - frame.center) / cam.scale
+        let boxes = DuelControlsLayout.figureBoxes([world], camera: cam, screen: l.screen, safe: l.safe)
+        XCTAssertTrue(l.cover(boxes).aimHint)
+        XCTAssertFalse(l.cover(boxes).moveHint)
+    }
+
+    func testTheNoticesLowPlaceIsClearOfTheRestingControls() {
+        for (screen, safe) in Self.phones {
+            let l = DuelControlsLayout(screen: screen, safe: safe)
+            for box in l.restingControls where box != l.roll {
+                XCTAssertFalse(overlaps(box, AABB(min: Vec2(l.noticeLow.min.x + 30, l.noticeLow.min.y),
+                                                  max: Vec2(l.noticeLow.max.x - 30, l.noticeLow.max.y))),
+                               "\(box) on \(screen)")
+            }
+            XCTAssertLessThanOrEqual(l.noticeLow.max.y, screen.y - safe.bottom)
+        }
+    }
+
+    func testTheScoreCapsuleHoldsTheClockWithoutSqueezingIt() {
+        // Two players race to 5, three or four to 4 (`Tuning.winsToTake`); the clock inset is fixed at 52 pt.
+        XCTAssertEqual(DuelScoreMetrics.clockWidth, 52)
+        for players in 2...4 {
+            let wins = PerkDuel.Tuning.winsToTake(players: players)
+            let w = DuelScoreMetrics.width(players: players, winsToTake: wins, clock: true)
+            XCTAssertLessThanOrEqual(w, DuelScoreMetrics.maxWidth, "\(players) players: \(w) pt")
+        }
+        XCTAssertEqual(DuelScoreMetrics.width(players: 2, winsToTake: 5, clock: true), 238)
+        XCTAssertEqual(DuelScoreMetrics.width(players: 4, winsToTake: 4, clock: true), 224)
+        // Two heavy 15 pt monospaced digits are about 2 x 9.4 pt: the 22 pt box holds them.
+        XCTAssertGreaterThanOrEqual(DuelScoreMetrics.clockDigitsWidth, 2 * 15 * 0.63)
+    }
+
     func testFullRingOnTheAimHintClearsTheButtons() {
         for (screen, safe) in Self.phones {
             let l = DuelControlsLayout(screen: screen, safe: safe)

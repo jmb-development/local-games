@@ -320,13 +320,23 @@ struct PerkPickPanel: View {
         .onChange(of: picksLeft, initial: true) { _, now in if now > 1 { twoPicks = true } }
     }
 
-    /// Landscape (the game's orientation): header row (title, my build, timer), then the offer as side-by-side
-    /// tiles. Height on the smallest phone, 375 pt: the overlay leaves about 327 pt; padding 24, header about 58,
-    /// spacing 8, so the tiles may take up to about 237 pt. A typical tile needs about 150 pt (padding 24, disc row
-    /// 36, title 22, a two-line blurb 36, slots 18, gaps 6 x 4), so the panel is about 250 pt tall and centred.
+    /// Landscape (the game's orientation): a header row (title and timer), the offer as side-by-side tiles that
+    /// take the height left, and my build by slot beneath them, so the panel fills the screen from under the top
+    /// band to the bottom instead of leaving its lower third empty.
+    ///
+    /// Heights. The overlay is padded 40 pt at the top and 8 pt at the bottom inside the safe area: 375 - 48 = 327
+    /// pt on the smallest phone, 393 - 21 - 48 = 324 pt on the largest. The panel is capped at `wideMaxHeight`
+    /// (320) and centred. Inside: padding 2 x 12, header about 50 (eyebrow 14, title 28, subtitle 15 when two
+    /// picks; the 40 pt ring beside it), build row 44 (word 13, gap 3, symbols 16, padding 10, plus 2), gaps 2 x 10:
+    /// the tiles get 320 - 24 - 50 - 44 - 20 = 182 pt. The fullest tile needs about 150 pt (three cards) or 160
+    /// (four compact ones, as in the pass 4 screenshots), so every tile stands 20 to 30 pt taller than before, the
+    /// spare height going above its foot line so the feet still line up. When a tile needs more, its text shrinks
+    /// (each line has a minimum scale factor) rather than the panel scrolling.
+    private static let wideMaxHeight: CGFloat = 320
+
     private var wide: some View {
         let owned = view.fighter(me)?.perks ?? []
-        return VStack(spacing: 8) {
+        return VStack(spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
                     eyebrow
@@ -341,28 +351,32 @@ struct PerkPickPanel: View {
                     }
                 }
                 .fixedSize()
-                BuildStrip(owned: owned, tint: tint, pending: chosen)
-                    .frame(maxWidth: .infinity)
+                Spacer(minLength: 8)
                 timer
             }
-            // The cards are as tall as the fullest one and no taller, so the text fills them; all three share that
-            // height so their foot lines line up. Only when that does not fit the short screen do they take the
-            // height left and let the text shrink a little.
-            ViewThatFits(in: .vertical) {
-                cardRow(owned).fixedSize(horizontal: false, vertical: true)
-                cardRow(owned)
+            cardRow(owned)
+                .frame(maxHeight: .infinity)
+            HStack(alignment: .center, spacing: 10) {
+                Text("Your build")
+                    .textRole(.eyebrow)
+                    .lineLimit(1)
+                    .fixedSize()
+                BuildStrip(owned: owned, tint: tint, pending: chosen)
+                    .frame(maxWidth: .infinity)
             }
         }
         .padding(AppTheme.Spacing.s)
-        .frame(maxWidth: 760)
+        .frame(maxWidth: 760, maxHeight: Self.wideMaxHeight)
         .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
         .padding(.horizontal, AppTheme.Spacing.s)
     }
 
     private func cardRow(_ owned: [PerkDuel.Perk]) -> some View {
+        // Every tile takes the row's full height (`PerkCard.tile` fills what it is given), so they line up.
         HStack(alignment: .top, spacing: AppTheme.Spacing.xs) {
             ForEach(Array(offer.enumerated()), id: \.element) { index, perk in
                 button(perk, owned: owned, vertical: true)
+                    .frame(maxHeight: .infinity)
                     .dealtIn(index)
             }
         }

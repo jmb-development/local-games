@@ -95,7 +95,9 @@ public enum DuelMaps {
     /// everything is steel. Four levels, each a jump or a jump and the air jump (72 u and 125 u) above the last:
     /// the cooker top at 350 with the pan, toast, pot and kettle on it (310 to 332); a spice shelf on the left
     /// (238), the utensil rail in the middle (222) and a lid shelf over the kettle (226); and the extractor hood's
-    /// lip across the middle (146), reached from the rail, the tallest spice jar or the lid shelf.
+    /// lip across the middle (172), reached from the rail, the tallest spice jar or the lid shelf. The lip was at
+    /// 146 and sat behind the score capsule: from it to the cooker top (and 10 u of counter edge) is now 192 u,
+    /// which fits under the HUD band at the closest zoom on every phone (`DuelCamera.ledgeMargin`).
     public static let hob = MapDef(
         id: .hob, name: "Hob", size: Vec2(800, 440),
         // A two-player round starts on the spice shelf and the lid shelf, so the first view is the whole wall
@@ -125,7 +127,8 @@ public enum DuelMaps {
             .put(.saltShaker, 200, on: 238),         // the tall spice jar, 191...209, top 202: a step to the hood
             .span(.shelf, 586, 700, 226),            // lid shelf over the kettle (70 u up from its lid); clear of
                                                      // both steam columns (551...579 and 704...732)
-            .span(.shelf, 270, 530, 146),            // the extractor hood's lip: 76 u over the rail
+            .span(.shelf, 270, 530, 172),            // the extractor hood's lip: 50 u over the rail (its lamps
+                                                     // end 11 u over a head on the rail)
         ])
 
     /// A test floor: 440 u of bare flat floor on the left for exact numbers, then one piece of each class. A wall

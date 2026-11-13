@@ -28,6 +28,8 @@ struct DuelMoveStick: View {
     /// The hint's centre, in this zone's own points.
     let rest: CGPoint
     let tint: Color
+    /// A figure is under the resting hint: it fades further.
+    var covered = false
     let onChange: (DuelMoveTouch?) -> Void
     @GestureState private var touch: DuelMoveTouch? = nil
 
@@ -36,7 +38,7 @@ struct DuelMoveStick: View {
             Rectangle()
                 .fill(.clear)
                 .contentShape(.rect)
-            ThumbHint(symbol: "arrow.up.and.down.and.arrow.left.and.right")
+            ThumbHint(symbol: "arrow.up.and.down.and.arrow.left.and.right", covered: covered)
                 .position(rest)
                 .opacity(touch == nil ? 1 : 0)
             JoystickRing(origin: touch?.origin.cgPoint ?? rest, knob: touch?.knob, isActive: touch != nil, tint: tint,
@@ -65,6 +67,8 @@ struct DuelAimPad: View {
     let tint: Color
     /// My colour on glass and cards, for the arrow.
     let mark: Color
+    /// A figure is under the resting hint: it fades further.
+    var covered = false
     /// The clock the input loop reads, so a touch's age is measured on one timeline.
     let now: () -> Double
     let onChange: (_ old: DuelAimTouch?, _ new: DuelAimTouch?) -> Void
@@ -85,7 +89,7 @@ struct DuelAimPad: View {
                         .position(touch.origin.cgPoint)
                 }
             } else {
-                ThumbHint(symbol: "scope")
+                ThumbHint(symbol: "scope", covered: covered)
                     .position(rest)
             }
         }
@@ -109,6 +113,8 @@ struct DuelAimPad: View {
 /// place to go without a big ring sitting over the play area. The full ring appears where the thumb lands.
 private struct ThumbHint: View {
     let symbol: String
+    /// A figure is under it: down to a ghost of itself so the figure reads through.
+    var covered = false
 
     var body: some View {
         let size = CGFloat(DuelControlsLayout.hintSize)
@@ -122,7 +128,8 @@ private struct ThumbHint: View {
                 .foregroundStyle(AppTheme.Ink.secondary)
         }
         .frame(width: size, height: size)
-        .opacity(0.45)
+        .opacity(covered ? 0.15 : 0.45)
+        .animation(AppTheme.Motion.state, value: covered)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

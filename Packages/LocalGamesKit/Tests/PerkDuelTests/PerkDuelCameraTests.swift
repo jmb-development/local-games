@@ -56,27 +56,62 @@ final class PerkDuelCameraTests: XCTestCase {
     }
 
     func testHobPlayAreaKeepsTheOvenOffScreen() {
-        // The Hob's standing surfaces run x 4...740 and y 146...350, so its play area is x -36...780, y 26...396.
+        // The Hob's standing surfaces run x 4...740 and y 172...350, so its play area is x -36...780, y 52...396.
         let map = MapBuild.cached(.hob, mirror: false)
         let area = DuelCamera.playArea(map)
-        XCTAssertEqual(area, AABB(min: Vec2(-36, 26), max: Vec2(780, 396)))
-        // Fighters on the rail and the hood lip: framed at full zoom, and the screen stops 46 u under the cooker
-        // top (it shows 375 / 1.5 = 250 u: 146 - 66 ... 396).
-        let up = [Vec2(360, 208), Vec2(460, 132)]
+        XCTAssertEqual(area, AABB(min: Vec2(-36, 52), max: Vec2(780, 396)))
+        // Fighters on the rail and the hood lip: framed at full zoom, and the screen stops no lower than 46 u under
+        // the cooker top.
+        let up = [Vec2(360, 208), Vec2(460, 158)]
         let placed = DuelCamera.place(points: up, screen: small, safe: ScreenInsets(), bounds: area)
         XCTAssertTrue(placed.valid)
         XCTAssertEqual(placed.camera.scale, 1.5, accuracy: 1e-9)
         let seen = placed.camera.visibleWorld(screen: small, safe: ScreenInsets())
         XCTAssertLessThanOrEqual(seen.max.y, area.max.y + 1e-6)
-        XCTAssertLessThanOrEqual(seen.min.y, 132 - 14)
+        XCTAssertLessThanOrEqual(seen.min.y, 158 - 14)
         // One on the cooker top in the middle and one on the hood: the cooker top stays near the bottom of the
         // screen, not a third of the way down.
-        let spread = [Vec2(420, 336), Vec2(400, 132)]
+        let spread = [Vec2(420, 336), Vec2(400, 158)]
         let p2 = DuelCamera.place(points: spread, screen: small, safe: ScreenInsets(), bounds: area)
         XCTAssertTrue(p2.valid)
         let floorY = p2.camera.toScreen(Vec2(420, 350), screen: small, safe: ScreenInsets()).y
         XCTAssertGreaterThan(floorY, 300, "the cooker top is drawn at y \(floorY) of 375")
         XCTAssertGreaterThanOrEqual(p2.camera.scale * 28, 24)
+    }
+
+    /// The pass 4 screenshot had the hood lip behind the score capsule while both fighters were low. Now, with any
+    /// two fighters on the Hob below the lip, the lip is drawn under the HUD band (the frame's top) on the
+    /// smallest and largest phones, and the cooker top is still on screen.
+    func testEveryPlaceToStandOnTheHobClearsTheHUDBand() {
+        let phones: [(name: String, size: Vec2, safe: ScreenInsets)] = [
+            ("667x375", Vec2(667, 375), ScreenInsets()),
+            ("852x393", Vec2(852, 393), ScreenInsets(top: 0, leading: 59, bottom: 21, trailing: 59)),
+        ]
+        let foot = PerkDuel.Tuning.bodyHalf.y
+        let pairs: [[Vec2]] = [
+            [Vec2(170, 238 - foot), Vec2(410, 310 - foot)],     // the spice shelf and the toast (the screenshot)
+            [Vec2(200, 332 - foot), Vec2(345, 336 - foot)],     // pan and butter, close together
+            [Vec2(400, 222 - foot), Vec2(455, 350 - foot)],     // the rail and the cooker top
+            [Vec2(130, 238 - foot), Vec2(640, 226 - foot)],     // the round's start spots
+        ]
+        for mirror in [false, true] {
+            let map = MapBuild.cached(.hob, mirror: mirror)
+            let area = DuelCamera.playArea(map)
+            let lip = map.standables.map { min($0.a.y, $0.b.y) }.min()!
+            XCTAssertEqual(lip, 172)
+            for phone in phones {
+                let frame = DuelCamera.frameRect(screen: phone.size, safe: phone.safe)
+                for pair in pairs {
+                    let points = pair.map { mirror ? Vec2(map.size.x - $0.x, $0.y) : $0 }
+                    let placed = DuelCamera.place(points: points, screen: phone.size, safe: phone.safe, bounds: area)
+                    XCTAssertTrue(placed.valid, "\(phone.name) \(points)")
+                    let lipY = placed.camera.toScreen(Vec2(400, lip), screen: phone.size, safe: phone.safe).y
+                    XCTAssertGreaterThanOrEqual(lipY, frame.min.y, "\(phone.name) \(points): the lip at y \(lipY)")
+                    let top = placed.camera.toScreen(Vec2(400, 350), screen: phone.size, safe: phone.safe).y
+                    XCTAssertLessThanOrEqual(top, frame.max.y, "\(phone.name) \(points): the cooker top at y \(top)")
+                }
+            }
+        }
     }
 
     func testWidestZoomMakesAFigureFourteenPointsTall() {

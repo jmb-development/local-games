@@ -325,9 +325,113 @@ public struct DuelControlsLayout: Hashable, Sendable {
     /// The HUD that stays on screen, all inside the top band: chrome, score capsule, toggles. For the camera.
     public var topHUD: [AABB] { [chrome, score, toggles] }
 
+    /// The notice line's other place, used while a figure is in `notice`: centred low between the thumb corners,
+    /// 6 pt above the safe bottom (under both resting hints, which end 34 pt above it). On 667 x 375: y 345 to
+    /// 369; on 852 x 393: y 342 to 366 (the aim hint ends at 338).
+    public var noticeLow: AABB {
+        let mid = (notice.min.x + notice.max.x) / 2, bottom = screen.y - safe.bottom
+        return AABB(min: Vec2(mid - Self.noticeSize.x / 2, bottom - 6 - Self.noticeSize.y),
+                    max: Vec2(mid + Self.noticeSize.x / 2, bottom - 6))
+    }
+
+    /// The two resting stick hints.
+    public var moveHint: AABB { Self.disc(moveRest, Self.hintSize) }
+    public var aimHint: AABB { Self.disc(aimRest, Self.hintSize) }
+
+    static func disc(_ c: Vec2, _ d: Double) -> AABB { AABB(min: c - Vec2(d / 2, d / 2), max: c + Vec2(d / 2, d / 2)) }
+
+    /// Which HUD pieces have a figure under them, from the figures' on-screen boxes (`figureBoxes`).
+    public func cover(_ figures: [AABB]) -> DuelHUDCover {
+        func hit(_ box: AABB) -> Bool {
+            figures.contains { f in f.min.x < box.max.x && f.max.x > box.min.x && f.min.y < box.max.y && f.max.y > box.min.y }
+        }
+        return DuelHUDCover(moveHint: hit(moveHint), aimHint: hit(aimHint), notice: hit(notice), noticeLow: hit(noticeLow))
+    }
+
+    /// Each standing figure's box on screen (the camera's `halfBox` round its centre), with `camera` as drawn.
+    public static func figureBoxes(_ positions: [Vec2], camera: DuelCamera, screen: Vec2, safe: ScreenInsets) -> [AABB] {
+        let half = DuelCamera.halfBox(scale: camera.scale)
+        return positions.filter(\.isFinite).map { p in
+            let c = camera.toScreen(p, screen: screen, safe: safe)
+            return AABB(min: c - half, max: c + half)
+        }
+    }
+
     /// Every resting thumb control: both hints, Roll and Jump. All lie inside `DuelCamera.keepOuts`.
     public var restingControls: [AABB] {
-        func disc(_ c: Vec2, _ d: Double) -> AABB { AABB(min: c - Vec2(d / 2, d / 2), max: c + Vec2(d / 2, d / 2)) }
-        return [disc(moveRest, Self.hintSize), disc(aimRest, Self.hintSize), roll, jump]
+        [moveHint, aimHint, roll, jump]
+    }
+}
+
+/// What has a figure under it this snapshot (`DuelControlsLayout.cover`).
+public struct DuelHUDCover: Hashable, Sendable {
+    public var moveHint = false
+    public var aimHint = false
+    /// The notice line's place under the score capsule, and its low place between the thumbs.
+    public var notice = false
+    public var noticeLow = false
+
+    public init(moveHint: Bool = false, aimHint: Bool = false, notice: Bool = false, noticeLow: Bool = false) {
+        self.moveHint = moveHint
+        self.aimHint = aimHint
+        self.notice = notice
+        self.noticeLow = noticeLow
+    }
+
+    /// The notice goes low only while a figure is in its top place and none is in the low one.
+    public var noticeGoesLow: Bool { notice && !noticeLow }
+}
+
+/// One knock-off: `by` (a seat) knocked `seat` off the counter. Said in the notice line, one at a time.
+public struct DuelKnock: Hashable, Sendable {
+    public var by: Int
+    public var seat: Int
+
+    public init(by: Int, seat: Int) {
+        self.by = by
+        self.seat = seat
+    }
+
+    /// "Ava knocked Sam off the counter", with "You" and "you" for me. `name` gives a seat's display name.
+    public func text(mySeat: Int?, name: (Int) -> String?) -> String {
+        let who = by == mySeat ? "You" : (name(by) ?? "Someone")
+        let whom = seat == mySeat ? "you" : (name(seat) ?? "someone")
+        return "\(who) knocked \(whom) off the counter"
+    }
+}
+
+/// The score capsule's widths (spec 3.5: at most 240 pt), so the clock inset is never squeezed to "...". Points.
+///
+/// A player chip is the 24 pt avatar, 4 pt and the pips (two players: side by side; three or four: pips under the
+/// avatar). The clock inset is a fixed 52 pt: 8 pt padding, a 12 pt symbol, 2 pt, a 22 pt box that holds two
+/// monospaced 15 pt heavy digits (about 9.4 pt each), 8 pt padding. Gaps 8 pt, ends 10 pt.
+/// Two players at 5 wins: 2 x (24 + 4 + 5 x 7 + 4 x 3) + 8 + 8 + 52 + 20 = 238. Four at 4 wins: 4 x 30 + 24 + 8 +
+/// 52 + 20 = 224.
+public enum DuelScoreMetrics {
+    public static let maxWidth = 240.0
+    public static let avatar = 24.0, gap = 8.0, end = 10.0, chipGap = 4.0
+    public static let clockDigitsWidth = 22.0, clockSymbol = 12.0, clockPadding = 8.0
+    public static var clockWidth: Double { clockPadding * 2 + clockSymbol + 2 + clockDigitsWidth }
+
+    public static func compact(players: Int) -> Bool { players > 2 }
+    public static func pipSize(players: Int, winsToTake: Int) -> Double { compact(players: players) || winsToTake > 5 ? 6 : 7 }
+    public static func pipSpacing(players: Int) -> Double { compact(players: players) ? 2 : 3 }
+
+    public static func pipsWidth(players: Int, winsToTake: Int) -> Double {
+        let n = Double(max(winsToTake, 1))
+        return n * pipSize(players: players, winsToTake: winsToTake) + (n - 1) * pipSpacing(players: players)
+    }
+
+    public static func chipWidth(players: Int, winsToTake: Int) -> Double {
+        let pips = pipsWidth(players: players, winsToTake: winsToTake)
+        return compact(players: players) ? max(avatar, pips) : avatar + chipGap + pips
+    }
+
+    /// The capsule's natural width with `players` chips and, if `clock`, the clock inset.
+    public static func width(players: Int, winsToTake: Int, clock: Bool) -> Double {
+        let n = Double(max(players, 1))
+        var w = n * chipWidth(players: players, winsToTake: winsToTake) + (n - 1) * gap + 2 * end
+        if clock { w += gap + clockWidth }
+        return w
     }
 }

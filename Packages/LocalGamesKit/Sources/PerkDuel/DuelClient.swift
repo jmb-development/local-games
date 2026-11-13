@@ -162,6 +162,12 @@ public final class DuelClient {
     /// Times my figure has been hit, and flicks I have made (for haptics; they only ever grow).
     public private(set) var myHits = 0
     public private(set) var myFlicks = 0
+    /// Knock-offs seen so far this match (only grows) and the newest, for the notice line under the score capsule.
+    public private(set) var knocks = 0
+    public private(set) var lastKnock: DuelKnock?
+    /// The camera the arena drew last, with the screen it drew for (the renderer writes it every frame). The HUD
+    /// reads it on each snapshot to fade a resting stick hint with a figure under it.
+    public var drawnCamera: (camera: DuelCamera, screen: Vec2, safe: ScreenInsets)?
 
     /// 1 right after `seat` was hit, fading to 0 over `flashTime`.
     public func flash(seat: Int, at time: Double) -> Double {
@@ -197,7 +203,10 @@ public final class DuelClient {
         } else if let list = filled.patches {
             patches = list
         }
-        if !newRound, let previous { noteHits(filled, previous: previous, at: time) }
+        if !newRound, let previous {
+            noteHits(filled, previous: previous, at: time)
+            noteKnocks(filled, previous: previous)
+        }
         buffer.insert(filled, tick: filled.tick, receivedAt: time)
         newest = filled
         self.mine = mine
@@ -387,6 +396,16 @@ public final class DuelClient {
             guard struck else { continue }
             lastFlash[seat] = time
             if seat == mySeat { myHits += 1 }
+        }
+    }
+
+    /// A fall credited to a rival (`PopView.by`) that the previous snapshot did not carry yet. A pop lives for
+    /// nine steps and is the same in each, so a dropped snapshot still lets the next one count it, once.
+    private func noteKnocks(_ view: PerkDuel.PublicView, previous: PerkDuel.PublicView) {
+        for pop in view.pops where pop.kind == .fall && pop.by != nil && !previous.pops.contains(pop) {
+            guard let by = pop.by, let seat = pop.data else { continue }
+            knocks += 1
+            lastKnock = DuelKnock(by: by, seat: seat)
         }
     }
 
