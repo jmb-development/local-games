@@ -184,34 +184,64 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertNotNil(swing(x: 0, y: 0))
     }
 
-    /// Power trades distance for room: a big swing hits harder, but its ring is smaller and its timing window
-    /// narrower; a soft one reaches further from the ring's middle and forgives more.
+    /// Power trades distance for room: a fully loaded swing hits harder, but its ring is smaller and its timing
+    /// window narrower; a light one reaches further from the ring's middle and forgives more. Continuous: every
+    /// step up in power moves all three the same way.
     func testPowerTradesDistanceForReachAndTiming() throws {
-        let soft = B.SwingPower.soft.value, medium = B.SwingPower.medium.value, big = B.SwingPower.big.value
+        let soft = B.minimumSwingPower, medium = B.mediumSwingPower, big = 1.0
         XCTAssertGreaterThan(B.reachScale(power: soft), B.reachScale(power: medium))
         XCTAssertGreaterThan(B.reachScale(power: medium), B.reachScale(power: big))
         XCTAssertEqual(B.reachScale(power: medium), 1, accuracy: 1e-9)
         XCTAssertGreaterThan(B.timingWindow(flight: 1, power: soft), B.timingWindow(flight: 1, power: big))
         XCTAssertEqual(B.timingWindow(flight: 1, power: medium), B.timingWindow(flight: 1), accuracy: 1e-12)
         let p = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)
-        // A ring 0.9 of a medium width off to the side: soft reaches, big doesn't.
+        // A ring 0.9 of a half-power width off to the side: a tap reaches, a full load doesn't.
         let side = 0.9 * B.reachWidth
         XCTAssertNotNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: 0, power: soft, x: side)))
         XCTAssertNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: 0, power: big, x: side)))
-        // A touch late: inside a soft swing's window, outside a big one's.
+        // A touch late: inside a tap's window, outside a full load's.
         let late = 0.95 * B.timingWindow(flight: p.flight)
         XCTAssertNotNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime + late, height: 0, power: soft, x: 0)))
         XCTAssertNil(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime + late, height: 0, power: big, x: 0)))
-        // Square contact: the big swing sends it fastest.
+        // Square contact: more power sends it faster, all the way up.
         func speed(_ power: Double) throws -> Double {
             let c = try XCTUnwrap(B.contact(pitch: p, swing: B.Swing(pitch: 1, time: p.plateTime, height: 0, power: power, x: 0)))
             return B.ballPreview(c, pitch: p).speed
         }
         XCTAssertGreaterThan(try speed(big), try speed(medium) * 1.15)
-        XCTAssertGreaterThan(try speed(medium), try speed(soft) * 1.15)
-        XCTAssertEqual(B.SwingPower(value: 0.1), .soft)
-        XCTAssertEqual(B.SwingPower(value: 0.5), .medium)
-        XCTAssertEqual(B.SwingPower(value: 0.9), .big)
+        XCTAssertGreaterThan(try speed(medium), try speed(soft) * 1.1)
+        var last = (speed: 0.0, reach: Double.infinity, window: Double.infinity)
+        for k in 0...10 {
+            let power = Double(k) / 10
+            let now = (try speed(power), B.reachScale(power: power), B.timingWindow(flight: 1, power: power))
+            XCTAssertGreaterThan(now.0, last.speed)
+            XCTAssertLessThan(now.1, last.reach)
+            XCTAssertLessThan(now.2, last.window)
+            last = now
+        }
+    }
+
+    /// Hold and release: the power rises quickly while the thumb is down and is full after `swingChargeSeconds`;
+    /// a quick tap still swings, at the least power; and `swingHold` is the hold that loads a given power.
+    func testHoldingLoadsTheSwing() {
+        XCTAssertEqual(B.swingPower(held: 0), B.minimumSwingPower)
+        XCTAssertEqual(B.swingPower(held: -1), B.minimumSwingPower)
+        XCTAssertEqual(B.swingPower(held: 0.05), 0.285, accuracy: 0.01, "a quick tap: a light swing")
+        XCTAssertEqual(B.swingPower(held: B.swingChargeSeconds), 1)
+        XCTAssertEqual(B.swingPower(held: 5), 1, "held as long as you like, it stays full")
+        XCTAssertGreaterThan(B.swingPower(held: B.swingChargeSeconds / 2), 0.75, "it rises quickly, then levels off")
+        var last = 0.0
+        for k in 0...12 {
+            let power = B.swingPower(held: Double(k) * 0.05)
+            XCTAssertGreaterThan(power, last)
+            XCTAssertTrue((0...1).contains(power))
+            last = power
+        }
+        for power in [B.minimumSwingPower, 0.25, 0.5, 0.8, 0.95, 1] {
+            XCTAssertEqual(B.swingPower(held: B.swingHold(power: power)), power, accuracy: 0.002)
+        }
+        XCTAssertEqual(B.swingHold(power: 0), 0, "nothing lighter than a tap")
+        XCTAssertEqual(B.swingHold(power: 1), B.swingChargeSeconds, accuracy: 1e-9)
     }
 
     /// A swing without a ring (a phone that only tapped) counts as aimed right at the ball, at its power.

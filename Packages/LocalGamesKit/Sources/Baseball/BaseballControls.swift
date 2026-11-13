@@ -4,10 +4,10 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-// MARK: - One-tap actions (swing, catch)
+// MARK: - Catching (one tap) and batting (aim, hold and let go)
 
-/// A full-screen layer (below the top HUD band) that acts the moment a thumb goes down anywhere on it: a swing
-/// or a catch is timed by the touch itself, and a child never has to find a small button.
+/// A full-screen layer (below the top HUD band) that acts the moment a thumb goes down anywhere on it: a catch
+/// is timed by the touch itself, and a child never has to find a small button.
 private struct TapAnywhere: View {
     let action: () -> Void
     @State private var down = false
@@ -30,8 +30,8 @@ private struct TapAnywhere: View {
 }
 
 /// The big round action in the bottom-right corner (the main-action size): painted in my team's deep colour with
-/// a white (or ink) symbol and word while a tap counts, a quiet oat disc when it doesn't. It only draws; the tap
-/// layer under it takes the touch.
+/// a white (or ink) symbol and word while a touch counts, a quiet oat disc when it doesn't. It only draws; the
+/// touch layer under it takes the touch.
 private struct ActionDisc: View {
     let title: String
     let symbol: String
@@ -61,43 +61,76 @@ private struct ActionDisc: View {
 
 /// Batting, two thumbs or one. The left half of the screen moves the spoon ring over the strike zone (a relative
 /// drag, so the thumb can land anywhere; the ring itself shows on the zone frame in the 3D view, where the player
-/// is already looking). The right half swings the moment a thumb goes down, timed by the touch, with the Swing disc
-/// in the corner; above the disc, the power picker (Soft, Medium, Big) sets how hard, before the pitch, and the
-/// ring on the zone grows or shrinks to match. A beginner can leave the ring in the middle at Medium and just tap.
+/// is already looking). The right half is one Swing control: the thumb going down starts loading the swing (a
+/// butter ring sweeps round the Swing disc, and the spoon ring on the zone shrinks as the power grows), and the
+/// thumb lifting swings, timed by the release, with the power loaded so far. A quick tap still swings, lightly,
+/// with the biggest ring, so a beginner can leave the ring in the middle and just tap.
 struct BattingControls: View {
     let client: BaseballClient
+    let clock: SystemClock
     let tint: HexColor
-    let onSwing: () -> Void
-    @State private var taps = 0
+    /// The right thumb went down (start loading) and lifted (swing).
+    let onPress: () -> Void
+    let onRelease: () -> Void
+    /// VoiceOver: swing now at half power, with no hold.
+    let onAccessibleSwing: () -> Void
+    @State private var pressed = false
+    @State private var swings = 0
     @State private var dragStart: Vec2?
 
     /// Points of thumb travel that move the ring across its whole range (both ways): about 75 pt per zone width.
     static let dragSpan: Double = 240
+    /// The Swing disc's margin from the corner of the safe area. With the 108 pt disc its top is 116 pt up, which
+    /// leaves the call and pitch-note block above it clear of the far fielders in the batting shot
+    /// (`SpoonBallFraming`).
+    static let discMargin: CGFloat = 8
 
     var body: some View {
         GeometryReader { geo in
             HStack(spacing: 0) {
                 aimSurface
                     .frame(width: geo.size.width / 2)
-                TapAnywhere {
-                    taps += 1
-                    onSwing()
-                }
-                .accessibilityElement()
-                .accessibilityLabel(Text("Swing"))
-                .accessibilityHint(Text("Tap when the ring meets the plate"))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { onSwing() }
+                swingSurface
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            VStack(alignment: .trailing, spacing: AppTheme.Spacing.xs) {
-                PowerPicker(client: client)
-                ActionDisc(title: "Swing", symbol: "hand.tap.fill", tint: tint, isLive: client.canSwing, taps: taps)
-            }
-            .padding(AppTheme.Spacing.m)
+            SwingDisc(client: client, clock: clock, tint: tint, swings: swings)
+                .padding(Self.discMargin)
         }
         .defersSystemGestures(on: .bottom)
+        // The load ended without the thumb's release reaching us (the pitch went by, a cancelled touch): the next
+        // press starts a new load instead of being ignored.
+        .onChange(of: client.chargeStart == nil) { _, idle in
+            if idle { pressed = false }
+        }
+        .sensoryFeedback(.selection, trigger: client.chargeStart != nil)
+    }
+
+    /// The right half: thumb down loads, thumb up swings.
+    private var swingSurface: some View {
+        Rectangle()
+            .fill(.clear)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !pressed else { return }
+                        pressed = true
+                        onPress()
+                    }
+                    .onEnded { _ in
+                        guard pressed else { return }
+                        pressed = false
+                        swings += 1
+                        onRelease()
+                    }
+            )
+            .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
+            .accessibilityElement()
+            .accessibilityLabel(Text("Swing"))
+            .accessibilityHint(Text("Press and hold to load the swing, let go as the frame meets the strike box. Double tap swings at half power."))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onAccessibleSwing() }
     }
 
     /// The left half: drag to move the spoon ring (relative, from wherever it was).
@@ -137,45 +170,37 @@ struct BattingControls: View {
     }
 }
 
-/// How hard to swing: three stacked chips over the Swing disc, Big at the top. The picked one is a terracotta
-/// capsule (the chip convention); each also shows one to three dots, so the choice never rests on colour alone.
-private struct PowerPicker: View {
+/// The Swing disc with its power meter: a butter ring that sweeps round the disc's edge from the top while the
+/// thumb is down (full after `Baseball.swingChargeSeconds`), on a dark track so it never rests on colour alone.
+/// It redraws per frame only while a swing is loading.
+private struct SwingDisc: View {
     let client: BaseballClient
+    let clock: SystemClock
+    let tint: HexColor
+    let swings: Int
 
     var body: some View {
-        VStack(spacing: AppTheme.Spacing.xxs) {
-            ForEach(Baseball.SwingPower.allCases.reversed(), id: \.self) { power in
-                let picked = client.swingPower == power
-                Button {
-                    client.swingPower = power
-                } label: {
-                    HStack(spacing: AppTheme.Spacing.xs) {
-                        HStack(spacing: 2) {
-                            ForEach(0...power.rawValue, id: \.self) { _ in
-                                Circle().frame(width: 5, height: 5)
-                            }
-                        }
-                        .frame(width: 19, alignment: .leading)
-                        Text(power.title)
-                            .font(.subheadline.weight(.bold))
-                            .fontDesign(.rounded)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        Spacer(minLength: 0)
+        let loading = client.chargeStart != nil
+        ActionDisc(title: loading ? "Let go" : "Swing", symbol: "hand.tap.fill", tint: tint,
+                   isLive: client.canSwing || loading, taps: swings)
+            .overlay {
+                TimelineView(.animation(minimumInterval: 1 / 60, paused: !loading)) { _ in
+                    let power = client.chargePower(at: clock.now())
+                    let fill = power.map { ($0 - Baseball.minimumSwingPower) / (1 - Baseball.minimumSwingPower) } ?? 0
+                    ZStack {
+                        Circle()
+                            .stroke(KitchenPalette.rubber.color.opacity(0.3), lineWidth: 7)
+                        Circle()
+                            .trim(from: 0, to: CGFloat(max(0.02, fill)))
+                            .stroke(AppTheme.Accent.butter, style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
                     }
-                    .foregroundStyle(picked ? AppTheme.Label.onTerracotta : AppTheme.Ink.primary)
-                    .padding(.horizontal, AppTheme.Spacing.s)
-                    .frame(width: AppTheme.HUD.mainActionSize, height: AppTheme.HUD.hitTarget)
-                    .hudSolid(in: Capsule(), tint: picked ? AppTheme.Accent.terracotta : nil)
-                    .contentShape(.capsule)
+                    .padding(6)
+                    .opacity(loading ? 1 : 0)
                 }
-                .buttonStyle(.pressable)
-                .animation(AppTheme.Motion.state, value: picked)
-                .accessibilityLabel(Text("\(power.title) swing"))
-                .accessibilityAddTraits(picked ? .isSelected : [])
+                .allowsHitTesting(false)
             }
-        }
-        .sensoryFeedback(.selection, trigger: client.swingPower)
+            .accessibilityHidden(true)
     }
 }
 

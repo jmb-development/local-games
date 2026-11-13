@@ -12,13 +12,14 @@ import RealtimeKit
 ///    the needle's position. The host grades it (Perfect, Good, hanging, wild), drifts the target by the miss
 ///    (its RNG) and releases.
 /// 2. **Pitch** (`Phase.pitch`): every phone animates the same deterministic flight (`PitchRecord`) from when the
-///    view arrived, with a ring closing on the plate as the ball comes in. Before and during the pitch the batter
-///    moves the spoon ring over the strike zone (the left thumb) and picks how hard to swing (Soft, Medium, Big);
-///    then taps Swing once: the **batter's phone judges contact** against its own touch timing (latency-free on a
-///    call) and sends `.swing(Swing)` with the seconds since the pitch arrived, the ring's spot and the power.
-///    The ball has to cross inside the ring (smaller for a bigger swing) and the swing has to be in time (a
-///    narrower window for a bigger swing); timing grades it (Perfect, Good, Early, Late), the ring's spot lifts
-///    it or tops it, and power sends it further. The host checks the timing is possible (not ahead of what it
+///    view arrived, with a frame closing on the strike zone as the ball comes in. Before and during the pitch the
+///    batter moves the spoon ring over the strike zone (the left thumb); the right thumb goes down to load the
+///    swing (`swingPower(held:)`, a quick tap is the lightest) and lifts to swing: the **batter's phone judges
+///    contact** against the moment of release (latency-free on a call) and sends `.swing(Swing)` with the seconds
+///    since the pitch arrived, the ring's spot and the loaded power. The ball has to cross inside the ring
+///    (smaller for more power) and the swing has to be in time (a narrower window for more power); timing grades
+///    it (Perfect, Good, Early, Late), the ring's spot lifts it or tops it, and power sends it further. The host
+///    checks the timing is possible (not ahead of what it
 ///    has simulated, not stale), recomputes the same contact with `contact(pitch:swing:)` and resolves the play.
 ///    A batter who lets it go sends `.take`; the host also times out a silent batter.
 /// 3. **Play** (`Phase.play`): a ball a fielder can get to is a **fielding chance** (`FieldChance`): a ring closes
@@ -299,9 +300,9 @@ public enum Baseball: GameDefinition {
     }
 
     /// The batter's swing, measured on their phone: `time` seconds after the pitch view arrived (the moment the
-    /// thumb went down), where the spoon ring was aimed (`x` across and `height` up, zone units) and how hard
-    /// (`power`, 0 soft ... 1 big). A swing without `x` came from a phone that only tapped (no ring): it counts as
-    /// aimed right at the ball, at its `power` (medium on those phones).
+    /// thumb lifted), where the spoon ring was aimed (`x` across and `height` up, zone units) and how hard
+    /// (`power`, 0...1, loaded by holding: `swingPower(held:)`). A swing without `x` came from a phone that only
+    /// tapped (no ring): it counts as aimed right at the ball, at its `power` (half on those phones).
     public struct Swing: Codable, Sendable, Hashable {
         public var pitch: Int
         public var time: Double
@@ -483,13 +484,15 @@ public enum Baseball: GameDefinition {
         Two teams take turns at bat for 3 innings. Players alternate seats: with 2 players it is one on one, with \
         3 or 4 it is two teams. Computer players can fill in.
 
-        Batting: drag on the left side of the screen to move the spoon ring over the strike box, and pick a Soft, \
-        Medium or Big swing on the right. A ring closes on home plate as the tomato comes in: tap Swing when it \
-        meets the plate. The tomato has to pass inside your spoon ring. A Big swing hits it furthest but its ring \
-        is smaller and the timing is tighter; a Soft swing has a bigger ring and more time. Right on time with the \
-        ball in the middle of the ring is Perfect. A little early pulls the ball to the left, a little late pushes \
-        it to the right. Spoon under the ball lifts it into the air, spoon over it hits it along the ground. To \
-        start out, leave the ring in the middle and just tap Swing. Leave a pitch outside the box alone for a ball.
+        Batting: you look out at the pitcher through the strike box. Drag on the left side of the screen to move \
+        the spoon ring over the box. Press and hold on the right side to load your swing, and let go to swing. A \
+        frame closes on the strike box as the tomato comes in: let go when it meets the box. The tomato has to \
+        pass inside your spoon ring. The longer you hold, the harder the swing: it hits the ball further, but the \
+        ring shrinks and the timing is tighter. A quick tap is a light swing with the biggest ring and the most \
+        time. Right on time with the ball in the middle of the ring is Perfect. A little early pulls the ball to \
+        the left, a little late pushes it to the right. Spoon under the ball lifts it into the air, spoon over it \
+        hits it along the ground. To start out, leave the ring in the middle and just tap. Leave a pitch outside \
+        the box alone for a ball.
 
         Pitching: pick a Sizzler (fast, straight), a Swirl (curls in sideways) or a Simmer (slow, rises then \
         drops). Press the zone where you want it to go and hold: the needle climbs the gauge. Let go in the green \
