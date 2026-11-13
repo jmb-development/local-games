@@ -164,7 +164,7 @@ public enum Cheat: GameDefinition {
         On your turn you must put 1 to 4 cards face down on the pile and claim they are all the current rank. \
         Don't have any? Then you'll have to bluff!
 
-        After every play, everyone else has 6 seconds to tap the big red CHEAT! button. The first person to tap \
+        After every play, everyone else has 6 seconds to tap Call Cheat, under their hand. The first person to tap \
         makes the challenge. Not suspicious? Tap "I believe you" — once everybody has, the game moves straight on.
 
         On a challenge the cards are flipped over. If even one of them isn't the rank that was claimed, the \

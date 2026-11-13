@@ -364,7 +364,7 @@ final class CrazyEightsRulesTests: XCTestCase {
         let before = s
         XCTAssertThrowsError(try act(&s, .pass, as: ava)) { error in
             XCTAssertEqual((error as? GameError)?.message,
-                           "There's nothing left to draw, so play one of your glowing cards.")
+                           "There's nothing left to draw, so play one of your raised cards.")
         }
         XCTAssertEqual(s, before)
         try act(&s, .play(card("2H"), declaredSuit: nil), as: ava)

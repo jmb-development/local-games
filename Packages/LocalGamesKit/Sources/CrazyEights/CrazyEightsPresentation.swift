@@ -13,7 +13,7 @@ enum CrazyEightsPresentation {
         var out: [PlayerID: String] = [:]
         for p in players {
             if let n = view.cardCount(of: p.id) {
-                out[p.id] = view.winner == p.id ? "Winner!" : cardCountText(n)
+                out[p.id] = view.winner == p.id ? "Winner" : cardCountText(n)
             } else {
                 out[p.id] = "Left"
             }
@@ -24,11 +24,11 @@ enum CrazyEightsPresentation {
     /// The turn banner: who is playing, or who won.
     static func banner(view: CrazyEights.PublicView, me: PlayerID, name: (PlayerID) -> String) -> String {
         if let winner = view.winner {
-            return winner == me ? "You win!" : "\(name(winner)) wins!"
+            return winner == me ? "You win" : "\(name(winner)) wins"
         }
         if view.isOver { return "Game over" }
         guard let current = view.currentPlayer else { return "Waiting…" }
-        return current == me ? "Your turn!" : "\(name(current))'s turn"
+        return current == me ? "Your turn" : "\(name(current))'s turn"
     }
 
     /// One line telling this player what they can do right now (nil when there is nothing to say).
@@ -46,7 +46,7 @@ enum CrazyEightsPresentation {
         }
         if !mine.playable.isEmpty {
             let n = mine.playable.count
-            return n == 1 ? "Tap your glowing card to play it" : "Tap one of your \(n) glowing cards to play it"
+            return n == 1 ? "Tap your raised card to play it" : "Tap one of your \(n) raised cards to play it"
         }
         if mine.canDraw { return "No match. Tap the draw pile." }
         if mine.canPass { return "No match and nothing left to draw. Tap Pass." }
