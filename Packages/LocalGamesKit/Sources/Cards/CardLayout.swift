@@ -94,6 +94,159 @@ public struct CardFanLayout: Hashable, Sendable {
     public func offset(at index: Int) -> CGFloat { CGFloat(index) * step }
 }
 
+/// How a hand is laid out on the phone: card width, one or two rows, and how far apart the cards sit. Keeps a long
+/// hand comfortable on a small phone without scrolling: first the cards shrink a little (never below
+/// `minimumWidth`), then, when allowed, the hand splits into two overlapping rows like a hand of cards held in two
+/// tiers (the back row shows its top edge with every corner index), and only then does it scroll.
+///
+///     let plan = CardHandPlan(count: 18, preferredWidth: 62, minimumWidth: 46, availableWidth: 330,
+///                             allowsTwoRows: true)
+///     plan.rows        // 2
+///     plan.position(of: 11)  // row 1, column 2
+public struct CardHandPlan: Hashable, Sendable {
+    /// Number of cards.
+    public private(set) var count: Int
+    /// 1 or 2.
+    public private(set) var rows: Int
+    /// Width of every card.
+    public private(set) var cardWidth: CGFloat
+    /// Cards in the back (first) row; the front row holds the rest.
+    public private(set) var backRowCount: Int
+    /// Distance between the leading edges of neighbours in a row.
+    public private(set) var step: CGFloat
+    /// Width of the widest row.
+    public private(set) var contentWidth: CGFloat
+    /// True when even this plan is wider than the room and the hand must scroll.
+    public private(set) var needsScrolling: Bool
+
+    /// Fraction of each card left showing that still feels comfortable to tap and read.
+    public static let comfortableVisibleFraction: CGFloat = 0.42
+    /// A single row may shrink to this fraction of the preferred width before two rows are tried.
+    public static let singleRowShrink: CGFloat = 0.75
+    /// Two rows are only used for hands at least this long.
+    public static let twoRowMinimumCount = 10
+    /// Two rows never use cards wider than this, so the hand stays short enough for a small phone.
+    public static let twoRowMaximumWidth: CGFloat = 62
+    /// How much of a back-row card shows above the front row, as a fraction of card height.
+    public static let backRowReveal: CGFloat = 0.48
+
+    /// Plans `count` cards. `minimumWidth` is clamped to at most `preferredWidth`; a NaN or negative room counts
+    /// as no room.
+    public init(count: Int, preferredWidth: CGFloat, minimumWidth: CGFloat, availableWidth: CGFloat,
+                allowsTwoRows: Bool = false) {
+        let n = Swift.max(0, count)
+        let preferred = preferredWidth.isFinite ? Swift.max(16, preferredWidth) : 16
+        let minimum = minimumWidth.isFinite ? Swift.min(preferred, Swift.max(16, minimumWidth)) : preferred
+        let room = availableWidth.isFinite ? Swift.max(0, availableWidth) : 0
+        self.count = n
+
+        /// The widest card (<= cap) for which `k` cards fit in `room` at the comfortable overlap.
+        func fitting(_ k: Int, cap: CGFloat) -> CGFloat {
+            guard k > 1 else { return cap }
+            return Swift.min(cap, (room / (1 + CGFloat(k - 1) * CardHandPlan.comfortableVisibleFraction)).rounded(.down))
+        }
+
+        var rows = 1
+        var width = preferred
+        if n > 1 {
+            let single = fitting(n, cap: preferred)
+            if single >= Swift.max(minimum, preferred * CardHandPlan.singleRowShrink) {
+                width = single
+            } else {
+                let back = (n + 1) / 2
+                let double = fitting(back, cap: Swift.min(preferred, CardHandPlan.twoRowMaximumWidth))
+                if allowsTwoRows && n >= CardHandPlan.twoRowMinimumCount && double >= minimum && double > single {
+                    rows = 2
+                    width = double
+                } else {
+                    width = Swift.max(minimum, single)
+                }
+            }
+        }
+        self.rows = rows
+        self.cardWidth = Swift.max(16, width)
+        self.backRowCount = rows == 2 ? (n + 1) / 2 : n
+        let fan = CardFanLayout(cardWidth: self.cardWidth, count: self.backRowCount, availableWidth: room)
+        self.step = fan.step
+        self.contentWidth = fan.contentWidth
+        self.needsScrolling = fan.needsScrolling
+    }
+
+    /// Row (0 = back) and column of the card at `index`.
+    public func position(of index: Int) -> (row: Int, column: Int) {
+        if rows == 2 && index >= backRowCount { return (1, index - backRowCount) }
+        return (0, index)
+    }
+
+    /// Number of cards in `row`.
+    public func count(inRow row: Int) -> Int {
+        guard rows == 2 else { return row == 0 ? count : 0 }
+        return row == 0 ? backRowCount : count - backRowCount
+    }
+
+    /// Leading x of the card at `index`. A shorter front row is centred under the back row.
+    public func x(of index: Int) -> CGFloat {
+        let p = position(of: index)
+        let inRow = count(inRow: p.row)
+        let rowWidth = inRow > 0 ? cardWidth + step * CGFloat(inRow - 1) : 0
+        return (contentWidth - rowWidth) / 2 + step * CGFloat(p.column)
+    }
+
+    /// Height of one card.
+    public var cardHeight: CGFloat { CardSize(width: cardWidth).height }
+
+    /// How far the front row sits below the back row (0 for one row).
+    public var rowOffset: CGFloat { rows == 2 ? (cardHeight * CardHandPlan.backRowReveal).rounded() : 0 }
+
+    /// Height of the cards alone (no lift or arc).
+    public var contentHeight: CGFloat { count == 0 ? 0 : cardHeight + rowOffset }
+}
+
+/// The gentle curve of a hand held in the fingers: cards toward the ends tilt outward and sit a little lower.
+/// Pure maths so it can be tested; `CardFanView` applies it.
+public enum CardFanArc {
+    /// The outermost card's tilt in degrees, at most.
+    public static let maxAngle: Double = 5
+    /// Tilt added per card from the middle, so a short hand only curves a little.
+    public static let anglePerCard: Double = 1.6
+    /// How far the outermost card drops, as a fraction of card height.
+    public static let maxDropFraction: CGFloat = 0.05
+
+    /// Tilt (degrees) and drop (points) of card `column` of `count` in a row of cards `cardHeight` tall.
+    public static func pose(column: Int, count: Int, cardHeight: CGFloat) -> (angle: Double, drop: CGFloat) {
+        guard count > 1, column >= 0, column < count else { return (0, 0) }
+        let half = Double(count - 1) / 2
+        let t = (Double(column) - half) / half                    // -1 ... 1
+        let edge = Swift.min(maxAngle, anglePerCard * half)
+        let drop = CGFloat(t * t) * cardHeight * maxDropFraction * CGFloat(edge / maxAngle)
+        return (t * edge, drop)
+    }
+
+    /// The most a row of `count` cards drops at its ends (room to reserve under the hand).
+    public static func maxDrop(count: Int, cardHeight: CGFloat) -> CGFloat {
+        pose(column: 0, count: count, cardHeight: cardHeight).drop
+    }
+}
+
+/// Where each card of a messy pile lies: a small, repeatable twist and nudge per position in the pile, so the
+/// same pile always looks the same and a card keeps its angle as more cards land on it.
+public enum CardPileScatter {
+    /// Largest twist of a card in the pile, in degrees.
+    public static let maxAngle: Double = 9
+    /// Largest nudge from the centre, as a fraction of card width.
+    public static let maxNudge: CGFloat = 0.06
+
+    /// Twist (degrees) and nudge (points) of the card that is number `position` from the bottom (1 = first card).
+    public static func pose(position: Int, cardWidth: CGFloat) -> (angle: Double, dx: CGFloat, dy: CGFloat) {
+        // A small integer hash: deterministic, well spread, no randomness source needed.
+        var h = UInt64(truncatingIfNeeded: position &* 2_654_435_761) ^ 0x9E37_79B9_7F4A_7C15
+        h ^= h >> 33; h = h &* 0xFF51_AFD7_ED55_8CCD; h ^= h >> 33
+        func unit(_ shift: UInt64) -> Double { Double((h >> shift) & 0xFFFF) / 65535 * 2 - 1 }  // -1 ... 1
+        let nudge = cardWidth * maxNudge
+        return (unit(0) * maxAngle, CGFloat(unit(16)) * nudge, CGFloat(unit(32)) * nudge * 0.7)
+    }
+}
+
 extension CardFanLayout {
     /// Unique, stable `ForEach` identities for a fan's cards: each card's `id` ("AS"), with "#2", "#3"…
     /// appended to repeated copies (multi-deck games such as Cheat or Crazy Eights with many players), so
