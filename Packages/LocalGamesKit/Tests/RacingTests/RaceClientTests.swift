@@ -468,20 +468,27 @@ final class RaceClientTests: XCTestCase {
         predictor.record(CarInput(steer: 0, throttle: 1), at: 0)
         let server = CarState(position: pose.position, heading: pose.heading, speed: 200)
         predictor.reconcile(server: server, at: 1, track: track)
+        let frame = 1.0 / 120
         predictor.advance(to: 1.2, track: track)
+        let atCorrection = predictor.render(at: 1.2, track: track)!.position
         var moved = server
         moved.position += Vec2(angle: pose.heading).perpendicular * 6
         predictor.reconcile(server: moved, at: 1.2, track: track)
         let start = predictor.offset.length
         XCTAssertGreaterThan(start, 4)
+        XCTAssertEqual(predictor.render(at: 1.2, track: track)!.position.distance(to: atCorrection), 0, accuracy: 1e-6,
+                       "no jump where the correction lands")
         var lengths = [start]
         for i in 1...60 {
-            predictor.advance(to: 1.2 + Double(i) / 120, track: track)
+            predictor.advance(to: 1.2 + Double(i) * frame, track: track)
             lengths.append(predictor.offset.length)
         }
         let first = lengths[0] - lengths[1], later = lengths[6] - lengths[7]
         XCTAssertLessThan(first, later, "eases out of the correction")
-        XCTAssertTrue(zip(lengths.dropFirst(), lengths).allSatisfy { $0 <= $1 + 1e-9 }, "never grows back")
+        // The correction also carries the difference in velocity between the old and new prediction (so the drawn
+        // motion doesn't change speed in one frame; `RaceSmoothnessTests` measures that end to end): it may swell
+        // by a hair before it shrinks, never by much.
+        XCTAssertLessThan(lengths.max()!, start * 1.1, "never grows much")
         XCTAssertLessThan(lengths.last!, start * 0.1, "mostly gone within half a second")
     }
 

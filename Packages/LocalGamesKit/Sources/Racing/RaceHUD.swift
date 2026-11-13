@@ -6,9 +6,14 @@ import AppUI
 /// Everything drawn over the track, laid out for a phone held sideways: one slim row along the top (lap / place /
 /// time and my place, clear of the Leave capsule in the top-leading corner; the tilt switch and the minimap at the
 /// top-trailing corner). Under that row, in one column so nothing draws over anything else: the track card and the
-/// 3-2-1 numeral during the countdown, "Ava corked Ben" toasts and "what just happened" flashes while racing, and
-/// coaching hints in the gap between the two thumbs' controls (`RaceControls.centreSlot`). The finish card replaces
-/// that column once I have crossed the line. The how-to captions sit beside the controls (`RaceControls`).
+/// 3-2-1 numeral during the countdown, "Ava corked Ben" toasts, "what just happened" flashes and coaching hints
+/// while racing. The column hangs from the top, so nothing covers my kart (it sits in the lower middle, between the
+/// thumbs). The finish card replaces that column once I have crossed the line. The how-to captions sit beside the
+/// controls (`RaceControls`).
+///
+/// Everything is on the solid warm HUD surface (`hudSolid`), not glass, so it stays readable over the light
+/// kitchen scene. This view is rebuilt on every snapshot (30 a second); its pieces take only the few values they
+/// show, so SwiftUI skips them unless one changed.
 struct RaceHUD: View {
     let context: GameViewContext<Racing>
     /// The circuit being raced (nil for the moment before the first snapshot).
@@ -30,6 +35,8 @@ struct RaceHUD: View {
     @State private var lastHitShown = 0
 
     private var closingTotal: Double { Double(Racing.closingSteps) * Racing.dt }
+    /// The minimap's side (points).
+    static let mapSide: CGFloat = 84
 
     var body: some View {
         GeometryReader { geo in
@@ -41,19 +48,30 @@ struct RaceHUD: View {
     private func content(size: CGSize) -> some View {
         let view = context.publicView
         let mine = view.car(context.me)
-        let slot = RaceControls.centreSlot(size: size, scheme: scheme, tiltOn: tiltOn, itemsOn: view.noItems != true)
         VStack(spacing: 8) {
             HStack(alignment: .top, spacing: 10) {
                 // The game's Leave capsule floats in the top-leading corner.
                 Color.clear.frame(width: GameChrome.landscapeCorner.width - 8, height: 1)
-                StatusPanel(view: view, mine: mine, isSolo: context.isSolo, bestLap: context.privateView.bestLap)
-                if !context.isSolo { PlacePill(view: view, me: context.me, players: context.players) }
+                StatusPanel(place: context.isSolo ? nil : mine?.place,
+                            lap: min((mine?.lap ?? 0) + 1, view.laps), laps: view.laps,
+                            clock: RaceFormat.clock(mine?.finishTime ?? view.raceTime),
+                            bestLap: context.isSolo ? context.privateView.bestLap : nil,
+                            closing: mine?.isFinished == false ? view.closing : nil)
+                    .equatable()
+                if !context.isSolo {
+                    PlacePill(order: view.cars.sorted { $0.place < $1.place }.map {
+                        PlacePill.Row(id: $0.id, place: $0.place, finishTime: $0.finishTime)
+                    }, myPlace: mine?.place, me: context.me, players: context.players)
+                    .equatable()
+                }
                 Spacer(minLength: 0)
                 if tiltAvailable && mine?.isFinished != true {
                     RaceTiltSwitch(tiltOn: $tiltOn, tint: tint, onTint: onTint)
                 }
                 if let circuit {
-                    RaceMinimap(circuit: circuit, view: view, me: context.me, players: context.players, side: 84)
+                    RaceMinimap(circuit: circuit,
+                                dots: RaceMinimap.dots(for: view, circuit: circuit, me: context.me, side: Self.mapSide),
+                                me: context.me, players: context.players, side: Self.mapSide)
                 }
             }
             .padding(.horizontal, 8)
@@ -62,10 +80,13 @@ struct RaceHUD: View {
             if mine?.isFinished == true {
                 finish(view: view, mine: mine)
             } else {
-                middle(view: view, mine: mine, slot: slot)
+                middle(view: view, mine: mine)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .top)
+        // "What just happened" notes, in plain words: a small pill under the status panel (`flashPill`), never in
+        // the middle of the road.
+        .overlay(alignment: .topLeading) { flashPill }
         .animation(.spring(response: 0.35, dampingFraction: 0.7), value: flashID)
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: hitToast?.id)
         .animation(.smooth, value: hint)
@@ -74,15 +95,15 @@ struct RaceHUD: View {
         .animation(.smooth, value: mine?.isFinished == true)
         .onChange(of: mine?.lap ?? 0) { old, new in
             guard new > old, new < view.laps else { return }
-            showFlash(new == view.laps - 1 ? "Final lap!" : "Lap \(new + 1)!")
+            showFlash(new == view.laps - 1 ? "Final lap" : "Lap \(new + 1) of \(view.laps)")
         }
         .onChange(of: mine?.item) { old, new in
             guard old == nil, let new, view.phase == .racing else { return }
-            showFlash("Got \(new.name)!")
+            showFlash("Got \(new.name)")
         }
         .onChange(of: mine?.place ?? 0) { old, new in
             guard view.phase == .racing, old > 0, new > 0, new < old, !context.isSolo, mine?.isFinished == false else { return }
-            showFlash("Up to \(RaceFormat.ordinal(new))!")
+            showFlash("Up to \(RaceFormat.ordinal(new))")
         }
         .onAppear {
             // A race screen rebuilt mid-race doesn't replay hits it already showed.
@@ -113,11 +134,17 @@ struct RaceHUD: View {
         }
     }
 
-    /// Under the top row while racing or counting down, top to bottom: the track card and the big numeral (or Go),
-    /// the hit toast, the flash, and the coaching hint just above the controls' gap.
+    /// Under the top row while racing or counting down, top to bottom: the coaching hint, the track card and the
+    /// big numeral (or Go), the hit toast and the flash. All of it hangs from the top, clear of my kart.
     @ViewBuilder
-    private func middle(view: Racing.PublicView, mine: Racing.CarView?, slot: (width: CGFloat, bottom: CGFloat)) -> some View {
+    private func middle(view: Racing.PublicView, mine: Racing.CarView?) -> some View {
         VStack(spacing: 8) {
+            if view.phase == .racing, let hint {
+                HintBubble(hint: hint)
+                    .frame(maxWidth: 420)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .id(hint)
+            }
             if view.phase == .countdown {
                 if let circuit {
                     TrackCard(circuit: circuit, cup: view.cup)
@@ -133,27 +160,30 @@ struct RaceHUD: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .id(hitToast.id)
             }
-            if let flash {
-                Text(flash)
-                    .font(.title2.weight(.heavy))
-                    .fontDesign(.rounded)
-                    .foregroundStyle(onTint)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .hudGlass(tint: tint.opacity(0.85))
-                    .transition(.scale.combined(with: .opacity))
-                    .id(flashID)
-            }
             Spacer(minLength: 0)
-            if view.phase == .racing, let hint {
-                HintBubble(hint: hint)
-                    .frame(maxWidth: slot.width)
-                    .padding(.bottom, slot.bottom)
-                    .transition(.opacity)
-                    .id(hint)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The latest flash ("Lap 2 of 3", "Up to 2nd", "Got Cork Shot"): a small pill in my colour tucked under the
+    /// status panel at the leading edge, clear of the road ahead, my kart and the controls.
+    @ViewBuilder
+    private var flashPill: some View {
+        if let flash, context.publicView.phase == .racing {
+            Text(flash)
+                .font(.subheadline.weight(.bold))
+                .fontDesign(.rounded)
+                .foregroundStyle(onTint)
+                .lineLimit(1)
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .padding(.vertical, AppTheme.Spacing.xxs + 2)
+                .hudSolid(tint: tint)
+                .padding(.leading, GameChrome.landscapeCorner.width)
+                .padding(.top, RaceControls.topBand - 6)
+                .transition(.move(edge: .leading).combined(with: .opacity))
+                .id(flashID)
+                .allowsHitTesting(false)
+        }
     }
 
     private func showFlash(_ text: String) {
@@ -195,12 +225,12 @@ struct RaceHUD: View {
     }
 }
 
-/// "Wrong way!" / "Steer left to get back on the road" coaching bubble above the controls.
+/// "Wrong way!" / "Steer left to get back on the road" coaching bubble, under the top row.
 private struct HintBubble: View {
     let hint: RaceHint
 
     var body: some View {
-        // Wrong way is the one urgent hint: tomato glass with a white label. Off-road coaching stays untinted.
+        // Wrong way is the one urgent hint: a tomato fill with a white label. Off-road coaching stays cream.
         let urgent = hint == .wrongWay
         Label {
             Text(hint.text)
@@ -214,53 +244,59 @@ private struct HintBubble: View {
             .multilineTextAlignment(.center)
             .padding(.horizontal, AppTheme.Spacing.m)
             .padding(.vertical, AppTheme.Spacing.xs)
-            .hudGlass(tint: urgent ? AppTheme.Accent.tomato.opacity(0.85) : nil)
+            .hudSolid(tint: urgent ? AppTheme.Accent.tomato : nil)
             .padding(.horizontal, AppTheme.Spacing.m)
     }
 }
 
-/// My place (big, heavy rounded), then "LAP 2 / 3" over the race time, on one glass panel. In a time trial, the
-/// best lap instead of a place. A "Hurry!" ring once someone has finished.
-private struct StatusPanel: View {
-    let view: Racing.PublicView
-    let mine: Racing.CarView?
-    let isSolo: Bool
+/// My place (big, heavy rounded), then "LAP 2 / 3" over the race time, on one solid panel. In a time trial, the
+/// best lap instead of a place. A "Hurry!" ring once someone has finished. Takes only what it shows, so it redraws
+/// when one of those changes (about once a second), not on every snapshot.
+private struct StatusPanel: View, Equatable {
+    /// My place (nil in a time trial).
+    let place: Int?
+    let lap: Int
+    let laps: Int
+    /// The race time, whole seconds ("1:07").
+    let clock: String
     /// My best lap so far (shown in a time trial, where there is no place to show).
     let bestLap: Double?
+    /// Seconds left to finish once someone has (nil otherwise, or once I have finished).
+    let closing: Double?
 
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
-            if !isSolo, let mine {
-                Text(RaceFormat.ordinal(mine.place))
+            if let place {
+                Text(RaceFormat.ordinal(place))
                     .font(.largeTitle.weight(.heavy))
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .contentTransition(.numericText())
-                    .animation(.snappy, value: mine.place)
+                    .animation(.snappy, value: place)
             }
             VStack(alignment: .leading, spacing: 0) {
-                Text("Lap \(min((mine?.lap ?? 0) + 1, view.laps)) / \(view.laps)")
+                Text("Lap \(lap) / \(laps)")
                     .font(.caption.weight(.bold))
                     .monospacedDigit()
                     .textCase(.uppercase)
                     .tracking(0.6)
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .contentTransition(.numericText())
-                    .animation(.snappy, value: mine?.lap)
+                    .animation(.snappy, value: lap)
                 // Whole seconds, swapped plainly: hundredths ticking past are just noise while driving.
-                Text(RaceFormat.clock(mine?.finishTime ?? view.raceTime))
+                Text(clock)
                     .font(.title3.weight(.heavy))
                     .monospacedDigit()
                     .lineLimit(1)
-                if isSolo, let bestLap {
+                if let bestLap {
                     Text("Best \(RaceFormat.time(bestLap))")
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(AppTheme.Ink.secondary)
                 }
             }
-            if let closing = view.closing, mine?.isFinished == false {
+            if let closing {
                 CountdownRing(remaining: closing, total: Double(Racing.closingSteps) * Racing.dt, size: 36,
                               tint: AppTheme.Accent.terracotta)
                     .accessibilityLabel(Text("Hurry! \(Int(closing.rounded(.up))) seconds left to finish"))
@@ -270,20 +306,34 @@ private struct StatusPanel: View {
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.m)
         .padding(.vertical, AppTheme.Spacing.xxs + 2)
-        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }
 
-/// "You 3rd of 4" in a glass pill; tap it to open the whole race order (place, avatar, finish time).
-private struct PlacePill: View {
-    let view: Racing.PublicView
+/// "You 3rd of 4" in a solid pill; tap it to open the whole race order (place, avatar, finish time). Takes only
+/// the race order, so it redraws when a place or a finish changes, not on every snapshot.
+private struct PlacePill: View, Equatable {
+    /// One kart in the race order.
+    struct Row: Equatable, Identifiable {
+        let id: PlayerID
+        let place: Int
+        let finishTime: Double?
+    }
+
+    /// Every kart, first place first.
+    let order: [Row]
+    /// My place (nil when I'm not racing).
+    let myPlace: Int?
     let me: PlayerID
     let players: [PlayerInfo]
     @State private var expanded = false
 
+    static func == (a: PlacePill, b: PlacePill) -> Bool {
+        a.order == b.order && a.myPlace == b.myPlace && a.me == b.me && a.players == b.players
+    }
+
     var body: some View {
-        let order = view.cars.sorted { $0.place < $1.place }
         Button {
             withAnimation(.snappy) { expanded.toggle() }
         } label: {
@@ -319,18 +369,18 @@ private struct PlacePill: View {
             .contentShape(.rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         }
         .buttonStyle(.plain)
-        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous), interactive: true)
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: order.map(\.id))
         .accessibilityLabel(Text(spokenOrder(order)))
         .accessibilityHint(Text(expanded ? "Hides the race order" : "Shows the race order"))
     }
 
     private var summary: String {
-        guard let mine = view.car(me) else { return "\(view.cars.count) cars" }
-        return "You \(RaceFormat.ordinal(mine.place)) of \(view.cars.count)"
+        guard let myPlace else { return "\(order.count) cars" }
+        return "You \(RaceFormat.ordinal(myPlace)) of \(order.count)"
     }
 
-    private func row(_ car: Racing.CarView, player: PlayerInfo) -> some View {
+    private func row(_ car: Row, player: PlayerInfo) -> some View {
         HStack(spacing: 8) {
             Text("\(car.place)")
                 .font(.caption.weight(.heavy).monospacedDigit())
@@ -349,7 +399,7 @@ private struct PlacePill: View {
         }
     }
 
-    private func spokenOrder(_ order: [Racing.CarView]) -> String {
+    private func spokenOrder(_ order: [Row]) -> String {
         let places = order.compactMap { car -> String? in
             guard let player = players.first(where: { $0.id == car.id }) else { return nil }
             let who = car.id == me ? "you" : player.name
@@ -391,7 +441,11 @@ private struct HitToast: View {
         .padding(.leading, AppTheme.Spacing.xs)
         .padding(.trailing, AppTheme.Spacing.m)
         .padding(.vertical, AppTheme.Spacing.xxs + 2)
-        .hudGlass(tint: involvesMe ? tint.opacity(0.3) : nil)
+        .hudSolid()
+        .overlay {
+            // About me: ringed in my colour (the fill stays cream so the text keeps its contrast).
+            if involvesMe { Capsule().strokeBorder(tint, lineWidth: 2.5) }
+        }
         .padding(.horizontal, AppTheme.Spacing.m)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(text))
@@ -438,7 +492,7 @@ private struct TrackCard: View {
         .multilineTextAlignment(.center)
         .padding(.horizontal, AppTheme.Spacing.l)
         .padding(.vertical, AppTheme.Spacing.xs)
-        .hudGlass(in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .padding(.horizontal, 16)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(spoken))

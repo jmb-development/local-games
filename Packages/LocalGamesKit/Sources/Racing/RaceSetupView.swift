@@ -4,71 +4,79 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// Before the first race, held sideways: on the left everyone picks a cup (four races, points, a podium) or a
-/// single race (one circuit, or Random); on the right each player builds their kart in the garage while they wait.
-/// Tapping a card is a vote; tap another to change it. Each card shows who voted for it, the timer counts down in
-/// the corner, and the race starts as soon as everyone has picked.
+/// Before the first race, held sideways: on the left "what are we racing" (everyone votes for a cup of four races,
+/// or a single race on one circuit or Random), on the right "my kart" (each player builds theirs in the garage while
+/// they wait). Tapping a card is a vote; tap another to change it. Each card shows who voted for it, the header shows
+/// the countdown and what we are waiting for, and the race starts as soon as everyone has picked.
+///
+/// Layout budget (landscape, points). Safe area: 852 x 393 phone, 59 each side and 21 at the bottom, so 734 x 372;
+/// 667 x 375 phone, no insets, so 667 x 375. Both columns are inset by `m` (16) at the sides and `xs` (8) at the
+/// bottom, with `l` (20) between them.
+/// - Widths. 852: 734 - 32 = 702 inside; garage 702 x 0.44 = 309; vote column 702 - 309 - 20 = 373.
+///   667: 667 - 32 = 635 inside; garage max(290, 279) = 290; vote column 635 - 290 - 20 = 325.
+///   Header row: Leave/menu corner 92 from the safe edge, so the title starts 92 - 16 = 76 into the column; the ring
+///   sits in a 48 x 48 frame at the trailing end, so the title and status line get 373 - 76 - 48 - 16 = 233 (852)
+///   and 325 - 76 - 48 - 16 = 185 (667). "Vote for a race" in title3 serif is about 150, the status line about 165.
+///   The ring is 40 across; its 4.4 pt stroke and the 1.06 urgent pulse reach 23.6 from the centre, inside the
+///   24 half-width of its frame, and the header is outside the scroll view, so nothing clips it.
+///   Cup card track row: 325 - 24 padding - 3 x 8 gaps = 277, so four 69 pt cells of "n" + a 40 pt outline.
+///   Garage: 290 - 24 padding = 266 inside; kart picture up to 112 + 12 + stat bars 142 (16 + 6 + 44 + 6 + 70) = 266.
+/// - Heights, vote column. Header 48 (row with the corner chrome) + 8 + 36 (mode switch) = 92, then 8. The list gets
+///   372 - 8 - 100 = 264 (852) and 375 - 8 - 100 = 267 (667). Cups: 4 margin + 18 caption + 8 + 112 card + 8 + 112
+///   card = 262, so two whole cups always show (the third peeks on taller phones), and the list scrolls for more.
+///   Card: 12 + 40 (40 pt saucer beside title and blurb) + 8 + 40 (track outlines) + 12 = 112.
+/// - Heights, garage. Card from 8 to the bottom inset: 364 - 8 = 356 (852), 367 - 8 = 359 (667). Pinned top:
+///   12 + 82 (title 22 + 4 + kart picture 56, beside the 64 tall stat bars) + 12 + 1 hairline = 107, leaving 249 /
+///   252 for the options. Options: 12 margin + 3 slots x 64 (16 caption + 4 + 44 chip row) + 2 x 12 = 228, so Body,
+///   Wheels and Topping always show (the last chip ends at 224, where the 24 pt bottom fade starts at 225 on the
+///   852 phone) and the Steering heading rises out of the fade below them, which says the panel scrolls.
+/// - Larger Dynamic Type: at accessibility sizes the header and the kart summary move into their scroll views, so
+///   nothing is pinned that could fill a column; below that every text can wrap and each column scrolls.
 struct RaceSetupView: View {
     let context: GameViewContext<Racing>
     /// Which list this phone is showing (each player browses on their own).
     @State private var showCups = true
     /// This phone's kart (see `RaceGarage`).
     @AppStorage(RaceGarage.storageKey) private var savedBuild = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// The faded strip at the bottom of a scrolling panel, telling the player there is more below.
+    private static let bottomFade: CGFloat = 24
 
     var body: some View {
         let view = context.publicView
         let myVote = view.vote(of: context.me)
+        // At accessibility sizes nothing stays pinned: the header and the kart summary scroll with the rest.
+        let pins = !dynamicTypeSize.isAccessibilitySize
         GeometryReader { geo in
-            // The garage takes a bit under half the width (narrower on a small phone, so the vote list keeps room).
-            let garageWidth = min(330, max(300, geo.size.width * 0.46))
-            HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
-                ScrollView {
-                    VStack(spacing: AppTheme.Spacing.m) {
-                        header(view)
-                        Picker("Race type", selection: $showCups) {
-                            Text("Cup").tag(true)
-                            Text("Single race").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        if showCups {
-                            Text("Four races in a row. Points for every finish, most points wins the cup.")
-                                .textRole(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: AppTheme.Spacing.s)],
-                                      spacing: AppTheme.Spacing.s) {
-                                ForEach(RaceCups.all) { cup in
-                                    CupChoiceCard(cup: cup, voters: voters(for: .cup(cup.id), in: view),
-                                                  isMine: myVote == .cup(cup.id), tint: myTint) {
-                                        context.send(.choose(.cup(cup.id)))
-                                    }
-                                }
-                            }
-                        } else {
-                            singleRaceList(view, myVote: myVote)
+            // The garage takes a bit under half the width (290 on a small phone, so the vote list keeps 325).
+            let garageWidth = min(320, max(290, geo.size.width * 0.44))
+            HStack(alignment: .top, spacing: AppTheme.Spacing.l) {
+                VStack(spacing: AppTheme.Spacing.xs) {
+                    if pins { header(view, myVote: myVote) }
+                    ScrollView {
+                        VStack(spacing: AppTheme.Spacing.xs) {
+                            if !pins { header(view, myVote: myVote) }
+                            choices(view, myVote: myVote)
                         }
                     }
-                    .padding(.bottom, AppTheme.Spacing.l)
+                    .scrollIndicators(.hidden)
+                    .scrollBounceBehavior(.basedOnSize)
+                    // The scroll view reaches 8 pt past the column on each side, so the cards' shadows and my
+                    // pick's 2 pt outline are never cut by its edge; the cards still line up with the header.
+                    .contentMargins(.horizontal, AppTheme.Spacing.xs, for: .scrollContent)
+                    .contentMargins(.vertical, AppTheme.Spacing.xxs, for: .scrollContent)
+                    .padding(.horizontal, -AppTheme.Spacing.xs)
                 }
-                .scrollIndicators(.hidden)
-                .safeAreaInset(edge: .bottom) { waitingBar(view, myVote: myVote) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                        Label("Garage", systemImage: "wrench.and.screwdriver.fill")
-                            .textRole(.cardTitle)
-                        KartGarage(context: context, savedBuild: $savedBuild)
-                    }
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .padding(AppTheme.Spacing.m)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .cardSurface()
-                    .padding(.vertical, AppTheme.Spacing.xs)
-                }
-                .scrollIndicators(.hidden)
-                .frame(width: garageWidth)
+                garage(pinsSummary: pins)
+                    .frame(width: garageWidth)
+                    .frame(maxHeight: .infinity, alignment: .top)
             }
         }
-        .padding(.horizontal, AppTheme.Spacing.s)
+        .padding(.horizontal, AppTheme.Spacing.m)
+        .padding(.bottom, AppTheme.Spacing.xs)
         .fontDesign(.rounded)
         .background(AppTheme.Surface.base.ignoresSafeArea())
         .sensoryFeedback(.selection, trigger: myVote)
@@ -78,27 +86,88 @@ struct RaceSetupView: View {
         }
     }
 
-    // MARK: Pieces
+    // MARK: Vote column
 
-    private func header(_ view: Racing.PublicView) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
-                Text(context.isSolo ? "Pick your race" : "Vote for a race")
-                    .textRole(.display)
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                Spacer(minLength: 8)
-                CountdownRing(remaining: view.countdown, total: timerTotal(view), size: 44, tint: myTint)
+    /// Title, status line and countdown ring in one row beside the Leave and menu circles, the mode switch under it.
+    private func header(_ view: Racing.PublicView, myVote: RaceChoice?) -> some View {
+        VStack(spacing: AppTheme.Spacing.xs) {
+            HStack(alignment: .center, spacing: AppTheme.Spacing.xs) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.isSolo ? "Pick your race" : "Vote for a race")
+                        .textRole(.displaySmall)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    status(view, myVote: myVote)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                CountdownRing(remaining: view.countdown, total: timerTotal(view), size: 40, tint: myTint)
+                    .frame(width: 48, height: 48)
             }
-            // Clear of the Leave capsule in the top-leading corner; the line under it has the full width.
-            .padding(.leading, GameChrome.landscapeCorner.width)
+            // Clear of the Leave and menu circles in the top-leading corner (measured from the safe area's edge,
+            // and this column already starts `m` in from it).
+            .padding(.leading, GameChrome.landscapeCorner.width - AppTheme.Spacing.m)
             .frame(minHeight: GameChrome.landscapeCorner.height)
-            Text(context.isSolo ? "Tap a cup or a track to start" : "Most votes wins. Tap again to change your mind.")
-                .textRole(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            Picker("Race type", selection: $showCups) {
+                Text("Cup").tag(true)
+                Text("Single race").tag(false)
+            }
+            .pickerStyle(.segmented)
         }
-        .padding(.top, AppTheme.Spacing.xs)
+    }
+
+    /// One line under the title: what to do, who we are waiting for (people only), or that the race is starting.
+    private func status(_ view: Racing.PublicView, myVote: RaceChoice?) -> some View {
+        let here = Set(view.cars.map(\.id))
+        let waiting = context.players.filter { here.contains($0.id) && !$0.isBot && view.vote(of: $0.id) == nil }
+        return HStack(spacing: AppTheme.Spacing.xxs + 2) {
+            if myVote == nil {
+                Image(systemName: "hand.tap.fill")
+                    .foregroundStyle(myTint)
+                Text(context.isSolo ? "Pick a cup or a track" : "Pick one. Most votes wins.")
+            } else if waiting.isEmpty {
+                Image(systemName: "flag.checkered")
+                Text("Starting…")
+            } else {
+                Text("Waiting for")
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                HStack(spacing: -6) {
+                    ForEach(waiting.prefix(4)) { player in
+                        PlayerAvatarView(player: player, size: 20)
+                    }
+                }
+                Text(waiting.count == 1 ? waiting[0].name : "\(waiting.count) players")
+                    .lineLimit(1)
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(AppTheme.Ink.primary)
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The cards for the list this phone is showing.
+    @ViewBuilder
+    private func choices(_ view: Racing.PublicView, myVote: RaceChoice?) -> some View {
+        if showCups {
+            Text("Four races in a row. Most points wins the cup.")
+                .font(.footnote)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: AppTheme.Spacing.s)],
+                      spacing: AppTheme.Spacing.xs) {
+                ForEach(RaceCups.all) { cup in
+                    CupChoiceCard(cup: cup, voters: voters(for: .cup(cup.id), in: view),
+                                  isMine: myVote == .cup(cup.id), tint: myTint) {
+                        context.send(.choose(.cup(cup.id)))
+                    }
+                }
+            }
+        } else {
+            singleRaceList(view, myVote: myVote)
+        }
     }
 
     @ViewBuilder
@@ -124,39 +193,44 @@ struct RaceSetupView: View {
         }
     }
 
-    /// Who we are still waiting for (people only), above the home indicator.
-    private func waitingBar(_ view: Racing.PublicView, myVote: RaceChoice?) -> some View {
-        let here = Set(view.cars.map(\.id))
-        let waiting = context.players.filter { here.contains($0.id) && !$0.isBot && view.vote(of: $0.id) == nil }
-        return HStack(spacing: AppTheme.Spacing.xs) {
-            if myVote == nil {
-                Image(systemName: "hand.tap.fill")
-                Text("Tap a cup or a track")
-                    .font(.subheadline.weight(.semibold))
-            } else if waiting.isEmpty {
-                Image(systemName: "flag.checkered")
-                Text("Starting…")
-                    .font(.subheadline.weight(.semibold))
-            } else {
-                Text("Waiting for")
-                    .font(.subheadline.weight(.semibold))
-                HStack(spacing: -6) {
-                    ForEach(waiting.prefix(5)) { player in
-                        PlayerAvatarView(player: player, size: 26)
+    // MARK: Garage column
+
+    /// My kart: the picture and stat bars stay put at the top while the part rows and steering scroll under them.
+    private func garage(pinsSummary: Bool) -> some View {
+        let build = KartBuild(code: savedBuild) ?? .standard
+        return VStack(alignment: .leading, spacing: 0) {
+            if pinsSummary {
+                KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: true)
+                    .padding(AppTheme.Spacing.s)
+                Rectangle()
+                    .fill(AppTheme.Line.hairline)
+                    .frame(height: AppTheme.Stroke.hairline)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                    if !pinsSummary {
+                        KartGarageSummary(build: build, colorIndex: colorIndex, showsTitle: true)
                     }
+                    KartGarageOptions(context: context, savedBuild: $savedBuild, edgeInset: AppTheme.Spacing.s)
                 }
-                Text(waiting.count == 1 ? waiting[0].name : "\(waiting.count) players")
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
+                .padding(.horizontal, AppTheme.Spacing.s)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .contentMargins(.top, AppTheme.Spacing.s, for: .scrollContent)
+            // Room to scroll the last row clear of the fade.
+            .contentMargins(.bottom, Self.bottomFade, for: .scrollContent)
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle().fill(.black)
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: Self.bottomFade)
+                }
             }
         }
         .foregroundStyle(AppTheme.Ink.primary)
-        .padding(.horizontal, AppTheme.Spacing.m)
-        .padding(.vertical, 10)
-        .frame(minHeight: 44)
-        .hudGlass()
-        .padding(.bottom, AppTheme.Spacing.xs)
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .cardSurface()
+        .padding(.top, AppTheme.Spacing.xs)
     }
 
     // MARK: Helpers
@@ -172,21 +246,30 @@ struct RaceSetupView: View {
         return max(Double(steps) * Racing.dt, view.countdown)
     }
 
+    private var colorIndex: Int { context.player(context.me)?.colorIndex ?? 1 }
+
     private var myTint: Color {
-        Color(buttonPaletteIndex: context.player(context.me)?.colorIndex ?? 1)
+        Color(buttonPaletteIndex: colorIndex)
     }
 }
 
 // MARK: - Cards
 
-/// The small round avatars of everyone who picked a card.
+/// The small round avatars of everyone who picked a card: up to four, then "+n", so a full table never squeezes
+/// the card's title.
 private struct VoterStack: View {
     let voters: [PlayerInfo]
 
     var body: some View {
         HStack(spacing: -6) {
-            ForEach(voters) { player in
+            ForEach(voters.prefix(4)) { player in
                 PlayerAvatarView(player: player, size: 24)
+            }
+            if voters.count > 4 {
+                Text("+\(voters.count - 4)")
+                    .textRole(.badge)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .padding(.leading, AppTheme.Spacing.xs + 2)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -227,37 +310,43 @@ private struct CupChoiceCard: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            // Compact, so two cups always fit on a landscape phone (112 pt tall; see `RaceSetupView`'s budget):
+            // saucer, name and blurb on one row with the voters at its end, the four circuits in order below.
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                 HStack(spacing: AppTheme.Spacing.s) {
-                    SaucerTile(systemImage: cup.symbol, tint: AppTheme.accent, size: 48)
+                    SaucerTile(systemImage: cup.symbol, tint: AppTheme.accent, size: 40)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(cup.name)
                             .textRole(.cardTitle)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
                         Text(cup.blurb)
                             .font(.footnote)
                             .foregroundStyle(AppTheme.Ink.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(2)
                     }
-                    Spacer(minLength: 28)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: AppTheme.Spacing.xs)
+                    if !voters.isEmpty { VoterStack(voters: voters) }
                 }
+                // Clear of the check mark in the top-trailing corner when this is my pick.
+                .padding(.trailing, isMine ? 28 : 0)
                 HStack(spacing: AppTheme.Spacing.xs) {
                     ForEach(Array(cup.tracks.enumerated()), id: \.offset) { index, id in
-                        let preview = RaceCups.preview(id)
-                        VStack(spacing: 2) {
-                            TrackOutline(preview: preview)
-                                .frame(height: 52)
+                        HStack(spacing: AppTheme.Spacing.xxs) {
                             Text("\(index + 1)")
                                 .textRole(.badge)
                                 .foregroundStyle(AppTheme.Ink.secondary)
+                            TrackOutline(preview: RaceCups.preview(id))
+                                .frame(height: 40)
                         }
                         .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
                     }
                 }
-                if !voters.isEmpty { VoterStack(voters: voters) }
             }
             .foregroundStyle(AppTheme.Ink.primary)
-            .padding(AppTheme.Spacing.m)
+            .padding(AppTheme.Spacing.s)
             .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(ChoiceCardStyle(isMine: isMine, tint: tint))
         }
@@ -284,7 +373,7 @@ private struct TrackChoiceCard: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
                 TrackOutline(preview: preview)
-                    .frame(height: 76)
+                    .frame(height: 64)
                     .frame(maxWidth: .infinity)
                 Text(preview.name)
                     .font(.subheadline.weight(.bold))

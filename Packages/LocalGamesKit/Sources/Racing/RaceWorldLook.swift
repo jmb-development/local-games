@@ -49,6 +49,8 @@ enum RaceLook {
     /// The boost flame and the rocket's longer, hotter flame.
     static let flame = HexColor(0xF5A03A)
     static let rocketFlame = HexColor(0xE8553A)
+    /// The hot core inside both flames (butter, nearly chalk).
+    static let flameCore = KitchenPalette.butter.mixed(with: KitchenPalette.chalk, amount: 0.45)
     /// Boost pads: a warm orange strip with chalk arrows.
     static let pad = HexColor(0xF08A3C)
     /// The shield bubble (duck-egg glaze).
@@ -61,12 +63,14 @@ enum RaceLook {
 
     // MARK: Ground
 
-    /// World units per texture repeat for each cloth pattern (a gingham repeat is two checks).
+    /// World units per texture repeat for each surface, at the kitchen's scale of about 6 units per centimetre
+    /// (a kart is a 4 cm toy): a gingham repeat is two 2.2 cm checks, a tile is 10 cm, and a repeat of the
+    /// wooden table is two 12 cm planks.
     private static func tileSize(_ pattern: RaceTheme.Pattern) -> Float {
         switch pattern {
-        case .checks: return 120
-        case .tiles: return 70
-        case .stripes: return 40
+        case .checks: return 26
+        case .tiles: return 60
+        case .stripes: return 144
         }
     }
 
@@ -75,40 +79,75 @@ enum RaceLook {
 
     private static var groundCache: [String: any RealityKit.Material] = [:]
 
-    /// The table under the circuit: a gingham tablecloth (`.checks`), glazed tiles (`.tiles`) or plain linen
-    /// weave (`.stripes`, where the mown bands along the road carry the pattern), in the theme's ground colours.
-    /// Expects UVs in world units scaled by `uvScale(_:)`. Cached per look.
+    /// The table under the circuit, always something a kitchen has, in warm neutrals with the theme's colour as an
+    /// accent only (never a bright field that reads as grass): a linen gingham tablecloth checked in the theme's
+    /// deeper ground colour (`.checks`), a glazed tile worktop in a pale wash of it (`.tiles`), or a wooden table
+    /// of long planks (`.stripes`). Expects UVs in world units scaled by `uvScale(_:)`. Cached per look and tier.
     static func ground(_ theme: RaceTheme) -> any RealityKit.Material {
-        let base = safe(theme.ground), alt = safe(theme.groundAlt)
-        let key = "\(theme.pattern.rawValue)-\(base.rgb)-\(alt.rgb)-\(KitchenMaterial.lite)"
+        let (base, accent) = groundColours(theme)
+        let quality = KitchenMaterial.quality
+        let key = "\(theme.pattern.rawValue)-\(base.rgb)-\(accent.rgb)-\(quality.rawValue)"
         if let hit = groundCache[key] { return hit }
         let material: any RealityKit.Material
         let texture: TextureResource?
         switch theme.pattern {
-        case .checks: texture = KitchenTextures.gingham(check: alt, base: base, opacity: 1)
-        case .tiles: texture = tiles(base: base, grout: alt.mixed(with: KitchenPalette.chocolate, amount: 0.2))
-        case .stripes: texture = KitchenTextures.linenWeave(base: base)
+        case .checks: texture = KitchenTextures.gingham(check: accent, base: base, opacity: 0.85)
+        case .tiles: texture = tiles(base: base, grout: accent)
+        case .stripes: texture = planks(base)
         }
-        if KitchenMaterial.lite || texture == nil {
-            material = SimpleMaterial(color: base.uiColor, roughness: 0.9, isMetallic: false)
+        if quality == .simple || texture == nil {
+            // Low phones: one flat colour, about what the pattern averages to.
+            let flat = theme.pattern == .checks ? base.mixed(with: accent, amount: 0.25) : base
+            material = SimpleMaterial(color: flat.uiColor, roughness: 0.85, isMetallic: false)
         } else if let texture {
             var m = PhysicallyBasedMaterial()
             m.baseColor = .init(tint: .white, texture: KitchenTextures.repeating(texture))
-            // Tiles are glazed; cloth is soft with a little sheen.
-            m.roughness = .init(floatLiteral: theme.pattern == .tiles ? 0.4 : 0.92)
             m.metallic = .init(floatLiteral: 0)
-            if theme.pattern == .tiles {
-                m.clearcoat = .init(floatLiteral: 0.5)
-                m.clearcoatRoughness = .init(floatLiteral: 0.15)
-            } else {
+            switch theme.pattern {
+            case .tiles:
+                // Glazed.
+                m.roughness = .init(floatLiteral: 0.35)
+                m.clearcoat = .init(floatLiteral: 0.6)
+                m.clearcoatRoughness = .init(floatLiteral: 0.12)
+            case .stripes:
+                // Oiled wood.
+                m.roughness = .init(floatLiteral: 0.6)
+                m.clearcoat = .init(floatLiteral: 0.2)
+                m.clearcoatRoughness = .init(floatLiteral: 0.4)
+            case .checks:
+                // Soft cloth with a little sheen.
+                m.roughness = .init(floatLiteral: 0.92)
                 m.sheen = .init(tint: UIColor(white: 0.3, alpha: 1))
+            }
+            if quality == .detailed {
+                let detail: KitchenTextures.Detail = theme.pattern == .checks ? .weave : (theme.pattern == .tiles ? .glaze : .grain)
+                if let normal = KitchenTextures.detailNormal(detail) {
+                    m.normal = .init(texture: KitchenTextures.repeating(normal))
+                }
             }
             material = m
         } else {
-            material = SimpleMaterial(color: base.uiColor, roughness: 0.9, isMetallic: false)
+            material = SimpleMaterial(color: base.uiColor, roughness: 0.85, isMetallic: false)
         }
         groundCache[key] = material
         return material
+    }
+
+    /// The table's base colour and its accent (the gingham's check, the tiles' grout) for `theme`.
+    static func groundColours(_ theme: RaceTheme) -> (base: HexColor, accent: HexColor) {
+        let a = safe(theme.ground), b = safe(theme.groundAlt)
+        switch theme.pattern {
+        case .checks:
+            // Linen checked in the deeper of the theme's two ground colours, softened a little toward the linen.
+            let check = a.luminance < b.luminance ? a : b
+            return (KitchenPalette.linen, check.mixed(with: KitchenPalette.linen, amount: 0.15))
+        case .tiles:
+            let tile = a.mixed(with: KitchenPalette.ceramic, amount: 0.55)
+            return (tile, tile.mixed(with: KitchenPalette.chocolate, amount: 0.22))
+        case .stripes:
+            return (KitchenPalette.woodLight.mixed(with: a, amount: 0.1).mixed(with: KitchenPalette.woodRaw, amount: 0.25),
+                    KitchenPalette.woodDark)
+        }
     }
 
     /// One glazed tile with a grout line round two edges (so tiles meet with one line between them).
@@ -119,10 +158,45 @@ enum RaceLook {
             // A faint glaze highlight toward one corner, so tiles are not flat colour.
             ctx.setFillColor(KitchenPalette.chalk.uiColor(alpha: 0.12).cgColor)
             ctx.fill(CGRect(x: s * 0.1, y: s * 0.55, width: s * 0.35, height: s * 0.35))
-            let line = max(3, s * 0.035)
+            let line = max(3, s * 0.03)
             ctx.setFillColor(grout.uiColor.cgColor)
             ctx.fill(CGRect(x: 0, y: 0, width: s, height: line))
             ctx.fill(CGRect(x: 0, y: 0, width: line, height: s))
+        }
+    }
+
+    /// Two planks of a wooden table (the texture's v runs across them): sine-wobbled grain along each, a dark gap
+    /// between them, and an end joint in each at a different place, so the table doesn't read as stripes.
+    private static func planks(_ tone: HexColor) -> TextureResource? {
+        KitchenTextures.cached("race-planks-\(tone.rgb)") { ctx, s in
+            let dark = tone.mixed(with: KitchenPalette.chocolate, amount: 0.2)
+            let light = tone.mixed(with: KitchenPalette.chalk, amount: 0.1)
+            let gap = tone.mixed(with: KitchenPalette.chocolate, amount: 0.6)
+            ctx.setFillColor(tone.uiColor.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))
+            for plank in 0..<2 {
+                let y0 = CGFloat(plank) * s / 2
+                // Grain: thin wavy lines along the plank.
+                for line in 0..<7 {
+                    let base = y0 + s / 2 * (CGFloat(line) + 0.5) / 7
+                    let phase = CGFloat(line * 7 + plank * 3)
+                    let path = CGMutablePath()
+                    path.move(to: CGPoint(x: 0, y: base))
+                    var x: CGFloat = 0
+                    while x <= s {
+                        path.addLine(to: CGPoint(x: x, y: base + sin(x / s * 2 * .pi * 2 + phase) * s * 0.012))
+                        x += s / 32
+                    }
+                    ctx.addPath(path)
+                    ctx.setStrokeColor((line % 2 == 0 ? dark : light).uiColor(alpha: 0.5).cgColor)
+                    ctx.setLineWidth(max(1, s * 0.006))
+                    ctx.strokePath()
+                }
+                // The gap at the plank's edge and an end joint across it.
+                ctx.setFillColor(gap.uiColor.cgColor)
+                ctx.fill(CGRect(x: 0, y: y0, width: s, height: max(2, s * 0.012)))
+                ctx.fill(CGRect(x: s * (plank == 0 ? 0.3 : 0.78), y: y0, width: max(2, s * 0.01), height: s / 2))
+            }
         }
     }
 
