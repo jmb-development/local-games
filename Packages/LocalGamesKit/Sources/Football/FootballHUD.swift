@@ -79,19 +79,10 @@ struct FootballHUD: View, Equatable {
                 HowToTip(team: myTeam)
                     .transition(.opacity)
             }
-            if state.isDizzy && state.phase == .play {
-                Label("Dizzy", systemImage: "sparkles")
-                    .labelStyle(DizzyLabelStyle())
-                    .textRole(.cardTitle)
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .padding(.horizontal, AppTheme.Spacing.m)
-                    .padding(.vertical, 6)
-                    .hudSolid()
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            }
             Spacer()
         }
         .frame(maxWidth: .infinity)
+        .overlay(alignment: .bottomTrailing) { dizzy }
         .overlay { center }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: state.phase)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: state.isDizzy)
@@ -103,6 +94,31 @@ struct FootballHUD: View, Equatable {
             if !Task.isCancelled { goalCardCleared = true }
         }
         .allowsHitTesting(false)
+    }
+
+    /// "Dizzy", just above the Tackle button it explains (Tackle is dimmed with its ready ring running while I am
+    /// dizzy), not under the scoreboard where it read as part of the score. Centred over the 108 pt button in a
+    /// 140 pt slot: trailing 20 + 54 - 70 = 4 pt, bottom 18 + 108 + 10 = 136 pt (clear of the ready ring, which
+    /// reaches 4 pt past the button). The pill is about 100 pt wide, so it spans W - 124 ... W - 24 and stays 17 pt
+    /// right of the Switch button (W - 220 ... W - 142); its top is H - 168, 207 pt down on a 375 pt tall phone, far
+    /// below the scoreboard. Dizzy only happens without the ball, so Tackle (not Shoot) is always the button under it.
+    @ViewBuilder
+    private var dizzy: some View {
+        if state.isDizzy && state.phase == .play {
+            Label("Dizzy", systemImage: "sparkles")
+                .labelStyle(DizzyLabelStyle())
+                .textRole(.cardTitle)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .padding(.horizontal, AppTheme.Spacing.m)
+                .padding(.vertical, 6)
+                .hudSolid()
+                .frame(width: 140)
+                .padding(.trailing, FootballButtonsLayout.trailing + FootballButtonsLayout.tackleSize / 2 - 70)
+                .padding(.bottom, FootballButtonsLayout.bottom + FootballButtonsLayout.tackleSize + 10)
+                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
+        }
     }
 
     /// Goals so far while a goal card is up (0 otherwise).

@@ -227,6 +227,25 @@ public enum HoldEmPresentation {
         return first.playerID == me ? "You win \(first.won)" : "\(name(first.playerID)) wins \(first.won)"
     }
 
+    /// The hand so far, written large under the status line while I have nothing to press (folded, out, or
+    /// waiting through the deal): the street, the pot and how many players are still in. Display only.
+    public struct HandSoFar: Hashable, Sendable {
+        /// "Pre-flop", "Flop", "Turn", "River", "Showdown", "Hand over"…
+        public var street: String
+        /// Everything in the middle; once the pot has been pushed to the winners, what they won.
+        public var pot: Int
+        /// Players still in the hand (active or all-in).
+        public var stillIn: Int
+    }
+
+    /// The hand so far, or nil when no hand is under way (before the first hand, between hands, game over).
+    public static func handSoFar(_ view: HoldEm.PublicView) -> HandSoFar? {
+        guard view.handNumber > 0, !view.isOver, view.phase != .waiting, view.phase != .gameOver else { return nil }
+        let won = view.seats.compactMap(\.won).reduce(0, +)
+        let stillIn = view.seats.filter { $0.status == .active || $0.status == .allIn }.count
+        return HandSoFar(street: view.phase.title, pot: view.pot > 0 ? view.pot : won, stillIn: stillIn)
+    }
+
     // MARK: Table layout
 
     /// A point on the table, in points (y down).
