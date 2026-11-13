@@ -55,7 +55,7 @@ public struct CookieFlick: Minigame {
         let mine = landed[player] ?? []
         guard mine.count < Self.cookies else { throw GameError("You've flicked all your cookies") }
         guard index == mine.count else { throw GameError("Flick your cookies one at a time") }
-        guard v.isFinite, v.length >= 0.03 else { throw GameError("Give it a real flick") }
+        guard v.isFinite, v.length >= 0.03 else { throw GameError("Pull back further to flick") }
         landed[player] = mine + [Self.landing(v)]
     }
 

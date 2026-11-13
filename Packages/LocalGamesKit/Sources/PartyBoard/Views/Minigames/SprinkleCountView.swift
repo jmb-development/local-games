@@ -24,8 +24,7 @@ struct SprinkleCountView: View {
                 if asking {
                     question
                 } else {
-                    Text("Count the colours!")
-                        .font(.title2.weight(.heavy))
+                    MiniHeadline("Count the colours")
                     CupcakeTop(view: view)
                         .frame(maxWidth: 360, maxHeight: 360)
                         .transition(.scale.combined(with: .opacity))
@@ -41,33 +40,54 @@ struct SprinkleCountView: View {
     private var question: some View {
         let color = SprinkleCount.colors[view.asked]
         let chosen = picked ?? mine?.picks.first
+        let deep = Color(buttonPaletteIndex: color)
         return VStack(spacing: 18) {
-            Text("How many")
-                .font(.title2.weight(.semibold))
-            Text(SprinkleCount.colorNames[view.asked].uppercased())
-                .font(.system(size: 46, weight: .black))
-                .foregroundStyle(Color(paletteIndex: color))
-            Text("sprinkles were there?")
-                .font(.title2.weight(.semibold))
+            VStack(spacing: 6) {
+                Text("How many").font(.title3.weight(.semibold))
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    // A sprinkle in the colour, beside its name (the name is the cue, the swatch helps).
+                    Capsule()
+                        .fill(Color(paletteIndex: color))
+                        .overlay { Capsule().strokeBorder(deep, lineWidth: 1.5) }
+                        .frame(width: 34, height: 12)
+                        .rotationEffect(.degrees(-20))
+                    Text(SprinkleCount.colorNames[view.asked])
+                        .font(.system(size: 40, weight: .heavy, design: .rounded))
+                        .foregroundStyle(deep)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                Text("sprinkles were there?").font(.title3.weight(.semibold))
+            }
+            .foregroundStyle(AppTheme.Ink.primary)
+            .padding(.horizontal, AppTheme.Spacing.l)
+            .padding(.vertical, AppTheme.Spacing.s)
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous))
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(view.options.indices, id: \.self) { i in
+                    let isChosen = chosen == i
                     Button {
                         guard chosen == nil else { return }
                         picked = i
                         send(.answer(i, t: clock.elapsed()))
                     } label: {
                         Text("\(view.options[i])")
-                            .font(.system(size: 40, weight: .black))
-                            .frame(maxWidth: .infinity, minHeight: 88)
+                            .textRole(.hudNumeralLarge)
+                            .frame(maxWidth: .infinity, minHeight: 84)
+                            .foregroundStyle(isChosen ? Color.readableLabel(onButtonPaletteIndex: color) : AppTheme.Ink.primary)
+                            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous),
+                                      tint: isChosen ? deep : nil)
+                            .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
                     }
-                    .buttonStyle(.glass)
-                    .tint(chosen == i ? Color(paletteIndex: color) : nil)
-                    .opacity(chosen == nil || chosen == i ? 1 : 0.4)
+                    .buttonStyle(.pressable)
+                    .opacity(chosen == nil || isChosen ? 1 : 0.45)
                     .disabled(chosen != nil)
                 }
             }
             if chosen != nil {
-                Text("Locked in!").font(.headline).foregroundStyle(.secondary)
+                Label("Locked in", systemImage: "lock.fill")
+                    .font(.headline)
+                    .foregroundStyle(AppTheme.Ink.secondary)
             }
         }
     }
@@ -82,10 +102,21 @@ struct CupcakeTop: View {
         Canvas { ctx, size in
             let r = min(size.width, size.height) / 2
             let c = CGPoint(x: size.width / 2, y: size.height / 2)
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
-                     with: .color(Color(red: 0.55, green: 0.35, blue: 0.2)))
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 0.92, y: c.y - r * 0.92, width: r * 1.84, height: r * 1.84)),
-                     with: .color(Color(red: 1.0, green: 0.95, blue: 0.9)))
+            // The paper case's pleated edge, the sponge, then the cream frosting.
+            let pleats = 36
+            var caseEdge = Path()
+            for k in 0...pleats {
+                let a = Double(k) / Double(pleats) * 2 * Double.pi
+                let rr = r * (k % 2 == 0 ? 1 : 0.965)
+                let p = CGPoint(x: c.x + CGFloat(cos(a)) * rr, y: c.y + CGFloat(sin(a)) * rr)
+                if k == 0 { caseEdge.move(to: p) } else { caseEdge.addLine(to: p) }
+            }
+            caseEdge.closeSubpath()
+            ctx.toyFill(caseEdge, colour: KitchenPalette.glazes[1].color, deep: KitchenPalette.glazes[1].mixed(with: KitchenPalette.chocolate, amount: 0.35).color, lift: 2)
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 0.93, y: c.y - r * 0.93, width: r * 1.86, height: r * 1.86)),
+                     with: .color(KitchenPalette.crust.color))
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 0.88, y: c.y - r * 0.88, width: r * 1.76, height: r * 1.76)),
+                     with: .color(KitchenPalette.ceramic.color))
             for s in sprinkles {
                 let p = CGPoint(x: c.x + CGFloat(s.x) * r, y: c.y + CGFloat(s.y) * r)
                 let len = r * 0.11, wid = r * 0.035

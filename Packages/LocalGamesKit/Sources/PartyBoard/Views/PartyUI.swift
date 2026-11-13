@@ -4,13 +4,14 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// Colours of the kitchen table.
+/// Colours of the kitchen table, from the shared kitchen palette (fixed: tables do not go dark).
 enum PartyColors {
-    static let tableLight = Color(red: 0.87, green: 0.68, blue: 0.46)
-    static let tableDark = Color(red: 0.70, green: 0.50, blue: 0.31)
-    static let crumb = Color(red: 0.76, green: 0.55, blue: 0.30)
-    static let gold = Color(red: 0.98, green: 0.78, blue: 0.22)
-    static let cloth = Color(red: 0.93, green: 0.95, blue: 0.97)
+    static let tableLight = KitchenPalette.woodLight.color
+    static let tableDark = KitchenPalette.woodDark.color
+    static let crumb = KitchenPalette.crust.color
+    /// The Golden Spoon and winners: the app's butter accent.
+    static let gold = DesignTokens.Accent.butter.light.color
+    static let cloth = KitchenPalette.linen.color
     static let placemat = Color(paletteIndex: 6)
     static let placemat2 = Color(paletteIndex: 7)
 
@@ -47,14 +48,16 @@ struct SpoonIcon: View {
     var body: some View {
         ZStack(alignment: .top) {
             Capsule()
-                .fill(color.gradient)
+                .fill(color)
+                .overlay { Capsule().strokeBorder(KitchenPalette.syrup.color.opacity(0.55), lineWidth: max(0.5, size * 0.03)) }
                 .frame(width: size * 0.16, height: size * 0.62)
                 .offset(y: size * 0.36)
             Ellipse()
-                .fill(color.gradient)
+                .fill(color)
+                .overlay { Ellipse().strokeBorder(KitchenPalette.syrup.color.opacity(0.55), lineWidth: max(0.5, size * 0.03)) }
                 .frame(width: size * 0.46, height: size * 0.5)
                 .overlay {
-                    Ellipse().fill(.white.opacity(0.45)).frame(width: size * 0.14, height: size * 0.2)
+                    Ellipse().fill(KitchenPalette.chalk.color.opacity(0.6)).frame(width: size * 0.14, height: size * 0.2)
                         .offset(x: -size * 0.07, y: -size * 0.06)
                 }
         }
@@ -217,16 +220,16 @@ struct DoneStrip: View {
                             if isDone {
                                 Image(systemName: "checkmark.circle.fill")
                                     .font(.system(size: compact ? 12 : 14, weight: .bold))
-                                    .foregroundStyle(.white, Color(paletteIndex: 2))
+                                    .foregroundStyle(KitchenPalette.chalk.color, AppTheme.Accent.sage)
                                     .offset(x: 3, y: 3)
                                     .transition(.scale.combined(with: .opacity))
                             }
                         }
                     if let label = labels[id] {
                         Text(label)
-                            .font(.caption2.weight(.heavy))
+                            .font(.caption2.weight(.bold))
                             .monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(AppTheme.Ink.secondary)
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -235,7 +238,7 @@ struct DoneStrip: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .glassEffect(.regular, in: .capsule)
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .animation(.spring(response: 0.35, dampingFraction: 0.6), value: done)
         .fontDesign(.rounded)
     }
@@ -294,51 +297,31 @@ struct Joystick: View {
         return (Vec2(t.origin) + offset).cgPoint
     }
 
-    /// The ring, its knob (under the thumb) and, while pushed, a chevron on the rim that peeks out round it.
+    /// The shared stick visual (`JoystickRing`): faint at rest where a thumb can land, solid in my colour while held.
     private func ring(origin: CGPoint, knob: CGPoint, active: Bool) -> some View {
-        let diameter = active ? CGFloat(PartyStick.travel * 2 + 24) : size
-        let offset = Vec2(Double(knob.x - origin.x), Double(knob.y - origin.y))
-        let push = PartyStick.response(offset.length / PartyStick.travel)
-        return ZStack {
-            Circle()
-                .strokeBorder(tint.opacity(0.35), lineWidth: 3)
-                .padding(10)
-                .frame(width: diameter, height: diameter)
-                .glassEffect(.regular, in: .circle)
-                .position(origin)
-            if active && push > 0 {
-                Image(systemName: "chevron.compact.up")
-                    .font(.system(size: 24, weight: .heavy))
-                    .foregroundStyle(tint)
-                    .scaleEffect(0.7 + 0.5 * push)
-                    .rotationEffect(.radians(offset.angle + .pi / 2))
-                    .position((Vec2(origin) + offset.normalized * Double(diameter / 2 + 4)).cgPoint)
-            }
-            Circle()
-                .fill(tint.gradient)
-                .frame(width: 156 * 0.42, height: 156 * 0.42)
-                .shadow(color: tint.opacity(0.5), radius: 8, y: 3)
-                .position(knob)
-        }
-        .opacity(active ? 1 : 0.75)
-        .allowsHitTesting(false)
-        .animation(.spring(response: 0.25, dampingFraction: 0.6), value: active)
+        JoystickRing(origin: origin, knob: active ? knob : nil, isActive: active, tint: tint,
+                     travel: CGFloat(PartyStick.travel), knobSize: 60)
     }
 }
 
-/// A big glass countdown chip.
+/// The countdown chip: solid cream (readable over any table), turning tomato for the last three seconds.
 struct SecondsChip: View {
     let seconds: Int
-    var tint: Color = AppTheme.accent
+    @Environment(\.self) private var environment
+
+    init(seconds: Int) { self.seconds = seconds }
 
     var body: some View {
+        let fill: Color? = seconds <= 3 ? AppTheme.Accent.tomato : nil
         Label("\(seconds)", systemImage: "timer")
             .font(.headline.weight(.heavy))
+            .fontDesign(.rounded)
             .monospacedDigit()
             .contentTransition(.numericText(countsDown: true))
+            .foregroundStyle(fill.map { Color.readableLabel(on: $0, in: environment) } ?? AppTheme.Ink.primary)
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .glassEffect(seconds <= 3 ? Glass.regular.tint(Color(paletteIndex: 0)) : Glass.regular, in: .capsule)
+            .frame(minHeight: 36)
+            .hudSolid(tint: fill)
             .animation(.snappy, value: seconds)
             .accessibilityLabel(Text("\(seconds) seconds left"))
     }

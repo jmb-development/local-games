@@ -116,6 +116,8 @@ final class PartyBoardBoard3DTests: XCTestCase {
     private let portrait = BoardViewport(width: 375, height: 667, top: 190, bottom: 110)
     private let bigPortrait = BoardViewport(width: 440, height: 956, top: 210, bottom: 120)
     private let landscape = BoardViewport(width: 667, height: 375, top: 60, bottom: 70)
+    /// iPhone SE (375 x 667) with the board's HUD at the roll: bars 64 + strip and status row, Roll button bar.
+    private let smallestPhone = BoardViewport(width: 375, height: 667, top: 196, bottom: 84)
 
     func testOverviewShowsTheWholeBoardInTheFreeArea() {
         for viewport in [portrait, bigPortrait, landscape, BoardViewport(width: 320, height: 568, top: 170, bottom: 100)] {
@@ -146,21 +148,187 @@ final class PartyBoardBoard3DTests: XCTestCase {
             XCTAssertTrue(AppTheme.TabletopCamera.elevation.contains(Float(e)))
         }
         let overview = BoardCamera.overview(in: portrait)
-        for zoom in stride(from: 0.0, through: 1.0, by: 0.1) {
-            let pose = BoardCameraDirector.pose(zoom: zoom, subject: L.position(of: 9), overview: overview, in: portrait)
-            XCTAssertTrue(AppTheme.TabletopCamera.elevation.contains(Float(pose.elevation)))
-            XCTAssertGreaterThan(pose.eye.y, 0)
+        for phase in [PartyBoard.Phase.roll, .moving, .fork, .event, .duel] {
+            for mover in [0, 7, 15, 22, 29] {
+                let shot = BoardCameraDirector.shot(phase: phase, moverSpace: mover, path: [mover, Board.space(mover).next[0]],
+                                                    forkFrom: mover, forkOptions: Board.space(mover).next,
+                                                    overview: overview, in: portrait)
+                for zoom in stride(from: 0.0, through: 1.0, by: 0.25) {
+                    let pose = BoardCameraDirector.pose(zoom: zoom, shot: shot, overview: overview)
+                    XCTAssertTrue(AppTheme.TabletopCamera.elevation.contains(Float(pose.elevation)), "\(phase) \(pose.elevation)")
+                    XCTAssertGreaterThan(pose.eye.y, 0)
+                    XCTAssertGreaterThanOrEqual(pose.distance, BoardCamera.followDistance - 1e-6, "never closer than the close shot")
+                }
+                XCTAssertEqual(BoardCameraDirector.pose(zoom: 1, shot: shot, overview: overview), overview)
+                XCTAssertEqual(BoardCameraDirector.pose(zoom: 0, shot: shot, overview: overview), shot)
+            }
         }
-        XCTAssertEqual(BoardCameraDirector.pose(zoom: 1, subject: L.position(of: 9), overview: overview, in: portrait), overview)
-        XCTAssertEqual(BoardCameraDirector.pose(zoom: 0.4, subject: nil, overview: overview, in: portrait), overview)
+        XCTAssertEqual(BoardCameraDirector.shot(phase: .roll, moverSpace: nil, path: [], forkFrom: nil, forkOptions: nil,
+                                                overview: overview, in: portrait), overview)
     }
 
-    func testDirectorFollowsMovesAndPullsBackBetweenTurns() {
+    func testEveryPhaseFramesWhatMattersInsideTheFreeArea() {
         typealias D = BoardCameraDirector
-        XCTAssertEqual(D.autoZoom(phase: .moving), 0)
-        XCTAssertLessThan(D.autoZoom(phase: .event), D.autoZoom(phase: .roll))
-        XCTAssertLessThan(D.autoZoom(phase: .fork), D.autoZoom(phase: .roll))
-        XCTAssertGreaterThan(D.autoZoom(phase: .duel), D.autoZoom(phase: .roll))
+        for viewport in [portrait, bigPortrait, smallestPhone] {
+            let overview = BoardCamera.overview(in: viewport)
+            for mover in Board.spaces.map(\.id) {
+                // The roller (with its name card) is always in the roll shot.
+                let roll = D.shot(phase: .roll, moverSpace: mover, path: [], forkFrom: nil, forkOptions: nil, overview: overview,
+                                  in: viewport)
+                XCTAssertTrue(BoardCamera.fits(BoardShot.roll(mover: mover, ahead: 0), roll, in: viewport), "roll from \(mover)")
+                // The landing: the tile with room for a crowd, and the hop that got it there.
+                let path = [mover, Board.space(mover).next[0]]
+                let event = D.shot(phase: .event, moverSpace: path[1], path: path, forkFrom: nil, forkOptions: nil,
+                                   overview: overview, in: viewport)
+                XCTAssertTrue(BoardCamera.fits(BoardShot.event(mover: path[1], path: path), event, in: viewport))
+            }
+            // Both ways at each fork, with their labels.
+            for fork in [Board.bridgeFork, Board.sugarFork] {
+                let options = Board.space(fork).next
+                let shot = D.shot(phase: .fork, moverSpace: fork, path: [], forkFrom: fork, forkOptions: options,
+                                  overview: overview, in: viewport)
+                XCTAssertTrue(BoardCamera.fits(BoardShot.fork(from: fork, options: options, ahead: 0), shot, in: viewport))
+            }
+            // A standoff shows everyone.
+            XCTAssertEqual(D.shot(phase: .duel, moverSpace: 10, path: [], forkFrom: nil, forkOptions: nil, overview: overview,
+                                  in: viewport), overview)
+            // The toaster's leap is framed end to end.
+            let leap = [Board.toasterSpace, Board.toasterTarget]
+            let shot = D.shot(phase: .event, moverSpace: Board.toasterTarget, path: leap, forkFrom: nil, forkOptions: nil,
+                              overview: overview, in: viewport)
+            XCTAssertTrue(BoardCamera.fits(BoardShot.move(path: leap), shot, in: viewport))
+        }
+    }
+
+    /// Every move up to six hops: one still shot that holds the whole path, arcs and die included, or (too long
+    /// for readable pieces) a pan whose shot holds the flying piece at every moment of the move.
+    func testMovesKeepTheMoverInViewEveryFrame() {
+        for viewport in [smallestPhone, bigPortrait] {
+            let overview = BoardCamera.overview(in: viewport)
+            for start in 0..<Board.loopCount {
+                for hops in 1...6 {
+                    var path = [start]
+                    for _ in 0..<hops { path.append(Board.space(path[path.count - 1]).next.last ?? 0) }
+                    if let still = BoardCameraDirector.moveShot(path: path, overview: overview, in: viewport) {
+                        XCTAssertTrue(BoardCamera.fits(BoardShot.move(path: path), still, in: viewport), "\(path)")
+                        continue
+                    }
+                    let windows = BoardCameraDirector.moveWindows(path: path, overview: overview, in: viewport)
+                    XCTAssertEqual(windows.count, path.count)
+                    let plan = HopPlan(points: path.map { L.position(of: $0) }, start: 0, durations: L.hopDurations(path: path))
+                    for t in stride(from: 0.0, through: plan.total, by: 1.0 / 60) {
+                        let s = plan.sample(at: t)
+                        guard let pose = BoardCameraDirector.panned(windows, landed: s.landed, progress: s.progress) else {
+                            return XCTFail("no pan")
+                        }
+                        let piece = BoardShot.column(s.position, radius: L.figureBaseRadius, height: L.figureHeight)
+                        XCTAssertTrue(BoardCamera.fits(piece, pose, in: viewport), "\(path) at \(t)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The smallest supported phone (SE, 375 x 667) with the board's HUD: figures stay big enough to read in
+    /// every automatic shot (the base at least 22 points across; the close shot about 50).
+    func testShotsKeepPiecesReadableOnTheSmallestPhone() {
+        let v = smallestPhone
+        let overview = BoardCamera.overview(in: v)
+        func baseWidth(_ pose: BoardCameraPose, at p: SIMD3<Double>) -> Double {
+            let r = L.figureBaseRadius
+            guard let a = pose.project(p + SIMD3(-r, 0, 0), in: v), let b = pose.project(p + SIMD3(r, 0, 0), in: v) else { return 0 }
+            return (b.x - a.x) / 2 * v.width
+        }
+        for mover in Board.spaces.map(\.id) {
+            let roll = BoardCameraDirector.shot(phase: .roll, moverSpace: mover, path: [], forkFrom: nil, forkOptions: nil,
+                                                overview: overview, in: v)
+            XCTAssertGreaterThanOrEqual(baseWidth(roll, at: L.position(of: mover)), 22, "roll on \(mover)")
+        }
+        for start in 0..<Board.loopCount {
+            var path = [start]
+            for _ in 0..<6 { path.append(Board.space(path[path.count - 1]).next[0]) }
+            let pose = BoardCameraDirector.moveShot(path: path, overview: overview, in: v)
+                ?? BoardCameraDirector.moveWindows(path: path, overview: overview, in: v)[0]
+            XCTAssertGreaterThanOrEqual(baseWidth(pose, at: L.position(of: start)), 22, "move from \(start)")
+        }
+        let close = BoardCamera.framing(BoardShot.event(mover: 3, path: []), in: v, overview: overview)
+        XCTAssertEqual(close.distance, BoardCamera.followDistance, accuracy: 1e-6)
+        XCTAssertGreaterThan(baseWidth(close, at: L.position(of: 3)), 40)
+    }
+
+    func testPiecesOutOfShotGetACueOnTheEdgeOfTheFreeArea() {
+        let v = BoardViewport(width: 375, height: 667, top: 200, bottom: 100)
+        let free = v.freeRect
+        // Inside: no cue.
+        XCTAssertNil(v.edgeCue(for: SIMD2(0, v.regionCentre.y), inset: 26))
+        // Off to the right: on the right edge, pointing right.
+        let right = try? XCTUnwrap(v.edgeCue(for: SIMD2(1.6, v.regionCentre.y), inset: 26))
+        XCTAssertEqual(right?.x ?? 0, free.maxX - 26, accuracy: 1e-9)
+        XCTAssertEqual(right?.angle ?? 9, 0, accuracy: 1e-9)
+        // Under the top HUD (on screen, but covered): a cue on the free area's top edge, pointing up.
+        let under = try? XCTUnwrap(v.edgeCue(for: SIMD2(0, 0.9), inset: 26))
+        XCTAssertEqual(under?.y ?? 0, free.minY + 26, accuracy: 1e-9)
+        XCTAssertLessThan(under?.angle ?? 0, 0)
+        // Behind the camera: at the bottom.
+        XCTAssertEqual(v.edgeCue(for: nil, inset: 26)?.y ?? 0, free.maxY - 26, accuracy: 1e-9)
+        // A blocked corner pushes the cue out of it, and nothing is framed under it.
+        let corner = BoardViewport.Rect(minX: 300, minY: 470, maxX: 375, maxY: 567)
+        let blocked = BoardViewport(width: 375, height: 667, top: 200, bottom: 100, blocked: [corner])
+        let cue = try? XCTUnwrap(blocked.edgeCue(for: SIMD2(1.5, -0.6), inset: 26))
+        XCTAssertFalse(corner.contains(SIMD2(cue?.x ?? 0, cue?.y ?? 0), pad: 25))
+        let overview = BoardCamera.overview(in: blocked)
+        for p in L.overviewPoints {
+            guard let q = overview.project(p, in: blocked) else { return XCTFail("behind") }
+            XCTAssertFalse(corner.contains(blocked.points(q)))
+        }
+        // Rounded, so a gliding camera rarely re-draws the cues.
+        let q = BoardEdgeCue(x: 101, y: 52.9, angle: 0.3).quantised()
+        XCTAssertEqual(q.x, 102)
+        XCTAssertEqual(q.y, 54)
+        XCTAssertEqual(q.angle, Double.pi / 12, accuracy: 1e-9)
+    }
+
+    func testCameraSpringGlidesWithoutOvershootAtAnyFrameRate() {
+        let a = BoardCameraPose(target: SIMD3(0, 0, 0), distance: 80, elevation: 44)
+        let b = BoardCameraPose(target: SIMD3(30, 0, -20), distance: 200, elevation: 55)
+        func run(hz: Double) -> [BoardCameraPose] {
+            var spring = BoardCameraSpring()
+            spring.reset(to: a)
+            return (0..<Int(hz * 2)).map { _ in spring.step(toward: b, dt: 1 / hz) }
+        }
+        let sixty = run(hz: 60), oneTwenty = run(hz: 120)
+        for pose in sixty + oneTwenty {
+            XCTAssertLessThanOrEqual(pose.distance, b.distance + 1e-6, "no overshoot")
+            XCTAssertLessThanOrEqual(pose.target.x, b.target.x + 1e-6)
+        }
+        // Same place after one second whatever the frame rate, and settled after two.
+        XCTAssertEqual(sixty[59].distance, oneTwenty[119].distance, accuracy: 1e-6)
+        XCTAssertEqual(sixty.last?.distance ?? 0, b.distance, accuracy: 1)
+        XCTAssertLessThan(sixty[29].distance, b.distance - 10, "glides, does not jump")
+        // No pose yet: snaps.
+        var fresh = BoardCameraSpring()
+        XCTAssertEqual(fresh.step(toward: b, dt: 1 / 60), b)
+    }
+
+    func testPiecesSquashStretchAndSettle() {
+        XCTAssertEqual(PieceBounce.squash(since: 0), 1)
+        XCTAssertEqual(PieceBounce.squash(since: PieceBounce.squashTime), 1 - PieceBounce.landDepth, accuracy: 1e-9)
+        let after = stride(from: PieceBounce.squashTime, to: PieceBounce.settleTime, by: 0.005).map { PieceBounce.squash(since: $0) }
+        XCTAssertLessThan(after.max() ?? 2, 1 + PieceBounce.landDepth * 0.1, "one small overshoot at most")
+        XCTAssertEqual(PieceBounce.squash(since: PieceBounce.settleTime - 0.001), 1, accuracy: 0.005)
+        XCTAssertEqual(PieceBounce.squash(since: 5), 1)
+        for u in [0.0, 0.5, 1.0] {
+            XCTAssertEqual(PieceBounce.stretch(progress: u), 1, accuracy: 1e-9)
+        }
+        XCTAssertGreaterThan(PieceBounce.stretch(progress: 0.25), 1.05)
+        XCTAssertGreaterThan(PieceBounce.lean(progress: 0.25), 0)
+        XCTAssertLessThan(PieceBounce.lean(progress: 0.75), 0)
+        XCTAssertLessThan(abs(PieceBounce.lean(progress: 0.25)), 0.11, "about 6 degrees at most")
+        XCTAssertEqual(PieceBounce.width(forHeight: 0.81), 1 / 0.9, accuracy: 1e-9)
+    }
+
+    func testPinchingZoomsBetweenTheShotAndTheWholeBoard() {
+        typealias D = BoardCameraDirector
         // Pinching: fingers apart moves in, together moves out, always inside 0...1.
         XCTAssertLessThan(D.pinched(from: 0.5, magnification: 1.5), 0.5)
         XCTAssertGreaterThan(D.pinched(from: 0.5, magnification: 0.7), 0.5)
@@ -199,6 +367,9 @@ final class PartyBoardHopPlanTests: XCTestCase {
         XCTAssertEqual(after.landed, 3)
         XCTAssertEqual(after.position, BoardLayout3D.position(of: 6))
         XCTAssertEqual(after.yaw, BoardLayout3D.restYaw)
+        XCTAssertEqual(after.progress, 1)
+        XCTAssertEqual(plan.sample(at: 10 + PartyBoard.stepTime * 1.5).progress, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(before.progress, 0)
     }
 
     func testEveryOrdinaryStepTakesOneStepTimeSoNoMoveOverrunsTheHost() {

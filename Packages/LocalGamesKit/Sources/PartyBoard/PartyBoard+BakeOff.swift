@@ -143,7 +143,7 @@ extension PartyBoard {
         case .playersLeft?:
             headline = top.count == 1 ? "\(name(state, top[0].playerID)) wins: everyone else left" : "Everyone else left"
         default:
-            headline = top.count == 1 ? "\(name(state, top[0].playerID)) wins Placemat Party!" : "It's a tie at the table!"
+            headline = top.count == 1 ? "\(name(state, top[0].playerID)) wins Placemat Party" : "It's a tie"
         }
         return GameResult(standings: standings, headline: headline, scoreUnit: spoonUnit)
     }

@@ -50,7 +50,7 @@ public struct SprinkleCount: Minigame {
         guard case let .answer(option, t) = input else { throw GameError("Tap a number") }
         guard options.indices.contains(option) else { throw GameError("Tap one of the numbers") }
         guard answers[player] == nil else { throw GameError("You already answered") }
-        guard elapsed >= Self.showFor - 0.5 else { throw GameError("Keep counting!") }
+        guard elapsed >= Self.showFor - 0.5 else { throw GameError("Keep counting until the cupcake goes") }
         // Time counts from when the question appeared.
         answers[player] = Answer(option: option, t: MiniMath.hundredths(max(0, t - Self.showFor)))
     }

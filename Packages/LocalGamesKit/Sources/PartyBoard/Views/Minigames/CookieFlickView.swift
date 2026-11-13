@@ -30,14 +30,13 @@ struct CookieFlickView: View {
         let left = CookieFlick.cookies - thrown
         let points = shots.isEmpty ? view.points(me) : shots.map { CookieFlick.points($0.at, target: target) }.reduce(0, +)
         VStack(spacing: 12) {
-            Text(left > 0 ? "Pull back and let go!" : "All flicked! \(points) points")
-                .font(.title3.weight(.heavy))
+            MiniHeadline(left > 0 ? "Pull back and let go" : "All flicked: \(points) points")
             DoneStrip(ids: view.players, done: doneSet, players: players, me: me, labels: labels)
             HStack(spacing: 6) {
                 ForEach(0..<CookieFlick.cookies, id: \.self) { i in
-                    CookieShape(tint: Color(player: partyPlayer(me, in: players)))
+                    CookieShape(tint: Color(buttonPaletteIndex: partyPlayer(me, in: players).colorIndex))
                         .frame(width: 26, height: 26)
-                        .opacity(i < left ? 1 : 0.2)
+                        .opacity(i < left ? 1 : 0.25)
                 }
             }
             .accessibilityElement(children: .ignore)
@@ -75,20 +74,25 @@ struct CookieFlickView: View {
             TimelineView(.animation) { _ in
                 let now = clock.elapsed()
                 Canvas { ctx, _ in
-                    // Placemat rings and the plate.
+                    // The target: a linen placemat ring, a plate on it and a saucer in the middle.
                     let c = map(target)
-                    let ringColors: [Color] = [Color(paletteIndex: 3), .white, Color(paletteIndex: 6).opacity(0.55)]
+                    let ringColors: [Color] = [PartyColors.gold, KitchenPalette.ceramic.color, KitchenPalette.linen.color]
                     for (i, zone) in CookieFlick.zones.enumerated().reversed() {
                         let r = CGFloat(zone.radius) * unit
-                        ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
-                                 with: .color(ringColors[i]))
-                        ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
-                                   with: .color(.black.opacity(0.12)), lineWidth: 1.5)
+                        let disc = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+                        if i == CookieFlick.zones.count - 1 {
+                            ctx.toyFill(disc, colour: ringColors[min(i, ringColors.count - 1)],
+                                        deep: AppTheme.Accent.terracotta.opacity(0.6), lift: 1)
+                        } else {
+                            ctx.fill(disc, with: .color(ringColors[min(i, ringColors.count - 1)]))
+                            ctx.stroke(disc, with: .color(AppTheme.Shadow.warm.opacity(0.2)), lineWidth: 1.5)
+                        }
                     }
                     for (i, zone) in CookieFlick.zones.enumerated() {
                         let inner = i == 0 ? 0 : CookieFlick.zones[i - 1].radius
                         let y = c.y - CGFloat((zone.radius + inner) / 2) * unit
-                        ctx.draw(Text("\(zone.points)").font(.caption.weight(.black)).foregroundStyle(.black.opacity(0.45)),
+                        ctx.draw(Text("\(zone.points)").font(.system(.caption, design: .rounded).weight(.heavy))
+                                    .foregroundStyle(DesignTokens.Ink.secondary.light.color),
                                  at: CGPoint(x: c.x, y: i == 0 ? c.y : y))
                     }
                     // The aim arrow while pulling (direction true, length a hint, not the landing spot).
@@ -100,7 +104,7 @@ struct CookieFlickView: View {
                         var arrow = Path()
                         arrow.move(to: from)
                         arrow.addLine(to: to)
-                        ctx.stroke(arrow, with: .color(.white.opacity(0.9)),
+                        ctx.stroke(arrow, with: .color(KitchenPalette.chalk.color.opacity(0.95)),
                                    style: StrokeStyle(lineWidth: 5, lineCap: .round, dash: [2, 10]))
                     }
                 }
@@ -108,7 +112,7 @@ struct CookieFlickView: View {
                     ZStack {
                         ForEach(Array(view.cookies.enumerated()), id: \.offset) { _, cookie in
                             if cookie.player != me || shots.isEmpty {
-                                CookieShape(tint: Color(player: partyPlayer(cookie.player, in: players)))
+                                CookieShape(tint: Color(buttonPaletteIndex: partyPlayer(cookie.player, in: players).colorIndex))
                                     .frame(width: unit * 9, height: unit * 9)
                                     .position(map(Vec2(Double(cookie.x) / 10, Double(cookie.y) / 10)))
                             }
@@ -117,14 +121,14 @@ struct CookieFlickView: View {
                             let k = min(1, max(0, (now - shots[i].time) / slideTime))
                             let eased = 1 - (1 - k) * (1 - k)
                             let p = CookieFlick.start.lerp(to: shots[i].at, eased)
-                            CookieShape(tint: Color(player: partyPlayer(me, in: players)))
+                            CookieShape(tint: Color(buttonPaletteIndex: partyPlayer(me, in: players).colorIndex))
                                 .frame(width: unit * 9, height: unit * 9)
                                 .rotationEffect(.degrees(eased * 540))
                                 .opacity(k >= 1 && !CookieFlick.onTable(shots[i].at) ? 0 : 1)
                                 .position(map(p))
                         }
                         if left > 0 {
-                            CookieShape(tint: Color(player: partyPlayer(me, in: players)))
+                            CookieShape(tint: Color(buttonPaletteIndex: partyPlayer(me, in: players).colorIndex))
                                 .frame(width: unit * 10, height: unit * 10)
                                 .scaleEffect(pull == nil ? 1 : 1.12)
                                 .position(map(CookieFlick.start))
@@ -132,12 +136,8 @@ struct CookieFlickView: View {
                     }
                 }
             }
-            .background(
-                RoundedRectangle(cornerRadius: 20)
-                    .fill(LinearGradient(colors: [PartyColors.tableDark, PartyColors.tableLight],
-                                         startPoint: .top, endPoint: .bottom))
-            )
-            .clipShape(.rect(cornerRadius: 20))
+            .background(WoodSurface(cornerRadius: AppTheme.Radius.card))
+            .clipShape(.rect(cornerRadius: AppTheme.Radius.card))
             .contentShape(.rect)
             .gesture(
                 DragGesture(minimumDistance: 4)
@@ -179,17 +179,17 @@ struct CookieShape: View {
         GeometryReader { geo in
             let d = min(geo.size.width, geo.size.height)
             ZStack {
-                Circle().fill(Color(red: 0.86, green: 0.62, blue: 0.33))
+                Circle().fill(KitchenPalette.cookie.color)
                 Circle().strokeBorder(tint, lineWidth: max(2, d * 0.12))
                 ForEach(0..<4, id: \.self) { i in
                     Circle()
-                        .fill(Color(red: 0.35, green: 0.2, blue: 0.12))
+                        .fill(KitchenPalette.chocolate.color)
                         .frame(width: d * 0.14, height: d * 0.14)
                         .offset(x: d * [0.15, -0.18, 0.05, -0.04][i], y: d * [-0.12, -0.02, 0.17, -0.2][i])
                 }
             }
             .frame(width: d, height: d)
-            .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+            .elevation(.contact)
         }
         .accessibilityHidden(true)
     }

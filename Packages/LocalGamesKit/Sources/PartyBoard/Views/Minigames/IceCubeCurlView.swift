@@ -3,8 +3,9 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Ice Cube Curl: a long table lane (the far end at the top) with the target mark; the power bar swings beside
-/// it; tap Slide to send a cube. Everyone's cubes (each carrying its owner's character) show where they stopped.
+/// Ice Cube Curl: a long wooden lane (the far end at the top) with a terracotta target line; the power bar swings
+/// beside it; tap Slide to send a cube. Everyone's cubes (each carrying its owner's character, rimmed in their
+/// deep colour) show where they stopped.
 struct IceCubeCurlView: View {
     let view: IceCubeCurl.View
     let mine: MiniPrivate?
@@ -21,8 +22,7 @@ struct IceCubeCurlView: View {
         let used = max(thrown, mine?.picks.count ?? 0)
         let left = IceCubeCurl.throwsPerPlayer - used
         VStack(spacing: 14) {
-            Text(left > 0 ? "Cubes left: \(left)" : "All slid! Best: \(Int((mine?.value ?? 0).rounded())) cm off")
-                .font(.title3.weight(.heavy))
+            MiniHeadline(left > 0 ? "Cubes left: \(left)" : "All slid. Best: \(Int((mine?.value ?? 0).rounded())) cm off")
             DoneStrip(ids: everyone, done: doneSet, players: players, me: me, labels: progress)
             HStack(spacing: 16) {
                 lane
@@ -40,12 +40,11 @@ struct IceCubeCurlView: View {
                 send(.mark(used, t: at))
                 thrown = used + 1
             } label: {
-                Label("Slide!", systemImage: "cube.fill")
-                    .font(.system(size: 28, weight: .black))
-                    .frame(maxWidth: .infinity, minHeight: 80)
+                Label("Slide", systemImage: "cube.fill")
+                    .font(.system(size: 26, weight: .heavy, design: .rounded))
+                    .frame(maxWidth: .infinity, minHeight: 68)
             }
-            .buttonStyle(.glassProminent)
-            .tint(Color(paletteIndex: 1))
+            .buttonStyle(.bigPrimary(tint: myDeepColour(me, in: players)))
             .disabled(left <= 0)
         }
         .fontDesign(.rounded)
@@ -57,24 +56,31 @@ struct IceCubeCurlView: View {
         GeometryReader { geo in
             let h = geo.size.height, w = geo.size.width
             ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(LinearGradient(colors: [PartyColors.tableLight, PartyColors.tableDark], startPoint: .top, endPoint: .bottom))
-                // Target mark.
+                WoodSurface(cornerRadius: AppTheme.Radius.tile)
+                // Target mark: a chalk-edged terracotta line with a ring in the middle.
                 Capsule()
-                    .fill(Color(paletteIndex: 0))
+                    .fill(AppTheme.Accent.terracotta)
                     .frame(width: w * 0.8, height: 6)
-                    .overlay { Circle().strokeBorder(Color(paletteIndex: 0), lineWidth: 4).frame(width: 44, height: 44) }
+                    .overlay {
+                        Circle()
+                            .strokeBorder(AppTheme.Accent.terracotta, lineWidth: 4)
+                            .background(KitchenPalette.chalk.color.opacity(0.35), in: .circle)
+                            .frame(width: 44, height: 44)
+                    }
                     .offset(y: -CGFloat(view.target) * (h - 30) - 12)
                 ForEach(Array(view.slides.enumerated()), id: \.offset) { index, slide in
                     let player = partyPlayer(slide.player, in: players)
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(LinearGradient(colors: [.white.opacity(0.95), Color(red: 0.8, green: 0.92, blue: 1).opacity(0.85)],
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(LinearGradient(colors: [KitchenPalette.chalk.color, MiniPalette.ice.color],
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(player: player), lineWidth: 2.5) }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Color(buttonPaletteIndex: player.colorIndex), lineWidth: slide.player == me ? 3 : 2)
+                        }
                         .overlay { PlayerAvatarView(player: player, size: 22) }
                         .frame(width: 30, height: 30)
+                        .elevation(.contact)
                         .offset(x: CGFloat((index % 5) - 2) * 20, y: -CGFloat(slide.at) * (h - 30) - 2)
-                        .shadow(color: slide.player == me ? Color(player: player) : .clear, radius: 6)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -104,14 +110,18 @@ struct PowerBar: View {
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottom) {
-                Capsule().fill(.black.opacity(0.15))
                 Capsule()
-                    .fill(LinearGradient(colors: [Color(paletteIndex: 2), Color(paletteIndex: 3), Color(paletteIndex: 0)],
+                    .fill(AppTheme.Surface.oat)
+                    .overlay { Capsule().strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+                Capsule()
+                    .fill(LinearGradient(colors: [AppTheme.Accent.sage, PartyColors.gold, AppTheme.Accent.tomato],
                                          startPoint: .bottom, endPoint: .top))
                     .frame(height: max(8, geo.size.height * CGFloat(power)))
-                Rectangle()
-                    .fill(.white)
+                    .padding(3)
+                Capsule()
+                    .fill(AppTheme.Ink.primary)
                     .frame(height: 3)
+                    .padding(.horizontal, -4)
                     .offset(y: -geo.size.height * CGFloat(target))
             }
         }

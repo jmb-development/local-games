@@ -111,73 +111,72 @@ struct MinigameScreen: View {
     }
 }
 
-/// "Next up": symbol, name, how to play and the seconds until GO.
+/// "Next up": a cream card set down on the table with the game's symbol on a saucer, its name (the screen's one
+/// serif moment), how to play, and the 3-2-1. The game's colour shows only in its symbol and a rim band along the
+/// card's foot (docs/ART_DIRECTION.md 2b, 5).
 struct MinigameIntroCard: View {
     let kind: MinigameKind
     let number: Int
     let secs: Int
     @State private var appeared = false
-    @State private var wiggle = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Compact height (a phone held sideways): the card lays out side by side.
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
-        let tint = Color(paletteIndex: kind.paletteIndex)
-        let ink = Color.readableText(onPaletteIndex: kind.paletteIndex)
+        let tint = Color(buttonPaletteIndex: kind.paletteIndex)
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
         Group {
-            if verticalSizeClass == .compact { wide(ink: ink) } else { tall(ink: ink) }
+            if verticalSizeClass == .compact { wide(tint: tint) } else { tall(tint: tint) }
         }
-        .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, 24)
-        .padding(.vertical, verticalSizeClass == .compact ? 18 : 36)
-        .frame(maxWidth: verticalSizeClass == .compact ? 720 : 640)
-        .background {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
-                .fill(tint.gradient)
-                .shadow(color: tint.opacity(0.45), radius: 24, y: 10)
+        .padding(.top, verticalSizeClass == .compact ? 18 : 32)
+        .padding(.bottom, verticalSizeClass == .compact ? 22 : 38)
+        .frame(maxWidth: verticalSizeClass == .compact ? 720 : 560)
+        .background(AppTheme.Surface.card, in: shape)
+        .overlay(alignment: .bottom) {
+            // The game's colour as a rim band along the foot, inside the card's curve.
+            Rectangle()
+                .fill(tint)
+                .frame(height: 8)
         }
-        .overlay {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
-                .strokeBorder(.white.opacity(0.35), lineWidth: 2)
-        }
-        .scaleEffect(appeared ? 1 : 0.9)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+        .elevation(.lifted)
+        .scaleEffect(appeared || reduceMotion ? 1 : 0.94)
+        .offset(y: appeared || reduceMotion ? 0 : 12)
+        .opacity(appeared ? 1 : 0)
         .frame(maxHeight: .infinity)
         .animation(.snappy, value: secs)
         .accessibilityElement(children: .combine)
         .onAppear {
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { appeared = true }
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.45).repeatForever(autoreverses: true)) { wiggle = true }
+            withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion)) { appeared = true }
         }
     }
 
     /// Sideways: the symbol on the left, the name, how to play and the 3-2-1 on the right.
-    private func wide(ink: Color) -> some View {
+    private func wide(tint: Color) -> some View {
         HStack(spacing: 24) {
             VStack(spacing: 12) {
-                badge(ink: ink)
-                symbol(ink: ink, size: 76)
+                eyebrow
+                SaucerTile(systemImage: kind.symbol, tint: tint, size: 88)
             }
             VStack(alignment: .leading, spacing: 8) {
                 Text(kind.title)
-                    .font(.system(size: 36, weight: .black))
-                    .foregroundStyle(ink)
-                    .minimumScaleFactor(0.6)
+                    .textRole(.display)
+                    .minimumScaleFactor(0.7)
                     .lineLimit(1)
                 Text(kind.howTo)
                     .font(.headline.weight(.semibold))
-                    .foregroundStyle(ink.opacity(0.92))
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if secs > 0 && secs <= 3 {
                     HStack(spacing: 14) {
-                        Text("\(secs)")
-                            .font(.system(size: 52, weight: .black))
-                            .foregroundStyle(ink)
-                            .contentTransition(.numericText(countsDown: true))
-                        Text("Hands off until GO!")
-                            .font(.headline.weight(.heavy))
-                            .foregroundStyle(ink.opacity(0.85))
+                        CountdownNumeral("\(secs)")
+                            .scaleEffect(0.6)
+                            .frame(width: 60, height: 64)
+                        handsOff
                     }
                     .transition(.scale.combined(with: .opacity))
                 }
@@ -186,57 +185,49 @@ struct MinigameIntroCard: View {
         }
     }
 
-    private func badge(ink: Color) -> some View {
-        Text("MINIGAME \(number)")
-            .font(.headline.weight(.heavy))
-            .tracking(3)
-            .foregroundStyle(ink.opacity(0.85))
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(ink.opacity(0.15), in: .capsule)
+    private var eyebrow: some View {
+        Text("Minigame \(number)")
+            .textRole(.eyebrow)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(AppTheme.Surface.oat, in: .capsule)
             .fixedSize()
     }
 
-    private func symbol(ink: Color, size: CGFloat) -> some View {
-        Image(systemName: kind.symbol)
-            .font(.system(size: size, weight: .bold))
-            .foregroundStyle(ink)
-            .scaleEffect(appeared ? 1 : 0.3)
-            .rotationEffect(.degrees(wiggle ? 7 : -7))
-            .accessibilityHidden(true)
+    /// A finger already down when the game appears isn't picked up by it: say so up front.
+    private var handsOff: some View {
+        Label("Hands off until Go", systemImage: "hand.raised.fill")
+            .font(.headline.weight(.bold))
+            .fontDesign(.rounded)
+            .foregroundStyle(AppTheme.Ink.secondary)
     }
 
-    private func tall(ink: Color) -> some View {
-        VStack(spacing: 18) {
-            badge(ink: ink)
-            symbol(ink: ink, size: 104)
+    private func tall(tint: Color) -> some View {
+        VStack(spacing: 16) {
+            eyebrow
+            SaucerTile(systemImage: kind.symbol, tint: tint, size: 104)
+                .scaleEffect(appeared || reduceMotion ? 1 : 0.6)
             Text(kind.title)
-                .font(.system(size: 44, weight: .black))
-                .foregroundStyle(ink)
-                .minimumScaleFactor(0.6)
-                .lineLimit(1)
+                .textRole(.display)
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.7)
+                .lineLimit(2)
             Text(kind.howTo)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(ink.opacity(0.92))
+                .font(.title3.weight(.medium))
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if secs > 0 && secs <= 3 {
-                Text("\(secs)")
-                    .font(.system(size: 64, weight: .black))
-                    .foregroundStyle(ink)
-                    .contentTransition(.numericText(countsDown: true))
+                CountdownNumeral("\(secs)")
                     .transition(.scale.combined(with: .opacity))
-                // A finger already down when the game appears isn't picked up by it: say so up front.
-                Text("Hands off until GO!")
-                    .font(.headline.weight(.heavy))
-                    .foregroundStyle(ink.opacity(0.85))
+                handsOff
                     .transition(.opacity)
             }
         }
     }
 }
 
-/// Places, details and crumbs won.
+/// Places, details and crumbs won: solid cream rows set down last place first, the winner last.
 struct MinigameResults: View {
     let panel: PartyBoard.MiniPanel
     let players: [PlayerInfo]
@@ -244,17 +235,19 @@ struct MinigameResults: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
-                Label(panel.kind.title, systemImage: panel.kind.symbol)
-                    .font(.title.weight(.black))
-                    .padding(.top, 8)
-                GlassEffectContainer(spacing: 8) {
-                    VStack(spacing: 8) {
-                        ForEach(Array(panel.results.enumerated()), id: \.element.id) { index, line in
-                            ResultRow(line: line, player: partyPlayer(line.player, in: players), isMe: line.player == me,
-                                      delay: Double(index) * 0.1)
-                        }
-                    }
+            VStack(spacing: AppTheme.Spacing.xs) {
+                HStack(spacing: AppTheme.Spacing.s) {
+                    SaucerTile(systemImage: panel.kind.symbol, tint: Color(buttonPaletteIndex: panel.kind.paletteIndex),
+                               size: 44)
+                    Text(panel.kind.title)
+                        .textRole(.displaySmall)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                }
+                .padding(.vertical, AppTheme.Spacing.xs)
+                let count = panel.results.count
+                ForEach(Array(panel.results.enumerated()), id: \.element.id) { index, line in
+                    ResultRow(line: line, player: partyPlayer(line.player, in: players), isMe: line.player == me,
+                              delay: Double(count - 1 - index) * 0.15)
                 }
             }
             .fontDesign(.rounded)
@@ -270,35 +263,49 @@ private struct ResultRow: View {
     let isMe: Bool
     let delay: Double
     @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous)
         HStack(spacing: 12) {
             if let medal = StandingsFormatter.medal(forRank: line.place) {
                 MedalView(medal, size: 26)
             } else {
                 Text(StandingsFormatter.ordinal(line.place))
                     .font(.headline.weight(.heavy))
+                    .foregroundStyle(AppTheme.Ink.secondary)
                     .frame(width: 30)
             }
             PlayerAvatarView(player: player, size: 40)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: 40)
             VStack(alignment: .leading, spacing: 1) {
-                Text(isMe ? "You" : player.name).font(.headline)
-                Text(line.detail).font(.subheadline).foregroundStyle(.secondary)
+                Text(isMe ? "You" : player.name).textRole(.cardTitle)
+                Text(line.detail).font(.subheadline).foregroundStyle(AppTheme.Ink.secondary)
             }
             Spacer(minLength: 4)
             HStack(spacing: 3) {
                 Text("+\(line.crumbs)").font(.title3.weight(.heavy)).monospacedDigit()
                 Image(systemName: "circle.grid.2x2.fill").foregroundStyle(PartyColors.crumb)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("\(line.crumbs) crumbs"))
         }
+        .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .glassEffect(isMe ? Glass.regular.tint(Color(player: player).opacity(0.35)) : Glass.regular,
-                     in: .rect(cornerRadius: AppTheme.Radius.card))
+        .background(line.place == 1 ? AppTheme.Surface.raised : AppTheme.Surface.card, in: shape)
+        .overlay { shape.strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline) }
+        .overlay(alignment: .leading) {
+            if line.place == 1 {
+                Capsule().fill(AppTheme.Accent.butter).frame(width: 4).padding(.vertical, 10).padding(.leading, 4)
+            }
+        }
+        .elevation(.resting)
+        .selectionOutline(isMe ? Color(buttonPaletteIndex: player.colorIndex) : nil, radius: AppTheme.Radius.tile)
         .opacity(shown ? 1 : 0)
-        .offset(x: shown ? 0 : 40)
+        .offset(y: shown || reduceMotion ? 0 : 12)
         .onAppear {
-            withAnimation(.spring(response: 0.45, dampingFraction: 0.75).delay(delay)) { shown = true }
+            withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion).delay(delay)) { shown = true }
         }
         .accessibilityElement(children: .combine)
     }

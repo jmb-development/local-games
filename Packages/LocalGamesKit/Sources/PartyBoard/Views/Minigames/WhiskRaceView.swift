@@ -21,10 +21,7 @@ struct WhiskRaceView: View {
     var body: some View {
         let best = max(1, view.taps.max() ?? 1, taps)
         VStack(spacing: 14) {
-            Text("\(taps) whisks")
-                .font(.system(size: 40, weight: .black))
-                .monospacedDigit()
-                .contentTransition(.numericText())
+            MiniScore(value: "\(taps)", caption: "Whisks")
             bowl
             VStack(spacing: 6) {
                 ForEach(view.players.indices, id: \.self) { i in
@@ -33,19 +30,29 @@ struct WhiskRaceView: View {
                     HStack(spacing: 8) {
                         PlayerAvatarView(player: partyPlayer(id, in: players), size: 26)
                         GeometryReader { geo in
-                            Capsule().fill(.black.opacity(0.1))
+                            Capsule().fill(AppTheme.Surface.oat)
                                 .overlay(alignment: .leading) {
                                     Capsule()
-                                        .fill(Color(player: partyPlayer(id, in: players)).gradient)
-                                        .frame(width: geo.size.width * CGFloat(count) / CGFloat(best))
+                                        .fill(Color(player: partyPlayer(id, in: players)))
+                                        .overlay {
+                                            Capsule().strokeBorder(Color(buttonPaletteIndex: partyPlayer(id, in: players).colorIndex),
+                                                                   lineWidth: 1)
+                                        }
+                                        .frame(width: max(12, geo.size.width * CGFloat(count) / CGFloat(best)))
                                 }
                         }
                         .frame(height: 12)
-                        Text("\(count)").font(.caption.weight(.bold)).monospacedDigit().frame(width: 32)
+                        Text("\(count)")
+                            .font(.caption.weight(.bold))
+                            .monospacedDigit()
+                            .foregroundStyle(AppTheme.Ink.primary)
+                            .frame(width: 32)
                     }
                     .animation(.snappy, value: count)
                 }
             }
+            .padding(AppTheme.Spacing.s)
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         }
         .fontDesign(.rounded)
         .padding(16)
@@ -54,18 +61,21 @@ struct WhiskRaceView: View {
 
     private var bowl: some View {
         let rise = min(1, Double(taps) / 110)
-        return ZStack(alignment: .bottom) {
+        // A mixing bowl from above: glazed rim, cream inside, the batter rising (spreading) with every whisk.
+        return ZStack {
+            CeramicPlate(tint: KitchenPalette.glazes[1].color, rim: KitchenPalette.chalk.color)
             Circle()
-                .fill(Color(white: 0.92).gradient)
+                .fill(KitchenPalette.ceramic.color)
+                .padding(22)
             Circle()
-                .fill(Color(red: 1, green: 0.92, blue: 0.7))
+                .fill(KitchenPalette.butter.mixed(with: KitchenPalette.ceramic, amount: 0.35).color)
+                .overlay { Circle().strokeBorder(KitchenPalette.crust.color.opacity(0.35), lineWidth: 2) }
                 .scaleEffect(0.35 + 0.55 * rise)
-                .padding(18)
+                .padding(26)
             Image(systemName: "tornado")
-                .font(.system(size: 64, weight: .bold))
-                .foregroundStyle(Color(paletteIndex: 4))
+                .font(.system(size: 60, weight: .bold))
+                .foregroundStyle(KitchenPalette.steel.mixed(with: KitchenPalette.rubber, amount: 0.45).color)
                 .rotationEffect(.degrees(Double(taps) * 23))
-                .frame(maxHeight: .infinity)
         }
         .frame(maxWidth: 300, maxHeight: 300)
         .aspectRatio(1, contentMode: .fit)

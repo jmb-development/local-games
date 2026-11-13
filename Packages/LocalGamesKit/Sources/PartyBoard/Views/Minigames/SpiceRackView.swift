@@ -33,14 +33,13 @@ struct SpiceRackView: View {
             let showing = isShowing(t)
             let lit = showing ? litJar(t) : flashJar(t)
             VStack(spacing: 16) {
-                Text(headline(showing: showing))
-                    .font(.title2.weight(.heavy))
-                    .multilineTextAlignment(.center)
+                MiniHeadline(headline(showing: showing))
                 DoneStrip(ids: view.players, done: doneSet, players: players, me: me, labels: labels)
                 HStack(spacing: 6) {
                     ForEach(0..<length, id: \.self) { i in
                         Circle()
-                            .fill(i < entered.count ? Color(paletteIndex: 2) : Color.secondary.opacity(0.25))
+                            .fill(i < entered.count ? AppTheme.Accent.sage : AppTheme.Surface.oat)
+                            .overlay { Circle().strokeBorder(AppTheme.Line.hairline, lineWidth: 1) }
                             .frame(width: 12, height: 12)
                     }
                 }
@@ -68,9 +67,9 @@ struct SpiceRackView: View {
     }
 
     private func headline(showing: Bool) -> String {
-        if out { return level > 0 ? "Oops! You remembered \(level)" : "Oops! Wrong jar" }
-        if finished { return "Perfect memory!" }
-        if showing { return "Watch the jars..." }
+        if out { return level > 0 ? "Wrong jar. You remembered \(level)" : "Wrong jar" }
+        if finished { return "Every jar, in order" }
+        if showing { return "Watch the jars\u{2026}" }
         return "Your turn: \(entered.count) of \(length)"
     }
 
@@ -133,34 +132,50 @@ struct SpiceRackView: View {
     }
 }
 
-/// One spice jar: a glass jar with a coloured lid and label; it glows when lit.
+/// One spice jar: a cream ceramic jar with a wooden lid and a label in its colour with its symbol. Lit, the
+/// label fills with the colour, the symbol turns chalk and the jar lifts off the shelf (no glow).
 struct SpiceJar: View {
     let jar: Int
     let lit: Bool
     let dim: Bool
 
     var body: some View {
-        let tint = Color(paletteIndex: SpiceRack.colors[jar])
+        let index = SpiceRack.colors[jar]
+        let tint = Color(paletteIndex: index)
+        let deep = Color(buttonPaletteIndex: index)
+        let jarShape = RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
         VStack(spacing: 0) {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(tint.gradient)
+            // The lid: turned wood with a darker rim.
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(KitchenPalette.woodLight.color)
+                .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(KitchenPalette.woodDark.color, lineWidth: 2) }
                 .frame(height: 22)
                 .padding(.horizontal, 14)
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(tint.opacity(lit ? 0.95 : 0.35).gradient)
+            jarShape
+                .fill(KitchenPalette.ceramic.color)
+                .glazeFinish(jarShape)
                 .overlay {
-                    Image(systemName: SpiceRack.symbols[jar])
-                        .font(.system(size: 48, weight: .bold))
-                        .foregroundStyle(.white.opacity(lit ? 1 : 0.8))
+                    // The label band.
+                    RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+                        .fill(lit ? deep : tint.opacity(0.28))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+                                .strokeBorder(deep, lineWidth: 2)
+                        }
+                        .overlay {
+                            Image(systemName: SpiceRack.symbols[jar])
+                                .font(.system(size: 40, weight: .bold))
+                                .foregroundStyle(lit ? Color.readableLabel(onButtonPaletteIndex: index) : deep)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 18)
                 }
-                .overlay {
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                        .strokeBorder(.white.opacity(lit ? 0.9 : 0.3), lineWidth: lit ? 5 : 2)
-                }
+                .overlay { jarShape.strokeBorder(lit ? deep : AppTheme.Line.hairline, lineWidth: lit ? 3 : 1) }
         }
         .aspectRatio(0.85, contentMode: .fit)
-        .scaleEffect(lit ? 1.08 : 1)
-        .shadow(color: lit ? tint.opacity(0.8) : .clear, radius: 18)
+        .scaleEffect(lit ? 1.06 : 1)
+        .offset(y: lit ? -6 : 0)
+        .elevation(lit ? .lifted : .resting)
         .saturation(dim ? 0.3 : 1)
         .animation(.spring(response: 0.18, dampingFraction: 0.6), value: lit)
         .contentShape(.rect)

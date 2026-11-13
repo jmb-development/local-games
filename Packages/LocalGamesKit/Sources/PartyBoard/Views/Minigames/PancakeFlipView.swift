@@ -19,9 +19,7 @@ struct PancakeFlipView: View {
         TimelineView(.animation) { _ in
             let t = clock.elapsed()
             VStack(spacing: 14) {
-                Text("Flip each pancake when it's golden!")
-                    .font(.title3.weight(.heavy))
-                    .multilineTextAlignment(.center)
+                MiniHeadline("Flip each pancake when it's golden")
                 DoneStrip(ids: view.players, done: doneSet, players: players, me: me, labels: progress)
                 ForEach(view.golden.indices, id: \.self) { pan in
                     let done = flippedAt[pan] != nil || (mine?.picks.contains(pan) ?? false)
@@ -61,31 +59,50 @@ struct PancakeFlipView: View {
     }
 }
 
-/// One pan seen from above with a pancake: pale → golden (1.0) → burnt (`burntFactor`).
+/// One cast-iron pan seen from above with a pancake: pale batter, golden (1.0), then burnt (`burntFactor`). The
+/// pancake has a soft darker edge and a butter sheen; a flipped one turns over (once) and shows a sage tick.
 struct PanView: View {
     let doneness: Double
     let flipped: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
             let d = min(geo.size.height, geo.size.width * 0.6)
             HStack(spacing: 0) {
                 ZStack {
-                    Circle().fill(Color(white: 0.2).gradient)
-                    Circle().fill(Self.color(doneness))
-                        .padding(d * 0.1)
+                    CastIronPan()
+                    let colour = Self.color(doneness)
+                    Circle()
+                        .fill(RadialGradient(colors: [colour, colour, Self.edge(doneness)], center: .center,
+                                             startRadius: 0, endRadius: d * 0.4))
                         .overlay {
-                            if flipped {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: d * 0.28, weight: .black))
-                                    .foregroundStyle(.white.opacity(0.85))
-                            }
+                            // A pat of butter's sheen, top-left.
+                            Ellipse()
+                                .fill(KitchenPalette.chalk.color.opacity(0.28))
+                                .frame(width: d * 0.22, height: d * 0.12)
+                                .offset(x: -d * 0.14, y: -d * 0.16)
                         }
-                        .rotation3DEffect(.degrees(flipped ? 180 : 0), axis: (x: 1, y: 0, z: 0))
-                        .animation(.spring(response: 0.4, dampingFraction: 0.6), value: flipped)
+                        .padding(d * 0.11)
+                        .rotation3DEffect(.degrees(flipped && !reduceMotion ? 180 : 0), axis: (x: 1, y: 0, z: 0))
+                        .animation(AppTheme.Motion.setDown, value: flipped)
+                    if flipped {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: d * 0.26, weight: .bold))
+                            .foregroundStyle(KitchenPalette.chalk.color, AppTheme.Accent.sage)
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
                 .frame(width: d, height: d)
-                Capsule().fill(Color(white: 0.25)).frame(width: d * 0.55, height: d * 0.14)
+                // The handle: a cast-iron bar with a wooden grip.
+                HStack(spacing: 0) {
+                    Rectangle().fill(MiniPalette.castIronRim.color).frame(width: d * 0.16, height: d * 0.09)
+                    Capsule()
+                        .fill(KitchenPalette.woodDark.color)
+                        .overlay { Capsule().strokeBorder(AppTheme.Shadow.warm.opacity(0.3), lineWidth: 1) }
+                        .frame(width: d * 0.42, height: d * 0.15)
+                }
+                .elevation(.contact)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -93,15 +110,14 @@ struct PanView: View {
 
     /// The pancake's colour at a doneness (1 = perfectly golden).
     static func color(_ doneness: Double) -> Color {
-        let raw = (r: 0.98, g: 0.93, b: 0.76), gold = (r: 0.92, g: 0.64, b: 0.24), burnt = (r: 0.3, g: 0.18, b: 0.1)
         if doneness <= 1 {
-            let k = max(0, doneness)
-            return Color(red: raw.r + (gold.r - raw.r) * k, green: raw.g + (gold.g - raw.g) * k,
-                         blue: raw.b + (gold.b - raw.b) * k)
+            return MiniPalette.batter.mixed(with: MiniPalette.golden, amount: max(0, doneness)).color
         }
         let k = min(1, (doneness - 1) / (PancakeFlip.burntFactor - 1))
-        return Color(red: gold.r + (burnt.r - gold.r) * k, green: gold.g + (burnt.g - gold.g) * k,
-                     blue: gold.b + (burnt.b - gold.b) * k)
+        return MiniPalette.golden.mixed(with: MiniPalette.burnt, amount: k).color
     }
+
+    /// The pancake's edge, a little further cooked than its middle.
+    static func edge(_ doneness: Double) -> Color { color(doneness + 0.18) }
 }
 #endif

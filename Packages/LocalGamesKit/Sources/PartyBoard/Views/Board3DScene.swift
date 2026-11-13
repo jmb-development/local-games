@@ -4,12 +4,21 @@ import RealityKit
 import GameCore
 import AppUI
 
-/// The camera choice the player made: nil for the automatic camera, else a zoom from 0 (close on the piece) to
-/// 1 (the whole board). Set by a pinch or the whole-board button; cleared when the turn passes on.
+/// The camera choice the player made: nil for the automatic camera, else a zoom from 0 (the automatic shot) to
+/// 1 (the whole board). Set by a pinch or the whole-board button; cleared when the turn passes on. Also carries
+/// the edge cues for pieces the camera does not show (only the cue layer reads them, so a cue moving re-draws
+/// nothing else).
 @Observable
 @MainActor
 final class BoardCameraControl {
     var zoomOverride: Double?
+    var cues: [BoardCue] = []
+}
+
+/// A piece off screen (or under the HUD): its player and where its cue sits.
+struct BoardCue: Identifiable, Equatable {
+    let id: PlayerID
+    let cue: BoardEdgeCue
 }
 
 /// What the 3D board shows, taken from the public view. Equatable, so the scene only reacts to real changes.
@@ -54,9 +63,12 @@ struct BoardSceneInput: Equatable {
 /// skin, moved (never rebuilt) every rendered frame: they hop space by space along the host's path, glide
 /// aside when they share a space, and squash a little as they land. The die tumbles over the mover's head.
 ///
-/// The camera follows the mover close up while it hops, widens at a fork, pulls back between turns and shows the
-/// whole board during a standoff; a pinch or the overview button overrides it until the next turn.
-/// See `PartyBoard+Board3D.swift` for the layout and camera maths.
+/// The camera frames what matters in each phase (the roller and the road ahead, the whole hop path with the die,
+/// a fork's two branches, the landing) inside the part of the screen the HUD leaves free, and holds still while
+/// the piece hops; a move too long to frame with readable pieces pans along it instead. Pieces it does not show
+/// get a cue on the edge of the free area. A pinch or the overview button widens it until the next turn. The
+/// board stands in a kitchen (`KitchenRoom`) and follows the graphics tier through the kit.
+/// See `PartyBoard+Board3D.swift` for the layout and camera maths, and the framing worked out for the SE.
 @MainActor
 final class Board3DScene {
     // Lazy, so a throwaway instance (SwiftUI re-evaluates `@State` defaults) allocates no entities.
@@ -65,10 +77,12 @@ final class Board3DScene {
     /// A tap on a fork option tile (its space id).
     var onTapSpace: ((Int) -> Void)?
 
-    /// The zoom the player chose (pinch or the whole-board button); the HUD watches it.
+    /// The zoom the player chose (pinch or the whole-board button) and the edge cues; the HUD watches it.
     let control = BoardCameraControl()
-    /// The zoom on screen now (0 follow ... 1 whole board), for pinches to start from.
-    private(set) var zoom: Double = 1
+    /// The zoom on screen now (0 the automatic shot ... 1 whole board), for pinches to start from.
+    var zoom: Double { control.zoomOverride ?? 0 }
+    /// Reduce Motion: no squash, stretch or lean on the pieces.
+    var reduceMotion = false
 
     private lazy var camera = PerspectiveCamera()
     private var isSetUp = false
@@ -77,13 +91,27 @@ final class Board3DScene {
     private var overviewPose = BoardCamera.overview(in: BoardViewport(width: 375, height: 667))
     private var time: Double = 0
 
-    // Camera springs.
-    private var zoomVelocity: Double = 0
-    private var subject: SIMD3<Double>?
-    private var subjectVelocity = SIMD3<Double>.zero
-    /// The pose on screen: eased toward the wanted one, so a HUD card appearing (which moves the free area)
-    /// glides the shot instead of jumping it. Nil snaps on the next frame.
-    private var shownPose: BoardCameraPose?
+    // Camera. The automatic shot is worked out when what it frames changes (`refreshShot`), never per frame;
+    // the shown pose eases toward it on a critically damped spring, so turns and HUD changes glide the shot.
+    private var spring = BoardCameraSpring()
+    /// (A cheap placeholder until the first input: SwiftUI may build throwaway instances of this class.)
+    private var shotPose = BoardCameraPose(target: .zero, distance: 200, elevation: BoardCamera.overviewElevation)
+    private var shotKey: ShotKey?
+    /// A long move's panning shots (one per space reached), empty when the move fits one still shot.
+    private var panWindows: [BoardCameraPose] = []
+    private var shownCues: [BoardCue] = []
+
+    /// Everything the automatic shot depends on.
+    private struct ShotKey: Equatable {
+        var phase: PartyBoard.Phase
+        var turn: PlayerID?
+        var moverSpace: Int?
+        var path: [Int]
+        var pathSeq: Int
+        var forkFrom: Int?
+        var forkOptions: [Int]?
+        var viewport: BoardViewport
+    }
 
     // What has been animated already.
     private var handledPathSeq = -1
@@ -114,22 +142,28 @@ final class Board3DScene {
 
     static let pulseLife: Double = 0.7
     static let burstLife: Double = 1.6
-    static let crumbCount = 14
+    /// Crumbs in a good-news pop: 14 on high phones, fewer on lower tiers.
+    static var crumbCount: Int { GraphicsSettings.profile.particles(14) }
     /// The die floats this far above a figurine's head.
     static let dieLift: Float = 4.2
     static let dieUnit: Float = 2.2
 
     private struct PieceRig {
         let root: Entity
-        /// The figurine (turned to face its hop, squashed on landing).
+        /// The figurine (turned to face its hop, stretched, leaned and squashed: `PieceBounce`).
         let figure: Entity
         let shadow: Entity
         var position: SIMD3<Double>
         var plan: HopPlan?
         var landedHops = 0
         var squashStart: Double?
+        var squashDepth = PieceBounce.landDepth
+        /// Facing (radians about +Y), eased so a turn at a corner or back to the camera is not a snap.
+        var yaw = BoardLayout3D.restYaw
         /// The tile height the piece last stood on (its shadow stays on the board while it is in the air).
         var ground: Double
+        /// Height the contact shadow was last settled for (skip the update while it rests).
+        var shadowHeight: Float = -1
     }
 
     private struct Crumb {
@@ -155,10 +189,14 @@ final class Board3DScene {
         camera.camera.fieldOfViewInDegrees = Float(BoardCamera.fov)
         root.addChild(camera)
 
-        // Lights first: the rig tunes ceramic roughness for materials built after it.
-        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 160, cameraYaw: 0)
+        // Lights first: the rig tunes ceramic roughness for materials built after it. The span covers the
+        // whole-board shot (the camera stands up to about 300 cm off), so the far pieces keep their shadows.
+        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 230, cameraYaw: 0)
         root.addChild(KitchenProps.skyDome(radius: 2400))
-        root.addChild(KitchenProps.tableTop(span: 1600, cloth: .wood, unit: 1))
+        // The kitchen: a butcher-block worktop under the mat, the back wall with its window, cabinets and the
+        // everyday things on the counter, all beyond the crockery round the mat. Real scale (1 cm = 1 unit).
+        let mx = Float(BoardLayout3D.matHalf.x), mz = Float(BoardLayout3D.matHalf.z)
+        root.addChild(KitchenRoom.build(around: [mx + 22, mz + 28], unit: 1, counter: .butcherBlock, seed: 3))
         root.addChild(Self.makeMat())
         root.addChild(Self.makePaths())
         root.addChild(Self.makeProps())
@@ -242,6 +280,30 @@ final class Board3DScene {
         guard v != viewport else { return }
         viewport = v
         overviewPose = BoardCamera.overview(in: v)
+        refreshShot()
+    }
+
+    /// Works out the automatic shot again if anything it frames has changed (phase, turn, path, fork, HUD).
+    private func refreshShot() {
+        guard let input else { return }
+        let moverSpace = input.turn.flatMap { id in input.seats.first { $0.id == id }?.space }
+        let key = ShotKey(phase: input.phase, turn: input.turn, moverSpace: moverSpace, path: input.path,
+                          pathSeq: input.pathSeq, forkFrom: input.forkFrom, forkOptions: input.forkOptions, viewport: viewport)
+        guard key != shotKey else { return }
+        shotKey = key
+        panWindows = []
+        if input.phase == .moving, input.path.count > 1 {
+            if let still = BoardCameraDirector.moveShot(path: input.path, overview: overviewPose, in: viewport) {
+                shotPose = still
+            } else {
+                panWindows = BoardCameraDirector.moveWindows(path: input.path, overview: overviewPose, in: viewport)
+                shotPose = panWindows.first ?? overviewPose
+            }
+        } else {
+            shotPose = BoardCameraDirector.shot(phase: input.phase, moverSpace: moverSpace, path: input.path,
+                                                forkFrom: input.forkFrom, forkOptions: input.forkOptions,
+                                                overview: overviewPose, in: viewport)
+        }
     }
 
     func apply(_ new: BoardSceneInput) {
@@ -277,12 +339,15 @@ final class Board3DScene {
                 rig.ground = rig.position.y
                 pieces[seat.id] = rig
             }
-            shownPose = nil
-            zoomVelocity = 0
-            subjectVelocity = .zero
-            subject = new.turn.flatMap { pieces[$0]?.position }
-            zoom = BoardCameraDirector.autoZoom(phase: new.phase)
             zoomTurn = new.turn
+            #if DEBUG
+            // For screenshots: `-LGDebugWholeBoard` opens the board on the whole-board shot (until the turn passes).
+            if ProcessInfo.processInfo.arguments.contains("-LGDebugWholeBoard") { control.zoomOverride = 1 }
+            #endif
+            shotKey = nil
+            refreshShot()
+            // Snap to the shot on the next frame (the board just appeared; nothing to glide from).
+            spring.reset(to: nil)
             return
         }
 
@@ -315,6 +380,7 @@ final class Board3DScene {
                 pieces[mover] = rig
             }
         }
+        refreshShot()
         // Something happened on the space: a pulse in its tone and, for good news, a pop of crumbs.
         if let seq = new.noteSeq, seq != handledNoteSeq {
             handledNoteSeq = seq
@@ -330,6 +396,8 @@ final class Board3DScene {
         subscription?.cancel()
         subscription = nil
         input = nil
+        shownCues = []
+        if !control.cues.isEmpty { control.cues = [] }
     }
 
     // MARK: Per frame
@@ -343,15 +411,20 @@ final class Board3DScene {
         // Who stands where (pieces in the air don't count), so pieces sharing a space spread round it.
         for seat in input.seats {
             guard var rig = pieces[seat.id] else { continue }
+            var wantedYaw = BoardLayout3D.restYaw
+            var flight: Double?
             if let plan = rig.plan {
                 let s = plan.sample(at: time)
                 if s.landed > rig.landedHops {
                     rig.landedHops = s.landed
                     rig.squashStart = time
+                    // The last landing sets the piece down; the ones on the way are lighter (it goes on).
+                    rig.squashDepth = s.done ? PieceBounce.landDepth : PieceBounce.passDepth
                     rig.ground = plan.points[min(s.landed, plan.points.count - 1)].y
                 }
                 rig.position = s.position
-                rig.figure.orientation = simd_quatf(angle: Float(s.yaw), axis: [0, 1, 0])
+                wantedYaw = s.yaw
+                if !s.done && time >= plan.start { flight = s.progress }
                 if s.done { rig.plan = nil }
             } else {
                 let target = restPosition(seat.id, in: input)
@@ -363,27 +436,42 @@ final class Board3DScene {
                 } else {
                     rig.position += gap * (1 - exp(-12 * dt))
                     rig.ground = target.y
-                    rig.figure.orientation = simd_quatf(angle: Float(BoardLayout3D.restYaw), axis: [0, 1, 0])
                 }
             }
-            // Landing squash.
-            var sy: Float = 1, sxz: Float = 1
+            // Facing: quick in the air (a corner turn between hops), gentler back toward the camera on landing.
+            var turn = wantedYaw - rig.yaw
+            turn = atan2(sin(turn), cos(turn))
+            rig.yaw += turn * (1 - exp(-(flight == nil ? 9 : 22) * dt))
+
+            // Weight: stretch and lean in the air, squash on landing (`PieceBounce`), none under Reduce Motion.
+            var height: Double = 1
+            var lean: Double = 0
             if let start = rig.squashStart {
-                let t = (time - start) / 0.2
-                if t >= 1 {
+                let age = time - start
+                if age >= PieceBounce.settleTime || reduceMotion {
                     rig.squashStart = nil
                 } else {
-                    let k = Float(sin(t * .pi)) * 0.16
-                    sy = 1 - k
-                    sxz = 1 + k * 0.5
+                    height *= PieceBounce.squash(since: age, depth: rig.squashDepth)
                 }
             }
-            rig.figure.scale = [sxz, sy, sxz]
+            if let u = flight, !reduceMotion {
+                height *= PieceBounce.stretch(progress: u)
+                lean = PieceBounce.lean(progress: u)
+            }
+            let width = Float(PieceBounce.width(forHeight: height))
+            rig.figure.scale = [width, Float(height), width]
+            // The figure faces +X: leaning forward tips its top toward +X, a turn about -Z.
+            rig.figure.orientation = simd_quatf(angle: Float(rig.yaw), axis: [0, 1, 0])
+                * simd_quatf(angle: Float(-lean), axis: [0, 0, 1])
             rig.root.position = Self.float(rig.position)
-            let height = Float(max(0, rig.position.y - rig.ground))
-            rig.shadow.position = [0, -height + 0.04, 0]
-            let s = KitchenProps.contactShadowScale(height: height, unit: 1)
-            rig.shadow.scale = [s, 1, s]
+
+            // The contact shadow stays on the tile, shrinking and fading as the piece rises.
+            let lift = Float(max(0, rig.position.y - rig.ground))
+            if abs(lift - rig.shadowHeight) > 0.01 {
+                rig.shadowHeight = lift
+                rig.shadow.position = [0, -lift + 0.04, 0]
+                KitchenProps.settleContactShadow(rig.shadow, height: lift, unit: 1)
+            }
             pieces[seat.id] = rig
         }
 
@@ -488,27 +576,48 @@ final class Board3DScene {
     }
 
     private func updateCamera(_ input: BoardSceneInput, dt: Double) {
-        let wanted = control.zoomOverride ?? BoardCameraDirector.autoZoom(phase: input.phase)
-        // Critically damped springs: no jerks when the shot changes.
-        let wz = 3.2
-        zoomVelocity += ((wanted - zoom) * wz * wz - 2 * wz * zoomVelocity) * dt
-        zoom = min(max(zoom + zoomVelocity * dt, 0), 1)
-        if let turn = input.turn, let rig = pieces[turn] {
-            let goal = SIMD3(rig.position.x, rig.ground, rig.position.z)
-            var s = subject ?? goal
-            let ws = 5.0
-            subjectVelocity += ((goal - s) * ws * ws - subjectVelocity * (2 * ws)) * dt
-            s += subjectVelocity * dt
-            subject = s
-        } else {
-            subject = nil
-            subjectVelocity = .zero
+        var goal = shotPose
+        var omega = BoardCameraSpring.omega
+        if !panWindows.isEmpty, input.phase == .moving {
+            // A long move: pan along with the piece, from window to window, eased by its own hop clock (no lag
+            // to build up), with a stiff spring only to smooth the hand-over from the shot before.
+            if let turn = input.turn, let plan = pieces[turn]?.plan {
+                if time >= plan.start {
+                    let s = plan.sample(at: time)
+                    goal = BoardCameraDirector.panned(panWindows, landed: s.landed, progress: s.progress) ?? goal
+                    omega = 20
+                }
+            } else if let last = panWindows.last {
+                goal = last
+            }
         }
-        let goal = BoardCameraDirector.pose(zoom: zoom, subject: subject, overview: overviewPose, in: viewport)
-        let pose = shownPose.map { BoardCameraPose.blend($0, goal, 1 - exp(-7 * dt)) } ?? goal
-        shownPose = pose
+        if let z = control.zoomOverride {
+            goal = BoardCameraDirector.pose(zoom: z, shot: goal, overview: overviewPose)
+        }
+        let pose = spring.step(toward: goal, dt: dt, omega: omega)
         placeCamera(pose)
+        updateCues(input, pose: pose)
     }
+
+    /// A cue on the edge of the free area for every piece the camera does not show (off screen or under the HUD).
+    /// Rounded (`BoardEdgeCue.quantised`) and only handed to SwiftUI when it changes.
+    private func updateCues(_ input: BoardSceneInput, pose: BoardCameraPose) {
+        var cues: [BoardCue] = []
+        for seat in input.seats {
+            guard let rig = pieces[seat.id], rig.root.isEnabled else { continue }
+            let middle = rig.position + SIMD3(0, BoardLayout3D.figureHeight / 2, 0)
+            if let cue = viewport.edgeCue(for: pose.project(middle, in: viewport), inset: Self.cueInset) {
+                cues.append(BoardCue(id: seat.id, cue: cue.quantised()))
+            }
+        }
+        if cues != shownCues {
+            shownCues = cues
+            control.cues = cues
+        }
+    }
+
+    /// Half a cue's size plus a little air (points).
+    static let cueInset: Double = 26
 
     private func placeCamera(_ pose: BoardCameraPose) {
         camera.look(at: Self.float(pose.target), from: Self.float(pose.eye), relativeTo: nil)
@@ -901,19 +1010,9 @@ final class Board3DScene {
             props.addChild(c)
         }
 
-        // The tip jar by its space: a glass jar with crumbs in it.
-        let tj = BoardLayout3D.position(of: 24)
-        let jar = Entity()
-        let fill = KitchenProps.model(.generateCylinder(height: 3.2, radius: 2.3), KitchenMaterial.matteFood(KitchenPalette.cookie))
-        fill.position.y = 1.7
-        jar.addChild(fill)
-        let glass = KitchenProps.model(.generateCylinder(height: 6.5, radius: 2.6), KitchenMaterial.glass)
-        glass.position.y = 3.25
-        jar.addChild(glass)
-        let lid = KitchenProps.model(.generateCylinder(height: 0.8, radius: 2.7), KitchenMaterial.steel)
-        lid.position.y = 6.9
-        jar.addChild(lid)
-        add(jar, Float(tj.x) + 7.5, Float(tj.z) - 2, y: top)
+        // The tip jar by its space: the kit's jar with crumbs in it (glass, or a ceramic canister on low phones).
+        let tj = BoardLayout3D.position(of: Board.spaces(of: .tipJar).first ?? 24)
+        add(KitchenProps.jar(unit: 0.44, fill: KitchenPalette.cookie, level: 0.5), Float(tj.x) + 7.5, Float(tj.z) - 2, y: top)
 
         // Round the mat: crockery and food on the table, off the near side.
         add(KitchenProps.mug(unit: 1.2, tint: KitchenPalette.glazes[0], coffee: true), -mx - 12, -mz + 14, yaw: 0.6)
@@ -950,6 +1049,7 @@ struct Board3DView: View {
     let viewport: BoardViewport
     var onTapSpace: (Int) -> Void
     @State private var pinchStart: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let scene = self.scene
@@ -979,6 +1079,7 @@ struct Board3DView: View {
         )
         .onChange(of: input, initial: true) { _, new in scene.apply(new) }
         .onChange(of: viewport, initial: true) { _, new in scene.setViewport(new) }
+        .onChange(of: reduceMotion, initial: true) { _, new in scene.reduceMotion = new }
         .onAppear { scene.onTapSpace = onTapSpace }
         .onDisappear { scene.detach() }
         .background(KitchenPalette.wall.color)

@@ -58,7 +58,7 @@ public struct SpiceRack: Minigame {
         guard case let .answer(jar, t) = input else { throw GameError("Tap the jars in order") }
         guard (0..<Self.jars).contains(jar) else { throw GameError("Tap one of the jars") }
         guard !out.contains(player) else { throw GameError("You're out this time") }
-        guard !isDone(player) else { throw GameError("You remembered them all!") }
+        guard !isDone(player) else { throw GameError("You already remembered them all") }
         var mine = entered[player] ?? []
         guard sequence[mine.count] == jar else {
             out.insert(player)

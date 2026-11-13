@@ -29,15 +29,20 @@ struct ArenaPiece: View {
 
     var body: some View {
         PlayerAvatarView(player: player, size: diameter, isHighlighted: isMe)
+            .padding(diameter * 0.06)
+            .background(Color(buttonPaletteIndex: player.colorIndex), in: .circle)
+            .elevation(.contact)
+            .playerMark(colorIndex: player.colorIndex, avatarSize: diameter)
             .overlay(alignment: .top) {
                 if let label {
                     Text(label)
-                        .font(.caption2.weight(.heavy))
+                        .font(.caption2.weight(.bold))
+                        .fontDesign(.rounded)
                         .monospacedDigit()
                         .padding(.horizontal, 5)
-                        .background(Color(player: player), in: .capsule)
-                        .foregroundStyle(.white)
-                        .offset(y: -diameter * 0.45)
+                        .background(Color(buttonPaletteIndex: player.colorIndex), in: .capsule)
+                        .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: player.colorIndex))
+                        .offset(y: -diameter * 0.5)
                 }
             }
             .opacity(faded ? 0.3 : (flashing ? 0.55 : 1))
@@ -141,7 +146,7 @@ private struct StickPad: View {
     }
 }
 
-/// The big round action button (Dash).
+/// The big round action button (Dash): a painted disc in my deep colour (`hudControl`, solid), 108 pt.
 struct ArenaActionButton: View {
     let title: String
     let symbol: String
@@ -150,16 +155,28 @@ struct ArenaActionButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 30, weight: .black))
-                Text(title).font(.headline.weight(.heavy))
+            VStack(spacing: 2) {
+                Image(systemName: symbol).font(.system(size: 30, weight: .heavy))
+                Text(title).font(.headline.weight(.bold))
             }
             .fontDesign(.rounded)
-            .frame(width: 110, height: 110)
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.circle)
-        .tint(tint)
+        .buttonStyle(.hudControl(fill: tint, size: AppTheme.HUD.mainActionSize, surface: .solid))
+    }
+}
+
+/// A game's status in the arena's side rail: the solid HUD pill, rounded heavy ink.
+struct ArenaStatus<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.xs) { content() }
+            .font(.title3.weight(.heavy))
+            .fontDesign(.rounded)
+            .foregroundStyle(AppTheme.Ink.primary)
+            .padding(.horizontal, AppTheme.Spacing.m)
+            .padding(.vertical, AppTheme.Spacing.xs)
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
     }
 }
 

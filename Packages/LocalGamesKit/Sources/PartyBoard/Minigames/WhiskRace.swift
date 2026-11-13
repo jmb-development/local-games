@@ -22,7 +22,7 @@ public struct WhiskRace: Minigame {
 
     mutating func apply(_ input: MiniInput, from player: PlayerID, elapsed: TimeInterval) throws {
         guard order.contains(player) else { throw GameError("You're not in this minigame") }
-        guard case let .taps(n) = input else { throw GameError("Tap the whisk!") }
+        guard case let .taps(n) = input else { throw GameError("Tap the whisk") }
         guard n >= 0, n <= Self.hardCap else { throw GameError("That tap count doesn't add up") }
         let allowed = Int(Self.maxRate * (min(elapsed, duration) + 0.5))
         taps[player] = max(taps[player] ?? 0, min(n, allowed))
