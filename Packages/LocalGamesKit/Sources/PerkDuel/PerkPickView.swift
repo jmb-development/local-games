@@ -159,8 +159,8 @@ struct Scoreboard: View {
     let players: [PlayerInfo]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach(sorted) { f in
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            ForEach(Array(sorted.enumerated()), id: \.element.id) { index, f in
                 let player = players.first(where: { $0.id == f.id })
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
@@ -180,6 +180,13 @@ struct Scoreboard: View {
                     }
                     if !f.perks.isEmpty { PerkChips(perks: f.perks) }
                 }
+                // Lobby-row tiles: raised crockery on the card, my row outlined in my colour.
+                .padding(.horizontal, AppTheme.Spacing.s)
+                .padding(.vertical, AppTheme.Spacing.xs)
+                .cardSurface(radius: AppTheme.Radius.tile, raised: true, elevation: nil)
+                .selectionOutline(f.id == me ? player.map { DuelPalette.playerMarkColor(index: $0.colorIndex) } : nil,
+                                  radius: AppTheme.Radius.tile)
+                .dealtIn(index)
             }
         }
     }
@@ -274,6 +281,13 @@ struct PerkPickPanel: View {
 
     private var compact: Bool { offer.count > 3 || picksLeft > 1 }
 
+    private var title: String { picksLeft > 1 ? "Pick \(picksLeft)" : (compact ? "Pick 1 more" : "Pick a perk") }
+
+    /// "PERK BREAK · ROUND 2" over the title.
+    private var eyebrow: some View {
+        Text("Perk break · Round \(view.round)").textRole(.eyebrow)
+    }
+
     var body: some View {
         if isLandscape { wide } else { tall }
     }
@@ -284,13 +298,18 @@ struct PerkPickPanel: View {
         return VStack(spacing: 8) {
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(picksLeft > 1 ? "Pick \(picksLeft)" : (compact ? "Pick 1 more" : "Pick a perk"))
+                    eyebrow
+                    Text(title)
                         .textRole(.displaySmall)
                         .foregroundStyle(AppTheme.Ink.primary)
                         .contentTransition(.numericText())
-                    Text(compact ? "Your Rain Check came in." : "It lasts for the rest of the match.")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.Ink.secondary)
+                    // The eyebrow takes the line the reminder used; only a Rain Check still needs saying here
+                    // (the short landscape screen keeps its height for the cards).
+                    if compact {
+                        Text("Your Rain Check came in.")
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.Ink.secondary)
+                    }
                 }
                 .fixedSize()
                 if let mine, !mine.perks.isEmpty {
@@ -302,9 +321,10 @@ struct PerkPickPanel: View {
                 CountdownRing(remaining: view.phaseTime, total: Double(PerkDuel.Tuning.pickSteps) * PerkDuel.Tuning.dt,
                               size: 40, tint: tint)
             }
-            HStack(alignment: .top, spacing: 8) {
-                ForEach(offer) { perk in
+            HStack(alignment: .top, spacing: AppTheme.Spacing.xs) {
+                ForEach(Array(offer.enumerated()), id: \.element) { index, perk in
                     button(perk, mine: mine, vertical: true)
+                        .dealtIn(index)
                 }
             }
             .frame(maxHeight: .infinity)
@@ -326,8 +346,12 @@ struct PerkPickPanel: View {
             PerkCard(perk: perk, isChosen: chosen == perk, tint: tint,
                      held: mine?.perks.filter { $0 == perk }.count ?? 0, compact: compact, vertical: vertical)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .disabled(chosen != nil && chosen != perk)
+        // Once I've taken one, the others step back so the choice reads at a glance.
+        .opacity(chosen != nil && chosen != perk ? 0.45 : 1)
+        .scaleEffect(chosen != nil && chosen != perk ? 0.97 : 1)
+        .animation(AppTheme.Motion.setDown, value: chosen)
     }
 
     private var tall: some View {
@@ -335,7 +359,8 @@ struct PerkPickPanel: View {
         return VStack(spacing: compact ? 8 : 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(picksLeft > 1 ? "Pick \(picksLeft)" : (compact ? "Pick 1 more" : "Pick a perk"))
+                    eyebrow
+                    Text(title)
                         .textRole(.display)
                         .foregroundStyle(AppTheme.Ink.primary)
                         .contentTransition(.numericText())
@@ -347,8 +372,9 @@ struct PerkPickPanel: View {
                 CountdownRing(remaining: view.phaseTime, total: Double(PerkDuel.Tuning.pickSteps) * PerkDuel.Tuning.dt,
                               size: 46, tint: tint)
             }
-            ForEach(offer) { perk in
+            ForEach(Array(offer.enumerated()), id: \.element) { index, perk in
                 button(perk, mine: mine, vertical: false)
+                    .dealtIn(index)
             }
             if let mine, !mine.perks.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
@@ -383,6 +409,12 @@ struct MatchOverCard: View {
                         PlayerAvatarView(player: player, size: 64, isHighlighted: true)
                             .playerMark(colorIndex: player.colorIndex, avatarSize: 64)
                         VStack(alignment: .leading, spacing: 2) {
+                            Label("Winner", systemImage: "crown.fill")
+                                .textRole(.badge)
+                                .foregroundStyle(AppTheme.Label.onButter)
+                                .padding(.horizontal, AppTheme.Spacing.xs)
+                                .padding(.vertical, 2)
+                                .background(AppTheme.Accent.butter, in: .capsule)
                             Text(w == me ? "You take the table" : "\(player.name) takes the table")
                                 .textRole(.display)
                                 .foregroundStyle(AppTheme.Ink.primary)
@@ -400,5 +432,30 @@ struct MatchOverCard: View {
             }
         }
     }
+}
+
+/// The design system's entrance: a 12 pt rise and fade, set down with `Motion.setDown`, 40 ms apart (capped at
+/// six). Reduce Motion: a short fade in place.
+private struct DealtIn: ViewModifier {
+    let index: Int
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .offset(y: shown || reduceMotion ? 0 : AppTheme.Motion.entranceRise)
+            .onAppear {
+                let delay = AppTheme.Motion.entranceStagger * Double(min(index, AppTheme.Motion.entranceStaggerCap))
+                withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion).delay(delay)) {
+                    shown = true
+                }
+            }
+    }
+}
+
+extension View {
+    /// Rises and fades in as the `index`th item dealt (see `DealtIn`).
+    func dealtIn(_ index: Int) -> some View { modifier(DealtIn(index: index)) }
 }
 #endif
