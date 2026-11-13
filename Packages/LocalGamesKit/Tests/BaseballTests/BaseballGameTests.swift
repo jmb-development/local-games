@@ -180,8 +180,8 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertNil(swing(x: 0.4, y: -0.3 + 1.05 * B.reachHeight))
         XCTAssertNil(swing(x: 0.4, y: -0.3 - 1.05 * B.reachHeight))
         XCTAssertNil(swing(x: 0.4 + 1.05 * B.reachWidth, y: -0.3))
-        // Default aim (the middle) still meets a pitch near the middle.
-        XCTAssertNotNil(swing(x: 0, y: 0))
+        // A ring left in the middle misses this pitch: the ring covers only part of the zone, so it has to be aimed.
+        XCTAssertNil(swing(x: 0, y: 0))
     }
 
     /// Power trades distance for room: a fully loaded swing hits harder, but its ring is smaller and its timing
@@ -283,8 +283,8 @@ final class BaseballGameTests: XCTestCase {
         XCTAssertFalse(report(x: 0, y: 1.2).hit)
     }
 
-    /// A beginner who leaves the ring in the middle at medium power and just taps still meets most pitches near
-    /// the middle of the zone; aiming is what reaches the corners.
+    /// A ring left in the middle at medium power still meets some pitches near the middle of the zone, so a
+    /// beginner is not shut out, but aiming is what makes a hitter and is the only way to reach the corners.
     func testABeginnerCanStillPlay() {
         var rng = GameRNG(seed: 21)
         var middle = 0, corners = 0, aimedCorners = 0
@@ -304,7 +304,9 @@ final class BaseballGameTests: XCTestCase {
                 aimedCorners += 1
             }
         }
-        XCTAssertGreaterThan(Double(middle) / 2000, 0.8)
+        // The ring covers about a quarter of the zone: unaimed, it meets some pitches round the middle, not most.
+        XCTAssertGreaterThan(Double(middle) / 2000, 0.3)
+        XCTAssertLessThan(Double(middle) / 2000, 0.7)
         XCTAssertEqual(corners, 0, "a corner is out of reach of a ring left in the middle")
         XCTAssertGreaterThan(Double(aimedCorners) / 2000, 0.9)
     }

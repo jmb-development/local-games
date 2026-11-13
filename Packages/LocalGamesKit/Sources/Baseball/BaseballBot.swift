@@ -57,8 +57,8 @@ public struct BaseballBot: GameBot {
     /// the same spread misses more).
     var timingSpread: Double { skill.scaled(weakest: 0.14, strongest: 0.04) }
     /// Spread (zone units) of where it puts its spoon ring against the ball, up and down and side to side.
-    var heightSpread: Double { skill.scaled(weakest: 0.4, strongest: 0.12) }
-    var sideSpread: Double { skill.scaled(weakest: 0.5, strongest: 0.15) }
+    var heightSpread: Double { skill.scaled(weakest: 0.26, strongest: 0.077) }
+    var sideSpread: Double { skill.scaled(weakest: 0.25, strongest: 0.075) }
     /// Spread (seconds) of when its thumb goes down to load the swing: the power it gets wanders with it.
     var holdSpread: Double { skill.scaled(weakest: 0.09, strongest: 0.03) }
     /// Chance to swing at a strike, and to chase a ball.
