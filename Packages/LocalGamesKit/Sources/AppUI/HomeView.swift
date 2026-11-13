@@ -48,9 +48,24 @@ struct HomeView: View {
                 }
                 // Reaches up under the toolbar, so there's no edge where the safe area starts.
                 .background(alignment: .bottom) { HeroBackdrop().padding(.top, -240) }
+                // The featured games are the main event: always first, never moved by a filter, so the row stays
+                // where the thumb left it. Everything else sits under the chips.
+                if let featured = featuredGames, !featured.isEmpty {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                        SectionHeading(section: .featured, count: featured.count)
+                            .padding(.horizontal, AppTheme.Spacing.l)
+                        featuredRow(featured)
+                    }
+                }
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
-                    CategoryChips(categories: model.categories, showsComputerChip: !model.botGames.isEmpty,
-                                  filter: $model.filter)
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                        Text("All games")
+                            .textRole(.eyebrow)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.horizontal, AppTheme.Spacing.l)
+                        CategoryChips(categories: model.categories, showsComputerChip: !model.botGames.isEmpty,
+                                      filter: $model.filter)
+                    }
                     gameGrid
                 }
             }
@@ -98,7 +113,7 @@ struct HomeView: View {
     }
 
     #if DEBUG
-    /// DEBUG only, for screenshots: `-LGDebugScreen host|join|detail|computer|profile|welcome` opens that screen
+    /// DEBUG only, for screenshots: `-LGDebugScreen host|join|detail|computer|profile|welcome|lobby` opens that screen
     /// at launch (detail and computer use the first game that offers it).
     private func openDebugScreen() {
         let args = ProcessInfo.processInfo.arguments
@@ -110,6 +125,16 @@ struct HomeView: View {
         case "computer": computerGame = model.botGames.first
         case "profile": editingProfile = true
         case "welcome": welcoming = true
+        case let screen where screen == "lobby" || screen.hasPrefix("lobby:"):
+            // `lobby` or `lobby:<gameID>` starts hosting and shows the lobby (alone, with that game picked).
+            let id = screen.hasPrefix("lobby:") ? String(screen.dropFirst("lobby:".count)) : nil
+            _ = model.host(sessionName: "", gameID: id)
+        case let screen where screen.hasPrefix("play:"):
+            // `play:<gameID>` starts a vs-computer match of that game straight away.
+            let id = String(screen.dropFirst("play:".count))
+            if let game = model.games.first(where: { $0.id == id }) {
+                _ = model.playVsComputer(game, difficulty: .medium)
+            }
         default: break
         }
     }
@@ -140,21 +165,22 @@ struct HomeView: View {
         }
     }
 
-    /// The unfiltered Home: Featured as a row of big cards, then each section as a grid, then the Labs switch.
+    /// The Featured section's games (shown above the chips), or nil when there is no such section.
+    private var featuredGames: [AnyGame]? {
+        model.homeSections.first { $0.section == .featured }?.games
+    }
+
+    /// The unfiltered rest of Home: each section after Featured as a grid, then the Labs switch.
     private var sectionedGames: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxl) {
-            ForEach(model.homeSections) { entry in
+            ForEach(model.homeSections.filter { $0.section != .featured }) { entry in
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                     SectionHeading(section: entry.section, count: entry.games.count)
                         .padding(.horizontal, AppTheme.Spacing.l)
-                    if entry.section == .featured {
-                        featuredRow(entry.games)
-                    } else {
-                        LazyVGrid(columns: columns, spacing: AppTheme.Spacing.s) {
-                            ForEach(entry.games) { game in card(for: game, featured: false) }
-                        }
-                        .padding(.horizontal, AppTheme.Spacing.gutter)
+                    LazyVGrid(columns: columns, spacing: AppTheme.Spacing.s) {
+                        ForEach(entry.games) { game in card(for: game, featured: false) }
                     }
+                    .padding(.horizontal, AppTheme.Spacing.gutter)
                 }
             }
             ExperimentalToggle(isOn: $model.showsExperimentalGames)
@@ -167,10 +193,12 @@ struct HomeView: View {
     /// The front door: big cards in a paged row, peeking the next one so it reads as scrollable.
     private func featuredRow(_ games: [AnyGame]) -> some View {
         ScrollView(.horizontal) {
-            LazyHStack(spacing: AppTheme.Spacing.s) {
-                ForEach(games) { game in
+            // A plain HStack (six cards): a lazy stack could rebuild a card scrolled far away and replay its entrance.
+            HStack(alignment: .top, spacing: AppTheme.Spacing.s) {
+                ForEach(Array(games.enumerated()), id: \.element.id) { index, game in
                     card(for: game, featured: true)
-                        .frame(width: dynamicTypeSize.isAccessibilitySize ? 320 : 260)
+                        .frame(width: dynamicTypeSize.isAccessibilitySize ? 320 : 280)
+                        .setDownEntrance(index: index, delay: 0.05)
                 }
             }
             .scrollTargetLayout()
@@ -362,7 +390,7 @@ private struct HomeHeader: View {
                 .foregroundStyle(AppTheme.Ink.primary)
                 .accessibilityAddTraits(.isHeader)
             Text(isInCall ? "You're on a call. Start a game and everyone on it can join."
-                          : "In the same room, or with anyone on a FaceTime call.")
+                          : "With anyone on a FaceTime call, or in the same room.")
                 .font(.body)
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -409,16 +437,19 @@ private struct HomeHeader: View {
     }
 }
 
-/// First-run help on Home (until Got it): how playing together works, in three plain steps, so someone opening KTG
-/// alone sees at once that it's for playing with people and how to bring them in.
+/// First-run help on Home (until Got it), off a call. Call first: the far-away path is the headline (start a
+/// FaceTime call, open KTG, everyone joins from the call), with "send them KTG" right there because both phones need
+/// the app; sitting together is one short line (the Host and Join bar below covers it). Two short ways in, side by
+/// side when they fit, instead of a numbered list that pushed the games below the fold.
 private struct TogetherIntroCard: View {
     let hasComputerGames: Bool
     let onDismiss: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
             HStack(alignment: .firstTextBaseline) {
-                Text("How playing together works")
+                Text("Two ways to play together")
                     .textRole(.cardTitle)
                     .foregroundStyle(AppTheme.Ink.primary)
                     .accessibilityAddTraits(.isHeader)
@@ -434,27 +465,60 @@ private struct TogetherIntroCard: View {
                 .foregroundStyle(AppTheme.Accent.terracotta)
                 .padding(.vertical, -AppTheme.Spacing.s)
                 .padding(.trailing, -AppTheme.Spacing.xs)
-                    .accessibilityHint(Text("Hides this card"))
+                .accessibilityHint(Text("Hides this card"))
             }
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                StepRow(number: 1, text: "Sit together, or start a FaceTime call with friends.",
-                        systemImage: "person.2.fill")
-                StepRow(number: 2, text: "One person taps Host and picks a game.",
-                        systemImage: "antenna.radiowaves.left.and.right")
-                StepRow(number: 3, text: "Everyone else opens KTG and taps Join. On a call, they join from the call instead.",
-                        systemImage: "person.badge.plus")
-            }
+            // Side by side up to the largest standard text size (wrapping text never "fits" a ViewThatFits test,
+            // so pick by size); stacked beyond it.
+            let layout = dynamicTypeSize > .xxLarge
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xs))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: AppTheme.Spacing.xs))
+            layout { ways }
+            InviteShareButton(title: "Send KTG to someone", fullWidth: true)
             if hasComputerGames {
-                Label("On your own? Tap vs Computer below to play against the computer.",
-                      systemImage: "cpu")
+                Label("On your own? The vs Computer chip lists games you can play alone.", systemImage: "cpu")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, AppTheme.Spacing.xxs)
             }
         }
         .padding(AppTheme.Spacing.m)
         .cardSurface()
+    }
+
+    @ViewBuilder
+    private var ways: some View {
+        WayTile(systemImage: "video.fill", tint: AppTheme.Accent.sage, title: "Far apart",
+                text: "Start a FaceTime call and open KTG. Everyone on the call joins with one tap.")
+        WayTile(systemImage: "person.2.fill", tint: AppTheme.Accent.terracotta, title: "Same room",
+                text: "One person taps Host. Everyone else taps Join.")
+    }
+}
+
+/// One way in on the intro card: a small saucer, a bold title and one plain line, on an oat well.
+private struct WayTile: View {
+    let systemImage: String
+    let tint: Color
+    let title: String
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+            HStack(spacing: AppTheme.Spacing.xs) {
+                SaucerTile(systemImage: systemImage, tint: tint, size: 32)
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
+            }
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(AppTheme.Spacing.s)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.small, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

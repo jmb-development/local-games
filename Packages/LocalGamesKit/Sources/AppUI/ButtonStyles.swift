@@ -225,25 +225,31 @@ public extension ButtonStyle where Self == PressableButtonStyle {
 
 /// A round in-game control (72-78 pt, 108 pt for the main action): untinted glass with an ink symbol, or with
 /// `fill` a painted disc in a deep colour with a white symbol. Never pastel-tinted glass. Falls back to
-/// `Surface.card` under Reduce Transparency.
+/// `Surface.card` under Reduce Transparency. With `surface: .solid` the unpainted disc is solid cream crockery
+/// instead of glass, and a disabled control stays opaque (oat with `Ink.secondary`) so it reads over a light
+/// 3D scene; use `.solid` in the kitchen games.
 ///
 ///     Button { boost() } label: { Image(systemName: "bolt.fill") }
 ///         .buttonStyle(.hudControl(fill: Color(buttonPaletteIndex: me.colorIndex), size: AppTheme.HUD.mainActionSize))
+///     Button { brake() } label: { Image(systemName: "hand.raised.fill") }.buttonStyle(.hudControl(surface: .solid))
 public struct HUDControlButtonStyle: ButtonStyle {
-    /// Painted disc colour (deep), or nil for glass.
+    /// Painted disc colour (deep), or nil for glass (or the solid cream disc).
     public var fill: Color?
     /// Diameter in points.
     public var size: CGFloat
+    /// Glass (the default) or solid for the unpainted disc and the disabled state.
+    public var surface: HUDSurface
 
     /// Creates the style.
-    public init(fill: Color? = nil, size: CGFloat = 76) {
+    public init(fill: Color? = nil, size: CGFloat = 76, surface: HUDSurface = .glass) {
         self.fill = fill
         self.size = size
+        self.surface = surface
     }
 
     /// Builds the button.
     public func makeBody(configuration: Configuration) -> some View {
-        HUDControlBody(configuration: configuration, fill: fill, size: size)
+        HUDControlBody(configuration: configuration, fill: fill, size: size, surface: surface)
     }
 }
 
@@ -251,6 +257,7 @@ private struct HUDControlBody: View {
     let configuration: ButtonStyleConfiguration
     let fill: Color?
     let size: CGFloat
+    var surface: HUDSurface = .glass
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.self) private var environment
 
@@ -260,7 +267,19 @@ private struct HUDControlBody: View {
             .frame(width: size, height: size)
             .contentShape(.circle)
         Group {
-            if let fill {
+            if surface == .solid && !isEnabled {
+                label
+                    .foregroundStyle(AppTheme.Ink.secondary)
+                    .hudSolid(in: Circle(), tint: AppTheme.Surface.oat)
+            } else if let fill, surface == .solid {
+                label
+                    .foregroundStyle(Color.readableLabel(on: fill, in: environment))
+                    .hudSolid(in: Circle(), tint: fill)
+            } else if surface == .solid {
+                label
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .hudSolid(in: Circle())
+            } else if let fill {
                 label
                     .foregroundStyle(Color.readableLabel(on: fill, in: environment))
                     .background(fill, in: .circle)
@@ -272,7 +291,7 @@ private struct HUDControlBody: View {
                     .hudGlass(in: Circle(), interactive: true)
             }
         }
-        .opacity(isEnabled ? 1 : 0.5)
+        .opacity(isEnabled || surface == .solid ? 1 : 0.5)
         .scaleEffect(configuration.isPressed ? 0.92 : 1)
         .animation(AppTheme.Motion.press, value: configuration.isPressed)
     }
@@ -280,8 +299,8 @@ private struct HUDControlBody: View {
 
 public extension ButtonStyle where Self == HUDControlButtonStyle {
     /// A HUD control circle (see `HUDControlButtonStyle`).
-    static func hudControl(fill: Color? = nil, size: CGFloat = 76) -> HUDControlButtonStyle {
-        HUDControlButtonStyle(fill: fill, size: size)
+    static func hudControl(fill: Color? = nil, size: CGFloat = 76, surface: HUDSurface = .glass) -> HUDControlButtonStyle {
+        HUDControlButtonStyle(fill: fill, size: size, surface: surface)
     }
 }
 #endif

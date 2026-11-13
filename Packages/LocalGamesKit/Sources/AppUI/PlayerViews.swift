@@ -180,6 +180,8 @@ private struct PlayerStripItem: View {
                 .fontDesign(.rounded)
                 .foregroundStyle(AppTheme.Ink.primary)
                 .lineLimit(1)
+                // A twelve-letter name ("Snazzy Sloth") is a few points over the cap: shrink a little before cutting.
+                .minimumScaleFactor(0.8)
                 .frame(maxWidth: 76)
                 .padding(.top, isMe ? AppTheme.Spacing.xs / 2 : 0)
             if let badge {

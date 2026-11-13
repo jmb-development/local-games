@@ -377,29 +377,40 @@ public extension View {
     }
 }
 
-/// A read-only HUD capsule: content padded on capsule glass (score, lap, status). Keep at most five HUD groups on
-/// screen and nothing in the centre half of the play area.
+/// A read-only HUD capsule: content padded on capsule glass (score, lap, status), or with `surface: .solid` on
+/// the solid warm crockery surface that stays readable over a light 3D scene (use that in the kitchen games).
+/// Keep at most five HUD groups on screen and nothing in the centre half of the play area.
 ///
 ///     HUDPill { Text("LAP").textRole(.eyebrow); Text("2 / 3").textRole(.hudNumeral) }
+///     HUDPill(surface: .solid) { Text("No item").textRole(.hudCaption) }
 public struct HUDPill<Content: View>: View {
     /// Optional deep tint (team half, "about me").
     public let tint: Color?
+    /// Glass (the default) or solid.
+    public let surface: HUDSurface
     /// The content.
     public let content: Content
+    @Environment(\.self) private var environment
 
     /// Creates a pill.
-    public init(tint: Color? = nil, @ViewBuilder content: () -> Content) {
+    public init(tint: Color? = nil, surface: HUDSurface = .glass, @ViewBuilder content: () -> Content) {
         self.tint = tint
+        self.surface = surface
         self.content = content()
     }
 
     /// The view content.
     public var body: some View {
         HStack(spacing: AppTheme.Spacing.xs) { content }
-            .foregroundStyle(tint == nil ? AppTheme.Ink.primary : .white)
+            .foregroundStyle(label)
             .padding(.horizontal, AppTheme.Spacing.m)
             .padding(.vertical, AppTheme.Spacing.xs)
-            .hudGlass(tint: tint.map { $0.opacity(0.85) })
+            .hudSurface(surface, in: Capsule(), tint: surface == .glass ? tint.map { $0.opacity(0.85) } : tint)
+    }
+
+    private var label: Color {
+        guard let tint else { return AppTheme.Ink.primary }
+        return surface == .solid ? Color.readableLabel(on: tint, in: environment) : .white
     }
 }
 

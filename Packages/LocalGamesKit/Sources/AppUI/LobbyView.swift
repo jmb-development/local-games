@@ -27,12 +27,13 @@ struct LobbyView: View {
 
     var body: some View {
         List {
-            if model.isOnSharePlay {
-                Section {
-                    SharePlayBadge()
-                        .frame(maxWidth: .infinity)
-                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
-                }
+            Section {
+                LobbyHeroCard(game: session.selectedGame?.info, isHost: host != nil, hostName: hostName,
+                              isOnSharePlay: model.isOnSharePlay, players: lobby.players,
+                              openSeats: openSeats, readiness: readiness,
+                              onRules: { showingRules = true },
+                              onChange: host != nil ? { pickingGame = true } : nil)
+                    .shellListRow(horizontal: AppTheme.Spacing.xxs)
             }
             if let host, let error = host.transport.lastError {
                 Section {
@@ -45,12 +46,6 @@ struct LobbyView: View {
                     LocalNetworkHelpCard(title: "Friends can't find your game?")
                         .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
-            }
-            Section {
-                gameRow
-                    .shellListRow(horizontal: AppTheme.Spacing.xxs)
-            } header: {
-                EyebrowHeader("Game")
             }
             Section {
                 ForEach(lobby.players) { player in
@@ -69,9 +64,16 @@ struct LobbyView: View {
             } header: {
                 EyebrowHeader(LobbyText.playerCount(lobby, game: session.selectedGame?.info))
             } footer: {
-                if let invite = inviteSteps {
+                if let invite = inviteSteps, !model.isOnSharePlay {
                     InviteHint(steps: invite)
                         .padding(.top, AppTheme.Spacing.xs)
+                }
+            }
+            // On a call, how the others get in, and the share for anyone who doesn't have KTG yet.
+            if model.isOnSharePlay, inviteSteps != nil {
+                Section {
+                    CallInviteCard(waitingAlone: humanCount == 1)
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
             }
         }
@@ -139,16 +141,22 @@ struct LobbyView: View {
         host != nil && !model.isOnSharePlay && lobby.maxPlayers > 1 && humanCount == 1 && host?.isVsComputer != true
     }
 
+    /// The host is the only person here (nearby or on a call), in a lobby others can join.
+    private var waitingAlone: Bool {
+        host != nil && lobby.maxPlayers > 1 && humanCount == 1 && host?.isVsComputer != true
+    }
+
     /// Empty seats to draw: the players the chosen game still needs, or one while the host waits alone.
     private var openSeats: Int {
         guard !lobby.isGameInProgress, host?.isVsComputer != true else { return 0 }
         let missing = max(0, (session.selectedGame?.info.minPlayers ?? 0) - lobby.players.count)
-        let seats = max(missing, waitingForFriends ? 1 : 0)
+        let seats = max(missing, waitingAlone ? 1 : 0)
         return min(seats, max(0, lobby.maxPlayers - lobby.players.count), 4)
     }
 
     private var openSeatText: String {
-        waitingForFriends || host != nil ? "Waiting for friends to join\u{2026}" : "Waiting for more players\u{2026}"
+        if host == nil { return "Waiting for more players\u{2026}" }
+        return model.isOnSharePlay ? "Waiting for someone on the call to join\u{2026}" : "Waiting for friends to join\u{2026}"
     }
 
     /// For the host while seats are free: how the others get in.
@@ -165,6 +173,7 @@ struct LobbyView: View {
     private func playerRow(_ player: PlayerInfo) -> some View {
         let canRemove = host != nil && player.id != session.me.id
         LobbyPlayerRow(player: player, isHost: player.id == lobby.hostID, isMe: player.id == session.me.id,
+                       isAway: lobby.awayPlayers.contains { $0.id == player.id },
                        skill: lobby.botSkill(player.id) ?? host?.botSkills[player.id],
                        skillOptions: host != nil && player.isBot ? skillOptions : [],
                        onSkill: { skill in host?.setBotSkill(player.id, skill) },
@@ -245,61 +254,20 @@ struct LobbyView: View {
         .buttonStyle(.pressable)
     }
 
-    @ViewBuilder
-    private var gameRow: some View {
-        if let game = session.selectedGame {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                GameSummaryRow(info: game.info, saucerSize: 56)
-                // One line normally; stacked at accessibility text sizes so labels never break.
-                let layout = dynamicTypeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xs))
-                    : AnyLayout(HStackLayout(spacing: AppTheme.Spacing.xs))
-                layout { gameButtons(game) }
-                    .labelStyle(.titleAndIcon)
-                    .lineLimit(1)
-            }
-            .padding(AppTheme.Spacing.s)
-            .cardSurface(radius: AppTheme.Radius.tile)
-            .id(game.id)
-            .transition(.opacity.combined(with: .offset(y: 8)))
-        } else if host != nil {
-            // The big button at the bottom is the one way to pick; this row just says where things stand.
-            emptyGame(text: "No game yet. Choose one below.", symbol: "square.grid.2x2")
-        } else {
-            emptyGame(text: "\(hostName) is choosing a game\u{2026}", symbol: "hourglass")
-        }
+    /// Where the lobby stands, for the hero card's status chip: shown to everyone, so the host and the people who
+    /// joined see the same "ready" moment.
+    private var readiness: LobbyReadiness {
+        if lobby.isGameInProgress { return .inProgress }
+        guard let game = session.selectedGame else { return .noGame }
+        if let host { return host.canStart ? .ready : .waiting(missing: missingPlayers(game.info)) }
+        // Clients can't see the host's full check; enough people in the room is what they can tell.
+        let missing = missingPlayers(game.info)
+        return missing > 0 ? .waiting(missing: missing) : .ready
     }
 
-    private func emptyGame(text: String, symbol: String) -> some View {
-        HStack(spacing: AppTheme.Spacing.s) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(AppTheme.Ink.secondary)
-                .symbolEffect(.pulse, options: .repeating, isActive: host == nil && !reduceMotion)
-                .frame(width: 56, height: 56)
-                .background(AppTheme.Surface.card.opacity(0.6), in: .circle)
-            Text(text)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.Ink.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .padding(AppTheme.Spacing.s)
-        .background(AppTheme.Surface.oat, in: .rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder
-    private func gameButtons(_ game: AnyGame) -> some View {
-        Button("How to play", systemImage: "questionmark.circle") { showingRules = true }
-            .buttonStyle(.capsuleSecondary)
-            .fixedSize(horizontal: true, vertical: false)
-        if host != nil {
-            Button("Change", systemImage: "arrow.left.arrow.right") { pickingGame = true }
-                .buttonStyle(.capsuleSecondary)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel(Text("Change game"))
-        }
+    /// People the chosen game still needs (players away from the last match don't count).
+    private func missingPlayers(_ info: GameInfo) -> Int {
+        max(0, info.minPlayers - (lobby.players.count - lobby.awayPlayers.count))
     }
 
     @ViewBuilder
@@ -376,12 +344,218 @@ private struct InviteHint: View {
     }
 }
 
+/// Where the lobby stands, as everyone sees it.
+enum LobbyReadiness: Equatable {
+    /// No game chosen yet.
+    case noGame
+    /// The chosen game needs `missing` more people (0: something else is in the way; the Start bar says what).
+    case waiting(missing: Int)
+    /// Everyone needed is here.
+    case ready
+    /// A round is on (a late joiner waits for the next one).
+    case inProgress
+}
+
+/// The top of the lobby: the chosen game's saucer set down on its wooden board (the "On FaceTime" badge in the
+/// board's corner on a call), the serif game title, who's here as seat pips with the empty seats still needed, and
+/// a status chip that turns sage with a check when the game can start. Someone who just joined sees "You joined
+/// Ava" above the title, so the first thing they read is that it worked. The host also gets How to play and Change.
+private struct LobbyHeroCard: View {
+    let game: GameInfo?
+    let isHost: Bool
+    let hostName: String
+    let isOnSharePlay: Bool
+    let players: [PlayerInfo]
+    let openSeats: Int
+    let readiness: LobbyReadiness
+    let onRules: () -> Void
+    let onChange: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            board
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                eyebrow
+                Text(title)
+                    .textRole(.displaySmall)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if let game {
+                    Text(game.tagline)
+                        .textRole(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, AppTheme.Spacing.xxs)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AppTheme.Spacing.s) {
+                    SeatPips(players: players, openSeats: openSeats)
+                    Spacer(minLength: 0)
+                    statusChip
+                }
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    SeatPips(players: players, openSeats: openSeats)
+                    statusChip
+                }
+            }
+            .padding(.horizontal, AppTheme.Spacing.xxs)
+            if game != nil {
+                // One line normally; stacked at accessibility text sizes so labels never break.
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: AppTheme.Spacing.xs))
+                    : AnyLayout(HStackLayout(spacing: AppTheme.Spacing.xs))
+                layout {
+                    Button("How to play", systemImage: "questionmark.circle", action: onRules)
+                        .buttonStyle(.capsuleSecondary)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if let onChange {
+                        Button("Change", systemImage: "arrow.left.arrow.right", action: onChange)
+                            .buttonStyle(.capsuleSecondary)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .accessibilityLabel(Text("Change game"))
+                    }
+                }
+                .labelStyle(.titleAndIcon)
+                .lineLimit(1)
+            }
+        }
+        .padding(AppTheme.Spacing.s)
+        .cardSurface()
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: game?.id)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: readiness)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: players)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// The board with the game's saucer set down on it (dropping in when the game changes), or an empty dashed
+    /// saucer while no game is chosen.
+    private var board: some View {
+        ZStack(alignment: .topLeading) {
+            Group {
+                if let game {
+                    SaucerTile(systemImage: game.symbol, tint: AppTheme.color(for: game), size: 76)
+                        .contactShadow(width: 76)
+                        .id(game.id)
+                        .transition(reduceMotion ? .opacity
+                                    : .asymmetric(insertion: .offset(y: -18).combined(with: .opacity),
+                                                  removal: .opacity))
+                } else {
+                    Image(systemName: isHost ? "square.grid.2x2" : "hourglass")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(AppTheme.Ink.tertiary)
+                        .symbolEffect(.pulse, options: .repeating, isActive: !isHost && !reduceMotion)
+                        .frame(width: 76, height: 76)
+                        .background(AppTheme.Surface.card.opacity(0.85), in: .circle)
+                        .overlay {
+                            Circle().strokeBorder(AppTheme.Ink.tertiary, style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                        }
+                        .transition(.opacity)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if isOnSharePlay {
+                SharePlayBadge()
+                    .padding(AppTheme.Spacing.xs)
+            }
+        }
+        .frame(height: 120)
+        .background { WoodBoard(seed: game?.boardSeed ?? 11) }
+    }
+
+    @ViewBuilder
+    private var eyebrow: some View {
+        if isHost {
+            Text(game == nil ? "Your game" : "Playing").textRole(.eyebrow)
+        } else {
+            Label {
+                Text("You joined \(hostName)").textRole(.eyebrow)
+            } icon: {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(AppTheme.Accent.sage)
+            }
+            .labelStyle(.titleAndIcon)
+        }
+    }
+
+    private var title: String {
+        if let game { return game.title }
+        return isHost ? "Choose a game" : "\(hostName) is choosing a game"
+    }
+
+    private var isReady: Bool { readiness == .ready }
+
+    private var statusChip: some View {
+        HStack(spacing: AppTheme.Spacing.xxs) {
+            Image(systemName: statusSymbol)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.pulse, options: .repeating, isActive: isWaiting && !reduceMotion)
+            Text(statusText)
+                .contentTransition(.opacity)
+        }
+        .textRole(.chip)
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .foregroundStyle(isReady ? AppTheme.Label.onSage : AppTheme.Ink.primary)
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .frame(minHeight: 32)
+        .background(isReady ? AppTheme.Accent.sage : AppTheme.Surface.oat, in: .capsule)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var isWaiting: Bool {
+        if case .waiting = readiness { return true }
+        return readiness == .noGame && !isHost
+    }
+
+    private var statusSymbol: String {
+        switch readiness {
+        case .noGame: return "square.grid.2x2"
+        case .waiting: return "hourglass"
+        case .ready: return "checkmark.circle.fill"
+        case .inProgress: return "play.circle.fill"
+        }
+    }
+
+    private var statusText: String {
+        switch readiness {
+        case .noGame: return isHost ? "Pick a game" : "Waiting for \(hostName)"
+        case let .waiting(missing):
+            if missing <= 0 { return "Not ready yet" }
+            return "Waiting for \(missing) more"
+        case .ready: return isHost ? "Ready to start" : "Ready to play"
+        case .inProgress: return "Round in progress"
+        }
+    }
+}
+
+/// On a call, under the players while seats are free: how the others get in, and the share for anyone on the call
+/// who doesn't have KTG yet (both phones need it).
+private struct CallInviteCard: View {
+    let waitingAlone: Bool
+
+    var body: some View {
+        InfoCard(systemImage: "shareplay", tint: AppTheme.Accent.sage,
+                 title: waitingAlone ? "Waiting for the others on the call" : "More people can join",
+                 message: "They tap Join at the top of FaceTime, or the SharePlay prompt. Each person needs KTG on their phone.") {
+            InviteShareButton(title: "Send KTG to someone")
+        }
+    }
+}
+
 /// One player in the lobby list. Computer players show "Computer"; the host gets a difficulty menu, everyone
 /// else sees the difficulty in the caption.
 private struct LobbyPlayerRow: View {
     let player: PlayerInfo
     let isHost: Bool
     let isMe: Bool
+    /// Dropped off and has a little while to come back: dimmed, with "Reconnecting" in the caption.
+    var isAway = false
     var skill: BotSkill?
     /// Non-empty for the host looking at a computer player: shows the difficulty menu.
     var skillOptions: [SkillOption] = []
@@ -394,6 +568,7 @@ private struct LobbyPlayerRow: View {
         HStack(spacing: AppTheme.Spacing.s) {
             PlayerAvatarView(player: player, size: 44)
                 .playerMark(colorIndex: player.colorIndex, avatarSize: 44)
+                .opacity(isAway ? 0.45 : 1)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: AppTheme.Spacing.xxs) {
                     Text(player.name)
@@ -437,6 +612,7 @@ private struct LobbyPlayerRow: View {
     /// "Host", "Computer · Hard", "Computer" (the host has the difficulty menu instead), with the colour name.
     private var caption: String? {
         var parts: [String] = []
+        if isAway { parts.append("Reconnecting") }
         if player.isBot {
             parts.append(skillOptions.isEmpty ? (skillLabel.map { "Computer \u{00B7} \($0)" } ?? "Computer") : "Computer")
         } else if isHost {

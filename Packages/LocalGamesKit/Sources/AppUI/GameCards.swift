@@ -42,7 +42,7 @@ struct GameCardView: View {
         }
         .padding(featured ? AppTheme.Spacing.s : AppTheme.Spacing.m)
         .padding(.bottom, 4)
-        .frame(maxWidth: .infinity, minHeight: featured ? 268 : 196, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: featured ? 296 : 196, alignment: .topLeading)
         .background(AppTheme.Surface.card, in: shape)
         // The game's colour as a 4 pt rim band along the bottom edge, clipped to the card's curve.
         .overlay(alignment: .bottom) {
@@ -64,17 +64,19 @@ struct GameCardView: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    /// The featured card's top: the saucer resting on an oat placemat, with the badges in its corner.
+    /// The featured card's top: the saucer set down on a wooden board (a toy on a real table), with a contact
+    /// shadow under it and the badges in the board's corner. The board's grain is seeded by the game, so each card
+    /// has its own board.
     private func placemat(tint: Color) -> some View {
         ZStack(alignment: .topTrailing) {
-            SaucerTile(systemImage: info.symbol, tint: tint, size: 72)
+            SaucerTile(systemImage: info.symbol, tint: tint, size: 84)
+                .contactShadow(width: 84)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             cornerBadges
                 .padding(AppTheme.Spacing.xs)
         }
-        .frame(height: 112)
-        .background(AppTheme.Surface.oat,
-                    in: .rect(cornerRadius: AppTheme.Radius.card - AppTheme.Spacing.s, style: .continuous))
+        .frame(height: 132)
+        .background { WoodBoard(seed: info.boardSeed) }
     }
 
     /// Computer-player and age badges, top-trailing.
@@ -204,7 +206,16 @@ struct GameDetailSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: AppTheme.Spacing.m) {
-                    SaucerTile(systemImage: info.symbol, tint: AppTheme.color(for: info), size: 112)
+                    // The same wooden board as the game's featured card, so the sheet reads as that card opened up.
+                    SaucerTile(systemImage: info.symbol, tint: AppTheme.color(for: info), size: 104)
+                        .contactShadow(width: 104)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 160)
+                        .background {
+                            WoodBoard(seed: info.boardSeed,
+                                      cornerRadius: AppTheme.Radius.card)
+                        }
+                        .elevation(.resting)
                         .padding(.top, AppTheme.Spacing.xs)
                     VStack(spacing: AppTheme.Spacing.xs) {
                         Text(info.title)

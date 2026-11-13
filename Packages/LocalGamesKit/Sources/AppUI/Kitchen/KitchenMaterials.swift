@@ -12,11 +12,28 @@ import UIKit
 ///     let line = ModelEntity(mesh: stripe, materials: [KitchenMaterial.chalk()])
 ///
 /// Worlds never use pure white or black: white is `KitchenPalette.chalk`, black is `KitchenPalette.rubber`.
+///
+/// Material richness follows the app-wide graphics tier (`GraphicsSettings.profile.materials`): `simple` on low
+/// phones (the old `lite` switch), physically based on standard ones, and physically based with generated normal
+/// and roughness detail (cloth weave, wood grain, plaster, stone, glaze ripple) on high ones. Without
+/// transparency (low tier) glass and translucent food render opaque.
 @MainActor
 public enum KitchenMaterial {
-    /// When true every recipe returns a `SimpleMaterial` of the same colour and roughness (no clearcoat, sheen or
-    /// textures). Set it before building a scene (the cache is keyed by it).
-    public static var lite = false
+    /// Forces a material quality for scenes built from now on (nil: follow the graphics tier). For testing.
+    public static var qualityOverride: GraphicsProfile.MaterialQuality?
+
+    /// The material quality in use: `qualityOverride`, else the graphics tier's.
+    public static var quality: GraphicsProfile.MaterialQuality {
+        qualityOverride ?? GraphicsSettings.profile.materials
+    }
+
+    /// True when recipes return `SimpleMaterial`s (no clearcoat, sheen or textures): the low graphics tier, or a
+    /// forced override. Kept for older call sites; setting it true forces simple materials and setting it false
+    /// returns to the tier's choice. Set it before building a scene (the cache is keyed by it).
+    public static var lite: Bool {
+        get { quality == .simple }
+        set { qualityOverride = newValue ? .simple : nil }
+    }
 
     /// Ceramic roughness. `KitchenLighting` raises it to 0.45 when the scene has no image-based light, so glaze
     /// highlights stay soft.
@@ -83,20 +100,53 @@ public enum KitchenMaterial {
     public static func wood(_ tone: WoodTone = .light, grain: Bool = false, grainRepeats: Float = 1) -> any RealityKit.Material {
         let texture = grain ? KitchenTextures.woodGrain(tone.colour) : nil
         return pbr("wood-\(tone.colour.rgb)-\(grain)-\(grainRepeats)", grain ? .white : tone.colour, roughness: 0.6,
-                   clearcoat: (0.2, 0.4), texture: texture, repeats: grainRepeats, liteColour: tone.colour)
+                   clearcoat: (0.2, 0.4), texture: texture, repeats: grainRepeats, liteColour: tone.colour,
+                   detail: .grain, roughnessDetail: 0.1)
     }
 
     /// Linen cloth: roughness 0.95, soft sheen, faint weave texture tiled `repeats` times.
     public static func linen(tint: HexColor = KitchenPalette.linen, repeats: Float = 1) -> any RealityKit.Material {
         pbr("linen-\(tint.rgb)-\(repeats)", .white, roughness: 0.95, sheen: 0.3,
-            texture: KitchenTextures.linenWeave(base: tint), repeats: repeats, liteColour: tint)
+            texture: KitchenTextures.linenWeave(base: tint), repeats: repeats, liteColour: tint, detail: .weave)
     }
 
     /// Gingham cloth: the check texture (one repeat = two cells) tiled `repeats` times, roughness 0.95, sheen.
     public static func gingham(check: HexColor = KitchenPalette.ginghamCheck, repeats: Float = 8) -> any RealityKit.Material {
         pbr("gingham-\(check.rgb)-\(repeats)", .white, roughness: 0.95, sheen: 0.3,
             texture: KitchenTextures.gingham(check: check), repeats: repeats,
-            liteColour: KitchenPalette.linen.mixed(with: check, amount: 0.25))
+            liteColour: KitchenPalette.linen.mixed(with: check, amount: 0.25), detail: .weave)
+    }
+
+    /// Painted plaster (the wall above a backsplash): roughness 0.9, soft low bumps on the high tier. `repeats`
+    /// tiles the bump detail (one repeat per metre or so reads well).
+    public static func plaster(tint: HexColor = KitchenPalette.plaster, repeats: Float = 1) -> any RealityKit.Material {
+        pbr("plaster-\(tint.rgb)-\(repeats)", tint, roughness: 0.9, repeats: repeats, detail: .plaster)
+    }
+
+    /// Satin painted wood (cabinet doors, shelves): roughness 0.45, clearcoat 0.3 / 0.35.
+    public static func paintedWood(tint: HexColor = KitchenPalette.cabinet) -> any RealityKit.Material {
+        pbr("painted-\(tint.rgb)", tint, roughness: 0.45, clearcoat: (0.3, 0.35), detail: .glaze)
+    }
+
+    /// Glazed brick-laid wall tiles (`KitchenTextures.wallTiles`) tiled `repeats` times: roughness 0.3,
+    /// clearcoat 0.7 / 0.08. One repeat is two tiles wide and four tall.
+    public static func wallTiles(tile: HexColor = KitchenPalette.ceramic, grout: HexColor = KitchenPalette.grout,
+                                 repeats: Float = 1) -> any RealityKit.Material {
+        pbr("wallTiles-\(tile.rgb)-\(grout.rgb)-\(repeats)", .white, roughness: 0.3, clearcoat: (0.7, 0.08),
+            texture: KitchenTextures.wallTiles(tile: tile, grout: grout), repeats: repeats, liteColour: tile, detail: .glaze)
+    }
+
+    /// Printed card (packet labels, recipe cards): `texture` at roughness 0.7, or flat `fallback` on the simple
+    /// quality or when the texture is missing. `key` names the texture in the cache.
+    public static func printed(_ texture: TextureResource?, fallback: HexColor, key: String) -> any RealityKit.Material {
+        pbr("printed-\(key)-\(texture == nil)", texture == nil ? fallback : .white, roughness: 0.7, texture: texture,
+            liteColour: fallback)
+    }
+
+    /// A pale flecked stone worktop tiled `repeats` times: roughness 0.5, a light clearcoat polish.
+    public static func stone(repeats: Float = 1) -> any RealityKit.Material {
+        pbr("stone-\(repeats)", .white, roughness: 0.5, clearcoat: (0.3, 0.25), texture: KitchenTextures.stone(),
+            repeats: repeats, liteColour: KitchenPalette.stone, detail: .stone, roughnessDetail: 0.08)
     }
 
     /// Polished steel (cutlery, pans): metallic, roughness 0.22. Looks best with image-based light.
@@ -140,10 +190,12 @@ public enum KitchenMaterial {
         return m
     }
 
-    /// The soft contact shadow under a moving piece: unlit, radial falloff in `KitchenPalette.contact` at
-    /// `strength` (0.22). Use with `KitchenProps.contactShadow(radius:)`.
-    public static func contactShadow(strength: Float = 0.22) -> any RealityKit.Material {
-        let key = "contact-\(strength)"
+    /// The soft contact shadow under a moving piece: unlit, a round warm-brown falloff (`KitchenPalette.contact`)
+    /// that is see-through everywhere, at `strength` (nil: the tier's `contactShadowOpacity`, about 0.26; stronger
+    /// on low phones, which have no cast shadows). Use with `KitchenProps.contactShadow(radius:)`.
+    public static func contactShadow(strength: Float? = nil) -> any RealityKit.Material {
+        let level = strength ?? GraphicsSettings.profile.contactShadowOpacity
+        let key = "contact-\(level)"
         if let hit = cache[key] { return hit }
         var m = UnlitMaterial()
         if let tex = KitchenTextures.contactFalloff() {
@@ -151,7 +203,7 @@ public enum KitchenMaterial {
         } else {
             m.color = .init(tint: KitchenPalette.contact.uiColor)
         }
-        m.blending = .transparent(opacity: .init(floatLiteral: strength))
+        m.blending = .transparent(opacity: .init(floatLiteral: level))
         cache[key] = m
         return m
     }
@@ -182,21 +234,27 @@ public enum KitchenMaterial {
 
     // MARK: Builder
 
+    /// The one material factory. `detail` adds the generated normal map (and, with `roughnessDetail` > 0, a
+    /// roughness map spreading that much either side of `roughness`) on the detailed quality only; the detail
+    /// tiles `repeats` times like the colour texture.
     private static func pbr(_ key: String, _ colour: HexColor, roughness: Float, metallic: Float = 0,
                             clearcoat: (Float, Float)? = nil, specular: Float? = nil, sheen: Float? = nil,
                             opacity: Float = 1, texture: TextureResource? = nil, repeats: Float = 1,
-                            liteColour: HexColor? = nil) -> any RealityKit.Material {
-        let fullKey = (lite ? "lite-" : "pbr-") + key
+                            liteColour: HexColor? = nil, detail: KitchenTextures.Detail? = nil,
+                            roughnessDetail: Float = 0) -> any RealityKit.Material {
+        let quality = self.quality
+        let seeThrough = GraphicsSettings.profile.transparency
+        let alpha = seeThrough ? opacity : 1
+        let fullKey = "q\(quality.rawValue)-\(seeThrough ? "t" : "o")-" + key
         if let hit = cache[fullKey] { return hit }
         let material: any RealityKit.Material
-        if lite {
-            material = SimpleMaterial(color: (liteColour ?? colour).uiColor(alpha: CGFloat(opacity)),
+        if quality == .simple {
+            material = SimpleMaterial(color: (liteColour ?? colour).uiColor(alpha: CGFloat(alpha)),
                                       roughness: .float(roughness), isMetallic: metallic > 0.5)
         } else {
             var m = PhysicallyBasedMaterial()
             if let texture {
                 m.baseColor = .init(tint: colour.uiColor, texture: KitchenTextures.repeating(texture))
-                m.textureCoordinateTransform = .init(scale: [repeats, repeats])
             } else {
                 m.baseColor = .init(tint: colour.uiColor)
             }
@@ -208,7 +266,20 @@ public enum KitchenMaterial {
             }
             if let specular { m.specular = .init(floatLiteral: specular) }
             if let sheen { m.sheen = .init(tint: UIColor(white: CGFloat(sheen), alpha: 1)) }
-            if opacity < 1 { m.blending = .transparent(opacity: .init(floatLiteral: opacity)) }
+            if alpha < 1 { m.blending = .transparent(opacity: .init(floatLiteral: alpha)) }
+            var tiles = texture != nil
+            if quality == .detailed, let detail {
+                if let normal = KitchenTextures.detailNormal(detail) {
+                    m.normal = .init(texture: KitchenTextures.repeating(normal))
+                    tiles = true
+                }
+                if roughnessDetail > 0,
+                   let map = KitchenTextures.detailRoughness(detail, base: roughness, spread: roughnessDetail) {
+                    m.roughness = .init(scale: 1, texture: KitchenTextures.repeating(map))
+                    tiles = true
+                }
+            }
+            if tiles { m.textureCoordinateTransform = .init(scale: [repeats, repeats]) }
             material = m
         }
         cache[fullKey] = material
