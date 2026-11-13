@@ -175,7 +175,8 @@ final class PartyBoardBoard3DTests: XCTestCase {
                 // The roller (with its name card) is always in the roll shot.
                 let roll = D.shot(phase: .roll, moverSpace: mover, path: [], forkFrom: nil, forkOptions: nil, overview: overview,
                                   in: viewport)
-                XCTAssertTrue(BoardCamera.fits(BoardShot.roll(mover: mover, ahead: 0), roll, in: viewport), "roll from \(mover)")
+                XCTAssertTrue(BoardCamera.fits(BoardShot.roll(mover: mover, ahead: 0, yaw: roll.yaw), roll, in: viewport),
+                              "roll from \(mover)")
                 // The landing: the tile with room for a crowd, and the hop that got it there.
                 let path = [mover, Board.space(mover).next[0]]
                 let event = D.shot(phase: .event, moverSpace: path[1], path: path, forkFrom: nil, forkOptions: nil,
@@ -229,27 +230,21 @@ final class PartyBoardBoard3DTests: XCTestCase {
         }
     }
 
-    /// The smallest supported phone (SE, 375 x 667) with the board's HUD: figures stay big enough to read in
-    /// every automatic shot (the base at least 22 points across; the close shot about 50).
+    /// The smallest supported phone (SE, 375 x 667) with the board's HUD: the roll keeps the mover readable (the
+    /// base at least 22 points across), the close shot about 50. (Every space and both phone sizes:
+    /// `PartyBoardCameraCompositionTests`.)
     func testShotsKeepPiecesReadableOnTheSmallestPhone() {
         let v = smallestPhone
         let overview = BoardCamera.overview(in: v)
         func baseWidth(_ pose: BoardCameraPose, at p: SIMD3<Double>) -> Double {
             let r = L.figureBaseRadius
-            guard let a = pose.project(p + SIMD3(-r, 0, 0), in: v), let b = pose.project(p + SIMD3(r, 0, 0), in: v) else { return 0 }
+            guard let a = pose.project(p - pose.right * r, in: v), let b = pose.project(p + pose.right * r, in: v) else { return 0 }
             return (b.x - a.x) / 2 * v.width
         }
         for mover in Board.spaces.map(\.id) {
             let roll = BoardCameraDirector.shot(phase: .roll, moverSpace: mover, path: [], forkFrom: nil, forkOptions: nil,
                                                 overview: overview, in: v)
             XCTAssertGreaterThanOrEqual(baseWidth(roll, at: L.position(of: mover)), 22, "roll on \(mover)")
-        }
-        for start in 0..<Board.loopCount {
-            var path = [start]
-            for _ in 0..<6 { path.append(Board.space(path[path.count - 1]).next[0]) }
-            let pose = BoardCameraDirector.moveShot(path: path, overview: overview, in: v)
-                ?? BoardCameraDirector.moveWindows(path: path, overview: overview, in: v)[0]
-            XCTAssertGreaterThanOrEqual(baseWidth(pose, at: L.position(of: start)), 22, "move from \(start)")
         }
         let close = BoardCamera.framing(BoardShot.event(mover: 3, path: []), in: v, overview: overview)
         XCTAssertEqual(close.distance, BoardCamera.followDistance, accuracy: 1e-6)
@@ -288,26 +283,51 @@ final class PartyBoardBoard3DTests: XCTestCase {
         XCTAssertEqual(q.angle, Double.pi / 12, accuracy: 1e-9)
     }
 
-    func testCameraSpringGlidesWithoutOvershootAtAnyFrameRate() {
-        let a = BoardCameraPose(target: SIMD3(0, 0, 0), distance: 80, elevation: 44)
-        let b = BoardCameraPose(target: SIMD3(30, 0, -20), distance: 200, elevation: 55)
+    func testCameraSpringSmoothsWithoutOvershootAtAnyFrameRate() {
+        let a = BoardCameraPose(target: SIMD3(0, 0, 0), distance: 80, elevation: 44, yaw: -20)
+        let b = BoardCameraPose(target: SIMD3(30, 0, -20), distance: 200, elevation: 55, yaw: 25)
         func run(hz: Double) -> [BoardCameraPose] {
             var spring = BoardCameraSpring()
             spring.reset(to: a)
-            return (0..<Int(hz * 2)).map { _ in spring.step(toward: b, dt: 1 / hz) }
+            return (0..<Int(hz)).map { _ in spring.step(toward: b, dt: 1 / hz) }
         }
         let sixty = run(hz: 60), oneTwenty = run(hz: 120)
         for pose in sixty + oneTwenty {
             XCTAssertLessThanOrEqual(pose.distance, b.distance + 1e-6, "no overshoot")
             XCTAssertLessThanOrEqual(pose.target.x, b.target.x + 1e-6)
+            XCTAssertLessThanOrEqual(pose.yaw, b.yaw + 1e-6)
         }
-        // Same place after one second whatever the frame rate, and settled after two.
-        XCTAssertEqual(sixty[59].distance, oneTwenty[119].distance, accuracy: 1e-6)
-        XCTAssertEqual(sixty.last?.distance ?? 0, b.distance, accuracy: 1)
-        XCTAssertLessThan(sixty[29].distance, b.distance - 10, "glides, does not jump")
+        // Same place after a tenth of a second whatever the frame rate, and settled after half a second.
+        XCTAssertEqual(sixty[5].distance, oneTwenty[11].distance, accuracy: 1e-6)
+        XCTAssertEqual(sixty[29].distance, b.distance, accuracy: 1)
+        XCTAssertEqual(sixty[29].yaw, b.yaw, accuracy: 0.5)
+        XCTAssertLessThan(sixty[0].distance, a.distance + (b.distance - a.distance) * 0.2, "smooths, does not jump")
+        // The yaw goes the short way round.
+        var wrap = BoardCameraSpring()
+        wrap.reset(to: BoardCameraPose(target: .zero, distance: 100, elevation: 45, yaw: 170))
+        let turned = wrap.step(toward: BoardCameraPose(target: .zero, distance: 100, elevation: 45, yaw: -170), dt: 0.05)
+        XCTAssertGreaterThan(turned.yaw, 170)
         // No pose yet: snaps.
         var fresh = BoardCameraSpring()
         XCTAssertEqual(fresh.step(toward: b, dt: 1 / 60), b)
+    }
+
+    func testAYawedCameraProjectsLikeTheUnturnedOneTurnedRoundTheTarget() {
+        // Turning the camera by yaw round its target is the same as turning the table the other way.
+        let v = portrait
+        let target = SIMD3<Double>(4, 1.5, -6)
+        let turned = BoardCameraPose(target: target, distance: 120, elevation: 48, yaw: 30)
+        let square = BoardCameraPose(target: target, distance: 120, elevation: 48, yaw: 0)
+        let r = -30 * Double.pi / 180
+        for p in [SIMD3<Double>(0, 0, 0), SIMD3(20, 3, 10), SIMD3(-15, 0, -25)] {
+            let d = p - target
+            let q = target + SIMD3(d.x * cos(r) + d.z * sin(r), d.y, -d.x * sin(r) + d.z * cos(r))
+            let a = turned.project(p, in: v), b = square.project(q, in: v)
+            XCTAssertEqual(a?.x ?? 9, b?.x ?? 8, accuracy: 1e-9)
+            XCTAssertEqual(a?.y ?? 9, b?.y ?? 8, accuracy: 1e-9)
+        }
+        XCTAssertEqual(BoardCamera.turn(from: 170, to: -170), 20, accuracy: 1e-9)
+        XCTAssertEqual(BoardCamera.turn(from: -30, to: 30), 60, accuracy: 1e-9)
     }
 
     func testPiecesSquashStretchAndSettle() {

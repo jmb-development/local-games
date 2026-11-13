@@ -222,14 +222,15 @@ struct BoardStatusRow: View {
     }
 }
 
-/// The whole-board button beside the action bar: shows the whole table, or goes back to following the action.
+/// The whole-board button beside the action bar: shows the whole table, or (once the player has zoomed or slid
+/// the table to look around) goes back to following the action.
 struct WholeBoardButton: View {
     let control: BoardCameraControl
 
     var body: some View {
-        let whole = control.zoomOverride.map { $0 > 0.95 } ?? false
+        let whole = control.isLookingAround
         Button {
-            control.zoomOverride = whole ? nil : 1
+            if whole { control.follow() } else { control.zoomOverride = 1 }
         } label: {
             Image(systemName: whole ? "scope" : "square.dashed")
                 .font(.system(size: 18, weight: .bold))
@@ -267,7 +268,8 @@ struct JarBadge: View {
 }
 
 /// Cues for pieces the camera does not show: each player's avatar on the edge of the free area, with a small
-/// pointer toward where their piece stands. Draws only; positions come from `BoardViewport.edgeCue`.
+/// pointer toward where their piece stands; and, at a roll shot that could not hold a full die roll, a chevron
+/// where the road ahead goes on. Draws only; positions come from `BoardViewport.edgeCue`.
 struct BoardCueLayer: View {
     let control: BoardCameraControl
     let players: [PlayerInfo]
@@ -277,6 +279,11 @@ struct BoardCueLayer: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
+            ForEach(control.pathCues) { item in
+                BoardPathCueMarker(angle: item.cue.angle)
+                    .position(x: item.cue.x, y: item.cue.y)
+                    .transition(.opacity)
+            }
             ForEach(control.cues) { item in
                 BoardCueMarker(player: partyPlayer(item.id, in: players), angle: item.cue.angle, isMe: item.id == me)
                     .position(x: item.cue.x, y: item.cue.y)
@@ -285,6 +292,7 @@ struct BoardCueLayer: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(reduceMotion ? nil : Animation.smooth(duration: 0.2), value: control.cues)
+        .animation(reduceMotion ? nil : Animation.smooth(duration: 0.2), value: control.pathCues)
         .accessibilityHidden(true)
     }
 }
@@ -311,6 +319,23 @@ struct BoardCueMarker: View {
                 .elevation(.contact)
         }
         .frame(width: 44, height: 44)
+    }
+}
+
+/// The road ahead goes on this way: a terracotta chevron on a cream disc, pointing along the path.
+struct BoardPathCueMarker: View {
+    /// Toward the space the road leads to, radians, screen axes (y down).
+    let angle: Double
+
+    var body: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 14, weight: .heavy))
+            .foregroundStyle(AppTheme.Accent.terracotta)
+            .rotationEffect(.radians(angle))
+            .frame(width: 30, height: 30)
+            .background(AppTheme.Surface.card, in: .circle)
+            .overlay { Circle().strokeBorder(AppTheme.Accent.terracotta, lineWidth: 2) }
+            .elevation(.contact)
     }
 }
 
