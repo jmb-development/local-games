@@ -32,20 +32,20 @@ public enum MinigameKind: String, Codable, Sendable, Hashable, CaseIterable {
 
     public var howTo: String {
         switch self {
-        case .crumbGrab: return "Steer with the stick and scoop up crumbs. Golden ones are worth 3. Bump rivals to make them drop one!"
-        case .plateShove: return "The plate is shrinking! Push rivals off the edge and tap Dash to ram. Last one on the plate wins."
-        case .peaDodge: return "Peas are rolling across the tablecloth. Dodge them! Three hits and you're out."
+        case .crumbGrab: return "Steer with the stick and pick up crumbs. Golden ones are worth 3. Bump a rival to make them drop one."
+        case .plateShove: return "The plate shrinks as you play. Push rivals off the edge and tap Dash to ram. Last one on the plate wins."
+        case .peaDodge: return "Peas roll across the tablecloth. Dodge them. Three hits and you're out."
         case .pancakeFlip: return "Three pans, three pancakes. Tap each pan when its pancake is perfectly golden."
-        case .eggTimer: return "Stop the timer exactly on the target. The numbers vanish after a moment, so count in your head!"
+        case .eggTimer: return "Stop the timer exactly on the target. The numbers vanish after a moment, so count in your head."
         case .iceCubeCurl: return "Tap to slide the ice cube when the power bar is just right. Stop nearest the mark. Two tries."
         case .sprinkleCount: return "Count the sprinkles of the asked color before the cupcake disappears, then tap the number."
         case .shoppingList: return "Memorize the shopping list, then tap every item on it. Two wrong picks and you're done."
         case .whiskRace: return "Tap as fast as you can to whisk the batter higher than everyone else."
-        case .bubbleGum: return "Hold to blow a bubble, let go before it pops. When it wobbles, it's close! Biggest bubble wins."
-        case .noodleTug: return "Two teams, one noodle! Tap as fast as you can to pull it your way. Drag the knot over your line to win."
+        case .bubbleGum: return "Hold to blow a bubble and let go before it pops. It wobbles when it is close. Biggest bubble wins."
+        case .noodleTug: return "Two teams, one noodle. Tap as fast as you can to pull it your way. Drag the knot over your line to win."
         case .cookieFlick: return "Pull back on the cookie and let go to flick it onto the plate. The middle scores most. Three cookies."
         case .icingTrace: return "Trace the dotted line with one finger to pipe the icing. Cover it all and stay neat. Two tries."
-        case .popcornPop: return "Tap the fluffy popcorn as it pops up. Leave the burnt kernels alone!"
+        case .popcornPop: return "Tap the popcorn as it pops up. Leave the burnt kernels alone."
         case .spiceRack: return "Watch the spice jars light up, then tap them in the same order. Each round adds one more jar."
         }
     }

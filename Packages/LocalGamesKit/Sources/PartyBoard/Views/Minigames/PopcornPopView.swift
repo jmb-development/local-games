@@ -3,9 +3,10 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Popcorn Pop: a hot pan with nine spots in a 3 × 3 grid. The public schedule says when and where each kernel
-/// pops; this phone shows it on its own clock. Fluffy popcorn is a big buttery puff, a burnt kernel is a dark
-/// puff of smoke. Tapping one sends its index with the time measured here, and it vanishes with a +1 or −1.
+/// Popcorn Pop: a cast-iron pan with nine spots in a 3 × 3 grid. The public schedule says when and where each
+/// kernel pops; this phone shows it on its own clock. Fluffy popcorn is a big buttery puff, a burnt kernel a dark
+/// puff of smoke (different symbols, not only colours). Tapping one sends its index with the time measured here,
+/// and it vanishes with a +1 or −1.
 struct PopcornPopView: View {
     let view: PopcornPop.View
     let mine: MiniPrivate?
@@ -23,10 +24,7 @@ struct PopcornPopView: View {
     var body: some View {
         let score = hits.isEmpty ? Int(mine?.value ?? 0) : good - bad
         VStack(spacing: 14) {
-            Text("Score \(score)")
-                .font(.system(size: 40, weight: .black))
-                .monospacedDigit()
-                .contentTransition(.numericText())
+            MiniScore(value: "\(score)", caption: "Score")
                 .animation(.snappy, value: score)
             DoneStrip(ids: view.players, done: [], players: players, me: me, labels: labels)
             TimelineView(.animation) { _ in
@@ -36,20 +34,29 @@ struct PopcornPopView: View {
                         cell(spot: spot, t: t)
                     }
                 }
-                .padding(14)
-                .background(
-                    RoundedRectangle(cornerRadius: 28)
-                        .fill(Color(white: 0.3).gradient)
-                )
-                .clipShape(.rect(cornerRadius: 28))
+                .padding(18)
+                .background {
+                    // A square cast-iron griddle, its rim catching a little warm light.
+                    RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
+                        .fill(MiniPalette.castIron.color)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: AppTheme.Radius.sheet, style: .continuous)
+                                .strokeBorder(MiniPalette.castIronRim.color, lineWidth: 5)
+                        }
+                        .elevation(.resting)
+                }
             }
             .frame(maxWidth: 420)
             .frame(maxHeight: .infinity)
             HStack(spacing: 18) {
-                Label("Tap", systemImage: "cloud.fill").foregroundStyle(Color(red: 0.95, green: 0.8, blue: 0.35))
-                Label("Leave", systemImage: "smoke.fill").foregroundStyle(Color(white: 0.35))
+                Label("Tap", systemImage: "cloud.fill")
+                Label("Leave", systemImage: "smoke.fill").foregroundStyle(AppTheme.Ink.secondary)
             }
-            .font(.headline.weight(.heavy))
+            .font(.headline.weight(.bold))
+            .foregroundStyle(AppTheme.Ink.primary)
+            .padding(.horizontal, AppTheme.Spacing.m)
+            .padding(.vertical, AppTheme.Spacing.xs)
+            .hudSolid()
         }
         .fontDesign(.rounded)
         .padding(16)
@@ -76,8 +83,8 @@ struct PopcornPopView: View {
         let recent = hits.first { view.pops.indices.contains($0.key) && view.pops[$0.key].spot == spot && t - $0.value < 0.5 }
         ZStack {
             Circle()
-                .fill(Color(white: 0.15))
-                .overlay { Circle().strokeBorder(.white.opacity(0.08), lineWidth: 2) }
+                .fill(MiniPalette.castIron.mixed(with: KitchenPalette.rubber, amount: 0.5).color)
+                .overlay { Circle().strokeBorder(MiniPalette.castIronRim.color.opacity(0.6), lineWidth: 2) }
             if let index, !tapped(index) {
                 let p = view.pops[index]
                 let age = t - p.at
@@ -85,17 +92,17 @@ struct PopcornPopView: View {
                 let fade = min(1, max(0, (p.at + p.life - t) / 0.15))
                 Image(systemName: p.burnt ? "smoke.fill" : "cloud.fill")
                     .font(.system(size: 46, weight: .bold))
-                    .foregroundStyle(p.burnt ? Color(white: 0.4) : Color(red: 1, green: 0.95, blue: 0.75))
-                    .shadow(color: p.burnt ? .black.opacity(0.5) : Color(red: 1, green: 0.8, blue: 0.3).opacity(0.8),
-                            radius: 8)
+                    .foregroundStyle(p.burnt ? MiniPalette.burnt.mixed(with: KitchenPalette.steel, amount: 0.35).color
+                                             : KitchenPalette.butter.mixed(with: KitchenPalette.chalk, amount: 0.55).color)
                     .scaleEffect(0.3 + 0.7 * grow)
                     .opacity(fade)
             }
             if let recent {
                 let burnt = view.pops[recent.key].burnt
                 Text(burnt ? "-1" : "+1")
-                    .font(.title.weight(.black))
-                    .foregroundStyle(burnt ? Color(paletteIndex: 0) : Color(paletteIndex: 3))
+                    .font(.title.weight(.heavy))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(burnt ? DesignTokens.Accent.tomato.dark.color : PartyColors.gold)
                     .offset(y: -CGFloat(t - recent.value) * 60)
                     .opacity(1 - (t - recent.value) / 0.5)
             }

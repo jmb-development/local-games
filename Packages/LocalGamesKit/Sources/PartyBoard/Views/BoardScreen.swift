@@ -4,11 +4,11 @@ import GameCore
 import AppUI
 
 /// The board phases' screen (roll, move, fork, standoff, event), portrait: the 3D table fills the whole screen,
-/// with the HUD floating at its edges. Top: everyone's spoons and crumbs in one compact strip, the round and
-/// what is happening, and (for a moment) what just happened on a space. Bottom: the action bar (roll, the two
-/// ways at a fork, the rivals at a standoff, or my recipe). Bottom-trailing: the Tip Jar and the whole-board
-/// button. The camera keeps the action in the free middle of the screen (`BoardViewport`), so no card ever
-/// covers the piece that is moving.
+/// with a solid HUD at its edges (glass washes out over the light kitchen). Top: everyone's spoons and crumbs in
+/// one compact strip, then one row with the round, what is happening and the Tip Jar, and (for a moment) what just
+/// happened on a space. Bottom: the action bar (roll, the two ways at a fork, the rivals at a standoff, or my
+/// recipe) with the whole-board button beside it. Nothing floats inside the middle: the camera frames the action in
+/// the free area between the two (`BoardViewport`), and pieces it cannot show get a cue on that area's edge.
 ///
 /// Portrait, not landscape: twelve of the fifteen minigames, the bake-offs and the results are upright, so an
 /// upright board keeps the phone still between turns and minigames on a call, and the tilted camera shows the
@@ -20,6 +20,7 @@ struct BoardStage: View {
     @State private var sceneFrame: CGRect = .zero
     @State private var topFrame: CGRect = .zero
     @State private var barFrame: CGRect = .zero
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let view = context.publicView
@@ -28,35 +29,44 @@ struct BoardStage: View {
                         input: BoardSceneInput(view: view, me: context.me, players: context.players),
                         viewport: viewport,
                         onTapSpace: { choose($0) })
-                .ignoresSafeArea()
+                // Measured before `ignoresSafeArea`: outside it the frame is the safe area only (223 pt shorter
+                // than the picture on a 393 x 852 phone), and the camera then frames for a screen that is not there.
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { sceneFrame = $0 }
+                .ignoresSafeArea()
+            // Same frame as the scene, so a cue's position (scene points) lands where the camera maths put it.
+            BoardCueLayer(control: scene.control, players: context.players, me: context.me)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
         }
         .overlay(alignment: .top) {
             VStack(spacing: AppTheme.Spacing.xs) {
                 BoardSeatStrip(seats: view.seats, players: context.players, turn: view.turn, me: context.me)
-                PartyHeader(view: view, players: context.players, me: context.me)
+                BoardStatusRow(view: view, players: context.players, me: context.me)
                 if let toast {
                     NoteToast(note: toast, mine: context.privateView.note, players: context.players, me: context.me)
-                        .padding(.horizontal, AppTheme.Spacing.gutter)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .padding(.horizontal, AppTheme.Spacing.s)
+                        .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
                         .id(toast.seq)
                 }
             }
             .padding(.top, AppTheme.Spacing.xxs)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { topFrame = $0 }
         }
-        .overlay(alignment: .bottomTrailing) {
-            BoardTools(jar: view.jar, control: scene.control)
-                .padding(.trailing, AppTheme.Spacing.s)
-                .padding(.bottom, AppTheme.Spacing.xs)
-        }
         .safeAreaBar(edge: .bottom) {
-            BoardActionBar(context: context)
-                .padding(.horizontal, AppTheme.Spacing.gutter)
-                .padding(.bottom, AppTheme.Spacing.xs)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
+            HStack(alignment: .bottom, spacing: AppTheme.Spacing.xs) {
+                BoardActionBar(context: context)
+                WholeBoardButton(control: scene.control)
+            }
+            .frame(maxWidth: 620)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.bottom, AppTheme.Spacing.xs)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: toast?.seq)
+        // The table runs under the navigation bar, so give the title a solid linen band (no glass over the light
+        // scene); otherwise board spaces pass behind the game's name and make it hard to read.
+        .toolbarBackground(AppTheme.Surface.base, for: .navigationBar)
+        .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: toast?.seq)
         .task(id: view.note?.seq) { await showToast() }
     }
 
@@ -86,7 +96,7 @@ struct BoardStage: View {
     }
 }
 
-/// Everyone's spoons and crumbs in one glass strip; the player whose turn it is sits on a butter highlight.
+/// Everyone's spoons and crumbs on one solid strip; the player whose turn it is sits on a butter highlight.
 /// Up to four players show their names; five or six show just the character, its mark and the scores.
 struct BoardSeatStrip: View {
     let seats: [PartyBoard.SeatView]
@@ -132,7 +142,7 @@ struct BoardSeatStrip: View {
                 .background {
                     if seat.id == turn {
                         RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
-                            .fill(AppTheme.Accent.butter.opacity(0.45))
+                            .fill(AppTheme.Accent.butter.opacity(0.55))
                     }
                 }
                 .accessibilityElement(children: .ignore)
@@ -141,35 +151,96 @@ struct BoardSeatStrip: View {
         }
         .fontDesign(.rounded)
         .padding(AppTheme.Spacing.xxs)
-        .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .padding(.horizontal, AppTheme.Spacing.s)
         .animation(.snappy, value: turn)
         .animation(.snappy, value: seats)
     }
 }
 
-/// The Tip Jar count and the whole-board button, stacked in the bottom-trailing corner.
-struct BoardTools: View {
-    let jar: Int
+/// One solid row under the strip: the round, what is happening (on a terracotta fill when it is about me), my
+/// clock while I decide, and the Tip Jar.
+struct BoardStatusRow: View {
+    let view: PartyBoard.PublicView
+    let players: [PlayerInfo]
+    let me: PlayerID
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        let mine = view.isMyMove(me)
+        let tint: Color? = mine ? AppTheme.Accent.terracotta : nil
+        let label = tint.map { Color.readableLabel(on: $0, in: environment) } ?? AppTheme.Ink.primary
+        HStack(spacing: AppTheme.Spacing.xs) {
+            VStack(spacing: 0) {
+                Text("Round").textRole(.eyebrow)
+                Text("\(view.round)/\(view.totalRounds)")
+                    .font(.subheadline.weight(.heavy))
+                    .fontDesign(.rounded)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .foregroundStyle(AppTheme.Ink.primary)
+            }
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .frame(minHeight: AppTheme.HUD.hitTarget)
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Round \(view.round) of \(view.totalRounds)"))
+
+            HStack(spacing: AppTheme.Spacing.xs) {
+                if let t = view.boardTurn {
+                    PlayerAvatarView(player: partyPlayer(t, in: players), size: 26)
+                        .transition(.scale.combined(with: .opacity))
+                        .id(t)
+                } else {
+                    Image(systemName: view.statusSymbol)
+                        .font(.subheadline.weight(.bold))
+                }
+                Text(view.statusLine(me: me, players: players))
+                    .font(.subheadline.weight(.bold))
+                    .fontDesign(.rounded)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .contentTransition(.opacity)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(label)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.vertical, AppTheme.Spacing.xxs)
+            .frame(maxWidth: .infinity, minHeight: AppTheme.HUD.hitTarget)
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous), tint: tint)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
+
+            if let s = view.secs, view.showsClock(me) {
+                SecondsChip(seconds: s)
+            }
+            JarBadge(crumbs: view.jar)
+        }
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .animation(.snappy, value: view.turn)
+        .animation(.snappy, value: mine)
+    }
+}
+
+/// The whole-board button beside the action bar: shows the whole table, or goes back to following the action.
+struct WholeBoardButton: View {
     let control: BoardCameraControl
 
     var body: some View {
         let whole = control.zoomOverride.map { $0 > 0.95 } ?? false
-        VStack(alignment: .trailing, spacing: AppTheme.Spacing.xs) {
-            JarBadge(crumbs: jar)
-            Button {
-                control.zoomOverride = whole ? nil : 1
-            } label: {
-                Image(systemName: whole ? "scope" : "square.dashed")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 44, height: 44)
-                    .hudGlass(in: Circle(), interactive: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(whole ? "Follow the piece" : "Show the whole board"))
+        Button {
+            control.zoomOverride = whole ? nil : 1
+        } label: {
+            Image(systemName: whole ? "scope" : "square.dashed")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(AppTheme.Ink.primary)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 48, height: 48)
+                .hudSolid(in: Circle())
+                .contentShape(.circle)
         }
+        .buttonStyle(.pressable)
+        .accessibilityLabel(Text(whole ? "Follow the piece" : "Show the whole board"))
     }
 }
 
@@ -178,15 +249,68 @@ struct JarBadge: View {
     let crumbs: Int
 
     var body: some View {
-        HUDPill {
+        HStack(spacing: AppTheme.Spacing.xxs) {
             Image(systemName: SpaceKind.tipJar.symbol)
                 .font(.caption.weight(.bold))
+                .foregroundStyle(AppTheme.Ink.secondary)
             Text("\(crumbs)")
                 .textRole(.chip)
                 .contentTransition(.numericText())
         }
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .frame(minHeight: AppTheme.HUD.hitTarget)
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Tip Jar: \(crumbs) crumbs"))
+    }
+}
+
+/// Cues for pieces the camera does not show: each player's avatar on the edge of the free area, with a small
+/// pointer toward where their piece stands. Draws only; positions come from `BoardViewport.edgeCue`.
+struct BoardCueLayer: View {
+    let control: BoardCameraControl
+    let players: [PlayerInfo]
+    let me: PlayerID
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            ForEach(control.cues) { item in
+                BoardCueMarker(player: partyPlayer(item.id, in: players), angle: item.cue.angle, isMe: item.id == me)
+                    .position(x: item.cue.x, y: item.cue.y)
+                    .transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(reduceMotion ? nil : Animation.smooth(duration: 0.2), value: control.cues)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One cue: the avatar on a cream disc ringed in the player's deep colour, and a pointer on the rim.
+struct BoardCueMarker: View {
+    let player: PlayerInfo
+    /// Toward the piece, radians, screen axes (y down).
+    let angle: Double
+    let isMe: Bool
+
+    var body: some View {
+        let deep = Color(buttonPaletteIndex: player.colorIndex)
+        ZStack {
+            Image(systemName: "arrowtriangle.right.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(deep)
+                .rotationEffect(.radians(angle))
+                .offset(x: cos(angle) * 25, y: sin(angle) * 25)
+            PlayerAvatarView(player: player, size: 32)
+                .padding(3)
+                .background(AppTheme.Surface.card, in: .circle)
+                .overlay { Circle().strokeBorder(deep, lineWidth: isMe ? 3 : 2) }
+                .elevation(.contact)
+        }
+        .frame(width: 44, height: 44)
     }
 }
 
@@ -220,6 +344,7 @@ struct NoteToast: View {
                 }
             }
             .frame(width: 34, height: 34)
+            .background(tint.opacity(0.14), in: .circle)
             .symbolEffect(.bounce, value: note.seq)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -244,7 +369,7 @@ struct NoteToast: View {
         .fontDesign(.rounded)
         .padding(AppTheme.Spacing.s)
         .frame(maxWidth: 520)
-        .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

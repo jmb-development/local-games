@@ -16,25 +16,20 @@ struct PlateShoveView: View {
     var body: some View {
         let mine = view.bodies.first { $0.id == me }
         let standing = view.bodies.filter { !$0.out }.count
-        ArenaStage(tint: Color(paletteIndex: 0), send: send, actionTitle: "Dash", actionSymbol: "bolt.fill",
+        ArenaStage(tint: myDeepColour(me, in: players), send: send, actionTitle: "Dash", actionSymbol: "bolt.fill",
                    onAction: dash, controlsDisabled: mine?.out ?? true) {
-            Text(mine?.out == true ? "You fell off! Watch the others" : "\(standing) still on the plate")
-                .font(.title3.weight(.heavy))
-                .fontDesign(.rounded)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .glassEffect(.regular, in: .capsule)
+            ArenaStatus {
+                Text(mine?.out == true ? "You fell off. Watch the others" : "\(standing) still on the plate")
+            }
         } arena: { side in
             let map = ArenaMapper(side: side, half: PlateShove.startRadius)
             let r = map.length(Double(view.radius) / 10)
             ZStack {
+                // Where the plate started: a faint chalk ring on the table.
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.3), style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
-                Circle()
-                    .fill(.white.gradient)
-                    .overlay { Circle().strokeBorder(Color(paletteIndex: 1).opacity(0.5), lineWidth: max(3, r * 0.06)) }
+                    .strokeBorder(AppTheme.Ink.tertiary.opacity(0.45), style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
+                CeramicPlate(rim: AppTheme.Accent.terracotta)
                     .frame(width: r * 2, height: r * 2)
-                    .shadow(color: .black.opacity(0.2), radius: 10, y: 6)
                     .animation(.linear(duration: 0.1), value: view.radius)
                 ForEach(view.bodies, id: \.id) { b in
                     ArenaPiece(player: partyPlayer(b.id, in: players),

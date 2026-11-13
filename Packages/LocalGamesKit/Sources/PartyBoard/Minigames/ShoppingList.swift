@@ -49,7 +49,7 @@ public struct ShoppingList: Minigame {
         guard (0..<Self.gridSize).contains(cell) else { throw GameError("Tap one of the items") }
         guard !isDone(player) else { throw GameError("You're done with this list") }
         guard !(picks[player] ?? []).contains(cell) else { throw GameError("You already picked that") }
-        guard elapsed >= Self.showFor - 0.5 else { throw GameError("Memorize the list first!") }
+        guard elapsed >= Self.showFor - 0.5 else { throw GameError("Wait until the list is hidden") }
         let shelfTime = MiniMath.hundredths(max(0, t - Self.showFor))
         picks[player, default: []].append(cell)
         if list.contains(grid[cell]) {

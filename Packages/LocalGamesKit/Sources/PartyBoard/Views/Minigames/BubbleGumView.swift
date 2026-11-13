@@ -28,10 +28,7 @@ struct BubbleGumView: View {
     var body: some View {
         let done = released != nil || (mine?.done ?? false)
         VStack(spacing: 16) {
-            Text(headline(done: done))
-                .font(.title2.weight(.heavy))
-                .multilineTextAlignment(.center)
-                .contentTransition(.opacity)
+            MiniHeadline(headline(done: done))
                 .animation(.snappy, value: headline(done: done))
             TimelineView(.animation) { timeline in
                 let hold = currentHold()
@@ -40,12 +37,14 @@ struct BubbleGumView: View {
                 let size = Self.size(hold: hold, blowing: pressedAt != nil || done)
                 ZStack {
                     Circle()
-                        .fill(Color(paletteIndex: 7).opacity(0.85).gradient)
+                        .fill(KitchenPalette.glazes[2].color.opacity(0.92))
+                        .overlay { Circle().strokeBorder(KitchenPalette.glazes[2].mixed(with: KitchenPalette.chocolate, amount: 0.3).color.opacity(0.6), lineWidth: 2) }
                         .overlay {
-                            Circle().fill(.white.opacity(0.35))
+                            Circle().fill(KitchenPalette.chalk.color.opacity(0.55))
                                 .frame(width: size * 0.2, height: size * 0.2)
                                 .offset(x: -size * 0.2, y: -size * 0.2)
                         }
+                        .elevation(.contact)
                         .frame(width: size, height: size)
                         .scaleEffect(x: 1 + jitter, y: 1 - jitter)
                         .animation(.spring(response: 0.18, dampingFraction: 0.55), value: pressedAt != nil)
@@ -58,24 +57,28 @@ struct BubbleGumView: View {
             HStack(spacing: 10) {
                 ForEach(view.bubbles, id: \.player) { b in
                     VStack(spacing: 2) {
-                        Circle().fill(Color(player: partyPlayer(b.player, in: players)).opacity(0.7))
+                        Circle().fill(KitchenPalette.glazes[2].color.opacity(0.85))
+                            .overlay {
+                                Circle().strokeBorder(Color(buttonPaletteIndex: partyPlayer(b.player, in: players).colorIndex),
+                                                      lineWidth: 2)
+                            }
                             .frame(width: 18 + CGFloat(b.hold) * 6, height: 18 + CGFloat(b.hold) * 6)
                         PlayerAvatarView(player: partyPlayer(b.player, in: players), size: 24)
                     }
                 }
             }
             .frame(minHeight: 60)
-            Circle()
-                .fill(Color(paletteIndex: 7).gradient)
-                .overlay {
+            MiniPad(fill: done ? AppTheme.Surface.oat : myDeepColour(me, in: players), pressed: pressedAt != nil,
+                    cornerRadius: 60) {
+                VStack(spacing: 2) {
                     Image(systemName: done ? "checkmark" : "hand.point.up.fill")
-                        .font(.system(size: 40, weight: .black))
-                        .foregroundStyle(.white)
+                        .font(.system(size: 36, weight: .heavy))
+                    Text(done ? "Banked" : "Hold").font(.headline.weight(.bold))
                 }
+                .fontDesign(.rounded)
+            }
                 .frame(width: 120, height: 120)
-                .scaleEffect(pressedAt != nil ? 0.88 : 1)
-                .animation(.spring(response: 0.15, dampingFraction: 0.6), value: pressedAt != nil)
-                .opacity(done ? 0.5 : 1)
+                .opacity(done ? 0.7 : 1)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { _ in
@@ -97,9 +100,9 @@ struct BubbleGumView: View {
     }
 
     private func headline(done: Bool) -> String {
-        if done { return "Bubble banked! Fingers crossed" }
-        if pressedAt != nil { return "Let go before it pops!" }
-        if slipped { return "Too quick! Press and hold to blow" }
+        if done { return "Bubble banked" }
+        if pressedAt != nil { return "Let go before it pops" }
+        if slipped { return "Too quick. Press and hold to blow" }
         return "Press and hold to blow"
     }
 

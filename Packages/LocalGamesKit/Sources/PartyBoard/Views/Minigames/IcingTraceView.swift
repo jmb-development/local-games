@@ -23,19 +23,16 @@ struct IcingTraceView: View {
     var body: some View {
         let used = max(piped.count, mine?.picks.count ?? 0)
         let left = IcingTrace.tries - used
-        let tint = Color(player: partyPlayer(me, in: players))
+        let tint = Color(buttonPaletteIndex: partyPlayer(me, in: players).colorIndex)
         VStack(spacing: 14) {
-            Text(headline(left: left))
-                .font(.title3.weight(.heavy))
-                .multilineTextAlignment(.center)
-                .contentTransition(.opacity)
+            MiniHeadline(headline(left: left))
             DoneStrip(ids: view.players, done: doneSet, players: players, me: me, labels: labels)
             cake(tint: tint, left: left)
                 .aspectRatio(1, contentMode: .fit)
                 .frame(maxWidth: 420, maxHeight: .infinity)
             Text(hint ?? (left > 0 ? "Try \(used + 1) of \(IcingTrace.tries)" : "Your best try counts"))
                 .font(.headline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(AppTheme.Ink.secondary)
         }
         .fontDesign(.rounded)
         .padding(16)
@@ -45,9 +42,9 @@ struct IcingTraceView: View {
 
     private func headline(left: Int) -> String {
         if let best = mine?.value {
-            return left > 0 ? "\(Int(best.rounded()))% neat! Beat it?" : "Best: \(Int(best.rounded()))% neat"
+            return left > 0 ? "\(Int(best.rounded()))% neat. Beat it?" : "Best: \(Int(best.rounded()))% neat"
         }
-        return piped.isEmpty ? "Trace the dotted line" : "Piping..."
+        return piped.isEmpty ? "Trace the dotted line" : "Piping\u{2026}"
     }
 
     private var doneSet: Set<PlayerID> {
@@ -74,18 +71,23 @@ struct IcingTraceView: View {
                     return p
                 }
                 let rect = CGRect(x: 0, y: 0, width: side, height: side)
-                ctx.fill(Path(ellipseIn: rect), with: .color(Color(red: 0.55, green: 0.35, blue: 0.2)))
-                ctx.fill(Path(ellipseIn: rect.insetBy(dx: side * 0.03, dy: side * 0.03)),
-                         with: .color(Color(red: 1.0, green: 0.86, blue: 0.9)))
-                // The line to follow.
-                ctx.stroke(path(line), with: .color(.black.opacity(0.08)),
+                // The cake on its stand: a warm shadow, the sponge's edge, then smooth pink icing.
+                ctx.toyFill(Path(ellipseIn: rect.insetBy(dx: 2, dy: 2)), colour: KitchenPalette.crust.color,
+                            deep: KitchenPalette.syrup.color, lift: 2)
+                ctx.fill(Path(ellipseIn: rect.insetBy(dx: side * 0.035, dy: side * 0.035)),
+                         with: .color(MiniPalette.icing.color))
+                ctx.fill(Path(ellipseIn: CGRect(x: side * 0.2, y: side * 0.08, width: side * 0.45, height: side * 0.16)),
+                         with: .color(KitchenPalette.chalk.color.opacity(0.25)))
+                // The line to follow: a soft band (how neat counts) and the dotted guide.
+                ctx.stroke(path(line), with: .color(AppTheme.Shadow.warm.opacity(0.08)),
                            style: StrokeStyle(lineWidth: side * IcingTrace.neatTolerance * 2, lineCap: .round, lineJoin: .round))
-                ctx.stroke(path(line), with: .color(Color(paletteIndex: 4).opacity(0.75)),
+                ctx.stroke(path(line), with: .color(KitchenPalette.chocolate.color.opacity(0.6)),
                            style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round, dash: [3, 9]))
                 if let first = line.first {
                     let p = pt(first)
-                    ctx.fill(Path(ellipseIn: CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18)),
-                             with: .color(Color(paletteIndex: 2)))
+                    let dot = Path(ellipseIn: CGRect(x: p.x - 10, y: p.y - 10, width: 20, height: 20))
+                    ctx.fill(dot, with: .color(AppTheme.Accent.sage))
+                    ctx.stroke(dot, with: .color(KitchenPalette.chalk.color), lineWidth: 2.5)
                 }
                 // My icing: earlier tries faded, the current stroke bright.
                 for (i, s) in piped.enumerated() {
@@ -95,7 +97,7 @@ struct IcingTraceView: View {
                 if !stroke.isEmpty {
                     ctx.stroke(path(stroke), with: .color(tint),
                                style: StrokeStyle(lineWidth: 12, lineCap: .round, lineJoin: .round))
-                    ctx.stroke(path(stroke), with: .color(.white.opacity(0.6)),
+                    ctx.stroke(path(stroke), with: .color(KitchenPalette.chalk.color.opacity(0.6)),
                                style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                 }
             }

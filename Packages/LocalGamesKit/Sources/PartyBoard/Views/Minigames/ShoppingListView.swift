@@ -42,26 +42,45 @@ struct ShoppingListView: View {
         return out
     }
 
+    /// A notepad sheet: cream paper with faint ruled lines and a terracotta margin, lifted off the table.
     private var notepad: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             Label("Shopping list", systemImage: "list.bullet.clipboard.fill")
-                .font(.title2.weight(.black))
+                .font(.title2.weight(.bold))
+                .padding(.bottom, AppTheme.Spacing.s)
             ForEach(view.list, id: \.self) { item in
                 HStack(spacing: 12) {
                     Image(systemName: view.label(item).symbol)
                         .font(.title2.weight(.bold))
+                        .foregroundStyle(AppTheme.Accent.terracotta)
                         .frame(width: 40)
                     Text(view.label(item).name)
                         .font(.title2.weight(.semibold))
+                    Spacer(minLength: 0)
+                }
+                .frame(minHeight: 48)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(AppTheme.Line.hairline).frame(height: 1)
                 }
             }
         }
-        .padding(24)
+        .fontDesign(.rounded)
+        .foregroundStyle(AppTheme.Ink.primary)
+        .padding(.vertical, 24)
+        .padding(.leading, 34)
+        .padding(.trailing, 24)
         .frame(maxWidth: 380, alignment: .leading)
-        .background(Color(red: 1, green: 0.98, blue: 0.85), in: .rect(cornerRadius: 18))
-        .foregroundStyle(.black.opacity(0.8))
-        .shadow(color: .black.opacity(0.2), radius: 10, y: 6)
-        .transition(.scale.combined(with: .opacity))
+        .background(AppTheme.Surface.raised, in: .rect(cornerRadius: AppTheme.Radius.small))
+        .overlay(alignment: .leading) {
+            Rectangle().fill(AppTheme.Accent.terracotta.opacity(0.45)).frame(width: 2).padding(.leading, 22)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
+                .strokeBorder(AppTheme.Line.hairline, lineWidth: AppTheme.Stroke.hairline)
+        }
+        .elevation(.lifted)
+        .rotationEffect(.degrees(-1.5))
+        .transition(.scale(scale: 0.92).combined(with: .opacity))
     }
 
     private var shelfGrid: some View {
@@ -69,8 +88,7 @@ struct ShoppingListView: View {
         let done = mine?.done ?? false
         let found = picks.filter { view.list.contains(view.grid[$0]) }.count
         return VStack(spacing: 14) {
-            Text(done ? "Done! \(found) found" : "Tap everything on the list")
-                .font(.title2.weight(.heavy))
+            MiniHeadline(done ? "Done: \(found) found" : "Tap everything on the list")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                 ForEach(view.grid.indices, id: \.self) { cell in
                     let item = view.grid[cell]
@@ -83,24 +101,29 @@ struct ShoppingListView: View {
                     } label: {
                         VStack(spacing: 6) {
                             Image(systemName: view.label(item).symbol)
-                                .font(.system(size: 34, weight: .bold))
+                                .font(.system(size: 32, weight: .bold))
                             Text(view.label(item).name)
                                 .font(.caption.weight(.bold))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
                         }
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .fontDesign(.rounded)
                         .frame(maxWidth: .infinity, minHeight: 96)
+                        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous),
+                                  tint: isPicked ? AppTheme.Surface.oat : nil)
                         .overlay(alignment: .topTrailing) {
                             if isPicked {
                                 Image(systemName: right ? "checkmark.circle.fill" : "xmark.circle.fill")
                                     .font(.title2)
-                                    .foregroundStyle(.white, Color(paletteIndex: right ? 2 : 0))
+                                    .foregroundStyle(KitchenPalette.chalk.color, right ? AppTheme.Accent.sage : AppTheme.Accent.tomato)
                                     .padding(6)
                                     .transition(.scale)
                             }
                         }
+                        .contentShape(.rect(cornerRadius: AppTheme.Radius.tile))
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.pressable)
                     .disabled(isPicked || done)
                     .accessibilityLabel(Text(view.label(item).name))
                 }

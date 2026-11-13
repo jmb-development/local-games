@@ -94,7 +94,8 @@ struct PartyBoardView: View {
 
 }
 
-/// Round counter, what's happening, and the countdown.
+/// Round counter, what's happening, and the countdown (the minigame, bake-off and awards screens; the board has
+/// its own solid `BoardStatusRow`).
 struct PartyHeader: View {
     let view: PartyBoard.PublicView
     let players: [PlayerInfo]
@@ -105,107 +106,116 @@ struct PartyHeader: View {
             Text("Round \(view.round)/\(view.totalRounds)")
                 .font(.subheadline.weight(.heavy))
                 .monospacedDigit()
+                .foregroundStyle(AppTheme.Ink.primary)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .glassEffect(.regular, in: .capsule)
+                .hudSolid()
             HStack(spacing: 6) {
-                if let t = turnPlayer {
+                if let t = view.boardTurn {
                     PlayerAvatarView(player: partyPlayer(t, in: players), size: 30, isHighlighted: t == me)
                         .transition(.scale.combined(with: .opacity))
                         .id(t)
                 }
-                TurnBanner(text: status, isMyTurn: isMine, tint: AppTheme.Accent.terracotta, systemImage: symbol)
+                TurnBanner(text: view.statusLine(me: me, players: players), isMyTurn: view.isMyMove(me),
+                           tint: AppTheme.Accent.terracotta, systemImage: view.statusSymbol)
             }
             .frame(maxWidth: .infinity)
-            .animation(.snappy, value: turnPlayer)
-            if let s = view.secs, showsTimer {
+            .animation(.snappy, value: view.boardTurn)
+            if let s = view.secs, view.showsClock(me) {
                 SecondsChip(seconds: s)
             }
         }
         .fontDesign(.rounded)
         .padding(.horizontal, 12)
     }
+}
 
-    private var isMine: Bool {
-        switch view.phase {
-        case .roll, .fork, .duel: return view.turn == me
+/// The status lines the headers show, phrased for one phone.
+extension PartyBoard.PublicView {
+    /// Whether this phone has a decision to make now.
+    func isMyMove(_ me: PlayerID) -> Bool {
+        switch phase {
+        case .roll, .fork, .duel: return turn == me
         case .bakeOff: return true
         default: return false
         }
     }
 
-    private var showsTimer: Bool {
-        switch view.phase {
-        case .roll, .fork, .duel: return view.turn == me
+    /// Whether the countdown shows (only while it is ticking for me, or for everyone in a timed game).
+    func showsClock(_ me: PlayerID) -> Bool {
+        switch phase {
+        case .roll, .fork, .duel: return turn == me
         case .bakeOff, .miniPlay: return true
         default: return false
         }
     }
 
-    /// Whose character the banner shows: the player taking a board turn.
-    private var turnPlayer: PlayerID? {
-        switch view.phase {
-        case .roll, .moving, .fork, .duel, .event: return view.turn
+    /// Whose character the status shows: the player taking a board turn.
+    var boardTurn: PlayerID? {
+        switch phase {
+        case .roll, .moving, .fork, .duel, .event: return turn
         default: return nil
         }
     }
 
-    private var turnName: String {
-        guard let t = view.turn else { return "" }
-        return t == me ? "You" : partyPlayer(t, in: players).name
-    }
-
-    private var status: String {
-        switch view.phase {
-        case .roll: return view.turn == me ? "Your turn: roll the die!" : "\(turnName) is rolling"
-        case .moving: return view.turn == me ? "You are moving" : "\(turnName) is moving"
-        case .fork: return view.turn == me ? "Pick a path!" : "\(turnName) is picking a path"
-        case .duel: return view.turn == me ? "Pick a rival!" : "\(turnName) is picking a rival"
+    func statusLine(me: PlayerID, players: [PlayerInfo]) -> String {
+        let name: String = {
+            guard let t = turn else { return "" }
+            return t == me ? "You" : partyPlayer(t, in: players).name
+        }()
+        switch phase {
+        case .roll: return turn == me ? "Your turn: roll the die" : "\(name) is rolling"
+        case .moving: return turn == me ? "You are moving" : "\(name) is moving"
+        case .fork: return turn == me ? "Pick a path" : "\(name) is picking a path"
+        case .duel: return turn == me ? "Pick a rival" : "\(name) is picking a rival"
         case .event:
-            return view.note?.phrased(for: me) { id in players.first { $0.id == id }?.name }.title ?? "…"
-        case .miniIntro: return "Minigame time!"
-        case .miniPlay: return view.mini?.kind.title ?? "Go!"
+            return note?.phrased(for: me) { id in players.first { $0.id == id }?.name }.title ?? ""
+        case .miniIntro: return "Minigame"
+        case .miniPlay: return mini?.kind.title ?? "Play"
         case .miniResults: return "Minigame results"
-        case .bakeOff: return view.bake?.isGrand == true ? "Grand Bake-off!" : "Bake-off!"
+        case .bakeOff: return bake?.isGrand == true ? "Grand Bake-off" : "Bake-off"
         case .bakeResults: return "Bake-off results"
         case .awards: return "Awards"
         case .finished: return "Game over"
         }
     }
 
-    private var symbol: String {
-        switch view.phase {
+    var statusSymbol: String {
+        switch phase {
         case .roll, .moving: return "dice.fill"
         case .fork: return "arrow.triangle.branch"
         case .duel: return SpaceKind.duel.symbol
-        case .event: return view.note?.symbol ?? "sparkles"
-        case .miniIntro, .miniPlay, .miniResults: return view.mini?.kind.symbol ?? "gamecontroller.fill"
+        case .event: return note?.symbol ?? "sparkles"
+        case .miniIntro, .miniPlay, .miniResults: return mini?.kind.symbol ?? "gamecontroller.fill"
         case .bakeOff, .bakeResults: return "birthday.cake.fill"
         case .awards, .finished: return "trophy.fill"
         }
     }
 }
 
-/// A warm wash behind everything; minigames tint it with their colour.
+/// The table behind everything: the warm kitchen base with, for a minigame, the faintest wash of its colour at
+/// the top (players own the saturated colours, so a game's colour never floods the screen).
 struct PartyBackdrop: View {
     let phase: PartyBoard.Phase
     let kind: MinigameKind?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let strength = colorScheme == .dark ? 0.34 : 0.24
+        let strength = colorScheme == .dark ? 0.16 : 0.10
         let tint: Color = {
             switch phase {
             case .miniIntro, .miniPlay, .miniResults: return Color(paletteIndex: kind?.paletteIndex ?? 5)
-            case .bakeOff, .bakeResults: return Color(paletteIndex: 7)
+            case .bakeOff, .bakeResults: return AppTheme.Accent.terracotta
             case .awards, .finished: return PartyColors.gold
             default: return KitchenPalette.wall.color
             }
         }()
-        LinearGradient(colors: [tint.opacity(strength), tint.opacity(strength * 0.4)], startPoint: .top,
-                       endPoint: .bottom)
-            .ignoresSafeArea()
-            .animation(.easeInOut(duration: 0.5), value: tint)
+        ZStack {
+            AppTheme.Surface.base
+            LinearGradient(colors: [tint.opacity(strength), tint.opacity(0)], startPoint: .top, endPoint: .center)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.5), value: tint)
     }
 }
 #endif

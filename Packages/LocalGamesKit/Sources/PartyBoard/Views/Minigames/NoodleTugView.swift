@@ -23,9 +23,12 @@ struct NoodleTugView: View {
         let tint = Color(paletteIndex: NoodleTug.teamColors[myTeam])
         let knot = view.knot(me: me, mine: taps)
         VStack(spacing: 14) {
-            Text("You're on Team \(NoodleTug.teamNames[myTeam])")
-                .font(.title3.weight(.heavy))
-                .foregroundStyle(tint)
+            Label("You're on Team \(NoodleTug.teamNames[myTeam])", systemImage: "person.2.fill")
+                .font(.title3.weight(.bold))
+                .foregroundStyle(Color.readableLabel(onButtonPaletteIndex: NoodleTug.teamColors[myTeam]))
+                .padding(.horizontal, AppTheme.Spacing.m)
+                .padding(.vertical, AppTheme.Spacing.xs)
+                .hudSolid(tint: Color(buttonPaletteIndex: NoodleTug.teamColors[myTeam]))
             HStack(alignment: .top) {
                 teamColumn(0)
                 Spacer(minLength: 8)
@@ -33,9 +36,9 @@ struct NoodleTugView: View {
             }
             noodle(knot: knot)
                 .frame(height: 90)
-            Text(knot > 0.6 ? "Tomato is winning!" : (knot < -0.6 ? "Blueberry is winning!" : "Pull!"))
-                .font(.headline.weight(.heavy))
-                .foregroundStyle(.secondary)
+            Text(knot > 0.6 ? "Tomato is winning" : (knot < -0.6 ? "Blueberry is winning" : "Pull"))
+                .font(.headline.weight(.bold))
+                .foregroundStyle(AppTheme.Ink.secondary)
                 .contentTransition(.opacity)
             pad(tint: tint)
         }
@@ -46,12 +49,12 @@ struct NoodleTugView: View {
     }
 
     private func teamColumn(_ team: Int) -> some View {
-        let tint = Color(paletteIndex: NoodleTug.teamColors[team])
+        let tint = Color(buttonPaletteIndex: NoodleTug.teamColors[team])
         let members = team < view.teams.count ? view.teams[team] : []
         return VStack(alignment: team == 0 ? .leading : .trailing, spacing: 6) {
             Text(NoodleTug.teamNames[team].uppercased())
-                .font(.caption.weight(.black))
-                .tracking(1.5)
+                .font(.caption.weight(.bold))
+                .tracking(1.2)
                 .foregroundStyle(tint)
             ForEach(members, id: \.self) { id in
                 HStack(spacing: 6) {
@@ -61,8 +64,13 @@ struct NoodleTugView: View {
                 }
             }
         }
+        .foregroundStyle(AppTheme.Ink.primary)
         .padding(10)
-        .glassEffect(Glass.regular.tint(tint.opacity(0.25)), in: .rect(cornerRadius: 16))
+        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .overlay(alignment: team == 0 ? .leading : .trailing) {
+            // The team's colour as a band on its outer edge (with the name, so colour is not the only cue).
+            Capsule().fill(tint).frame(width: 4).padding(.vertical, 10)
+        }
     }
 
     private func count(_ id: PlayerID) -> some View {
@@ -79,12 +87,10 @@ struct NoodleTugView: View {
             let reach = w * 0.34
             let shift = -CGFloat(knot) * reach
             ZStack {
-                RoundedRectangle(cornerRadius: 18)
-                    .fill(LinearGradient(colors: [PartyColors.tableLight, PartyColors.tableDark],
-                                         startPoint: .top, endPoint: .bottom))
+                WoodSurface(cornerRadius: AppTheme.Radius.tile)
                 ForEach(0..<2, id: \.self) { team in
                     Capsule()
-                        .fill(Color(paletteIndex: NoodleTug.teamColors[team]))
+                        .fill(Color(buttonPaletteIndex: NoodleTug.teamColors[team]))
                         .frame(width: 5, height: h * 0.8)
                         .position(x: w / 2 + (team == 0 ? -reach : reach), y: h / 2)
                 }
@@ -96,13 +102,14 @@ struct NoodleTugView: View {
                         if i == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
                     }
                 }
-                .stroke(Color(red: 0.98, green: 0.86, blue: 0.45), style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                .stroke(KitchenPalette.butter.color, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                .shadow(color: AppTheme.Shadow.warm.opacity(0.25), radius: 2, y: 2)
                 .offset(x: shift)
                 Circle()
-                    .fill(.white)
-                    .overlay { Circle().strokeBorder(Color(paletteIndex: 0), lineWidth: 5) }
+                    .fill(KitchenPalette.chalk.color)
+                    .overlay { Circle().strokeBorder(AppTheme.Ink.primary, lineWidth: 4) }
                     .frame(width: 30, height: 30)
-                    .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+                    .elevation(.contact)
                     .position(x: w / 2 + shift, y: h / 2)
             }
             .clipShape(.rect(cornerRadius: 18))
@@ -112,18 +119,15 @@ struct NoodleTugView: View {
     }
 
     private func pad(tint: Color) -> some View {
-        RoundedRectangle(cornerRadius: 32, style: .continuous)
-            .fill(tint.gradient)
-            .overlay {
-                VStack(spacing: 6) {
-                    Image(systemName: "hand.tap.fill")
-                        .font(.system(size: 54, weight: .bold))
-                    Text("TAP TO PULL")
-                        .font(.title2.weight(.black))
-                }
-                .foregroundStyle(.white)
+        MiniPad(fill: Color(buttonPaletteIndex: NoodleTug.teamColors[view.team(of: me) ?? 0]), pressed: !touches.isEmpty) {
+            VStack(spacing: 6) {
+                Image(systemName: "hand.tap.fill")
+                    .font(.system(size: 50, weight: .bold))
+                Text("Tap to pull")
+                    .font(.title2.weight(.bold))
             }
-            .scaleEffect(touches.isEmpty ? 1 : 0.96)
+            .fontDesign(.rounded)
+        }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)
             .gesture(

@@ -3,7 +3,8 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Crumb Grab: a dinner plate seen from above, crumbs (golden ones sparkle), everyone's character, my score.
+/// Crumb Grab: a ceramic dinner plate seen from above on a wooden table, crumbs (golden ones are butter yellow
+/// with a sparkle), everyone's character, my score.
 struct CrumbGrabView: View {
     let view: CrumbGrab.View
     let players: [PlayerInfo]
@@ -12,27 +13,28 @@ struct CrumbGrabView: View {
 
     var body: some View {
         let myPoints = view.bodies.first { $0.id == me }?.points ?? 0
-        ArenaStage(tint: PartyColors.gold, send: send) {
-            Label("\(myPoints) crumbs", systemImage: "basket.fill")
-                .font(.title2.weight(.heavy))
-                .fontDesign(.rounded)
-                .contentTransition(.numericText())
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .glassEffect(.regular, in: .capsule)
+        ArenaStage(tint: myDeepColour(me, in: players), send: send) {
+            ArenaStatus {
+                Image(systemName: "basket.fill").foregroundStyle(AppTheme.Ink.secondary)
+                Text("\(myPoints) crumbs")
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
         } arena: { side in
             let map = ArenaMapper(side: side, half: CrumbGrab.plateRadius)
             ZStack {
-                Circle().fill(.white)
-                    .overlay { Circle().strokeBorder(Color(white: 0.85), lineWidth: side * 0.04).padding(side * 0.04) }
-                    .shadow(color: .black.opacity(0.2), radius: 10, y: 6)
+                CeramicPlate()
                 ForEach(view.crumbs, id: \.id) { crumb in
                     Circle()
-                        .fill(crumb.gold ? PartyColors.gold.gradient : PartyColors.crumb.gradient)
+                        .fill(crumb.gold ? PartyColors.gold : PartyColors.crumb)
+                        .overlay {
+                            Circle().strokeBorder(crumb.gold ? KitchenPalette.syrup.color : KitchenPalette.woodDark.color,
+                                                  lineWidth: 1)
+                        }
                         .overlay {
                             if crumb.gold {
                                 Image(systemName: "sparkle").font(.system(size: map.length(CrumbGrab.crumbRadius) * 1.4))
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(KitchenPalette.chalk.color)
                             }
                         }
                         .frame(width: map.length(CrumbGrab.crumbRadius) * 2.2, height: map.length(CrumbGrab.crumbRadius) * 2.2)
