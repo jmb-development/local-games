@@ -65,52 +65,32 @@ struct MoveStick: View {
     }
 }
 
-/// A floating stick's look: a glass ring with a chalk-dashed inner ring, the knob (a painted disc in my deep
-/// colour) under the thumb, and while pushed an ink chevron on the rim pointing the way, clear of the thumb.
+/// A floating stick's look: the kit's joystick ring (faint at rest, solid in my deep colour under the thumb, the
+/// same in every game), plus while pushed an ink chevron just past the rim pointing the way, clear of the thumb.
 private struct DuelStickRing: View {
     let origin: CGPoint
     let knob: CGPoint
     let tint: Color
     let isActive: Bool
+    static let knobSize: CGFloat = 56
 
     var body: some View {
-        let ring = CGFloat(DuelStick.travel * 2 + 24)
+        let ring = CGFloat(DuelStick.travel) * 2 + Self.knobSize * 0.5
         let offset = Vec2(Double(knob.x - origin.x), Double(knob.y - origin.y))
         let push = DuelStick.response(offset.length / DuelStick.travel)
         ZStack {
-            Circle()
-                .fill(.clear)
-                .frame(width: ring, height: ring)
-                .hudGlass(in: Circle())
-                .overlay {
-                    // A solid rim and a dashed inner ring in stick-edge ink: light glass on the light cloth has
-                    // almost no edge of its own.
-                    Circle().strokeBorder(DuelPalette.stickEdge.color.opacity(0.8), lineWidth: 1.5)
-                    Circle()
-                        .strokeBorder(DuelPalette.stickEdge.color.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [5, 6]))
-                        .padding(18)
-                }
-                .position(origin)
+            JoystickRing(origin: origin, knob: knob, isActive: isActive, tint: tint, travel: CGFloat(DuelStick.travel),
+                         knobSize: Self.knobSize)
             if isActive && push > 0 {
                 Image(systemName: "chevron.compact.up")
                     .font(.system(size: 24, weight: .bold))
                     .foregroundStyle(DuelPalette.tableInk.color)   // on the (always light) cloth, past the ring
                     .scaleEffect(0.7 + 0.5 * push)
                     .rotationEffect(.radians(offset.angle + .pi / 2))
-                    .position((Vec2(origin) + offset.normalized * Double(ring / 2 + 4)).cgPoint)
+                    .position((Vec2(origin) + offset.normalized * Double(ring / 2 + 6)).cgPoint)
             }
-            Circle()
-                .fill(tint)
-                .glazeFinish(Circle())
-                .overlay(Circle().strokeBorder(KitchenPalette.chalk.color, lineWidth: 3))
-                .overlay(Circle().strokeBorder(DuelPalette.tableInk.color.opacity(0.6), lineWidth: 1).padding(-1))
-                .frame(width: 52, height: 52)
-                .elevation(.contact)
-                .position(knob)
         }
-        .opacity(isActive ? 1 : 0.75)
         .allowsHitTesting(false)
-        .animation(AppTheme.Motion.press, value: isActive)
     }
 }
 
@@ -139,9 +119,10 @@ struct AimPad: View {
                     .contentShape(.rect)
                 if let touch {
                     ZStack {
+                        // The same see-through ring as the move stick (no glass over the light cloth).
                         Circle()
-                            .fill(.clear)
-                            .hudGlass(in: Circle())
+                            .fill(AppTheme.Surface.card.opacity(0.4))
+                            .overlay { Circle().strokeBorder(KitchenPalette.chalk.color.opacity(0.9), lineWidth: 2.5) }
                         Circle()
                             .strokeBorder(markTint, lineWidth: 3)
                             .padding(4)
@@ -172,9 +153,8 @@ struct AimPad: View {
                     }
                     .foregroundStyle(AppTheme.Ink.primary)
                     .frame(width: 128, height: 128)
-                    .hudGlass(in: Circle())
-                    .overlay { Circle().strokeBorder(DuelPalette.stickEdge.color.opacity(0.8), lineWidth: 1.5) }
-                    .opacity(0.85)
+                    .hudSolid(in: Circle())
+                    .opacity(0.8)
                     .position(rest)
                     .allowsHitTesting(false)
                     .transition(.opacity)
@@ -215,7 +195,8 @@ struct DodgeButton: View {
     var body: some View {
         let ready = wait == nil && isEnabled
         Button(action: action) {
-            Image(systemName: "figure.roll")
+            // Not "figure.roll": that symbol is a wheelchair user, not a dodge roll.
+            Image(systemName: "wind")
                 .overlay {
                     if let wait {
                         Circle()
@@ -226,7 +207,7 @@ struct DodgeButton: View {
                     }
                 }
         }
-        .buttonStyle(.hudControl(fill: ready ? tint : nil, size: 76))
+        .buttonStyle(.hudControl(fill: ready ? tint : nil, size: 76, surface: .solid))
         .animation(AppTheme.Motion.state, value: ready)
         .accessibilityLabel(Text("Dodge roll"))
         .accessibilityValue(Text(ready ? "Ready" : "Recharging"))
@@ -267,7 +248,7 @@ struct AmmoBowl: View {
         }
         .padding(.horizontal, AppTheme.Spacing.s)
         .padding(.vertical, AppTheme.Spacing.xs)
-        .hudGlass()
+        .hudSolid()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(reload != nil ? "Refilling peas" : "\(ammo) of \(magazine) peas"))
     }

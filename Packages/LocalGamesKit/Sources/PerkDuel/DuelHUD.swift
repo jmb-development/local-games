@@ -4,12 +4,23 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-/// Top-centre: one glass capsule with everyone's round wins (avatar with shape mark, pips toward the target),
-/// and a short status line under it while something needs saying (the table, the circle, being out).
-struct DuelScoreBar: View {
+/// Top-centre: one solid crockery capsule with everyone's round wins (avatar with shape mark, pips toward the
+/// target), and a short status line under it while something needs saying (the circle, being out). Solid rather
+/// than glass: the cloth under it is light, and glass over a light scene washes out.
+///
+/// Equatable on what it shows, so a snapshot that only moved figures and peas (30 a second) skips it.
+struct DuelScoreBar: View, Equatable {
     let view: PerkDuel.PublicView
     let me: PlayerID
     let players: [PlayerInfo]
+
+    static func == (a: DuelScoreBar, b: DuelScoreBar) -> Bool {
+        guard a.me == b.me, a.players == b.players, a.view.winsToTake == b.view.winsToTake,
+              a.view.fighters.count == b.view.fighters.count, a.statusLine?.text == b.statusLine?.text else { return false }
+        for (x, y) in zip(a.view.fighters, b.view.fighters)
+        where x.id != y.id || x.wins != y.wins || x.alive != y.alive { return false }
+        return true
+    }
 
     var body: some View {
         let status = statusLine
@@ -22,7 +33,7 @@ struct DuelScoreBar: View {
             }
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.vertical, AppTheme.Spacing.xxs + 2)
-            .hudGlass()
+            .hudSolid()
             if let status {
                 Label {
                     Text(status.text)
@@ -35,7 +46,7 @@ struct DuelScoreBar: View {
                 .foregroundStyle(AppTheme.Ink.primary)
                 .padding(.horizontal, AppTheme.Spacing.s)
                 .padding(.vertical, AppTheme.Spacing.xxs)
-                .hudGlass()
+                .hudSolid()
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
@@ -70,7 +81,7 @@ struct AutoFlickToggle: View {
                 .foregroundStyle(autoFlick ? AppTheme.Label.onSage : AppTheme.Ink.primary)
                 .frame(width: 44, height: 44)
                 .contentTransition(.symbolEffect(.replace.downUp))
-                .hudGlass(in: Circle(), interactive: true, tint: autoFlick ? AppTheme.Accent.sage : nil)
+                .hudSolid(in: Circle(), tint: autoFlick ? AppTheme.Accent.sage : nil)
         }
         .buttonStyle(.pressable)
         .accessibilityLabel(Text("Auto-flick"))
@@ -81,7 +92,7 @@ struct AutoFlickToggle: View {
 
 /// The whole table in the top-trailing corner: the cloth in its theme colour, clutter as soft silhouettes, the
 /// safe circle, every figure as its player's shape mark in their colour (me with a ring), and a frame for what my
-/// screen shows. Redrawn a dozen times a second (cheap: a few dozen shapes).
+/// screen shows. Redrawn a dozen times a second from the frame the table last drew (cheap: a few dozen shapes).
 struct DuelMinimap: View {
     let client: DuelClient
     let clock: SystemClock
@@ -91,7 +102,7 @@ struct DuelMinimap: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1.0 / 12)) { _ in
-            let frame = client.frame(at: clock.now())
+            let frame = client.lastDrawn ?? client.frame(at: clock.now())
             let arena = frame?.arena ?? PerkDuel.Arena.standard
             let height = width * CGFloat(arena.height / arena.width)
             Canvas { ctx, size in
@@ -108,7 +119,7 @@ struct DuelMinimap: View {
             .frame(width: width, height: height)
             .clipShape(.rect(cornerRadius: AppTheme.Radius.tiny, style: .continuous))
             .padding(AppTheme.Spacing.xxs + 1)
-            .hudGlass(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -211,7 +222,7 @@ struct WinPips: View {
     }
 }
 
-/// My health (and soap bubbles) as a compact glass chip.
+/// My health (and soap bubbles) as a compact solid chip.
 struct HealthChip: View {
     let hp: Int
     let maxHP: Int
@@ -232,7 +243,7 @@ struct HealthChip: View {
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.s)
         .padding(.vertical, AppTheme.Spacing.xs)
-        .hudGlass()
+        .hudSolid()
         .animation(AppTheme.Motion.state, value: hp)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Health \(hp) of \(maxHP)"))

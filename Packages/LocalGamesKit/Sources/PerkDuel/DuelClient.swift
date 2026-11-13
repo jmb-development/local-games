@@ -86,6 +86,15 @@ public final class DuelClient {
     private var previousView: PerkDuel.PublicView?
     private var cameraRound = -1
     private var lastCameraTime: Double?
+    /// The scene `frame(at:)` last returned (the minimap and the input loop read it instead of sampling again,
+    /// so the prediction is stepped by the drawing clock only).
+    public private(set) var lastDrawn: PerkDuel.PublicView?
+    /// Each flying pea's velocity (table units per second) from its last two snapshots, keyed by `shotKey`: the
+    /// table draws a short streak behind it.
+    public private(set) var shotVelocity: [Int: Vec2] = [:]
+    /// Local time the current round's countdown began (the figures drop onto the cloth), and that round.
+    public private(set) var roundStartedAt: Double?
+    private var startedRound = -1
 
     /// How long a figure flashes after a hit (seconds).
     public static let flashTime: Double = 0.18
@@ -116,9 +125,52 @@ public final class DuelClient {
         if previousView.map({ view.tick > $0.tick }) ?? true {
             noteHits(resolved, at: time)
             stains.absorb(resolved, previous: previousView, at: time)
+            trackShots(resolved, previous: previousView)
+            noteRoundStart(resolved, at: time)
             previousView = resolved
         }
         buffer.insert(resolved, tick: view.tick, receivedAt: time)
+    }
+
+    /// The key `shotVelocity` uses for a pea (ids are per shooter).
+    public static func shotKey(_ shot: PerkDuel.ShotView) -> Int { shot.id &* 16 &+ shot.owner }
+
+    /// Fastest a pea's measured velocity may be before it counts as a jump (a respawn or a teleport), per second.
+    static let maxShotSpeed: Double = 2400
+
+    private func trackShots(_ view: PerkDuel.PublicView, previous: PerkDuel.PublicView?) {
+        guard let previous, previous.round == view.round, view.tick > previous.tick, !view.shots.isEmpty else {
+            if !shotVelocity.isEmpty { shotVelocity = [:] }
+            return
+        }
+        let span = Double(view.tick - previous.tick) * PerkDuel.Tuning.dt
+        var before: [Int: Vec2] = [:]
+        before.reserveCapacity(previous.shots.count)
+        for shot in previous.shots { before[Self.shotKey(shot)] = shot.position }
+        var next: [Int: Vec2] = [:]
+        next.reserveCapacity(view.shots.count)
+        for shot in view.shots {
+            let key = Self.shotKey(shot)
+            guard let old = before[key] else { continue }
+            let v = (shot.position - old) / span
+            if v.isFinite && v.length <= Self.maxShotSpeed { next[key] = v }
+        }
+        shotVelocity = next
+    }
+
+    private func noteRoundStart(_ view: PerkDuel.PublicView, at time: Double) {
+        guard view.phase == .countdown, view.round != startedRound else { return }
+        startedRound = view.round
+        let total = Double(PerkDuel.Tuning.countdownSteps) * PerkDuel.Tuning.dt
+        roundStartedAt = time - min(max(total - view.phaseTime, 0), total)
+    }
+
+    /// Seconds since `round`'s countdown began at local time `time`, while its drop onto the cloth plays; nil
+    /// otherwise (a phone that joined mid-round sees no drop).
+    public func dropElapsed(round: Int, at time: Double) -> Double? {
+        guard round == startedRound, let start = roundStartedAt else { return nil }
+        let elapsed = time - start
+        return DuelMotion.isDropping(elapsed: elapsed) ? elapsed : nil
     }
 
     /// Flash strength 0...1 for the figure in `seat` at local time `time`.
@@ -201,6 +253,7 @@ public final class DuelClient {
         lastFrame = time
         guard let idx = view.fighters.firstIndex(where: { $0.id == me }), let mine = latest.fighter(me) else {
             predicted = nil
+            lastDrawn = view
             return view
         }
         if mine.alive && latest.phase == .combat && view.round == latest.round {
@@ -226,8 +279,12 @@ public final class DuelClient {
             }
         }
         if let aim, aim.lengthSquared > 1e-6, mine.alive { view.fighters[idx].aim = aim.angle }
+        lastDrawn = view
         return view
     }
+
+    /// Where my figure was last drawn (nil before the first frame or when I have none).
+    public var drawnPosition: Vec2? { lastDrawn?.fighter(me)?.position }
 }
 
 extension PerkDuel {

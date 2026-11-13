@@ -49,37 +49,26 @@ enum TablePaint {
 extension DuelRenderer {
     // MARK: The table
 
-    /// The wooden table under everything in `visible` (table units), with a soft grain.
-    static func drawWood(_ ctx: inout GraphicsContext, visible: AABB) {
-        let rect = CGRect(x: visible.min.x, y: visible.min.y, width: visible.max.x - visible.min.x,
-                          height: visible.max.y - visible.min.y)
-        ctx.fill(Path(rect), with: .color(TablePaint.wood))
-        var grain = Path()
-        var y = (visible.min.y / 18).rounded(.down) * 18
-        while y < visible.max.y {
-            let wobble = sin(y * 0.37) * 3
-            grain.move(to: CGPoint(x: rect.minX, y: y + wobble))
-            grain.addCurve(to: CGPoint(x: rect.maxX, y: y - wobble),
-                           control1: CGPoint(x: rect.minX + rect.width * 0.33, y: y + wobble * 2),
-                           control2: CGPoint(x: rect.minX + rect.width * 0.66, y: y - wobble * 2))
-            y += 18
-        }
-        ctx.stroke(grain, with: .color(TablePaint.woodGrain), lineWidth: 1.2)
-    }
-
     /// The cloth for this round's table, drawn only where it is on screen.
+    /// The woven tile (linen threads, slubs and the theme's checks) when it could be generated, else flat bands;
+    /// then the theme's hem, and the window light across it.
     static func drawCloth(_ ctx: inout GraphicsContext, arena: PerkDuel.Arena, theme: PerkDuel.TableTheme,
-                          visible: AABB) {
+                          visible: AABB, detail: DuelDetail = DuelDetail(tier: .standard)) {
         let w = arena.width, h = arena.height
         let table = CGRect(x: 0, y: 0, width: w, height: h)
-        // The cloth's own shadow on the wood, then the cloth.
-        ctx.fill(Path(roundedRect: table.offsetBy(dx: 2, dy: 5), cornerRadius: 10), with: .color(TablePaint.shadow))
+        // The cloth's own shadow on the wood (a soft double edge on the richer tiers), then the cloth.
+        if detail.softShadows {
+            ctx.fill(Path(roundedRect: table.insetBy(dx: -3, dy: -3).offsetBy(dx: 3, dy: 7), cornerRadius: 13),
+                     with: .color(KitchenPalette.contact.color.opacity(0.1)))
+        }
+        ctx.fill(Path(roundedRect: table.offsetBy(dx: 2, dy: 4), cornerRadius: 10), with: .color(TablePaint.shadow))
         let paint = TablePaint.cloth(theme)
         ctx.fill(Path(roundedRect: table, cornerRadius: 10), with: .color(paint.base))
         let x0 = max(0, visible.min.x), x1 = min(w, visible.max.x)
         let y0 = max(0, visible.min.y), y1 = min(h, visible.max.y)
         guard x1 > x0, y1 > y0 else { return }
-        if paint.opacity > 0 {
+        let woven = drawClothSurface(&ctx, arena: arena, theme: theme, visible: visible, detail: detail)
+        if !woven && paint.opacity > 0 {
             // Gingham: two sets of see-through bands; where they cross the check is darker.
             let band = paint.cell
             var stripes = Path()
@@ -120,6 +109,7 @@ extension DuelRenderer {
             ctx.stroke(Path(roundedRect: table.insetBy(dx: 20, dy: 20), cornerRadius: 4),
                        with: .color(TablePaint.glaze(3).opacity(0.55)), lineWidth: 2)
         }
+        drawLightPool(&ctx, arena: arena, detail: detail)
         // A soft hem line so the cloth's edge reads against the wood.
         ctx.stroke(Path(roundedRect: table.insetBy(dx: 1, dy: 1), cornerRadius: 10),
                    with: .color(KitchenPalette.contact.color.opacity(0.18)), lineWidth: 2)
@@ -127,20 +117,25 @@ extension DuelRenderer {
 
     // MARK: Props
 
-    /// One piece of clutter, top-down: contact shadow, the piece, then a darker outline (the "this is solid" cue).
-    static func drawObstacle(_ ctx: inout GraphicsContext, _ o: PerkDuel.Obstacle) {
+    /// One piece of clutter, top-down: a soft layered shadow, a darker side showing under its top (height),
+    /// the piece, then a darker outline (the "this is solid" cue).
+    static func drawObstacle(_ ctx: inout GraphicsContext, _ o: PerkDuel.Obstacle,
+                             detail: DuelDetail = DuelDetail(tier: .standard)) {
         let c = o.center
         let variety = Int((c.x * 0.37 + c.y * 0.61).rounded())
+        let side = KitchenPalette.contact.color.opacity(0.28)
         if o.isCircle && !o.isCapsule {
             let r = o.radius
             let rect = CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-            ctx.fill(Path(ellipseIn: rect.offsetBy(dx: 3, dy: 5)), with: .color(TablePaint.shadow))
+            softShadow(&ctx, centre: c, radius: r, drop: 5 + r * 0.08, detail: detail)
+            ctx.fill(Path(ellipseIn: rect.offsetBy(dx: 0, dy: 2.5)), with: .color(side))
             drawRoundProp(&ctx, o.kind, c, r, rect, variety: variety)
             ctx.stroke(Path(ellipseIn: rect), with: .color(TablePaint.outline), lineWidth: 1.5)
         } else if !o.isCapsule {
             let rect = CGRect(x: c.x - o.half.x, y: c.y - o.half.y, width: o.half.x * 2, height: o.half.y * 2)
             let corner = min(4, min(o.half.x, o.half.y) * 0.4)
-            ctx.fill(Path(roundedRect: rect.offsetBy(dx: 3, dy: 5), cornerRadius: corner), with: .color(TablePaint.shadow))
+            boxShadow(&ctx, rect, corner: corner, detail: detail)
+            ctx.fill(Path(roundedRect: rect.offsetBy(dx: 0, dy: 2.5), cornerRadius: corner), with: .color(side))
             drawBoxProp(&ctx, o.kind, rect, variety: variety)
             ctx.stroke(Path(roundedRect: rect, cornerRadius: corner), with: .color(TablePaint.outline), lineWidth: 1.5)
         }
@@ -341,37 +336,6 @@ extension DuelRenderer {
         // Box tops catch the window light along their top edge.
         ctx.fill(Path(CGRect(x: rect.minX + 2, y: rect.minY + 1, width: rect.width - 4, height: 1.5)),
                  with: .color(.white.opacity(0.4)))
-    }
-
-    // MARK: Paint on the cloth
-
-    /// The splats left where peas burst: soft blobs in the shooter's colour with a few droplets, fading out.
-    static func drawStains(_ ctx: inout GraphicsContext, _ stains: [DuelStains.Stain], colors: [Int: Color],
-                           time: Double, visible: AABB) {
-        for s in stains {
-            let a = DuelStains.opacity(s, at: time)
-            guard a > 0.01 else { continue }
-            let p = s.position
-            guard p.x > visible.min.x - 30, p.x < visible.max.x + 30, p.y > visible.min.y - 30, p.y < visible.max.y + 30
-            else { continue }
-            let color = (s.seat.flatMap { colors[$0] } ?? DuelColors.pea).opacity(0.5 * a)
-            var blob = Path()
-            let lobes = 7
-            for k in 0...lobes {
-                let ang = Double(k) / Double(lobes) * 2 * .pi
-                let wob = 0.75 + 0.3 * Double((s.seed >> (k % 12)) & 3) / 3
-                let q = p + Vec2(angle: ang + Double(s.seed % 7) * 0.3, length: s.size * wob)
-                if k == 0 { blob.move(to: q.cgPoint) } else { blob.addLine(to: q.cgPoint) }
-            }
-            blob.closeSubpath()
-            ctx.fill(blob, with: .color(color))
-            ctx.fill(disc(p, s.size * 0.45), with: .color(color))
-            for k in 0..<3 {
-                let ang = Double((s.seed >> (k * 3)) & 31) / 31 * 2 * .pi
-                let q = p + Vec2(angle: ang, length: s.size * (1.35 + 0.25 * Double(k)))
-                ctx.fill(disc(q, max(1.2, s.size * 0.14)), with: .color(color))
-            }
-        }
     }
 }
 #endif

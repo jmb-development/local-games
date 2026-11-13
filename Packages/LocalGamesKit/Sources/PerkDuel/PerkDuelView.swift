@@ -19,7 +19,7 @@ import SwiftUI
 /// fills the whole screen edge to edge and a follow camera glides with my figure (`DuelCamera`); rivals off the
 /// screen show as markers on its edge, and the minimap in the corner shows the whole table.
 ///
-/// HUD (Warm Kitchen landscape rules, five groups at most): the app's Leave capsule top-leading; one glass score
+/// HUD (Warm Kitchen landscape rules, five groups at most): the app's Leave capsule top-leading; one solid score
 /// capsule top-centre with a short status line under it; the minimap and auto-flick switch top-trailing; the
 /// move stick bottom-left (anywhere on the left half); and bottom-right the aim stick (anywhere on the right half)
 /// with the dodge button, health and pea bowl beside it. Nothing sits in the middle of the play area except the
@@ -48,10 +48,13 @@ struct PerkDuelView: View {
     @State private var dodgeBox: CGRect = .zero
     private static let hudSpace = "splatPack.hud"
     private let clock = SystemClock()
+    /// How much the table draws on this phone, from the app's graphics tier (read once).
+    private let detail: DuelDetail
 
     init(context: GameViewContext<PerkDuel>) {
         self.context = context
         _client = State(initialValue: DuelClient(me: context.me, seatPlayers: context.players.map(\.id)))
+        detail = DuelDetail(tier: GraphicsSettings.tier)
     }
 
     var body: some View {
@@ -76,7 +79,7 @@ struct PerkDuelView: View {
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: dodgePresses)
         .sensoryFeedback(.impact(weight: .light), trigger: myHits)
-        .sensoryFeedback(.selection, trigger: countdownNumber(client.resolved(context.publicView)))
+        .sensoryFeedback(.selection, trigger: countdownNumber(context.publicView))
         .gameOrientation(.landscape)
     }
 
@@ -91,7 +94,7 @@ struct PerkDuelView: View {
         let topBand: CGFloat = corner.height + 8
         return ZStack {
             DuelArenaView(client: client, clock: clock, me: context.me, players: context.players, safeInsets: insets,
-                          keepOut: markerKeepOut(insets: insets))
+                          keepOut: markerKeepOut(insets: insets), detail: detail)
                 .ignoresSafeArea()
                 .accessibilityElement()
                 .accessibilityLabel(Text(accessibilitySummary(view)))
@@ -111,6 +114,7 @@ struct PerkDuelView: View {
                 Color.clear.frame(width: corner.width, height: 1)
                 Spacer(minLength: 0)
                 DuelScoreBar(view: view, me: context.me, players: context.players)
+                    .equatable()
                     .allowsHitTesting(false)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.hudSpace)) } action: { scoreBox = $0 }
                 Spacer(minLength: 0)
@@ -189,8 +193,9 @@ struct PerkDuelView: View {
         let view = client.resolved(context.publicView)
         guard view.phase != .finished, view.fighter(context.me) != nil else { return }
         let now = clock.now()
-        // Aim from where my figure is drawn right now, so auto-aim matches what I see.
-        let drawn = client.frame(at: now)?.fighter(context.me)?.position
+        // Aim from where my figure was last drawn, so auto-aim matches what I see. (Read from the drawing, not
+        // sampled again here: the prediction is stepped by the drawing clock only.)
+        let drawn = client.drawnPosition ?? client.frame(at: now)?.fighter(context.me)?.position
         var aim = aimDrag
         var fire = aimHeld
         if let hand = aim {

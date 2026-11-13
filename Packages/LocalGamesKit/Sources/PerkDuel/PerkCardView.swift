@@ -106,6 +106,8 @@ struct PerkCard: View {
             .frame(width: size, height: size)
             .background(PerkStyle.kindColor(perk.kind), in: .circle)
             .glazeFinish(Circle())
+            .overlay { Circle().strokeBorder(AppTheme.Shadow.warm.opacity(0.22), lineWidth: AppTheme.Stroke.hairline) }
+            .elevation(.contact)
             .accessibilityHidden(true)
     }
 
@@ -205,8 +207,9 @@ struct PerkCard: View {
     }
 }
 
-/// A perk card's crockery: raised cream surface, rarity wash and border, the chosen outline in my colour, and the
-/// set-down feel when chosen.
+/// A perk card's crockery: raised cream surface, rarity wash and border (rare and legendary also carry a 4 pt
+/// rim band along the bottom, like a game card's colour band), the chosen outline in my colour, and the set-down
+/// feel when chosen.
 private struct PerkCardChrome: ViewModifier {
     let rarity: PerkDuel.Rarity
     let isChosen: Bool
@@ -225,7 +228,16 @@ private struct PerkCardChrome: ViewModifier {
                         shape.fill((rarity == .legendary ? AppTheme.Accent.butter : PerkStyle.rarityColor(rarity))
                             .opacity(PerkStyle.wash(rarity)))
                     }
+                    if rarity >= .rare {
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            Rectangle()
+                                .fill(rarity == .legendary ? AppTheme.Accent.butter : PerkStyle.rarityColor(rarity))
+                                .frame(height: 4)
+                        }
+                    }
                 }
+                .clipShape(shape)
             }
             .glazeFinish(shape)
             .overlay { shape.strokeBorder(rarity == .common ? AppTheme.Line.hairline : PerkStyle.rarityColor(rarity),
