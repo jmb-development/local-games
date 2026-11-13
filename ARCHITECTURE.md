@@ -18,7 +18,7 @@ Packages/LocalGamesKit/        Swift package — ALL logic, networking and Swift
     Networking/                Transport protocol, InMemoryTransport (tests), MultipeerTransport (iOS), lobby + game sessions
     AppUI/                     app shell: home, lobby, join, game container, game-over; shared screen template components
     TicTacToe/                 reference game (copy its shape)
-    CrazyEights/ Cheat/ HoldEm/ Werewolf/ Racing/ MemoryMatch/ Reflex/ MazeChase/   one module per game
+    CrazyEights/ Cheat/ HoldEm/ Werewolf/ Racing/ MemoryMatch/ Reflex/   one module per game
     Chess/ WhoSaidIt/ Sketch/ Minefield/              (call games: Who Said It?, Sketch, Minefield)
     PartyBoard/ Bumper/ PerkDuel/                     (Placemat Party board game + minigames, Bumper Pan, Splat Pack)
     Baseball/ Football/                               (Spoon Ball and Table Kickabout: landscape 3D sports)

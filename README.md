@@ -33,7 +33,6 @@ See "Testing Play over FaceTime" in [App/README.md](App/README.md).
 | Splat Pack | 2–4 | 7+ | Real-time, party | Top-down pea-flicking duels across cluttered tables. Everyone who loses a round picks one of three perks from a catalogue of 100 (common, uncommon, rare and legendary; stat boosts, new behaviours like boomerang peas, mines and decoys, and trade-offs with real downsides) that stack into silly builds. Rarer perks show up less often, more so for players who are behind; first to 5 round wins (4 with 3+ players). Twin-stick controls with dodge roll and a one-thumb auto-flick mode |
 | Reflex | 2–8 | 6+ | Party, kids | Five rounds drawn at random from six micro-games: Green Light, Odd One Out, Quick Math, Colour Word, Tap Frenzy, Simon. Each phone times its own reactions, so the host has no network advantage. Computer players have human-like reaction times |
 | Memory Match | 1–6 | 4+ | Kids, solo, party | Shared grid of SF Symbol picture pairs, themes change every match. Computer players remember what they see, more reliably at higher levels |
-| Maze Chase | 1 | 5+ | Solo, real-time | Pac-Man-style maze with four ghost personalities |
 | Chess | 2 | 6+ | Board | Full FIDE rules (castling, en passant, promotion, repetition, fifty-move rule); tap or drag to move. Computer opponent runs a pure-Swift alpha-beta engine, from beginner to full strength |
 | Tic-Tac-Toe | 2 | 4+ | Kids, board, party | The reference implementation every other game copies; reference computer opponent (minimax) |
 
@@ -65,7 +64,7 @@ also fill empty seats in a nearby game with computer players. Bots see only what
 ```
 Packages/LocalGamesKit/Sources/
   GameCore  Cards  MentalPoker  RealtimeKit  Networking  AppUI
-  TicTacToe CrazyEights Cheat HoldEm Werewolf Racing MemoryMatch Reflex MazeChase Chess
+  TicTacToe CrazyEights Cheat HoldEm Werewolf Racing MemoryMatch Reflex Chess
   WhoSaidIt Sketch Minefield PartyBoard Bumper PerkDuel
   GameCatalog
 App/                      Xcode project, Info.plist, assets, setup guide (App/README.md)

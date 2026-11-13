@@ -72,15 +72,13 @@ Currently TestFlight only. The developer account, bundle id and builds already e
 - [ ] Age rating questionnaire. Texas Hold'em counts as simulated gambling, so answer accurately
 - [ ] Don't pick the Kids category (much stricter rules); "family" in the description is fine
 - [ ] Review notes: explain that the main mode needs a FaceTime call, and that vs-computer modes can be tested alone
-- [ ] Update the README game table (still lists Maze Chase)
 
 Review risks to keep in mind:
 
 - **Sketch and Who Said It?** share player-made drawings and text. Low risk for private play with people on your
   call. If Apple asks, add a report option; don't cut the games for this alone. (Under consideration for removal
   anyway; only cut them if they're weak games.)
-- **Maze Chase** is cut from the app. Its module still exists in `Packages/LocalGamesKit` but nothing in the app
-  uses it. It could be deleted outright.
+- **Maze Chase** was deleted outright (module and tests): its genre is too closely tied to one existing game.
 
 ## The lineup
 
