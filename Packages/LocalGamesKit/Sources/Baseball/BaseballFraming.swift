@@ -4,85 +4,52 @@ import RealtimeKit
 import simd
 
 /// The tabletop cameras that show Spoon Ball, and the sizes of the toy, kept platform-free (plain `SIMD3` maths)
-/// so the framing is unit-tested; `SpoonBallScene` draws from these numbers.
+/// so the framing is unit-tested; `SpoonBallScene` draws from these numbers and `SpoonBallLayout` (below) places
+/// the batting HUD.
 ///
 /// World mapping: field point (x, y) (home at the origin, +y out to centre field, +x toward right field) sits at
 /// world (x, height, -y), so a camera behind home looks down -z over the diamond. One world unit is one field
-/// unit; kitchen props are built at 1.7 units per real centimetre (`figureUnit`); the pieces are Kickabout's salt
-/// shakers and pepper mills, both `SpoonBallPieces.pieceHeight` (6) tall, the salt on a 2.4 foot and the mill on
-/// 1.8: toys against the board (a foot is under a fifth of the 27 between bases, where the old 8.7 / 11.4 tall
-/// pieces stood on 3.5 feet and crowded the infield). The mug fence stands 101.5 out. The strike zone is an
-/// upright chalk frame over the plate (the plane z = 0), centred `zoneY` up.
+/// unit. The set is a bread board (the infield, `boardSide` 52 across, turned to a diamond) on a blue gingham
+/// cloth (`clothSide` 120, a diamond centred 65 out) on a walnut counter that ends at a tiled back wall
+/// (`backWallZ`); the outfield wall is a bar of chocolate, sixteen panels `wallHeight` tall on the rules' fence
+/// circle; home is a plate (`plateRadius`) and the strike zone a square cookie cutter standing across it (the
+/// plane z = 0, centred `zoneY` up, `zoneScale` world units per zone unit). The pieces are Kickabout's salt
+/// shakers and pepper mills, both `SpoonBallPieces.pieceHeight` (6) tall.
 ///
 /// Three shot kinds, one per moment (`shotKind`), with a short critically damped move between them
 /// (`SpoonBallCamera`). Screens below are the smallest landscape phone, 667 x 375 pt (no insets), and an
 /// 852 x 393 pt one (Dynamic Island: 59 pt insets left and right, 21 pt home bar).
 ///
-/// The HUD these shots are framed round (`SpoonBallHUD`): along the top the app's two chrome circles (top-left,
-/// 92 x 48) and the compact scoreboard (top-right, 176 x 42 under a 4 pt margin, so it ends 46 pt down,
-/// `SpoonBallHUD.scoreboardSize`). In the field and pitching shots, who is up, the call and the pitch note stack
-/// in one bottom-left column (`SpoonBallHUD.columnWidth` wide, its top 182 pt above the bottom of the safe area)
-/// and my controls sit bottom-right. In the batting shot the batter's piece stands where that column would be,
-/// so the same things sit clear of it: a one-row turn strip top-centre beside the scoreboard (over the far mug
-/// fence; it also says how the pitch came out), and the call slot on the right, between first base and the
-/// Swing disc. Nothing a player watches, and no piece, sits under any of them.
-///
-/// **Field** (`field`): high behind home plate, centred (vertical field of view 38 degrees, 35 down, eye
-/// (0, 76, 68) looking at (0, 0, -40)), used once the ball is in play and between half-innings. Focal length
-/// 375 / 2 / tan(19 deg) = 545 pt on the SE:
-///
-///                                       667 x 375        852 x 393
-///     catcher (crouched) top / foot rear  (334, 316) / (334, 347)   (426, 331) / (426, 363)  above the home bar
-///     left / centre / right fielder feet (208, 139) / (334, 117) / (459, 139)   (294, 146) / (426, 123) / (558, 146)
-///     their heads                       (207, 116) / (334, 95) / (460, 116)
-///     mug tops at the corners / 30 deg / centre   (72 / 595, 78) / (164 / 503, 56) / (334, 40)
-///
-/// The mugs' tops clear the scoreboard (x > 479, y < 46) and the chrome; fielders, bases and a runner coming home
-/// down the third-base line stay clear of the bottom-left column (x < 214, y > 193) and the catch disc.
+/// **Field** (`field`): high behind home plate, centred (field of view 38, 35 degrees down, eye (0, 76, 68)
+/// looking at (0, 0, -40)), used once the ball is in play and between half-innings. Fielders, bases and the
+/// catcher are where they always were; the chocolate wall is a dark arc from the foul corners through centre
+/// field, well under the scoreboard, with the two utensil crocks (the foul poles) at its ends, cloth beyond it
+/// for home runs to land on, and a band of tile along the top edge. The bottom-left column (who is up, the call,
+/// the pitch note) and the catch disc are as before.
 ///
 /// **Batting** (`batting`): the strike-zone view, for the batter and everyone watching while a pitch is aimed and
-/// thrown. The camera sits low behind home plate, just above and behind the crouching catcher, and looks straight
-/// out at the pitcher through the zone frame: eye (0, 10.5, 15) looking at (0, 5.1, 0), field of view 45, which
-/// is 19.8 degrees down. The owner asked for this view by name, so this one shot is exempt from the 35 degree
-/// minimum elevation of the tabletop grammar (noted in the ktg-look skill); at 20 degrees the whole field still
-/// fits under the top edge (only the tops of the far mugs run off it), so no horizon shows. The zone frame is
-/// upright and square to the camera, 15 in front of it; the pitcher stands 34 away, so by perspective alone is
-/// under half the batter's size; the pitch comes straight at the camera and grows as it arrives (drawn at 0.55 of
-/// its field size here, `plateBallScale`, so it is a quarter of the zone wide at the plate and its crossing
-/// point reads); the batter stands beside the zone on the third-base side with the spoon held out to the aim
-/// ring; the catcher crouches 5.5 behind the plate and its top shows under the zone, never over it. Focal length
-/// 375 / 2 / tan(22.5 deg) = 453 pt on the SE:
+/// thrown: eye (0, 16.2, 22) looking at (0, 7.3, 0), field of view 42, 22 degrees down. The owner asked for this
+/// view by name, so this one shot is exempt from the 35 degree minimum elevation of the tabletop grammar. The
+/// picture is three rows. Top: backsplash tile behind the HUD (chrome, a one-row turn strip, the scoreboard), the
+/// chocolate wall just under it, then the outfielders on the cloth. Middle: the infielders, the pitcher (feet
+/// clear above the cutter's top bar) and the cookie-cutter zone, about 124 pt wide inside on the SE, with the
+/// batter a supporting piece to its left reaching a long spoon in. Bottom: the aim pad (bottom-left), the
+/// catcher's cap and shoulders with the oven mitt beside the plate, and the Swing disc (bottom-right) with the
+/// call slot over it. On the 667 x 375 phone:
 ///
-///                                       667 x 375                               852 x 393
-///     zone frame, inside the chalk      x 263 to 404 at the top (141 wide), 270 to 397 at the bottom (127),
-///                                       y 152 to 275                            353 to 499 / 360 to 492, y 159 to 288
-///     zone frame, outer edge            x 254 to 413, y 144 to 281              x 343 to 509, y 150 to 295
-///     pitcher's silhouette box          x 302 to 365, y 65 to 154               x 393 to 459, y 68 to 162
-///     the ball in the hand / at the plate  (386, 100) 16 pt wide / 34 pt wide   (481, 105) 17 pt / 35 pt
-///     batter's silhouette box           x 84 to 230, y 142 to 344               x 165 to 317, y 149 to 360
-///     catcher's top                     y 289 (8 pt under the zone's outer edge)  y 303
-///     first / third baseman             x 528 to 585 / 82 to 139, y 68 to 137   x 629 to 690 / 162 to 223, y 71 to 144
-///     first base / a runner leading off it  (577, 159) / x 468 to 527, y 73 to 151   (682, 167) / y 77 to 158
-///     outfielders' heads                y 47 (centre) and 51 (the right fielder's, x 518 to 549, under the
-///                                       scoreboard's bottom edge at 46)          y 50 and 53
-///     timing frame, open (half 4.64)    x 191 to 476, top y 85                  x 277 to 575, top y 89
-///
-/// The HUD in this shot: the turn strip (330 x 30) ends 8 pt left of the scoreboard and 34 pt down, over the far
-/// mugs and above every head; the call slot (200 x 66) sits on the right between y 189 and 255 on the SE (186 and
-/// 252 on the wide phone), below first base and anyone standing near it and above the Swing disc (108 pt, 8 pt
-/// from the corner), right of x 455 (the zone's outer edge ends at 413). Seen from this low, a nearer piece can
-/// stand in front of a farther one (a runner leading off third in front of the third baseman): that is the view,
-/// not a framing fault.
+///     zone, inside the cutter           about x 272 to 396 at the top, y 182 to 287
+///     pitcher                           feet about y 166, top y 99
+///     batter (its whole silhouette)     about x 130 to 229, y 196 to 336
+///     catcher                           cap's middle about y 315, cut by the bottom edge below the shoulders
+///     chocolate wall                    top edge y 42 to 48 across the middle
+///     back wall's foot                  about y 36
+///     ball                              13 pt at the release, 22 pt at the plate
 ///
 /// **Pitching** (`pitching`): the pitcher's own phone while aiming and throwing: a raised view from behind the
-/// plate, centred and square on, 42.6 degrees down, eye (0, 37, 29) looking at (0, 2, -9), field of view 41 (it
-/// was (0, 35, 28) looking at z = -10 with 40; raised and tipped a touch so the catcher, now always crouched
-/// behind the plate, stands wholly above the bottom edge and the home bar: its foot's rear is 343 pt down the SE
-/// and 360 down the wide phone, its top 19 pt below the zone frame). The far infielders stand where they did
-/// (the first baseman's head 51 pt down, below the 46 pt strip), the outfielders are above the top edge, and the
-/// zone frame is 62 pt wide.
+/// plate, centred and square on, 42.6 degrees down, eye (0, 37, 29) looking at (0, 2, -9), field of view 41. The
+/// zone frame is about 73 pt wide inside, left of the pad and above the catcher; the mitt rests beside the plate.
 ///
-/// `BaseballFramingTests` checks every one of these, on both phones.
+/// `BaseballFramingTests` checks these, on both phones.
 public enum SpoonBallFraming {
     // MARK: Shots
 
@@ -145,16 +112,18 @@ public enum SpoonBallFraming {
         }
 
         /// 1 in the behind-the-plate batting shot, 0 in the others: how far the things that only suit that view
-        /// have come in (the smaller ball, the batter's mark beside the box).
+        /// have come in (the smaller ball; the batter's mark token is hidden).
         public var behindPlate: Float { self == .batting ? 1 : 0 }
     }
 
     /// The whole field, from high behind home plate (ball in play, between half-innings).
     public static let field = Shot(eye: [0, 76, 68], look: [0, 0, -40], fieldOfView: 38)
-    /// The strike-zone view: low behind home plate, over the crouching catcher, straight out at the pitcher
-    /// through the zone frame. 20 degrees down: exempt from the 35 degree minimum because the owner asked for
-    /// exactly this view (see the type comment for the arithmetic).
-    public static let batting = Shot(eye: [0, 10.5, 15], look: [0, 5.1, 0], fieldOfView: 45)
+    /// The strike-zone view: behind home plate, over the crouching catcher, straight out at the pitcher through
+    /// the cookie-cutter zone. 22 degrees down: exempt from the 35 degree minimum because the owner asked for
+    /// exactly this view. 22 back and 16.2 up, so the near pieces (batter, catcher) are supporting pieces beside
+    /// a zone about 124 pt wide, the pitcher's feet clear the zone's top bar, and the far wall ends just under
+    /// the HUD.
+    public static let batting = Shot(eye: [0, 16.2, 22.0], look: [0, 7.3, 0], fieldOfView: 42)
     /// The pitcher's own view while aiming and throwing: raised behind the plate, looking out at the mound.
     public static let pitching = Shot(eye: [0, 37, 29], look: [0, 2, -9], fieldOfView: 41)
 
@@ -213,19 +182,73 @@ public enum SpoonBallFraming {
     public static let tomatoUnit: Float = 0.85
     /// The tomato's radius (`KitchenProps.cherryTomato` is 1.3 cm in radius).
     public static let ballRadius: Float = 1.3 * tomatoUnit
-    /// The cutting-board infield's top (the batter, the bases and the infielders stand on it).
+    /// The bread-board infield's top (the batter, the bases and the infielders stand on it).
     public static let boardTop: Float = 0.6
-    /// The placemat's top (the outfield).
+    /// The cloth's top (the outfield).
     public static let placematTop: Float = 0.25
     /// Balls in play are drawn this much lower than the field maths says, so even a towering fly stays on screen
     /// (its shadow on the cloth shows where it is).
     public static let flightHeightScale: Float = 0.75
 
+    // MARK: The set
+
+    /// The bread board: a square turned to a diamond, centred halfway to second base. Its half-diagonal is 36.8,
+    /// so the batter's box (x -10.8 to -5.2) and the catcher stand on it; the juice groove is a square of side
+    /// `grooveSide` inside it, round the baselines.
+    public static let boardSide: Float = 52
+    public static let grooveSide: Float = 48.4
+    /// The board's centre (world x, z).
+    public static var boardCentreZ: Float { -Float(Baseball.basePosition(2).y / 2) }
+    /// Whether world (x, z) is on the board (inside `inset` of its edge).
+    public static func isOnBoard(x: Float, z: Float, side: Float = boardSide) -> Bool {
+        abs(x) + abs(z - boardCentreZ) <= side / 2 * Float(2).squareRoot()
+    }
+    /// Half the batter's box (a flour rectangle round the batter's feet).
+    public static let boxHalf = SIMD2<Float>(2.8, 3.2)
+    /// Home plate is a plate: its radius, the top of its rim and of its well, and the well's radius (the pitch's
+    /// shadow rides on the well while it is over it).
+    public static let plateRadius: Float = 3.06
+    public static let plateRimTop: Float = 1.14
+    public static let plateWellTop: Float = 0.79
+    public static let plateWellRadius: Float = 2.0
+    /// The cookie cutter's band (the strike-zone frame): how wide it is on its face, so its outer edge is
+    /// `zoneOuter` from the zone's middle.
+    public static let cutterBand: Float = 0.33
+    public static var zoneOuter: Float { zoneScale + cutterBand }
+    /// The chocolate wall: `wallPanels` panels between the foul lines, their inner faces on the rules' fence
+    /// circle (so their centres are `wallRadius` out), `wallHeight` tall, standing on the cloth.
+    public static let wallRadius: Float = 99
+    public static let wallHeight: Float = 4.4
+    public static let wallDepth: Float = 2.0
+    public static let wallPanels = 16
+    public static let wallPanelWidth: Float = 9.75
+    /// The bearing (degrees from centre field, + toward right field) of the middle of wall panel `index`.
+    public static func wallBearing(panel index: Int) -> Double {
+        -45 + 90 * (Double(index) + 0.5) / Double(wallPanels)
+    }
+    /// The wall panel a ball leaving at `bearing` degrees passes over.
+    public static func wallPanel(forBearing bearing: Double) -> Int {
+        min(max(Int(((bearing + 45) / 90 * Double(wallPanels)).rounded(.down)), 0), wallPanels - 1)
+    }
+    /// The foul poles (two utensil crocks): how far out along the foul lines, and how tall with their spoons.
+    public static let poleDistance: Double = 104
+    public static let poleHeight: Float = 13.5
+    /// The gingham cloth: a square of `clothSide` turned to a diamond, its centre `-clothCentreZ` out from home.
+    /// Its two near edges run parallel to the foul lines, 14.1 outside them.
+    public static let clothSide: Float = 120
+    public static let clothCentreZ: Float = -65
+    /// Whether world (x, z) is on the cloth.
+    public static func isOnCloth(x: Float, z: Float) -> Bool {
+        abs(x) + abs(z - clothCentreZ) <= clothSide / 2 * Float(2).squareRoot()
+    }
+    /// The tiled back wall of the kitchen, where the counter ends.
+    public static let backWallZ: Float = -170
+
     // MARK: Strike zone and pitch
 
     /// Strike zone: centre height above the table and world units per zone unit.
-    public static let zoneY: Float = 4.0
-    public static let zoneScale: Float = 2.4
+    public static let zoneY: Float = 4.6
+    public static let zoneScale: Float = 3.0
     /// Where the pitcher lets go (z), just in front of the mound at field y = 19.
     public static let releaseZ: Float = -17
 
@@ -241,57 +264,83 @@ public enum SpoonBallFraming {
 
     // MARK: Batter and spoon
 
-    /// The batter's feet: beside the plate on the third-base side, clear of the zone frame (its edge is at
-    /// x = -2.7, a piece's foot reaches 2.4 from its centre).
-    public static let batterSpot = SIMD3<Float>(-6.4, boardTop, 0.3)
+    /// The batter's feet: beside the plate on the third-base side, well clear of the zone (the cutter's edge is at
+    /// x = -3.33, a piece's foot reaches 2.4 from its centre), so the piece is a supporting one in the batting
+    /// shot and the spoon does the reaching. At x = -8.0 its whole silhouette (foot ring and all) is right of the
+    /// aim pad by 8 pt and left of the zone by 30 on the smallest phone, and in the pitching shot it is right of
+    /// the bottom-left column.
+    public static let batterSpot = SIMD3<Float>(-8.0, boardTop, 0.3)
     /// How far the batter is turned from facing the plate toward the camera behind it (radians about +y, so the
     /// spout or crank still points at the plate and the painted chevron shows).
     public static let batterTurn: Float = -0.4
-    /// The batter's hands (the spoon's pivot) for a ring in the middle of the zone, and the spoon's reach from
-    /// them to the bowl: held level across the plate, the bowl is on the middle of the spoon ring.
-    public static let spoonPivot = SIMD3<Float>(-4.4, zoneY, 0.5)
-    public static let spoonReach: Float = 4.4
-    /// How far the hands follow the ring toward the batter and away from them (world units): within this the
-    /// bowl sits exactly on the ring's middle; beyond it the hands stay at the body and the bowl is still inside
-    /// the ring (its half-width is over 1.9, and the bowl is then at most 1.84 from its middle).
-    public static let spoonFollow: ClosedRange<Float> = -2.4...2.0
+    /// The batter's hands (the spoon's pivot) with the ring in the middle: beside the body, at the zone's centre
+    /// height, half a unit behind the zone plane so the spoon's bowl (0.32 deep) lies behind the aim ring and its
+    /// dot, never over them.
+    public static let spoonHands = SIMD3<Float>(-5.8, zoneY, -0.5)
+    /// The spoon's bowl: this far from the end of the handle to the bowl's middle.
+    public static let spoonBowlLength: Float = 0.9
 
-    /// Where the batter's hands are for a spoon ring at `aim` (zone units): the spoon held level from here puts
-    /// its bowl on the ring.
-    public static func spoonPivot(aim: Vec2) -> SIMD3<Float> {
-        let x = min(max(Float(aim.x) * zoneScale, spoonFollow.lowerBound), spoonFollow.upperBound)
-        return SIMD3(spoonPivot.x + x, zoneY + Float(aim.y) * zoneScale, spoonPivot.z)
+    /// The batter shuffles in the box with the aim (world units along x), so the piece is alive while aiming.
+    public static func batterShuffle(aim: Vec2) -> Float {
+        min(max(Float(aim.x) * 0.15, -0.2), 0.2)
+    }
+
+    /// The hands for a spoon ring at `aim` (they move with the shuffle).
+    public static func spoonHands(aim: Vec2) -> SIMD3<Float> {
+        spoonHands + [batterShuffle(aim: aim), 0, 0]
+    }
+
+    /// The spoon telescopes: its length from the hands to the bowl's middle for a ring at `aim`, so the bowl is
+    /// always exactly on the ring's centre.
+    public static func spoonReach(aim: Vec2) -> Float {
+        let hands = spoonHands(aim: aim), ring = aimWorld(aim)
+        return simd_length(SIMD2(ring.x - hands.x, ring.y - hands.y))
+    }
+
+    /// The spoon's angle in the zone plane (radians about +z from +x) for a ring at `aim`.
+    public static func spoonAngle(aim: Vec2) -> Float {
+        let hands = spoonHands(aim: aim), ring = aimWorld(aim)
+        return atan2(ring.y - hands.y, ring.x - hands.x)
     }
 
     /// The catcher crouches (in every shot): this much of a piece's full height, standing at
-    /// `Baseball.fielderHomes[1]`, 5.5 behind the plate. Low and far enough back that the batting camera sees
-    /// the whole zone frame over them.
+    /// `Baseball.fielderHomes[1]`, 5.5 behind the plate. The batting camera sees its cap and shoulders from above
+    /// and behind, under the zone.
     public static let catcherCrouch: Float = 0.55
     public static var catcherHeight: Float { figureHeight * catcherCrouch }
     /// The catcher's feet in the world.
     public static var catcherSpot: SIMD3<Float> { world(Baseball.fielderHomes[1], height: boardTop) }
-    /// The catcher's glove (where a pitch let go by, or missed, ends up): just in front of them, toward the plate.
-    public static let mitt = SIMD3<Float>(0, 3.0, 3.4)
-    /// Where the batter's mark token lies, from the batter's feet (world axes). In the field and pitching shots:
-    /// toward the camera and the plate, outside the batter's box. In the batting shot that spot is under the
-    /// bottom edge, so it lies beside the box on the far side from the plate instead.
-    public static let batterTokenOffset = SIMD3<Float>(1.0, 0, 4.2)
-    public static let batterTokenOffsetBehindPlate = SIMD3<Float>(-3.8, 0, 0.5)
+    /// The catcher's oven mitt (its middle; it is 1.6 wide and 2.0 tall): at rest beside the plate, and where it
+    /// slides to under a pitch crossing at world x (a pitch let go by, or missed, ends up in it).
+    public static let mittRest = SIMD3<Float>(3.4, 1.7, 3.0)
+    public static let mittHalf = SIMD2<Float>(0.8, 1.0)
+    public static func mittCatch(_ x: Float) -> SIMD3<Float> {
+        SIMD3(min(max(x, -2.6), 2.6), 1.7, 2.6)
+    }
     /// Where the pitcher holds the tomato before the throw: out to the side at the hip (beside the body as the
     /// pitch camera sees it, never over the head), on the first-base side. The pitch leaves from here and blends
     /// onto its true line over the first `handBlend` of the flight.
     public static let handSpot = SIMD3<Float>(3.9, 5.2, -19)
     public static let handBlend: Double = 0.18
 
+    /// The lowest a pitch (or its crossing mark) is drawn at ball scale `scale`: resting on the plate's well, so a
+    /// pitch in the dirt never sinks into the plate and vanishes. Drawing only.
+    public static func pitchFloor(ballScale scale: Float = plateBallScale) -> Float {
+        plateWellTop + ballRadius * scale
+    }
+
     /// The drawn position of a pitch at `depth` (0 at the hand ... 1 at the plate): the true line, eased out of
-    /// the pitcher's hand over the first `handBlend` of the flight. Drawing only; the timing never changes.
-    public static func drawnPitch(_ point: Baseball.PitchPoint) -> SIMD3<Float> {
-        let line = pitchWorld(point)
+    /// the pitcher's hand over the first `handBlend` of the flight, and never lower than the plate allows for a
+    /// ball drawn at `ballScale`. Drawing only; the timing never changes.
+    public static func drawnPitch(_ point: Baseball.PitchPoint, ballScale: Float = plateBallScale) -> SIMD3<Float> {
+        var line = pitchWorld(point)
         guard point.released else { return handSpot }
         let u = Float(min(max(point.depth / handBlend, 0), 1))
         let w = (1 - u) * (1 - u)
-        return line + (handSpot - pitchWorld(Baseball.PitchPoint(x: Baseball.releasePoint.x, y: Baseball.releasePoint.y,
-                                                                 depth: 0, released: true))) * w
+        line += (handSpot - pitchWorld(Baseball.PitchPoint(x: Baseball.releasePoint.x, y: Baseball.releasePoint.y,
+                                                             depth: 0, released: true))) * w
+        line.y = max(line.y, pitchFloor(ballScale: ballScale))
+        return line
     }
     /// The spoon's resting pose (cocked up and back over the shoulder): yaw about +y and tilt up, in radians.
     public static let spoonRestYaw: Float = -.pi / 2 - 0.35
@@ -300,18 +349,22 @@ public enum SpoonBallFraming {
     /// How much wider a fielding chance's ring starts than it ends (in the field shot, far from the camera).
     public static let ringSpread: Float = 3.2
 
-    // MARK: The timing frame (when to let go)
+    // MARK: The closing ring (when to let go, and where the pitch is now)
 
-    /// The batter's timing cue: a frame in the zone plane that closes on the zone frame as the pitch comes in and
-    /// meets it as the ball crosses the plate. Its half-size once closed (just outside the zone frame's edge,
-    /// 2.7) and how much wider it starts (4.64 at the release: inside the screen on every phone in the batting
-    /// shot, and it has no bottom bar, because the board is only 3.4 under the zone's middle).
-    public static let timingFrameClosed: Float = 2.9
-    public static let timingFrameSpread: Float = 0.6
+    /// The flight depth at which the closing ring appears.
+    public static let closingRingFrom: Double = 0.35
 
-    /// The timing frame's half-size for a closure `c` (0 at the release, 1 as the ball crosses; closed after).
-    public static func timingFrameHalf(closure c: Double) -> Float {
-        ringRadius(closure: c, base: timingFrameClosed, spread: timingFrameSpread)
+    /// The batter's read: a chalk ring on the zone plane at the ball's current zone position, which closes to
+    /// exactly the ball's drawn size as the ball crosses. Its radius (world units) at flight `depth`.
+    public static func closingRingRadius(depth: Double) -> Float {
+        let u = Float(min(max((depth - closingRingFrom) / (1 - closingRingFrom), 0), 1))
+        return ballRadius * plateBallScale * (1 + 2.2 * (1 - u))
+    }
+
+    /// The closing ring's opacity at flight `depth`: 0.35 as it appears, full as the ball crosses.
+    public static func closingRingOpacity(depth: Double) -> Float {
+        let u = Float(min(max((depth - closingRingFrom) / (1 - closingRingFrom), 0), 1))
+        return 0.35 + 0.65 * u
     }
 
     /// The ring of light that spreads from the point of contact: its starting radius.
@@ -320,7 +373,7 @@ public enum SpoonBallFraming {
     // MARK: The spoon ring (the batter's aim)
 
     /// Where the middle of the spoon ring sits in the world for an aim `aim` (zone units), just in front of the
-    /// zone frame's pane (toward the camera), so it is drawn over the chalk.
+    /// cutter's face (toward the camera), so it is drawn over the frame.
     public static func aimWorld(_ aim: Vec2) -> SIMD3<Float> {
         SIMD3(Float(aim.x) * zoneScale, zoneY + Float(aim.y) * zoneScale, 0.12)
     }
@@ -365,9 +418,9 @@ public enum SpoonBallFraming {
     }
 
     /// The tomato in the batting shot is drawn at this much of its field size: it is oversized so it reads from
-    /// the field camera, and from 15 away it would be 61 pt wide at the plate, nearly half the zone. At 0.55 it is
-    /// 34 pt there (a quarter of the zone) and 16 pt in the pitcher's hand, so it still grows twofold on the way.
-    public static let plateBallScale: Float = 0.55
+    /// the field camera. At 0.5 it is 1.1 across at the plate: 22 pt on the SE (a sixth of the zone) and 13 pt at
+    /// the release, so it still grows on the way in and its crossing point reads.
+    public static let plateBallScale: Float = 0.5
 
     /// The scale to draw the ball at: the far boost, times the batting shot's smaller size as that shot comes in
     /// (`behindPlate` 0 ... 1).
@@ -440,5 +493,108 @@ public struct SpoonBallCamera: Sendable {
         let shot = kind.shot
         return simd_distance(eye, shot.eye) < 0.01 && simd_distance(look, shot.look) < 0.01
             && abs(fieldOfView - shot.fieldOfView) < 0.01
+    }
+}
+
+/// Where the batting shot's HUD and controls sit on a landscape screen, in points from the screen's top-left
+/// corner. Platform-free, so the views (`SpoonBallHUD`, `BattingControls`) and the framing tests read the same
+/// rectangles. Everything is laid out inside the safe area: `leading`, `trailing` and `bottom` are its insets.
+///
+///                        667 x 375 (no insets)        852 x 393 (59 / 59 / 21)
+///     app chrome         x 0 to 92, y 0 to 48          x 59 to 151
+///     turn strip         x 141 to 471, y 4 to 34       x 267 to 597
+///     scoreboard         x 479 to 655, y 4 to 46       x 605 to 781
+///     aim pad            x 12 to 116, y 261 to 365     x 71 to 175, y 258 to 362
+///     "Drag to aim"      x 12 to 104, y 233 to 255     x 71 to 163, y 230 to 252
+///     call slot          x 475 to 655, y 197 to 257    x 601 to 781, y 194 to 254
+///     Swing disc         x 551 to 659, y 259 to 367    x 677 to 785, y 256 to 364
+public struct SpoonBallLayout: Sendable, Hashable {
+    public var size: CGSize
+    public var leading: CGFloat
+    public var trailing: CGFloat
+    public var bottom: CGFloat
+
+    public init(size: CGSize, leading: CGFloat = 0, trailing: CGFloat = 0, bottom: CGFloat = 0) {
+        self.size = size
+        self.leading = leading
+        self.trailing = trailing
+        self.bottom = bottom
+    }
+
+    /// The app's Leave and menu circles (top-left of the safe area).
+    public static let chromeSize = CGSize(width: 92, height: 48)
+    /// The margin from the sides of the safe area to the HUD, and from its top.
+    public static let sideMargin: CGFloat = 12
+    public static let topMargin: CGFloat = 4
+    public static let scoreboardSize = CGSize(width: 176, height: 42)
+    public static let turnStripSize = CGSize(width: 330, height: 30)
+    public static let turnStripGap: CGFloat = 8
+    /// The batter's aim pad: a square this big, `sideMargin` in and `padBottom` up.
+    public static let padSide: CGFloat = 104
+    public static let padBottom: CGFloat = 10
+    /// The "Drag to aim" label above the pad.
+    public static let padLabelSize = CGSize(width: 92, height: 22)
+    public static let padLabelGap: CGFloat = 6
+    /// The Swing disc and its margin from the corner of the safe area.
+    public static let discSize: CGFloat = 108
+    public static let discMargin: CGFloat = 8
+    /// The call slot in the batting shot, just over the Swing disc.
+    public static let callSlotSize = CGSize(width: 180, height: 60)
+    public static var callSlotBottom: CGFloat { discMargin + discSize + 2 }
+
+    private var right: CGFloat { size.width - trailing }
+    private var floor: CGFloat { size.height - bottom }
+
+    public var chrome: CGRect {
+        CGRect(x: leading, y: 0, width: Self.chromeSize.width, height: Self.chromeSize.height)
+    }
+    public var scoreboard: CGRect {
+        CGRect(x: right - Self.sideMargin - Self.scoreboardSize.width, y: Self.topMargin,
+               width: Self.scoreboardSize.width, height: Self.scoreboardSize.height)
+    }
+    public var turnStrip: CGRect {
+        CGRect(x: scoreboard.minX - Self.turnStripGap - Self.turnStripSize.width, y: Self.topMargin,
+               width: Self.turnStripSize.width, height: Self.turnStripSize.height)
+    }
+    public var aimPad: CGRect {
+        CGRect(x: leading + Self.sideMargin, y: floor - Self.padBottom - Self.padSide, width: Self.padSide,
+               height: Self.padSide)
+    }
+    public var aimLabel: CGRect {
+        CGRect(x: aimPad.minX, y: aimPad.minY - Self.padLabelGap - Self.padLabelSize.height,
+               width: Self.padLabelSize.width, height: Self.padLabelSize.height)
+    }
+    public var callSlot: CGRect {
+        CGRect(x: right - Self.sideMargin - Self.callSlotSize.width,
+               y: floor - Self.callSlotBottom - Self.callSlotSize.height, width: Self.callSlotSize.width,
+               height: Self.callSlotSize.height)
+    }
+    public var swingDisc: CGRect {
+        CGRect(x: right - Self.discMargin - Self.discSize, y: floor - Self.discMargin - Self.discSize,
+               width: Self.discSize, height: Self.discSize)
+    }
+
+    /// Every HUD rectangle of the batting shot, named.
+    public var battingHUD: [(rect: CGRect, name: String)] {
+        [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (aimPad, "aim pad"),
+         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc")]
+    }
+
+    // MARK: The pad's mapping
+
+    /// The spoon ring's spot (zone units, +y up) for a touch at (`x`, `y`) points from the top-left of a pad
+    /// `side` across: absolute, the pad spanning the ring's whole range, clamped to it.
+    public static func aimPoint(x: Double, y: Double, side: Double) -> Vec2 {
+        let limit = Baseball.batLimit, s = max(side, 1)
+        let px = ((x / s) * 2 - 1) * limit, py = -((y / s) * 2 - 1) * limit
+        return Vec2(min(max(px, -limit), limit), min(max(py, -limit), limit))
+    }
+
+    /// Where a ring at `aim` is drawn on a pad `side` across (points from its top-left): the inverse of
+    /// `aimPoint`, clamped to the pad.
+    public static func padPoint(_ aim: Vec2, side: Double) -> (x: Double, y: Double) {
+        let limit = Baseball.batLimit
+        let u = min(max(aim.x / limit, -1), 1), v = min(max(aim.y / limit, -1), 1)
+        return ((u + 1) / 2 * side, (1 - v) / 2 * side)
     }
 }

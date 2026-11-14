@@ -149,6 +149,146 @@ enum SpoonBallLook {
         return e
     }
 
+    // MARK: The set (docs/ART_DIRECTION.md: a bread board on a gingham cloth on the counter)
+
+    /// Set-dressing colours not in `KitchenPalette`.
+    enum Tint {
+        /// The cloth's check: the app's gingham blue, softened so it stays set dressing. Blue because neither
+        /// team is blue.
+        static let clothCheck = KitchenPalette.ginghamBlue.mixed(with: KitchenPalette.linen, amount: 0.45)
+        /// The cloth's hem and the foul tapes: the blue glaze, softened toward linen.
+        static let hem = KitchenPalette.glazes[1].mixed(with: KitchenPalette.linen, amount: 0.35)
+        /// The cut face of a slice of toast.
+        static let crumb = KitchenPalette.woodRaw.mixed(with: KitchenPalette.chalk, amount: 0.35)
+        /// Milk chocolate (the outfield wall), so the scene keeps no near-black.
+        static let chocolate = KitchenPalette.chocolate.mixed(with: KitchenPalette.cookie, amount: 0.3)
+        /// The bread board's juice groove.
+        static let groove = KitchenPalette.woodLight.mixed(with: KitchenPalette.chocolate, amount: 0.3)
+    }
+
+    /// The gingham cloth under the outfield: a square of `side` with a hem showing all round, its top at `top`,
+    /// lying square to the axes (the scene turns it to a diamond).
+    static func cloth(side: Float, top: Float) -> Entity {
+        let holder = Entity()
+        holder.name = "cloth"
+        let hem = KitchenProps.model(.generateBox(width: side + 3, height: 0.08, depth: side + 3),
+                                     KitchenMaterial.matteFood(Tint.hem), name: "hem")
+        hem.position = [0, top - 0.09, 0]
+        holder.addChild(hem)
+        let cloth = KitchenProps.model(.generateBox(width: side, height: 0.1, depth: side),
+                                       KitchenMaterial.gingham(check: Tint.clothCheck, repeats: 24), name: "gingham")
+        cloth.position = [0, top - 0.05, 0]
+        holder.addChild(cloth)
+        KitchenProps.castsShadows(holder, false)
+        return holder
+    }
+
+    /// A slice of toast for a base: a crust slab with a pale face, 4.4 across and 0.58 tall, standing on y = 0.
+    static func toast() -> Entity {
+        let holder = Entity()
+        holder.name = "toast"
+        let crust = KitchenProps.model(.generateBox(width: 4.4, height: 0.5, depth: 4.4, cornerRadius: 0.24),
+                                       KitchenMaterial.matteFood(KitchenPalette.crust), name: "crust")
+        crust.position = [0, 0.25, 0]
+        holder.addChild(crust)
+        let face = KitchenProps.model(.generateBox(width: 3.6, height: 0.08, depth: 3.6, cornerRadius: 0.03),
+                                      KitchenMaterial.matteFood(Tint.crumb), name: "crumb")
+        face.position = [0, 0.54, 0]
+        holder.addChild(face)
+        KitchenProps.castsShadows(holder, false)
+        return holder
+    }
+
+    /// The catcher's oven mitt: a linen palm and thumb on a blue cuff, 1.6 wide and 2.0 tall about its origin,
+    /// its flat face to the pitcher (-z). Neutral on purpose: the catcher's team colour is on the catcher.
+    static func ovenMitt() -> Entity {
+        let holder = Entity()
+        holder.name = "ovenMitt"
+        let linen = KitchenMaterial.linen(tint: KitchenPalette.linen, repeats: 3)
+        let ball = MeshResource.generateSphere(radius: 1)
+        let palm = KitchenProps.model(ball, linen, name: "palm")
+        palm.scale = [0.8, 1.0, 0.35]
+        holder.addChild(palm)
+        let thumb = KitchenProps.model(ball, linen, name: "thumb")
+        thumb.scale = [0.3, 0.42, 0.3]
+        thumb.position = [-0.75, -0.15, 0]
+        holder.addChild(thumb)
+        let cuff = KitchenProps.model(.generateCylinder(height: 0.4, radius: 0.62), KitchenMaterial.matteFood(Tint.hem),
+                                      name: "cuff")
+        cuff.scale = [1, 1, 0.6]
+        cuff.position = [0, -0.85, 0]
+        holder.addChild(cuff)
+        KitchenProps.castsShadows(holder, false)
+        return holder
+    }
+
+    /// The chocolate bar's face: milk chocolate with two raised squares side by side, each with a lighter top
+    /// and left edge and a darker bottom and right edge. One texture for every wall panel.
+    static func chocolateTexture() -> TextureResource? {
+        let base = Tint.chocolate
+        let light = base.mixed(with: KitchenPalette.cookie, amount: 0.25)
+        let dark = base.mixed(with: KitchenPalette.chocolate, amount: 0.25)
+        return KitchenTextures.cached("spoonball-chocolate") { ctx, s in
+            ctx.setFillColor(base.uiColor.cgColor)
+            ctx.fill(CGRect(x: 0, y: 0, width: s, height: s))
+            let margin = s * 0.08, bevel = s * 0.035
+            for k in 0..<2 {
+                let pip = CGRect(x: CGFloat(k) * s / 2 + margin / 2, y: margin, width: s / 2 - margin,
+                                 height: s - 2 * margin)
+                // The shaded edges (the origin is bottom-left): dark below and to the right, light above and left.
+                ctx.setFillColor(dark.uiColor.cgColor)
+                ctx.addPath(CGPath(roundedRect: pip, cornerWidth: bevel * 1.5, cornerHeight: bevel * 1.5, transform: nil))
+                ctx.fillPath()
+                ctx.setFillColor(light.uiColor.cgColor)
+                let lit = CGRect(x: pip.minX, y: pip.minY + bevel, width: pip.width - bevel, height: pip.height - bevel)
+                ctx.addPath(CGPath(roundedRect: lit, cornerWidth: bevel * 1.5, cornerHeight: bevel * 1.5, transform: nil))
+                ctx.fillPath()
+                ctx.setFillColor(base.uiColor.cgColor)
+                let top = pip.insetBy(dx: bevel, dy: bevel)
+                ctx.addPath(CGPath(roundedRect: top, cornerWidth: bevel, cornerHeight: bevel, transform: nil))
+                ctx.fillPath()
+            }
+        }
+    }
+
+    private static var panel: ModelEntity?
+
+    /// One panel of the chocolate-bar wall, `width` x `height` x `depth` about its origin, its long face along x.
+    /// Every panel shares one mesh and one material.
+    static func chocolatePanel(width: Float, height: Float, depth: Float) -> Entity {
+        if let panel { return panel.clone(recursive: true) }
+        let material = KitchenMaterial.printed(chocolateTexture(), fallback: Tint.chocolate, key: "spoonball-chocolate")
+        let e = KitchenProps.model(.generateBox(width: width, height: height, depth: depth, cornerRadius: 0.25), material,
+                                   name: "chocolate")
+        KitchenProps.castsShadows(e, false)
+        panel = e
+        return e.clone(recursive: true)
+    }
+
+    /// The batter's wooden spoon, built so the handle can stretch: lying along +x from the hands at the origin,
+    /// a unit-length handle (scale the returned `handle` along x to the length wanted) and the bowl (move it to
+    /// the far end). The bowl is 2.5 long and 1.8 across, its face to the batting camera, so it reads as a spoon
+    /// from behind the plate whichever way the handle points.
+    static func spoon() -> (root: Entity, handle: Entity, bowl: Entity) {
+        let root = Entity()
+        root.name = "spoon"
+        let wood = KitchenMaterial.wood(.light)
+        let handle = Entity()
+        handle.name = "handle"
+        let shaft = KitchenProps.model(.generateCylinder(height: 1, radius: 0.2), wood, name: "shaft")
+        shaft.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 0, 1])   // along +x
+        shaft.position = [0.5, 0, 0]
+        handle.addChild(shaft)
+        root.addChild(handle)
+        let grip = KitchenProps.model(.generateSphere(radius: 0.26), wood, name: "grip")
+        root.addChild(grip)
+        let bowl = KitchenProps.model(.generateSphere(radius: 1), wood, name: "bowl")
+        bowl.scale = [1.25, 0.9, 0.32]
+        root.addChild(bowl)
+        KitchenProps.castsShadows(root, GraphicsSettings.profile.castsKeyShadows)
+        return (root, handle, bowl)
+    }
+
     /// A folded tea towel lying on the table: a striped cloth slab, `width` x `depth`, a little thick.
     static func teaTowel(width: Float, depth: Float, stripe: HexColor) -> Entity {
         let texture = KitchenTextures.teaTowelStripe(stripe: stripe)
