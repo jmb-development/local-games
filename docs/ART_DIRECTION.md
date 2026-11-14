@@ -339,7 +339,8 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   Migrate `RaceTheme` / `KitchenMeshes` onto shared props so cookie, tomato and board match every game. Heaviest scene:
   `lite` materials allowed, no `glass` material, outlines only if frame time allows. HUD: place in heavy rounded
   `.largeTitle`, "LAP 2 / 3" eyebrow, minimap with mark-shaped dots.
-- **Spoon Ball.** Tablecloth diamond on gingham, chalk baselines, plate bases, wooden-spoon bat in `wood(.light)`,
+- **Spoon Ball.** Bread-board infield with flour lines on a blue gingham cloth, toast bases, a plate for home, a
+  cookie-cutter strike zone, a chocolate-bar wall, an oven mitt for the catcher. Wooden-spoon bat in `wood(.light)`,
   tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required torso band. Backdrop moves to `wall`.
 - **Table Kickabout.** Chopping-board pitch (`wood`, chalk lines) on gingham cloth (replaces cool #D6E3F7 table and
   #E6EDFA backdrop). Goals are kitchen sieves on their side: team-coloured rim and handle, see-through steel mesh net. Mint / Mustard figurines, mark-shaped

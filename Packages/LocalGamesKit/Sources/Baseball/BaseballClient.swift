@@ -52,6 +52,14 @@ public final class BaseballClient {
         if view.phase == .pitch, let pitch = view.pitch, pitch.number != pitchSeen {
             pitchSeen = pitch.number
             pitchArrival = now
+            if view.batter == me {
+                pitchesFaced += 1
+                // The teaching ghost is for the wait before my first pitch only.
+                if let start = ghostStart, !ghostDone {
+                    if now - start < SpoonBallAimDemo.ghostAimSeconds { ghostEase = (batAim, now) }
+                    ghostDone = true
+                }
+            }
             mySwing = nil
             mySwingAt = nil
             myContact = nil
@@ -65,6 +73,9 @@ public final class BaseballClient {
         // A load only lasts while I am at bat with a pitch to come or on its way.
         if view.batter != me || view.finished || (view.phase != .aim && view.phase != .pitch) {
             chargeStart = nil
+        }
+        if view.batter == me, !view.finished, view.phase == .aim, pitchesFaced == 0, !ghostDone, ghostStart == nil {
+            ghostStart = now
         }
         if view.phase == .play {
             let key = "\(view.pitchNumber)-\(view.call?.rawValue ?? "")"
@@ -120,6 +131,84 @@ public final class BaseballClient {
         batAim = Self.clampAim(point)
     }
 
+    /// The spoon ring's spot for a touch at (`x`, `y`) points from the top-left of the aim pad, `side` across
+    /// (`SpoonBallLayout.aimPoint`): absolute, the pad spanning the ring's whole range.
+    public static func aimPoint(x: Double, y: Double, side: Double) -> Vec2 {
+        SpoonBallLayout.aimPoint(x: x, y: y, side: side)
+    }
+
+    /// Whether a thumb is on the aim pad now (the pad draws pressed; the debug demo sets it too).
+    public var aimTouching = false {
+        didSet {
+            guard aimTouching, !oldValue else { return }
+            // Count the pitches the pad was used on: the one being waited for, or the one on its way.
+            let index = pitchesFaced - (view?.phase == .pitch ? 1 : 0)
+            if padUsedOn != index {
+                padUsedOn = index
+                padPitches += 1
+            }
+        }
+    }
+
+    /// Pitches I have faced this match, and on how many of them I used the aim pad.
+    public private(set) var pitchesFaced = 0
+    public private(set) var padPitches = 0
+    private var padUsedOn: Int?
+
+    /// Whether the "Drag to aim" label is up: for my first three pitches of a match, or until I have used the pad
+    /// on two of them.
+    public var showsAimHint: Bool {
+        guard isBatting, let view else { return false }
+        let done = pitchesFaced - (view.phase == .pitch ? 1 : 0)
+        return done < 3 && padPitches < 2
+    }
+
+    // MARK: The first-pitch teaching ghost
+
+    /// When the ghost began (the first aim phase I bat in), and whether it is over (played out, cancelled by a
+    /// touch, or the pitch was thrown).
+    public private(set) var ghostStart: Double?
+    public private(set) var ghostDone = false
+    /// The aim easing back to the middle after a pitch cut the ghost short: where from and since when.
+    private var ghostEase: (from: Vec2, at: Double)?
+
+    /// Seconds into the teaching ghost (a fingertip over the pad, then a hold on the Swing disc), or nil when it
+    /// is not playing.
+    public func ghostTime(at now: Double) -> Double? {
+        guard let start = ghostStart, !ghostDone, isBatting, view?.phase == .aim else { return nil }
+        let t = now - start
+        return t >= 0 && t < SpoonBallAimDemo.ghostSeconds ? t : nil
+    }
+
+    /// Whether the first-pitch ghost is playing now.
+    public func showsFirstPitchGhost(at now: Double) -> Bool { ghostTime(at: now) != nil }
+
+    /// Any touch ends the ghost at once; the ring stays where it is (under the thumb).
+    public func cancelGhost() {
+        ghostDone = true
+        ghostEase = nil
+    }
+
+    /// Runs the ghost: while its fingertip slides it drives my real aim (so the pad's dot, the ring on the zone
+    /// and the spoon all move together); if the pitch came first, the aim eases back to the middle. Call often
+    /// (the view's 20 ms loop). Returns whether it moved the aim.
+    @discardableResult
+    public func stepGhost(at now: Double) -> Bool {
+        if let ease = ghostEase {
+            let u = (now - ease.at) / SpoonBallAimDemo.ghostEaseSeconds
+            setAim(Vec2.lerp(ease.from, .zero, SpoonBallAimDemo.smooth(u)))
+            if u >= 1 { ghostEase = nil }
+            return true
+        }
+        guard let t = ghostTime(at: now) else {
+            if let start = ghostStart, !ghostDone, now - start >= SpoonBallAimDemo.ghostSeconds { ghostDone = true }
+            return false
+        }
+        guard let spot = SpoonBallAimDemo.ghostAim(at: t) else { return false }
+        setAim(spot)
+        return true
+    }
+
     static func clampAim(_ p: Vec2) -> Vec2 {
         let limit = Baseball.batLimit
         return Vec2(min(max(p.x, -limit), limit), min(max(p.y, -limit), limit))
@@ -132,9 +221,16 @@ public final class BaseballClient {
         chargeStart = now
     }
 
+    /// Holds a load at this power however long the thumb stays down (nil: no cap). Only the DEBUG screenshot
+    /// demo sets it, so the meter can sit part-filled while the pitcher takes their time.
+    public var powerCap: Double?
+
     /// Power of the swing being loaded, or nil when not loading.
     public func chargePower(at now: Double) -> Double? {
-        chargeStart.map { Baseball.swingPower(held: now - $0) }
+        chargeStart.map { start in
+            let power = Baseball.swingPower(held: now - start)
+            return powerCap.map { min($0, power) } ?? power
+        }
     }
 
     /// The power a swing let go now would have: the load so far, or a tap's when the thumb is up. The spoon ring
@@ -146,9 +242,9 @@ public final class BaseballClient {
     /// The right thumb lifted: swing now with the loaded power (a quick tap swings lightly). Returns the action to
     /// send (once per pitch), or nil when there is nothing to swing at (the load is dropped).
     public func releaseSwing(at now: Double) -> Baseball.Action? {
-        guard let start = chargeStart else { return nil }
+        guard let power = chargePower(at: now) else { return nil }
         chargeStart = nil
-        return swing(power: Baseball.swingPower(held: now - start), at: now)
+        return swing(power: power, at: now)
     }
 
     /// Swings now at `power` (VoiceOver's action, and what `releaseSwing` ends in). Returns the action to send

@@ -24,9 +24,14 @@ import SwiftUI
 /// one-row strip beside the scoreboard (the pitcher's half of it says how the pitch came out) and the call slot
 /// sits on the right above the Swing disc.
 /// Every slot is reserved in both layouts, so nothing moves between pitches, and nothing sits over the strike
-/// zone. My controls: drag the left half to aim the spoon ring, press and hold the right half to load the swing
-/// and let go to swing, when I bat; the pitch chips and zone pad when I pitch; tap anywhere to catch
-/// (bottom-right disc) when a ball comes to my side's glove.
+/// zone. My controls: the aim pad bottom-left moves the spoon ring, and pressing and holding the Swing disc
+/// bottom-right loads the swing (let go to swing), when I bat; the pitch chips and zone pad when I pitch; tap
+/// anywhere to catch (bottom-right disc) when a ball comes to my side's glove. The batting layout's rectangles
+/// come from `SpoonBallLayout`. Before my first pitch of a match a ghost fingertip slides over the aim pad
+/// (moving the real ring) and the Swing disc shows a ghost hold; any touch ends it.
+///
+/// DEBUG builds: the launch argument `-LGDebugSpoonBallDemo` makes this phone play its own side with no touches
+/// (`SpoonBallDemoDriver`), for screenshots.
 struct SpoonBallView: View {
     let context: GameViewContext<Baseball>
     @State private var client: BaseballClient
@@ -37,6 +42,10 @@ struct SpoonBallView: View {
     @State private var whiffs = 0
     @State private var thrown = 0
     @State private var catches = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if DEBUG
+    @State private var demo = SpoonBallDemoDriver()
+    #endif
 
     init(context: GameViewContext<Baseball>) {
         self.context = context
@@ -67,6 +76,18 @@ struct SpoonBallView: View {
             // A pitch I let go by: tell the host as soon as it has passed on my screen. A wind-up held to the top
             // boils over and throws itself.
             while !Task.isCancelled {
+                // The first-pitch teaching ghost moves my real aim (not under Reduce Motion).
+                if reduceMotion {
+                    if !client.ghostDone { client.cancelGhost() }
+                } else {
+                    client.stepGhost(at: clock.now())
+                }
+                #if DEBUG
+                if SpoonBallDemoDriver.isOn {
+                    demo.step(client: client, view: context.publicView, now: clock.now(), release: releaseSwing,
+                              throwPitch: accessibleThrow, field: field)
+                }
+                #endif
                 if let take = client.takeIfPassed(at: clock.now()) { context.send(take) }
                 if let wild = client.throwIfBoiledOver(at: clock.now()) {
                     context.send(wild)
@@ -88,9 +109,10 @@ struct SpoonBallView: View {
     private func controls(_ view: Baseball.PublicView) -> some View {
         let myTeam = view.team(of: context.me) ?? 0
         let tint = SpoonBallColors.style(myTeam).deep
-        if client.isBatting && (view.phase == .aim || view.phase == .pitch) {
-            BattingControls(client: client, clock: clock, tint: tint, onPress: loadSwing, onRelease: releaseSwing,
-                            onAccessibleSwing: accessibleSwing)
+        if client.isBatting && SpoonBallFraming.showsBattingHUD(view, me: context.me) {
+            // Up through the call too, so the pad and the disc do not come and go between pitches.
+            BattingControls(client: client, clock: clock, view: view, tint: tint, onPress: loadSwing,
+                            onRelease: releaseSwing, onAccessibleSwing: accessibleSwing)
                 .transition(.opacity)
         } else if client.isPitching && view.phase == .aim {
             PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds,
@@ -104,6 +126,7 @@ struct SpoonBallView: View {
 
     /// The right thumb went down: start loading the swing.
     private func loadSwing() {
+        client.cancelGhost()
         client.beginCharge(at: clock.now())
     }
 
@@ -159,6 +182,70 @@ struct SpoonBallView: View {
     }
 }
 
+#if DEBUG
+/// DEBUG only, for screenshots: with the launch argument `-LGDebugSpoonBallDemo` this phone plays its own side
+/// with no touches. At bat it follows `SpoonBallAimDemo` (a four-step loop: clean contact, an early small load,
+/// full power off-centre, a tap and a miss) through the very calls the aim pad and the Swing disc make; when it
+/// pitches it throws 1.2 s into the aim phase, and it taps for a fielding chance as the ring closes, so a session
+/// runs unattended. Read once, the pattern of `-LGDebugWholeBoard` and `-LGDebugScreen`.
+@MainActor
+final class SpoonBallDemoDriver {
+    static let isOn = ProcessInfo.processInfo.arguments.contains("-LGDebugSpoonBallDemo")
+
+    private var phaseKey = ""
+    /// Where the ring was when this phase began, and how long the teaching ghost held the script up.
+    private var last = Vec2.zero
+    private var ghostOffset = 0.0
+    private var thrownFor: String?
+
+    func step(client: BaseballClient, view: Baseball.PublicView, now: Double, release: () -> Void,
+              throwPitch: () -> Void, field: () -> Void) {
+        guard !view.finished else { return }
+        if client.isBatting, view.phase == .aim || view.phase == .pitch {
+            let key = "\(view.phase.rawValue)-\(client.pitchesFaced)"
+            if key != phaseKey {
+                phaseKey = key
+                last = client.batAim
+                if view.phase == .aim { ghostOffset = 0 }
+            }
+            // The first-pitch ghost plays first; the script starts when it ends.
+            if client.showsFirstPitchGhost(at: now) {
+                last = client.batAim
+                ghostOffset = client.phaseTime(at: now)
+                return
+            }
+            let index = client.pitchesFaced - (view.phase == .pitch ? 1 : 0)
+            let pose = SpoonBallAimDemo.pose(step: SpoonBallAimDemo.step(forPitch: index), from: last, phase: view.phase,
+                                             phaseTime: max(0, client.phaseTime(at: now) - ghostOffset),
+                                             pitch: view.pitch, pitchTime: client.pitchTime(at: now))
+            client.powerCap = pose.powerCap
+            if client.aimTouching != pose.touching { client.aimTouching = pose.touching }
+            guard client.mySwing == nil else { return }
+            if client.batAim != pose.aim { client.setAim(pose.aim) }
+            // Every fifth pitch is let go by, so a session also shows a take landing in the mitt.
+            if index % 5 == 4 { return }
+            if pose.release {
+                guard client.canSwing else { return }
+                if client.chargeStart == nil { client.beginCharge(at: now) }
+                release()
+            } else if pose.holding, client.chargeStart == nil {
+                client.beginCharge(at: now)
+            }
+        } else {
+            if client.aimTouching { client.aimTouching = false }
+            if client.isPitching, view.phase == .aim, client.phaseTime(at: now) >= 1.2 {
+                let key = "\(view.pitchNumber)-\(view.inning)-\(view.half)-\(view.outs)-\(view.balls)-\(view.strikes)"
+                if thrownFor != key {
+                    thrownFor = key
+                    throwPitch()
+                }
+            }
+            if client.canField, let chance = view.chance, client.playTime(at: now) >= chance.time { field() }
+        }
+    }
+}
+#endif
+
 // MARK: - HUD
 
 /// Team colours and marks for 2D overlays (they match the figurines on the field): Tomatoes and Basils from
@@ -198,19 +285,22 @@ struct SpoonBallHUD: View {
     /// Batting shot (`SpoonBallFraming.showsBattingHUD`): the batter's piece stands bottom-left, so the turn pill
     /// becomes a one-row strip (`turnStripSize`) just left of the scoreboard, whose pitcher half carries the
     /// pitch note's words, and the call slot sits on the right, 12 pt in, its bottom `battingBlockBottom` above
-    /// the safe area's bottom (just over the Swing disc): y = 189 to 255 on the SE, below first base.
+    /// the safe area's bottom (just over the Swing disc): 180 x 60, y = 197 to 257 on the SE, below first base.
     /// `SpoonBallFraming` keeps every piece and everything a player watches out of all of them.
     static let columnWidth: CGFloat = 200
     static let turnPillHeight: CGFloat = 56
     static let callSlotHeight: CGFloat = 66
     static let pitchNoteHeight: CGFloat = 34
-    static let turnStripSize = CGSize(width: 330, height: 30)
-    static let battingBlockBottom: CGFloat = BattingControls.discMargin + AppTheme.HUD.mainActionSize + 4
+    static let turnStripSize = SpoonBallLayout.turnStripSize
+    /// The batting shot's call slot (smaller than the column's, so first base and the aim ring at its far-right
+    /// limit stay clear of it) and how far its bottom is above the safe area's.
+    static let battingSlotSize = SpoonBallLayout.callSlotSize
+    static let battingBlockBottom: CGFloat = SpoonBallLayout.callSlotBottom
     /// The scoreboard's fixed size and top margin (top-right: it ends 46 pt down and 188 pt in from the right edge
     /// of the safe area). Short and narrow, so the far fielders stand clear below it in the pitch shots and every
     /// fence mug in the field shot stays clear of it.
-    static let scoreboardSize = CGSize(width: 176, height: 42)
-    static let topMargin: CGFloat = 4
+    static let scoreboardSize = SpoonBallLayout.scoreboardSize
+    static let topMargin: CGFloat = SpoonBallLayout.topMargin
 
     let view: Baseball.PublicView
     let client: BaseballClient
@@ -246,10 +336,11 @@ struct SpoonBallHUD: View {
                     Spacer()
                     HStack {
                         Spacer(minLength: 0)
-                        Self.slot(height: Self.callSlotHeight, alignment: .bottomTrailing) {
-                            CallSlot(view: view, client: client, clock: clock, me: me, alignment: .bottomTrailing)
+                        Self.slot(height: Self.battingSlotSize.height, alignment: .bottomTrailing) {
+                            CallSlot(view: view, client: client, clock: clock, me: me, alignment: .bottomTrailing,
+                                     compact: true)
                         }
-                        .frame(width: Self.columnWidth)
+                        .frame(width: Self.battingSlotSize.width)
                     }
                 }
                 .padding(.horizontal, AppTheme.Spacing.s)
@@ -509,6 +600,8 @@ private struct CallSlot: View {
     let me: PlayerID
     /// Which corner of the slot the card sits in and pops from (leading in the column, trailing on the right).
     let alignment: Alignment
+    /// The batting shot's smaller slot (180 x 60): a size down, and a long note may take two lines.
+    var compact = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What the slot holds: a short note (a capsule) or a call (a card with a line under it).
@@ -545,7 +638,8 @@ private struct CallSlot: View {
         if item.isCall {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
-                    .font(item.big ? .title2.weight(.heavy) : .title3.weight(.heavy))
+                    .font(compact ? (item.big ? .title3.weight(.heavy) : .headline.weight(.heavy))
+                          : (item.big ? .title2.weight(.heavy) : .title3.weight(.heavy)))
                     .fontDesign(.rounded)
                     .foregroundStyle(AppTheme.Ink.primary)
                 if let sub = item.sub {
@@ -557,7 +651,7 @@ private struct CallSlot: View {
                                 .frame(width: 9, height: 9)
                         }
                         Text(sub)
-                            .font(.subheadline.weight(.semibold))
+                            .font(compact ? .footnote.weight(.semibold) : .subheadline.weight(.semibold))
                             .fontDesign(.rounded)
                             .foregroundStyle(AppTheme.Ink.secondary)
                     }
@@ -566,7 +660,7 @@ private struct CallSlot: View {
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .padding(.horizontal, AppTheme.Spacing.s)
-            .padding(.vertical, AppTheme.Spacing.xs)
+            .padding(.vertical, compact ? 6 : AppTheme.Spacing.xs)
             .overlay(alignment: .leading) {
                 // A bar in the call's colour down the leading edge: whose good news it is, at a glance.
                 if let fill = item.fill {
@@ -576,18 +670,23 @@ private struct CallSlot: View {
             .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
             .accessibilityElement(children: .combine)
         } else {
+            // In the compact slot a long instruction wraps to two lines on a tile; everything else is one line
+            // in a capsule.
+            let wraps = compact && !item.big
             HStack(spacing: AppTheme.Spacing.xs) {
                 if let symbol = item.symbol { Image(systemName: symbol) }
                 Text(item.title)
-                    .lineLimit(1)
+                    .lineLimit(wraps ? 2 : 1)
+                    .multilineTextAlignment(.leading)
                     .minimumScaleFactor(0.7)
             }
-            .font(item.big ? .title3.weight(.heavy) : .subheadline.weight(.bold))
+            .font(item.big ? .title3.weight(.heavy) : wraps ? .footnote.weight(.bold) : .subheadline.weight(.bold))
             .fontDesign(.rounded)
             .foregroundStyle(item.fill.map { DesignTokens.label(on: $0).color } ?? AppTheme.Ink.primary)
             .padding(.horizontal, item.big ? AppTheme.Spacing.m : AppTheme.Spacing.s)
             .padding(.vertical, item.big ? AppTheme.Spacing.xs : 6)
-            .hudSolid(in: Capsule(), tint: item.fill?.color)
+            .hudSolid(in: RoundedRectangle(cornerRadius: wraps ? AppTheme.Radius.tile : 100, style: .continuous),
+                      tint: item.fill?.color)
         }
     }
 
@@ -620,7 +719,8 @@ private struct CallSlot: View {
         }
         // What to do now.
         if view.batter == me, view.phase == .aim {
-            return Item(title: "Aim, hold, then let go", symbol: "hand.draw.fill", fill: nil, isCall: false, big: false)
+            return Item(title: "Hold Swing, let go as the ball arrives", symbol: "hand.tap.fill", fill: nil, isCall: false,
+                        big: false)
         }
         if view.phase == .play, view.chance != nil, view.isFielding(me) {
             return Item(title: "Tap as the ring closes", symbol: "hand.raised.fill", fill: nil, isCall: false, big: false)

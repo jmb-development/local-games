@@ -30,7 +30,7 @@ restyling another game. What it gets right:
 - Colours, spacing, radii and motion come from `AppTheme` and `DesignTokens`. No literal hex values in views.
 - Cameras follow `AppTheme.TabletopCamera`: 38 to 45 degrees field of view, 35 to 55 degrees elevation, never below
   25 (18 for the Racing chase camera). One exemption: Spoon Ball's batting shot is a behind-the-plate strike-zone
-  view about 20 degrees down (`SpoonBallFraming.batting`), because the owner asked for it by name.
+  view about 22 degrees down (`SpoonBallFraming.batting`), because the owner asked for it by name.
 - Characters and the things a player must track stay fully inside the frame on the smallest supported iPhone in
   landscape, clear of the HUD, the joystick area and the Dynamic Island.
 - Players own the saturated colour. Set dressing is cream, wood, steel and muted glaze.
