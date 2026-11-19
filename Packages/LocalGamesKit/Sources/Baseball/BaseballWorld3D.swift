@@ -674,7 +674,7 @@ final class SpoonBallScene {
         updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
-        updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
+        updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: motionTime,
                     pitchTime: pitchTime)
         updatePointer(client: client, view: view)
     }

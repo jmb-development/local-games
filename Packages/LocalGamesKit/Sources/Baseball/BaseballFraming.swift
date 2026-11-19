@@ -191,7 +191,10 @@ public enum SpoonBallFraming {
             guard view.hit != nil || view.chance != nil else { return close }
             let time = client.playTime(at: now)
             guard time >= contactHold else { return close }
-            if let chance = view.chance ?? view.hit?.chance, chases(chance), time < chance.time + chaseHold {
+            // Held while the call is coming, then for `chaseHold` of the drawn play (which is held back at the glove
+            // when the call is late, see `BaseballClient.motionTime`), so the catch or the drop is always seen close.
+            if let chance = view.chance ?? view.hit?.chance, chases(chance),
+               view.hit == nil || client.motionTime(at: now) < chance.time + chaseHold {
                 return .chase(x: chance.x, y: chance.y)
             }
             return .field

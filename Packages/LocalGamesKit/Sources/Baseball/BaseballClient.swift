@@ -126,12 +126,19 @@ public final class BaseballClient {
     public func playTime(at now: Double) -> Double { now - playArrival }
     /// The clock the settled play is drawn on: the play clock, held back after a fielding chance by however long
     /// the settled play took to arrive after the ball reached the glove (`settleDelay`), so the ball, the fielders
-    /// and the runners carry on from the glove instead of jumping ahead to where they would be by now.
+    /// and the runners carry on from the glove instead of jumping ahead to where they would be by now. It then runs
+    /// a little fast and catches the play clock up over `settleCatchUp` seconds, so the play still finishes (runners
+    /// reach their bases) before the host moves on to the next pitch.
     public func motionTime(at now: Double) -> Double {
         let t = playTime(at: now)
         guard settleDelay > 0, let chance = view?.hit?.chance, t > chance.time else { return t }
-        return max(chance.time, t - settleDelay)
+        let since = t - chance.time - settleDelay
+        guard since > 0 else { return chance.time }
+        guard since < Self.settleCatchUp else { return t }
+        return chance.time + since * (1 + settleDelay / Self.settleCatchUp)
     }
+    /// Seconds over which a held-back play catches up with the play clock (see `motionTime`).
+    public static let settleCatchUp = 1.0
     /// Play-clock seconds at which the host's play view arrived (0 when the play began on its arrival): until then
     /// the ball was drawn from this phone's own guess (my swing's preview, or the pitch reaching the spoon).
     public var playViewDelay: Double { max(0, playViewArrival - playArrival) }

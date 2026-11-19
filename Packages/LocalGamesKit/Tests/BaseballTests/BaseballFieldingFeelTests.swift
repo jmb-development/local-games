@@ -149,7 +149,20 @@ final class BaseballFieldingFeelTests: XCTestCase {
                 let now = B.ballInPlay(hit, at: watcher.motionTime(at: settle))
                 XCTAssertLessThan((now.position - chance.point).length, 0.3, "\(hit.kind) starts at the glove")
                 XCTAssertLessThan(abs(now.height - waiting), 0.25, "\(hit.kind) fielded \(hit.fielded ?? false)")
-                XCTAssertEqual(watcher.motionTime(at: settle + 0.5), chance.time + 0.5, accuracy: 1e-9)
+                // Then it runs a little fast, without a step, and is back on the play clock after the catch-up.
+                let delay = settle - chance.time
+                XCTAssertEqual(watcher.motionTime(at: settle + 0.5), chance.time + 0.5 * (1 + delay), accuracy: 1e-9)
+                var last = chance.time
+                for k in 1...200 {
+                    let m = watcher.motionTime(at: settle + Double(k) * 0.01)
+                    XCTAssertGreaterThan(m, last)
+                    XCTAssertLessThan(m - last, 0.01 * (1 + delay / BaseballClient.settleCatchUp) + 1e-9)
+                    last = m
+                }
+                XCTAssertEqual(watcher.motionTime(at: settle + BaseballClient.settleCatchUp + 0.1),
+                               settle + BaseballClient.settleCatchUp + 0.1, accuracy: 1e-9)
+                // So the runners still reach their bases before the play ends.
+                XCTAssertGreaterThanOrEqual(watcher.motionTime(at: hit.duration), hit.duration - 0.8)
                 for i in B.fielderHomes.indices {
                     let before = B.fielderPosition(i, hit: nil, chance: chance, at: settle)
                     let after = B.fielderPosition(i, hit: hit, chance: nil, at: watcher.motionTime(at: settle))
@@ -238,7 +251,16 @@ final class BaseballFieldingFeelTests: XCTestCase {
         view.hit = hit
         watcher.receive(view, at: 12.6)
         XCTAssertEqual(F.shotKind(for: watcher, at: 12.6), .chase(x: 0, y: 70), "same play: the clock carries on")
-        XCTAssertEqual(F.shotKind(for: watcher, at: 10 + chance.time + F.chaseHold + 0.01), .field)
+        XCTAssertEqual(F.shotKind(for: watcher, at: 10 + chance.time + F.chaseHold + 0.01), .chase(x: 0, y: 70),
+                       "the call came 0.2 s late, so the drawn catch is too: the shot holds for it")
+        XCTAssertEqual(F.shotKind(for: watcher, at: 10 + chance.time + 0.2 + F.chaseHold), .field)
+    }
+
+    func testTheChaseHoldsWhileTheCallIsLate() {
+        let chance = B.FieldChance(fielder: 7, x: 0, y: 70, time: 2.4, window: B.flyWindow, hang: 2.4, dive: false)
+        let watcher = BaseballClient(me: B.PublicView.test(chance: chance).teams[0][0])
+        watcher.receive(B.PublicView.test(chance: chance), at: 10)
+        XCTAssertEqual(F.shotKind(for: watcher, at: 10 + chance.time + F.chaseHold + 0.5), .chase(x: 0, y: 70))
     }
 
     // MARK: No jumps
