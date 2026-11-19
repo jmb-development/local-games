@@ -276,6 +276,10 @@ final class RacingRaceTests: XCTestCase {
         XCTAssertEqual(RaceFormat.ordinal(4), "4th")
         XCTAssertEqual(RaceFormat.ordinal(12), "12th")
         XCTAssertEqual(RaceFormat.ordinal(22), "22nd")
+        // The HUD's one place readout: "2nd" big with "/ 4" beside it, read aloud as "2nd of 4".
+        XCTAssertEqual(RaceFormat.ordinal(2) + " " + RaceFormat.racerCount(4), "2nd / 4")
+        XCTAssertEqual(RaceFormat.spokenPlace(2, of: 4), "2nd of 4")
+        XCTAssertEqual(RaceFormat.spokenPlace(11, of: 12), "11th of 12")
         XCTAssertEqual(RaceFormat.clock(7.9), "0:07")
         XCTAssertEqual(RaceFormat.clock(62.3), "1:02")
         XCTAssertEqual(RaceFormat.clock(.nan), "0:00")

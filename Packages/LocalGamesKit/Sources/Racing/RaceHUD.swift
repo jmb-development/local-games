@@ -3,11 +3,11 @@ import SwiftUI
 import GameCore
 import AppUI
 
-/// Everything drawn over the track, laid out for a phone held sideways: one slim row along the top (lap / place /
-/// time and my place, clear of the Leave capsule in the top-leading corner; the tilt switch and the minimap at the
-/// top-trailing corner). Under that row, in one column so nothing draws over anything else: the track card, then
-/// the numerals, during the countdown, "Ava corked Ben" toasts, "what just happened" flashes and coaching hints
-/// while racing. The column hangs from the top, so nothing covers my kart (it sits in the lower middle, between the
+/// Everything drawn over the track, laid out for a phone held sideways: one slim row along the top (my place out
+/// of the racers, lap and time on one panel, then the race-order button, clear of the Leave capsule in the
+/// top-leading corner; the tilt switch and the minimap at the top-trailing corner). Under that row, in one column
+/// so nothing draws over anything else: the track card, then the numerals, during the countdown, "Ava corked Ben"
+/// toasts, "what just happened" flashes and coaching hints while racing. The column hangs from the top, so nothing covers my kart (it sits in the lower middle, between the
 /// thumbs). The finish card replaces that column once I have crossed the line. The how-to captions sit beside the
 /// controls (`RaceControls`).
 ///
@@ -60,15 +60,15 @@ struct RaceHUD: View {
             HStack(alignment: .top, spacing: 10) {
                 // The game's Leave capsule floats in the top-leading corner.
                 Color.clear.frame(width: GameChrome.landscapeCorner.width - 8, height: 1)
-                StatusPanel(place: context.isSolo ? nil : mine?.place,
+                StatusPanel(place: context.isSolo ? nil : mine?.place, racers: view.cars.count,
                             lap: min((mine?.lap ?? 0) + 1, view.laps), laps: view.laps,
                             clock: RaceFormat.clock(mine?.finishTime ?? view.raceTime),
                             bestLap: context.isSolo ? context.privateView.bestLap : nil,
                             closing: mine?.isFinished == false ? view.closing : nil)
                     .equatable()
                 if !context.isSolo {
-                    PlacePill(order: view.cars.sorted { $0.place < $1.place }.map {
-                        PlacePill.Row(id: $0.id, place: $0.place, finishTime: $0.finishTime)
+                    RaceOrderButton(order: view.cars.sorted { $0.place < $1.place }.map {
+                        RaceOrderButton.Row(id: $0.id, place: $0.place, finishTime: $0.finishTime)
                     }, myPlace: mine?.place, me: context.me, players: context.players)
                     .equatable()
                 }
@@ -276,12 +276,15 @@ private struct HintBubble: View {
     }
 }
 
-/// My place (big, heavy rounded), then "LAP 2 / 3" over the race time, on one solid panel. In a time trial, the
-/// best lap instead of a place. A "hurry" ring once someone has finished. Takes only what it shows, so it redraws
+/// My place (big, heavy rounded) with the racer count beside it ("2nd / 4"), then "LAP 2 / 3" over the race time,
+/// on one solid panel: the HUD's one place readout (docs/ART_DIRECTION.md 9). In a time trial, the best lap
+/// instead of a place. A "hurry" ring once someone has finished. Takes only what it shows, so it redraws
 /// when one of those changes (about once a second), not on every snapshot.
 private struct StatusPanel: View, Equatable {
     /// My place (nil in a time trial).
     let place: Int?
+    /// How many karts are racing (shown beside my place).
+    let racers: Int
     let lap: Int
     let laps: Int
     /// The race time, whole seconds ("1:07").
@@ -294,13 +297,23 @@ private struct StatusPanel: View, Equatable {
     var body: some View {
         HStack(spacing: AppTheme.Spacing.s) {
             if let place {
-                Text(RaceFormat.ordinal(place))
-                    .font(.largeTitle.weight(.heavy))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .contentTransition(.numericText())
-                    .animation(.snappy, value: place)
+                HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.xxs) {
+                    Text(RaceFormat.ordinal(place))
+                        .font(.largeTitle.weight(.heavy))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .contentTransition(.numericText())
+                        .animation(.snappy, value: place)
+                    Text(RaceFormat.racerCount(racers))
+                        .font(.title3.weight(.heavy))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                }
+                // Read as "2nd of 4", not "2nd, slash 4".
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(RaceFormat.spokenPlace(place, of: racers)))
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text("Lap \(lap) / \(laps)")
@@ -338,9 +351,10 @@ private struct StatusPanel: View, Equatable {
     }
 }
 
-/// "You 3rd of 4" in a solid pill; tap it to open the whole race order (place, avatar, finish time). Takes only
-/// the race order, so it redraws when a place or a finish changes, not on every snapshot.
-private struct PlacePill: View, Equatable {
+/// A small solid button beside the status panel (a numbered-list symbol and a chevron); tap it to open the whole
+/// race order (place, avatar, finish time). It does not repeat my place: the status panel is the one place
+/// readout. Takes only the race order, so it redraws when a place or a finish changes, not on every snapshot.
+private struct RaceOrderButton: View, Equatable {
     /// One kart in the race order.
     struct Row: Equatable, Identifiable {
         let id: PlayerID
@@ -356,7 +370,7 @@ private struct PlacePill: View, Equatable {
     let players: [PlayerInfo]
     @State private var expanded = false
 
-    static func == (a: PlacePill, b: PlacePill) -> Bool {
+    static func == (a: RaceOrderButton, b: RaceOrderButton) -> Bool {
         a.order == b.order && a.myPlace == b.myPlace && a.me == b.me && a.players == b.players
     }
 
@@ -365,13 +379,10 @@ private struct PlacePill: View, Equatable {
             withAnimation(.snappy) { expanded.toggle() }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    if let player = players.first(where: { $0.id == me }) {
-                        PlayerAvatarView(player: player, size: 24)
-                    }
-                    Text(summary)
-                        .font(.subheadline.weight(.bold).monospacedDigit())
-                        .lineLimit(1)
+                HStack(spacing: 6) {
+                    Image(systemName: "list.number")
+                        .font(.subheadline.weight(.bold))
+                        .frame(minWidth: 24, minHeight: 24)
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(AppTheme.Ink.secondary)
@@ -392,7 +403,7 @@ private struct PlacePill: View, Equatable {
             .foregroundStyle(AppTheme.Ink.primary)
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.vertical, AppTheme.Spacing.xs)
-            .frame(minHeight: 44)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(.rect(cornerRadius: AppTheme.Radius.tile, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -402,9 +413,10 @@ private struct PlacePill: View, Equatable {
         .accessibilityHint(Text(expanded ? "Hides the race order" : "Shows the race order"))
     }
 
+    /// The first thing VoiceOver reads (not drawn: the status panel shows my place).
     private var summary: String {
-        guard let myPlace else { return "\(order.count) cars" }
-        return "You \(RaceFormat.ordinal(myPlace)) of \(order.count)"
+        guard let myPlace else { return "Race order, \(order.count) cars" }
+        return "Race order. You are \(RaceFormat.spokenPlace(myPlace, of: order.count))"
     }
 
     private func row(_ car: Row, player: PlayerInfo) -> some View {

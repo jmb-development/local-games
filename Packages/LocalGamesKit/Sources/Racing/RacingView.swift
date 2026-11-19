@@ -216,7 +216,9 @@ struct RacingView: View {
     private func accessibilitySummary(_ view: Racing.PublicView) -> String {
         guard let mine = view.car(context.me) else { return "Race track" }
         let lap = min(mine.lap + 1, view.laps)
-        return "Race track. Lap \(lap) of \(view.laps), \(RaceFormat.ordinal(mine.place)) place."
+        // A time trial has no place (the HUD shows none either).
+        guard !context.isSolo else { return "Race track. Lap \(lap) of \(view.laps)." }
+        return "Race track. Lap \(lap) of \(view.laps), \(RaceFormat.spokenPlace(mine.place, of: view.cars.count))."
     }
 }
 /// Holds the halves scheme's state machine by reference, so the 30 Hz input ticks can advance it without
