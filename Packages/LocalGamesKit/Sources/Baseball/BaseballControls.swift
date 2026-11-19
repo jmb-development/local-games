@@ -425,11 +425,12 @@ struct FieldingControls: View {
 
 // MARK: - Throwing (tap a base)
 
-/// The bases a throw can go to, as big rings round each base over the 3D field, where the throw's shot shows them
-/// (`SpoonBallFraming.throwShot` and `throwTargetPoint`, checked clear of the HUD on both phones by
-/// `BaseballThrowTests`). In my team's colour, gently pulsing and tappable when the throw is mine (I made the
-/// catch); quiet chalk rings that don't take a touch for everyone else, who still sees the choice. Once I pick,
-/// only that ring stays. Laid out on the whole screen, like the 3D view, so the rings sit on the bases.
+/// The bases a throw can go to, as big rings round each base over the 3D field, projected through the camera
+/// where it is this frame (`BaseballClient.cameraShot`), so they stay on the bases while it glides to the throw's
+/// shot (`SpoonBallFraming.throwShot`, where `BaseballThrowTests` checks them clear of the HUD on both phones). In
+/// my team's colour, gently pulsing and tappable when the throw is mine (I made the catch); quiet chalk rings that
+/// don't take a touch for everyone else, who still sees the choice. Once I pick, only that ring stays. Laid out on
+/// the whole screen, like the 3D view, so the rings sit on the bases.
 struct ThrowTargets: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -445,9 +446,9 @@ struct ThrowTargets: View {
             let live = client.canThrow(at: now)
             let pulse: CGFloat = live && !reduceMotion ? 1 + 0.05 * CGFloat(sin(now * 6)) : 1
             GeometryReader { geo in
-                let kind = SpoonBallFraming.throwShot(for: choice)
+                let shot = client.cameraShot ?? SpoonBallFraming.throwShot(for: choice).shot
                 ForEach(bases, id: \.self) { base in
-                    if let p = SpoonBallFraming.throwTargetPoint(base, in: kind, width: Float(geo.size.width),
+                    if let p = SpoonBallFraming.throwTargetPoint(base, in: shot, width: Float(geo.size.width),
                                                                  height: Float(geo.size.height)) {
                         ThrowRing(base: base, tint: tint, isLive: live, isPicked: client.myThrow?.base == base,
                                   pulse: pulse) {

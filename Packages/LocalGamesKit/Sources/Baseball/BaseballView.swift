@@ -722,8 +722,10 @@ private struct CallSlot: View {
                 return Item(title: "Throw to \(Baseball.baseName(mine.base))", symbol: "arrow.up.forward.circle.fill",
                             fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
             }
-            return Item(title: "Tap a base to throw", symbol: "hand.tap.fill", fill: DesignTokens.Accent.butter.light,
-                        isCall: false, big: true)
+            if client.canThrow(at: clock.now()) {
+                return Item(title: "Tap a base to throw", symbol: "hand.tap.fill",
+                            fill: DesignTokens.Accent.butter.light, isCall: false, big: true)
+            }
         }
         // My catch, at once.
         if view.phase == .play, let made = client.myCatchMade {

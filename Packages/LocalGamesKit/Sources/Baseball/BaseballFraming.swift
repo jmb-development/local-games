@@ -163,7 +163,13 @@ public enum SpoonBallFraming {
     /// Where base `base` (1 first ... 4 home) is on a landscape screen `width` x `height` in shot `kind`: the
     /// centre of its throw target.
     public static func throwTargetPoint(_ base: Int, in kind: ShotKind, width: Float, height: Float) -> SIMD2<Float>? {
-        kind.shot.project(world(Baseball.basePosition(base), height: boardTop), width: width, height: height)
+        throwTargetPoint(base, in: kind.shot, width: width, height: height)
+    }
+
+    /// The same for the camera where it is now (`SpoonBallCamera.shot`, which may still be gliding to the throw's
+    /// shot), so the targets drawn over the field stay on the bases while it moves.
+    public static func throwTargetPoint(_ base: Int, in shot: Shot, width: Float, height: Float) -> SIMD2<Float>? {
+        shot.project(world(Baseball.basePosition(base), height: boardTop), width: width, height: height)
     }
 
     /// The chase shot for a fielding chance whose glove spot is at `glove` (field units): still from behind home
@@ -220,11 +226,14 @@ public enum SpoonBallFraming {
             guard view.hit != nil || view.chance != nil else { return close }
             let time = client.playTime(at: now)
             guard time >= contactHold else { return close }
-            // A throw being picked, and the throw: the diamond (after the chase shot has shown a deep catch).
+            // A throw being picked, and the throw: the diamond (after the chase shot has shown a deep catch). Timed
+            // on the play clock, which only runs forward (not the drawn play's, which goes back to the throw when
+            // the settled play arrives late), so once the camera has left the catch it never goes back to it. The
+            // choice opens as it leaves (`Baseball.throwOpens`).
             if let choice = view.throwChoice ?? view.hit?.choice {
-                let chance = view.chance ?? view.hit?.chance
-                let clock = view.hit == nil ? time : client.motionTime(at: now)
-                if let chance, chases(chance), clock < chance.time + chaseHold { return .chase(x: chance.x, y: chance.y) }
+                if let chance = view.chance ?? view.hit?.chance, chases(chance), time < chance.time + chaseHold {
+                    return .chase(x: chance.x, y: chance.y)
+                }
                 return throwShot(for: choice)
             }
             // Held while the call is coming, then for `chaseHold` of the drawn play (which is held back at the glove

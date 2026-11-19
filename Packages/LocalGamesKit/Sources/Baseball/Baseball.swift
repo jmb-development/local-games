@@ -31,8 +31,9 @@ import RealtimeKit
 ///    **Throw** (`ThrowChoice`): when the glove gets it and a throw could matter (a grounder with a runner forced,
 ///    a deep fly with a runner tagging up from third), the player who made the catch picks the base: the live
 ///    bases light up and they tap one (`.throwTo`), checked by the host like a catch. The race (`throwPlay`)
-///    decides out or safe; the pick costs no time in it. Nobody picks by the time the window closes (plus
-///    `fieldGrace`) and the ball goes where the old play sent it (`ThrowChoice.auto`).
+///    decides out or safe; the pick costs no time in it. Nobody picks by the time the window closes on their phone
+///    (plus their round trip and `fieldGrace`, `ThrowChoice.wait`) and the ball goes where the old play sent it
+///    (`ThrowChoice.auto`).
 /// 4. **Switch sides** after 3 outs or `runLimit` runs in a half-inning.
 ///
 /// Real-time host (30 Hz ticks for timers and bots), but the view changes only at events, so it is sent reliably
@@ -571,7 +572,8 @@ public enum Baseball: GameDefinition {
                 return resolveTake(&state, pitch: pitch)
             case let .field(attempt):
                 let chance = try validateCatch(state, attempt, from: player)
-                return resolveCatch(&state, fielded: abs(attempt.time - chance.time) <= chance.window, by: player)
+                return resolveCatch(&state, fielded: abs(attempt.time - chance.time) <= chance.window, by: player,
+                                    lag: phaseElapsed(state) - attempt.time)
             case let .throwTo(attempt):
                 try validateThrow(state, attempt, from: player)
                 return resolveThrow(&state, to: attempt.base, at: min(attempt.time, phaseElapsed(state)))
@@ -597,7 +599,11 @@ public enum Baseball: GameDefinition {
                 return []
             }
             var restart = false
-            if state.batter == player {
+            if state.batter == player, state.phase == .play {
+                // Their ball is still in play (or its call is up): it stays their at-bat, and the next batter steps
+                // in when the play is over.
+                state.atBatOver = true
+            } else if state.batter == player {
                 state.batter = nextBatter(&state)
                 state.balls = 0
                 state.strikes = 0
@@ -817,15 +823,18 @@ public enum Baseball: GameDefinition {
     /// Settles a waiting fielding chance: the fielded or the missed ending, on the same clock as the ball already
     /// in the air (the play keeps its start). A catch where a throw could matter opens a throw choice for the
     /// player who made it instead (`throwTargets`), and the play waits for their pick.
-    static func resolveCatch(_ state: inout State, fielded: Bool, by player: PlayerID? = nil) -> [GameEffect] {
+    /// `lag`: how long after its moment on the catcher's phone their tap reached the host (their round trip).
+    static func resolveCatch(_ state: inout State, fielded: Bool, by player: PlayerID? = nil,
+                             lag: Double = 0) -> [GameEffect] {
         guard let chance = state.chance, var hit = fielded ? state.ifFielded : state.ifMissed else { return [] }
         if fielded, let player, let throwing = throwTargets(for: hit, bases: state.bases) {
-            let opens = max(phaseElapsed(state), chance.time)
+            let opens = throwOpens(chance, caughtAt: phaseElapsed(state))
             let choice = ThrowChoice(targets: throwing.targets, auto: throwing.auto, opens: opens, window: throwWindow,
-                                     thrower: player)
+                                     thrower: player, lag: lag)
             state.throwChoice = choice
-            // Waits for the pick until the window has closed, plus the call's lag (then throws for them).
-            state.phaseSteps = max(state.phaseSteps, Int(((choice.closes + fieldGrace) * stepRate).rounded(.up)))
+            // Waits for the pick until the window has closed on the thrower's phone and their pick has had time to
+            // get here (their round trip, plus the call's jitter), then throws for them.
+            state.phaseSteps = max(state.phaseSteps, Int(((choice.closes + choice.wait) * stepRate).rounded(.up)))
             return [.haptic(.medium, players: state.teams[1 - state.half])]
         }
         hit.chance = chance

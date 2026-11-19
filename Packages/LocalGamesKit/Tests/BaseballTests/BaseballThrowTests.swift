@@ -41,9 +41,10 @@ final class BaseballThrowTests: XCTestCase {
             let auto = B.fieldBall(ball, bases: bases, outs: outs, rng: &rng)
             guard let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: outs, rng: &rng),
                   let targets = B.throwTargets(for: contest.fielded, bases: bases) else { continue }
-            let opens = contest.chance.time + Double.random(in: 0...0.35, using: &rng)
+            let lag = Double.random(in: 0...0.35, using: &rng)
+            let opens = B.throwOpens(contest.chance, caughtAt: contest.chance.time + lag)
             let choice = B.ThrowChoice(targets: targets.targets, auto: targets.auto, opens: opens,
-                                       window: B.throwWindow, thrower: thrower)
+                                       window: B.throwWindow, thrower: thrower, lag: lag)
             out.append(ThrowPlay(chance: contest.chance, record: contest.fielded, choice: choice, bases: bases, outs: outs))
         }
         return out
@@ -154,15 +155,27 @@ final class BaseballThrowTests: XCTestCase {
         XCTAssertEqual(cutOff.runners, [0, 1, 2, 4], "the cut-off gives up the run and holds the rest")
     }
 
-    /// The default throw is the old play exactly, and the same race the host runs says so too.
-    func testTheDefaultThrowIsTheOldPlay() {
+    /// Nobody picks a base: the host settles every fielded ground ball and fly ball exactly as it did before the
+    /// throw pick existed (`OldPlayFixture`, recorded on the old code from the same setups), and the board ends
+    /// the same: outs and runs.
+    func testNobodyPicksAndTheOldPlayHappens() throws {
+        var checked = 0, throwChoices = 0
+        for line in OldPlayFixture.lines.split(separator: "\n") {
+            let f = line.split(separator: " ").map(String.init)
+            let seed = try XCTUnwrap(UInt64(f[0]))
+            let now = try XCTUnwrap(try OldPlays.run(seed: seed, sawThrowChoice: { throwChoices += 1 }))
+            XCTAssertEqual(now, String(line), "seed \(seed)")
+            checked += 1
+        }
+        XCTAssertEqual(checked, 656)
+        XCTAssertGreaterThan(throwChoices, 100, "plenty of them waited on a throw that nobody picked")
+    }
+
+    /// The race the host runs, sent to the usual base, says what the old play said (all but rounding at the
+    /// edges): a pick of the usual base is no different from not picking.
+    func testTheRaceToTheUsualBaseAgreesWithTheOldPlay() {
         var agree = 0
         for play in Self.plays {
-            let hit = B.throwResult(play.record, chance: play.chance, choice: play.choice, to: play.choice.auto,
-                                    at: play.choice.closes, bases: play.bases, outs: play.outs)
-            XCTAssertEqual(hit.kind, play.record.kind)
-            XCTAssertEqual(hit.runners, play.record.runners)
-            XCTAssertEqual(hit.runs, play.record.runs)
             var raced = play.record
             let race = B.throwPlay(chance: play.chance, choice: play.choice, to: play.choice.auto, bases: play.bases,
                                    outs: play.outs)
@@ -346,6 +359,178 @@ final class BaseballThrowTests: XCTestCase {
         XCTAssertEqual(sim.state.hit?.throwTo, choice.auto)
     }
 
+    /// A table with `bases` and `outs`, and a swing that makes a fielding chance whose catch opens a throw choice:
+    /// a tag-up from third, or a ground ball with runners forced.
+    func throwSituation(players: Int = 4, bases: Int, outs: Int, tagUp: Bool) throws -> (Table, B.FieldChance) {
+        var rng = GameRNG(seed: 5)
+        for seed in 1...4000 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: players, seed: seed)
+            sim.state.bases = bases
+            sim.state.outs = outs
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            let late = Double.random(in: -0.1...0.1, using: &rng)
+            let over = Double.random(in: -0.35...0.35, using: &rng)
+            let power = Double.random(in: 0.2...1, using: &rng)
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            try tick(&sim, to: p.plateTime + max(late, 0) + 0.02)
+            try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late, height: p.y + over, power: power)),
+                         as: try XCTUnwrap(sim.state.batter))
+            if let chance = sim.state.chance, let fielded = sim.state.ifFielded,
+               let targets = B.throwTargets(for: fielded, bases: bases), !targets.targets.contains(1) == tagUp {
+                return (sim, chance)
+            }
+        }
+        throw XCTSkip("no such play found")
+    }
+
+    /// Plays the rest of the play out on the host.
+    private func playOut(_ sim: inout Table) throws {
+        var waited = 0.0
+        while sim.state.phase == .play, waited < 20 { try sim.tick(B.dt); waited += B.dt }
+    }
+
+    /// A deep fly with runners on first and third: the catch opens a pick between home and the cut-off at second
+    /// once the chase shot has shown it, and a throw home is a race the board then shows (the run, or a double
+    /// play).
+    func testATagUpThrowHomeIsSettledOnTheBoard() throws {
+        var (sim, chance) = try throwSituation(bases: 5, outs: 0, tagUp: true)
+        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let half = sim.state.half, runs = sim.state.runs[half]
+        try tick(&sim, to: chance.time)
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)
+        let choice = try XCTUnwrap(sim.state.throwChoice)
+        XCTAssertEqual(choice.targets, [2, 4])
+        XCTAssertEqual(choice.auto, 2)
+        if F.chases(chance) {
+            XCTAssertGreaterThanOrEqual(choice.opens, chance.time + F.chaseHold - 0.005, "after the chase shot")
+        }
+        try tick(&sim, to: choice.opens + 0.5)
+        try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: 4, time: choice.opens + 0.4)),
+                     as: fielder)
+        let hit = try XCTUnwrap(sim.state.hit)
+        XCTAssertEqual(hit.throwTo, 4)
+        let race = B.throwPlay(chance: chance, choice: choice, to: 4, bases: 5, outs: 0)
+        XCTAssertEqual(hit.kind, race.kind)
+        for start in [0, 1, 3] { XCTAssertEqual(hit.runners[start], race.runners[start], "runner from \(start)") }
+        if hit.runners[3] == 4 {
+            XCTAssertEqual(hit.kind, .flyOut)
+            XCTAssertEqual(hit.runs, 1)
+            XCTAssertEqual(sim.state.outs, 1)
+            XCTAssertEqual(sim.state.runs[half], runs + 1)
+        } else {
+            XCTAssertEqual(hit.kind, .doublePlay)
+            XCTAssertEqual(hit.runs, 0)
+            XCTAssertEqual(sim.state.outs, 2)
+            XCTAssertEqual(sim.state.runs[half], runs)
+        }
+        XCTAssertEqual(sim.state.bases, 2, "the runner from first moved up on the throw home")
+        try playOut(&sim)
+        XCTAssertEqual(sim.state.phase, .aim)
+    }
+
+    /// Bases loaded and two outs: a force at any base is the third out, the half ends and no run counts.
+    func testABasesLoadedForceForTheThirdOutEndsTheHalfWithNoRun() throws {
+        var (sim, chance) = try throwSituation(bases: 7, outs: 2, tagUp: false)
+        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let half = sim.state.half, runs = sim.state.runs[half]
+        try tick(&sim, to: chance.time)
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)
+        let choice = try XCTUnwrap(sim.state.throwChoice)
+        XCTAssertEqual(choice.targets, [1, 2, 3, 4])
+        let base = choice.targets.first { target in
+            target != 1 && B.throwPlay(chance: chance, choice: choice, to: target, bases: 7, outs: 2).runners[target - 1] == 0
+        } ?? 1
+        try tick(&sim, to: choice.opens + 0.4)
+        try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: base, time: choice.opens + 0.3)),
+                     as: fielder)
+        let hit = try XCTUnwrap(sim.state.hit)
+        XCTAssertEqual(hit.throwTo, base)
+        XCTAssertEqual(hit.runners[base - 1], 0, "out at \(B.baseName(base))")
+        XCTAssertEqual(sim.state.outs, 3)
+        XCTAssertEqual(sim.state.runs[half], runs, "runs on the third out don't count")
+        try playOut(&sim)
+        XCTAssertEqual(sim.state.phase, .switchSides)
+        XCTAssertEqual(sim.state.half, 1 - half)
+        XCTAssertEqual(sim.state.runs[half], runs)
+    }
+
+    /// The pick made as the window closes on a laggy phone reaches the host a round trip later, and the host
+    /// (which measured that round trip on the catch tap) is still waiting for it.
+    func testALastMomentPickFromALaggyPhoneStillCounts() throws {
+        var (sim, chance) = try grounderWithRunners()
+        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let trip = 0.5
+        try tick(&sim, to: chance.time + trip)
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)
+        let choice = try XCTUnwrap(sim.state.throwChoice)
+        XCTAssertEqual(choice.lag, trip, accuracy: 0.04)
+        XCTAssertEqual(choice.lastPick, choice.closes, "the whole window on their phone")
+        XCTAssertGreaterThan(trip, B.fieldGrace, "the old wait would already have thrown for them")
+        try tick(&sim, to: choice.closes + trip)
+        XCTAssertNotNil(sim.state.throwChoice, "still waiting")
+        let base = try XCTUnwrap(choice.targets.first { $0 != choice.auto })
+        try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: base, time: choice.closes)), as: fielder)
+        XCTAssertEqual(sim.state.hit?.throwTo, base)
+        // A round trip longer than the host waits out closes the window early on that phone instead, so a pick it
+        // allows always gets there in time.
+        let slow = B.ThrowChoice(targets: choice.targets, auto: choice.auto, opens: choice.opens, window: choice.window,
+                                 thrower: fielder, lag: 1.4)
+        XCTAssertEqual(slow.lastPick, slow.closes - (1.4 - B.throwLagAllowance), accuracy: 1e-9)
+        XCTAssertLessThanOrEqual(slow.lastPick + slow.lag, slow.closes + slow.wait - B.fieldGrace + 1e-9)
+    }
+
+    /// A pick that gets to the host after it has thrown for them is turned away, and the phone that sent it stops
+    /// showing it as its throw once the settled play arrives.
+    func testAPickAfterTheUsualThrowIsTurnedAwayAndNotClaimed() throws {
+        var (sim, chance) = try grounderWithRunners()
+        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let phone = BaseballClient(me: fielder)
+        phone.receive(sim.publicView(), at: 0)
+        try tick(&sim, to: chance.time)
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)
+        let choice = try XCTUnwrap(sim.state.throwChoice)
+        phone.receive(sim.publicView(), at: choice.opens)
+        let base = try XCTUnwrap(choice.targets.first { $0 != choice.auto })
+        let action = try XCTUnwrap(phone.throwTo(base: base, at: choice.closes - 0.05))
+        XCTAssertEqual(phone.myThrow?.base, base)
+        // Held up on the way: the host has thrown to the usual base by the time it arrives.
+        try tick(&sim, to: choice.closes + choice.wait + 0.1)
+        let hit = try XCTUnwrap(sim.state.hit)
+        XCTAssertEqual(hit.throwTo, choice.auto)
+        XCTAssertThrowsError(try sim.send(action, as: fielder))
+        XCTAssertEqual(sim.state.hit, hit)
+        phone.receive(sim.publicView(), at: choice.closes + choice.wait + 0.2)
+        XCTAssertNil(phone.myThrow, "not my throw")
+        XCTAssertEqual(phone.throwTargets(at: choice.closes + choice.wait + 0.2), [])
+    }
+
+    /// The batter leaves while the throw is being picked: it is still their at-bat, and the next batter is the
+    /// teammate after them (not skipped, and not charged for the ball).
+    func testTheBatterLeavingWhileTheThrowIsPickedKeepsTheirAtBat() throws {
+        var (sim, chance) = try throwSituation(players: 6, bases: 3, outs: 0, tagUp: false)
+        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let batter = try XCTUnwrap(sim.state.batter)
+        try tick(&sim, to: chance.time)
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)
+        let choice = try XCTUnwrap(sim.state.throwChoice)
+        var probe = sim.state
+        probe.left.insert(batter)
+        let next = try XCTUnwrap(B.nextBatter(&probe))
+        let atBats = sim.state.stats[batter]?.atBats ?? 0
+        try sim.playerLeft(batter)
+        XCTAssertEqual(sim.state.batter, batter, "their ball is still in play")
+        try tick(&sim, to: choice.closes + choice.wait + 0.1)
+        XCTAssertNotNil(sim.state.hit)
+        XCTAssertEqual(sim.state.stats[batter]?.atBats, atBats + 1)
+        XCTAssertEqual(sim.state.stats[next]?.atBats ?? 0, 0, "the next batter isn't charged for it")
+        try playOut(&sim)
+        XCTAssertEqual(sim.state.phase, .aim)
+        XCTAssertEqual(sim.state.batter, next, "and isn't skipped")
+        XCTAssertEqual(sim.state.balls, 0)
+        XCTAssertEqual(sim.state.strikes, 0)
+    }
+
     // MARK: The computer fielder
 
     func testTheBestThrowTakesTheOutsThenTheLeadRunner() {
@@ -507,6 +692,68 @@ final class BaseballThrowTests: XCTestCase {
         }
     }
 
+    /// The same on a phone where the settled throw arrives late: drawn on the live clock while the pick is open,
+    /// then on the held-back clock (`motionTime`) once it arrives. Nobody steps, and nobody heading for a base or
+    /// a bag (a runner who moves up or is thrown out, a fielder covering) ever goes back.
+    func testRunnersAndFieldersNeverJumpOrGoBackWhenTheThrowArrivesLate() throws {
+        let dt = 1.0 / 240
+        for (i, (play, hit)) in Self.settledThrows(limit: 200).enumerated() {
+            let at = try XCTUnwrap(hit.throwAt)
+            let lag = [0.0, 0.15, 0.3, 0.5][i % 4]
+            let arrival = at + lag
+            var view = B.PublicView.test(chance: play.chance)
+            let phone = BaseballClient(me: view.teams[0][0])
+            phone.receive(view, at: 0)
+            view.throwChoice = play.choice
+            phone.receive(view, at: play.choice.opens)
+            var settled = false
+            func runner(_ start: Int, _ t: Double) -> Double {
+                guard settled else { return B.pendingRunner(start: start, at: t) }
+                return B.runner(start: start, end: hit.runners[start], hit: hit, held: phone.heldUntil,
+                                at: phone.motionTime(at: t)).s
+            }
+            func fielder(_ index: Int, _ t: Double) -> Vec2 {
+                guard settled else {
+                    return B.fielderPosition(index, hit: nil, chance: play.chance, choice: play.choice, at: t)
+                }
+                return B.fielderPosition(index, hit: hit, held: phone.heldUntil, at: phone.motionTime(at: t))
+            }
+            let starts = (0...3).filter { hit.runners[$0] >= 0 }
+            var lastRunners = starts.map { runner($0, play.chance.time) }
+            var lastFielders = B.fielderHomes.indices.map { fielder($0, play.chance.time) }
+            var t = play.chance.time + dt
+            while t < hit.duration + lag {
+                if !settled, t >= arrival {
+                    view.throwChoice = nil
+                    view.chance = nil
+                    view.hit = hit
+                    phone.receive(view, at: t)
+                    settled = true
+                }
+                for (k, start) in starts.enumerated() {
+                    let s = runner(start, t), end = hit.runners[start]
+                    XCTAssertLessThan(abs(s - lastRunners[k]), 0.06, "runner from \(start) at \(t), lag \(lag)")
+                    if end != start {
+                        XCTAssertGreaterThan(s, lastRunners[k] - 1e-9, "runner from \(start) went back at \(t), lag \(lag)")
+                    }
+                    lastRunners[k] = s
+                }
+                for index in B.fielderHomes.indices {
+                    let p = fielder(index, t)
+                    XCTAssertLessThan((p - lastFielders[index]).length, 0.45, "fielder \(index) at \(t), lag \(lag)")
+                    if let base = play.choice.targets.first(where: { B.coverer(of: $0, fielder: play.chance.fielder) == index }),
+                       index != play.chance.fielder {
+                        let spot = B.coverSpot(base)
+                        XCTAssertLessThanOrEqual((p - spot).length, (lastFielders[index] - spot).length + 1e-9,
+                                                 "the fielder covering \(B.baseName(base)) went back at \(t), lag \(lag)")
+                    }
+                    lastFielders[index] = p
+                }
+                t += dt
+            }
+        }
+    }
+
     /// The call reads from the field: the out is made where the ball meets the runner, and the safe runner is on
     /// the bag before the ball arrives.
     func testTheRunnersMeetTheThrow() throws {
@@ -593,7 +840,7 @@ final class BaseballThrowTests: XCTestCase {
         XCTAssertEqual(attempt.time, choice.opens + 0.5, accuracy: 1e-3)
         XCTAssertNil(mine.throwTo(base: 1, at: choice.opens + 0.6), "one throw per play")
         XCTAssertEqual(mine.throwTargets(at: choice.opens + 0.6), [2], "only my pick stays lit")
-        XCTAssertEqual(theirs.throwTargets(at: choice.closes + B.fieldGrace + 0.1), [])
+        XCTAssertEqual(theirs.throwTargets(at: choice.closes + choice.wait + 0.1), [])
     }
 
     // MARK: Camera and targets
@@ -665,5 +912,67 @@ final class BaseballThrowTests: XCTestCase {
         fan.receive(deep, at: 2.5)
         XCTAssertEqual(F.shotKind(for: fan, at: 2.6), .chase(x: 0, y: 70), "the catch reads close first")
         XCTAssertEqual(F.shotKind(for: fan, at: chance.time + F.chaseHold + 0.05), .field)
+    }
+
+    /// A deep tag-up picked quickly on a laggy table (the settled throw arrives half a second after it left the
+    /// hand): the camera shows the catch close, leaves it as the pick opens and never goes back, and the targets,
+    /// projected through the camera where it is each frame, are on the bases and on screen while the pick is open.
+    func testTheCameraNeverGoesBackToTheCatchAndTheTargetsFollowIt() throws {
+        let size = (width: Float(667), height: Float(375))
+        var checked = 0
+        for play in Self.plays where play.choice.isTagUp && F.chases(play.chance) {
+            let trip = 0.5
+            var view = B.PublicView.test(chance: play.chance)
+            view.bases = play.bases
+            view.outs = play.outs
+            let choice = B.ThrowChoice(targets: play.choice.targets, auto: play.choice.auto,
+                                       opens: B.throwOpens(play.chance, caughtAt: play.chance.time + trip),
+                                       window: B.throwWindow, thrower: view.teams[1][0], lag: trip)
+            let hit = B.throwResult(play.record, chance: play.chance, choice: choice, to: 4, at: choice.opens + 0.1,
+                                    bases: play.bases, outs: play.outs)
+            let arrival = try XCTUnwrap(hit.throwAt) + trip
+            let fan = BaseballClient(me: view.teams[0][0])
+            fan.receive(view, at: 0)
+            var rig = SpoonBallCamera(.batting)
+            var chased = false, left = false, shown = false, settled = false
+            let dt = 1.0 / 60
+            var t = 0.0
+            while t < hit.duration + trip {
+                if !shown, t >= choice.opens {
+                    view.throwChoice = choice
+                    fan.receive(view, at: t)
+                    shown = true
+                    XCTAssertNotEqual(F.shotKind(for: fan, at: t), .chase(x: play.chance.x, y: play.chance.y),
+                                      "the pick opens as the camera leaves the catch")
+                }
+                if !settled, t >= arrival {
+                    view.throwChoice = nil
+                    view.chance = nil
+                    view.hit = hit
+                    fan.receive(view, at: t)
+                    settled = true
+                }
+                let kind = F.shotKind(for: fan, at: t)
+                if case .chase = kind {
+                    XCTAssertFalse(left, "back to the catch at \(t)")
+                    chased = true
+                } else if chased {
+                    left = true
+                }
+                rig.follow(kind, dt: dt)
+                if shown, !settled, t >= choice.opens + 0.45, t <= choice.closes {
+                    for base in choice.targets {
+                        let p = try XCTUnwrap(F.throwTargetPoint(base, in: rig.shot, width: size.width, height: size.height))
+                        XCTAssertTrue((0...size.width).contains(p.x) && (0...size.height).contains(p.y),
+                                      "\(B.baseName(base)) off screen at \(t): \(p)")
+                    }
+                }
+                t += dt
+            }
+            XCTAssertTrue(chased && left)
+            checked += 1
+            if checked >= 40 { break }
+        }
+        XCTAssertGreaterThan(checked, 5)
     }
 }

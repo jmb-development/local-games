@@ -142,7 +142,7 @@ public struct BaseballBot: GameBot {
         if throwFor != view.pitchNumber {
             throwFor = view.pitchNumber
             let think = throwThink + Double.random(in: -0.15...0.15, using: &rng)
-            pickAt = min(choice.opens + max(0.2, think), choice.closes - 0.15)
+            pickAt = min(choice.opens + max(0.2, think), choice.lastPick - 0.15)
             if Double.random(in: 0..<1, using: &rng) < throwSense {
                 pickBase = Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
             } else if Double.random(in: 0..<1, using: &rng) < 0.5 {

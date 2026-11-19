@@ -179,9 +179,11 @@ extension Baseball {
     /// that too). The chance's fielder runs to the glove spot, arriving with the ball, and after a fumble chases
     /// the ball down; whoever picks up a clean hit runs to it; while a throw is picked a fielder goes to cover
     /// each base that is a target (`coverer`) and stays there; otherwise the first baseman covers the bag on a
-    /// grounder. Everyone else stands at home.
+    /// grounder. Everyone else stands at home. `held`: how far this phone had drawn the open choice when the
+    /// settled play arrived (`BaseballClient.heldUntil`); the covering fielders never go back from there.
     public static func fielderPosition(_ index: Int, hit: HitRecord?, chance pending: FieldChance? = nil,
-                                       choice pendingChoice: ThrowChoice? = nil, at time: Double) -> Vec2 {
+                                       choice pendingChoice: ThrowChoice? = nil, held: Double = 0,
+                                       at time: Double) -> Vec2 {
         let home = fielderHomes[index]
         if let chance = pending ?? hit?.chance, index == chance.fielder {
             let arrive = max(0.3, chance.time - 0.08)
@@ -192,7 +194,7 @@ extension Baseball {
         }
         if let choice = pendingChoice ?? hit?.choice, let chance = pending ?? hit?.chance,
            let base = choice.targets.first(where: { coverer(of: $0, fielder: chance.fielder) == index }) {
-            let u = Easing.clamp01((time - choice.opens) / coverSeconds)
+            let u = Easing.clamp01((max(time, held) - choice.opens) / coverSeconds)
             return Vec2.lerp(home, coverSpot(base), Easing.easeInOut(u))
         }
         guard let hit else { return home }
@@ -221,9 +223,14 @@ extension Baseball {
     }
 
     /// A runner during a play: starts on `start` (0 = batter at home) and ends on `end` (`HitRecord.runners`).
-    /// Returns the base-path parameter and whether they are still on the field (an out fades away).
-    public static func runner(start: Int, end: Int, hit: HitRecord, at time: Double) -> (s: Double, out: Bool) {
-        if let plan = throwTimeline(hit) { return thrownRunner(start: start, end: end, hit: hit, plan: plan, at: time) }
+    /// Returns the base-path parameter and whether they are still on the field (an out fades away). `held`: on a
+    /// throw play, how far this phone had drawn the open choice when the settled play arrived
+    /// (`BaseballClient.heldUntil`); the runners hold there rather than go back.
+    public static func runner(start: Int, end: Int, hit: HitRecord, held: Double = 0,
+                              at time: Double) -> (s: Double, out: Bool) {
+        if let plan = throwTimeline(hit) {
+            return thrownRunner(start: start, end: end, hit: hit, plan: plan, held: held, at: time)
+        }
         let run = hit.duration - 0.8
         let u = Easing.clamp01(time / max(0.5, run))
         // From where they stood: a runner on base was leading off the bag.
@@ -372,9 +379,10 @@ extension Baseball {
     /// there, and whether they are out then. Everyone holds where they were while the throw was picked
     /// (`pendingRunner`), then breaks with the throw: a safe runner touches their base just before the ball
     /// arrives (the one racing it there always does); a runner the throw (or the relay) beats is three quarters of
-    /// the way there when it does, and is out; a batter out on the catch is out at once.
-    public static func throwRunnerEnd(start: Int, end: Int, plan: ThrowTimeline) -> (spot: Double, at: Double, out: Bool) {
-        let from = pendingRunner(start: start, at: plan.start)
+    /// the way there when it does, and is out; a batter out on the catch is out at once. `held`: as in `runner`.
+    public static func throwRunnerEnd(start: Int, end: Int, plan: ThrowTimeline,
+                                      held: Double = 0) -> (spot: Double, at: Double, out: Bool) {
+        let from = pendingRunner(start: start, at: max(plan.start, held))
         if end != 0 {
             let racing = start == plan.base - 1
             return (Double(end), max(plan.start + (racing ? 0.15 : throwRunMinimum), plan.arrive - 0.1), false)
@@ -386,11 +394,13 @@ extension Baseball {
     }
 
     /// A runner on a play with a throw (`runner` for those plays).
-    static func thrownRunner(start: Int, end: Int, hit: HitRecord, plan: ThrowTimeline, at time: Double)
-        -> (s: Double, out: Bool) {
-        guard time > plan.start else { return (pendingRunner(start: start, at: time), false) }
-        let from = pendingRunner(start: start, at: plan.start)
-        let (spot, at, out) = throwRunnerEnd(start: start, end: end, plan: plan)
+    /// On a phone where the settled play arrived late (`held` after the throw), the runners stand where they had
+    /// got to while the pick was open until the held-back throw leaves, then break from there.
+    static func thrownRunner(start: Int, end: Int, hit: HitRecord, plan: ThrowTimeline, held: Double = 0,
+                             at time: Double) -> (s: Double, out: Bool) {
+        guard time > plan.start else { return (pendingRunner(start: start, at: max(time, held)), false) }
+        let from = pendingRunner(start: start, at: max(plan.start, held))
+        let (spot, at, out) = throwRunnerEnd(start: start, end: end, plan: plan, held: held)
         let u = Easing.clamp01((time - plan.start) / max(0.05, at - plan.start))
         return (from + (spot - from) * Easing.easeInOut(u), out && time >= at)
     }

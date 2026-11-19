@@ -682,25 +682,37 @@ extension Baseball {
     /// After a fielder has the ball and a throw could matter, the fielding player picks the base: the bases that
     /// are live targets (`targets`, 1 first ... 4 home) light up, and `auto` is where the ball goes if nobody taps
     /// by `closes` (play-clock seconds; the ball is picked up into the throwing hand from `opens`). Only `thrower`,
-    /// the player who made the catch, may pick.
+    /// the player who made the catch, may pick. `lag` is the round trip the host measured on their catch tap (how
+    /// long after its moment on their phone it reached the host): the host waits that much longer (up to
+    /// `throwLagAllowance`) so a pick made as the window closes on their phone still counts.
     public struct ThrowChoice: Codable, Sendable, Hashable {
         public var targets: [Int]
         public var auto: Int
         public var opens: Double
         public var window: Double
         public var thrower: PlayerID
-        enum CodingKeys: String, CodingKey { case targets = "tg", auto = "a", opens = "o", window = "w", thrower = "by" }
+        public var lag: Double
+        enum CodingKeys: String, CodingKey {
+            case targets = "tg", auto = "a", opens = "o", window = "w", thrower = "by", lag = "l"
+        }
 
-        public init(targets: [Int], auto: Int, opens: Double, window: Double, thrower: PlayerID) {
+        public init(targets: [Int], auto: Int, opens: Double, window: Double, thrower: PlayerID, lag: Double = 0) {
             self.targets = targets
             self.auto = auto
             self.opens = Baseball.round(opens, 2)
             self.window = Baseball.round(window, 2)
             self.thrower = thrower
+            self.lag = Baseball.round(min(max(lag, 0), Baseball.maxSwingLag), 2)
         }
 
         /// When the pick closes (play-clock seconds).
         public var closes: Double { opens + window }
+        /// How long after `closes` the host waits for the pick before it throws for them: the thrower's round trip
+        /// (up to `throwLagAllowance`) plus `fieldGrace` for jitter.
+        public var wait: Double { min(lag, Baseball.throwLagAllowance) + Baseball.fieldGrace }
+        /// The last moment on the thrower's phone (play-clock seconds) a pick still reaches the host before it
+        /// throws for them: `closes`, earlier only for a round trip longer than the host waits out.
+        public var lastPick: Double { closes - max(0, lag - Baseball.throwLagAllowance) }
         /// A catch with a runner tagging up from third (home or the cut-off at second), rather than a grounder
         /// with forced runners (first or a forced base).
         public var isTagUp: Bool { !targets.contains(1) }
@@ -730,6 +742,16 @@ extension Baseball {
     public static let doublePlayMargin = 1.3
     /// A runner tagging up from third reaches home this long after the catch.
     public static let tagUpSeconds = 2.1
+    /// The longest round trip (seconds) the host waits out after a throw window closes, so a pick made at the last
+    /// moment on a laggy phone (up to half a second each way) still counts.
+    public static let throwLagAllowance = 1.0
+
+    /// When a throw choice opens for a catch that reached the host `elapsed` seconds into the play: once the ball
+    /// is in the glove, and on a catch the camera chases (`SpoonBallFraming.chases`) once the chase shot has
+    /// shown it, as the camera pulls back to the bases, so the targets are on screen for the whole window.
+    public static func throwOpens(_ chance: FieldChance, caughtAt elapsed: Double) -> Double {
+        max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0))
+    }
 
     /// The name of a base, for the targets and the call ("first" ... "home").
     public static func baseName(_ base: Int) -> String {

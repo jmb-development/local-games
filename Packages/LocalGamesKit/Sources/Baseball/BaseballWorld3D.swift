@@ -672,11 +672,13 @@ final class SpoonBallScene {
         let mode = ballMode(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
                             motionTime: motionTime, pitchTime: pitchTime)
         let ballPosition = updateBall(mode, view: view, client: client, now: now, playTime: playTime, delta: delta)
-        updateFielders(view: view, hit: hit, chance: chance, playTime: motionTime, pitchTime: pitchTime,
+        // On a throw that arrived late here, the runners and the covering fielders hold where they had got to.
+        let held = client.heldUntil
+        updateFielders(view: view, hit: hit, chance: chance, playTime: motionTime, held: held, pitchTime: pitchTime,
                        ball: ballPosition, delta: delta)
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
-        updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime)
+        updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime, held: held)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime, delta: delta)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
         updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
@@ -700,6 +702,8 @@ final class SpoonBallScene {
             camera.camera.fieldOfViewInDegrees = rig.fieldOfView
         }
         camera.look(at: rig.look, from: rig.eye, relativeTo: nil)
+        // The throw targets over the field project the bases through this frame's camera.
+        client.cameraShot = rig.shot
     }
 
     // MARK: Figures
@@ -707,13 +711,13 @@ final class SpoonBallScene {
     /// Fielders at their spots or running a play out, facing the ball; the pitcher rocks through the wind-up;
     /// a fielder diving for a chance stretches out; the catcher crouches behind the plate, always.
     private func updateFielders(view: Baseball.PublicView, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
-                                playTime: Double, pitchTime: Double, ball: SIMD3<Float>?, delta: Double) {
+                                playTime: Double, held: Double, pitchTime: Double, ball: SIMD3<Float>?, delta: Double) {
         let ballField = ball.map { Vec2(Double($0.x), -Double($0.z)) }
         let playing = view.phase == .play
         for i in fielders.indices {
             let piece = fielders[i]
             let p = playing ? Baseball.fielderPosition(i, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
-                                                       at: playTime) : Baseball.fielderHomes[i]
+                                                       held: held, at: playTime) : Baseball.fielderHomes[i]
             let ground = Self.ground(p)
             piece.entity.position = ground
             if i == 1 {
@@ -790,7 +794,7 @@ final class SpoonBallScene {
     /// Runners on their bases, breaking for the next one while a fielding chance is open, or running the
     /// settled play out (an out fades away).
     private func updateRunners(view: Baseball.PublicView, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
-                               playTime: Double) {
+                               playTime: Double, held: Double) {
         var used = 0
         // The batter is still in the box finishing the swing for a moment before running.
         let batterRuns = playTime >= 0.35
@@ -806,7 +810,7 @@ final class SpoonBallScene {
             for start in 0..<4 {
                 let end = hit.runners[start]
                 guard end >= 0 else { continue }
-                let (s, out) = Baseball.runner(start: start, end: end, hit: hit, at: playTime)
+                let (s, out) = Baseball.runner(start: start, end: end, hit: hit, held: held, at: playTime)
                 place(s, visible: !out && (start != 0 || batterRuns))
             }
         } else if chance != nil {

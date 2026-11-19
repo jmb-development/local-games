@@ -47,6 +47,10 @@ public final class BaseballClient {
     public private(set) var earlyTapAt: Double?
     /// My pick on the current throw choice (one per play).
     public private(set) var myThrow: Baseball.ThrowAttempt?
+    /// Where the 3D camera is this frame (the scene sets it as it moves), so the throw targets drawn over the field
+    /// project the bases through the shot actually on screen. Not observed: it changes every frame, and the
+    /// targets redraw on their own timeline.
+    @ObservationIgnored public var cameraShot: SpoonBallFraming.Shot?
 
     public init(me: PlayerID) {
         self.me = me
@@ -118,6 +122,8 @@ public final class BaseballClient {
                 playOpenedWithChance = false
                 settleDelay = max(0, playTime(at: now) - anchor)
             }
+            // The host threw somewhere else (my pick reached it too late, or was turned away): it isn't my throw.
+            if let mine = myThrow, let hit = view.hit, hit.throwTo != mine.base { myThrow = nil }
         }
     }
 
@@ -150,6 +156,15 @@ public final class BaseballClient {
     }
     /// Seconds over which a held-back play catches up with the play clock (see `motionTime`).
     public static let settleCatchUp = 1.0
+    /// Play-clock seconds this phone had drawn the open throw choice up to when the settled throw arrived late (0
+    /// when it didn't wait): the runners and the covering fielders hold there while the held-back play catches
+    /// up, instead of going back to where they were at the throw (`Baseball.runner`, `fielderPosition`).
+    public var heldUntil: Double {
+        guard settleDelay > 0, let hit = view?.hit, hit.throwTo != nil, let anchor = Self.settleAnchor(hit) else {
+            return 0
+        }
+        return anchor + settleDelay
+    }
     /// Play-clock seconds at which the host's play view arrived (0 when the play began on its arrival): until then
     /// the ball was drawn from this phone's own guess (my swing's preview, or the pitch reaching the spoon).
     public var playViewDelay: Double { max(0, playViewArrival - playArrival) }
@@ -361,12 +376,13 @@ public final class BaseballClient {
     // MARK: Throwing
 
     /// Whether a throw pick now would count: a throw choice is open, it is mine (I made the catch), I haven't
-    /// picked yet and the window hasn't closed on this phone.
+    /// picked yet and the window hasn't closed on this phone (`ThrowChoice.lastPick`: the host waits out my round
+    /// trip after it closes, so a pick in time here always gets there in time).
     public func canThrow(at now: Double) -> Bool {
         guard isFielding, let view, view.phase == .play, let choice = view.throwChoice, choice.thrower == me else {
             return false
         }
-        return myThrow == nil && playTime(at: now) <= choice.closes
+        return myThrow == nil && playTime(at: now) <= choice.lastPick
     }
 
     /// Throws to `base` now: the action to send (once per play), or nil when it isn't mine to throw, the window
@@ -383,7 +399,7 @@ public final class BaseballClient {
     public func throwTargets(at now: Double) -> [Int] {
         guard let view, view.phase == .play, let choice = view.throwChoice else { return [] }
         if let mine = myThrow { return [mine.base] }
-        guard playTime(at: now) <= choice.closes + Baseball.fieldGrace else { return [] }
+        guard playTime(at: now) <= choice.closes + choice.wait else { return [] }
         return choice.targets
     }
 
