@@ -51,6 +51,22 @@ public final class AppModel {
     }
     /// The `UserDefaults` key for `showsExperimentalGames`.
     public static let experimentalGamesKey = "LocalGames.showExperimentalGames"
+    /// Testing aid: made-up lag on nearby (radio) games, to feel a FaceTime game with everyone in one room. Every
+    /// phone in the game should have it on. Never applies to SharePlay; saved in `preferences`.
+    public var simulatedLag: SimulatedLag {
+        didSet { preferences?.set(simulatedLag.rawValue, forKey: Self.simulatedLagKey) }
+    }
+    /// The `UserDefaults` key for `simulatedLag`.
+    public static let simulatedLagKey = "LocalGames.simulatedLag"
+    /// True in a debug build or a TestFlight build, where testing aids like `simulatedLag` are offered; false in the
+    /// App Store build.
+    public static let isTestBuild: Bool = {
+        #if DEBUG
+        return true
+        #else
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }()
     /// Everyone seen in the current session (lobby and match rosters), so standings can name players who left.
     public private(set) var knownPlayers: [PlayerID: PlayerInfo] = [:]
     /// What the last finished vs-computer match did to the player's level and record (results screen).
@@ -81,6 +97,7 @@ public final class AppModel {
         self.store = store
         self.preferences = preferences
         self.showsExperimentalGames = preferences?.bool(forKey: Self.experimentalGamesKey) ?? false
+        self.simulatedLag = preferences?.string(forKey: Self.simulatedLagKey).flatMap(SimulatedLag.init(rawValue:)) ?? .off
         self.computerRecords = computerRecords ?? InMemoryComputerRecordStore()
         if let learnedHabits {
             habitStore = learnedHabits
@@ -147,7 +164,7 @@ public final class AppModel {
     public func host(sessionName: String, gameID: String? = nil) -> HostSession {
         let name = PlayerProfile.sanitizedText(sessionName, maxLength: Self.maxSessionNameLength)
             ?? profile.defaultSessionName
-        let transport = makeHostTransport(profile.name, name)
+        let transport = withSimulatedLag(makeHostTransport(profile.name, name))
         let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames)
         if let gameID { session.selectGame(gameID) }
         learnHabits(in: session)
@@ -316,9 +333,15 @@ public final class AppModel {
     /// Joins the host at `host` over an already-connected (or connecting) `transport` and shows the lobby.
     @discardableResult
     public func join(transport: any Transport, host: PeerID) -> ClientSession {
-        let session = ClientSession(transport: transport, me: me, games: games, host: host)
+        let session = ClientSession(transport: withSimulatedLag(transport), me: me, games: games, host: host)
         present(session)
         return session
+    }
+
+    /// `transport`, behind `simulatedLag` when it is on.
+    private func withSimulatedLag(_ transport: any Transport) -> any Transport {
+        guard let settings = simulatedLag.settings else { return transport }
+        return LaggedTransport(wrapping: transport, settings: settings)
     }
 
     // MARK: - SharePlay (FaceTime)

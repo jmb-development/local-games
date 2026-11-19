@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import GameCore
+import Networking
 
 /// Home: on a FaceTime call a "You're on FaceTime" card first; otherwise, until dismissed, a short "how playing
 /// together works" card. Then the header (what KTG is, the profile chip), category chips, the Featured row (the
@@ -185,6 +186,10 @@ struct HomeView: View {
             }
             ExperimentalToggle(isOn: $model.showsExperimentalGames)
                 .padding(.horizontal, AppTheme.Spacing.gutter)
+            if model.showsExperimentalGames, AppModel.isTestBuild {
+                SimulatedLagPicker(lag: $model.simulatedLag)
+                    .padding(.horizontal, AppTheme.Spacing.gutter)
+            }
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion),
                    value: model.showsExperimentalGames)
@@ -336,6 +341,38 @@ private struct SectionHeading: View {
                     .textRole(.secondary)
             }
         }
+    }
+}
+
+/// Test builds only, under the Labs switch: made-up lag on nearby games, to feel a FaceTime game in one room.
+private struct SimulatedLagPicker: View {
+    @Binding var lag: SimulatedLag
+
+    var body: some View {
+        HStack(spacing: AppTheme.Spacing.s) {
+            Image(systemName: "tortoise")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(AppTheme.Ink.secondary)
+                .frame(width: 40, height: 40)
+                .background(AppTheme.Surface.oat, in: .circle)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Fake FaceTime lag")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.Ink.primary)
+                Text("Nearby games only. Turn it on for every phone. Test builds only.")
+                    .font(.footnote)
+                    .foregroundStyle(AppTheme.Ink.secondary)
+            }
+            Spacer(minLength: 0)
+            Picker("Fake FaceTime lag", selection: $lag) {
+                ForEach(SimulatedLag.allCases) { Text($0.title).tag($0) }
+            }
+            .labelsHidden()
+            .tint(AppTheme.Ink.secondary)
+        }
+        .padding(AppTheme.Spacing.s)
+        .cardSurface(radius: AppTheme.Radius.tile, elevation: nil)
     }
 }
 
