@@ -253,7 +253,7 @@ public enum PerkDuel: GameDefinition {
         rules: """
         Everyone is a small toy figure in the kitchen with a pea flicker. Be the last one standing to win the round. The first player to win 5 rounds takes the match (4 rounds with three or four players).
 
-        The left thumb moves. Slide to run, push up to jump and again in the air for a second jump, push down to drop through a ledge. The right thumb aims. Push toward where the pea should go and hold to keep flicking. A quick tap flicks at the nearest rival. Roll to slip through peas.
+        The left thumb moves. Slide to run, push down to drop through a ledge. Press Jump to jump, and again in the air for a second jump. The right thumb aims. Push toward where the pea should go and hold to keep flicking. Roll to slip through peas.
 
         Every hit shoves, and shoves harder the lower your health. Peas leave splats that change the footing. Plates tip, crackers break and loose things roll when they are hit or landed on.
 

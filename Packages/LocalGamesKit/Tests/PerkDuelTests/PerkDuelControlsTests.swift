@@ -213,29 +213,31 @@ final class PerkDuelControlsTests: XCTestCase {
         }
         check(l.moveZone, 0, 52, 300, 375, "move zone")
         check(l.aimZone, 300, 52, 667, 375, "aim zone")
-        check(l.roll, 581, 289, 649, 357, "roll")
-        check(l.jump, 587, 225, 643, 281, "jump")
+        check(l.roll, 477, 289, 545, 357, "roll")
+        check(l.jump, 517, 225, 573, 281, "jump")
         check(l.score, 213.5, 6, 453.5, 42, "score")
         check(l.notice, 173.5, 48, 493.5, 72, "notice")
         check(l.toggles, 571, 4, 659, 48, "toggles")
         check(l.chrome, 0, 0, 92, 48, "chrome")
         XCTAssertEqual(l.moveRest, Vec2(84, 315))
-        XCTAssertEqual(l.aimRest, Vec2(507, 315))
+        XCTAssertEqual(l.aimRest, Vec2(619, 323))
         XCTAssertEqual(l.score.min.x - l.chrome.max.x, 121.5, accuracy: 0.01)
         XCTAssertEqual(l.toggles.min.x - l.score.max.x, 117.5, accuracy: 0.01)
         // Roll and Jump sit inside the aim zone and do not overlap each other.
         XCTAssertTrue(l.roll.min.x >= l.aimZone.min.x && l.jump.max.y < l.roll.min.y)
-        // Roll's left edge is 48 pt clear of the aim hint's right edge.
-        XCTAssertEqual(l.roll.min.x - (l.aimRest.x + DuelControlsLayout.hintSize / 2), 48, accuracy: 1e-9)
+        // The aim hint is in the corner, outside both buttons; Roll's right edge is 48 pt clear of its left edge.
+        XCTAssertGreaterThan(l.aimRest.x, l.roll.max.x)
+        XCTAssertGreaterThan(l.aimRest.x, l.jump.max.x)
+        XCTAssertEqual((l.aimRest.x - DuelControlsLayout.hintSize / 2) - l.roll.max.x, 48, accuracy: 1e-9)
     }
 
     func testLayoutMeasuresFromTheSafeEdges() {
         let safe = ScreenInsets(top: 0, leading: 59, bottom: 21, trailing: 59)
         let l = DuelControlsLayout(screen: Vec2(852, 393), safe: safe)
-        XCTAssertEqual(l.roll.max.x, 852 - 59 - 52 + 34, accuracy: 1e-9)
+        XCTAssertEqual(l.roll.max.x, 852 - 59 - 156 + 34, accuracy: 1e-9)
         XCTAssertEqual(l.roll.max.y, 393 - 21 - 52 + 34, accuracy: 1e-9)
         XCTAssertEqual(l.moveRest, Vec2(59 + 84, 393 - 21 - 60))
-        XCTAssertEqual(l.aimRest, Vec2(852 - 59 - 160, 393 - 21 - 60))
+        XCTAssertEqual(l.aimRest, Vec2(852 - 59 - 48, 393 - 21 - 52))
         XCTAssertEqual(l.jump.min.y, 393 - 21 - 150, accuracy: 1e-9)
         XCTAssertEqual(l.chrome.min.x, 59)
         XCTAssertEqual(l.moveZone.min.x, 0, "a thumb may land in the inset")
@@ -276,8 +278,8 @@ final class PerkDuelControlsTests: XCTestCase {
         let l = DuelControlsLayout(screen: Vec2(667, 375), safe: ScreenInsets())
         XCTAssertEqual(l.noticeLow, AABB(min: Vec2(173.5, 345), max: Vec2(493.5, 369)))
         XCTAssertEqual(l.cover([]), DuelHUDCover())
-        // A figure standing over the aim hint (481...533 x 289...341).
-        let onAim = AABB(min: Vec2(500, 280), max: Vec2(530, 320))
+        // A figure standing over the aim hint (593...645 x 297...349).
+        let onAim = AABB(min: Vec2(610, 290), max: Vec2(640, 330))
         XCTAssertEqual(l.cover([onAim]), DuelHUDCover(aimHint: true))
         // A figure high in the middle is in the notice's place: the notice goes low.
         let high = AABB(min: Vec2(320, 50), max: Vec2(350, 90))

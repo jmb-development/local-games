@@ -21,15 +21,10 @@ extension PerkDuel: GameUI {
 final class DuelThumbs {
     /// The move stick as the input carries it (x run, y down).
     var move: Vec2 = .zero
-    /// The stick is pushed up into the jump gesture (spec 3.1).
-    var stickJump = false
-    /// The Jump button is held (only with the switch on).
+    /// The Jump button is held.
     var buttonJump = false
     /// The aim thumb, while it is down.
     var aim: DuelAimTouch?
-    /// When auto-flick last tapped, and when it may next look for a rival.
-    var lastAutoTap = -Double.infinity
-    var nextAutoCheck = -Double.infinity
 }
 
 /// The HUD's view of the newest snapshot: only what the controls and the score capsule show, so the screen
@@ -94,11 +89,15 @@ private struct DuelSnapshotPump: View {
 /// The Splat Pack screen, landscape (spec 3). The arena fills the screen edge to edge and the camera keeps every
 /// figure clear of the HUD and the thumbs (`DuelCamera`).
 ///
-/// Five HUD groups, nothing over the middle: the app's chrome top-leading; the score capsule top-centre with one
-/// short notice line under it; the auto-flick and Jump button switches top-trailing; the move stick in the left 45%
-/// below the top band; and the aim pad in the rest with Roll (and the optional Jump) bottom-trailing. At rest the
-/// sticks are small hints low in the corners; the full ring opens where a thumb lands. Health and peas are drawn on
-/// the figures. Positions come from `DuelControlsLayout`, in full-screen points.
+/// Four HUD groups, nothing over the middle: the app's chrome top-leading; the score capsule top-centre with one
+/// short notice line under it; the move stick in the left 45% below the top band; and the aim pad in the rest with
+/// Roll and Jump bottom-trailing. At rest the sticks are small hints low in the corners; the full ring opens where a
+/// thumb lands. Health and peas are drawn on the figures. Positions come from `DuelControlsLayout`, in full-screen
+/// points.
+///
+/// One way to play, no switches: the stick only runs (and drops through planks), Jump is its own button, and every
+/// flick is aimed by dragging the aim thumb. A quick tap on the pad does nothing; VoiceOver's activate on the pad
+/// still makes one auto-aimed flick, since a drag is not available there.
 ///
 /// Controls go out on every change and at least every 33 ms (the host treats silence as hands off). The host's
 /// few remaining announcements (someone left, a legendary pick) are shown by the app shell as toasts. What happens
@@ -118,8 +117,6 @@ struct PerkDuelView: View {
     @State private var rolls = 0
     @State private var myHits = 0
     @State private var myFlicks = 0
-    @AppStorage("splatPack.autoFlick") private var autoFlick = false
-    @AppStorage("splatPack.jumpButton") private var jumpButton = false
     private let clock = SystemClock()
     /// How much the arena draws on this phone, from the app's graphics tier (read once).
     private let detail: DuelDetail
@@ -170,10 +167,6 @@ struct PerkDuelView: View {
         }
         .onChange(of: hud.canAct) { _, now in if !now { releaseThumbs() } }
         .onChange(of: hud.isOut) { _, now in outNotice = now }
-        .onChange(of: jumpButton) { _, _ in
-            thumbs.stickJump = false
-            thumbs.buttonJump = false
-        }
         .task(id: knocksSeen) {
             guard knockText != nil else { return }
             try? await Task.sleep(for: .seconds(2.5))
@@ -222,11 +215,9 @@ struct PerkDuelView: View {
                 DuelRollButton(wait: hud.rollWait, tint: myTint, ringTint: myMark, isEnabled: hud.canAct, action: roll)
                     .position(center(layout.roll))
                     .transition(.opacity)
-                if jumpButton {
-                    DuelJumpButton(isEnabled: hud.canAct, onPress: jump, onHeld: { thumbs.buttonJump = $0; pushInput() })
-                        .position(center(layout.jump))
-                        .transition(.opacity)
-                }
+                DuelJumpButton(isEnabled: hud.canAct, onPress: jump, onHeld: { thumbs.buttonJump = $0; pushInput() })
+                    .position(center(layout.jump))
+                    .transition(.opacity)
             }
 
             if let score = hud.score {
@@ -251,13 +242,9 @@ struct PerkDuelView: View {
             .position(center(noticeBox))
             .allowsHitTesting(false)
             .animation(AppTheme.Motion.state, value: notice?.text)
-
-            DuelToggles(autoFlick: $autoFlick, jumpButton: $jumpButton)
-                .position(center(layout.toggles))
         }
         .opacity(dimmed ? 0.35 : 1)
         .animation(AppTheme.Motion.state, value: hud.phase)
-        .animation(AppTheme.Motion.state, value: jumpButton)
         .defersSystemGestures(on: .all)
     }
 
@@ -311,32 +298,16 @@ struct PerkDuelView: View {
     // MARK: Thumbs
 
     private func moveChanged(_ touch: DuelMoveTouch?) {
-        if let touch {
-            thumbs.move = DuelStick.move(origin: touch.origin, touch: touch.location)
-            if jumpButton {
-                thumbs.stickJump = false
-            } else {
-                let v = DuelStick.vertical(origin: touch.origin, touch: touch.location)
-                let state = DuelStick.jumpState(wasHeld: thumbs.stickJump, vertical: v)
-                thumbs.stickJump = state.held
-                if state.pressed && hud.canAct { client.pressJump() }
-            }
-        } else {
-            thumbs.move = .zero
-            thumbs.stickJump = false
-        }
+        thumbs.move = touch.map { DuelStick.move(origin: $0.origin, touch: $0.location) } ?? .zero
         pushInput()
     }
 
     private func aimChanged(_ old: DuelAimTouch?, _ new: DuelAimTouch?) {
         thumbs.aim = new
-        if new == nil, let old, old.isTap(liftedAt: clock.now()) {
-            tapFlick()
-        } else {
-            pushInput()
-        }
+        pushInput()
     }
 
+    /// One auto-aimed flick, for VoiceOver's activate on the aim pad only.
     private func tapFlick() {
         guard hud.canAct else { return }
         client.pressTap()
@@ -358,7 +329,6 @@ struct PerkDuelView: View {
 
     private func releaseThumbs() {
         thumbs.move = .zero
-        thumbs.stickJump = false
         thumbs.buttonJump = false
         pushInput()
     }
@@ -374,7 +344,7 @@ struct PerkDuelView: View {
         let aiming = (view.phase == .combat || view.phase == .countdown) && mine.alive
 
         client.stick = combat ? thumbs.move : .zero
-        client.jumpHeld = combat && (jumpButton ? thumbs.buttonJump : thumbs.stickJump)
+        client.jumpHeld = combat && thumbs.buttonJump
 
         var aim: Vec2?
         if aiming, let hand = thumbs.aim?.aimed {
@@ -383,18 +353,8 @@ struct PerkDuelView: View {
             aim = PerkDuel.assistedAim(hand, view, me: context.me, from: mine.position, world: view.world())
         }
         client.aim = aim
-        client.fire = combat && (thumbs.aim?.fires(at: now) ?? false)
-
-        // Auto-flick: with the aim thumb up, tap at a rival in reach, at most once per fire interval, and look
-        // for one at most ten times a second.
-        if autoFlick, combat, thumbs.aim == nil, now >= thumbs.nextAutoCheck,
-           now - thumbs.lastAutoTap >= PerkDuel.Stats(perks: mine.perks).fireInterval {
-            thumbs.nextAutoCheck = now + 0.1
-            if PerkDuel.autoFlickReady(view, me: context.me, from: mine.position, world: view.world()) {
-                thumbs.lastAutoTap = now
-                client.pressTap()
-            }
-        }
+        // Only an aimed touch flicks: the thumb has to have dragged far enough to give a direction.
+        client.fire = combat && (thumbs.aim?.dragged ?? false)
 
         if let action = client.action(at: now) { context.send(action) }
         if client.myFlicks != myFlicks { myFlicks = client.myFlicks }

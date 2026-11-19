@@ -4,7 +4,7 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-// The thumb controls (spec 3.1 to 3.3): the floating move stick, the floating aim pad, Roll and the optional Jump.
+// The thumb controls (spec 3.1 to 3.3): the floating move stick, the floating aim pad, Roll and Jump.
 // They draw and report; the arithmetic is in `DuelControlsLogic.swift` and the screen turns reports into input
 // (`PerkDuelView.pushInput`). Thumb state lives in gesture state, so a cancelled touch can never leave the figure
 // running or flicking.
@@ -54,12 +54,13 @@ struct DuelMoveStick: View {
         .onChange(of: touch) { _, now in onChange(now) }
         .accessibilityElement()
         .accessibilityLabel(Text("Move stick"))
-        .accessibilityHint(Text("Drag left or right to run, push up to jump, push down to drop through a ledge"))
+        .accessibilityHint(Text("Drag left or right to run, push down to drop through a ledge"))
     }
 }
 
 /// The aim zone: a floating stick wherever the right thumb lands. Push toward where the pea should go; the
-/// longer the push, the further it flies. Holding keeps flicking; a quick tap flicks at the nearest rival.
+/// longer the push, the further it flies. Holding keeps flicking; a tap without a drag does nothing. `onTap` is
+/// VoiceOver's activate only (one auto-aimed flick, since a drag is not available there).
 struct DuelAimPad: View {
     /// The ring's resting centre, in this zone's own points.
     let rest: CGPoint
@@ -103,7 +104,7 @@ struct DuelAimPad: View {
         .onChange(of: touch) { old, new in onChange(old, new) }
         .accessibilityElement()
         .accessibilityLabel(Text("Aim and flick"))
-        .accessibilityHint(Text("Drag toward where the pea should go and hold to keep flicking. A tap flicks at the nearest rival."))
+        .accessibilityHint(Text("Drag toward where the pea should go and hold to keep flicking. Activate to flick at the nearest rival."))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onTap() }
     }
@@ -209,7 +210,7 @@ struct DuelRollButton: View {
     }
 }
 
-/// Jump (only with the Jump button switch on): a 56 pt cream disc straight above Roll. Jumps the moment the finger comes
+/// Jump: a 56 pt cream disc up and inward from the aim stick's corner. Jumps the moment the finger comes
 /// down; holding it jumps higher.
 struct DuelJumpButton: View {
     let isEnabled: Bool
