@@ -102,7 +102,7 @@ public struct ConfettiParticle: Hashable, Sendable {
 }
 
 public extension GameInfo {
-    /// Each game's palette index, chosen by hand so neighbors on Home's grid never share a color (in two columns, or
+    /// Each game's palette index, chosen by hand so neighbors in a Home section's grid never share a color (in two columns, or
     /// in one at accessibility text sizes) and
     /// no game is yellow (yellow cards and buttons are hard to read). Palette: 0 red, 1 blue, 2 green,
     /// 3 yellow, 4 purple, 5 orange, 6 teal, 7 pink.
@@ -111,14 +111,14 @@ public extension GameInfo {
         "cheat": 4,        // purple
         "hold-em": 2,      // green
         "werewolf": 7,     // pink
-        "party-board": 0,  // red
+        "party-board": 7,  // pink (not red: it sits under Racing in Featured)
         "sketch": 1,       // blue
         "minefield": 6,    // teal
         "who-said-it": 4,  // purple
         "racing": 0,       // red
         "bumper": 5,       // orange
         "splat-pack": 4,   // purple
-        "reflex": 6,       // teal
+        "reflex": 1,       // blue (not teal: it sits beside Minefield in Labs)
         "memory-match": 2, // green
         "chess": 1,        // blue
         "tic-tac-toe": 0,  // red (not blue: it sits right under Chess when the grid is one column)

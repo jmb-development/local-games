@@ -122,7 +122,7 @@ public enum HomeSection: String, CaseIterable, Sendable, Hashable, Identifiable 
     public var title: String {
         switch self {
         case .featured: return "Featured"
-        case .cardsAndTable: return "Card & table games"
+        case .cardsAndTable: return "Table games"
         case .call: return "Call games"
         case .quick: return "Quick games"
         case .more: return "More games"
@@ -154,11 +154,12 @@ public enum HomeSection: String, CaseIterable, Sendable, Hashable, Identifiable 
     public var gameIDs: [String] {
         switch self {
         case .featured: return ["racing", "splat-pack", "party-board", "bumper", "baseball", "football"]
-        case .cardsAndTable: return ["crazy-eights", "cheat", "hold-em", "chess"]
-        case .call: return ["sketch", "who-said-it", "minefield"]
-        case .quick: return ["reflex", "memory-match", "tic-tac-toe"]
+        case .cardsAndTable: return ["chess", "memory-match"]
+        case .call: return ["sketch", "who-said-it"]
+        case .quick: return []
         case .more: return []
-        case .labs: return ["werewolf"]
+        // Not in 1.0: kept playable behind "Show experimental games" until each is ready.
+        case .labs: return ["werewolf", "hold-em", "crazy-eights", "cheat", "minefield", "reflex", "tic-tac-toe"]
         }
     }
 
