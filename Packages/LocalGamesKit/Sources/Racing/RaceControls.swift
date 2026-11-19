@@ -290,7 +290,7 @@ private struct DriftButton: View {
         let charge = Self.sparkColors[min(max(tier ?? 0, 0), 3)]
         let fill: Color? = charged ? charge : (isPressed ? tint : nil)
         // The spark colours are light: dark ink reads on all three (white did not on the blue).
-        let label: Color = charged ? KitchenPalette.rubber.color : (isPressed ? onTint : AppTheme.Ink.primary)
+        let label: Color = charged ? RaceHUDLook.sparkLabel.color : (isPressed ? onTint : AppTheme.Ink.primary)
         VStack(spacing: 2) {
             Image(systemName: "tornado")
                 .font(.system(size: size * 0.32, weight: .bold))
