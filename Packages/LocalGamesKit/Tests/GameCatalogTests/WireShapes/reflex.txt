@@ -1,0 +1,14 @@
+# Wire shape of Reflex, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.tapProgress._0:num
+private.taps:num
+public.game:str
+public.isLive:num
+public.phase:str
+public.phaseDuration:num
+public.round:num
+public.scoreboard[].player:str
+public.scoreboard[].points:num
+public.stage:num
+public.totalRounds:num

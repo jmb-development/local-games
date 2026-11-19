@@ -1,0 +1,35 @@
+# Wire shape of Bumper Pan, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.input.dash:num
+action.input.seq:num
+action.input.x:num
+action.input.y:num
+private.a:num
+private.c:num
+private.dk:num
+private.e:num
+public.b[]:num
+public.cd:num
+public.n:num
+public.p[].d:num
+public.p[].e:str
+public.p[].f:num
+public.p[].h:num
+public.p[].i:str
+public.p[].k:num
+public.p[].s:num
+public.p[].u:num
+public.p[].v:num
+public.p[].w:num
+public.p[].x:num
+public.p[].y:num
+public.ph:str
+public.pk.k:str
+public.pk.x:num
+public.pk.y:num
+public.r:num
+public.rw:str
+public.t:num
+public.tl:num
+public.wn:num

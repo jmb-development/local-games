@@ -19,11 +19,15 @@ public struct LobbyState: Codable, Hashable, Sendable {
     public var awayPlayerIDs: [String]
     /// Strength of each computer player, by `PlayerID.rawValue`, so every phone can show it.
     public var botSkills: [String: BotSkill]
+    /// The wire version of each game every human phone has (`GameInfo.wireVersion` by game id), by
+    /// `PlayerID.rawValue`, from each `hello` (the host's own included). See `versionGap(for:)`.
+    public var gameVersions: [String: [String: Int]]
 
     /// Creates a lobby snapshot.
     public init(sessionName: String, hostID: PlayerID, players: [PlayerInfo], selectedGameID: String? = nil,
                 maxPlayers: Int = PlayerPalette.count, isGameInProgress: Bool = false,
-                awayPlayerIDs: [String] = [], botSkills: [String: BotSkill] = [:]) {
+                awayPlayerIDs: [String] = [], botSkills: [String: BotSkill] = [:],
+                gameVersions: [String: [String: Int]] = [:]) {
         self.sessionName = sessionName
         self.hostID = hostID
         self.players = players
@@ -32,10 +36,12 @@ public struct LobbyState: Codable, Hashable, Sendable {
         self.isGameInProgress = isGameInProgress
         self.awayPlayerIDs = awayPlayerIDs
         self.botSkills = botSkills
+        self.gameVersions = gameVersions
     }
 
     private enum CodingKeys: String, CodingKey {
         case sessionName, hostID, players, selectedGameID, maxPlayers, isGameInProgress, awayPlayerIDs, botSkills
+        case gameVersions
     }
 
     /// Decodes a snapshot; fields added later (`awayPlayerIDs`, `botSkills`) default to empty, so an older host's
@@ -50,6 +56,7 @@ public struct LobbyState: Codable, Hashable, Sendable {
         isGameInProgress = try c.decode(Bool.self, forKey: .isGameInProgress)
         awayPlayerIDs = try c.decodeIfPresent([String].self, forKey: .awayPlayerIDs) ?? []
         botSkills = try c.decodeIfPresent([String: BotSkill].self, forKey: .botSkills) ?? [:]
+        gameVersions = try c.decodeIfPresent([String: [String: Int]].self, forKey: .gameVersions) ?? [:]
     }
 
     /// Players whose seat is being held while they reconnect, in seat order.

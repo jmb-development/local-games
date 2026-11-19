@@ -1,0 +1,13 @@
+# Wire shape of Chess, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.move._0:str
+private.color:num
+public.canOfferDraw[]:num
+public.canOfferDraw[]:str
+public.currentPlayer:str
+public.fen:str
+public.inCheck:num
+public.lastMove:str
+public.sanMoves[]:str
+public.seats[]:str

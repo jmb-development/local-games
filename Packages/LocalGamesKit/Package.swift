@@ -74,7 +74,8 @@ targets += [
         "Baseball",
         "Football",
     ]),
-    .testTarget(name: "GameCatalogTests", dependencies: ["GameCatalog"]),
+    // WireShapes/ holds the recorded wire shapes WireShapeTests reads from disk (not bundled resources).
+    .testTarget(name: "GameCatalogTests", dependencies: ["GameCatalog"], exclude: ["WireShapes"]),
 ]
 
 let package = Package(

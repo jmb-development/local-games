@@ -196,7 +196,7 @@ public final class ClientSession: PlaySession {
     private func sayHello(to peer: PeerID) {
         guard hostPeer == nil || hostPeer == peer, !helloSent.contains(peer) else { return }
         helloSent.insert(peer)
-        send(.hello(me), to: peer)
+        send(.hello(me, games: GameVersions.of(games)), to: peer)
     }
 
     private func receive(_ data: Data, from peer: PeerID) {

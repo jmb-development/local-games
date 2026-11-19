@@ -1,0 +1,19 @@
+# Wire shape of Who Said It?, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+private.actionCount:num
+private.isMyAnswer:num
+private.isPlaying:num
+private.isReady:num
+private.passed:num
+public.active[]:str
+public.answerCount:num
+public.answerNumber:num
+public.endedEarly:num
+public.phase:str
+public.phaseDuration:num
+public.phaseSerial:num
+public.round:num
+public.roundCount:num
+public.scores[].player:str
+public.scores[].score:num
