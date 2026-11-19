@@ -286,6 +286,11 @@ public enum Sketch: GameDefinition {
 
         Everyone draws once in big groups, twice with 3 or 4 players, three times with 2. Most points at the end wins. With two players you are a team: draw for each other and earn up to 5 stars together.
         """,
+        quickStart: [
+            QuickStep(symbol: "scribble.variable", text: "Draw the secret word, or guess what others draw"),
+            QuickStep(symbol: "hand.draw.fill", text: "Draw with your finger, then shout or type your guess"),
+            QuickStep(symbol: "trophy.fill", text: "Guess fast to score more, most points wins"),
+        ],
         symbol: "scribble.variable",
         categories: [.party, .kids],
         minPlayers: 2, maxPlayers: 8, minimumAge: 6, estimatedMinutes: 12)

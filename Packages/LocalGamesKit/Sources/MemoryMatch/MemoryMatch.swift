@@ -164,6 +164,11 @@ public enum MemoryMatch: GameDefinition {
 
         If someone leaves, their turns are skipped and the pairs they found still count.
         """,
+        quickStart: [
+            QuickStep(symbol: "square.grid.3x3.fill", text: "Find the pairs of matching pictures"),
+            QuickStep(symbol: "hand.tap.fill", text: "Tap two cards to flip them over"),
+            QuickStep(symbol: "trophy.fill", text: "Most pairs at the end wins"),
+        ],
         symbol: "square.grid.3x3.fill",
         categories: [.kids, .solo, .party],
         minPlayers: 1, maxPlayers: 6, minimumAge: 4, estimatedMinutes: 8)

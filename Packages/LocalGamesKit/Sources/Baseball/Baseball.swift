@@ -505,6 +505,11 @@ public enum Baseball: GameDefinition {
         Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. Most \
         runs after 3 innings wins.
         """,
+        quickStart: [
+            QuickStep(symbol: "baseball.fill", text: "Hit the tomato with your spoon and score runs"),
+            QuickStep(symbol: "hand.tap.fill", text: "Drag the ring to the ball, hold Swing, let go as it arrives"),
+            QuickStep(symbol: "trophy.fill", text: "Most runs after 3 innings wins"),
+        ],
         symbol: "baseball.fill",
         categories: [.realtime, .party, .kids],
         minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 10,
