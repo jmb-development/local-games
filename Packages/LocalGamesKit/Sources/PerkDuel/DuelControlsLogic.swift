@@ -261,15 +261,16 @@ extension PerkDuel {
 /// bottom-leading, 190 x 150 bottom-trailing), so no figure is framed under them, and nothing rests over the middle.
 ///
 /// On 667 x 375 with no insets: move zone x 0 to 300, aim zone x 300 to 667, both from y 52; move hint centred
-/// (84, 315), box 58...110 x 289...341; aim hint centred (507, 315), box 481...533 x 289...341; Roll x 581 to 649,
-/// y 289 to 357 (18 pt from the right and bottom edges); Jump x 587 to 643, y 225 to 281; score x 213.5 to 453.5,
-/// y 6 to 42; notice x 173.5 to 493.5, y 48 to 72; toggles x 571 to 659, y 4 to 48; chrome x 0 to 92, y 0 to 48.
-/// Roll's left edge is 48 pt right of the aim hint, and a full 140 pt ring opened on the aim hint (radius 70)
-/// stops 4 pt short of Roll (centres 108.3 pt apart, 70 + 34 = 104).
+/// (84, 315), box 58...110 x 289...341; aim hint centred (619, 323), box 593...645 x 297...349, in the corner;
+/// Roll x 477 to 545, y 289 to 357, level with it on its inner side; Jump x 517 to 573, y 225 to 281, up and
+/// inward; score x 213.5 to 453.5, y 6 to 42; notice x 173.5 to 493.5, y 48 to 72; toggles x 571 to 659, y 4 to 48;
+/// chrome x 0 to 92, y 0 to 48. Roll's right edge is 48 pt left of the aim hint, and a full 140 pt ring opened on
+/// the aim hint (radius 70) stops 4 pt short of Roll (centres 108 pt apart, 70 + 34 = 104) and of Jump (centres
+/// 101.9 pt apart, 70 + 28 = 98).
 ///
 /// On 852 x 393 with 59 pt side insets and a 21 pt home indicator inset: the safe rect is x 59 to 793, y 0 to 372.
-/// Move hint (143, 312), aim hint (633, 312), Roll x 707 to 775, y 286 to 354, Jump x 713 to 769, y 222 to 278,
-/// score x 306 to 546, notice x 266 to 586; the hints sit 34 pt above the safe bottom (55 pt above the glass edge).
+/// Move hint (143, 312), aim hint (745, 320), Roll x 603 to 671, y 286 to 354, Jump x 643 to 699, y 222 to 278,
+/// score x 306 to 546, notice x 266 to 586.
 public struct DuelControlsLayout: Hashable, Sendable {
     /// Height of the top band (below the safe top) that no thumb zone reaches.
     public static let topBand = 52.0
@@ -295,6 +296,7 @@ public struct DuelControlsLayout: Hashable, Sendable {
     public var score: AABB
     /// The one short line under the score capsule (the kettle, being knocked out). Momentary, below the top band.
     public var notice: AABB
+    /// Top-trailing slot where two switches used to sit. Nothing is drawn there now; the camera still keeps clear.
     public var toggles: AABB
     public var chrome: AABB
 
@@ -308,12 +310,14 @@ public struct DuelControlsLayout: Hashable, Sendable {
         moveZone = AABB(min: Vec2(0, zoneTop), max: Vec2(split, screen.y))
         aimZone = AABB(min: Vec2(split, zoneTop), max: Vec2(screen.x, screen.y))
         moveRest = Vec2(left + 84, bottom - 60)
-        aimRest = Vec2(right - 160, bottom - 60)
+        // The aim stick rests in the bottom-trailing corner, where the right thumb sits and a shoot control is
+        // expected. Roll and Jump fan out from it toward the middle: Roll level with it on its inner side, Jump up
+        // and inward, both just outside the full ring a thumb opens on the hint.
+        aimRest = Vec2(right - 48, bottom - 52)
         func disc(_ c: Vec2, _ d: Double) -> AABB { AABB(min: c - Vec2(d / 2, d / 2), max: c + Vec2(d / 2, d / 2)) }
-        roll = disc(Vec2(right - 52, bottom - 52), Self.rollSize)
-        // Straight above Roll with an 8 pt gap, so the thumb slides up to it; its top is 150 pt above the safe
-        // bottom, the top of the camera's trailing thumb corner.
-        jump = disc(Vec2(right - 52, bottom - 52 - Self.rollSize / 2 - 8 - Self.jumpSize / 2), Self.jumpSize)
+        roll = disc(Vec2(right - 156, bottom - 52), Self.rollSize)
+        // Its top is 150 pt above the safe bottom, the top of the camera's trailing thumb corner.
+        jump = disc(Vec2(right - 122, bottom - 122), Self.jumpSize)
         let mid = (left + right) / 2
         score = AABB(min: Vec2(mid - Self.scoreSize.x / 2, top + 6), max: Vec2(mid + Self.scoreSize.x / 2, top + 6 + Self.scoreSize.y))
         notice = AABB(min: Vec2(mid - Self.noticeSize.x / 2, score.max.y + 6),

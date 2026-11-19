@@ -4,8 +4,8 @@ import GameCore
 import AppUI
 import RealtimeKit
 
-// The HUD groups that are not thumb controls (spec 3.4): the score capsule top-centre and the two toggles
-// top-trailing. Health, ammo and the roll wait are drawn on the figures in the world by the arena, not here.
+// The HUD groups that are not thumb controls (spec 3.4): the score capsule top-centre and its notice
+// line. Health, ammo and the roll wait are drawn on the figures in the world by the arena, not here.
 // Every piece is on the solid warm surface: the kitchen behind is light, and glass over a light scene washes out.
 
 /// Top-centre: one solid capsule, at most 240 x 36 pt (spec 3.5), with every player's avatar (with their shape
@@ -164,41 +164,6 @@ struct WinPips: View {
             }
         }
         .animation(AppTheme.Motion.setDown, value: wins)
-    }
-}
-
-/// Top-trailing: the two switches, each a 32 pt solid circle in a 44 pt target (spec 3.4). Auto-flick flicks at a
-/// rival in reach while the aim thumb is up; Jump button swaps the stick's up gesture for a Jump button.
-struct DuelToggles: View {
-    @Binding var autoFlick: Bool
-    @Binding var jumpButton: Bool
-
-    var body: some View {
-        HStack(spacing: 0) {
-            toggle(isOn: $autoFlick, on: "scope", off: "hand.tap", label: "Auto-flick",
-                   hint: "Flick at a rival in reach whenever your aim thumb is up")
-            toggle(isOn: $jumpButton, on: "arrow.up.circle.fill", off: "arrow.up.circle", label: "Jump button",
-                   hint: "Jump with a button instead of pushing the move stick up")
-        }
-    }
-
-    private func toggle(isOn: Binding<Bool>, on: String, off: String, label: String, hint: String) -> some View {
-        Button {
-            isOn.wrappedValue.toggle()
-        } label: {
-            Image(systemName: isOn.wrappedValue ? on : off)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(isOn.wrappedValue ? AppTheme.Label.onSage : AppTheme.Ink.primary)
-                .contentTransition(.symbolEffect(.replace.downUp))
-                .frame(width: 32, height: 32)
-                .hudSolid(in: Circle(), tint: isOn.wrappedValue ? AppTheme.Accent.sage : nil)
-                .frame(width: AppTheme.HUD.hitTarget, height: AppTheme.HUD.hitTarget)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.pressable)
-        .accessibilityLabel(Text(label))
-        .accessibilityValue(Text(isOn.wrappedValue ? "On" : "Off"))
-        .accessibilityHint(Text(hint))
     }
 }
 

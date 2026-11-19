@@ -36,8 +36,13 @@ struct DuelArenaView: View {
     var body: some View {
         // 120 Hz only on the high tier (spec 7.5); otherwise at most 60.
         let interval: Double? = detail.maxFramesPerSecond >= 120 ? nil : 1.0 / 60
-        TimelineView(.animation(minimumInterval: interval, paused: false)) { _ in
+        TimelineView(.animation(minimumInterval: interval, paused: false)) { timeline in
+            // The canvas must take something from the timeline that changes every tick. With nothing new going in,
+            // SwiftUI sees the same canvas as last tick and does not draw it again (one frame, then a still picture
+            // until something else on the screen changes).
+            let tick = timeline.date.timeIntervalSinceReferenceDate
             Canvas(opaque: true) { ctx, size in
+                renderer.tick = tick
                 renderer.draw(&ctx, size: size, client: client, now: clock.now(), me: me, players: players,
                               safe: safeInsets, detail: detail, reduceMotion: reduceMotion)
             } symbols: {
@@ -156,6 +161,9 @@ final class DuelRenderer {
     /// Ammo counts shown as numbers (above eight pips).
     static let countRange = 9..<25
     static let seats = 16
+
+    /// The timeline tick this frame is drawn for (see `DuelArenaView`).
+    var tick = 0.0
 
     // Camera.
     var camera: DuelCamera?
