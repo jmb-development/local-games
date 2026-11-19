@@ -26,7 +26,9 @@ import SwiftUI
 /// Every slot is reserved in both layouts, so nothing moves between pitches, and nothing sits over the strike
 /// zone. My controls: the aim pad bottom-left moves the spoon ring, and pressing and holding the Swing disc
 /// bottom-right loads the swing (let go to swing), when I bat; the pitch chips and zone pad when I pitch; tap
-/// anywhere to catch (bottom-right disc) when a ball comes to my side's glove. The batting layout's rectangles
+/// anywhere to catch (bottom-right disc) when a ball comes to my side's glove; after my catch, when a throw can get
+/// someone out, the live bases light up as rings over the field and I tap one to throw there (`ThrowTargets`;
+/// everyone else sees the same rings, unlit for tapping). The batting layout's rectangles
 /// come from `SpoonBallLayout`. Before my first pitch of a match a ghost fingertip slides over the aim pad
 /// (moving the real ring) and the Swing disc shows a ghost hold; any touch ends it.
 ///
@@ -68,6 +70,7 @@ struct SpoonBallView: View {
         .gameOrientation(.landscape)
         .animation(.smooth(duration: 0.3), value: view.phase)
         .animation(.smooth(duration: 0.25), value: view.chance != nil)
+        .animation(.smooth(duration: 0.25), value: view.throwChoice != nil)
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, at: clock.now())
             client.resetAimIfNeeded()
@@ -85,7 +88,7 @@ struct SpoonBallView: View {
                 #if DEBUG
                 if SpoonBallDemoDriver.isOn {
                     demo.step(client: client, view: context.publicView, now: clock.now(), release: releaseSwing,
-                              throwPitch: accessibleThrow, field: field)
+                              throwPitch: accessibleThrow, field: field, throwBall: throwBall)
                 }
                 #endif
                 if let take = client.takeIfPassed(at: clock.now()) { context.send(take) }
@@ -118,6 +121,10 @@ struct SpoonBallView: View {
             PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds,
                              onRelease: throwPitch, onAccessibleThrow: accessibleThrow)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if view.phase == .play, let choice = view.throwChoice {
+            // A throw being picked: the live bases light up on every phone; only the thrower's can be tapped.
+            ThrowTargets(client: client, clock: clock, choice: choice, tint: tint, onThrow: throwBall)
+                .transition(.opacity)
         } else if client.isFielding && view.phase == .play && view.chance != nil {
             FieldingControls(client: client, tint: tint, onCatch: field)
                 .transition(.opacity)
@@ -156,6 +163,12 @@ struct SpoonBallView: View {
         if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
     }
 
+    private func throwBall(_ base: Int) {
+        guard let action = client.throwTo(base: base, at: clock.now()) else { return }
+        context.send(action)
+        thrown += 1
+    }
+
     private func throwPitch() {
         guard let action = client.throwPitch(at: clock.now()) else { return }
         context.send(action)
@@ -186,8 +199,8 @@ struct SpoonBallView: View {
 /// DEBUG only, for screenshots: with the launch argument `-LGDebugSpoonBallDemo` this phone plays its own side
 /// with no touches. At bat it follows `SpoonBallAimDemo` (a four-step loop: clean contact, an early small load,
 /// full power off-centre, a tap and a miss) through the very calls the aim pad and the Swing disc make; when it
-/// pitches it throws 1.2 s into the aim phase, and it taps for a fielding chance as the ring closes, so a session
-/// runs unattended. Read once, the pattern of `-LGDebugWholeBoard` and `-LGDebugScreen`.
+/// pitches it throws 1.2 s into the aim phase, it taps for a fielding chance as the ring closes and throws to the
+/// usual base 0.8 s into a throw choice, so a session runs unattended. Read once, the pattern of `-LGDebugWholeBoard` and `-LGDebugScreen`.
 @MainActor
 final class SpoonBallDemoDriver {
     static let isOn = ProcessInfo.processInfo.arguments.contains("-LGDebugSpoonBallDemo")
@@ -199,7 +212,7 @@ final class SpoonBallDemoDriver {
     private var thrownFor: String?
 
     func step(client: BaseballClient, view: Baseball.PublicView, now: Double, release: () -> Void,
-              throwPitch: () -> Void, field: () -> Void) {
+              throwPitch: () -> Void, field: () -> Void, throwBall: (Int) -> Void) {
         guard !view.finished else { return }
         if client.isBatting, view.phase == .aim || view.phase == .pitch {
             let key = "\(view.phase.rawValue)-\(client.pitchesFaced)"
@@ -241,6 +254,9 @@ final class SpoonBallDemoDriver {
                 }
             }
             if client.canField, let chance = view.chance, client.playTime(at: now) >= chance.time { field() }
+            if client.canThrow(at: now), let choice = view.throwChoice, client.playTime(at: now) >= choice.opens + 0.8 {
+                throwBall(choice.auto)
+            }
         }
     }
 }
@@ -693,13 +709,22 @@ private struct CallSlot: View {
     /// The call once it is revealed, otherwise the moment note; nothing between half-innings or at the end.
     private var current: Item? {
         guard view.phase == .aim || view.phase == .pitch || view.phase == .play else { return nil }
-        if view.phase == .play, client.playTime(at: clock.now()) >= revealTime, let call = call { return call }
+        if view.phase == .play, revealClock >= revealTime, let call = call { return call }
         return moment
     }
 
     // MARK: The moment note
 
     private var moment: Item? {
+        // My throw to pick: what to do, then where it went.
+        if view.phase == .play, let choice = view.throwChoice, choice.thrower == me {
+            if let mine = client.myThrow {
+                return Item(title: "Throw to \(Baseball.baseName(mine.base))", symbol: "arrow.up.forward.circle.fill",
+                            fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
+            }
+            return Item(title: "Tap a base to throw", symbol: "hand.tap.fill", fill: DesignTokens.Accent.butter.light,
+                        isCall: false, big: true)
+        }
         // My catch, at once.
         if view.phase == .play, let made = client.myCatchMade {
             return made ? Item(title: "Got it", symbol: "checkmark.circle.fill", fill: DesignTokens.Accent.sage.light,
@@ -741,11 +766,19 @@ private struct CallSlot: View {
 
     // MARK: The call
 
-    /// Seconds after the play began before the call shows (once the ball lands, is caught or fielded).
+    /// Seconds after the play began before the call shows (once the ball lands, is caught or fielded, or a throw
+    /// reaches its base).
     private var revealTime: Double {
         guard let hit = view.hit else { return view.chance == nil ? 0.2 : .infinity }
+        if let plan = Baseball.throwTimeline(hit) { return plan.arrive }
         if let chance = hit.chance { return chance.time + 0.2 }
         return hit.kind.isHit ? max(0.5, min(hit.hang, hit.fieldTime)) : max(0.5, hit.hang > 0 ? hit.hang : hit.fieldTime)
+    }
+
+    /// The clock the call is revealed on: the drawn play's after a throw (held back at the hand when the throw
+    /// arrived late here, `BaseballClient.motionTime`), so the out or safe call shows as the ball gets there.
+    private var revealClock: Double {
+        view.hit?.throwTo != nil ? client.motionTime(at: clock.now()) : client.playTime(at: clock.now())
     }
 
     private var call: Item? {
@@ -773,8 +806,18 @@ private struct CallSlot: View {
                     sub = chance.hang > 0 ? "Dropped" : "Through the infield"
                 }
             }
+            if let base = hit.throwTo, (1...4).contains(base), hit.runners.count == 4 {
+                // Out or safe where the ball went: the runner racing it there.
+                let fate = hit.runners[base - 1]
+                if fate == 0 {
+                    sub = "Out at \(Baseball.baseName(base))"
+                } else if fate == base {
+                    sub = "Safe at \(Baseball.baseName(base))"
+                }
+            }
             if hit.runs > 0 { sub = hit.runs == 1 ? "1 run scores" : "\(hit.runs) runs score" }
-            return item(title, sub, hit.kind.isHit ? batting : pitching, big: hit.kind == .homeRun)
+            let good = hit.kind.isHit || hit.kind == .fieldersChoice
+            return item(title, sub, good ? batting : pitching, big: hit.kind == .homeRun)
         case nil: return nil
         }
     }

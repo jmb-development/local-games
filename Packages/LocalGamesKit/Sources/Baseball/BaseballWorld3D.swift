@@ -712,7 +712,8 @@ final class SpoonBallScene {
         let playing = view.phase == .play
         for i in fielders.indices {
             let piece = fielders[i]
-            let p = playing ? Baseball.fielderPosition(i, hit: hit, chance: chance, at: playTime) : Baseball.fielderHomes[i]
+            let p = playing ? Baseball.fielderPosition(i, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
+                                                       at: playTime) : Baseball.fielderHomes[i]
             let ground = Self.ground(p)
             piece.entity.position = ground
             if i == 1 {
@@ -931,7 +932,9 @@ final class SpoonBallScene {
         /// My hit, before the host's play arrives: off the spoon along the preview line.
         case preview(Baseball.BattedBall, contact: SIMD3<Float>, since: Double)
         case play(Baseball.HitRecord, time: Double, contact: SIMD3<Float>, lead: Lead?)
-        case chance(Baseball.FieldChance, time: Double, contact: SIMD3<Float>, lead: Lead?)
+        /// On its way to a fielding chance's glove, then waiting there for the call, or lifted into the throwing
+        /// hand while a throw is picked (`choice`).
+        case chance(Baseball.FieldChance, choice: Baseball.ThrowChoice?, time: Double, contact: SIMD3<Float>, lead: Lead?)
         case foul(SIMD3<Float>, side: Float, time: Double)
     }
 
@@ -983,7 +986,9 @@ final class SpoonBallScene {
             let contact = contactPoint(pitch)
             let before = lead(client: client, view: view, pitch: pitch)
             if let hit { return .play(hit, time: motionTime, contact: contact, lead: before) }
-            if let chance { return .chance(chance, time: playTime, contact: contact, lead: before) }
+            if let chance {
+                return .chance(chance, choice: view.throwChoice, time: playTime, contact: contact, lead: before)
+            }
             if view.call == .foul {
                 let early = (view.swing?.time ?? pitch.plateTime) < pitch.plateTime
                 return .foul(contact, side: early ? -1 : 1, time: playTime)
@@ -1064,15 +1069,15 @@ final class SpoonBallScene {
             guard t >= 0 else { return nil }
             let (p, h) = Baseball.ballInPlay(hit, at: t)
             return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
-        case let .chance(chance, time, contact, lead):
+        case let .chance(chance, choice, time, contact, lead):
             let t = time - ago
             guard t >= 0 else { return nil }
             if t <= chance.time {
                 let (p, h) = Baseball.ballToGlove(chance, at: t)
                 return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
             }
-            // At the glove, waiting for the call: a little juggle.
-            return Self.inPlay(chance.point, Baseball.waitingAtGlove(chance, after: t - chance.time), t: t,
+            // At the glove, waiting for the call (a little juggle), or lifted into the hand for the throw.
+            return Self.inPlay(chance.point, Baseball.ballAfterGlove(chance, choice: choice, at: t), t: t,
                                contact: contact)
         case let .foul(plate, side, time):
             let t = Float(max(0, time - ago))

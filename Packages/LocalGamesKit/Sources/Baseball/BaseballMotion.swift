@@ -93,6 +93,9 @@ extension Baseball {
     /// while the chance was open.
     public static func ballInPlay(_ hit: HitRecord, at time: Double) -> (position: Vec2, height: Double) {
         if let chance = hit.chance, time <= chance.time { return ballToGlove(chance, at: time) }
+        if let plan = throwTimeline(hit), let chance = hit.chance, let choice = hit.choice {
+            return thrownBall(plan, chance: chance, choice: choice, at: time)
+        }
         let dir = polar(1, hit.spray)
         let field = Vec2(hit.fieldX, hit.fieldY)
         let caught = !hit.kind.isHit && hit.hang > 0
@@ -172,11 +175,13 @@ extension Baseball {
     }
 
     /// Fielder `index` during a play. `chance` is a fielding chance still waiting for its tap (or nil; a settled
-    /// `hit` carries its own). The chance's fielder runs to the glove spot, arriving with the ball, and after a
-    /// fumble chases the ball down; whoever picks up a clean hit runs to it; the first baseman covers the bag on
-    /// a grounder. Everyone else stands at home.
+    /// `hit` carries its own), and `choice` a throw choice still waiting for its pick (a settled `hit` carries
+    /// that too). The chance's fielder runs to the glove spot, arriving with the ball, and after a fumble chases
+    /// the ball down; whoever picks up a clean hit runs to it; while a throw is picked a fielder goes to cover
+    /// each base that is a target (`coverer`) and stays there; otherwise the first baseman covers the bag on a
+    /// grounder. Everyone else stands at home.
     public static func fielderPosition(_ index: Int, hit: HitRecord?, chance pending: FieldChance? = nil,
-                                       at time: Double) -> Vec2 {
+                                       choice pendingChoice: ThrowChoice? = nil, at time: Double) -> Vec2 {
         let home = fielderHomes[index]
         if let chance = pending ?? hit?.chance, index == chance.fielder {
             let arrive = max(0.3, chance.time - 0.08)
@@ -184,6 +189,11 @@ extension Baseball {
             guard let hit, time > chance.time, hit.fielder == index, hit.fielded == false else { return toGlove }
             let u = (time - chance.time) / max(0.3, hit.fieldTime - chance.time)
             return Vec2.lerp(chance.point, Vec2(hit.fieldX, hit.fieldY), Easing.easeInOut(Easing.clamp01(u)))
+        }
+        if let choice = pendingChoice ?? hit?.choice, let chance = pending ?? hit?.chance,
+           let base = choice.targets.first(where: { coverer(of: $0, fielder: chance.fielder) == index }) {
+            let u = Easing.clamp01((time - choice.opens) / coverSeconds)
+            return Vec2.lerp(home, coverSpot(base), Easing.easeInOut(u))
         }
         guard let hit else { return home }
         // Everyone else stood still while a fielding chance was open (nobody knew how it would end), so on a play
@@ -195,8 +205,8 @@ extension Baseball {
             let arrive = max(0.3, (hit.kind == .homeRun ? hit.hang : hit.fieldTime) - start)
             return Vec2.lerp(home, target, Easing.easeInOut(Easing.clamp01(since / arrive)))
         }
-        // Covering first on a grounder.
-        if index == 2, hit.kind == .groundOut || hit.kind == .doublePlay {
+        // Covering first on a grounder (a play with a throw choice has its own cover, above).
+        if index == 2, hit.choice == nil, hit.kind == .groundOut || hit.kind == .doublePlay {
             let u = Easing.clamp01(since / 1.2)
             return Vec2.lerp(home, basePosition(1) + Vec2(-1.5, 0), Easing.easeOut(u))
         }
@@ -213,6 +223,7 @@ extension Baseball {
     /// A runner during a play: starts on `start` (0 = batter at home) and ends on `end` (`HitRecord.runners`).
     /// Returns the base-path parameter and whether they are still on the field (an out fades away).
     public static func runner(start: Int, end: Int, hit: HitRecord, at time: Double) -> (s: Double, out: Bool) {
+        if let plan = throwTimeline(hit) { return thrownRunner(start: start, end: end, hit: hit, plan: plan, at: time) }
         let run = hit.duration - 0.8
         let u = Easing.clamp01(time / max(0.5, run))
         // From where they stood: a runner on base was leading off the bag.
@@ -240,5 +251,147 @@ extension Baseball {
         case 2: return 0.12
         default: return 0
         }
+    }
+}
+
+// MARK: - The throw
+
+extension Baseball {
+    /// A throw's timeline on the play clock: it leaves the fielder at `from` at `start` and reaches base `base`
+    /// at `arrive`; a double play goes on from second (`relayStart`) to first (`relayArrive`).
+    public struct ThrowTimeline: Sendable, Hashable {
+        public var from: Vec2
+        public var base: Int
+        public var start: Double
+        public var arrive: Double
+        public var relayStart: Double?
+        public var relayArrive: Double?
+
+        /// When the ball reaches its last base.
+        public var end: Double { relayArrive ?? arrive }
+    }
+
+    /// The pivot at second before the relay to first on a double play.
+    public static let relayPivot = 0.3
+    /// Seconds a fielder takes to get to the bag they cover, from when the throw choice opens.
+    public static let coverSeconds = 0.7
+    /// The shortest time from the throw to the runners being on their bases, and the beat after everything has
+    /// arrived before the next pitch (so the call reads).
+    public static let throwRunMinimum = 0.5
+    public static let throwSettle = 1.2
+
+    /// Seconds the ball is drawn in the air from `from` to `base` (the races in `forceMargin` and `tagUpMargin`
+    /// count the same distance; the drawn flight is never shorter than 0.3 s, so a short toss still reads).
+    public static func throwFlight(from: Vec2, to base: Int) -> Double {
+        max(0.3, (basePosition(base) - from).length / throwSpeed)
+    }
+
+    /// The throw on a play that waited on a throw choice, or nil for any other play.
+    public static func throwTimeline(_ hit: HitRecord) -> ThrowTimeline? {
+        guard let base = hit.throwTo, let start = hit.throwAt, let chance = hit.chance else { return nil }
+        let arrive = start + throwFlight(from: chance.point, to: base)
+        var plan = ThrowTimeline(from: chance.point, base: base, start: start, arrive: arrive)
+        if hit.relaysToFirst {
+            let relay = arrive + relayPivot
+            plan.relayStart = relay
+            plan.relayArrive = relay + throwFlight(from: basePosition(2), to: 1)
+        }
+        return plan
+    }
+
+    /// The ball's height at a fielding chance's glove spot while its throw is being picked: as it waited at the
+    /// glove (`waitingAtGlove`) until the pick opened, then lifted into the throwing hand (`throwHeight`) over
+    /// `pickupSeconds`. Every phone draws this from the throw choice, and the settled play draws the same up to
+    /// the throw, so nothing jumps.
+    public static func ballAwaitingThrow(_ chance: FieldChance, choice: ThrowChoice, at time: Double) -> Double {
+        let waiting = waitingAtGlove(chance, after: time - chance.time)
+        let k = Easing.easeOut(Easing.clamp01((time - choice.opens) / pickupSeconds))
+        return waiting + (throwHeight - waiting) * k
+    }
+
+    /// The ball's height after a fielding chance's glove spot, before the play is settled: waiting there for the
+    /// call, or held for the throw once a throw choice is open.
+    public static func ballAfterGlove(_ chance: FieldChance, choice: ThrowChoice?, at time: Double) -> Double {
+        guard let choice else { return waitingAtGlove(chance, after: time - chance.time) }
+        return ballAwaitingThrow(chance, choice: choice, at: time)
+    }
+
+    /// The ball on a play with a throw (after the glove): held at the glove spot until the throw, then on an arc
+    /// into the glove at the base, and on a double play a moment there before the relay to first; then held at
+    /// the bag.
+    static func thrownBall(_ plan: ThrowTimeline, chance: FieldChance, choice: ThrowChoice, at time: Double)
+        -> (position: Vec2, height: Double) {
+        if time <= plan.start { return (chance.point, ballAwaitingThrow(chance, choice: choice, at: time)) }
+        let target = basePosition(plan.base)
+        if time <= plan.arrive {
+            let lift = ballAwaitingThrow(chance, choice: choice, at: plan.start)
+            return arc(from: plan.from, lift, to: target, flight: plan.arrive - plan.start, elapsed: time - plan.start)
+        }
+        if let relay = plan.relayStart, let relayArrive = plan.relayArrive, time > relay {
+            let first = basePosition(1)
+            if time <= relayArrive {
+                return arc(from: target, gloveHeight, to: first, flight: relayArrive - relay, elapsed: time - relay)
+            }
+            return (first, gloveHeight)
+        }
+        return (target, gloveHeight)
+    }
+
+    /// A throw `elapsed` seconds into a `flight`-second arc from `from` (at height `h0`) into a glove at `to`: it
+    /// loops higher the longer it is in the air.
+    static func arc(from: Vec2, _ h0: Double, to: Vec2, flight: Double, elapsed: Double)
+        -> (position: Vec2, height: Double) {
+        let u = Easing.clamp01(elapsed / max(flight, 0.01))
+        let loop = 1 + 1.5 * flight
+        return (Vec2.lerp(from, to, u), h0 + (gloveHeight - h0) * u + loop * 4 * u * (1 - u))
+    }
+
+    /// Who takes the throw at `base`: the first baseman at first, the short-stop at second, the third baseman at
+    /// third and the catcher at home; the second baseman covers first or second when the first baseman or the
+    /// short-stop has the ball, and the short-stop covers third when the third baseman does.
+    public static func coverer(of base: Int, fielder: Int) -> Int {
+        switch base {
+        case 1: return fielder == 2 ? 3 : 2
+        case 2: return fielder == 4 ? 3 : 4
+        case 3: return fielder == 5 ? 4 : 5
+        default: return 1
+        }
+    }
+
+    /// Where the fielder covering `base` stands to take the throw: on the infield side of the bag.
+    public static func coverSpot(_ base: Int) -> Vec2 {
+        switch base {
+        case 1: return basePosition(1) + Vec2(-1.5, 0)
+        case 2: return basePosition(2) + Vec2(0, -1.5)
+        case 3: return basePosition(3) + Vec2(1.5, 0)
+        default: return Vec2(0, -1.5)
+        }
+    }
+
+    /// When and where a runner's part in a throw play ends: the spot on the base path they run to, when they get
+    /// there, and whether they are out then. Everyone holds where they were while the throw was picked
+    /// (`pendingRunner`), then breaks with the throw: a safe runner touches their base just before the ball
+    /// arrives (the one racing it there always does); a runner the throw (or the relay) beats is three quarters of
+    /// the way there when it does, and is out; a batter out on the catch is out at once.
+    public static func throwRunnerEnd(start: Int, end: Int, plan: ThrowTimeline) -> (spot: Double, at: Double, out: Bool) {
+        let from = pendingRunner(start: start, at: plan.start)
+        if end != 0 {
+            let racing = start == plan.base - 1
+            return (Double(end), max(plan.start + (racing ? 0.15 : throwRunMinimum), plan.arrive - 0.1), false)
+        }
+        let spot = from + (Double(start) + 1 - from) * 0.75
+        if start == plan.base - 1 { return (spot, plan.arrive, true) }
+        if start == 0, let relay = plan.relayArrive { return (spot, relay, true) }
+        return (from, plan.start + 0.3, true)
+    }
+
+    /// A runner on a play with a throw (`runner` for those plays).
+    static func thrownRunner(start: Int, end: Int, hit: HitRecord, plan: ThrowTimeline, at time: Double)
+        -> (s: Double, out: Bool) {
+        guard time > plan.start else { return (pendingRunner(start: start, at: time), false) }
+        let from = pendingRunner(start: start, at: plan.start)
+        let (spot, at, out) = throwRunnerEnd(start: start, end: end, plan: plan)
+        let u = Easing.clamp01((time - plan.start) / max(0.05, at - plan.start))
+        return (from + (spot - from) * Easing.easeInOut(u), out && time >= at)
     }
 }

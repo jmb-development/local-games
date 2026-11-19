@@ -56,6 +56,14 @@ import simd
 /// the glove spot just below the middle of the screen, until the catch or the drop has read (`chaseHold`); then
 /// it pulls back out to the field shot for the runners. `BaseballFieldingFeelTests` checks it.
 ///
+/// **Infield** (`infield`): while a throw is picked on a ground ball, and through the throw, every phone frames
+/// the diamond: eye (0, 64, 46) looking at (0, 0, -11), field of view 40, 48 degrees down. The four bases are
+/// where the throw targets sit (`throwTargetPoint`); on the 667 x 375 phone first is at about (442, 151),
+/// second (334, 84), third (225, 151) and home (334, 239), so 76 pt targets stay clear of the app chrome, the
+/// scoreboard and the bottom-left column (top at y 193), and well apart. A tag-up throw (home or second, from a
+/// deep catch) keeps the field shot, which shows the catch and both bases: second at (334, 190), home (334, 311).
+/// `BaseballThrowTests` checks both.
+///
 /// `BaseballFramingTests` checks these, on both phones.
 public enum SpoonBallFraming {
     // MARK: Shots
@@ -109,12 +117,15 @@ public enum SpoonBallFraming {
     /// Which shot a phone is in.
     public enum ShotKind: Sendable, Hashable {
         case field, batting, pitching
+        /// The diamond, for a throw picked on a ground ball: `infield`.
+        case infield
         /// Closer in on a fielding chance in the outfield, at the glove spot (field units): `chase(at:)`.
         case chase(x: Double, y: Double)
 
         public var shot: Shot {
             switch self {
             case .field: return SpoonBallFraming.field
+            case .infield: return SpoonBallFraming.infield
             case .batting: return SpoonBallFraming.batting
             case .pitching: return SpoonBallFraming.pitching
             case let .chase(x, y): return SpoonBallFraming.chase(at: Vec2(x, y))
@@ -136,6 +147,24 @@ public enum SpoonBallFraming {
     public static let batting = Shot(eye: [0, 16.2, 22.0], look: [0, 7.3, 0], fieldOfView: 42)
     /// The pitcher's own view while aiming and throwing: raised behind the plate, looking out at the mound.
     public static let pitching = Shot(eye: [0, 37, 29], look: [0, 2, -9], fieldOfView: 41)
+    /// The diamond from behind home, closer and steeper than the field shot, while a throw is picked on a ground
+    /// ball (the bases big enough to be the tap targets).
+    public static let infield = Shot(eye: [0, 64, 46], look: [0, 0, -11], fieldOfView: 40)
+
+    /// The shot a throw choice is picked in: the infield for a ground ball; the field for a tag-up from a deep
+    /// catch, so the fielder with the ball stays in the picture.
+    public static func throwShot(for choice: Baseball.ThrowChoice) -> ShotKind {
+        choice.isTagUp ? .field : .infield
+    }
+
+    /// Diameter (points) of a throw target: a ring round the base, big enough for a child's thumb.
+    public static let throwTargetSize: Float = 76
+
+    /// Where base `base` (1 first ... 4 home) is on a landscape screen `width` x `height` in shot `kind`: the
+    /// centre of its throw target.
+    public static func throwTargetPoint(_ base: Int, in kind: ShotKind, width: Float, height: Float) -> SIMD2<Float>? {
+        kind.shot.project(world(Baseball.basePosition(base), height: boardTop), width: width, height: height)
+    }
 
     /// The chase shot for a fielding chance whose glove spot is at `glove` (field units): still from behind home
     /// and above, along the ball's line (so it flies away from the camera, as in the field shot), but about half
@@ -191,6 +220,13 @@ public enum SpoonBallFraming {
             guard view.hit != nil || view.chance != nil else { return close }
             let time = client.playTime(at: now)
             guard time >= contactHold else { return close }
+            // A throw being picked, and the throw: the diamond (after the chase shot has shown a deep catch).
+            if let choice = view.throwChoice ?? view.hit?.choice {
+                let chance = view.chance ?? view.hit?.chance
+                let clock = view.hit == nil ? time : client.motionTime(at: now)
+                if let chance, chases(chance), clock < chance.time + chaseHold { return .chase(x: chance.x, y: chance.y) }
+                return throwShot(for: choice)
+            }
             // Held while the call is coming, then for `chaseHold` of the drawn play (which is held back at the glove
             // when the call is late, see `BaseballClient.motionTime`), so the catch or the drop is always seen close.
             if let chance = view.chance ?? view.hit?.chance, chases(chance),
@@ -566,6 +602,10 @@ public struct SpoonBallLayout: Sendable, Hashable {
     public static let scoreboardSize = CGSize(width: 176, height: 42)
     public static let turnStripSize = CGSize(width: 330, height: 30)
     public static let turnStripGap: CGFloat = 8
+    /// The field and pitching shots' bottom-left column (`SpoonBallHUD`: who is up, the call slot, the pitch
+    /// note: 56 + 8 + 66 + 8 + 34), its width and height and how far its bottom is above the safe area's.
+    public static let columnSize = CGSize(width: 200, height: 172)
+    public static let columnBottom: CGFloat = 10
     /// The batter's aim pad: a square this big, `sideMargin` in and `padBottom` up.
     public static let padSide: CGFloat = 104
     public static let padBottom: CGFloat = 10
@@ -605,6 +645,10 @@ public struct SpoonBallLayout: Sendable, Hashable {
         CGRect(x: right - Self.sideMargin - Self.callSlotSize.width,
                y: floor - Self.callSlotBottom - Self.callSlotSize.height, width: Self.callSlotSize.width,
                height: Self.callSlotSize.height)
+    }
+    public var column: CGRect {
+        CGRect(x: leading + Self.sideMargin, y: floor - Self.columnBottom - Self.columnSize.height,
+               width: Self.columnSize.width, height: Self.columnSize.height)
     }
     public var swingDisc: CGRect {
         CGRect(x: right - Self.discMargin - Self.discSize, y: floor - Self.discMargin - Self.discSize,

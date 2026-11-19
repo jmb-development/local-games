@@ -423,6 +423,87 @@ struct FieldingControls: View {
     }
 }
 
+// MARK: - Throwing (tap a base)
+
+/// The bases a throw can go to, as big rings round each base over the 3D field, where the throw's shot shows them
+/// (`SpoonBallFraming.throwShot` and `throwTargetPoint`, checked clear of the HUD on both phones by
+/// `BaseballThrowTests`). In my team's colour, gently pulsing and tappable when the throw is mine (I made the
+/// catch); quiet chalk rings that don't take a touch for everyone else, who still sees the choice. Once I pick,
+/// only that ring stays. Laid out on the whole screen, like the 3D view, so the rings sit on the bases.
+struct ThrowTargets: View {
+    let client: BaseballClient
+    let clock: SystemClock
+    let choice: Baseball.ThrowChoice
+    let tint: HexColor
+    let onThrow: (Int) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
+            let now = clock.now()
+            let bases = client.throwTargets(at: now)
+            let live = client.canThrow(at: now)
+            let pulse: CGFloat = live && !reduceMotion ? 1 + 0.05 * CGFloat(sin(now * 6)) : 1
+            GeometryReader { geo in
+                let kind = SpoonBallFraming.throwShot(for: choice)
+                ForEach(bases, id: \.self) { base in
+                    if let p = SpoonBallFraming.throwTargetPoint(base, in: kind, width: Float(geo.size.width),
+                                                                 height: Float(geo.size.height)) {
+                        ThrowRing(base: base, tint: tint, isLive: live, isPicked: client.myThrow?.base == base,
+                                  pulse: pulse) {
+                            onThrow(base)
+                        }
+                        .position(x: CGFloat(p.x), y: CGFloat(p.y))
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    }
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .animation(AppTheme.Motion.state, value: client.myThrow?.base)
+    }
+}
+
+/// One throw target: a ring round the base (my team's colour when I can tap it, or the one I picked), with the
+/// base's name on a small solid label above it.
+private struct ThrowRing: View {
+    let base: Int
+    let tint: HexColor
+    let isLive: Bool
+    let isPicked: Bool
+    let pulse: CGFloat
+    let action: () -> Void
+
+    var body: some View {
+        let size = CGFloat(SpoonBallFraming.throwTargetSize)
+        let lit = isLive || isPicked
+        Button(action: action) {
+            ZStack {
+                Circle()
+                    .fill(KitchenPalette.chalk.color.opacity(lit ? 0.3 : 0.15))
+                Circle()
+                    .strokeBorder(lit ? tint.color : KitchenPalette.chalk.color, lineWidth: isPicked ? 7 : 5)
+                Text(Baseball.baseName(base).capitalized)
+                    .font(.subheadline.weight(.heavy))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
+                    .lineLimit(1)
+                    .padding(.horizontal, AppTheme.Spacing.xs)
+                    .padding(.vertical, 2)
+                    .hudSolid(in: Capsule())
+                    .offset(y: -(size / 2 + 12))
+            }
+            .frame(width: size, height: size)
+            .scaleEffect(pulse)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .allowsHitTesting(isLive)
+        .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
+        .accessibilityHidden(!isLive)
+    }
+}
+
 // MARK: - Pitching
 
 /// Pitching in one gesture: pick a pitch on the left (it stays picked), then on the zone pad press where it
