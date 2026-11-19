@@ -5,9 +5,9 @@ import Foundation
 /// now and then not at all, where the local radio is near instant.
 public enum SimulatedLag: String, CaseIterable, Codable, Hashable, Sendable, Identifiable {
     case off
-    /// A typical FaceTime call: about 120 ms each way, give or take 60, with the odd real-time update lost.
+    /// A typical FaceTime call: about 150 ms each way (120 plus up to 60 more), with the odd real-time update lost.
     case faceTime
-    /// A poor call: about 300 ms each way, give or take 150, with more updates lost.
+    /// A poor call: about 375 ms each way (300 plus up to 150 more), with more updates lost.
     case rough
 
     public var id: String { rawValue }

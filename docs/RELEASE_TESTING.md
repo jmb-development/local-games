@@ -20,8 +20,9 @@ round against the computer, leave.
 - Three ways to connect, because each one breaks different things:
   1. **Nearby** (same room, MultipeerConnectivity): fastest link, the baseline.
   2. **Nearby with fake lag**: turn on Show experimental games, then **Fake FaceTime lag** under it (test builds
-     only: run from Xcode or upload with `--labs`). Set it on **every** phone. "Like FaceTime" adds about 120 ms each way with jitter and a few lost
-     real-time updates; "Bad connection" about 300 ms and more loss. This is the quick way to feel FaceTime play
+     only: run from Xcode or upload with `--labs`). Set it on **every** phone. "Like FaceTime" adds about 150 ms
+     each way with jitter and a few lost real-time updates; "Bad connection" about 375 ms and more loss. It only
+     applies while Show experimental games is on. This is the quick way to feel FaceTime play
      without a call, so use it for most real-time game testing.
   3. **A real FaceTime call** (SharePlay), with the phones on **different networks**: one on Wi-Fi, one on
      cellular. Do this at least once per submission for every lineup game; fake lag only approximates it.
@@ -65,7 +66,11 @@ Play each with fake lag set to "Like FaceTime", then once on a real call. What t
 
 ## 4. Mixed versions
 
-With one phone on the previous TestFlight build and one on the new one:
+Builds up to and including Build 8 can't play with this one at all (the message format changed underneath every
+game), so for this release just check the failure is clean: with one phone on Build 8 and one on the new build,
+neither crashes or hangs, and joining fails with a message rather than an endless spinner.
+
+From the next release on, with one phone on the previous TestFlight build and one on the new one:
 
 - [ ] Both can still meet in a lobby.
 - [ ] A game whose wire format changed (its `wireVersion` went up) says who needs to update and can't be started;
