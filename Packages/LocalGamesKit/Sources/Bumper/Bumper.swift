@@ -353,6 +353,11 @@ public enum Bumper: GameDefinition {
 
         If a round runs out of time, the toy closest to the middle wins it.
         """,
+        quickStart: [
+            QuickStep(symbol: "frying.pan.fill", text: "Knock the other toys off the frying pan"),
+            QuickStep(symbol: "hand.draw.fill", text: "Drag on the left to roll, tap Bonk to bash"),
+            QuickStep(symbol: "trophy.fill", text: "Last toy on the pan wins the round"),
+        ],
         symbol: "frying.pan.fill",
         categories: [.realtime, .party, .kids],
         minPlayers: 2, maxPlayers: 6, minimumAge: 6, estimatedMinutes: 5,

@@ -133,6 +133,11 @@ public enum Chess: GameDefinition {
 
         Tap a piece to see where it can go (dots), then tap a square, or just drag it there.
         """,
+        quickStart: [
+            QuickStep(symbol: "crown.fill", text: "Trap the other king so it can't get away"),
+            QuickStep(symbol: "hand.tap.fill", text: "Tap a piece, then tap a dot to move it there"),
+            QuickStep(symbol: "trophy.fill", text: "Checkmate the king to win"),
+        ],
         symbol: "checkerboard.rectangle",
         categories: [.board],
         minPlayers: 2, maxPlayers: 2, minimumAge: 6, estimatedMinutes: 20)
