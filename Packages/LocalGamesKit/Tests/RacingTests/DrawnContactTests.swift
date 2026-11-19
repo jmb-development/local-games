@@ -11,7 +11,7 @@ final class DrawnContactTests: XCTestCase {
 
     func testPushedOutByTheOverlapOnlyAndLetGoSmoothly() {
         let reach = 2 * RacePhysics.carRadius
-        var sides: [PlayerID: Vec2] = [:]
+        var sides: [PlayerID: RaceClient.ContactSide] = [:]
         let rival = car("r", 100)
         // Clear of the rival: drawn where predicted.
         XCTAssertEqual(RaceClient.clearOfOthers(car("me", 100 - reach - 1), in: [rival], sides: &sides), Vec2(100 - reach - 1, 0))
@@ -30,7 +30,7 @@ final class DrawnContactTests: XCTestCase {
     /// from, so it never flips ahead of the rival before the host's knock.
     func testRunningThroughNeverFlipsToTheFarSide() {
         let reach = 2 * RacePhysics.carRadius
-        var sides: [PlayerID: Vec2] = [:]
+        var sides: [PlayerID: RaceClient.ContactSide] = [:]
         let rival = car("r", 100)
         _ = RaceClient.clearOfOthers(car("me", 100 - reach * 0.9), in: [rival], sides: &sides)
         for f in stride(from: -0.5, through: 0.95, by: 0.05) {
@@ -39,10 +39,38 @@ final class DrawnContactTests: XCTestCase {
         }
     }
 
+    /// Off the rival's centre line, at racing speed: never drawn inside the rival or round on its far side (once
+    /// it went deep), and no jumps. A shallow pass slides round the edge instead.
+    func testOffCentreRunThroughStaysOnItsSideWithoutJumps() {
+        let reach = 2 * RacePhysics.carRadius
+        let rival = car("r", 100)
+        for offset in [0.5, 1, 3, 6, 10, 15, 19] {
+            var sides: [PlayerID: RaceClient.ContactSide] = [:]
+            var x = 100 - reach - 2
+            var last: Vec2?
+            var firstSide: Vec2?
+            while x < 100 + reach + 2 {
+                let drawn = RaceClient.clearOfOthers(car("me", x, offset), in: [rival], sides: &sides)
+                if (Vec2(x, offset) - rival.position).length < reach {
+                    XCTAssertGreaterThanOrEqual((drawn - rival.position).length, reach - 1e-6,
+                                                "offset \(offset), at \(x): drawn inside the rival")
+                    if let side = sides[rival.id], side.held {
+                        firstSide = firstSide ?? side.normal
+                        XCTAssertEqual(side.normal, firstSide, "offset \(offset), at \(x): side changed once held")
+                        XCTAssertGreaterThan((drawn - rival.position).dot(side.normal), 0, "offset \(offset): far side")
+                    }
+                    if let last { XCTAssertLessThan((drawn - last).length, 6, "offset \(offset), at \(x): jumped") }
+                    last = drawn
+                }
+                x += 1.7
+            }
+        }
+    }
+
     /// A glancing contact slides round the rival's edge, following where my kart actually is.
     func testGlancingContactSlidesRoundTheEdge() {
         let reach = 2 * RacePhysics.carRadius
-        var sides: [PlayerID: Vec2] = [:]
+        var sides: [PlayerID: RaceClient.ContactSide] = [:]
         let rival = car("r", 100)
         _ = RaceClient.clearOfOthers(car("me", 100 - reach * 0.9, reach * 0.3), in: [rival], sides: &sides)
         let drawn = RaceClient.clearOfOthers(car("me", 100, reach * 0.8), in: [rival], sides: &sides)
@@ -62,7 +90,7 @@ final class DrawnContactTests: XCTestCase {
     }
 
     func testFinishedAndAirborneKartsAreGhosts() {
-        var sides: [PlayerID: Vec2] = [:]
+        var sides: [PlayerID: RaceClient.ContactSide] = [:]
         var rival = car("r", 100)
         rival.finishTime = 60
         XCTAssertEqual(RaceClient.clearOfOthers(car("me", 95), in: [rival], sides: &sides), Vec2(95, 0))
