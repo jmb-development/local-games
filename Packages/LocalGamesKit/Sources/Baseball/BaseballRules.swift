@@ -277,6 +277,10 @@ extension Baseball {
 extension Baseball {
     public enum HitKind: String, Codable, Sendable, Hashable {
         case single, double, triple, homeRun, groundOut, flyOut, lineOut, popOut, doublePlay
+        /// After a throw choice: the lead runner forced out, the batter safe at first.
+        case forceOut
+        /// After a throw choice: the throw was too late and everyone is safe.
+        case fieldersChoice
 
         public var isHit: Bool {
             switch self {
@@ -296,6 +300,8 @@ extension Baseball {
             case .lineOut: return "Caught"
             case .popOut: return "Pop up"
             case .doublePlay: return "Double play"
+            case .forceOut: return "Force out"
+            case .fieldersChoice: return "Safe"
             }
         }
     }
@@ -350,20 +356,36 @@ extension Baseball {
         /// The fielding chance this play came from (nil: nobody could get there) and whether it was taken.
         public var chance: FieldChance?
         public var fielded: Bool?
+        /// The throw choice this play waited on (nil: none), the base the ball was thrown to (1 first ... 4 home)
+        /// and when it left the fielder's hand (play-clock seconds).
+        public var choice: ThrowChoice?
+        public var throwTo: Int?
+        public var throwAt: Double?
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
+            case choice = "tc", throwTo = "tt", throwAt = "ta"
         }
 
         /// Outs made on the play.
         public var outs: Int { runners.filter { $0 == 0 }.count }
 
-        /// Seconds the play is shown before the next pitch (from the moment the ball left the spoon).
+        /// A double play turned at second: the ball goes on from second to first for the batter.
+        public var relaysToFirst: Bool {
+            throwTo == 2 && choice?.isTagUp == false && runners.first == 0
+        }
+
+        /// Seconds the play is shown before the next pitch (from the moment the ball left the spoon). A play with
+        /// a throw lasts until the throw (and any relay) has arrived and the runners are on their bases, plus a
+        /// beat for the call.
         public var duration: Double {
+            if let plan = Baseball.throwTimeline(self) {
+                return max(plan.end, plan.start + Baseball.throwRunMinimum) + Baseball.throwSettle
+            }
             switch kind {
             case .homeRun: return min(hang + 2.2, 5)
             case .flyOut, .lineOut, .popOut: return min(max(hang, fieldTime) + 1.1, 4.5)
-            case .groundOut, .doublePlay: return min(fieldTime + 1.4, 4.5)
+            case .groundOut, .doublePlay, .forceOut, .fieldersChoice: return min(fieldTime + 1.4, 4.5)
             case .single, .double, .triple:
                 let bases = kind == .single ? 1.0 : kind == .double ? 2 : 3
                 return min(max(fieldTime + 0.9, 1.3 + bases * 0.9), 5)
@@ -493,11 +515,10 @@ extension Baseball {
             if best == nil || time < best!.time { best = (index, time, point) }
         }
         if let best {
-            let throwTime = (basePosition(1) - best.point).length / throwSpeed + 0.3
-            let margin = runnerToFirst - (best.time + throwTime)
+            let margin = forceMargin(fieldTime: best.time, from: best.point, to: 1)
             if margin > 0 {
                 // A quick play with a runner on first and fewer than two outs turns two.
-                if onFirst && outs < 2 && margin > 1.3 {
+                if onFirst && outs < 2 && margin > doublePlayMargin {
                     return finish(record, .doublePlay, fielder: best.index, at: best.point, time: best.time,
                                   runners: [0, 0, 3, outs == 0 ? 4 : 3])
                 }
@@ -652,5 +673,225 @@ extension Baseball {
             if third { b |= 4 }
         }
         return (b, runs)
+    }
+}
+
+// MARK: - Throwing
+
+extension Baseball {
+    /// After a fielder has the ball and a throw could matter, the fielding player picks the base: the bases that
+    /// are live targets (`targets`, 1 first ... 4 home) light up, and `auto` is where the ball goes if nobody taps
+    /// by `closes` (play-clock seconds; the ball is picked up into the throwing hand from `opens`). Only `thrower`,
+    /// the player who made the catch, may pick. `lag` is the round trip the host measured on their catch tap (how
+    /// long after its moment on their phone it reached the host): the host waits that much longer (up to
+    /// `throwLagAllowance`) so a pick made as the window closes on their phone still counts.
+    public struct ThrowChoice: Codable, Sendable, Hashable {
+        public var targets: [Int]
+        public var auto: Int
+        public var opens: Double
+        public var window: Double
+        public var thrower: PlayerID
+        public var lag: Double
+        enum CodingKeys: String, CodingKey {
+            case targets = "tg", auto = "a", opens = "o", window = "w", thrower = "by", lag = "l"
+        }
+
+        public init(targets: [Int], auto: Int, opens: Double, window: Double, thrower: PlayerID, lag: Double = 0) {
+            self.targets = targets
+            self.auto = auto
+            self.opens = Baseball.round(opens, 2)
+            self.window = Baseball.round(window, 2)
+            self.thrower = thrower
+            self.lag = Baseball.round(min(max(lag, 0), Baseball.maxSwingLag), 2)
+        }
+
+        /// When the pick closes (play-clock seconds).
+        public var closes: Double { opens + window }
+        /// How long after `closes` the host waits for the pick before it throws for them: the thrower's round trip
+        /// (up to `throwLagAllowance`) plus `fieldGrace` for jitter.
+        public var wait: Double { min(lag, Baseball.throwLagAllowance) + Baseball.fieldGrace }
+        /// The last moment on the thrower's phone (play-clock seconds) a pick still reaches the host before it
+        /// throws for them: `closes`, earlier only for a round trip longer than the host waits out.
+        public var lastPick: Double { closes - max(0, lag - Baseball.throwLagAllowance) }
+        /// A catch with a runner tagging up from third (home or the cut-off at second), rather than a grounder
+        /// with forced runners (first or a forced base).
+        public var isTagUp: Bool { !targets.contains(1) }
+    }
+
+    /// The fielding player's pick, measured on their phone: base `base` (1 first ... 4 home), `time` seconds after
+    /// the play view arrived.
+    public struct ThrowAttempt: Codable, Sendable, Hashable {
+        public var pitch: Int
+        public var base: Int
+        public var time: Double
+        enum CodingKeys: String, CodingKey { case pitch = "n", base = "b", time = "t" }
+
+        public init(pitch: Int, base: Int, time: Double) {
+            self.pitch = pitch
+            self.base = base
+            self.time = Baseball.round(time, 3)
+        }
+    }
+
+    /// Seconds the fielding player has to pick a base. Generous, for 6 to 8 year olds; the pick itself costs no
+    /// time in the race (below), so a slow pick is never punished.
+    public static let throwWindow = 1.8
+    /// Seconds from the glove to the ball leaving the hand (the scoop and the step), counted in every race.
+    public static let throwRelease = 0.3
+    /// A ground ball is a double play when the out at first would have had this many seconds to spare.
+    public static let doublePlayMargin = 1.3
+    /// A runner tagging up from third reaches home this long after the catch.
+    public static let tagUpSeconds = 2.1
+    /// The longest round trip (seconds) the host waits out after a throw window closes, so a pick made at the last
+    /// moment on a laggy phone (up to half a second each way) still counts.
+    public static let throwLagAllowance = 1.0
+
+    /// When a throw choice opens for a catch that reached the host `elapsed` seconds into the play: once the ball
+    /// is in the glove, and on a catch the camera chases (`SpoonBallFraming.chases`) once the chase shot has
+    /// shown it, as the camera pulls back to the bases, so the targets are on screen for the whole window.
+    public static func throwOpens(_ chance: FieldChance, caughtAt elapsed: Double) -> Double {
+        max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0))
+    }
+
+    /// The name of a base, for the targets and the call ("first" ... "home").
+    public static func baseName(_ base: Int) -> String {
+        switch base {
+        case 1: return "first"
+        case 2: return "second"
+        case 3: return "third"
+        default: return "home"
+        }
+    }
+
+    /// The race at a forced base on a ground ball: seconds the throw has to spare over the runner (positive: out).
+    /// Every runner forced to run (the batter, and anyone a base ahead of them) reaches the next base
+    /// `runnerToFirst` seconds after contact; the ball gets there `throwRelease` plus the flight after the
+    /// fielder had it (`fieldTime`). `fieldBall` decides a ground out at first with exactly this sum.
+    public static func forceMargin(fieldTime: Double, from point: Vec2, to base: Int) -> Double {
+        runnerToFirst - (fieldTime + ((basePosition(base) - point).length / throwSpeed + throwRelease))
+    }
+
+    /// The race at home on a tag-up: seconds the throw from the catch spot has to spare over the runner from third
+    /// (positive: out). Both start at the catch.
+    public static func tagUpMargin(from point: Vec2) -> Double {
+        tagUpSeconds - ((basePosition(4) - point).length / throwSpeed + throwRelease)
+    }
+
+    /// The bases a throw could matter at after the fielded play `record`, and the one the ball goes to if nobody
+    /// picks (the play `fieldBall` already decided): nil when there is no choice to make. A fielded ground ball
+    /// with a runner forced can go to first or to any forced base (the default is the old play: first, or second
+    /// for a double play). A deep fly caught with a runner tagging up from third can go home, to race them, or to
+    /// the cut-off at second (the old play: the run scores). Pop-ups, line drives, dives and a ground ball with
+    /// nobody forced have only one sensible throw, so there is nothing to pick.
+    public static func throwTargets(for record: HitRecord, bases: Int) -> (targets: [Int], auto: Int)? {
+        switch record.kind {
+        case .groundOut, .doublePlay:
+            let forced = forcedBases(bases)
+            guard forced.count > 1 else { return nil }
+            return (forced, record.kind == .doublePlay ? 2 : 1)
+        case .flyOut:
+            guard record.hang > 0, bases & 4 != 0, record.runners.count == 4, record.runners[3] == 4 else { return nil }
+            return ([2, 4], 2)
+        default:
+            return nil
+        }
+    }
+
+    /// First, and every base a runner is forced toward (second with a runner on first, third with runners on
+    /// first and second, home with the bases loaded).
+    static func forcedBases(_ bases: Int) -> [Int] {
+        var out = [1]
+        for base in 1...3 {
+            guard bases & (1 << (base - 1)) != 0, out.last == base else { break }
+            out.append(base + 1)
+        }
+        return out
+    }
+
+    /// Where the batter and the runners on first, second and third end up (-1 nobody, 0 out, 1...3 a base,
+    /// 4 scored; runners not on base are dropped later) if the ball fielded at `chance` goes to `base`, and what
+    /// that makes the play. Plain races, the same on the host and in the computer fielder's head:
+    ///
+    /// - A ground ball: the runner forced to `base` is out if the throw beats them (`forceMargin`); everyone else
+    ///   forced moves up a base and the others hold. A throw to second with a runner on first and fewer than two
+    ///   outs on a quick play (`doublePlayMargin` to spare at first) goes on to first for the double play, and with
+    ///   nobody out the runner on third comes home meanwhile (with one out the double play ends the inning). So the lead runner can be got, at the price of the
+    ///   batter reaching first; throwing to first gets the batter and lets the forced runners move up.
+    /// - A tag-up: home races the runner from third (`tagUpMargin`), but the runners on first and second move up a
+    ///   base on the throw; the cut-off at second gives up the run and holds everyone else.
+    public static func throwPlay(chance: FieldChance, choice: ThrowChoice, to base: Int, bases: Int, outs: Int)
+        -> (kind: HitKind, runners: [Int]) {
+        let onFirst = bases & 1 != 0, onThird = bases & 4 != 0
+        if choice.isTagUp {
+            guard base == 4 else { return (.flyOut, [0, 1, 2, 4]) }
+            let out = tagUpMargin(from: chance.point) > 0
+            return (out ? .doublePlay : .flyOut, [0, 2, 3, out ? 0 : 4])
+        }
+        let forced = forcedBases(bases)
+        // Everyone forced moves up a base; the rest hold.
+        var ends = [1, 1, 2, 3]
+        for b in 1...3 where forced.contains(b + 1) { ends[b] = b + 1 }
+        guard forced.contains(base), forceMargin(fieldTime: chance.time, from: chance.point, to: base) > 0 else {
+            return (.fieldersChoice, ends)
+        }
+        ends[base - 1] = 0
+        if base == 1 { return (.groundOut, ends) }
+        let quick = forceMargin(fieldTime: chance.time, from: chance.point, to: 1) > doublePlayMargin
+        if base == 2, onFirst, outs < 2, quick {
+            ends[0] = 0
+            if onThird { ends[3] = outs == 0 ? 4 : 3 }
+            return (.doublePlay, ends)
+        }
+        return (.forceOut, ends)
+    }
+
+    /// The settled play for a throw to `base`: the fielded record `record` (which `fieldBall` decided with the
+    /// default throw) when it is the default, otherwise `throwPlay`'s race. Fills in `choice`, `throwTo` and
+    /// `throwAt` (never before the ball is in the throwing hand: the pick opening plus `pickupSeconds`).
+    static func throwResult(_ record: HitRecord, chance: FieldChance, choice: ThrowChoice, to base: Int,
+                            at time: Double, bases: Int, outs: Int) -> HitRecord {
+        var hit = record
+        if base != choice.auto {
+            let play = throwPlay(chance: chance, choice: choice, to: base, bases: bases, outs: outs)
+            hit.kind = play.kind
+            settle(&hit, runners: play.runners, bases: bases)
+        }
+        hit.chance = chance
+        hit.fielded = true
+        hit.choice = choice
+        hit.throwTo = base
+        hit.throwAt = round(max(time, choice.opens + pickupSeconds), 2)
+        return hit
+    }
+
+    /// How a computer fielder rates a throw's outcome: outs first, then runs given up, then how far round the
+    /// runners left on base are (so with an out either way it takes the lead runner).
+    public static func throwValue(_ runners: [Int]) -> Double {
+        let outs = runners.filter { $0 == 0 }.count
+        let runs = runners.filter { $0 == 4 }.count
+        let bases = runners.filter { (1...3).contains($0) }.reduce(0, +)
+        return Double(outs) * 10 - Double(runs) * 4 - Double(bases)
+    }
+
+    /// The best base to throw to, by `throwValue` of `throwPlay`'s outcome with the runners on `bases` (the
+    /// default wins a tie).
+    public static func bestThrow(chance: FieldChance, choice: ThrowChoice, bases: Int, outs: Int) -> Int {
+        func value(_ base: Int) -> Double {
+            var record = HitRecord(kind: .groundOut, speed: 0, launch: 0, spray: 0, hang: 0, distance: 0, fielder: 0,
+                                   fieldX: 0, fieldY: 0, fieldTime: 0, runners: [-1, -1, -1, -1], runs: 0)
+            settle(&record, runners: throwPlay(chance: chance, choice: choice, to: base, bases: bases, outs: outs).runners,
+                   bases: bases)
+            return throwValue(record.runners)
+        }
+        var best = choice.auto
+        var top = value(best)
+        for base in choice.targets where base != choice.auto {
+            let v = value(base)
+            if v > top + 1e-9 {
+                best = base
+                top = v
+            }
+        }
+        return best
     }
 }

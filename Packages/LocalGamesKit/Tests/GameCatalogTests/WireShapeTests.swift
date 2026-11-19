@@ -20,6 +20,10 @@ import GameCore
 /// unit, an enum's raw value, a packed array's layout) still needs a bump by hand.
 final class WireShapeTests: XCTestCase {
     static let seconds: TimeInterval = 45
+    /// Games whose rarer messages only come up in a longer run with computer players on every seat (nobody idle):
+    /// Spoon Ball needs both sides batting and fielding for a while before a fielded throw (the throw choice, the
+    /// pick, and a hit record with its throw) is in the recording.
+    static let longerRuns: [String: TimeInterval] = ["baseball": 900]
 
     @MainActor
     func testEveryGameMatchesItsRecordedWireShape() async throws {
@@ -91,7 +95,8 @@ final class WireShapeTests: XCTestCase {
         let support = game.info.botSupport
         let count = support.map { $0.defaultOpponents + 1 } ?? max(game.info.minPlayers, min(3, game.info.maxPlayers))
         var players = [PlayerInfo].sample(count)
-        if support != nil { for i in players.indices.dropFirst() { players[i].isBot = true } }
+        let everySeat = longerRuns[game.id] != nil
+        if support != nil { for i in players.indices where i > 0 || everySeat { players[i].isBot = true } }
         let host = game.makeHostRuntime(players: players, seed: 7)
         let clock = ManualBotClock()
         var outbox: [(PlayerID, Data)] = []
@@ -147,7 +152,8 @@ final class WireShapeTests: XCTestCase {
         for bot in bots.values { bot.start() }
         try drain()
         let step = game.info.tickRate.map { 1 / $0 } ?? 0.25
-        while clock.now < seconds, host.result == nil {
+        let length = longerRuns[game.id] ?? seconds
+        while clock.now < length, host.result == nil {
             clock.advance(by: step)
             if game.info.tickRate != nil {
                 handle(try host.apply(.tick(elapsed: step)))

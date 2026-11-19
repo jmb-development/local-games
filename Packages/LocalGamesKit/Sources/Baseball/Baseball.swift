@@ -28,6 +28,12 @@ import RealtimeKit
 ///    through for a hit. The host waits for the tap until the window has closed (plus `fieldGrace` for the
 ///    call's lag), then settles the play into a `HitRecord`; the animation keeps running from the same start, so
 ///    nothing jumps. Clean hits and home runs need no tap.
+///    **Throw** (`ThrowChoice`): when the glove gets it and a throw could matter (a grounder with a runner forced,
+///    a deep fly with a runner tagging up from third), the player who made the catch picks the base: the live
+///    bases light up and they tap one (`.throwTo`), checked by the host like a catch. The race (`throwPlay`)
+///    decides out or safe; the pick costs no time in it. Nobody picks by the time the window closes on their phone
+///    (plus their round trip and `fieldGrace`, `ThrowChoice.wait`) and the ball goes where the old play sent it
+///    (`ThrowChoice.auto`).
 /// 4. **Switch sides** after 3 outs or `runLimit` runs in a half-inning.
 ///
 /// Real-time host (30 Hz ticks for timers and bots), but the view changes only at events, so it is sent reliably
@@ -330,6 +336,8 @@ public enum Baseball: GameDefinition {
         case take(Int)
         /// Fielding team: try for the fielding chance on the play from pitch `CatchAttempt.pitch`.
         case field(CatchAttempt)
+        /// The player who made the catch: throw to a base (`ThrowChoice`).
+        case throwTo(ThrowAttempt)
     }
 
     /// A fielder's tap on a fielding chance, measured on their phone: `time` seconds after the play view arrived.
@@ -418,6 +426,8 @@ public enum Baseball: GameDefinition {
         public var chance: FieldChance?
         public var ifFielded: HitRecord?
         public var ifMissed: HitRecord?
+        /// A throw waiting for the fielding player's pick (the ball is in the glove; `ifFielded` is the default).
+        public var throwChoice: ThrowChoice?
         /// The last at-bat ended (walk, strikeout or ball in play): the next batter steps up after the play.
         public var atBatOver = false
         public var stats: [PlayerID: BatterStats] = [:]
@@ -449,6 +459,9 @@ public enum Baseball: GameDefinition {
         /// A fielding chance waiting for its tap (the ball is on its way to the glove; `hit` is nil until it is
         /// settled, and the settled `hit` carries the chance too).
         public var chance: FieldChance?
+        /// A throw waiting for the fielding player's pick (`chance` stays set until the play is settled, and the
+        /// settled `hit` carries the choice too).
+        public var throwChoice: ThrowChoice?
         /// Seconds the current timed phase lasts from when this view arrived (aim clock, play length).
         public var phaseSeconds: Double
         public var finished: Bool
@@ -456,7 +469,7 @@ public enum Baseball: GameDefinition {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
-            case finished = "f"
+            case finished = "f", throwChoice = "tc"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -500,7 +513,10 @@ public enum Baseball: GameDefinition {
         soon and it hangs over the middle; hold too long and it goes wild. Low pitches are harder to hit far.
 
         Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. Anyone on the \
-        fielding side taps once when it closes to catch it or field it. Miss, and it drops for a hit.
+        fielding side taps once when it closes to catch it or field it. Miss, and it drops for a hit. When a throw \
+        can get someone out, the bases you can throw to light up: tap one. Throw to the base the lead runner is \
+        running to for a force out, or to first for the batter. On a deep catch with a runner on third, throw \
+        home to race them in. If you don't pick, the throw goes to the usual base.
 
         Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. Most \
         runs after 3 innings wins.
@@ -513,7 +529,7 @@ public enum Baseball: GameDefinition {
         symbol: "baseball.fill",
         categories: [.realtime, .party, .kids],
         minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 10,
-        tickRate: Baseball.stepRate)
+        tickRate: Baseball.stepRate, wireVersion: 2)
 
     // MARK: Setup
 
@@ -556,7 +572,11 @@ public enum Baseball: GameDefinition {
                 return resolveTake(&state, pitch: pitch)
             case let .field(attempt):
                 let chance = try validateCatch(state, attempt, from: player)
-                return resolveCatch(&state, fielded: abs(attempt.time - chance.time) <= chance.window)
+                return resolveCatch(&state, fielded: abs(attempt.time - chance.time) <= chance.window, by: player,
+                                    lag: phaseElapsed(state) - attempt.time)
+            case let .throwTo(attempt):
+                try validateThrow(state, attempt, from: player)
+                return resolveThrow(&state, to: attempt.base, at: min(attempt.time, phaseElapsed(state)))
             }
 
         case let .tick(elapsed):
@@ -579,7 +599,11 @@ public enum Baseball: GameDefinition {
                 return []
             }
             var restart = false
-            if state.batter == player {
+            if state.batter == player, state.phase == .play {
+                // Their ball is still in play (or its call is up): it stays their at-bat, and the next batter steps
+                // in when the play is over.
+                state.atBatOver = true
+            } else if state.batter == player {
                 state.batter = nextBatter(&state)
                 state.balls = 0
                 state.strikes = 0
@@ -649,7 +673,8 @@ public enum Baseball: GameDefinition {
         guard state.teams.indices.contains(1 - state.half), state.teams[1 - state.half].contains(player) else {
             throw GameError("You're not fielding")
         }
-        guard state.phase == .play, let chance = state.chance, attempt.pitch == state.pitchNumber else {
+        guard state.phase == .play, let chance = state.chance, state.throwChoice == nil,
+              attempt.pitch == state.pitchNumber else {
             throw GameError("That play is already over")
         }
         let elapsed = phaseElapsed(state)
@@ -658,6 +683,24 @@ public enum Baseball: GameDefinition {
         }
         guard elapsed - attempt.time <= maxSwingLag else { throw GameError("That catch arrived too late") }
         return chance
+    }
+
+    /// A throw pick must come from the player who made the catch, name a live base, and be possible in time: not
+    /// before the ball was in the glove, not later than the host has simulated, not after the window closed on
+    /// the thrower's phone, and not stale.
+    static func validateThrow(_ state: State, _ attempt: ThrowAttempt, from player: PlayerID) throws {
+        guard state.phase == .play, let choice = state.throwChoice, let chance = state.chance,
+              attempt.pitch == state.pitchNumber else {
+            throw GameError("That play is already over")
+        }
+        guard choice.thrower == player else { throw GameError("It's not your throw") }
+        guard choice.targets.contains(attempt.base) else { throw GameError("There's no play at that base") }
+        let elapsed = phaseElapsed(state)
+        guard attempt.time.isFinite, attempt.time >= chance.time - timingTolerance,
+              attempt.time <= elapsed + timingTolerance, attempt.time <= choice.closes + timingTolerance else {
+            throw GameError("That throw didn't line up with the play")
+        }
+        guard elapsed - attempt.time <= maxSwingLag else { throw GameError("That throw arrived too late") }
     }
 
     /// Seconds the host has simulated since the current phase began.
@@ -778,9 +821,22 @@ public enum Baseball: GameDefinition {
     }
 
     /// Settles a waiting fielding chance: the fielded or the missed ending, on the same clock as the ball already
-    /// in the air (the play keeps its start).
-    static func resolveCatch(_ state: inout State, fielded: Bool) -> [GameEffect] {
+    /// in the air (the play keeps its start). A catch where a throw could matter opens a throw choice for the
+    /// player who made it instead (`throwTargets`), and the play waits for their pick.
+    /// `lag`: how long after its moment on the catcher's phone their tap reached the host (their round trip).
+    static func resolveCatch(_ state: inout State, fielded: Bool, by player: PlayerID? = nil,
+                             lag: Double = 0) -> [GameEffect] {
         guard let chance = state.chance, var hit = fielded ? state.ifFielded : state.ifMissed else { return [] }
+        if fielded, let player, let throwing = throwTargets(for: hit, bases: state.bases) {
+            let opens = throwOpens(chance, caughtAt: phaseElapsed(state))
+            let choice = ThrowChoice(targets: throwing.targets, auto: throwing.auto, opens: opens, window: throwWindow,
+                                     thrower: player, lag: lag)
+            state.throwChoice = choice
+            // Waits for the pick until the window has closed on the thrower's phone and their pick has had time to
+            // get here (their round trip, plus the call's jitter), then throws for them.
+            state.phaseSteps = max(state.phaseSteps, Int(((choice.closes + choice.wait) * stepRate).rounded(.up)))
+            return [.haptic(.medium, players: state.teams[1 - state.half])]
+        }
         hit.chance = chance
         hit.fielded = fielded
         state.chance = nil
@@ -788,6 +844,22 @@ public enum Baseball: GameDefinition {
         state.ifMissed = nil
         var effects = applyHit(&state, hit, continuing: true)
         if fielded { effects.append(.haptic(.medium, players: state.teams[1 - state.half])) }
+        return effects
+    }
+
+    /// Settles a waiting throw choice: the ball goes to `base`, leaving the hand at `time` (play-clock seconds; the
+    /// pick's moment, never before it opened), and the race decides the play (`throwResult`). The play keeps its
+    /// clock, like a settled catch.
+    static func resolveThrow(_ state: inout State, to base: Int, at time: Double) -> [GameEffect] {
+        guard let chance = state.chance, let choice = state.throwChoice, let record = state.ifFielded else { return [] }
+        let hit = throwResult(record, chance: chance, choice: choice, to: base, at: time, bases: state.bases,
+                              outs: state.outs)
+        state.chance = nil
+        state.throwChoice = nil
+        state.ifFielded = nil
+        state.ifMissed = nil
+        var effects = applyHit(&state, hit, continuing: true)
+        if hit.outs > record.outs { effects.append(.haptic(.success, players: state.teams[1 - state.half])) }
         return effects
     }
 
@@ -848,6 +920,8 @@ public enum Baseball: GameDefinition {
             return resolveTake(&state, pitch: pitch)
         case .play:
             guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
+            // Nobody picked a base in time: the ball goes where the old play sent it.
+            if let choice = state.throwChoice { return resolveThrow(&state, to: choice.auto, at: elapsed) }
             // Nobody tapped in time: the ball drops or gets through.
             if state.chance != nil { return resolveCatch(&state, fielded: false) }
             return afterPlay(&state)
@@ -914,6 +988,7 @@ public enum Baseball: GameDefinition {
         state.chance = nil
         state.ifFielded = nil
         state.ifMissed = nil
+        state.throwChoice = nil
         state.batter = nextBatter(&state)
         state.pitcher = nextPitcher(&state)
         beginPhase(&state, .switchSides, seconds: switchSidesSeconds)
@@ -968,6 +1043,7 @@ public enum Baseball: GameDefinition {
                    swing: state.phase == .play ? state.swing : nil,
                    contact: state.phase == .play ? state.contactQuality.map { Int(($0 * 100).rounded()) } : nil,
                    chance: state.phase == .play ? state.chance : nil,
+                   throwChoice: state.phase == .play ? state.throwChoice : nil,
                    phaseSeconds: Double(state.phaseSteps) * dt,
                    finished: state.finished)
     }

@@ -18,6 +18,9 @@ import RealtimeKit
 ///   person's. A pitch it lets go is taken once it has passed.
 /// - **Fielding:** while it is the pitcher, it taps for every fielding chance at the moment the ball reaches the
 ///   glove plus a timing error (one tap per play, so two computer fielders never both try).
+/// - **Throwing:** when its catch opens a throw choice, it thinks a moment (quicker with skill) and throws to the
+///   best base by the same race the host runs (`Baseball.bestThrow`); a weaker bot more often guesses a base or
+///   lets the window run out (the usual throw).
 public struct BaseballBot: GameBot {
     public typealias Game = Baseball
 
@@ -45,6 +48,11 @@ public struct BaseballBot: GameBot {
     private var catchAt: TimeInterval = 0
     private var caught = false
 
+    /// The throw choice being played: when to pick and the base (nil: let the window run out).
+    private var throwFor: Int?
+    private var pickAt: TimeInterval = 0
+    private var pickBase: Int?
+
     public init(me: PlayerID, skill: BotSkill, seed: UInt64) {
         self.me = me
         self.skill = skill
@@ -68,6 +76,10 @@ public struct BaseballBot: GameBot {
     var releaseSpread: Double { skill.scaled(weakest: 0.17, strongest: 0.045) }
     /// Spread (seconds) of its catch timing.
     var catchSpread: Double { skill.scaled(weakest: 0.22, strongest: 0.07) }
+    /// Seconds it thinks before throwing, and the chance it works out the best base (otherwise it guesses one
+    /// half the time and leaves it to the usual throw the other half).
+    var throwThink: Double { skill.scaled(weakest: 1.0, strongest: 0.45) }
+    var throwSense: Double { skill.scaled(weakest: 0.4, strongest: 0.95) }
 
     public mutating func act(_ ctx: BotContext<Baseball>) -> BotDecision<Baseball.Action> {
         let view = ctx.publicView
@@ -101,8 +113,11 @@ public struct BaseballBot: GameBot {
             guard t >= pitch.plateTime + 0.25 else { return .wait }
             done = true
             return .play(.take(pitch.number))
-        case .play where view.pitcher == me:
-            guard let chance = view.chance else { return .wait }
+        case .play:
+            if let choice = view.throwChoice, choice.thrower == me, let chance = view.chance {
+                return pickThrow(view, choice: choice, chance: chance, now: ctx.now)
+            }
+            guard view.pitcher == me, let chance = view.chance else { return .wait }
             if catchFor != view.pitchNumber {
                 catchFor = view.pitchNumber
                 chanceArrived = ctx.now
@@ -119,6 +134,27 @@ public struct BaseballBot: GameBot {
         default:
             return .wait
         }
+    }
+
+    /// The throw: planned once per play, sent when its think time is up (never after the window closes).
+    private mutating func pickThrow(_ view: Baseball.PublicView, choice: Baseball.ThrowChoice,
+                                    chance: Baseball.FieldChance, now: TimeInterval) -> BotDecision<Baseball.Action> {
+        if throwFor != view.pitchNumber {
+            throwFor = view.pitchNumber
+            let think = throwThink + Double.random(in: -0.15...0.15, using: &rng)
+            pickAt = min(choice.opens + max(0.2, think), choice.lastPick - 0.15)
+            if Double.random(in: 0..<1, using: &rng) < throwSense {
+                pickBase = Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
+            } else if Double.random(in: 0..<1, using: &rng) < 0.5 {
+                pickBase = choice.targets.randomElement(using: &rng)
+            } else {
+                pickBase = nil
+            }
+        }
+        let t = now - chanceArrived
+        guard let base = pickBase, t >= pickAt else { return .wait }
+        pickBase = nil
+        return .play(.throwTo(Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: t)))
     }
 
     private mutating func chooseAim(_ view: Baseball.PublicView) -> Baseball.Aim {
