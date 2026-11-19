@@ -6,9 +6,18 @@ import RealtimeKit
 ///
 /// The client records every input it sends (with its local send time). When an authoritative snapshot arrives,
 /// the host's car state reflects inputs sent up to about one round trip ago, so the predictor re-simulates from
-/// that state over the last `rtt` seconds with the inputs that were active then (same `RacePhysics` as the host,
-/// minus car–car collisions). The visual jump between the old and new prediction is kept as an offset that blends
-/// out with a critically damped spring (`correctionTime`), and is dropped entirely when it is implausibly large
+/// that state over the last `rtt` seconds with the inputs that were active then (same `RacePhysics` as the host).
+/// Each replayed step uses the controls sent by the end of that step: the host steps on whatever has arrived by
+/// its tick, and on this timeline its tick falls at the end of the step (using the controls from the start, as
+/// before, turned the kart one step late, a few units of correction on every sharp steer).
+///
+/// Bumps are predicted too: each step, my kart meets every rival where that rival is *now* (the host's newest
+/// snapshot of it carried on along its own motion, a `Rival`), through the same contact maths and masses as the
+/// host (`RaceSimulation.bump`), so a bump knocks my kart at once instead of a round trip later, and the host's
+/// result lands as a small correction. The same picture of the rivals is what `RaceClient` draws near my kart.
+///
+/// The visual jump between the old and new prediction is kept as an offset that blends out with a critically
+/// damped spring (`correctionTime`), and is dropped entirely when it is implausibly large
 /// (`snapDistance`). The spring matters for the chase camera, which is pinned to this car: a plain exponential decay
 /// changes the car's velocity abruptly at every correction (30 times a second), which shakes the whole view. For
 /// the same reason the correction also carries the difference in velocity between the old and new prediction, so
@@ -70,6 +79,23 @@ public struct CarPredictor {
     private var offsetVelocity: Vec2 = .zero
     private var headingOffsetVelocity: Double = 0
     private var lastDecay: Double?
+
+    /// Rivals as my prediction pictures them, at `stateTime` (and one step earlier, for drawing).
+    public private(set) var rivals: [Rival] = []
+    private var previousRivals: [Rival] = []
+    /// The drawn rivals' fading corrections (`rivalStates`).
+    private var rivalCorrections: [PlayerID: RivalCorrection] = [:]
+    /// Predicted time of the host snapshot the rivals were taken from: they are only trusted for
+    /// `Rival.maxAge` after it.
+    private var rivalsFrom: Double = 0
+    /// My kart is shielded (heavier in a bump) or finished (a ghost that bumps nobody), as the host last said.
+    private var shielded = false
+    private var finished = false
+    /// The host tick and the rivals of the previous snapshot (for how fast each is turning and speeding up).
+    private var lastRivalTick: Int?
+    private var lastRivals: [Rival] = []
+    /// Bumps are predicted (off only to measure what they bring, in tests).
+    var predictsBumps = true
 
     public init() {}
 
@@ -151,9 +177,16 @@ public struct CarPredictor {
 
     /// A new authoritative state for my kart arrived at local time `now`: the host's car and kart state (drift,
     /// boosts, spin, knockback), replayed over the last round trip with the same kart physics the host runs.
-    public mutating func reconcile(server: CarState, kart serverKart: KartState, at now: Double, course: RaceCourse) {
+    ///
+    /// `others` are the other karts in the same snapshot (host step `tick`): my prediction bumps into them where
+    /// they are by now (`Rival`). `shielded` and `finished` are my kart's own Jelly Shield and finish, as the
+    /// snapshot shows them.
+    public mutating func reconcile(server: CarState, kart serverKart: KartState, at now: Double, course: RaceCourse,
+                                   others: [Racing.CarView] = [], tick: Int? = nil, shielded: Bool = false,
+                                   finished: Bool = false) {
         let before = render(at: now)
         let motionBefore = rawMotion(at: now)
+        let rivalsBefore = rivalStates(at: now), rivalsBeforeEarly = rivalStates(at: now - Self.motionProbe)
         let lead = min(max(rtt, 0), Self.maxLead)
         var t = now - lead
         var car = server
@@ -162,9 +195,28 @@ public struct CarPredictor {
         if let segment, let state, state.position.distance(to: server.position) < Self.snapDistance { seg = segment }
         let dt = Racing.dt
         var prev: CarState?, prevKart = KartState.none, prevTangent: Vec2?
+        // The rivals start where this snapshot shows them, at the moment it shows my kart.
+        self.shielded = shielded
+        self.finished = finished
+        rivalsFrom = t
+        var others = predictsBumps ? others.compactMap(Rival.init) : []
+        // How fast each rival is turning and speeding up, from the snapshot before this one (a step or two back),
+        // so it is carried on round a bend and up to speed rather than straight on at a steady speed.
+        if let tick, let last = lastRivalTick, tick > last, tick - last <= 3 {
+            let span = Double(tick - last) * dt
+            for i in others.indices {
+                guard let before = lastRivals.first(where: { $0.id == others[i].id }) else { continue }
+                others[i].setTrend(after: before, span: span)
+            }
+        }
+        if let tick {
+            lastRivalTick = tick
+            lastRivals = others
+        }
+        var prevOthers = others
         // Up to (and one step past) `now`, so the frame being drawn falls inside the last step.
         while t < now - Self.timeEpsilon {
-            let controls = replayControls(at: t)
+            let controls = replayControls(at: t + dt - Self.timeEpsilon)
             let out = RacePhysics.step(car, kart: k, input: controls.input, drift: controls.drift, course: course,
                                        segment: seg, dt: dt)
             prevTangent = prev.map { Self.nodeTangent(car, after: $0) }
@@ -174,7 +226,11 @@ public struct CarPredictor {
             k = out.kart
             seg = out.segment
             t += dt
+            prevOthers = others
+            bumpRivals(&car, &k, &others, at: t)
         }
+        rivals = others
+        previousRivals = prevOthers
         state = car
         kart = k
         stateTime = t
@@ -182,6 +238,7 @@ public struct CarPredictor {
         previousKart = prevKart
         previousTangent = prevTangent
         segment = seg ?? RacePhysics.project(car.position, track: course.track, segment: nil).segmentIndex
+        carryRivalCorrections(before: rivalsBefore, beforeEarly: rivalsBeforeEarly, at: now)
         if let before, let after = rawRender(at: now) {
             let jump = before.position - after.position
             if jump.length > Self.snapDistance || !jump.isFinite {
@@ -219,14 +276,18 @@ public struct CarPredictor {
         var steps = 0
         var k = kart
         if now - stateTime > 1 {
-            // e.g. the app was suspended: don't replay a backlog, and don't draw a curve across the gap.
+            // e.g. the app was suspended: don't replay a backlog, and don't draw a curve across the gap. The rivals
+            // are long out of date too.
             stateTime = now - dt
             previous = nil
             previousTangent = nil
+            rivals = []
+            previousRivals = []
         }
+        var others = rivals
         // One step past `now` (see `state`): the frame at `now` is drawn between `previous` and `state`.
         while stateTime < now - Self.timeEpsilon && steps < 60 {
-            let controls = controls(at: stateTime)
+            let controls = controls(at: stateTime + dt - Self.timeEpsilon)
             let out = RacePhysics.step(car, kart: k, input: controls.input, drift: controls.drift, course: course,
                                        segment: segment, dt: dt)
             previousTangent = previous.map { Self.nodeTangent(car, after: $0) }
@@ -237,15 +298,19 @@ public struct CarPredictor {
             segment = out.segment
             stateTime += dt
             steps += 1
+            previousRivals = others
+            bumpRivals(&car, &k, &others, at: stateTime)
         }
         state = car
         kart = k
+        rivals = others
         let elapsed = max(0, now - (lastDecay ?? now))
         lastDecay = now
         offset = SmoothFollow.smoothDamp(current: offset, target: .zero, velocity: &offsetVelocity,
                                          smoothTime: Self.correctionTime, dt: elapsed)
         headingOffset = SmoothFollow.smoothDamp(current: headingOffset, target: 0, velocity: &headingOffsetVelocity,
                                                 smoothTime: Self.correctionTime, dt: elapsed)
+        decayRivalCorrections(elapsed)
         if offset.length < 0.01 && offsetVelocity.length < 0.1 {
             offset = .zero
             offsetVelocity = .zero
@@ -374,6 +439,9 @@ public struct CarPredictor {
         previous = nil
         previousKart = .none
         previousTangent = nil
+        rivals = []
+        previousRivals = []
+        rivalCorrections = [:]
         clearCorrection()
         lastDecay = nil
     }
@@ -384,5 +452,232 @@ public struct CarPredictor {
         offsetVelocity = .zero
         headingOffsetVelocity = 0
     }
+
+    // MARK: Bumps
+
+    /// One prediction step's bumps, after my kart has moved to time `t`: every rival moves on a step too, and my
+    /// kart meets each one exactly as the host's `RaceSimulation.collide` would (same maths, same masses; a kart in
+    /// the air, a finished kart and one that left never bump). The rival takes its share of the bump as well, but
+    /// only in my phone's picture of it (so a rival I have shoved aside doesn't stay in my way and keep shoving
+    /// back); the host's next snapshots show where it really went. Rivals older than `Rival.maxAge` are not trusted
+    /// to be anywhere in particular and are left alone.
+    func bumpRivals(_ car: inout CarState, _ kart: inout KartState, _ rivals: inout [Rival], at t: Double) {
+        guard !rivals.isEmpty else { return }
+        for i in rivals.indices { rivals[i].step(Racing.dt) }
+        guard t - rivalsFrom <= Rival.maxAge, !finished, !kart.isAirborne else { return }
+        for i in rivals.indices where rivals[i].bumps {
+            Self.bump(&car, &kart, shielded: shielded, against: &rivals[i])
+        }
+    }
+
+    /// My kart (`car`, `kart`) meets one rival, as the host's `collide` would have them meet (my kart as A).
+    static func bump(_ car: inout CarState, _ kart: inout KartState, shielded: Bool, against rival: inout Rival) {
+        let mine = BumpBody(car: car, kart: kart, mass: RaceSimulation.bumpMass(kart: kart, shielded: shielded))
+        guard let hit = RaceSimulation.bump(mine, rival.body) else { return }
+        car.position = hit.a.position
+        hit.a.knock(&car, &kart)
+        rival.car.position = hit.b.position
+        hit.b.knock(&rival.car, &rival.kart)
+        guard hit.isHard else { return }
+        // Both noses wobble, as on the host (the rival's sends it off on a slightly different line).
+        if kart.rocket == 0 && kart.spin == 0 { kart.wobble = RaceKart.wobbleSteps }
+        if rival.kart.rocket == 0 && rival.kart.spin == 0 {
+            rival.kart.wobble = RaceKart.wobbleSteps
+            rival.turnRate = 0
+        }
+    }
+
+    /// Where my phone pictures each rival at `now`, on my kart's timeline (where my kart meets it), for drawing
+    /// the rivals close to my kart there (`RaceClient`). Like my own kart it carries a correction that blends out
+    /// when a new snapshot moves the picture a little, so the drawn rival never hops.
+    public func rivalStates(at now: Double) -> [PlayerID: CarState] {
+        var out = rawRivalStates(at: now)
+        for (id, c) in rivalCorrections {
+            guard var car = out[id] else { continue }
+            car.position += c.offset
+            car.heading = AngleMath.wrap(car.heading + c.heading)
+            out[id] = car
+        }
+        return out
+    }
+
+    /// The rivals at `now` without their corrections: between the prediction's last two steps, moved on from the
+    /// earlier one along their own motion (so the drawn path bends smoothly round a turn), with whatever my kart's
+    /// bump did to them in the newest step blended in across it.
+    private func rawRivalStates(at now: Double) -> [PlayerID: CarState] {
+        // Carried on too long without a snapshot, they could be anywhere: draw them as the snapshots show them.
+        guard state != nil, !rivals.isEmpty, stateTime - rivalsFrom <= Rival.maxAge else { return [:] }
+        // Usually inside the newest step; a moment either side of it when a snapshot is reconciled between frames
+        // (carried on along the rival's motion then, as my kart is in `rawRender`, so its correction is measured
+        // from where it really was drawn).
+        let u = min(max(stepFraction(at: now), -1), 4)
+        var out: [PlayerID: CarState] = [:]
+        for r in rivals {
+            guard let p = previousRivals.first(where: { $0.id == r.id }) else {
+                out[r.id] = r.car
+                continue
+            }
+            var car = r.car
+            if u > 1 {
+                var ahead = r
+                ahead.step(Racing.dt * (u - 1))
+                car = ahead.car
+            } else if u >= 0 {
+                var part = p, whole = p
+                part.step(Racing.dt * u)
+                whole.step(Racing.dt)
+                car.position = part.car.position + (r.car.position - whole.car.position) * u
+                car.heading = AngleMath.lerpAngle(p.car.heading, r.car.heading, u)
+                car.speed = part.car.speed
+            } else {
+                car = p.car
+                car.position += (p.car.velocity + p.kart.push) * (Racing.dt * u)
+            }
+            out[r.id] = car
+        }
+        return out
+    }
+
+    /// Takes over the drawn rivals' corrections when a snapshot has just replaced the rivals: `before` (and
+    /// `beforeEarly`, a moment earlier) is how they were drawn just before.
+    private mutating func carryRivalCorrections(before: [PlayerID: CarState], beforeEarly: [PlayerID: CarState],
+                                                at now: Double) {
+        let after = rawRivalStates(at: now), afterEarly = rawRivalStates(at: now - Self.motionProbe)
+        var next: [PlayerID: RivalCorrection] = [:]
+        for (id, a) in after {
+            guard let b = before[id] else { continue }
+            let jump = b.position - a.position
+            guard jump.isFinite, jump.length < Rival.snapDistance else { continue }
+            var c = rivalCorrections[id] ?? RivalCorrection()
+            c.offset = jump
+            c.heading = AngleMath.shortestDifference(from: a.heading, to: b.heading)
+            if let b0 = beforeEarly[id], let a0 = afterEarly[id] {
+                var kick = ((b.position - b0.position) - (a.position - a0.position)) * (1 / Self.motionProbe)
+                if kick.length > Self.maxVelocityCarry { kick = kick.normalized * Self.maxVelocityCarry }
+                if kick.isFinite { c.velocity += kick }
+            }
+            next[id] = c
+        }
+        rivalCorrections = next
+    }
+
+    /// Eases the drawn rivals' corrections out over `elapsed` seconds (as my kart's).
+    private mutating func decayRivalCorrections(_ elapsed: Double) {
+        for id in Array(rivalCorrections.keys) {
+            guard var c = rivalCorrections[id] else { continue }
+            c.offset = SmoothFollow.smoothDamp(current: c.offset, target: .zero, velocity: &c.velocity,
+                                               smoothTime: Self.correctionTime, dt: elapsed)
+            var spin = 0.0
+            c.heading = SmoothFollow.smoothDamp(current: c.heading, target: 0, velocity: &spin,
+                                                smoothTime: Self.correctionTime, dt: elapsed)
+            if c.offset.length < 0.01 && c.velocity.length < 0.1 && abs(c.heading) < 1e-4 {
+                rivalCorrections[id] = nil
+            } else {
+                rivalCorrections[id] = c
+            }
+        }
+    }
+
+    /// How far apart (seconds) the two looks are that give a drawn motion's velocity.
+    static let motionProbe: Double = 0.004
 }
 
+/// A drawn rival's fading correction (see `CarPredictor.rivalStates`).
+struct RivalCorrection: Sendable, Equatable {
+    var offset: Vec2 = .zero
+    var velocity: Vec2 = .zero
+    var heading: Double = 0
+}
+
+/// A rival kart as my phone's prediction pictures it right now: the host's newest snapshot of it carried on for up
+/// to `maxAge` seconds, turning and speeding up as it was between its last two snapshots (its controls are not
+/// known here), with any wobble, spin-out and knockback playing out as `RacePhysics` plays them. Over a call that
+/// snapshot is about a round trip older than my predicted kart, and my kart has to bump into where the rival is by
+/// now, not where it was.
+public struct Rival: Sendable, Equatable {
+    /// How long (seconds) a snapshot of a rival is carried on before it is no longer trusted for bumps (it covers
+    /// the longest prediction, `CarPredictor.maxLead`, plus a few lost snapshots).
+    public static let maxAge: Double = 0.5
+    /// A drawn rival that a new snapshot moves further than this (a respawn, or a long gap) jumps there instead of
+    /// blending.
+    static let snapDistance: Double = 60
+
+    public var id: PlayerID
+    public var car: CarState
+    /// Its kart extras (only the knockback, build, boosts and air matter here).
+    public var kart: KartState
+    public var shielded: Bool
+    /// How fast it is turning (rad/s), from its last two snapshots; 0 when unknown or not to be trusted.
+    public var turnRate: Double = 0
+
+    /// The fastest turn (rad/s) a rival is carried on round; a kart's own steering tops out around here.
+    static let maxTurnRate: Double = 3
+
+    /// A rival from a snapshot; `nil` for a finished kart (a ghost that never bumps).
+    init?(_ view: Racing.CarView) {
+        guard view.finishTime == nil else { return nil }
+        id = view.id
+        car = view.carState
+        kart = view.kart
+        shielded = view.isShielded
+    }
+
+    /// It takes part in bumps (not flying over everyone off a spoon ramp).
+    var bumps: Bool { !kart.isAirborne }
+
+    var body: BumpBody {
+        BumpBody(car: car, kart: kart, mass: RaceSimulation.bumpMass(kart: kart, shielded: shielded))
+    }
+
+    /// How fast it is speeding up (units/s², negative when slowing), from its last two snapshots; 0 when unknown.
+    public var acceleration: Double = 0
+
+    /// Sets how it is turning and speeding up from how it moved since `before`, its previous snapshot `span`
+    /// seconds earlier. No turn while it spins or wobbles (its nose swings about then, which says nothing about
+    /// where it is going), no change of speed across a knock (that is the bump, not the driver), and nothing from
+    /// numbers that are no good.
+    mutating func setTrend(after before: Rival, span: Double) {
+        guard span > 0 else { return }
+        let rate = AngleMath.shortestDifference(from: before.car.heading, to: car.heading) / span
+        if rate.isFinite && kart.spin == 0 && kart.wobble == 0 && before.kart.wobble == 0 {
+            turnRate = min(max(rate, -Self.maxTurnRate), Self.maxTurnRate)
+        }
+        let speeding = (car.speed - before.car.speed) / span
+        if speeding.isFinite && kart.push == .zero && before.kart.push == .zero && kart.spin == 0 {
+            acceleration = min(max(speeding, -RacePhysics.params.brake), RacePhysics.params.acceleration * 2)
+        }
+    }
+
+    /// Carries it on by `dt` as `RacePhysics` moves a kart whose controls are unknown: speeding up or slowing as it
+    /// was and round its turn, then the nose swing of a spin-out or a bump wobble (as the host swings it, step by
+    /// step; a wobble alone turns a kart's path by several units over a round trip), then its knockback, fading.
+    mutating func step(_ dt: Double) {
+        if acceleration != 0 {
+            let next = car.speed + acceleration * dt
+            // Slowing stops at a standstill; speeding up stops at the fastest any kart goes.
+            car.speed = car.speed > 0 && next < 0 ? 0 : min(next, RaceKart.topSpeed)
+        }
+        car.heading = AngleMath.wrap(car.heading + turnRate * dt)
+        car.position += car.forward * (car.speed * dt)
+        if kart.spin > 0 {
+            let floor = RaceKart.spinFloorSpeed, slow = RaceKart.spinDeceleration * dt
+            if car.speed > floor { car.speed = max(floor, car.speed - slow) }
+            car.heading = AngleMath.wrap(car.heading + RacePhysics.swing(left: kart.spin, total: RaceKart.spinSteps,
+                                                                         amplitude: RaceKart.spinWobble, cycles: 2))
+            kart.spin -= 1
+        }
+        if kart.wobble > 0 {
+            car.heading = AngleMath.wrap(car.heading + RacePhysics.swing(left: kart.wobble, total: RaceKart.wobbleSteps,
+                                                                         amplitude: RaceKart.bumpWobble, cycles: 1.5))
+            kart.wobble -= 1
+        }
+        if kart.push != .zero {
+            car.position += kart.push * dt
+            kart.push = kart.push * RaceKart.pushDecay
+            if !kart.push.isFinite || kart.push.length < 2 { kart.push = .zero }
+        }
+        if kart.air > 0 { kart.air -= 1 }
+        if kart.boost > 0 { kart.boost -= 1 }
+        if kart.rocket > 0 { kart.rocket -= 1 }
+    }
+}

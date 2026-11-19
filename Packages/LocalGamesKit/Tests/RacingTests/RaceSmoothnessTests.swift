@@ -165,6 +165,10 @@ final class RaceSmoothnessTests: XCTestCase {
         var mine: [Vec2] = []
         /// The rival relative to my kart on each frame.
         var relative: [Vec2] = []
+        /// Each frame's time, and the frames on which my predicted kart was knocked (a bump: the two karts start
+        /// side by side and drive the same line).
+        var times: [Double] = []
+        var knocks: [Double] = []
     }
 
     /// A race against one autopiloted rival: the real `Racing` reducer as the host, stepped at 30 Hz (each tick a
@@ -186,6 +190,7 @@ final class RaceSmoothnessTests: XCTestCase {
         let frame = 1.0 / refresh
         var nextTick = Racing.dt, nextInput = 0.0, t = 0.0
         var run = Run()
+        var lastPush = 0.0
         let track = RaceTracks.track(sim.publicView().trackID)
         while t < seconds + Double(Racing.countdownSteps) * Racing.dt {
             t += frame
@@ -221,19 +226,39 @@ final class RaceSmoothnessTests: XCTestCase {
                   let mine = drawn.view.car(me), let other = drawn.view.car(rival) else { continue }
             run.mine.append(mine.position)
             run.relative.append(other.position - mine.position)
+            run.times.append(t)
+            let push = client.predictor.kart.push.length
+            if push > lastPush + 5 { run.knocks.append(t) }
+            lastPush = push
         }
         return run
     }
+
+    /// `jerk(p)` for frames `times`, leaving out the moments just around a knock (`knocks`): a bump is meant to
+    /// jolt my kart, at once and solidly, so only steady driving is held to these numbers.
+    static func steadyJerk(_ p: [Vec2], _ run: Run) -> [Double] {
+        let all = jerk(p)
+        return all.indices.compactMap { i -> Double? in
+            let from = run.times[i], to = run.times[i + 3]
+            let nearKnock = run.knocks.contains { to >= $0 - Self.knockBefore && from <= $0 + Self.knockAfter }
+            return nearKnock ? nil : all[i]
+        }
+    }
+
+    /// Seconds either side of a knock that `steadyJerk` leaves out.
+    static let knockBefore: Double = 0.05
+    static let knockAfter: Double = 0.25
 
     func testRacingTheComputerDrawsMyKartSmoothly() throws {
         // Against the computer the host is this phone: next to no latency, a millisecond or two of timer jitter.
         let run = try Self.loopback(latency: 0.002, jitter: 0.002)
         XCTAssertGreaterThan(run.mine.count, 400)
-        let jerks = Self.jerk(run.mine)
+        let jerks = Self.steadyJerk(run.mine, run)
+        XCTAssertGreaterThan(jerks.count, 300, "most of the run is steady driving")
         // Before this fix: rms about 0.048 with spikes on every fourth frame, even with no jitter at all; now about
         // 0.023.
         XCTAssertLessThan(Self.rms(jerks), 0.03, "my kart (and so the whole world) moves smoothly")
-        XCTAssertLessThan(Self.rms(Self.jerk(run.relative)), 0.05, "the rival moves smoothly beside me")
+        XCTAssertLessThan(Self.rms(Self.steadyJerk(run.relative, run)), 0.05, "the rival moves smoothly beside me")
     }
 
     func testRacingOverACallDrawsMyKartSmoothly() throws {
@@ -241,14 +266,26 @@ final class RaceSmoothnessTests: XCTestCase {
         XCTAssertGreaterThan(run.mine.count, 400)
         // Real corrections arrive over a call (the host saw my inputs a round trip late), so this sits higher than
         // against the computer; before this fix it was about 0.046 with less jitter than this.
-        XCTAssertLessThan(Self.rms(Self.jerk(run.mine)), 0.04)
-        XCTAssertLessThan(Self.rms(Self.jerk(run.relative)), 0.06)
+        XCTAssertLessThan(Self.rms(Self.steadyJerk(run.mine, run)), 0.04)
+        XCTAssertLessThan(Self.rms(Self.steadyJerk(run.relative, run)), 0.06)
     }
 
     func testSixtyHertzScreensToo() throws {
         let run = try Self.loopback(latency: 0.002, jitter: 0.002, refresh: 60)
         XCTAssertGreaterThan(run.mine.count, 200)
         // Frames are twice as long, so the same smoothness scores 8x higher on this measure.
-        XCTAssertLessThan(Self.rms(Self.jerk(run.mine)), 0.2)
+        XCTAssertLessThan(Self.rms(Self.steadyJerk(run.mine, run)), 0.2)
+    }
+
+    /// Prints the smoothness numbers (set `SMOOTH_REPORT` to see them).
+    func testReportSmoothness() throws {
+        guard ProcessInfo.processInfo.environment["SMOOTH_REPORT"] != nil else { return }
+        for (latency, refresh) in [(0.002, 120.0), (0.06, 120), (0.002, 60), (0.1, 120)] {
+            let run = try Self.loopback(latency: latency, jitter: latency > 0.01 ? 0.004 : 0.002, refresh: refresh)
+            print(String(format: "SMOOTH latency %.3f %.0f Hz: mine all %.4f steady %.4f, relative all %.4f steady %.4f, knocks %d",
+                         latency, refresh, Self.rms(Self.jerk(run.mine)), Self.rms(Self.steadyJerk(run.mine, run)),
+                         Self.rms(Self.jerk(run.relative)), Self.rms(Self.steadyJerk(run.relative, run)),
+                         run.knocks.count))
+        }
     }
 }

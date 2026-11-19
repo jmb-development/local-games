@@ -305,7 +305,8 @@ public enum RaceHint: String, Sendable, Hashable {
 
 /// What to draw this frame.
 public struct RaceFrame {
-    /// Snapshot to draw: other cars interpolated ~100 ms behind, my car predicted at "now".
+    /// Snapshot to draw: other cars interpolated ~100 ms behind (those close to mine brought up to "now"), my car
+    /// predicted at "now".
     public var view: Racing.PublicView
     /// The newest snapshot (for HUD numbers that should never lag).
     public var latest: Racing.PublicView
@@ -352,6 +353,10 @@ public final class RaceClient {
     /// How far my kart is drawn from its prediction right now (see `easedContactPush`).
     private var contactPush = Vec2.zero
     private var lastContactFrame: Double?
+    /// How far each rival is drawn toward my timeline (0 as the snapshots show it, 1 where my prediction pictures
+    /// it now), and how fast that is changing (see `bringRivalsToMyTime`).
+    private var rivalBlend: [PlayerID: (weight: Double, rate: Double)] = [:]
+    private var lastBlendFrame: Double?
     private var renderClock = RenderClock()
     private var lastDisplayTime: Double?
     private var lastAck = 0
@@ -362,6 +367,12 @@ public final class RaceClient {
     private var finishedRecorded = false
 
     public init(me: PlayerID) { self.me = me }
+
+    /// My kart's prediction bumps into rivals (off only to measure what that brings, in tests).
+    var predictsBumps: Bool {
+        get { predictor.predictsBumps }
+        set { predictor.predictsBumps = newValue }
+    }
 
     /// A new public view arrived at local time `time`.
     public func receive(_ view: Racing.PublicView, at time: Double) {
@@ -391,7 +402,9 @@ public final class RaceClient {
                 predictor.record(.none, at: time)
             }
             predictor.reconcile(server: mine.carState, kart: mine.kart, at: time,
-                                course: course ?? RaceCourse(bare: track))
+                                course: course ?? RaceCourse(bare: track),
+                                others: view.cars.filter { $0.id != me }, tick: view.tick,
+                                shielded: mine.isShielded, finished: mine.isFinished)
         } else {
             predictor.reset()
         }
@@ -515,17 +528,20 @@ public final class RaceClient {
         var held = false
     }
 
-    /// Where to draw my kart so it never sits inside another one on my screen. My kart is predicted (where it is
-    /// now) and the others are shown a moment in the past, and the host only settles a bump a round trip later,
-    /// so without this my kart visibly drives into or through a rival and is then knocked back out of it. Drawing
-    /// it pushed out of whatever it overlaps (by exactly the overlap, so it slides along the other kart and lets go
-    /// smoothly) makes contact look solid at once; the host's real knock follows as a correction. Drawing only:
-    /// the prediction itself is untouched. Karts in the air, finished karts and ones that left don't collide.
+    /// Where to draw my kart so it never sits inside another one on my screen. The prediction bumps my kart off
+    /// rivals itself and rivals near my kart are drawn where it meets them (`bringRivalsToMyTime`), so this is a
+    /// safety net now: what is left to catch is a drawn rival a little off where the prediction met it (a
+    /// correction still blending out, a rival only part way onto my timeline, or one whose snapshots stopped
+    /// coming). Drawing my kart pushed out of whatever it overlaps (by exactly the overlap, so it slides along the
+    /// other kart and lets go smoothly) keeps contact looking solid. Drawing only: the prediction itself is
+    /// untouched. Karts in the air, finished karts and ones that left don't collide.
     ///
     /// `sides` remembers which side of each rival my kart touched it from. In a shallow contact on that side it
     /// slides round the rival's edge; once a prediction runs deeper (inside 0.6 of the reach) the side is held for
     /// the rest of the contact, so a kart driving through a rival stays drawn on the side it hit from, never
-    /// creeping round or flipping to the far side, until the host's knock arrives.
+    /// creeping round or flipping to the far side, until the karts part. With bumps predicted and near rivals drawn
+    /// in my time a contact is normally shallow and lets go as soon as the prediction knocks my kart off; a deep one
+    /// is left for when the host's result disagrees with the prediction (a rival that did something else).
     static func clearOfOthers(_ mine: Racing.CarView, in cars: [Racing.CarView],
                               sides: inout [PlayerID: ContactSide]) -> Vec2 {
         let p = mine.position
@@ -572,6 +588,47 @@ public final class RaceClient {
         return target + (previous - target) * keep
     }
 
+    /// Rivals within this distance (world units, centre to centre) of my kart are drawn fully on my timeline...
+    static let nearRival: Double = 70
+    /// ...and ones beyond this fully as the snapshots show them, easing between the two.
+    static let farRival: Double = 170
+    /// Roughly how long (seconds) a rival takes to ease between the two pictures as it comes near or drops away.
+    static let rivalBlendTime: Double = 0.25
+
+    /// Draws rivals close to my kart where my kart actually meets them. My kart is predicted (where it is now) and
+    /// the snapshots show the others in the past, by a round trip plus the buffer's delay (about 0.3 s on a
+    /// FaceTime call, 60 units at racing speed), so a rival beside me was drawn well behind where my prediction
+    /// bumps into it: I would be knocked by nothing, or drive through a kart that isn't really there. Near my kart
+    /// a rival is drawn where my prediction pictures it now (`CarPredictor.rivalStates`); further off it is drawn
+    /// as before (smooth, and in step with the corks and marbles around it). Each rival eases between the two as
+    /// it comes near or drops away, so it never hops.
+    private func bringRivalsToMyTime(_ cars: inout [Racing.CarView], mine: Vec2, at time: Double) {
+        let dt = min(max(time - (lastBlendFrame ?? time), 0), 0.1)
+        lastBlendFrame = time
+        let present = predictor.rivalStates(at: time)
+        var seen = Set<PlayerID>()
+        for i in cars.indices where cars[i].id != me {
+            let id = cars[i].id
+            guard let now = present[id] else { continue }
+            seen.insert(id)
+            let d = now.position.distance(to: mine)
+            let x = min(max((d - Self.nearRival) / (Self.farRival - Self.nearRival), 0), 1)
+            let target = 1 - Easing.smoothStep(x)
+            var blend = rivalBlend[id] ?? (weight: target, rate: 0)
+            blend.weight = min(max(SmoothFollow.smoothDamp(current: blend.weight, target: target, velocity: &blend.rate,
+                                                           smoothTime: Self.rivalBlendTime, dt: dt), 0), 1)
+            rivalBlend[id] = blend
+            let w = blend.weight
+            guard w > 1e-4 else { continue }
+            let p = cars[i].position.lerp(to: now.position, w)
+            cars[i].x = p.x
+            cars[i].y = p.y
+            cars[i].heading = AngleMath.lerpAngle(cars[i].heading, now.heading, w)
+            cars[i].speed = Easing.lerp(cars[i].speed, now.speed, w)
+        }
+        for id in Array(rivalBlend.keys) where !seen.contains(id) { rivalBlend[id] = nil }
+    }
+
     /// The frame to draw at local time `time`.
     public func frame(at time: Double) -> RaceFrame? {
         guard let latest = buffer.latestSnapshot, let track, let circuit, let course else { return nil }
@@ -589,6 +646,9 @@ public final class RaceClient {
                     // Sparks and flames follow my thumb at once, not a round trip later.
                     view.cars[idx].kart = predictor.kart
                     view.cars[idx].airLift = predictor.airHeight(at: time)
+                    // Rivals near my kart drawn where my prediction meets them, so what touches on screen is what
+                    // bumps.
+                    bringRivalsToMyTime(&view.cars, mine: p.position, at: time)
                     let predicted = view.cars[idx].position
                     let clear = Self.clearOfOthers(view.cars[idx], in: view.cars, sides: &contactSides)
                     let gap = time - (lastContactFrame ?? time)

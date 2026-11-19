@@ -14,13 +14,54 @@ extension Racing.Racer {
 
     /// How heavy the kart is in a bump: its build sets the base (`KartBuild.massFactor`), boosting karts are
     /// heavier, shielded ones heavier still, and a Toaster Rocket shoves everything aside.
-    var bumpMass: Double {
-        if kart.rocket > 0 { return 5 }
-        var m = kart.build.massFactor
-        if shield > 0 { m *= 2 }
-        if kart.boost > 0 { m *= 1.6 }
-        return m
+    var bumpMass: Double { RaceSimulation.bumpMass(kart: kart, shielded: shield > 0) }
+}
+
+/// One kart in a bump, as the shared contact maths sees it (`RaceSimulation.bump`).
+struct BumpBody {
+    var position: Vec2
+    /// Its motion plus its knockback (`CarState.velocity + KartState.push`).
+    var velocity: Vec2
+    var mass: Double
+
+    init(position: Vec2, velocity: Vec2, mass: Double) {
+        self.position = position
+        self.velocity = velocity
+        self.mass = mass
     }
+
+    init(car: CarState, kart: KartState, mass: Double) {
+        self.init(position: car.position, velocity: car.velocity + kart.push, mass: mass)
+    }
+}
+
+/// What a bump does to one of the two karts.
+struct BumpSide {
+    /// Where the kart ends up, pushed out of the other one (the lighter kart further).
+    var position: Vec2
+    /// The bumper-car impulse (a velocity change; `nil` when the karts weren't closing).
+    var impulse: Vec2?
+    /// The sideways shove every contact gets (all knockback).
+    var shove: Vec2
+
+    /// Applies the velocity changes to a kart (its position is set separately: the host moves both karts out of
+    /// each other first, then knocks them).
+    func knock(_ car: inout CarState, _ kart: inout KartState) {
+        if let impulse { RaceSimulation.knock(&car, &kart, by: impulse) }
+        RaceSimulation.knock(&car, &kart, by: shove, speedShare: 0)
+    }
+
+    func knock(_ r: inout Racing.Racer) { knock(&r.car, &r.kart) }
+}
+
+/// A contact between two karts: what happens to each, and how fast they were closing.
+struct Bump {
+    var a: BumpSide
+    var b: BumpSide
+    /// Closing speed along the line between them (units/s; positive = coming together).
+    var closing: Double
+    /// A real bump: both noses wobble and both phones buzz.
+    var isHard: Bool { closing > RaceSimulation.bumpSpeed }
 }
 
 enum RaceSimulation {
@@ -34,6 +75,42 @@ enum RaceSimulation {
     static let shove: Double = 55
     /// Share of a bump's impulse along the kart's nose that changes its speed (the rest is knockback).
     static let speedShare: Double = 0.7
+
+    /// How heavy a kart is in a bump: its build sets the base (`KartBuild.massFactor`), boosting karts are
+    /// heavier, shielded ones heavier still, and a Toaster Rocket shoves everything aside.
+    static func bumpMass(kart: KartState, shielded: Bool) -> Double {
+        if kart.rocket > 0 { return 5 }
+        var m = kart.build.massFactor
+        if shielded { m *= 2 }
+        if kart.boost > 0 { m *= 1.6 }
+        return m
+    }
+
+    /// The bumper-kart contact maths, shared by the host (`collide`, both karts) and my phone's prediction
+    /// (`CarPredictor`, my kart against where a rival is now), so the two can never drift apart. Overlapping karts
+    /// are pushed apart (the lighter one further) and exchange momentum like bumper cars (restitution
+    /// `restitution`); every contact adds a small sideways shove (`shove`) so karts never grind together. `nil`
+    /// when they don't overlap.
+    static func bump(_ a: BumpBody, _ b: BumpBody) -> Bump? {
+        var pa = a.position, pb = b.position
+        let ma = a.mass, mb = b.mass
+        let radius = RacePhysics.carRadius
+        guard let contact = Collision.resolveCircles(&pa, radiusA: radius, massA: ma, &pb, radiusB: radius,
+                                                     massB: mb),
+              contact.depth > 0 else { return nil }
+        // `normal` points from A to B.
+        let nrm = contact.normal
+        let closing = (a.velocity - b.velocity).dot(nrm)
+        var impulseA: Vec2?, impulseB: Vec2?
+        if closing > 0 {
+            let j = (1 + restitution) * closing / (1 / ma + 1 / mb)
+            impulseA = nrm * (-j / ma)
+            impulseB = nrm * (j / mb)
+        }
+        return Bump(a: BumpSide(position: pa, impulse: impulseA, shove: nrm * (-shove / ma)),
+                    b: BumpSide(position: pb, impulse: impulseB, shove: nrm * (shove / mb)),
+                    closing: closing)
+    }
 
     static func step(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
         switch s.phase {
@@ -101,32 +178,19 @@ enum RaceSimulation {
     static func collide(_ s: inout Racing.State, effects: inout [GameEffect]) {
         let n = s.racers.count
         guard n > 1 else { return }
-        let radius = RacePhysics.carRadius
         // Plain index loops: no per-step allocation.
         for ia in 0..<(n - 1) where s.racers[ia].collides {
             for ib in (ia + 1)..<n where s.racers[ib].collides {
                 // A kart in the air sails over everyone on the ground (two in the air never meet either).
                 guard !s.racers[ia].isAirborne && !s.racers[ib].isAirborne else { continue }
-                var pa = s.racers[ia].car.position, pb = s.racers[ib].car.position
-                let ma = s.racers[ia].bumpMass, mb = s.racers[ib].bumpMass
-                guard let contact = Collision.resolveCircles(&pa, radiusA: radius, massA: ma, &pb, radiusB: radius,
-                                                             massB: mb),
-                      contact.depth > 0 else { continue }
-                s.racers[ia].car.position = pa
-                s.racers[ib].car.position = pb
-                // `normal` points from A to B.
-                let nrm = contact.normal
-                let va = s.racers[ia].car.velocity + s.racers[ia].kart.push
-                let vb = s.racers[ib].car.velocity + s.racers[ib].kart.push
-                let closing = (va - vb).dot(nrm)
-                if closing > 0 {
-                    let j = (1 + restitution) * closing / (1 / ma + 1 / mb)
-                    knock(&s.racers[ia], by: nrm * (-j / ma))
-                    knock(&s.racers[ib], by: nrm * (j / mb))
-                }
-                knock(&s.racers[ia], by: nrm * (-shove / ma), speedShare: 0)
-                knock(&s.racers[ib], by: nrm * (shove / mb), speedShare: 0)
-                guard closing > bumpSpeed else { continue }
+                let a = s.racers[ia], b = s.racers[ib]
+                guard let hit = bump(BumpBody(car: a.car, kart: a.kart, mass: a.bumpMass),
+                                     BumpBody(car: b.car, kart: b.kart, mass: b.bumpMass)) else { continue }
+                s.racers[ia].car.position = hit.a.position
+                s.racers[ib].car.position = hit.b.position
+                hit.a.knock(&s.racers[ia])
+                hit.b.knock(&s.racers[ib])
+                guard hit.isHard else { continue }
                 var buzz: [PlayerID] = []
                 for (i, other) in [(ia, ib), (ib, ia)] {
                     if s.racers[i].kart.rocket == 0 && s.racers[i].kart.spin == 0 {
@@ -144,16 +208,17 @@ enum RaceSimulation {
         }
     }
 
-    /// Applies a velocity change `dv` to a kart: `speedShare` of the part along its nose changes its speed, the
-    /// rest goes into knockback.
-    static func knock(_ r: inout Racing.Racer, by dv: Vec2, speedShare share: Double = speedShare) {
-        let forward = r.car.forward
+    /// Applies a velocity change `dv` to a kart (on the host, in my phone's prediction, or to a rival as my phone
+    /// pictures it): `speedShare` of the part along its nose changes its speed, the rest goes into knockback.
+    static func knock(_ car: inout CarState, _ kart: inout KartState, by dv: Vec2,
+                      speedShare share: Double = speedShare) {
+        let forward = car.forward
         let along = dv.dot(forward)
-        r.car.speed = min(max(r.car.speed + along * share, -RacePhysics.params.maxReverseSpeed), RaceKart.topSpeed)
-        var push = r.kart.push + dv - forward * (along * share)
+        car.speed = min(max(car.speed + along * share, -RacePhysics.params.maxReverseSpeed), RaceKart.topSpeed)
+        var push = kart.push + dv - forward * (along * share)
         let length = push.length
         if length > RaceKart.maxPush { push = push * (RaceKart.maxPush / length) }
-        r.kart.push = push.isFinite ? push : .zero
+        kart.push = push.isFinite ? push : .zero
     }
 
     /// Updates progress and passes checkpoints in order; crossing the line after the last checkpoint completes a
