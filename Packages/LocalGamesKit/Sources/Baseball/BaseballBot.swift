@@ -67,7 +67,7 @@ public struct BaseballBot: GameBot {
     /// Spread of where it lets go of the wind-up gauge around the Perfect band's centre.
     var releaseSpread: Double { skill.scaled(weakest: 0.17, strongest: 0.045) }
     /// Spread (seconds) of its catch timing.
-    var catchSpread: Double { skill.scaled(weakest: 0.16, strongest: 0.05) }
+    var catchSpread: Double { skill.scaled(weakest: 0.22, strongest: 0.07) }
 
     public mutating func act(_ ctx: BotContext<Baseball>) -> BotDecision<Baseball.Action> {
         let view = ctx.publicView

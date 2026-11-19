@@ -19,7 +19,8 @@ import RealtimeKit
 /// Camera: the shots in `SpoonBallFraming` (worked out there). While a pitch is aimed and thrown, the batter and
 /// everyone watching see the strike-zone view: behind the plate, over the crouching catcher, straight out at the
 /// pitcher through the cutter; the pitcher's own phone has a raised view from behind the plate; once the ball is
-/// in play, the high field shot from behind home shows every fielder. Moves between them are a short critically
+/// in play, the high field shot from behind home shows every fielder (coming in closer on a catch in the outfield,
+/// `SpoonBallFraming.chase`). Moves between them are a short critically
 /// damped glide (`SpoonBallCamera`), a cut under Reduce Motion.
 ///
 /// Reading the play: the tomato comes straight at the batting camera and grows; from a third of the way in, a
@@ -1075,8 +1076,8 @@ final class SpoonBallScene {
                 return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
             }
             // At the glove, waiting for the call: a little juggle.
-            let juggle = Baseball.gloveHeight + 0.6 * abs(sin((t - chance.time) * 9))
-            return Self.inPlay(chance.point, juggle, t: t, contact: contact)
+            return Self.inPlay(chance.point, Baseball.waitingAtGlove(chance, after: t - chance.time), t: t,
+                               contact: contact)
         case let .foul(plate, side, time):
             let t = Float(max(0, time - ago))
             // Popped up and off to the side, out of the picture (never back at the batting camera, 22 behind).

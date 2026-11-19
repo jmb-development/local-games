@@ -47,7 +47,7 @@ final class BaseballMotionTests: XCTestCase {
                 XCTAssertFalse(contest.fielded.kind.isHit)
                 XCTAssertTrue(contest.missed.kind.isHit)
                 XCTAssertGreaterThan(contest.chance.window, 0.05)
-                XCTAssertLessThan(contest.chance.window, 0.3)
+                XCTAssertLessThan(contest.chance.window, 0.4, "generous for kids, still a timing test")
                 endings = [contest.fielded, contest.missed]
                 if contest.fielded.kind.isHit { hitsIfFielded += 1 }
                 hitsIfMissed += 1

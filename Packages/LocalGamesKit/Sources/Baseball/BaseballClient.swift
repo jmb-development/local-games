@@ -37,6 +37,9 @@ public final class BaseballClient {
     public private(set) var myCatch: Baseball.CatchAttempt?
     public private(set) var myCatchAt: Double?
     public private(set) var myCatchMade: Bool?
+    /// When I last tapped too early for the open chance (ignored, so I can still tap in time): the HUD says "Wait
+    /// for it" for a moment.
+    public private(set) var earlyTapAt: Double?
 
     public init(me: PlayerID) {
         self.me = me
@@ -97,6 +100,7 @@ public final class BaseballClient {
                 myCatch = nil
                 myCatchAt = nil
                 myCatchMade = nil
+                earlyTapAt = nil
             }
         }
     }
@@ -299,14 +303,27 @@ public final class BaseballClient {
         return myCatch == nil
     }
 
-    /// Tries for the open fielding chance now (the tap), judged here at once. Returns the action to send.
+    /// Tries for the open fielding chance now (the tap), judged here at once. Returns the action to send, or nil
+    /// when there is nothing to try for, or the tap came so early (`Baseball.earlyTapGrace` before the window
+    /// opens) that it is ignored: the try is kept for a tap in time.
     public func field(at now: Double) -> Baseball.Action? {
         guard canField, let view, let chance = view.chance else { return nil }
-        let attempt = Baseball.CatchAttempt(pitch: view.pitchNumber, time: playTime(at: now))
+        let time = playTime(at: now)
+        if Baseball.isTooEarlyToField(time, chance: chance) {
+            earlyTapAt = now
+            return nil
+        }
+        let attempt = Baseball.CatchAttempt(pitch: view.pitchNumber, time: time)
         myCatch = attempt
         myCatchAt = now
         myCatchMade = abs(attempt.time - chance.time) <= chance.window
         return .field(attempt)
+    }
+
+    /// Whether "Wait for it" shows after an ignored early tap.
+    public func showsWaitForIt(at now: Double) -> Bool {
+        guard canField, let at = earlyTapAt else { return false }
+        return now - at < 0.8
     }
 
     // MARK: Pitching

@@ -51,6 +51,11 @@ import simd
 /// plate, centred and square on, 42.6 degrees down, eye (0, 37, 29) looking at (0, 2, -9), field of view 41. The
 /// zone frame is about 73 pt wide inside, left of the pad and above the catcher; the mitt rests beside the plate.
 ///
+/// **Chase** (`chase(at:)`): a fielding chance in the outfield with the ball in the air long enough (`chases`)
+/// brings every phone's camera in from the field shot to about half the distance, along the ball's line, with
+/// the glove spot just below the middle of the screen, until the catch or the drop has read (`chaseHold`); then
+/// it pulls back out to the field shot for the runners. `BaseballFieldingFeelTests` checks it.
+///
 /// `BaseballFramingTests` checks these, on both phones.
 public enum SpoonBallFraming {
     // MARK: Shots
@@ -104,12 +109,15 @@ public enum SpoonBallFraming {
     /// Which shot a phone is in.
     public enum ShotKind: Sendable, Hashable {
         case field, batting, pitching
+        /// Closer in on a fielding chance in the outfield, at the glove spot (field units): `chase(at:)`.
+        case chase(x: Double, y: Double)
 
         public var shot: Shot {
             switch self {
             case .field: return SpoonBallFraming.field
             case .batting: return SpoonBallFraming.batting
             case .pitching: return SpoonBallFraming.pitching
+            case let .chase(x, y): return SpoonBallFraming.chase(at: Vec2(x, y))
             }
         }
 
@@ -128,6 +136,39 @@ public enum SpoonBallFraming {
     public static let batting = Shot(eye: [0, 16.2, 22.0], look: [0, 7.3, 0], fieldOfView: 42)
     /// The pitcher's own view while aiming and throwing: raised behind the plate, looking out at the mound.
     public static let pitching = Shot(eye: [0, 37, 29], look: [0, 2, -9], fieldOfView: 41)
+
+    /// The chase shot for a fielding chance whose glove spot is at `glove` (field units): still from behind home
+    /// and above, along the ball's line (so it flies away from the camera, as in the field shot), but about half
+    /// as far away, looking at a point most of the way out and a little up, so the glove spot sits just below the
+    /// middle of the screen with room above it for the ball coming down. The fielder and the ring closing on
+    /// them read at about twice the size they do in the field shot, so a child can see when to tap. 35 degrees
+    /// down (the tabletop grammar's minimum).
+    public static func chase(at glove: Vec2) -> Shot {
+        let reach = glove.length
+        let dir = reach > 0.01 ? glove * (1 / reach) : Vec2(0, 1)
+        let target = dir * (reach * 0.85)
+        let back = dir * (reach * 0.85 - chaseBack)
+        return Shot(eye: SIMD3(Float(back.x), chaseHeight, Float(-back.y)),
+                    look: SIMD3(Float(target.x), chaseLookHeight, Float(-target.y)), fieldOfView: 42)
+    }
+
+    /// How far behind its target, and how high, the chase shot's camera sits, and how high it looks.
+    public static let chaseBack: Double = 55
+    public static let chaseHeight: Float = 49
+    public static let chaseLookHeight: Float = 10
+
+    /// A fielding chance is worth the chase shot when it is in the outfield (far from the camera in the field
+    /// shot, so small there) and the ball is in the air long enough for the camera to get there and settle
+    /// first. Infield chances and quick line drives stay in the field shot, which already shows the infield big.
+    public static func chases(_ chance: Baseball.FieldChance) -> Bool {
+        chance.point.length >= chaseFrom && chance.time >= chaseMinimumTime
+    }
+
+    public static let chaseFrom: Double = 50
+    public static let chaseMinimumTime: Double = 1.1
+    /// The chase shot holds this long after the ball reaches the glove (so the catch or the drop reads), then
+    /// pulls back out to the field shot to show the runners.
+    public static let chaseHold: Double = 0.7
 
     /// After my own contact, how long the batting shot holds (so the burst at the plate reads) before it pulls
     /// out to follow the ball. Everyone else pulls out this long after the play arrives.
@@ -148,7 +189,12 @@ public enum SpoonBallFraming {
             return close
         case .play:
             guard view.hit != nil || view.chance != nil else { return close }
-            return client.playTime(at: now) >= contactHold ? .field : close
+            let time = client.playTime(at: now)
+            guard time >= contactHold else { return close }
+            if let chance = view.chance ?? view.hit?.chance, chases(chance), time < chance.time + chaseHold {
+                return .chase(x: chance.x, y: chance.y)
+            }
+            return .field
         case .switchSides, .over:
             return .field
         }

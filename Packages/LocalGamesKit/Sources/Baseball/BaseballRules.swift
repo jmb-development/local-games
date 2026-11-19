@@ -533,7 +533,7 @@ extension Baseball {
         switch auto.kind {
         case .flyOut, .lineOut, .popOut:
             // A catch. Dropped, it squirts on a few steps and the batter is safe (a double if it was deep).
-            let window = auto.kind == .popOut ? 0.24 : auto.kind == .flyOut ? 0.2 : 0.15
+            let window = auto.kind == .popOut ? popUpWindow : auto.kind == .flyOut ? flyWindow : lineDriveWindow
             let chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.hang,
                                      window: window, hang: auto.hang, dive: false)
             var missed = auto
@@ -548,7 +548,7 @@ extension Baseball {
 
         case .groundOut, .doublePlay:
             // A grounder to an infielder. Fumbled, it gets through to the outfield.
-            let window = auto.speed > 50 ? 0.16 : 0.2
+            let window = auto.speed > 50 ? hardGrounderWindow : grounderWindow
             let chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.fieldTime,
                                      window: window, hang: 0, dive: false)
             let (kind, stop, chaser, time) = throughTheInfield(BattedBall(speed: auto.speed, launch: auto.launch,
@@ -571,7 +571,7 @@ extension Baseball {
             let (diver, gap) = nearestFielder(to: landing, outfieldOnly: auto.distance > 45)
             let reach = fielderReach + fielderSpeed * max(0, auto.hang - 0.35)
             guard gap <= reach + diveRange else { return nil }
-            let chance = FieldChance(fielder: diver, x: landing.x, y: landing.y, time: auto.hang, window: 0.12,
+            let chance = FieldChance(fielder: diver, x: landing.x, y: landing.y, time: auto.hang, window: diveWindow,
                                      hang: auto.hang, dive: true)
             var fielded = auto
             fielded.kind = auto.launch < 18 ? .lineOut : .flyOut
@@ -585,6 +585,26 @@ extension Baseball {
         default:
             return nil
         }
+    }
+
+    /// Half-widths (seconds either side of the ball reaching the glove) of the fielding tap's window, by kind of
+    /// chance. Sized for 6 to 8 year olds on a call: easy chances (a pop-up, a lazy fly) are generous, a hard
+    /// grounder, a line drive or a dive is tighter but still makeable.
+    public static let popUpWindow = 0.32
+    public static let flyWindow = 0.28
+    public static let lineDriveWindow = 0.22
+    public static let grounderWindow = 0.26
+    public static let hardGrounderWindow = 0.22
+    public static let diveWindow = 0.18
+
+    /// A tap this long before a chance's window opens is too early to be a try: it is ignored (the fielder can
+    /// still tap again in time) instead of spending the one try on a nervous early tap. Kept short, so tapping
+    /// over and over still lands too early and misses.
+    public static let earlyTapGrace = 0.3
+
+    /// Whether a fielding tap `time` seconds into the play is too early to count as a try (see `earlyTapGrace`).
+    public static func isTooEarlyToField(_ time: Double, chance: FieldChance) -> Bool {
+        time < chance.time - chance.window - earlyTapGrace
     }
 
     /// End bases for batter, first, second, third on a clean hit (runners not on base are dropped by the caller).
