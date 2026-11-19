@@ -67,6 +67,10 @@ compile and be tested on Linux. `Observation` (`@Observable`) **is** available o
 XCTest on Linux: a `@MainActor` test method must be `async` (`func testX() async throws`). Synchronous
 main-actor tests fail to compile in the discovery shim.
 
+Linux has no `simd` module: `RealtimeKit/SIMDLinux.swift` supplies the `simd_*` functions the logic uses, so
+`import simd` goes inside `#if canImport(simd)`. CoreGraphics types like `CGSize` aren't `Hashable` there, so a
+type holding one writes its own `==` and `hash(into:)`.
+
 ## The game contract (GameCore)
 
 Read `Sources/GameCore/GameDefinition.swift` and `Runtime.swift`; copy `Sources/TicTacToe/`.
@@ -184,6 +188,9 @@ No puns, no emoji, no mascots, no bundled images: everything is drawn in code.
   and an event stream (`peerConnected`, `peerDisconnected`, `message(Data, from: PeerID)`). All callbacks hop to the
   main actor.
 - `InMemoryNetwork` creates N linked `InMemoryTransport`s with optional latency/drop for tests.
+- `LaggedTransport` wraps any transport and holds back what this phone sends (latency, jitter, dropped unreliable
+  messages). The app uses it for the test-build **Fake FaceTime lag** setting (`SimulatedLag`, under Show
+  experimental games), so FaceTime-like play can be felt with phones in one room. Nearby play only.
 - `SharePlayTransport` — play over FaceTime / Messages via GroupActivities; see "Playing over FaceTime (SharePlay)".
 - `MultipeerTransport` (iOS only) — service type `local-games`; host advertises, clients browse and invite.
   MultipeerConnectivity remains the transport for v1 (it discovers over Wi‑Fi and Bluetooth with no setup); the
@@ -191,6 +198,14 @@ No puns, no emoji, no mascots, no bundled images: everything is drawn in code.
 - `WireMessage` (Codable, versioned): hello, lobby snapshot, start game (gameID, seed, players), action(Data),
   publicView(Data, seq), privateView(Data, seq), actionRejected(message), effect(GameEffect), gameOver(GameResult),
   returnToLobby, ping/pong.
+- Versions: `WireEnvelope.currentVersion` covers the session messages themselves. Each game also has its own
+  `GameInfo.wireVersion` (default 1). Every phone sends the versions of the games it has in its `hello`; the host
+  keeps them in `LobbyState.gameVersions`, and `LobbyState.versionGap(for:)` says who is behind for a game. The
+  host won't start a game while anyone is behind, and every lobby shows who needs to update. **When a change to a
+  game's views or actions would be misread by the previous build, bump that game's `wireVersion`.**
+  `WireShapeTests` (GameCatalogTests) plays every game and compares the JSON shape of what it sends with
+  `Tests/GameCatalogTests/WireShapes/<id>.txt`; when it fails, decide whether to bump, then re-record with
+  `RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests`.
 - `HostSession`: owns the lobby (player list, chosen game, ready state, computer players), creates the `HostGameRuntime`, applies
   actions, runs the tick loop, broadcasts views (coalesced per input; unreliable channel when the game asks),
   delivers effects, handles `playerLeft`. The host is also a player: it drives its own `ClientGameRuntime` through an
