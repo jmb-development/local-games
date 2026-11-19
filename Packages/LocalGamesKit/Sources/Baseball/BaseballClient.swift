@@ -16,9 +16,13 @@ public final class BaseballClient {
     public private(set) var pitchArrival: Double = 0
     public private(set) var pitchSeen: Int?
     /// When the current play began on this phone, and a key for it (pitch number + call). For a ball I hit, the
-    /// play began when I swung (the host's play arrives a moment later and carries on from there); for everyone
-    /// else, when the play view arrived.
+    /// play began when I swung (the host's play arrives a moment later and carries on from there). For a ball
+    /// someone else hit, when the spoon met it on this phone's own pitch clock (`pitchArrival` + the swing's time),
+    /// so the ball leaves the spoon where this screen drew it reaching the plate instead of flying on past and
+    /// then snapping back. Otherwise (a take, a miss) when the play view arrived.
     public private(set) var playArrival: Double = 0
+    /// When the current play's view actually arrived here (local seconds); at or after `playArrival`.
+    public private(set) var playViewArrival: Double = 0
     private var playKey: String?
     /// When the current aim / switch-sides phase began here.
     public private(set) var phaseArrival: Double = 0
@@ -83,8 +87,12 @@ public final class BaseballClient {
                 playKey = key
                 // My own hit: the ball left the spoon when I swung (a pending chance and the settled play that
                 // follows share this key, so the clock carries on through both).
+                playViewArrival = now
                 if let at = mySwingAt, myContact != nil, view.swing?.pitch == mySwing?.pitch, now - at < 1.5 {
                     playArrival = at
+                } else if view.hit != nil || view.chance != nil, let pitch = view.pitch, pitch.number == pitchSeen,
+                          now - (pitchArrival + (view.swing?.time ?? pitch.plateTime)) < 1.5 {
+                    playArrival = min(now, pitchArrival + (view.swing?.time ?? pitch.plateTime))
                 } else {
                     playArrival = now
                 }
@@ -103,6 +111,11 @@ public final class BaseballClient {
     /// Seconds since the current pitch view arrived.
     public func pitchTime(at now: Double) -> Double { now - pitchArrival }
     public func playTime(at now: Double) -> Double { now - playArrival }
+    /// Play-clock seconds at which the host's play view arrived (0 when the play began on its arrival): until then
+    /// the ball was drawn from this phone's own guess (my swing's preview, or the pitch reaching the spoon).
+    public var playViewDelay: Double { max(0, playViewArrival - playArrival) }
+    /// Where the current play began on the pitch clock (`pitchTime` = `playTime` + this).
+    public var playStartOnPitchClock: Double { playArrival - pitchArrival }
     public func phaseTime(at now: Double) -> Double { now - phaseArrival }
 
     // MARK: Batting
