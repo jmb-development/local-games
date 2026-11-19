@@ -19,9 +19,10 @@ import RealtimeKit
 /// Camera: the shots in `SpoonBallFraming` (worked out there). While a pitch is aimed and thrown, the batter and
 /// everyone watching see the strike-zone view: behind the plate, over the crouching catcher, straight out at the
 /// pitcher through the cutter; the pitcher's own phone has a raised view from behind the plate; once the ball is
-/// in play, the high field shot from behind home shows every fielder (coming in closer on a catch in the outfield,
-/// `SpoonBallFraming.chase`). Moves between them are a short critically
-/// damped glide (`SpoonBallCamera`), a cut under Reduce Motion.
+/// in play, the camera follows the ball and the fielder going for it, low and close, then eases out to the diamond
+/// or the whole field for the throw and the runners (`SpoonBallFraming.aim`). Moves are a critically damped
+/// glide (`SpoonBallCamera`); under Reduce Motion the fixed shots only (the high field shot, the chase shot on a
+/// deep catch, the diamond for a throw), cut to.
 ///
 /// Reading the play: the tomato comes straight at the batting camera and grows; from a third of the way in, a
 /// chalk ring on the zone plane sits at the ball's current spot and closes to the ball's size exactly as it
@@ -82,7 +83,7 @@ final class SpoonBallScene {
     static let swingSeconds = SpoonBallSwing.seconds
     static let swingAtTap = SpoonBallSwing.atTap
     /// The ring on a fielding chance's glove spot, once closed.
-    static let gloveRingRadius: Float = 2.6
+    static let gloveRingRadius: Float = F.gloveRingRadius
     /// Fading beads behind the ball in flight: how many (tier-scaled) and how far apart in time.
     static let trailStep = 0.03
     private(set) lazy var root = Entity()
@@ -692,10 +693,13 @@ final class SpoonBallScene {
 
     // MARK: Camera
 
-    /// Moves the camera toward the shot this phone wants (`SpoonBallFraming.shotKind`).
+    /// Moves the camera toward where this phone wants it (`SpoonBallFraming.aim`: the fixed shots, and once the
+    /// ball is in play a camera that follows it and the fielder going for it). Under Reduce Motion: only the
+    /// fixed shots, cut to.
     private func updateCamera(client: BaseballClient, now: Double, delta: Double) {
-        let kind = F.shotKind(for: client, at: now)
-        rig.follow(kind, dt: delta, cut: !rigPlaced || UIAccessibility.isReduceMotionEnabled)
+        let still = UIAccessibility.isReduceMotionEnabled
+        let aim = F.aim(for: client, at: now, still: still)
+        rig.follow(aim, dt: delta, cut: !rigPlaced || still)
         rigPlaced = true
         if abs(camera.camera.fieldOfViewInDegrees - rig.fieldOfView) > 0.001 {
             camera.camera.fieldOfViewInDegrees = rig.fieldOfView
