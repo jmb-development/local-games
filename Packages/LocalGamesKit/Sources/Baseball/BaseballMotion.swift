@@ -82,7 +82,7 @@ extension Baseball {
     /// where it arrived (no hop up into the air).
     public static func waitingAtGlove(_ chance: FieldChance, after: Double) -> Double {
         guard chance.hang > 0 else { return grounderHeight(1) }
-        return gloveHeight + 0.6 * abs(sin(max(0, after) * 9))
+        return gloveHeight + 0.2 * abs(sin(max(0, after) * 9))
     }
 
     /// Height of a fielder's glove (field units) where a fielding chance meets the ball.
@@ -112,9 +112,9 @@ extension Baseball {
             return (Vec2.lerp(field, fielderHomes[0], toss), held + (2 - held) * toss + 3 * 4 * toss * (1 - toss))
         }
         if hit.kind == .homeRun {
-            // Over the fence and away.
+            // Down on the cloth beyond the wall, bouncing on away (from where the arc came down, no jump).
             let u = max(0, time - hit.hang)
-            return (dir * (hit.distance + 14 * u), max(0, 2 - 2 * u))
+            return (dir * (hit.distance + 14 * u), 1.2 * abs(sin(u * .pi * 1.6)) * max(0, 1 - u / 1.25))
         }
         // Rolling to where the fielder picks it up: after a bounce, on from a glove that missed it, or from the
         // spoon for a grounder.
@@ -186,14 +186,18 @@ extension Baseball {
             return Vec2.lerp(chance.point, Vec2(hit.fieldX, hit.fieldY), Easing.easeInOut(Easing.clamp01(u)))
         }
         guard let hit else { return home }
+        // Everyone else stood still while a fielding chance was open (nobody knew how it would end), so on a play
+        // that came from one they start moving from the moment the ball reached the glove.
+        let start = hit.chance?.time ?? 0
+        let since = time - start
         if index == hit.fielder {
             let target = Vec2(hit.fieldX, hit.fieldY)
-            let arrive = max(0.3, hit.kind == .homeRun ? hit.hang : hit.fieldTime)
-            return Vec2.lerp(home, target, Easing.easeInOut(Easing.clamp01(time / arrive)))
+            let arrive = max(0.3, (hit.kind == .homeRun ? hit.hang : hit.fieldTime) - start)
+            return Vec2.lerp(home, target, Easing.easeInOut(Easing.clamp01(since / arrive)))
         }
         // Covering first on a grounder.
         if index == 2, hit.kind == .groundOut || hit.kind == .doublePlay {
-            let u = Easing.clamp01(time / 1.2)
+            let u = Easing.clamp01(since / 1.2)
             return Vec2.lerp(home, basePosition(1) + Vec2(-1.5, 0), Easing.easeOut(u))
         }
         return home

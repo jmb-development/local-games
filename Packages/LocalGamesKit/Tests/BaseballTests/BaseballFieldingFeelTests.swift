@@ -99,16 +99,78 @@ final class BaseballFieldingFeelTests: XCTestCase {
         XCTAssertNil(fielder.field(at: 50 + chance.time), "one try per play")
     }
 
+    /// Tapping over and over from the start, at any steady pace, spends the try early: only the very first early
+    /// tap is forgiven.
     func testMashingFromTheStartMisses() throws {
+        let (sim, chance) = try simWithChance()
+        var pace = 0.08
+        while pace < chance.time - chance.window - 0.02 {
+            let fielder = BaseballClient(me: sim[1])
+            fielder.receive(sim.publicView(), at: 0)
+            var t = 0.0
+            while fielder.myCatch == nil, t < chance.time + 1 {
+                _ = fielder.field(at: t)
+                t += pace
+            }
+            XCTAssertEqual(fielder.myCatchMade, false, "a tap every \(pace) s")
+            pace += 0.04
+        }
+    }
+
+    func testWaitForItNeverShowsInTheWindow() throws {
         let (sim, chance) = try simWithChance()
         let fielder = BaseballClient(me: sim[1])
         fielder.receive(sim.publicView(), at: 0)
-        var t = 0.0
-        while fielder.myCatch == nil, t < chance.time + 1 {
-            _ = fielder.field(at: t)
-            t += 1 / 8   // eight taps a second
+        // The latest early tap that is still ignored.
+        let tap = chance.time - chance.window - B.earlyTapGrace - 0.01
+        XCTAssertNil(fielder.field(at: tap))
+        XCTAssertTrue(fielder.showsWaitForIt(at: tap + 0.05))
+        var t = chance.time - chance.window
+        while t < chance.time + chance.window {
+            XCTAssertFalse(fielder.showsWaitForIt(at: t), "at \(t): time to tap, not to wait")
+            t += 0.01
         }
-        XCTAssertEqual(fielder.myCatchMade, false, "the first tap that counts is still too early")
+    }
+
+    /// The host decides a chance nobody tapped for only after the window and the call's lag; the ball waits at the
+    /// glove until then, and the settled play carries on from the glove rather than from where it would be by now.
+    func testALateCallCarriesOnFromTheGlove() throws {
+        for (chance, fielded, missed) in chances(count: 1500) {
+            for hit in [fielded, missed] {
+                var view = B.PublicView.test(chance: chance)
+                let watcher = BaseballClient(me: view.teams[0][0])
+                watcher.receive(view, at: 0)
+                let settle = chance.time + chance.window + B.fieldGrace + 0.15
+                let waiting = B.waitingAtGlove(chance, after: settle - chance.time)
+                view.chance = nil
+                view.hit = hit
+                watcher.receive(view, at: settle)
+                XCTAssertEqual(watcher.motionTime(at: settle), chance.time, accuracy: 1e-9)
+                let now = B.ballInPlay(hit, at: watcher.motionTime(at: settle))
+                XCTAssertLessThan((now.position - chance.point).length, 0.3, "\(hit.kind) starts at the glove")
+                XCTAssertLessThan(abs(now.height - waiting), 0.25, "\(hit.kind) fielded \(hit.fielded ?? false)")
+                XCTAssertEqual(watcher.motionTime(at: settle + 0.5), chance.time + 0.5, accuracy: 1e-9)
+                for i in B.fielderHomes.indices {
+                    let before = B.fielderPosition(i, hit: nil, chance: chance, at: settle)
+                    let after = B.fielderPosition(i, hit: hit, chance: nil, at: watcher.motionTime(at: settle))
+                    XCTAssertLessThan((after - before).length, 0.5, "fielder \(i) on a \(hit.kind)")
+                }
+            }
+        }
+    }
+
+    func testHomeRunsComeDownWithoutAJump() {
+        let hit = B.HitRecord(kind: .homeRun, speed: 62, launch: 32, spray: 10, hang: 2.7, distance: 112, fielder: 7,
+                              fieldX: 0, fieldY: 96, fieldTime: 2.7, runners: [4, -1, -1, -1], runs: 1)
+        var last = B.ballInPlay(hit, at: 0)
+        var t = 1.0 / 240
+        while t < hit.duration {
+            let now = B.ballInPlay(hit, at: t)
+            XCTAssertLessThan(abs(now.height - last.height), 0.35, "at \(t)")
+            XCTAssertLessThan((now.position - last.position).length, 0.6, "at \(t)")
+            last = now
+            t += 1.0 / 240
+        }
     }
 
     // MARK: The chase camera

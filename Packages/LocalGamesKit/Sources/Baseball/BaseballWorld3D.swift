@@ -660,16 +660,18 @@ final class SpoonBallScene {
         let hit = view.phase == .play ? view.hit : nil
         let chance = view.phase == .play && hit == nil ? view.chance : nil
         let playTime = client.playTime(at: now)
+        // The settled play after a fielding chance carries on from the glove (see `BaseballClient.motionTime`).
+        let motionTime = client.motionTime(at: now)
         let pitchTime = client.pitchTime(at: now)
 
         let mode = ballMode(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
-                            pitchTime: pitchTime)
+                            motionTime: motionTime, pitchTime: pitchTime)
         let ballPosition = updateBall(mode, view: view, client: client, now: now, playTime: playTime, delta: delta)
-        updateFielders(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
+        updateFielders(view: view, hit: hit, chance: chance, playTime: motionTime, pitchTime: pitchTime,
                        ball: ballPosition, delta: delta)
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
-        updateRunners(view: view, hit: hit, chance: chance, playTime: playTime)
+        updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
         updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
@@ -972,7 +974,8 @@ final class SpoonBallScene {
     }
 
     private func ballMode(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
-                          chance: Baseball.FieldChance?, now: Double, playTime: Double, pitchTime: Double) -> BallMode {
+                          chance: Baseball.FieldChance?, now: Double, playTime: Double, motionTime: Double,
+                          pitchTime: Double) -> BallMode {
         switch view.phase {
         case .aim:
             return .inHand(F.handSpot)
@@ -986,7 +989,7 @@ final class SpoonBallScene {
             guard let pitch = view.pitch else { return .hidden }
             let contact = contactPoint(pitch)
             let before = lead(client: client, view: view, pitch: pitch)
-            if let hit { return .play(hit, time: playTime, contact: contact, lead: before) }
+            if let hit { return .play(hit, time: motionTime, contact: contact, lead: before) }
             if let chance { return .chance(chance, time: playTime, contact: contact, lead: before) }
             if view.call == .foul {
                 let early = (view.swing?.time ?? pitch.plateTime) < pitch.plateTime
