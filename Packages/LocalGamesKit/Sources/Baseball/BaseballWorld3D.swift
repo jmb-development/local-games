@@ -674,8 +674,8 @@ final class SpoonBallScene {
         updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
-        updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: motionTime,
-                    pitchTime: pitchTime)
+        updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
+                    motionTime: motionTime, pitchTime: pitchTime)
         updatePointer(client: client, view: view)
     }
 
@@ -1276,7 +1276,8 @@ final class SpoonBallScene {
     /// The glove's timing ring during a fielding chance, and the rings of light that spread on contact and on a
     /// catch.
     private func updateRings(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
-                             chance: Baseball.FieldChance?, now: Double, playTime: Double, pitchTime: Double) {
+                             chance: Baseball.FieldChance?, now: Double, playTime: Double, motionTime: Double,
+                             pitchTime: Double) {
         // The glove spot: from the start of the play to just after the ball arrives.
         let glove = chance ?? hit?.chance
         var gloveClosure: Double?
@@ -1320,9 +1321,10 @@ final class SpoonBallScene {
             let w = F.world(glove.point, height: 0)
             caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), now - at)
         } else if let hit, let glove = hit.chance, hit.fielded == true, client.myCatch == nil,
-                  playTime >= glove.time, playTime - glove.time < 0.45 {
+                  motionTime >= glove.time, motionTime - glove.time < 0.45 {
+            // Timed on the drawn play (held at the glove when the call is late), so it rings as the ball is caught.
             let w = F.world(glove.point, height: 0)
-            caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), playTime - glove.time)
+            caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), motionTime - glove.time)
         }
         // A home run: as the ball crosses the wall the three panels nearest its line hop, and a ring spreads on
         // the cloth where it lands.
