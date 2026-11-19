@@ -23,7 +23,8 @@ public final class BaseballClient {
     public private(set) var playViewArrival: Double = 0
     private var playKey: String?
     /// Whether this play opened with a fielding chance on this phone, and how long after the ball reached the
-    /// glove the settled play arrived (the host waits out the window and the call's lag before it decides).
+    /// glove (or, after a throw choice, after the throw left the hand) the settled play arrived (the host waits
+    /// out the window and the call's lag before it decides).
     private var playOpenedWithChance = false
     public private(set) var settleDelay: Double = 0
     /// When the current aim / switch-sides phase began here.
@@ -44,6 +45,12 @@ public final class BaseballClient {
     /// When I last tapped too early for the open chance (ignored, so I can still tap in time): the HUD says "Wait
     /// for it" for a moment.
     public private(set) var earlyTapAt: Double?
+    /// My pick on the current throw choice (one per play).
+    public private(set) var myThrow: Baseball.ThrowAttempt?
+    /// Where the 3D camera is this frame (the scene sets it as it moves), so the throw targets drawn over the field
+    /// project the bases through the shot actually on screen. Not observed: it changes every frame, and the
+    /// targets redraw on their own timeline.
+    @ObservationIgnored public var cameraShot: SpoonBallFraming.Shot?
 
     public init(me: PlayerID) {
         self.me = me
@@ -105,14 +112,18 @@ public final class BaseballClient {
                 myCatchAt = nil
                 myCatchMade = nil
                 earlyTapAt = nil
+                myThrow = nil
                 playOpenedWithChance = view.chance != nil
                 settleDelay = 0
-            } else if playOpenedWithChance, let chance = view.hit?.chance {
+            } else if playOpenedWithChance, let hit = view.hit, let anchor = Self.settleAnchor(hit) {
                 // The settled play for the chance this phone has been showing: the ball has been held at the glove
-                // since the moment, so what happens next (the toss, the drop, the roll, the throw) starts from here.
+                // since the moment (or in the hand since the throw was picked), so what happens next (the toss, the
+                // drop, the roll, the throw) starts from here.
                 playOpenedWithChance = false
-                settleDelay = max(0, playTime(at: now) - chance.time)
+                settleDelay = max(0, playTime(at: now) - anchor)
             }
+            // The host threw somewhere else (my pick reached it too late, or was turned away): it isn't my throw.
+            if let mine = myThrow, let hit = view.hit, hit.throwTo != mine.base { myThrow = nil }
         }
     }
 
@@ -131,14 +142,29 @@ public final class BaseballClient {
     /// reach their bases) before the host moves on to the next pitch.
     public func motionTime(at now: Double) -> Double {
         let t = playTime(at: now)
-        guard settleDelay > 0, let chance = view?.hit?.chance, t > chance.time else { return t }
-        let since = t - chance.time - settleDelay
-        guard since > 0 else { return chance.time }
+        guard settleDelay > 0, let hit = view?.hit, let anchor = Self.settleAnchor(hit), t > anchor else { return t }
+        let since = t - anchor - settleDelay
+        guard since > 0 else { return anchor }
         guard since < Self.settleCatchUp else { return t }
-        return chance.time + since * (1 + settleDelay / Self.settleCatchUp)
+        return anchor + since * (1 + settleDelay / Self.settleCatchUp)
+    }
+    /// The moment a settled play carries on from on a phone that was showing it open: the throw leaving the hand
+    /// after a throw choice, otherwise the ball reaching the glove (nil: the play never waited).
+    public static func settleAnchor(_ hit: Baseball.HitRecord) -> Double? {
+        guard let chance = hit.chance else { return nil }
+        return hit.throwAt ?? chance.time
     }
     /// Seconds over which a held-back play catches up with the play clock (see `motionTime`).
     public static let settleCatchUp = 1.0
+    /// Play-clock seconds this phone had drawn the open throw choice up to when the settled throw arrived late (0
+    /// when it didn't wait): the runners and the covering fielders hold there while the held-back play catches
+    /// up, instead of going back to where they were at the throw (`Baseball.runner`, `fielderPosition`).
+    public var heldUntil: Double {
+        guard settleDelay > 0, let hit = view?.hit, hit.throwTo != nil, let anchor = Self.settleAnchor(hit) else {
+            return 0
+        }
+        return anchor + settleDelay
+    }
     /// Play-clock seconds at which the host's play view arrived (0 when the play began on its arrival): until then
     /// the ball was drawn from this phone's own guess (my swing's preview, or the pitch reaching the spoon).
     public var playViewDelay: Double { max(0, playViewArrival - playArrival) }
@@ -325,7 +351,7 @@ public final class BaseballClient {
 
     /// Whether a catch tap now would count: a chance is open, I am fielding and haven't tried on this play.
     public var canField: Bool {
-        guard isFielding, let view, view.phase == .play, view.chance != nil else { return false }
+        guard isFielding, let view, view.phase == .play, view.chance != nil, view.throwChoice == nil else { return false }
         return myCatch == nil
     }
 
@@ -345,6 +371,40 @@ public final class BaseballClient {
         myCatchAt = now
         myCatchMade = abs(attempt.time - chance.time) <= chance.window
         return .field(attempt)
+    }
+
+    // MARK: Throwing
+
+    /// Whether a throw pick now would count: a throw choice is open, it is mine (I made the catch), I haven't
+    /// picked yet and the window hasn't closed on this phone (`ThrowChoice.lastPick`: the host waits out my round
+    /// trip after it closes, so a pick in time here always gets there in time).
+    public func canThrow(at now: Double) -> Bool {
+        guard isFielding, let view, view.phase == .play, let choice = view.throwChoice, choice.thrower == me else {
+            return false
+        }
+        let time = playTime(at: now)
+        // On a chased catch the choice reaches phones before it opens (`Baseball.throwOpens`): no pick while the
+        // camera is still on the chase, so the bases are on screen before anyone can tap one.
+        return myThrow == nil && time >= choice.opens && time <= choice.lastPick
+    }
+
+    /// Throws to `base` now: the action to send (once per play), or nil when it isn't mine to throw, the window
+    /// has closed or there is no play at that base.
+    public func throwTo(base: Int, at now: Double) -> Baseball.Action? {
+        guard canThrow(at: now), let view, let choice = view.throwChoice, choice.targets.contains(base) else { return nil }
+        let attempt = Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: playTime(at: now))
+        myThrow = attempt
+        return .throwTo(attempt)
+    }
+
+    /// The bases lit as throw targets on this phone now: every live base while the pick is open (on every phone,
+    /// so everyone sees the choice), only the one I picked once I have, none otherwise.
+    public func throwTargets(at now: Double) -> [Int] {
+        guard let view, view.phase == .play, let choice = view.throwChoice else { return [] }
+        if let mine = myThrow { return [mine.base] }
+        let time = playTime(at: now)
+        guard time >= choice.opens, time <= choice.closes + choice.wait else { return [] }
+        return choice.targets
     }
 
     /// Whether "Wait for it" shows after an ignored early tap.
