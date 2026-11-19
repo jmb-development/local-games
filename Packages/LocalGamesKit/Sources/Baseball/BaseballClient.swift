@@ -382,7 +382,10 @@ public final class BaseballClient {
         guard isFielding, let view, view.phase == .play, let choice = view.throwChoice, choice.thrower == me else {
             return false
         }
-        return myThrow == nil && playTime(at: now) <= choice.lastPick
+        let time = playTime(at: now)
+        // On a chased catch the choice reaches phones before it opens (`Baseball.throwOpens`): no pick while the
+        // camera is still on the chase, so the bases are on screen before anyone can tap one.
+        return myThrow == nil && time >= choice.opens && time <= choice.lastPick
     }
 
     /// Throws to `base` now: the action to send (once per play), or nil when it isn't mine to throw, the window
@@ -399,7 +402,8 @@ public final class BaseballClient {
     public func throwTargets(at now: Double) -> [Int] {
         guard let view, view.phase == .play, let choice = view.throwChoice else { return [] }
         if let mine = myThrow { return [mine.base] }
-        guard playTime(at: now) <= choice.closes + choice.wait else { return [] }
+        let time = playTime(at: now)
+        guard time >= choice.opens, time <= choice.closes + choice.wait else { return [] }
         return choice.targets
     }
 
