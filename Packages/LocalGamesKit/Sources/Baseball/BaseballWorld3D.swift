@@ -666,7 +666,8 @@ final class SpoonBallScene {
         let ballPosition = updateBall(mode, view: view, client: client, now: now, playTime: playTime, delta: delta)
         updateFielders(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                        ball: ballPosition, delta: delta)
-        updateMitt(view: view, mode: mode, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime)
+        updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
+                   playStart: client.playStartOnPitchClock)
         updateRunners(view: view, hit: hit, chance: chance, playTime: playTime)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
@@ -749,28 +750,25 @@ final class SpoonBallScene {
     }
 
     /// The catcher's oven mitt: at rest beside the plate; from 70 % of a pitch's flight it glides under where the
-    /// pitch will cross; a take or a miss lands in it and it pops (also when this screen's pitch reaches the mitt
-    /// before the host's call arrives, under lag); anything else and it goes back to rest.
-    private func updateMitt(view: Baseball.PublicView, mode: BallMode, hit: Baseball.HitRecord?,
-                            chance: Baseball.FieldChance?, playTime: Double, pitchTime: Double) {
+    /// pitch will cross; a take or a miss lands in it and it pops (when the ball reaches it, or when the call arrives
+    /// if that is later, under lag, so the catch is never shown before the host says there was no hit); anything
+    /// else and it goes back to rest. `playStart` is where the play began on the pitch clock.
+    private func updateMitt(view: Baseball.PublicView, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
+                            playTime: Double, pitchTime: Double, playStart: Double) {
         var target = F.mittRest
         var pop: Float = 1
         func smooth(_ u: Double) -> Float {
             let c = Float(min(max(u, 0), 1))
             return c * c * (3 - 2 * c)
         }
-        func popped(_ pitch: Baseball.PitchRecord) {
-            let age = pitchTime - pitch.plateTime - F.mittSeconds
-            if age >= 0, age < 0.15 { pop = 1.15 - 0.15 * Float(age / 0.15) }
-        }
         if let pitch = view.pitch, view.phase == .pitch || view.phase == .play {
             let catching = F.mittCatch(Float(pitch.x) * F.zoneScale)
             if view.phase == .pitch {
                 target = simd_mix(F.mittRest, catching, SIMD3(repeating: smooth((Baseball.ringClosure(pitch, at: pitchTime) - 0.7) / 0.3)))
-                if case .pitch = mode { popped(pitch) }
             } else if hit == nil, chance == nil, view.call != .foul {
                 target = catching
-                popped(pitch)
+                let age = pitchTime - max(pitch.plateTime + F.mittSeconds, playStart)
+                if age >= 0, age < 0.15 { pop = 1.15 - 0.15 * Float(age / 0.15) }
             } else {
                 target = simd_mix(catching, F.mittRest, SIMD3(repeating: smooth(playTime / 0.3)))
             }
@@ -959,13 +957,17 @@ final class SpoonBallScene {
     static let handOffSeconds = 0.25
 
     /// My own hit eases off the preview flight I was already drawing; anyone else's eases from where this phone had
-    /// the pitch when the play arrived (on into the mitt, or past the plate) onto the hit leaving the spoon.
+    /// the pitch when the play arrived (just past the plate) onto the hit leaving the spoon. None when the ball had
+    /// already gone into the mitt here (a slow link): the hit then starts fresh at the spoon, with its burst.
     private func lead(client: BaseballClient, view: Baseball.PublicView, pitch: Baseball.PitchRecord) -> Lead? {
         let arrived = client.playViewDelay
         if view.batter == client.me, let preview = client.myPreview {
+            guard arrived > 0 else { return nil }
             return Lead(path: .preview(preview), arrived: arrived)
         }
-        return Lead(path: .pitch(pitch, offset: client.playStartOnPitchClock), arrived: arrived)
+        let offset = client.playStartOnPitchClock
+        guard offset - pitch.plateTime < F.mittSeconds else { return nil }
+        return Lead(path: .pitch(pitch, offset: offset), arrived: arrived)
     }
 
     private func ballMode(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
