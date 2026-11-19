@@ -1,0 +1,44 @@
+# Wire shape of Splat Pack, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.input._0.J:num
+action.input._0.d:num
+action.input._0.f:num
+action.input._0.j:num
+action.input._0.t:num
+action.input._0.u:num
+action.input._0.v:num
+action.input._0.x:num
+action.input._0.y:num
+action.input.seq:num
+action.pick._0:num
+private.a:num
+private.b[]:num
+private.o[]:num
+public.d[]:num
+public.e[][]:num
+public.f[].a:num
+public.f[].am:num
+public.f[].fl:num
+public.f[].h:num
+public.f[].i:str
+public.f[].p[]:num
+public.f[].pk:num
+public.f[].pp:num
+public.f[].rl:num
+public.f[].st:num
+public.f[].u:num
+public.f[].v:num
+public.f[].x:num
+public.f[].y:num
+public.k[][]:num
+public.mp:num
+public.mr:num
+public.mw:str
+public.ph:str
+public.pt:num
+public.rd:num
+public.rt:num
+public.s[][]:num
+public.t:num
+public.wt:num

@@ -303,7 +303,7 @@ struct LobbyView: View {
                     .disabled(!host.canStart)
                 }
             } else {
-                WaitingCapsule(text: LobbyText.clientWaiting(lobby, game: session.selectedGame?.info))
+                WaitingCapsule(text: LobbyText.clientWaiting(lobby, game: session.selectedGame?.info, me: session.me.id))
             }
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: host?.startBlockedReason)

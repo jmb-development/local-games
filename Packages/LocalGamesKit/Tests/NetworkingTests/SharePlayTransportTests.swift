@@ -23,7 +23,7 @@ final class SharePlayTransportTests: XCTestCase {
 
     // MARK: Framing
 
-    func testFramesRoundTrip() {
+    func testFramesRoundTrip() async {
         let frames: [SharePlayFrame] = [
             .reliable(epoch: 0xDEADBEEF, seq: 7, first: true, last: false, payload: Data([1, 2, 3])),
             .reliable(epoch: 1, seq: UInt32.max, first: false, last: true, payload: Data()),
@@ -44,7 +44,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertEqual(SharePlayFrame.decode(padded.dropFirst(2)), .unreliable(Data([9])))
     }
 
-    func testLargeMessagesAreChunkedAndJoined() {
+    func testLargeMessagesAreChunkedAndJoined() async {
         let payload = Data((0..<100_000).map { UInt8($0 % 251) })
         let frames = SharePlayFrame.reliableFrames(payload, epoch: 3, firstSeq: 10, chunk: 32 * 1024)
         XCTAssertEqual(frames.count, 4)
@@ -60,7 +60,7 @@ final class SharePlayTransportTests: XCTestCase {
 
     // MARK: Ordering
 
-    func testInboxReordersDropsDuplicatesAndSkipsAStalledGap() {
+    func testInboxReordersDropsDuplicatesAndSkipsAStalledGap() async {
         var inbox = SharePlayInbox()
         func frame(_ seq: UInt32, _ byte: UInt8, now: TimeInterval = 0, first: Bool = true, last: Bool = true) -> [Data] {
             inbox.receive(epoch: 1, seq: seq, first: first, last: last, payload: Data([byte]), now: now)
@@ -91,7 +91,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertEqual(inbox.receive(epoch: 3, seq: 0, first: true, last: true, payload: Data([3]), now: 33), [Data([3])])
     }
 
-    func testTransportReordersReliableMessagesAndFlushesStalledOnes() throws {
+    func testTransportReordersReliableMessagesAndFlushesStalledOnes() async throws {
         let call = InMemorySharePlayCall()
         let host = makeHost(call)
         let client = makeClient(call, name: "Ben")
@@ -119,7 +119,7 @@ final class SharePlayTransportTests: XCTestCase {
 
     // MARK: Host election and peers
 
-    func testClientFindsTheHostAndSeesOnlyIt() throws {
+    func testClientFindsTheHostAndSeesOnlyIt() async throws {
         let call = InMemorySharePlayCall()
         let host = makeHost(call)
         host.start()
@@ -138,7 +138,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertEqual(ben.localPeer.displayName, "Ben")
     }
 
-    func testHostThatStartsAfterTheClientsIsFound() {
+    func testHostThatStartsAfterTheClientsIsFound() async {
         let call = InMemorySharePlayCall()
         let ben = makeClient(call, name: "Ben")
         let host = makeHost(call)
@@ -148,7 +148,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertEqual(ben.hostPeer, host.localPeer, "the host announces itself to everyone already there")
     }
 
-    func testOnlyTheTokenHolderCanClaimTheGame() {
+    func testOnlyTheTokenHolderCanClaimTheGame() async {
         let call = InMemorySharePlayCall()
         let impostor = SharePlayTransport(channel: call.addParticipant(), role: .host, displayName: "Eve",
                                           hostToken: UUID(), hostName: "Eve")
@@ -162,7 +162,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertEqual(ben.hostPeer, host.localPeer)
     }
 
-    func testMessagesFromNonHostsAreIgnoredByClients() throws {
+    func testMessagesFromNonHostsAreIgnoredByClients() async throws {
         let call = InMemorySharePlayCall()
         let host = makeHost(call); host.start()
         let ben = makeClient(call, name: "Ben"); ben.start()
@@ -179,7 +179,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertEqual(ben.hostPeer, host.localPeer, "a second announcement can't steal a present host")
     }
 
-    func testParticipantsLeavingAndRejoiningDisconnectAndReconnect() throws {
+    func testParticipantsLeavingAndRejoiningDisconnectAndReconnect() async throws {
         let call = InMemorySharePlayCall()
         let host = makeHost(call); host.start()
         let benChannel = call.addParticipant()
@@ -206,7 +206,7 @@ final class SharePlayTransportTests: XCTestCase {
 
     /// Only the client sees the host drop and come back (a network blip on its side). The host keeps sending on
     /// its link; the client must keep accepting it, and its new hello must reach the host.
-    func testOneSidedBlipSeenByTheClientKeepsBothDirectionsFlowing() throws {
+    func testOneSidedBlipSeenByTheClientKeepsBothDirectionsFlowing() async throws {
         let call = InMemorySharePlayCall()
         let hostChannel = call.addParticipant()
         let host = SharePlayTransport(channel: hostChannel, role: .host, displayName: "Ava", hostToken: token, hostName: "Ava")
@@ -239,7 +239,7 @@ final class SharePlayTransportTests: XCTestCase {
 
     /// Only the host sees the client drop and come back. The host forgets the peer, so the client has to relink
     /// (and say hello again) even though its own participant list never changed.
-    func testOneSidedBlipSeenByTheHostRelinksTheClient() throws {
+    func testOneSidedBlipSeenByTheHostRelinksTheClient() async throws {
         let call = InMemorySharePlayCall()
         let hostChannel = call.addParticipant()
         let host = SharePlayTransport(channel: hostChannel, role: .host, displayName: "Ava", hostToken: token, hostName: "Ava")
@@ -273,7 +273,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertEqual(hostGot, [Data([1]), Data([2])])
     }
 
-    func testUnreliableLimitRecoversAfterARunOfSuccessfulSends() throws {
+    func testUnreliableLimitRecoversAfterARunOfSuccessfulSends() async throws {
         let call = InMemorySharePlayCall()
         let host = makeHost(call); host.start()
         let ben = makeClient(call, name: "Ben"); ben.start()
@@ -288,7 +288,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertEqual(host.unreliableLimit, SharePlayService.defaultUnreliableLimit)
     }
 
-    func testHostStopEndsSharePlayForEveryone() {
+    func testHostStopEndsSharePlayForEveryone() async {
         let call = InMemorySharePlayCall()
         let hostChannel = call.addParticipant()
         let host = SharePlayTransport(channel: hostChannel, role: .host, displayName: "Ava", hostToken: token, hostName: "Ava")
@@ -308,7 +308,7 @@ final class SharePlayTransportTests: XCTestCase {
         XCTAssertThrowsError(try ben.send(Data(), to: [host.localPeer], mode: .reliable))
     }
 
-    func testSendErrorsAndUnreliableSizing() throws {
+    func testSendErrorsAndUnreliableSizing() async throws {
         let call = InMemorySharePlayCall()
         let host = makeHost(call)
         XCTAssertThrowsError(try host.send(Data(), to: [], mode: .reliable)) { XCTAssertEqual($0 as? TransportError, .notStarted) }
@@ -339,7 +339,7 @@ final class SharePlayTransportTests: XCTestCase {
 
     // MARK: Sessions over SharePlay
 
-    func testWholeMatchOverSharePlay() throws {
+    func testWholeMatchOverSharePlay() async throws {
         let call = InMemorySharePlayCall()
         let ava = player("Ava"), ben = player("Ben"), cleo = player("Cleo")
         let host = HostSession(transport: makeHost(call), me: ava, sessionName: "Ava's game", games: allTestGames)
@@ -385,7 +385,7 @@ final class SharePlayTransportTests: XCTestCase {
         host.leave()
     }
 
-    func testClientLeavingFreesTheSeatAndTheCallEndingStopsEveryone() {
+    func testClientLeavingFreesTheSeatAndTheCallEndingStopsEveryone() async {
         let call = InMemorySharePlayCall()
         let ava = player("Ava"), ben = player("Ben")
         let host = HostSession(transport: makeHost(call), me: ava, sessionName: "T", games: allTestGames)

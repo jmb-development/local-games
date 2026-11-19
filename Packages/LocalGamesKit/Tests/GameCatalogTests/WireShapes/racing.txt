@@ -1,0 +1,45 @@
+# Wire shape of Racing, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.input.seq:num
+action.input.steer:num
+action.input.throttle:num
+action.input.uses:num
+private.ack:num
+private.place:num
+private.uses:num
+public.bx:num
+public.c[].a:num
+public.c[].b:num
+public.c[].h:num
+public.c[].i:str
+public.c[].it:num
+public.c[].kb:num
+public.c[].kx:num
+public.c[].ky:num
+public.c[].l:num
+public.c[].ln:num
+public.c[].p:num
+public.c[].r:num
+public.c[].s:num
+public.c[].wb:num
+public.c[].x:num
+public.c[].y:num
+public.cd:num
+public.cs.d[]:num
+public.cs.f[]:num
+public.cs.i:num
+public.cs.k:num
+public.cs.m.df:num
+public.cs.m.hw:num
+public.cs.m.id:num
+public.cs.m.nm:str
+public.cs.m.pc:num
+public.cs.m.sy:str
+public.cs.m.th[]:num
+public.cs.n:num
+public.n:num
+public.ph:str
+public.rt:num
+public.t:num
+public.tr:num

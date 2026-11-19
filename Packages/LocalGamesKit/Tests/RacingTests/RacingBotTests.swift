@@ -302,7 +302,7 @@ private final class RNGBox: @unchecked Sendable {
 /// The app's path: an offline `HostSession.vsComputer` race, the human's phone driven by the test.
 @MainActor
 final class RacingBotSessionTests: XCTestCase {
-    func testVsComputerRaceRunsThroughTheHostSession() throws {
+    func testVsComputerRaceRunsThroughTheHostSession() async throws {
         let me = PlayerInfo(id: PlayerID("me"), name: "Me", avatar: "car.fill", colorIndex: 0)
         let host = try XCTUnwrap(HostSession.vsComputer(me: me, game: AnyGame(Racing.self), opponents: 2, skill: .hard))
         let clock = ManualBotClock()

@@ -83,7 +83,7 @@ final class CheatLearningTests: XCTestCase {
 
     /// Bots that know a person always bluffs (and never calls) call them far more, and bluff more boldly against
     /// them, than bots that don't learn: the person's claims get caught more often and they place worse.
-    @MainActor func testLearningBotsExploitAnAlwaysBluffingPerson() throws {
+    @MainActor func testLearningBotsExploitAnAlwaysBluffingPerson() async throws {
         func table(seed: UInt64, learning: Bool, known: CheatHabits?, counter: Counter)
             -> (arena: BotArena<Cheat>, person: PlayerID) {
             var players = [PlayerInfo].sample(4)

@@ -46,11 +46,44 @@ public final class AppModel {
     public var filter = CatalogFilter()
     /// Whether experimental games (Home's Labs section) are listed and hostable. Off by default; saved in
     /// `preferences` when the model has one.
+    /// Always off where `labsAvailable` is false (App Store builds).
     public var showsExperimentalGames: Bool {
-        didSet { preferences?.set(showsExperimentalGames, forKey: Self.experimentalGamesKey) }
+        didSet {
+            if showsExperimentalGames && !labsAvailable { showsExperimentalGames = false; return }
+            preferences?.set(showsExperimentalGames, forKey: Self.experimentalGamesKey)
+        }
     }
+    /// Whether Labs (experimental games) and the switch for it exist at all: debug builds and `--labs` TestFlight
+    /// builds only, so an App Store build can't host or browse a Labs game. It can still join one a TestFlight friend hosts.
+    public let labsAvailable: Bool
     /// The `UserDefaults` key for `showsExperimentalGames`.
     public static let experimentalGamesKey = "LocalGames.showExperimentalGames"
+    /// Testing aid: made-up lag on nearby (radio) games, to feel a FaceTime game with everyone in one room. Every
+    /// phone in the game should have it on. Never applies to SharePlay; saved in `preferences`. Always off where
+    /// `labsAvailable` is false, and only applied while `showsExperimentalGames` is on (where its picker shows).
+    public var simulatedLag: SimulatedLag {
+        didSet {
+            if simulatedLag != .off && !labsAvailable { simulatedLag = .off; return }
+            preferences?.set(simulatedLag.rawValue, forKey: Self.simulatedLagKey)
+        }
+    }
+    /// The lag nearby games actually get now: `simulatedLag`, unless Labs is off or hidden.
+    public var activeSimulatedLag: SimulatedLag {
+        labsAvailable && showsExperimentalGames ? simulatedLag : .off
+    }
+    /// The `UserDefaults` key for `simulatedLag`.
+    public static let simulatedLagKey = "LocalGames.simulatedLag"
+    /// True in a debug build, or a Release build made with the `KTG_LABS` flag (`scripts/testflight.sh --labs`):
+    /// these get Labs and testing aids like `simulatedLag`. A plain Release build (the one for the App Store) is
+    /// false. A compile-time flag, not a runtime check, because App Review runs builds in the same sandbox as
+    /// TestFlight and a runtime check would show them Labs.
+    public nonisolated static let isTestBuild: Bool = {
+        #if DEBUG || KTG_LABS
+        return true
+        #else
+        return false
+        #endif
+    }()
     /// Everyone seen in the current session (lobby and match rosters), so standings can name players who left.
     public private(set) var knownPlayers: [PlayerID: PlayerInfo] = [:]
     /// What the last finished vs-computer match did to the player's level and record (results screen).
@@ -72,15 +105,20 @@ public final class AppModel {
     ///   MultipeerConnectivity exists, otherwise a private in-memory transport.
     /// - Parameter computerRecords: where vs-computer levels and records live; in memory unless given (the app
     ///   passes a `UserDefaultsComputerRecordStore`).
+    /// - Parameter labsAvailable: whether Labs exists in this build (`isTestBuild` unless given).
     /// - Parameter learnedHabits: where what computer players learned about the player lives; by default next to
     ///   `computerRecords` (the same `UserDefaults` when that is a `UserDefaultsComputerRecordStore`, else memory).
     public init(games: [AnyGame], store: any ProfileStore, computerRecords: (any ComputerRecordStore)? = nil,
                 learnedHabits: (any PlayerHabitStore)? = nil, hostTransport: HostTransportFactory? = nil,
-                preferences: UserDefaults? = nil) {
+                preferences: UserDefaults? = nil, labsAvailable: Bool = AppModel.isTestBuild) {
         self.games = games
         self.store = store
         self.preferences = preferences
-        self.showsExperimentalGames = preferences?.bool(forKey: Self.experimentalGamesKey) ?? false
+        self.labsAvailable = labsAvailable
+        self.showsExperimentalGames = labsAvailable && (preferences?.bool(forKey: Self.experimentalGamesKey) ?? false)
+        self.simulatedLag = labsAvailable
+            ? preferences?.string(forKey: Self.simulatedLagKey).flatMap(SimulatedLag.init(rawValue:)) ?? .off
+            : .off
         self.computerRecords = computerRecords ?? InMemoryComputerRecordStore()
         if let learnedHabits {
             habitStore = learnedHabits
@@ -147,7 +185,7 @@ public final class AppModel {
     public func host(sessionName: String, gameID: String? = nil) -> HostSession {
         let name = PlayerProfile.sanitizedText(sessionName, maxLength: Self.maxSessionNameLength)
             ?? profile.defaultSessionName
-        let transport = makeHostTransport(profile.name, name)
+        let transport = withSimulatedLag(makeHostTransport(profile.name, name))
         let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames)
         if let gameID { session.selectGame(gameID) }
         learnHabits(in: session)
@@ -316,9 +354,15 @@ public final class AppModel {
     /// Joins the host at `host` over an already-connected (or connecting) `transport` and shows the lobby.
     @discardableResult
     public func join(transport: any Transport, host: PeerID) -> ClientSession {
-        let session = ClientSession(transport: transport, me: me, games: games, host: host)
+        let session = ClientSession(transport: withSimulatedLag(transport), me: me, games: games, host: host)
         present(session)
         return session
+    }
+
+    /// `transport`, behind the simulated lag when it is on (`activeSimulatedLag`).
+    private func withSimulatedLag(_ transport: any Transport) -> any Transport {
+        guard let settings = activeSimulatedLag.settings else { return transport }
+        return LaggedTransport(wrapping: transport, settings: settings)
     }
 
     // MARK: - SharePlay (FaceTime)
@@ -450,10 +494,11 @@ public enum LobbyText {
 
     /// What a client sees while the host decides: "Waiting for Ava to pick a game…" or
     /// "Waiting for Ava to start Tic-Tac-Toe…".
-    public static func clientWaiting(_ lobby: LobbyState, game: GameInfo?) -> String {
+    public static func clientWaiting(_ lobby: LobbyState, game: GameInfo?, me: PlayerID? = nil) -> String {
         let host = lobby.host?.name ?? "the host"
         guard let game else { return "Waiting for \(host) to pick a game…" }
         if lobby.isGameInProgress { return "A round of \(game.title) is on. You'll join the next one." }
+        if let me, let gap = lobby.versionGap(for: game.id) { return gap.message(gameTitle: game.title, viewer: me) }
         return "Waiting for \(host) to start \(game.title)…"
     }
 }

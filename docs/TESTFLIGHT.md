@@ -169,3 +169,10 @@ takes 5-30 minutes. If the script stops instead, find its message here:
 | `archive failed` (signing, profiles, certificates) | Check the team in step 1 and the key's role in step 3; if it is App Manager, try an Admin key. |
 | `export failed` with `No suitable application records` | The app record from step 2 is missing, or uses a different bundle id. |
 | `altool upload failed` | Read the log path it prints; retry without `--altool`, or the other way round. |
+
+## Labs builds vs the build for App Review
+
+Labs (the experimental games, the Show experimental games switch and Fake FaceTime lag) is compiled in only with
+`--labs`: `scripts/testflight.sh --labs` for builds just for testers. The build you submit to App Review must be
+uploaded **without** `--labs`, so the reviewer and App Store users never see Labs. The script says which kind it
+is making before it archives. See [RELEASE_TESTING.md](RELEASE_TESTING.md) for what to test before submitting.

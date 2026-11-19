@@ -347,6 +347,11 @@ public final class RaceClient {
     /// The camera heading spring's angular velocity (rad/s).
     private var cameraTurnRate: Double = 0
     private var lastFrame: Double?
+    /// Which side my kart is drawn touching each rival from (see `clearOfOthers`).
+    private var contactSides: [PlayerID: ContactSide] = [:]
+    /// How far my kart is drawn from its prediction right now (see `easedContactPush`).
+    private var contactPush = Vec2.zero
+    private var lastContactFrame: Double?
     private var renderClock = RenderClock()
     private var lastDisplayTime: Double?
     private var lastAck = 0
@@ -504,6 +509,69 @@ public final class RaceClient {
         return frame(at: renderClock.time(wall: wall, frameDelta: delta))
     }
 
+    /// The side of a rival my kart is drawn touching it from, and whether that is now held for the whole contact.
+    struct ContactSide: Equatable {
+        var normal: Vec2
+        var held = false
+    }
+
+    /// Where to draw my kart so it never sits inside another one on my screen. My kart is predicted (where it is
+    /// now) and the others are shown a moment in the past, and the host only settles a bump a round trip later,
+    /// so without this my kart visibly drives into or through a rival and is then knocked back out of it. Drawing
+    /// it pushed out of whatever it overlaps (by exactly the overlap, so it slides along the other kart and lets go
+    /// smoothly) makes contact look solid at once; the host's real knock follows as a correction. Drawing only:
+    /// the prediction itself is untouched. Karts in the air, finished karts and ones that left don't collide.
+    ///
+    /// `sides` remembers which side of each rival my kart touched it from. In a shallow contact on that side it
+    /// slides round the rival's edge; once a prediction runs deeper (inside 0.6 of the reach) the side is held for
+    /// the rest of the contact, so a kart driving through a rival stays drawn on the side it hit from, never
+    /// creeping round or flipping to the far side, until the host's knock arrives.
+    static func clearOfOthers(_ mine: Racing.CarView, in cars: [Racing.CarView],
+                              sides: inout [PlayerID: ContactSide]) -> Vec2 {
+        let p = mine.position
+        guard mine.finishTime == nil, (mine.airLift ?? 0) <= 0, (mine.air ?? 0) == 0 else {
+            sides = [:]
+            return p
+        }
+        let reach = 2 * RacePhysics.carRadius
+        var push = Vec2.zero
+        var touching = Set<PlayerID>()
+        for other in cars where other.id != mine.id && other.finishTime == nil && (other.air ?? 0) == 0 {
+            let away = p - other.position
+            let d = away.length
+            guard d < reach, d.isFinite else { continue }
+            touching.insert(other.id)
+            var contact: ContactSide
+            if var known = sides[other.id] {
+                if d < reach * 0.6 || known.held || away.dot(known.normal) <= 0 {
+                    known.held = true
+                } else {
+                    known.normal = away * (1 / d)
+                }
+                contact = known
+            } else if d > 1e-6 {
+                contact = ContactSide(normal: away * (1 / d), held: d < reach * 0.6)
+            } else {
+                contact = ContactSide(normal: Vec2(angle: mine.heading + .pi), held: true)
+            }
+            sides[other.id] = contact
+            let side = contact.normal
+            let depth = reach - away.dot(side)
+            if depth > 0 { push += side * min(depth, 2 * reach) }
+        }
+        for id in sides.keys where !touching.contains(id) { sides[id] = nil }
+        return p + push
+    }
+
+    /// The push to draw my kart with this frame: a bigger one (a new or deeper contact) at once, a smaller one (a
+    /// contact letting go, above all a prediction that ran through a rival and out of the far side) eased in over
+    /// about a tenth of a second, so the kart never jumps when a contact ends.
+    static func easedContactPush(_ target: Vec2, from previous: Vec2, dt: Double) -> Vec2 {
+        guard target.length < previous.length else { return target }
+        let keep = exp(-12 * dt)
+        return target + (previous - target) * keep
+    }
+
     /// The frame to draw at local time `time`.
     public func frame(at time: Double) -> RaceFrame? {
         guard let latest = buffer.latestSnapshot, let track, let circuit, let course else { return nil }
@@ -521,6 +589,17 @@ public final class RaceClient {
                     // Sparks and flames follow my thumb at once, not a round trip later.
                     view.cars[idx].kart = predictor.kart
                     view.cars[idx].airLift = predictor.airHeight(at: time)
+                    let predicted = view.cars[idx].position
+                    let clear = Self.clearOfOthers(view.cars[idx], in: view.cars, sides: &contactSides)
+                    let gap = time - (lastContactFrame ?? time)
+                    lastContactFrame = time
+                    // Not drawn for a while (a pause, the app in the background): nothing to ease out of.
+                    if gap > 0.25 || gap < 0 { contactPush = .zero }
+                    let dt = min(max(gap, 0), 0.1)
+                    contactPush = Self.easedContactPush(clear - predicted, from: contactPush, dt: dt)
+                    let drawn = predicted + contactPush
+                    view.cars[idx].x = drawn.x
+                    view.cars[idx].y = drawn.y
                 }
             }
             focus = view.cars[idx]

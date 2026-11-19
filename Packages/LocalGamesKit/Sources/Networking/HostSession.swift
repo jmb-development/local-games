@@ -105,7 +105,8 @@ public final class HostSession: PlaySession {
         self.transport = transport
         self.lobby = LobbyState(sessionName: sessionName, hostID: host.id, players: [host],
                                 selectedGameID: games.count == 1 ? games[0].id : nil,
-                                maxPlayers: min(max(1, maxPlayers), PlayerPalette.count))
+                                maxPlayers: min(max(1, maxPlayers), PlayerPalette.count),
+                                gameVersions: [host.id.rawValue: GameVersions.of(games)])
         transport.onEvent = { [weak self] event in self?.handle(event) }
         transport.start()
     }
@@ -136,6 +137,9 @@ public final class HostSession: PlaySession {
         }
         if !game.supportsBots, lobby.players.contains(where: \.isBot) {
             return "\(info.title) needs real people. Remove the computer players to start."
+        }
+        if let gap = lobby.versionGap(for: game.id) {
+            return gap.message(gameTitle: info.title, viewer: me.id)
         }
         return nil
     }
@@ -338,7 +342,7 @@ public final class HostSession: PlaySession {
             return
         }
         switch message {
-        case let .hello(info): admit(info, from: peer)
+        case let .hello(info, games): admit(info, games: games, from: peer)
         case let .action(data, seq): receiveAction(data, seq: seq, from: peer)
         case let .ping(nonce): send(.pong(nonce), to: [peer])
         case let .pong(nonce):
@@ -354,7 +358,8 @@ public final class HostSession: PlaySession {
         }
     }
 
-    private func admit(_ requested: PlayerInfo, from peer: PeerID) {
+    /// `games` is the joiner's game wire versions (`GameVersions.of`), recorded in the lobby once they are let in.
+    private func admit(_ requested: PlayerInfo, games: [String: Int], from peer: PeerID) {
         var info = requested
         info.name = String(info.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(24))
         if info.name.isEmpty { info.name = "Player" }
@@ -368,6 +373,8 @@ public final class HostSession: PlaySession {
                 lobby.players[i].avatar = info.avatar
                 lobby.players[i].look = info.look
             }
+            // A re-hello that lists no games (only a hand-made one could) keeps what the phone said before.
+            if !games.isEmpty { lobby.gameVersions[existing.rawValue] = games }
             send(.welcome(lobby), to: [peer])
             publishLobby(except: peer)
             return
@@ -377,6 +384,7 @@ public final class HostSession: PlaySession {
             return
         }
         if awayPlayers.contains(info.id) {
+            lobby.gameVersions[info.id.rawValue] = games
             rejoin(info, from: peer)
             return
         }
@@ -389,6 +397,7 @@ public final class HostSession: PlaySession {
             // is a reconnect, so they keep their seat.
             forget(peer: old)
             if reconnectGrace > 0, let m = match, !m.isFinished, m.active.contains(info.id) {
+                lobby.gameVersions[info.id.rawValue] = games
                 rejoin(info, from: peer)
                 return
             }
@@ -400,6 +409,7 @@ public final class HostSession: PlaySession {
         }
         info.colorIndex = lobby.freeColorIndex(preferred: info.colorIndex)
         lobby.players.append(info)
+        lobby.gameVersions[info.id.rawValue] = games
         playerOfPeer[peer] = info.id
         peerOfPlayer[info.id] = peer
         lastActionSeq[peer] = nil

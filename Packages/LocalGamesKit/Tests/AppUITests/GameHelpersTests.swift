@@ -76,25 +76,23 @@ final class GameHelpersTests: XCTestCase {
     }
 
     func testCatalogAccentsAreExplicitDistinctFromNeighborsAndNeverYellow() {
-        // Home's order (GameCatalog.all). AppUI tests can't import the catalog, so the ids are listed here.
-        let order = ["crazy-eights", "cheat", "hold-em", "werewolf", "party-board", "sketch", "minefield",
-                     "who-said-it", "racing", "bumper", "splat-pack", "reflex", "memory-match", "chess", "tic-tac-toe",
-                     "baseball", "football"]
+        // Home's grid, section by section: each section is its own grid, so only neighbors within one count.
         func info(_ id: String) -> GameInfo {
             GameInfo(id: id, title: id, tagline: "", rules: "", symbol: "star", categories: [.party],
                      minPlayers: 1, maxPlayers: 4, minimumAge: 4, estimatedMinutes: 2)
         }
-        let colors = order.map { info($0).accentIndex }
-        XCTAssertEqual(Set(order), Set(GameInfo.accentIndices.keys))
-        XCTAssertFalse(colors.contains(3), "no game is yellow")
+        let all = HomeSection.allCases.flatMap(\.gameIDs)
+        XCTAssertEqual(Set(all), Set(GameInfo.accentIndices.keys))
+        XCTAssertFalse(all.map { info($0).accentIndex }.contains(3), "no game is yellow")
         XCTAssertEqual(info("racing").accentIndex, 0)
         XCTAssertEqual(info("hold-em").accentIndex, 2)
-        for i in order.indices {
-            if i + 1 < order.count { XCTAssertNotEqual(colors[i], colors[i + 1], "\(order[i]) / \(order[i + 1]) in one column") }
-            if i % 2 == 0, i + 1 < order.count {
-                XCTAssertNotEqual(colors[i], colors[i + 1], "\(order[i]) beside \(order[i + 1])")
+        for section in HomeSection.allCases {
+            let order = section.gameIDs
+            let colors = order.map { info($0).accentIndex }
+            for i in order.indices {
+                if i + 1 < order.count { XCTAssertNotEqual(colors[i], colors[i + 1], "\(order[i]) / \(order[i + 1]) in one column") }
+                if i + 2 < order.count { XCTAssertNotEqual(colors[i], colors[i + 2], "\(order[i]) above \(order[i + 2])") }
             }
-            if i + 2 < order.count { XCTAssertNotEqual(colors[i], colors[i + 2], "\(order[i]) above \(order[i + 2])") }
         }
         // Unknown ids fall back to a stable, non-yellow hash.
         for id in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"] {

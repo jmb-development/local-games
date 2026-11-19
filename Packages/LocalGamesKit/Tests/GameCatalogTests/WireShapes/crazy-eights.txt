@@ -1,0 +1,21 @@
+# Wire shape of Crazy Eights, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.play._0:str
+private.canDraw:num
+private.canPass:num
+private.hand[]:str
+private.hasDrawnThisTurn:num
+private.playable[]:str
+public.cardCounts[]:num
+public.currentPlayer:str
+public.currentPlayerHasDrawn:num
+public.currentSuit:str
+public.discardCount:num
+public.drawPileCount:num
+public.isOver:num
+public.lastActor:str
+public.lastEvent:str
+public.moveNumber:num
+public.seats[]:str
+public.topCard:str
