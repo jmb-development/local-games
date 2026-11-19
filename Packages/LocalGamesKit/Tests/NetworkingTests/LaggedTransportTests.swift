@@ -19,15 +19,15 @@ final class LaggedTransportTests: XCTestCase {
         XCTAssertEqual(lagged.heldBack, 0)
     }
 
-    func testRefusesAMissingPeerAndFlushesOnGoodbye() throws {
+    func testRefusesAMissingPeerAndFlushesOnGoodbye() async throws {
         let network = InMemoryNetwork()
-        let a = network.addPeer(named: "a"), b = network.addPeer(named: "b"), c = network.addPeer(named: "c")
+        let a = network.addPeer(named: "a"), b = network.addPeer(named: "b")
         network.connect(a, to: b)
-        a.start(); b.start(); c.start()
+        a.start(); b.start()
         var got = 0
         b.onEvent = { if case .message = $0 { got += 1 } }
         let lagged = LaggedTransport(wrapping: a, settings: SimulatedLag.rough.settings!)
-        XCTAssertThrowsError(try lagged.send(Data("x".utf8), to: [c.localPeer], mode: .reliable))
+        XCTAssertThrowsError(try lagged.send(Data("x".utf8), to: [PeerID("nobody")], mode: .reliable))
         try lagged.send(Data("bye".utf8), to: [b.localPeer], mode: .reliable)
         XCTAssertEqual(got, 0)
         lagged.stopAfterFlushing()
