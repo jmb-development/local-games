@@ -237,17 +237,7 @@ public enum RacePhysics {
                 bonked = true
             }
         }
-        // Invisible wall at the far edge of the grass: push back and lose speed in proportion to how head-on it was;
-        // a knock that was carrying the kart outward bounces back off it.
-        let limit = track.halfWidth + grassWidth - carRadius
-        if proj.distance > limit {
-            let normal = (proj.point - next.position).normalized
-            next.position += normal * (proj.distance - limit)
-            let headOn = abs(next.forward.dot(normal))
-            next.speed *= 1 - 0.6 * headOn
-            let outward = k.push.dot(normal)
-            if outward < 0 { k.push -= normal * (1.6 * outward) }
-        }
+        wall(&next, &k, proj: proj, track: track)
 
         if k.boost > 0 { k.boost -= 1 }
         if k.rocket > 0 { k.rocket -= 1 }
@@ -343,6 +333,21 @@ public enum RacePhysics {
     static func swing(left: Int, total: Int, amplitude: Double, cycles: Double) -> Double {
         RaceKart.wobbleOffset(left: left - 1, total: total, amplitude: amplitude, cycles: cycles)
             - RaceKart.wobbleOffset(left: left, total: total, amplitude: amplitude, cycles: cycles)
+    }
+
+    /// The invisible wall at the far edge of the grass (`proj` is the kart's nearest centreline point): push back
+    /// and lose speed in proportion to how head-on it was; a knock that was carrying the kart outward bounces back
+    /// off it. Shared by the kart step and my phone's picture of a rival (`Rival.step`), which must never carry a
+    /// kart through it.
+    static func wall(_ next: inout CarState, _ k: inout KartState, proj: PathProjection, track: Track) {
+        let limit = track.halfWidth + grassWidth - carRadius
+        guard proj.distance > limit else { return }
+        let normal = (proj.point - next.position).normalized
+        next.position += normal * (proj.distance - limit)
+        let headOn = abs(next.forward.dot(normal))
+        next.speed *= 1 - 0.6 * headOn
+        let outward = k.push.dot(normal)
+        if outward < 0 { k.push -= normal * (1.6 * outward) }
     }
 
     /// Nearest centreline point, searching near `segment` when given (so close-together sections never swap).

@@ -253,28 +253,34 @@ final class RaceSmoothnessTests: XCTestCase {
         // Against the computer the host is this phone: next to no latency, a millisecond or two of timer jitter.
         let run = try Self.loopback(latency: 0.002, jitter: 0.002)
         XCTAssertGreaterThan(run.mine.count, 400)
-        let jerks = Self.steadyJerk(run.mine, run)
+        let jerks = Self.steadyJerk(run.mine, run), relative = Self.steadyJerk(run.relative, run)
         XCTAssertGreaterThan(jerks.count, 300, "most of the run is steady driving")
+        XCTAssertGreaterThan(relative.count, 300)
         // Before this fix: rms about 0.048 with spikes on every fourth frame, even with no jitter at all; now about
         // 0.023.
         XCTAssertLessThan(Self.rms(jerks), 0.03, "my kart (and so the whole world) moves smoothly")
-        XCTAssertLessThan(Self.rms(Self.steadyJerk(run.relative, run)), 0.05, "the rival moves smoothly beside me")
+        XCTAssertLessThan(Self.rms(relative), 0.05, "the rival moves smoothly beside me")
     }
 
     func testRacingOverACallDrawsMyKartSmoothly() throws {
         let run = try Self.loopback(latency: 0.06, jitter: 0.004)
         XCTAssertGreaterThan(run.mine.count, 400)
+        let jerks = Self.steadyJerk(run.mine, run), relative = Self.steadyJerk(run.relative, run)
+        XCTAssertGreaterThan(jerks.count, 300, "most of the run is steady driving")
+        XCTAssertGreaterThan(relative.count, 300)
         // Real corrections arrive over a call (the host saw my inputs a round trip late), so this sits higher than
         // against the computer; before this fix it was about 0.046 with less jitter than this.
-        XCTAssertLessThan(Self.rms(Self.steadyJerk(run.mine, run)), 0.04)
-        XCTAssertLessThan(Self.rms(Self.steadyJerk(run.relative, run)), 0.06)
+        XCTAssertLessThan(Self.rms(jerks), 0.04)
+        XCTAssertLessThan(Self.rms(relative), 0.06)
     }
 
     func testSixtyHertzScreensToo() throws {
         let run = try Self.loopback(latency: 0.002, jitter: 0.002, refresh: 60)
         XCTAssertGreaterThan(run.mine.count, 200)
+        let jerks = Self.steadyJerk(run.mine, run)
+        XCTAssertGreaterThan(jerks.count, 150, "most of the run is steady driving")
         // Frames are twice as long, so the same smoothness scores 8x higher on this measure.
-        XCTAssertLessThan(Self.rms(Self.steadyJerk(run.mine, run)), 0.2)
+        XCTAssertLessThan(Self.rms(jerks), 0.2)
     }
 
     /// Prints the smoothness numbers (set `SMOOTH_REPORT` to see them).

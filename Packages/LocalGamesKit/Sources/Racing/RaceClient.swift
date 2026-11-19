@@ -303,6 +303,16 @@ public enum RaceHint: String, Sendable, Hashable {
     }
 }
 
+/// How far one rival is drawn toward my timeline: `weight` 0 as the snapshots show it, 1 where my prediction
+/// pictures it now (`shift`, `turn` and `speed` from the snapshots' picture, the last ones known), easing at `rate`.
+struct RivalBlend {
+    var weight = 0.0
+    var rate = 0.0
+    var shift = Vec2.zero
+    var turn = 0.0
+    var speed = 0.0
+}
+
 /// What to draw this frame.
 public struct RaceFrame {
     /// Snapshot to draw: other cars interpolated ~100 ms behind (those close to mine brought up to "now"), my car
@@ -353,9 +363,8 @@ public final class RaceClient {
     /// How far my kart is drawn from its prediction right now (see `easedContactPush`).
     private var contactPush = Vec2.zero
     private var lastContactFrame: Double?
-    /// How far each rival is drawn toward my timeline (0 as the snapshots show it, 1 where my prediction pictures
-    /// it now), and how fast that is changing (see `bringRivalsToMyTime`).
-    private var rivalBlend: [PlayerID: (weight: Double, rate: Double)] = [:]
+    /// How far each rival is drawn toward my timeline (see `bringRivalsToMyTime`).
+    private(set) var rivalBlend: [PlayerID: RivalBlend] = [:]
     private var lastBlendFrame: Double?
     private var renderClock = RenderClock()
     private var lastDisplayTime: Double?
@@ -403,7 +412,7 @@ public final class RaceClient {
             }
             predictor.reconcile(server: mine.carState, kart: mine.kart, at: time,
                                 course: course ?? RaceCourse(bare: track),
-                                others: view.cars.filter { $0.id != me }, tick: view.tick,
+                                others: view.cars, me: me, tick: view.tick,
                                 shielded: mine.isShielded, finished: mine.isFinished)
         } else {
             predictor.reset()
@@ -602,6 +611,10 @@ public final class RaceClient {
     /// a rival is drawn where my prediction pictures it now (`CarPredictor.rivalStates`); further off it is drawn
     /// as before (smooth, and in step with the corks and marbles around it). Each rival eases between the two as
     /// it comes near or drops away, so it never hops.
+    ///
+    /// When my phone has no picture of a rival now (its snapshots stopped coming for longer than `Rival.drawAge`,
+    /// or the prediction restarted), it eases back to the snapshots along the last shift it was drawn with, and
+    /// eases forward again once there is a picture: it never jumps either way.
     private func bringRivalsToMyTime(_ cars: inout [Racing.CarView], mine: Vec2, at time: Double) {
         let dt = min(max(time - (lastBlendFrame ?? time), 0), 0.1)
         lastBlendFrame = time
@@ -609,22 +622,26 @@ public final class RaceClient {
         var seen = Set<PlayerID>()
         for i in cars.indices where cars[i].id != me {
             let id = cars[i].id
-            guard let now = present[id] else { continue }
             seen.insert(id)
-            let d = now.position.distance(to: mine)
-            let x = min(max((d - Self.nearRival) / (Self.farRival - Self.nearRival), 0), 1)
-            let target = 1 - Easing.smoothStep(x)
-            var blend = rivalBlend[id] ?? (weight: target, rate: 0)
+            var blend = rivalBlend[id] ?? RivalBlend()
+            var target = 0.0
+            if let now = present[id] {
+                let d = now.position.distance(to: mine)
+                let x = min(max((d - Self.nearRival) / (Self.farRival - Self.nearRival), 0), 1)
+                target = 1 - Easing.smoothStep(x)
+                blend.shift = now.position - cars[i].position
+                blend.turn = AngleMath.shortestDifference(from: cars[i].heading, to: now.heading)
+                blend.speed = now.speed - cars[i].speed
+            }
             blend.weight = min(max(SmoothFollow.smoothDamp(current: blend.weight, target: target, velocity: &blend.rate,
                                                            smoothTime: Self.rivalBlendTime, dt: dt), 0), 1)
             rivalBlend[id] = blend
             let w = blend.weight
             guard w > 1e-4 else { continue }
-            let p = cars[i].position.lerp(to: now.position, w)
-            cars[i].x = p.x
-            cars[i].y = p.y
-            cars[i].heading = AngleMath.lerpAngle(cars[i].heading, now.heading, w)
-            cars[i].speed = Easing.lerp(cars[i].speed, now.speed, w)
+            cars[i].x += blend.shift.x * w
+            cars[i].y += blend.shift.y * w
+            cars[i].heading = AngleMath.wrap(cars[i].heading + blend.turn * w)
+            cars[i].speed += blend.speed * w
         }
         for id in Array(rivalBlend.keys) where !seen.contains(id) { rivalBlend[id] = nil }
     }
@@ -636,6 +653,7 @@ public final class RaceClient {
         view.phase = latest.phase
         var focus: Racing.CarView?
         if let idx = view.cars.firstIndex(where: { $0.id == me }) {
+            var brought = false
             if predictor.isActive {
                 predictor.advance(to: time, course: course)
                 if let p = predictor.render(at: time) {
@@ -649,6 +667,7 @@ public final class RaceClient {
                     // Rivals near my kart drawn where my prediction meets them, so what touches on screen is what
                     // bumps.
                     bringRivalsToMyTime(&view.cars, mine: p.position, at: time)
+                    brought = true
                     let predicted = view.cars[idx].position
                     let clear = Self.clearOfOthers(view.cars[idx], in: view.cars, sides: &contactSides)
                     let gap = time - (lastContactFrame ?? time)
@@ -662,6 +681,8 @@ public final class RaceClient {
                     view.cars[idx].y = drawn.y
                 }
             }
+            // No prediction this frame (it restarted, or the race is over): rivals drawn on my timeline ease back.
+            if !brought { bringRivalsToMyTime(&view.cars, mine: view.cars[idx].position, at: time) }
             focus = view.cars[idx]
         } else {
             focus = view.cars.min { $0.place < $1.place }

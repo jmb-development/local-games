@@ -39,6 +39,100 @@ final class PredictedBumpTests: XCTestCase {
         XCTAssertEqual(rival.kart.push.distance(to: s.racers[1].kart.push), 0, accuracy: 1e-9)
     }
 
+    /// When the host meets my kart second (a rival with an earlier seat is A, my kart B), the prediction meets them
+    /// the same way round: the same result for my kart, even from exactly on top of each other, where only the
+    /// order says which way each kart is pushed.
+    func testMyKartAsTheHostsSecondKartIsBumpedTheHostsWay() {
+        for offset in [Vec2(-14, 6), .zero] {
+            var s = makeState(players: 2)
+            // On the snapshot's own grid, so "on top of each other" survives its rounding.
+            let base = Vec2(s.racers[1].car.position.x.rounded(), s.racers[1].car.position.y.rounded())
+            s.racers[1].car = CarState(position: base, heading: 0.3, speed: 150)
+            s.racers[0].car = CarState(position: base + offset, heading: -0.2, speed: 120)
+            s.racers[0].kart.push = Vec2(10, 4)
+            let view = Racing.publicView(s)
+            s.racers[0].car = view.cars[0].carState
+            s.racers[0].kart.push = view.cars[0].kart.push
+            var mine = s.racers[1].car, kart = s.racers[1].kart
+            // The order comes from the snapshot: the rival is listed before my kart.
+            var p = CarPredictor()
+            p.reconcile(server: mine, kart: kart, at: 1, course: RaceCourse(bare: RaceTracks.track(0)),
+                        others: view.cars, me: s.racers[1].id)
+            XCTAssertEqual(p.rivals.map(\.first), [true], "the rival is the host's A (and my kart isn't a rival)")
+            var rival = Rival(view.cars[0])!
+            rival.first = true
+            var effects: [GameEffect] = []
+            RaceSimulation.collide(&s, effects: &effects)
+            CarPredictor.bump(&mine, &kart, shielded: false, against: &rival)
+            let name = "offset \(offset)"
+            XCTAssertEqual(mine.position.distance(to: s.racers[1].car.position), 0, accuracy: 1e-9, name)
+            XCTAssertEqual(mine.speed, s.racers[1].car.speed, accuracy: 1e-9, name)
+            XCTAssertEqual(kart.push.distance(to: s.racers[1].kart.push), 0, accuracy: 1e-9, name)
+            XCTAssertEqual(rival.car.position.distance(to: s.racers[0].car.position), 0, accuracy: 1e-9, name)
+            XCTAssertNotEqual(kart.push, .zero, name)
+        }
+        // On top of each other my kart, as B, goes the host's way (+x), not the way it would go as A.
+        var s = makeState(players: 2)
+        let base = Vec2(s.racers[1].car.position.x.rounded(), s.racers[1].car.position.y.rounded())
+        s.racers[0].car = CarState(position: base, heading: 0, speed: 0)
+        s.racers[1].car = CarState(position: base, heading: 0, speed: 0)
+        var mine = s.racers[1].car, kart = s.racers[1].kart
+        var rival = Rival(Racing.publicView(s).cars[0])!
+        rival.first = true
+        CarPredictor.bump(&mine, &kart, shielded: false, against: &rival)
+        XCTAssertGreaterThan(mine.position.x, base.x)
+        XCTAssertGreaterThan(kart.push.x, 0)
+    }
+
+    /// A rival is never carried through the outer wall: one racing at the wall on the next stretch of road over,
+    /// across the grass from my kart, stops at the wall as on the host, and neither bumps my kart nor is drawn on
+    /// my side of it.
+    func testARivalOnTheOtherSideOfAWallIsNeverBumped() throws {
+        // Two long straights joined by hairpins, their walls (99 units out from each centreline) 34 units apart.
+        let halfWidth = 40.0, limit = halfWidth + RacePhysics.grassWidth - RacePhysics.carRadius
+        let gap = 2 * RacePhysics.carRadius + 12
+        let r = limit + gap / 2
+        var points: [Vec2] = stride(from: 0.0, through: 3000, by: 50).map { Vec2($0, 0) }
+        for i in 1..<20 {
+            let a = -Double.pi / 2 + Double.pi * Double(i) / 20
+            points.append(Vec2(3000 + cos(a) * r, r + sin(a) * r))
+        }
+        points += stride(from: 3000.0, through: 0, by: -50).map { Vec2($0, 2 * r) }
+        for i in 1..<20 {
+            let a = Double.pi / 2 + Double.pi * Double(i) / 20
+            points.append(Vec2(cos(a) * r, r + sin(a) * r))
+        }
+        let track = Track(points, halfWidth: halfWidth)
+        let course = RaceCourse(bare: track)
+        // The rival at its wall on the first straight, heading straight for the second; my kart parked just across
+        // the grass, inside its own wall.
+        var view = Racing.CarView(id: PlayerID("r"), x: 1500, y: limit - 0.5, heading: .pi / 2, speed: 200, lap: 0,
+                                  progress: 0, place: 1)
+        let mine = CarState(position: Vec2(1500, 2 * r - limit + 0.5), heading: 0, speed: 0)
+        // Over a slow call (a 0.3 s round trip) the rival is carried on 0.3 s.
+        var p = CarPredictor()
+        let seq = p.record(.none, at: 0)
+        p.acknowledge(seq, at: 0.3)
+        // Carried straight on regardless of the wall it would be right on top of my kart by then.
+        var free = Rival(view)!
+        var closest = Double.infinity
+        for _ in 0..<9 {
+            free.step(Racing.dt)
+            closest = min(closest, free.car.position.distance(to: mine.position))
+        }
+        XCTAssertLessThan(closest, 2 * RacePhysics.carRadius, "the setup would bump without the wall")
+        p.reconcile(server: mine, kart: .none, at: 1, course: course, others: [view])
+        XCTAssertEqual(p.kart.push, .zero, "no bump through the wall")
+        XCTAssertEqual(p.state!.position.distance(to: mine.position), 0, accuracy: 0.5)
+        for f in 0...30 {
+            let t = 1 + Double(f) / 120
+            p.advance(to: t, course: course)
+            let drawn = try XCTUnwrap(p.rivalStates(at: t)[PlayerID("r")])
+            XCTAssertLessThanOrEqual(drawn.position.y, limit + 1e-6, "drawn on its own side of the wall")
+        }
+        XCTAssertEqual(p.kart.push, .zero)
+    }
+
     /// A rival up in the air, a finished rival, and my own kart once it has finished, never bump (as on the host).
     func testFlyingAndFinishedKartsAreNotBumped() {
         let track = RaceTracks.track(0)
@@ -83,6 +177,9 @@ final class PredictedBumpTests: XCTestCase {
         /// Hold this steer from `steerAt` instead of steering for `aimLane` by what my screen shows.
         var fixedSteer: Double? = nil
         var predictsBumps = true
+        /// Snapshots the host sends from this many seconds after "GO", for `dropFor` seconds, never arrive.
+        var dropAfter: Double? = nil
+        var dropFor: Double = 0
     }
 
     struct Outcome {
@@ -102,6 +199,14 @@ final class PredictedBumpTests: XCTestCase {
         var drawnGapAtKnock: Double?
         /// Closest the two drawn karts came (centre to centre).
         var closestDrawn: Double = .infinity
+        /// How far the rival is drawn toward my timeline on each frame (`RaceClient.rivalBlend`), seconds after
+        /// "GO"; the most it moved the rival on any one frame by changing; and the rival's biggest frame-to-frame
+        /// change of motion as drawn (units per frame, per frame).
+        var weights: [(t: Double, weight: Double)] = []
+        var maxBlendStep: Double = 0
+        /// The furthest the rival was drawn from where the snapshots show it (what it used to jump back by).
+        var maxShift: Double = 0
+        var maxRivalJerk: Double = 0
     }
 
     /// A long, plain stretch of road (no pads or set pieces, gently curved at most): a seed and the centreline
@@ -170,6 +275,8 @@ final class PredictedBumpTests: XCTestCase {
         var out = Outcome()
         var lastPush = Vec2.zero
         var corrections: [(Double, Double)] = []
+        var lastBlend: RivalBlend?
+        var drawnRival: [Vec2] = []
         var rng: UInt64 = 7
         func noise() -> Double {
             rng = rng &* 6364136223846793005 &+ 1442695040888963407
@@ -202,7 +309,10 @@ final class PredictedBumpTests: XCTestCase {
                 lastPush = mine.kart.push
                 let arrives = nextTick + sc.latency + noise() * sc.jitter
                 let index = toClient.firstIndex { $0.at > arrives } ?? toClient.endIndex
-                toClient.insert((arrives, Racing.publicView(state), Racing.privateView(state, for: me)), at: index)
+                let dropped = go.flatMap { go in sc.dropAfter.map { nextTick >= go + $0 && nextTick < go + $0 + sc.dropFor } }
+                if dropped != true {
+                    toClient.insert((arrives, Racing.publicView(state), Racing.privateView(state, for: me)), at: index)
+                }
                 nextTick += Racing.dt
             }
             while let first = toClient.first, first.at <= t {
@@ -225,6 +335,19 @@ final class PredictedBumpTests: XCTestCase {
                   let mine = view.car(me), let other = view.car(rival) else { continue }
             let gap = mine.position.distance(to: other.position)
             out.closestDrawn = min(out.closestDrawn, gap)
+            let blend = client.rivalBlend[rival] ?? RivalBlend()
+            out.weights.append((t - go, blend.weight))
+            if let last = lastBlend {
+                out.maxBlendStep = max(out.maxBlendStep, abs(blend.weight - last.weight) * blend.shift.length)
+            }
+            out.maxShift = max(out.maxShift, blend.shift.length * blend.weight)
+            lastBlend = blend
+            drawnRival.append(other.position)
+            if drawnRival.count >= 3 {
+                let n = drawnRival.count
+                let jerk = (drawnRival[n - 1] - drawnRival[n - 2]) - (drawnRival[n - 2] - drawnRival[n - 3])
+                out.maxRivalJerk = max(out.maxRivalJerk, jerk.length)
+            }
             corrections.append((t, client.predictor.offset.length))
             if client.predictor.kart.push != .zero {
                 out.predictedKnockFrames += 1
@@ -294,6 +417,40 @@ final class PredictedBumpTests: XCTestCase {
             XCTAssertLessThan(gap, 2 * RacePhysics.carRadius + 4, "\(name): the rival is drawn where I hit it")
             XCTAssertGreaterThan(try XCTUnwrap(before.drawnGapAtKnock), 50)
             XCTAssertGreaterThan(now.closestDrawn, 2 * RacePhysics.carRadius - 1, name)
+        }
+    }
+
+    /// Snapshots stop coming for a moment on a slow call (a 300 ms round trip) while a rival drives right beside
+    /// me. A short gap (a snapshot or six) keeps the rival drawn on my timeline throughout (it used to jump back
+    /// the whole way, over 100 units, and forward again). A long one eases it back to where the snapshots show it
+    /// and, once they come again, forward again, over a quarter of a second or more each way. (When a long gap
+    /// ends, the snapshots themselves jump on to catch up, for every kart; that is `SnapshotBuffer`'s, not this.)
+    func testARivalNeverJumpsWhenSnapshotsStopAndStartAgain() throws {
+        let side = 2 * RacePhysics.carRadius + 10
+        for gap in [0.2, 1.2] {
+            var sc = Scenario(myLane: side, aimLane: side)
+            sc.latency = 0.15
+            sc.seconds = 4
+            sc.dropAfter = 1.5
+            sc.dropFor = gap
+            let o = try Self.run(sc)
+            let during = o.weights.filter { $0.t > 1.5 && $0.t < 1.5 + gap + 0.5 }.map(\.weight)
+            let lowest = try XCTUnwrap(during.min())
+            let end = try XCTUnwrap(o.weights.last?.weight)
+            print(String(format: "snapshot gap %.1f s: weight lowest %.2f, at the end %.2f; biggest step from the "
+                          + "blend %.2f units (it used to jump %.0f); biggest rival jerk %.2f units/frame²", gap, lowest, end,
+                          o.maxBlendStep, o.maxShift, o.maxRivalJerk))
+            XCTAssertEqual(o.hostContactSteps, 0)
+            // At most 1/30 of the way on any one frame (120 Hz).
+            XCTAssertLessThan(o.maxBlendStep, o.maxShift / 30, "gap \(gap): the rival eases between the two pictures")
+            XCTAssertGreaterThan(end, 0.95, "gap \(gap): back on my timeline")
+            if gap < 0.5 {
+                XCTAssertGreaterThan(lowest, 0.95, "a short gap doesn't send the rival back at all")
+                XCTAssertLessThan(o.maxBlendStep, 1, "and it drives on smoothly")
+                XCTAssertLessThan(o.maxRivalJerk, 2)
+            } else {
+                XCTAssertLessThan(lowest, 0.5, "a long gap eases it back to the snapshots")
+            }
         }
     }
 
