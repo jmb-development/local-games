@@ -342,9 +342,12 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
 - **Spoon Ball.** Bread-board infield with flour lines on a blue gingham cloth, toast bases, a plate for home, a
   cookie-cutter strike zone, a chocolate-bar wall, an oven mitt for the catcher. Wooden-spoon bat in `wood(.light)`,
   tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required torso band. Backdrop moves to `wall`.
-  The spoon is rigid, one size (about 1.5 pieces long), and never scaled: it lines up with the aim ring by the
-  batter's hands moving to the ring's height and a short step in, never by stretching (`SpoonBallSwing`).
-  Fielders (not pitcher or catcher) and runners stand in a thin team ring, team deep on a chalk edge.
+  The spoon is rigid, one size (about 1.6 pieces long), and never scaled: at contact it crosses the aim ring
+  wherever the rules allow it, by the batter's hands moving to the ring's height, a short step and a lean, and the
+  bowl turning flat for a low ring, never by stretching (`SpoonBallSwing`). A remote swing snaps to its ring.
+  Fielders (not pitcher or catcher) and runners stand in a thin team ring, team deep on a chalk edge, raised over
+  every flour and chalk line (`SpoonBallLayers`). The team deeps keep a clear lightness step (1.6:1); Basils
+  controls use a darker green (`TeamStyle.controlFill`) so their white labels reach 4.5:1.
 - **Table Kickabout.** Chopping-board pitch (`wood`, chalk lines) on gingham cloth (replaces cool #D6E3F7 table and
   #E6EDFA backdrop). Goals are kitchen sieves on their side: team-coloured rim and handle, see-through steel mesh net. Mint / Mustard figurines, mark-shaped
   ground markers. Goal: the sieve net billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,

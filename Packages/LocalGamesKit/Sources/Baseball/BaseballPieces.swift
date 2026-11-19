@@ -49,6 +49,11 @@ public enum SpoonBallPieces {
     public static let teamRingWidth: Float = 0.4
     public static let teamRingEdge: Float = 0.75
 
+    /// How high over the surface a piece stands on the team ring's chalk edge and its band: clear of every flat
+    /// layer drawn on the board and the cloth (`SpoonBallLayers`), so no line shows through a ring.
+    public static let teamRingEdgeLift: Float = 0.10
+    public static let teamRingBandLift: Float = 0.12
+
     /// The tallest piece and the widest foot (what the cameras are framed against).
     public static var tallest: Float { max(height(.saltShaker), height(.pepperMill)) }
     public static var widestFoot: Float { max(footRadius(.saltShaker), footRadius(.pepperMill)) }
@@ -108,4 +113,23 @@ public enum SpoonBallPieces {
         }
         return nil
     }
+}
+
+/// The flat layers drawn on the board and the cloth, as heights over the surface they lie on (the bread board's
+/// top or the placemat's): each line is a box `thickness` tall, centred at its lift. The team rings stand above
+/// all of them (`SpoonBallPieces.teamRingEdgeLift`), so two coplanar faces never fight over the same pixels.
+public enum SpoonBallLayers {
+    /// Every flour or tape line's thickness.
+    public static let thickness: Float = 0.04
+    /// The juice groove (centred on the board's top, so it is half sunk).
+    public static let groove: Float = 0
+    /// The flour lines on the board: the baselines, the batter's box, the foul lines across the board.
+    public static let flour: Float = 0.03
+    /// The foul-line tape on the cloth (its hem band) and the chalk stripe on it.
+    public static let hem: Float = 0.03
+    public static let stripe: Float = 0.05
+    /// The top of a layer at `lift`.
+    public static func top(_ lift: Float) -> Float { lift + thickness / 2 }
+    /// Every layer, lowest first.
+    public static let all: [Float] = [groove, flour, hem, stripe]
 }

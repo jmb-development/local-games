@@ -108,7 +108,7 @@ struct SpoonBallView: View {
     @ViewBuilder
     private func controls(_ view: Baseball.PublicView) -> some View {
         let myTeam = view.team(of: context.me) ?? 0
-        let tint = SpoonBallColors.style(myTeam).deep
+        let tint = SpoonBallColors.style(myTeam).control
         if client.isBatting && SpoonBallFraming.showsBattingHUD(view, me: context.me) {
             // Up through the call too, so the pad and the disc do not come and go between pitches.
             BattingControls(client: client, clock: clock, view: view, tint: tint, onPress: loadSwing,
@@ -256,8 +256,8 @@ enum SpoonBallColors {
     static func team(_ index: Int) -> Color { style(index).deep.color }
 }
 
-/// A team's mark (circle for Tomatoes, leaf for Basils) in its deep colour on a chalk disc ringed in its bright
-/// colour: the non-colour team cue next to every team name.
+/// A team's mark (circle for Tomatoes, leaf for Basils) in its control colour (`TeamStyle.control`, 4.5:1 on
+/// chalk) on a chalk disc ringed in its bright colour: the non-colour team cue next to every team name.
 struct TeamMark: View {
     let team: Int
     var size: CGFloat = 12
@@ -266,7 +266,7 @@ struct TeamMark: View {
         let style = SpoonBallColors.style(team)
         Image(systemName: style.markSymbol)
             .font(.system(size: size * 0.55, weight: .bold))
-            .foregroundStyle(style.deep.color)
+            .foregroundStyle(style.control.color)
             .frame(width: size, height: size)
             .background(KitchenPalette.chalk.color, in: .circle)
             .overlay { Circle().strokeBorder(style.bright.color, lineWidth: max(1.2, size * 0.1)) }

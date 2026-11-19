@@ -64,6 +64,7 @@ struct BaseballWorld3DView: View {
 @MainActor
 final class SpoonBallScene {
     typealias F = SpoonBallFraming
+    typealias Layer = SpoonBallLayers
 
     /// The SwiftUI backdrop behind the RealityView (the kitchen wall), so letterboxing never flashes.
     static let backdrop = KitchenPalette.wall.color
@@ -116,8 +117,8 @@ final class SpoonBallScene {
     private var batter = Piece(entity: Entity(), body: Entity(), look: -1)
 
     /// The spoon, pivoting at the batter's hands: one rigid piece (`SpoonBallLook.spoon`), only ever moved and
-    /// turned. `poseAim` is the ring the batter lines up with, eased toward the ring this phone knows so the hands
-    /// glide (not jump) when someone else's aim arrives with their swing.
+    /// turned. `poseAim` is the ring the batter lines up with: eased toward my own drag so the hands glide, and
+    /// snapped to the ring once a swing is under way (`SpoonBallSwing.easedAim`).
     private lazy var spoonPivot = Entity()
     private var poseAim: Vec2?
     /// The catcher's oven mitt.
@@ -268,14 +269,14 @@ final class SpoonBallScene {
         for side in [-1, 1] as [Float] {
             let angle = side * .pi / 4
             let mid = (boardEdge + fence) / 2, length = fence - boardEdge
-            add(.generateBox(width: 1.4, height: 0.04, depth: length), hem,
-                at: [sin(angle) * mid, placematTop + 0.03, -cos(angle) * mid], yaw: -angle)
-            add(.generateBox(width: 0.8, height: 0.04, depth: length), chalk,
-                at: [sin(angle) * mid, placematTop + 0.05, -cos(angle) * mid], yaw: -angle)
+            add(.generateBox(width: 1.4, height: Layer.thickness, depth: length), hem,
+                at: [sin(angle) * mid, placematTop + Layer.hem, -cos(angle) * mid], yaw: -angle)
+            add(.generateBox(width: 0.8, height: Layer.thickness, depth: length), chalk,
+                at: [sin(angle) * mid, placematTop + Layer.stripe, -cos(angle) * mid], yaw: -angle)
             // The same line in flour across the board, from the base to the board's edge.
             let run = (Float(Baseball.baseDistance) + boardEdge) / 2
-            add(.generateBox(width: 0.45, height: 0.04, depth: boardEdge - Float(Baseball.baseDistance)), chalk,
-                at: [sin(angle) * run, boardTop + 0.03, -cos(angle) * run], yaw: -angle)
+            add(.generateBox(width: 0.45, height: Layer.thickness, depth: boardEdge - Float(Baseball.baseDistance)), chalk,
+                at: [sin(angle) * run, boardTop + Layer.flour, -cos(angle) * run], yaw: -angle)
         }
 
         // The bread-board infield, turned to a diamond, grain running toward centre field.
@@ -288,8 +289,8 @@ final class SpoonBallScene {
         let g = F.grooveSide / 2
         for (w, d, x, z) in [(F.grooveSide + 0.5, Float(0.5), Float(0), -g), (F.grooveSide + 0.5, 0.5, 0, g),
                              (0.5, F.grooveSide - 0.5, -g, 0), (0.5, F.grooveSide - 0.5, g, 0)] as [(Float, Float, Float, Float)] {
-            let bar = KitchenProps.model(.generateBox(width: w, height: 0.04, depth: d), grooveMaterial, name: "groove")
-            bar.position = [x, 0, z]
+            let bar = KitchenProps.model(.generateBox(width: w, height: Layer.thickness, depth: d), grooveMaterial, name: "groove")
+            bar.position = [x, Layer.groove, z]
             groove.addChild(bar)
         }
         add(groove, at: boardCentre + [0, boardTop, 0], yaw: .pi / 4)
@@ -297,14 +298,14 @@ final class SpoonBallScene {
         for base in 0..<4 {
             let a = F.world(Baseball.basePosition(base), height: 0), b = F.world(Baseball.basePosition((base + 1) % 4), height: 0)
             let mid = (a + b) / 2, d = b - a
-            add(.generateBox(width: 0.45, height: 0.04, depth: simd_length(d)), chalk,
-                at: [mid.x, boardTop + 0.03, mid.z], yaw: atan2(d.x, d.z))
+            add(.generateBox(width: 0.45, height: Layer.thickness, depth: simd_length(d)), chalk,
+                at: [mid.x, boardTop + Layer.flour, mid.z], yaw: atan2(d.x, d.z))
         }
         // The batter's box: a flour outline round where the batter stands.
         let box = F.batterSpot, half = F.boxHalf
         for (w, d, dx, dz) in [(2 * half.x + 0.3, Float(0.3), Float(0), -half.y), (2 * half.x + 0.3, 0.3, 0, half.y),
                                (0.3, 2 * half.y, -half.x, 0), (0.3, 2 * half.y, half.x, 0)] as [(Float, Float, Float, Float)] {
-            add(.generateBox(width: w, height: 0.04, depth: d), chalk, at: [box.x + dx, boardTop + 0.03, box.z + dz])
+            add(.generateBox(width: w, height: Layer.thickness, depth: d), chalk, at: [box.x + dx, boardTop + Layer.flour, box.z + dz])
         }
 
         // Toast for bases (square to the baselines) and a plate for home, as wide as the zone that stands on it.
@@ -861,12 +862,6 @@ final class SpoonBallScene {
             poseAim = nil
             return
         }
-        // The ring this phone knows (the middle of the zone when it doesn't know the aim yet), eased: about 90 %
-        // of the way in a tenth of a second, so my own drag still feels attached and a late aim glides in.
-        let target = spoonAim(client: client, view: view, now: now)?.aim ?? .zero
-        var aim = poseAim ?? target
-        aim = aim.lerp(to: target, 1 - exp(-max(delta, 0) * 24))
-        poseAim = aim
         // The batter's mark token is never shown: a loose disc on the board beside the box read as a stray
         // control in every shot (seen on a phone in the batting and the pitching shots), and the turn strip
         // already says whose swing it is.
@@ -890,13 +885,22 @@ final class SpoonBallScene {
                 load = max(load, 0.45 + 0.55 * Float(power))
             }
         }
+        // The ring this phone knows (the middle of the zone when it doesn't know the aim yet): eased while I drag
+        // (about 90 % of the way in a tenth of a second), but snapped once the swing is under way, since someone
+        // else's aim arrives with their swing, a few milliseconds before the spoon meets it.
+        let target = spoonAim(client: client, view: view, now: now)?.aim ?? .zero
+        let aim = SpoonBallSwing.easedAim(poseAim, toward: target, delta: delta, swung: progress != nil)
+        poseAim = aim
         let pose = SpoonBallSwing.pose(aim: aim, kind: SpoonBallPieces.kind(team: view.battingTeam), load: load,
                                        progress: progress)
         if simd_distance(batter.entity.position, pose.feet) > 0.0005 { batter.entity.position = pose.feet }
         batter.entity.orientation = simd_quatf(angle: F.batterTurn, axis: [0, 1, 0])
-        batter.body.orientation = simd_quatf(angle: -pose.lean, axis: [0, 0, 1])
+        // Leaning about the world's z (in the piece's turned frame), so the body and the hands go straight in.
+        batter.body.orientation = simd_quatf(angle: -pose.lean, axis: SpoonBallSwing.leanAxis)
         if simd_distance(spoonPivot.position, pose.hands) > 0.0001 { spoonPivot.position = pose.hands }
+        // Yaw, then tilt, then roll about the spoon's own length: `SpoonBallSwing.Pose.rotation`.
         spoonPivot.orientation = simd_quatf(angle: pose.yaw, axis: [0, 1, 0]) * simd_quatf(angle: pose.tilt, axis: [0, 0, 1])
+            * simd_quatf(angle: pose.roll, axis: [1, 0, 0])
     }
 
     /// The pointer over my figurine (the batter or the pitcher), in my colour, bobbing gently.

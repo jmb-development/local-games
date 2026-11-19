@@ -43,7 +43,33 @@ final class BaseballSwingTests: XCTestCase {
         return all
     }
 
+    /// A finer grid over the ring's whole range, for the contact.
+    private var fineAims: [Vec2] {
+        let limit = B.batLimit
+        var all: [Vec2] = []
+        for i in 0...24 {
+            for j in 0...24 { all.append(Vec2(-limit + 2 * limit * Double(i) / 24, -limit + 2 * limit * Double(j) / 24)) }
+        }
+        return all
+    }
+
     private let kinds: [SpoonBallPieces.Kind] = [.saltShaker, .pepperMill]
+
+    /// A rotation of `angle` about the unit `axis` (Rodrigues), as three columns, and two of them multiplied.
+    struct Matrix {
+        var c0, c1, c2: SIMD3<Float>
+        static func * (a: Matrix, b: Matrix) -> Matrix {
+            func apply(_ v: SIMD3<Float>) -> SIMD3<Float> { a.c0 * v.x + a.c1 * v.y + a.c2 * v.z }
+            return Matrix(c0: apply(b.c0), c1: apply(b.c1), c2: apply(b.c2))
+        }
+    }
+
+    static func rotate(axis k: SIMD3<Float>, _ angle: Float) -> Matrix {
+        let c = cos(angle), s = sin(angle), t = 1 - c
+        return Matrix(c0: SIMD3(t * k.x * k.x + c, t * k.x * k.y + s * k.z, t * k.x * k.z - s * k.y),
+                      c1: SIMD3(t * k.x * k.y - s * k.z, t * k.y * k.y + c, t * k.y * k.z + s * k.x),
+                      c2: SIMD3(t * k.x * k.z + s * k.y, t * k.y * k.z - s * k.x, t * k.z * k.z + c))
+    }
 
     private let layouts = [SpoonBallLayout(size: CGSize(width: 667, height: 375)),
                            SpoonBallLayout(size: CGSize(width: 852, height: 393), leading: 59, trailing: 59, bottom: 21)]
@@ -59,51 +85,138 @@ final class BaseballSwingTests: XCTestCase {
         XCTAssertGreaterThan(S.bowlHalf.x, S.bowlHalf.y, "an oval, longer than wide")
         XCTAssertEqual(S.length, S.tip - S.butt + S.knobRadius, accuracy: 1e-6)
         XCTAssertGreaterThan(S.length, 1.2 * SpoonBallPieces.pieceHeight, "a spoon a piece can swing")
-        XCTAssertLessThan(S.length, 1.6 * SpoonBallPieces.pieceHeight, "never a pole")
+        XCTAssertLessThan(S.length, 1.7 * SpoonBallPieces.pieceHeight, "never a pole")
     }
 
-    /// The owner's "the spoon extends weirdly": the knob, the bowl and the tip are always exactly as far from the
-    /// hands, for every aim, both pieces and every moment of the swing. The pose has no length in it at all.
+    /// The owner's "the spoon extends weirdly": the spoon the scene draws is its built parts (`SpoonBallLook.spoon`,
+    /// from these local points) turned by `Pose.rotation` and moved to the hands, nothing else. For every aim, both
+    /// pieces and every moment of the swing, that rotation is the scene's yaw-tilt-roll quaternion product (built
+    /// here independently, axis by axis), a pure rotation (no scale, no mirror), so every drawn part is exactly as
+    /// far from every other as on the spoon as built.
     func testTheSpoonNeverStretches() {
+        let parts: [SIMD3<Float>] = [
+            [S.butt, 0, 0], [0, 0, 0], [S.handleEnd, 0, 0], [S.bowlCentre, 0, 0], [S.tip, 0, 0],
+            [S.bowlCentre - S.bowlHalf.x, 0, 0], [S.bowlCentre, S.bowlHalf.y, 0], [S.bowlCentre, -S.bowlHalf.y, 0],
+            [S.bowlCentre, 0, S.bowlHalf.z], [S.bowlCentre, 0, -S.bowlHalf.z],
+        ]
+        var longest: Float = 0
         for kind in kinds {
-            for aim in aims {
+            for aim in aims + fineAims {
                 for (load, progress) in moments {
                     let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
-                    XCTAssertEqual(simd_length(pose.direction), 1, accuracy: 1e-5)
-                    XCTAssertEqual(simd_distance(pose.tipPoint, pose.hands), S.tip, accuracy: 1e-4)
-                    XCTAssertEqual(simd_distance(pose.bowl, pose.hands), S.bowlCentre, accuracy: 1e-4)
-                    XCTAssertEqual(simd_distance(pose.buttPoint, pose.tipPoint), S.length, accuracy: 1e-4,
-                                   "\(kind) at \(aim), load \(load), swing \(String(describing: progress))")
+                    let what = "\(kind) at \(aim), load \(load), swing \(String(describing: progress))"
+                    // The scene's quaternion product, as a matrix: turn about +y, then +z, then the spoon's own x.
+                    let expected = Self.rotate(axis: [0, 1, 0], pose.yaw) * Self.rotate(axis: [0, 0, 1], pose.tilt)
+                        * Self.rotate(axis: [1, 0, 0], pose.roll)
+                    let r = pose.rotation
+                    for (column, want) in [(r.x, expected.c0), (r.y, expected.c1), (r.z, expected.c2)] {
+                        XCTAssertLessThan(simd_distance(column, want), 1e-5, what)
+                        XCTAssertEqual(simd_length(column), 1, accuracy: 1e-5, what)
+                    }
+                    XCTAssertEqual(simd_dot(simd_cross(r.x, r.y), r.z), 1, accuracy: 1e-5, "no mirror: \(what)")
+                    let drawn = parts.map(pose.drawn)
+                    XCTAssertEqual(simd_distance(drawn[1], pose.hands), 0, accuracy: 1e-5, "held at the hands: \(what)")
+                    for i in parts.indices {
+                        for j in parts.indices where j > i {
+                            XCTAssertEqual(simd_distance(drawn[i], drawn[j]), simd_distance(parts[i], parts[j]),
+                                           accuracy: 1e-4, what)
+                        }
+                    }
+                    longest = max(longest, simd_distance(drawn[0], drawn[4]))
                 }
             }
         }
+        XCTAssertEqual(longest, S.tip - S.butt, accuracy: 1e-4, "knob to tip, never more")
     }
 
-    /// At the moment of contact the spoon lies across the plate (pointing at first base), at the ring's height
-    /// and through the ring's middle, and long enough that a ring anywhere in the zone is on it (between the
-    /// hands and the bowl's far end). Low rings: the bowl keeps clear of the plate, so the spoon passes just over
-    /// the ring's middle, still inside the ring.
+    /// At the moment of contact the spoon lies across the plate (pointing at first base) and its line crosses the
+    /// ring, between the hands and the bowl's far end, for every aim the rules allow (the whole of
+    /// +-`batLimit`), both pieces and every swing power (the ring shrinks as the power grows). Where the ring's
+    /// middle is above the plate's rim and the line can lie there at a modest slope, through its very middle; a
+    /// higher ring beside the batter, through the inner part of even the smallest ring. A ring whose middle is
+    /// lower than the plate's rim: just above the rim, through where the ball is drawn for any pitch there.
     func testAtContactTheSpoonLiesThroughTheRing() {
         for kind in kinds {
-            for aim in zoneAims {
+            for aim in aims + fineAims {
                 let pose = S.pose(aim: aim, kind: kind, load: 0, progress: Double(S.contact))
                 let ring = F.aimWorld(aim)
                 XCTAssertEqual(pose.yaw, 0, accuracy: 1e-6, "square across the plate")
                 XCTAssertLessThan(pose.hands.z, ring.z, "behind the ring and its dot")
-                // How far the ring's middle is from the spoon's line, in the zone plane.
-                let d = SIMD2(pose.direction.x, pose.direction.y)
-                let r = SIMD2(ring.x - pose.hands.x, ring.y - pose.hands.y)
-                let along = simd_dot(r, d) / simd_length(d)
-                let off = abs(r.x * d.y - r.y * d.x) / simd_length(d)
-                let ringHalfHeight = F.aimRadii(power: 1).y
-                XCTAssertLessThan(off, ringHalfHeight, "\(kind) at \(aim): the spoon inside even the smallest ring")
-                if ring.y >= S.handsLow, ring.y <= S.handsHigh {
-                    XCTAssertLessThan(off, 0.1, "\(kind) at \(aim): through the ring's middle")
-                }
-                XCTAssertGreaterThan(along, 0, "the ring in front of the hands")
-                XCTAssertLessThan(along, S.tip, "\(kind) at \(aim): the ring on the spoon, not past it")
+                assertCrosses(pose, ring: ring, what: "\(kind) at \(aim)")
             }
         }
+    }
+
+    /// The spoon's line crosses the ring at `ring` (or, for a ring below the plate's rim, the drawn ball there) on
+    /// the spoon, for every power.
+    private func assertCrosses(_ pose: S.Pose, ring: SIMD3<Float>, what: String, file: StaticString = #filePath,
+                               line: UInt = #line) {
+        let d = simd_normalize(SIMD2(pose.direction.x, pose.direction.y))
+        let target = SIMD2(ring.x, max(ring.y, S.lineFloor))
+        let hands = SIMD2(pose.hands.x, pose.hands.y)
+        let r = target - hands
+        let off = abs(r.x * d.y - r.y * d.x)
+        if ring.y < S.lineFloor {
+            // Under the rim: the line runs just over it, through any ball drawn at that point.
+            XCTAssertLessThan(off, 0.15, "\(what): just over the rim", file: file, line: line)
+            let ball = F.ballRadius * F.plateBallScale
+            XCTAssertLessThan(abs(target.y - F.pitchFloor()), ball * 0.5, "\(what): through the drawn ball", file: file,
+                              line: line)
+        } else if r.x >= S.minRun, abs(atan2(r.y, r.x)) <= S.maxTilt - 0.01 {
+            XCTAssertLessThan(off, 0.1, "\(what): through the ring's middle", file: file, line: line)
+        }
+        for power in [0, 0.5, 1.0] {
+            // The nearest the line comes to the ring's middle, measured in the ring's own oval (1: its edge).
+            let half = F.aimRadii(power: power)
+            let p = SIMD2((hands.x - target.x) / half.x, (hands.y - target.y) / half.y)
+            let v = simd_normalize(SIMD2(d.x / half.x, d.y / half.y))
+            let nearestPoint = p - v * simd_dot(p, v)
+            XCTAssertLessThan(simd_length(nearestPoint), 0.75, "\(what), power \(power): the line inside the ring",
+                              file: file, line: line)
+            // Where along the spoon that is.
+            let world = SIMD2(nearestPoint.x * half.x, nearestPoint.y * half.y) + target - hands
+            let at = simd_dot(world, d)
+            XCTAssertGreaterThan(at, 0, "\(what), power \(power): in front of the hands", file: file, line: line)
+            XCTAssertLessThan(at, S.reach, "\(what), power \(power): on the spoon, not past it", file: file, line: line)
+        }
+    }
+
+    /// Someone else's swing: their aim arrives with the swing itself, a frame or so before contact. The ring the
+    /// batter lines up with snaps to it then (`easedAim` with `swung`), so at the moment of contact the spoon lies
+    /// through that ring, wherever this phone had the batter waiting; while I drag (no swing yet) it still eases.
+    func testARemoteSwingMeetsItsRingAtContact() {
+        let frame = 1.0 / 60
+        for kind in kinds {
+            for aim in aims {
+                for waiting in [Vec2.zero, Vec2(-aim.x, -aim.y)] {
+                    // Waiting at the middle of the zone (the aim not known yet), or across it, for a while.
+                    var shown: Vec2?
+                    for _ in 0..<30 { shown = S.easedAim(shown, toward: waiting, delta: frame, swung: false) }
+                    // The swing arrives with its aim; frames run on from it.
+                    var playTime = 0.0
+                    var met = false
+                    while playTime < S.seconds {
+                        shown = S.easedAim(shown, toward: aim, delta: frame, swung: true)
+                        let progress = S.atTap + playTime / S.seconds
+                        let next = S.atTap + (playTime + frame) / S.seconds
+                        if progress <= Double(S.contact), next > Double(S.contact), let shown {
+                            // Contact falls in this frame: the pose then, for the ring this phone has.
+                            let pose = S.pose(aim: shown, kind: kind, load: 0, progress: Double(S.contact))
+                            assertCrosses(pose, ring: F.aimWorld(aim), what: "\(kind) remote swing at \(aim)")
+                            met = true
+                        }
+                        playTime += frame
+                    }
+                    XCTAssertTrue(met)
+                    XCTAssertEqual(shown, aim, "the swing's own ring, not on its way there")
+                }
+            }
+        }
+        // My own drag still glides: one frame moves the ring most of the way, not all of it.
+        let glided = S.easedAim(.zero, toward: Vec2(1, 0), delta: frame, swung: false)
+        XCTAssertGreaterThan(glided.x, 0.2)
+        XCTAssertLessThan(glided.x, 0.6)
+        XCTAssertEqual(S.easedAim(nil, toward: Vec2(1, 0), delta: frame, swung: false), Vec2(1, 0))
     }
 
     /// The batter steps toward the plate only for a ring on the far side, a short step, and the piece stays on
@@ -115,14 +228,14 @@ final class BaseballSwingTests: XCTestCase {
                 let step = S.step(aim: aim, kind: kind)
                 XCTAssertGreaterThanOrEqual(step, 0)
                 XCTAssertLessThanOrEqual(step, S.maxStep(kind))
-                XCTAssertLessThan(S.maxStep(kind), 1.8, "a short step")
+                XCTAssertLessThan(S.maxStep(kind), 2, "a short step")
                 for (load, progress) in moments {
                     let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
                     let foot = SpoonBallPieces.footRadius(kind)
                     XCTAssertLessThan(pose.feet.x + foot, -F.zoneOuter - 0.3, "clear of the cutter")
                     XCTAssertLessThan(pose.feet.x + foot, -F.plateRadius - 0.3, "off the plate")
                     XCTAssertTrue(F.isOnBoard(x: pose.feet.x, z: pose.feet.z, side: F.grooveSide))
-                    XCTAssertLessThan(abs(pose.lean), 0.2, "a lean, never a fall")
+                    XCTAssertLessThan(abs(pose.lean), S.maxLean + 0.13, "a lean, never a fall")
                 }
             }
         }
@@ -135,11 +248,11 @@ final class BaseballSwingTests: XCTestCase {
             for aim in aims {
                 for (load, progress) in moments {
                     let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
-                    XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, F.boardTop, "\(kind) at \(aim)")
-                    XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.y, F.plateRimTop + 0.05,
+                    XCTAssertGreaterThan(pose.tipPoint.y, F.boardTop + 0.3, "\(kind) at \(aim)")
+                    XCTAssertGreaterThan(pose.bowl.y - pose.bowlHalfHeight, F.plateRimTop + 0.03,
                                          "\(kind) at \(aim), \(load), \(String(describing: progress))")
-                    XCTAssertGreaterThan(pose.buttPoint.y, F.boardTop + 0.3)
-                    XCTAssertGreaterThan(pose.hands.y - pose.feet.y, 1.2, "above the foot")
+                    XCTAssertGreaterThan(pose.buttPoint.y, F.boardTop + 0.15, "the knob over the board")
+                    XCTAssertGreaterThan(pose.hands.y - pose.feet.y, footTop(kind) + 0.05, "above the foot (a crouch at the lowest)")
                     XCTAssertLessThan(pose.hands.y - pose.feet.y, SpoonBallPieces.pieceHeight, "below the cap's top")
                 }
             }
@@ -208,6 +321,18 @@ final class BaseballSwingTests: XCTestCase {
         }
     }
 
+    /// The team rings stand clear over every flat line drawn on the board and the cloth (flour, tape and chalk),
+    /// the chalk edge under the band, so no two faces share a height and nothing flickers through a ring.
+    func testTeamRingsSitAboveEveryLine() {
+        let P = SpoonBallPieces.self, L = SpoonBallLayers.self
+        let tops = L.all.map(L.top)
+        XCTAssertEqual(tops.max()!, L.top(L.stripe), "the chalk stripe on the foul tape is the highest line")
+        XCTAssertLessThan(L.top(L.hem), L.top(L.stripe), "the stripe over its tape")
+        XCTAssertGreaterThan(P.teamRingEdgeLift, tops.max()! + 0.02, "the ring's edge over every line")
+        XCTAssertGreaterThan(P.teamRingBandLift, P.teamRingEdgeLift + 0.015, "the band over its edge")
+        XCTAssertLessThan(P.teamRingBandLift, 0.2, "still on the table, not floating")
+    }
+
     // MARK: In the picture
 
     /// The spoon (knob, hands, along the handle, the bowl's middle and edges, the tip) and the stepped batter are
@@ -257,6 +382,12 @@ final class BaseballSwingTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// The top of a piece's foot (world units over its feet).
+    private func footTop(_ kind: SpoonBallPieces.Kind) -> Float {
+        let foot = kind == .saltShaker ? SpoonBallPieces.saltFoot : SpoonBallPieces.millFoot
+        return foot.map(\.y).max()! * SpoonBallPieces.scale(kind)
     }
 
     /// The batter's piece on screen in the batting shot (its foot ring, shoulder and cap).

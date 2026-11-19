@@ -137,25 +137,32 @@ enum SpoonBallLook {
         return token
     }
 
+    private static var teamRings: [Int: Entity] = [:]
+
     /// The team ring on the table round a fielder's or runner's foot (`SpoonBallPieces.teamRingRadius`): the
-    /// team's deep colour on a wider chalk edge, flat and unlit (it reads on the board, the gingham and in shade).
+    /// team's deep colour on a wider chalk edge, flat and unlit (it reads on the board, the gingham and in shade),
+    /// standing over every flour and chalk line (`SpoonBallPieces.teamRingEdgeLift`). Built once per team, then
+    /// cloned (the clones share its meshes and materials).
     static func teamRing(team: Int) -> Entity {
+        let t = min(max(team, 0), 1)
+        if let proto = teamRings[t] { return proto.clone(recursive: true) }
         let holder = Entity()
         holder.name = "teamRing"
-        let style = TeamColor.spoonBall[min(max(team, 0), 1)]
-        let r = SpoonBallPieces.teamRingRadius
-        if let edge = KitchenMeshes.ring(radius: r, width: SpoonBallPieces.teamRingEdge) {
+        let style = TeamColor.spoonBall[t]
+        let r = P.teamRingRadius
+        if let edge = KitchenMeshes.ring(radius: r, width: P.teamRingEdge) {
             let e = KitchenProps.model(edge, KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.85), name: "teamRingEdge")
-            e.position = [0, 0.05, 0]
+            e.position = [0, P.teamRingEdgeLift, 0]
             holder.addChild(e)
         }
-        if let band = KitchenMeshes.ring(radius: r, width: SpoonBallPieces.teamRingWidth) {
+        if let band = KitchenMeshes.ring(radius: r, width: P.teamRingWidth) {
             let e = KitchenProps.model(band, KitchenMaterial.unlit(style.deep), name: "teamRingBand")
-            e.position = [0, 0.07, 0]
+            e.position = [0, P.teamRingBandLift, 0]
             holder.addChild(e)
         }
         KitchenProps.castsShadows(holder, false)
-        return holder
+        teamRings[t] = holder
+        return holder.clone(recursive: true)
     }
 
     // MARK: The table
