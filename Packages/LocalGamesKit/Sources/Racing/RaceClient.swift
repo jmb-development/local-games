@@ -347,6 +347,8 @@ public final class RaceClient {
     /// The camera heading spring's angular velocity (rad/s).
     private var cameraTurnRate: Double = 0
     private var lastFrame: Double?
+    /// Which side my kart is drawn touching each rival from (see `clearOfOthers`).
+    private var contactSides: [PlayerID: Vec2] = [:]
     private var renderClock = RenderClock()
     private var lastDisplayTime: Double?
     private var lastAck = 0
@@ -504,6 +506,46 @@ public final class RaceClient {
         return frame(at: renderClock.time(wall: wall, frameDelta: delta))
     }
 
+    /// Where to draw my kart so it never sits inside another one on my screen. My kart is predicted (where it is
+    /// now) and the others are shown a moment in the past, and the host only settles a bump a round trip later,
+    /// so without this my kart visibly drives into or through a rival and is then knocked back out of it. Drawing
+    /// it pushed out of whatever it overlaps (by exactly the overlap, so it slides along the other kart and lets go
+    /// smoothly) makes contact look solid at once; the host's real knock follows as a correction. Drawing only:
+    /// the prediction itself is untouched. Karts in the air, finished karts and ones that left don't collide.
+    ///
+    /// `sides` remembers which side of each rival my kart touched it from, so a fast prediction running deep into
+    /// a rival keeps my kart drawn on the side it hit from (instead of flipping to the far side as it passes the
+    /// rival's middle) until the host's knock arrives.
+    static func clearOfOthers(_ mine: Racing.CarView, in cars: [Racing.CarView], sides: inout [PlayerID: Vec2]) -> Vec2 {
+        let p = mine.position
+        guard mine.finishTime == nil, (mine.airLift ?? 0) <= 0, (mine.air ?? 0) == 0 else {
+            sides = [:]
+            return p
+        }
+        let reach = 2 * RacePhysics.carRadius
+        var push = Vec2.zero
+        var touching = Set<PlayerID>()
+        for other in cars where other.id != mine.id && other.finishTime == nil && (other.air ?? 0) == 0 {
+            let away = p - other.position
+            let d = away.length
+            guard d < reach, d.isFinite else { continue }
+            touching.insert(other.id)
+            let side: Vec2
+            if let known = sides[other.id], d < reach * 0.6 {
+                side = known
+            } else if d > 1e-6 {
+                side = away * (1 / d)
+            } else {
+                side = sides[other.id] ?? Vec2(angle: mine.heading + .pi)
+            }
+            sides[other.id] = side
+            let depth = reach - away.dot(side)
+            if depth > 0 { push += side * min(depth, 2 * reach) }
+        }
+        for id in sides.keys where !touching.contains(id) { sides[id] = nil }
+        return p + push
+    }
+
     /// The frame to draw at local time `time`.
     public func frame(at time: Double) -> RaceFrame? {
         guard let latest = buffer.latestSnapshot, let track, let circuit, let course else { return nil }
@@ -521,6 +563,9 @@ public final class RaceClient {
                     // Sparks and flames follow my thumb at once, not a round trip later.
                     view.cars[idx].kart = predictor.kart
                     view.cars[idx].airLift = predictor.airHeight(at: time)
+                    let drawn = Self.clearOfOthers(view.cars[idx], in: view.cars, sides: &contactSides)
+                    view.cars[idx].x = drawn.x
+                    view.cars[idx].y = drawn.y
                 }
             }
             focus = view.cars[idx]
