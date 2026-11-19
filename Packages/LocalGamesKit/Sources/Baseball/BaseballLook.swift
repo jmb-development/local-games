@@ -137,6 +137,34 @@ enum SpoonBallLook {
         return token
     }
 
+    private static var teamRings: [Int: Entity] = [:]
+
+    /// The team ring on the table round a fielder's or runner's foot (`SpoonBallPieces.teamRingRadius`): the
+    /// team's deep colour on a wider chalk edge, flat and unlit (it reads on the board, the gingham and in shade),
+    /// standing over every flour and chalk line (`SpoonBallPieces.teamRingEdgeLift`). Built once per team, then
+    /// cloned (the clones share its meshes and materials).
+    static func teamRing(team: Int) -> Entity {
+        let t = min(max(team, 0), 1)
+        if let proto = teamRings[t] { return proto.clone(recursive: true) }
+        let holder = Entity()
+        holder.name = "teamRing"
+        let style = TeamColor.spoonBall[t]
+        let r = P.teamRingRadius
+        if let edge = KitchenMeshes.ring(radius: r, width: P.teamRingEdge) {
+            let e = KitchenProps.model(edge, KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.85), name: "teamRingEdge")
+            e.position = [0, P.teamRingEdgeLift, 0]
+            holder.addChild(e)
+        }
+        if let band = KitchenMeshes.ring(radius: r, width: P.teamRingWidth) {
+            let e = KitchenProps.model(band, KitchenMaterial.unlit(style.deep), name: "teamRingBand")
+            e.position = [0, P.teamRingBandLift, 0]
+            holder.addChild(e)
+        }
+        KitchenProps.castsShadows(holder, false)
+        teamRings[t] = holder
+        return holder.clone(recursive: true)
+    }
+
     // MARK: The table
 
     /// The kitchen table under the toy: oiled walnut boards (the kit's dark wood with its grain, the grain running
@@ -265,28 +293,31 @@ enum SpoonBallLook {
         return e.clone(recursive: true)
     }
 
-    /// The batter's wooden spoon, built so the handle can stretch: lying along +x from the hands at the origin,
-    /// a unit-length handle (scale the returned `handle` along x to the length wanted) and the bowl (move it to
-    /// the far end). The bowl is 2.5 long and 1.8 across, its face to the batting camera, so it reads as a spoon
-    /// from behind the plate whichever way the handle points.
-    static func spoon() -> (root: Entity, handle: Entity, bowl: Entity) {
+    /// The batter's wooden spoon in light wood, one rigid piece at its one size (`SpoonBallSwing`): lying along +x
+    /// from the hands at the origin (a grip ball there), a round handle with a knob behind the hands, and an oval
+    /// bowl whose face is to the batting camera, so it reads as a spoon from behind the plate whichever way it
+    /// points. The scene builds one and only turns and moves it, never scales it.
+    static func spoon() -> Entity {
+        typealias S = SpoonBallSwing
         let root = Entity()
         root.name = "spoon"
         let wood = KitchenMaterial.wood(.light)
-        let handle = Entity()
-        handle.name = "handle"
-        let shaft = KitchenProps.model(.generateCylinder(height: 1, radius: 0.2), wood, name: "shaft")
+        let handleLength = S.handleEnd - S.butt
+        let shaft = KitchenProps.model(.generateCylinder(height: handleLength, radius: S.handleRadius), wood, name: "handle")
         shaft.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 0, 1])   // along +x
-        shaft.position = [0.5, 0, 0]
-        handle.addChild(shaft)
-        root.addChild(handle)
-        let grip = KitchenProps.model(.generateSphere(radius: 0.26), wood, name: "grip")
+        shaft.position = [S.butt + handleLength / 2, 0, 0]
+        root.addChild(shaft)
+        let knob = KitchenProps.model(.generateSphere(radius: S.knobRadius), wood, name: "knob")
+        knob.position = [S.butt, 0, 0]
+        root.addChild(knob)
+        let grip = KitchenProps.model(.generateSphere(radius: S.gripRadius), wood, name: "grip")
         root.addChild(grip)
         let bowl = KitchenProps.model(.generateSphere(radius: 1), wood, name: "bowl")
-        bowl.scale = [1.25, 0.9, 0.32]
+        bowl.scale = S.bowlHalf   // an oval, built once; never changed
+        bowl.position = [S.bowlCentre, 0, 0]
         root.addChild(bowl)
         KitchenProps.castsShadows(root, GraphicsSettings.profile.castsKeyShadows)
-        return (root, handle, bowl)
+        return root
     }
 
     /// A folded tea towel lying on the table: a striped cloth slab, `width` x `depth`, a little thick.

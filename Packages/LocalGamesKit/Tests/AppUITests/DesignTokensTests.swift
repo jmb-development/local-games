@@ -135,11 +135,29 @@ final class DesignTokensTests: XCTestCase {
         for team in TeamColor.kickabout + TeamColor.spoonBall {
             XCTAssertGreaterThanOrEqual(team.label.contrast(with: team.deep), 3, team.name)
         }
-        // The two sides stay apart under every simulated deficiency.
+        // The two sides' brights stay apart under every simulated deficiency; their deeps (bases, team rings and
+        // figure trims) for red-blind eyes too, and in lightness alone (a grey photo, a dim screen).
+        func rgb(_ c: HexColor) -> PaletteVision.RGB { (c.red, c.green, c.blue) }
         for pair in [TeamColor.kickabout, TeamColor.spoonBall] {
-            let a = pair[0].bright, b = pair[1].bright
-            XCTAssertGreaterThan(PaletteVision.worstCaseDeltaE((a.red, a.green, a.blue), (b.red, b.green, b.blue)), 20)
+            let a = pair[0], b = pair[1]
+            XCTAssertGreaterThan(PaletteVision.worstCaseDeltaE(rgb(a.bright), rgb(b.bright)), 20, a.name)
+            XCTAssertGreaterThanOrEqual(PaletteVision.deltaE(rgb(a.deep), rgb(b.deep), as: .protanopia), 25, a.name)
+            XCTAssertGreaterThanOrEqual(a.deep.contrast(with: b.deep), 1.5, a.name)
         }
+    }
+
+    /// Spoon Ball's action discs are painted in the player's team control colour with a white symbol and word, and
+    /// the team marks sit in that colour on a chalk disc: both at 4.5:1 or better. The Basils' control green is
+    /// darker than their deep (which stays apart from the Tomatoes' deep in lightness, `testTeamPairs`).
+    func testSpoonBallTeamControlsCarryWhiteLabels() {
+        for team in TeamColor.spoonBall {
+            XCTAssertEqual(team.controlLabel, .white, team.name)
+            XCTAssertGreaterThanOrEqual(HexColor.white.contrast(with: team.control), 4.5, team.name)
+            XCTAssertGreaterThanOrEqual(KitchenPalette.chalk.contrast(with: team.control), 4.5, team.name)
+            XCTAssertLessThanOrEqual(team.control.luminance, team.deep.luminance, team.name)
+        }
+        XCTAssertEqual(TeamColor.spoonBall.map(\.deep), [HexColor(0xC0352F), HexColor(0x4E9A43)])
+        XCTAssertEqual(TeamColor.kickabout.map(\.control), TeamColor.kickabout.map(\.deep))
     }
 }
 
