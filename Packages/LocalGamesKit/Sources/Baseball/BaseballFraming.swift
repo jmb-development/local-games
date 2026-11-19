@@ -35,7 +35,7 @@ import simd
 /// picture is three rows. Top: backsplash tile behind the HUD (chrome, a one-row turn strip, the scoreboard), the
 /// chocolate wall just under it, then the outfielders on the cloth. Middle: the infielders, the pitcher (feet
 /// clear above the cutter's top bar) and the cookie-cutter zone, about 124 pt wide inside on the SE, with the
-/// batter a supporting piece to its left reaching a long spoon in. Bottom: the aim pad (bottom-left), the
+/// batter a supporting piece to its left holding a wooden spoon across it. Bottom: the aim pad (bottom-left), the
 /// catcher's cap and shoulders with the oven mitt beside the plate, and the Swing disc (bottom-right) with the
 /// call slot over it. On the 667 x 375 phone:
 ///
@@ -317,41 +317,21 @@ public enum SpoonBallFraming {
 
     /// The batter's feet: beside the plate on the third-base side, well clear of the zone (the cutter's edge is at
     /// x = -3.33, a piece's foot reaches 2.4 from its centre), so the piece is a supporting one in the batting
-    /// shot and the spoon does the reaching. At x = -8.0 its whole silhouette (foot ring and all) is right of the
-    /// aim pad by 8 pt and left of the zone by 30 on the smallest phone, and in the pitching shot it is right of
-    /// the bottom-left column.
+    /// shot and the spoon (with a short step toward the plate, `SpoonBallSwing.maxStep`) does the reaching. At
+    /// x = -8.0 its whole silhouette (foot ring and all) is right of the aim pad by 8 pt and left of the zone by 30
+    /// on the smallest phone, and in the pitching shot it is right of the bottom-left column.
     public static let batterSpot = SIMD3<Float>(-8.0, boardTop, 0.3)
     /// How far the batter is turned from facing the plate toward the camera behind it (radians about +y, so the
     /// spout or crank still points at the plate and the painted chevron shows).
     public static let batterTurn: Float = -0.4
-    /// The batter's hands (the spoon's pivot) with the ring in the middle: beside the body, at the zone's centre
-    /// height, half a unit behind the zone plane so the spoon's bowl (0.32 deep) lies behind the aim ring and its
-    /// dot, never over them.
-    public static let spoonHands = SIMD3<Float>(-5.8, zoneY, -0.5)
-    /// The spoon's bowl: this far from the end of the handle to the bowl's middle.
-    public static let spoonBowlLength: Float = 0.9
+    /// How far behind the zone plane the batter's hands are (the spoon's pivot): half a unit, so the spoon (0.3
+    /// deep at its bowl) lies behind the aim ring and its dot, never over them. The rest of the spoon's pose is
+    /// `SpoonBallSwing`.
+    public static let spoonHandsZ: Float = -0.5
 
     /// The batter shuffles in the box with the aim (world units along x), so the piece is alive while aiming.
     public static func batterShuffle(aim: Vec2) -> Float {
         min(max(Float(aim.x) * 0.15, -0.2), 0.2)
-    }
-
-    /// The hands for a spoon ring at `aim` (they move with the shuffle).
-    public static func spoonHands(aim: Vec2) -> SIMD3<Float> {
-        spoonHands + [batterShuffle(aim: aim), 0, 0]
-    }
-
-    /// The spoon telescopes: its length from the hands to the bowl's middle for a ring at `aim`, so the bowl is
-    /// always exactly on the ring's centre.
-    public static func spoonReach(aim: Vec2) -> Float {
-        let hands = spoonHands(aim: aim), ring = aimWorld(aim)
-        return simd_length(SIMD2(ring.x - hands.x, ring.y - hands.y))
-    }
-
-    /// The spoon's angle in the zone plane (radians about +z from +x) for a ring at `aim`.
-    public static func spoonAngle(aim: Vec2) -> Float {
-        let hands = spoonHands(aim: aim), ring = aimWorld(aim)
-        return atan2(ring.y - hands.y, ring.x - hands.x)
     }
 
     /// The catcher crouches (in every shot): this much of a piece's full height, standing at
@@ -402,9 +382,6 @@ public enum SpoonBallFraming {
         line.y = max(line.y, pitchFloor(ballScale: ballScale))
         return line
     }
-    /// The spoon's resting pose (cocked up and back over the shoulder): yaw about +y and tilt up, in radians.
-    public static let spoonRestYaw: Float = -.pi / 2 - 0.35
-    public static let spoonRestTilt: Float = 1.05
 
     /// How much wider a fielding chance's ring starts than it ends (in the field shot, far from the camera).
     public static let ringSpread: Float = 3.2

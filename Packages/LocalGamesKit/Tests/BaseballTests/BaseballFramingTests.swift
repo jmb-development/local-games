@@ -512,25 +512,16 @@ final class BaseballFramingTests: XCTestCase {
         }
     }
 
-    /// The spoon telescopes: with the hands fixed at the batter's side (they only shuffle with the piece), the
-    /// handle is exactly as long as it takes to put the bowl on the middle of the aim ring, wherever the ring is.
-    func testTheSpoonReachesTheAimRing() {
+    /// The batter shuffles a little with the aim, inside the flour box, which sits inside the board's juice groove.
+    /// (The spoon itself is rigid and posed by `SpoonBallSwing`: `BaseballSwingTests`.)
+    func testTheBatterShufflesInsideTheBox() {
         let limit = B.batLimit
         for (x, y) in [(0.0, 0.0), (-limit, -limit), (limit, -limit), (-limit, limit), (limit, limit), (0.3, -0.7)] {
-            let aim = Vec2(x, y)
-            let hands = F.spoonHands(aim: aim), reach = F.spoonReach(aim: aim), angle = F.spoonAngle(aim: aim)
-            let ring = F.aimWorld(aim)
-            XCTAssertEqual(hands.x + reach * cos(angle), ring.x, accuracy: 0.01, "on the ring at \(x), \(y)")
-            XCTAssertEqual(hands.y + reach * sin(angle), ring.y, accuracy: 0.01)
-            XCTAssertGreaterThanOrEqual(reach, 1, "never shorter than its own bowl")
-            XCTAssertLessThan(reach, 13)
-            XCTAssertLessThan(hands.z, ring.z, "the bowl lies behind the ring and its dot")
-            // The hands stay at the batter's side.
-            XCTAssertEqual(hands.x - (F.batterSpot.x + F.batterShuffle(aim: aim)), F.spoonHands.x - F.batterSpot.x, accuracy: 1e-5)
-            XCTAssertLessThanOrEqual(abs(F.batterShuffle(aim: aim)), 0.2)
+            XCTAssertLessThanOrEqual(abs(F.batterShuffle(aim: Vec2(x, y))), 0.2)
         }
         XCTAssertEqual(F.batterShuffle(aim: .zero), 0)
-        XCTAssertEqual(F.spoonAngle(aim: .zero), 0, accuracy: 1e-5, "level across the plate for a ring in the middle")
+        // The hands (the spoon's pivot) are behind the ring and its dot.
+        XCTAssertLessThan(F.spoonHandsZ, F.aimWorld(.zero).z)
         // The batter's box holds the shuffle and sits inside the board's juice groove.
         for (dx, dz) in [(-F.boxHalf.x, -F.boxHalf.y), (F.boxHalf.x, -F.boxHalf.y), (-F.boxHalf.x, F.boxHalf.y), (F.boxHalf.x, F.boxHalf.y)] {
             XCTAssertTrue(F.isOnBoard(x: F.batterSpot.x + dx, z: F.batterSpot.z + dz, side: F.grooveSide), "box corner \(dx), \(dz)")
