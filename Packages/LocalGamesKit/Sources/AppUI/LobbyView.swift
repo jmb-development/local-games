@@ -388,12 +388,12 @@ private struct LobbyHeroCard: View {
                         .textRole(.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
-                    // How to play in three lines, so everyone waiting reads it before the host starts.
-                    if !game.quickStart.isEmpty {
+                    // How to play in three lines, so everyone waiting reads it before the host starts. At accessibility
+                    // text sizes the lines would push the players off screen, so they stay in the How to play sheet.
+                    if !game.quickStart.isEmpty, !dynamicTypeSize.isAccessibilitySize {
                         QuickStartList(steps: game.quickStart, tint: AppTheme.color(for: game), compact: true)
                             .padding(.top, AppTheme.Spacing.xs)
                             .id(game.id)
-                            .transition(.opacity)
                     }
                 }
             }

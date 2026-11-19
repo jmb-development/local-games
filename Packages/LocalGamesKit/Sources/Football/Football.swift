@@ -513,7 +513,7 @@ public enum Football: GameDefinition {
         quickStart: [
             QuickStep(symbol: "soccerball", text: "Kick the tomato into the other team's goal"),
             QuickStep(symbol: "hand.draw.fill", text: "Drag on the left to run, tap Pass or hold Shoot"),
-            QuickStep(symbol: "trophy.fill", text: "First team to score 5 goals wins"),
+            QuickStep(symbol: "trophy.fill", text: "Score 5 goals, or lead when the clock runs out"),
         ],
         symbol: "soccerball",
         categories: [.realtime, .party, .kids],
