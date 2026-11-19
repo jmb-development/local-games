@@ -77,7 +77,7 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertNil(v.clients[0].endReason, "a normal leave is not an error")
     }
 
-    func testOlderLobbySnapshotsStillDecode() throws {
+    func testOlderLobbySnapshotsStillDecode() async throws {
         let old = #"{"sessionName":"Ava's game","hostID":"a","players":[],"maxPlayers":8,"isGameInProgress":false}"#
         let lobby = try JSONDecoder().decode(LobbyState.self, from: Data(old.utf8))
         XCTAssertEqual(lobby.awayPlayerIDs, [])

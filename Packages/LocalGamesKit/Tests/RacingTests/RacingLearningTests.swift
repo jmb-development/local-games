@@ -17,7 +17,7 @@ final class RacingLearningTests: XCTestCase {
     /// Solo races on every classic circuit: the tracker measures one pace per lap, the paces match the host's own
     /// lap records, and `RacingBot.paceBySkill` (the calibration bots and adaptive difficulty use) matches what the
     /// bots really do.
-    @MainActor func testPaceTrackerMeasuresLapsAndCalibrationHolds() throws {
+    @MainActor func testPaceTrackerMeasuresLapsAndCalibrationHolds() async throws {
         var measured: [Double] = []
         for level in [0, 0.25, 0.5, 0.75, 1.0] {
             var paces: [Double] = []
@@ -91,7 +91,7 @@ final class RacingLearningTests: XCTestCase {
 
     /// Against a person known to be slow, an expert who knows it finishes closer behind its usual time (it eases
     /// off toward their pace) than one that doesn't; the race is deterministic.
-    @MainActor func testKnownSlowPersonMakesTheExpertEaseOff() throws {
+    @MainActor func testKnownSlowPersonMakesTheExpertEaseOff() async throws {
         var slow = RacingHabits()
         for _ in 0..<20 { slow.paceEasy.record(0.5); slow.paceMedium.record(0.5); slow.paceTricky.record(0.5) }
         func expertTime(known: [PlayerID: RacingHabits]?) throws -> Double {

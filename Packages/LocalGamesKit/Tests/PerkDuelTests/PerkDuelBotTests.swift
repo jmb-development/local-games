@@ -203,7 +203,7 @@ final class PerkDuelBotTests: XCTestCase {
 
     // MARK: Whole matches
 
-    @MainActor func testABotMatchFinishesOnEveryMap() {
+    @MainActor func testABotMatchFinishesOnEveryMap() async {
         for map in DuelMaps.all.map(\.id) {
             let arena = arenaStarting(on: map, skills: [.medium, .medium])
             let result = arena.run(timeLimit: 900)
@@ -213,7 +213,7 @@ final class PerkDuelBotTests: XCTestCase {
         }
     }
 
-    @MainActor func testThreeBotsAndAnIdleSeatFinish() {
+    @MainActor func testThreeBotsAndAnIdleSeatFinish() async {
         var players = [PlayerInfo].sample(4)
         for i in players.indices { players[i].isBot = true }
         let seats: [PlayerID: BotArena<PerkDuel>.Seat] = [
@@ -224,7 +224,7 @@ final class PerkDuelBotTests: XCTestCase {
         XCTAssertTrue(arena.rejections.isEmpty, "\(arena.rejections.map(\.message))")
     }
 
-    @MainActor func testHardBeatsEasy() {
+    @MainActor func testHardBeatsEasy() async {
         // Spec 11: 30 seeded matches, seats alternating.
         let matches = 30
         var hardWins = 0, finished = 0

@@ -14,7 +14,11 @@ final class RaceSmoothnessTests: XCTestCase {
     /// a spike on every fourth frame at 120 Hz.
     static func jerk(_ p: [Vec2]) -> [Double] {
         guard p.count > 3 else { return [] }
-        return (0..<(p.count - 3)).map { i in (p[i + 3] - p[i + 2] * 3 + p[i + 1] * 3 - p[i]).length }
+        return (0..<(p.count - 3)).map { i -> Double in
+            let ahead: Vec2 = p[i + 3] - p[i + 2] * 3
+            let behind: Vec2 = p[i + 1] * 3 - p[i]
+            return (ahead + behind).length
+        }
     }
 
     static func rms(_ values: [Double]) -> Double {
