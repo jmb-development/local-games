@@ -413,7 +413,7 @@ struct FieldingControls: View {
             }
             .accessibilityElement()
             .accessibilityLabel(Text("Catch"))
-            .accessibilityHint(Text("Tap as the ring closes on the fielder"))
+            .accessibilityHint(Text("Tap when the closing ring meets the ring at the fielder"))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onCatch() }
             ActionDisc(title: "Catch", symbol: "hand.raised.fill", tint: tint, isLive: client.canField, taps: taps)

@@ -22,6 +22,10 @@ public final class BaseballClient {
     /// When the current play's view actually arrived here (local seconds); at or after `playArrival`.
     public private(set) var playViewArrival: Double = 0
     private var playKey: String?
+    /// Whether this play opened with a fielding chance on this phone, and how long after the ball reached the
+    /// glove the settled play arrived (the host waits out the window and the call's lag before it decides).
+    private var playOpenedWithChance = false
+    public private(set) var settleDelay: Double = 0
     /// When the current aim / switch-sides phase began here.
     public private(set) var phaseArrival: Double = 0
     private var phaseKey: String?
@@ -37,6 +41,9 @@ public final class BaseballClient {
     public private(set) var myCatch: Baseball.CatchAttempt?
     public private(set) var myCatchAt: Double?
     public private(set) var myCatchMade: Bool?
+    /// When I last tapped too early for the open chance (ignored, so I can still tap in time): the HUD says "Wait
+    /// for it" for a moment.
+    public private(set) var earlyTapAt: Double?
 
     public init(me: PlayerID) {
         self.me = me
@@ -97,6 +104,14 @@ public final class BaseballClient {
                 myCatch = nil
                 myCatchAt = nil
                 myCatchMade = nil
+                earlyTapAt = nil
+                playOpenedWithChance = view.chance != nil
+                settleDelay = 0
+            } else if playOpenedWithChance, let chance = view.hit?.chance {
+                // The settled play for the chance this phone has been showing: the ball has been held at the glove
+                // since the moment, so what happens next (the toss, the drop, the roll, the throw) starts from here.
+                playOpenedWithChance = false
+                settleDelay = max(0, playTime(at: now) - chance.time)
             }
         }
     }
@@ -109,6 +124,21 @@ public final class BaseballClient {
     /// Seconds since the current pitch view arrived.
     public func pitchTime(at now: Double) -> Double { now - pitchArrival }
     public func playTime(at now: Double) -> Double { now - playArrival }
+    /// The clock the settled play is drawn on: the play clock, held back after a fielding chance by however long
+    /// the settled play took to arrive after the ball reached the glove (`settleDelay`), so the ball, the fielders
+    /// and the runners carry on from the glove instead of jumping ahead to where they would be by now. It then runs
+    /// a little fast and catches the play clock up over `settleCatchUp` seconds, so the play still finishes (runners
+    /// reach their bases) before the host moves on to the next pitch.
+    public func motionTime(at now: Double) -> Double {
+        let t = playTime(at: now)
+        guard settleDelay > 0, let chance = view?.hit?.chance, t > chance.time else { return t }
+        let since = t - chance.time - settleDelay
+        guard since > 0 else { return chance.time }
+        guard since < Self.settleCatchUp else { return t }
+        return chance.time + since * (1 + settleDelay / Self.settleCatchUp)
+    }
+    /// Seconds over which a held-back play catches up with the play clock (see `motionTime`).
+    public static let settleCatchUp = 1.0
     /// Play-clock seconds at which the host's play view arrived (0 when the play began on its arrival): until then
     /// the ball was drawn from this phone's own guess (my swing's preview, or the pitch reaching the spoon).
     public var playViewDelay: Double { max(0, playViewArrival - playArrival) }
@@ -299,14 +329,29 @@ public final class BaseballClient {
         return myCatch == nil
     }
 
-    /// Tries for the open fielding chance now (the tap), judged here at once. Returns the action to send.
+    /// Tries for the open fielding chance now (the tap), judged here at once. Returns the action to send, or nil
+    /// when there is nothing to try for, or it is the first tap and came so early (`Baseball.earlyTapGrace`
+    /// before the window opens) that it is ignored: the try is kept for a tap in time.
     public func field(at now: Double) -> Baseball.Action? {
         guard canField, let view, let chance = view.chance else { return nil }
-        let attempt = Baseball.CatchAttempt(pitch: view.pitchNumber, time: playTime(at: now))
+        let time = playTime(at: now)
+        if earlyTapAt == nil, Baseball.isTooEarlyToField(time, chance: chance) {
+            // Only the first: tapping over and over still spends the try early.
+            earlyTapAt = now
+            return nil
+        }
+        let attempt = Baseball.CatchAttempt(pitch: view.pitchNumber, time: time)
         myCatch = attempt
         myCatchAt = now
         myCatchMade = abs(attempt.time - chance.time) <= chance.window
         return .field(attempt)
+    }
+
+    /// Whether "Wait for it" shows after an ignored early tap.
+    public func showsWaitForIt(at now: Double) -> Bool {
+        guard canField, let at = earlyTapAt, let chance = view?.chance else { return false }
+        // Never over the window itself: by then the right thing to do is tap.
+        return now - at < 0.8 && playTime(at: now) < chance.time - chance.window
     }
 
     // MARK: Pitching
