@@ -125,7 +125,23 @@ public final class BaseballClient {
             // The host threw somewhere else (my pick reached it too late, or was turned away): it isn't my throw.
             if let mine = myThrow, let hit = view.hit, hit.throwTo != mine.base { myThrow = nil }
         }
+        // Last, so a home run's card is timed on the play clock just set.
+        moments.receive(view, at: now, playStart: playArrival)
     }
+
+    // MARK: Big moments
+
+    /// The now-batting, home run and inning cards (`SpoonBallMoments`), timed from when their views arrived here.
+    public private(set) var moments = SpoonBallMoments()
+    /// Moments whose VoiceOver line has been spoken (not observed: saying it doesn't change what is drawn).
+    @ObservationIgnored private var announced: Set<String> = []
+
+    /// The card showing now, if any.
+    public func moment(at now: Double) -> SpoonBallMoments.Shown? { moments.shown(at: now) }
+
+    /// Whether to speak moment `id`'s VoiceOver line now: true the first time it is asked for each moment, so a
+    /// card is announced once however often it is drawn.
+    public func shouldAnnounce(_ id: String) -> Bool { announced.insert(id).inserted }
 
     /// Am I batting / pitching / in the field right now?
     public var isBatting: Bool { view?.batter == me && view?.finished == false }
