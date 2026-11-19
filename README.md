@@ -92,7 +92,7 @@ setting). For TestFlight (friends and family over FaceTime): `scripts/testflight
 **Tests (Linux or macOS, no Xcode needed):**
 
 ```
-scripts/test.sh                      # everything (about 1,000 tests)
+scripts/test.sh                      # everything (about 2,500 tests)
 scripts/test.sh --filter HoldEmTests # one module
 ```
 
@@ -100,7 +100,7 @@ On a Mac `swift test` compiles only the logic; the SwiftUI views are compiled by
 
 ## Status and known gaps (v1)
 
-- All game logic, networking, crypto and real-time code is tested with `swift test` (about 1,000 tests), and the
+- All game logic, networking, crypto and real-time code is tested with `swift test` (about 2,500 tests), and the
   app builds for iOS with Xcode and runs on iPhones.
 - Reconnecting: the screen stays awake during a session. If a phone still drops off mid-match (app switched, out of
   range), the host holds its seat for 25 seconds and the phone shows "Reconnecting…" and rejoins the running match
