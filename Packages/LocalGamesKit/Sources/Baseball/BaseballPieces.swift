@@ -41,6 +41,14 @@ public enum SpoonBallPieces {
     /// The top of the piece (the salt's dome or the mill's knob), in world units.
     public static func height(_ kind: Kind) -> Float { profileTop(kind) * scale(kind) }
 
+    /// The team ring on the board round every fielder's and runner's foot (not the pitcher, the catcher or the
+    /// batter): a band in the team's deep colour on a chalk edge, so from the high field shot a crowd at a base
+    /// still splits into teams at a glance, by colour on top of the salt-or-mill silhouette. One size for both
+    /// pieces, outside the wider (salt) foot and inside half the distance between any two fielders' spots.
+    public static let teamRingRadius: Float = 3.0
+    public static let teamRingWidth: Float = 0.4
+    public static let teamRingEdge: Float = 0.75
+
     /// The tallest piece and the widest foot (what the cameras are framed against).
     public static var tallest: Float { max(height(.saltShaker), height(.pepperMill)) }
     public static var widestFoot: Float { max(footRadius(.saltShaker), footRadius(.pepperMill)) }

@@ -141,6 +141,16 @@ final class DesignTokensTests: XCTestCase {
             XCTAssertGreaterThan(PaletteVision.worstCaseDeltaE((a.red, a.green, a.blue), (b.red, b.green, b.blue)), 20)
         }
     }
+
+    /// Spoon Ball's action discs are painted in the player's team deep with a white symbol and word, and the team
+    /// marks sit in the deep colour on a chalk disc: both at 4.5:1 or better.
+    func testSpoonBallTeamDeepsCarryWhiteLabels() {
+        for team in TeamColor.spoonBall {
+            XCTAssertEqual(team.label, .white, team.name)
+            XCTAssertGreaterThanOrEqual(HexColor.white.contrast(with: team.deep), 4.5, team.name)
+            XCTAssertGreaterThanOrEqual(KitchenPalette.chalk.contrast(with: team.deep), 4.5, team.name)
+        }
+    }
 }
 
 /// Player palette values, shades, marks and colour-blind-aware assignment.

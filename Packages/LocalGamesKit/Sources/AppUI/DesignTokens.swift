@@ -272,10 +272,12 @@ public enum TeamColor {
         TeamStyle(name: "Mint", bright: mint, deep: HexColor(0x1D8C97), hasCreamBand: false, markSymbol: "circle.fill"),
         TeamStyle(name: "Mustard", bright: mustard, deep: HexColor(0xD9A520), hasCreamBand: true, markSymbol: "square.fill"),
     ]
-    /// Spoon Ball: Tomatoes (solid) and Basils (cream torso band).
+    /// Spoon Ball: Tomatoes (solid) and Basils (cream torso band). Both deeps take a white label at 4.5:1 or
+    /// better (the Swing and Catch discs) and show their mark on a chalk disc at 4.5:1 or better; the Basils' deep
+    /// was #4E9A43 (an ink label at 4.5:1 on a muddy green, its leaf on chalk at 3.3:1).
     public static let spoonBall: [TeamStyle] = [
         TeamStyle(name: "Tomatoes", bright: tomato, deep: HexColor(0xC0352F), hasCreamBand: false, markSymbol: "circle.fill"),
-        TeamStyle(name: "Basils", bright: basil, deep: HexColor(0x4E9A43), hasCreamBand: true, markSymbol: "leaf.fill"),
+        TeamStyle(name: "Basils", bright: basil, deep: HexColor(0x3D7D35), hasCreamBand: true, markSymbol: "leaf.fill"),
     ]
 }
 
