@@ -59,9 +59,17 @@ public final class AppModel {
     /// The `UserDefaults` key for `showsExperimentalGames`.
     public static let experimentalGamesKey = "LocalGames.showExperimentalGames"
     /// Testing aid: made-up lag on nearby (radio) games, to feel a FaceTime game with everyone in one room. Every
-    /// phone in the game should have it on. Never applies to SharePlay; saved in `preferences`.
+    /// phone in the game should have it on. Never applies to SharePlay; saved in `preferences`. Always off where
+    /// `labsAvailable` is false, and only applied while `showsExperimentalGames` is on (where its picker shows).
     public var simulatedLag: SimulatedLag {
-        didSet { preferences?.set(simulatedLag.rawValue, forKey: Self.simulatedLagKey) }
+        didSet {
+            if simulatedLag != .off && !labsAvailable { simulatedLag = .off; return }
+            preferences?.set(simulatedLag.rawValue, forKey: Self.simulatedLagKey)
+        }
+    }
+    /// The lag nearby games actually get now: `simulatedLag`, unless Labs is off or hidden.
+    public var activeSimulatedLag: SimulatedLag {
+        labsAvailable && showsExperimentalGames ? simulatedLag : .off
     }
     /// The `UserDefaults` key for `simulatedLag`.
     public static let simulatedLagKey = "LocalGames.simulatedLag"
@@ -108,7 +116,9 @@ public final class AppModel {
         self.preferences = preferences
         self.labsAvailable = labsAvailable
         self.showsExperimentalGames = labsAvailable && (preferences?.bool(forKey: Self.experimentalGamesKey) ?? false)
-        self.simulatedLag = preferences?.string(forKey: Self.simulatedLagKey).flatMap(SimulatedLag.init(rawValue:)) ?? .off
+        self.simulatedLag = labsAvailable
+            ? preferences?.string(forKey: Self.simulatedLagKey).flatMap(SimulatedLag.init(rawValue:)) ?? .off
+            : .off
         self.computerRecords = computerRecords ?? InMemoryComputerRecordStore()
         if let learnedHabits {
             habitStore = learnedHabits
@@ -349,9 +359,9 @@ public final class AppModel {
         return session
     }
 
-    /// `transport`, behind `simulatedLag` when it is on.
+    /// `transport`, behind the simulated lag when it is on (`activeSimulatedLag`).
     private func withSimulatedLag(_ transport: any Transport) -> any Transport {
-        guard let settings = simulatedLag.settings else { return transport }
+        guard let settings = activeSimulatedLag.settings else { return transport }
         return LaggedTransport(wrapping: transport, settings: settings)
     }
 

@@ -123,13 +123,15 @@ final class BaseballClientTests: XCTestCase {
         batter.receive(sim.publicView(), at: clock.now())
         XCTAssertEqual(sim.publicView().phase, .play)
         XCTAssertEqual(batter.playArrival, swingAt, "the batter's play starts at their swing")
-        // Everyone else's play starts where the spoon met the ball on their own screen, not when the play arrived,
-        // so the ball carries on from the plate instead of snapping back to it.
-        watcher.receive(sim.publicView(), at: clock.now())
+        // Everyone else's play starts when it arrives, so fielders and runners keep their whole window; the drawn
+        // ball eases from where this phone had the pitch onto the hit (`playStartOnPitchClock` places it).
+        let watcherArrival = clock.now()
+        watcher.receive(sim.publicView(), at: watcherArrival)
+        XCTAssertEqual(watcher.playArrival, watcherArrival)
+        XCTAssertEqual(watcher.playViewDelay, 0)
+        XCTAssertEqual(watcher.playTime(at: clock.now()), 0, accuracy: 1e-9)
         let swingTime = try XCTUnwrap(sim.publicView().swing?.time)
-        XCTAssertEqual(watcher.playStartOnPitchClock, swingTime, accuracy: 1e-9)
-        XCTAssertEqual(watcher.playViewDelay, 2 * latency, accuracy: B.dt + 1e-9)
-        XCTAssertEqual(watcher.playTime(at: clock.now()), watcher.playViewDelay, accuracy: 1e-9)
+        XCTAssertGreaterThan(watcher.playStartOnPitchClock, swingTime, "the play reached the watcher after the swing")
         XCTAssertNotNil(batter.mySwingAt, "the swing still shows during the play")
         // Next pitch being aimed: the old swing is cleared.
         var guardSteps = 0

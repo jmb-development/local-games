@@ -35,7 +35,7 @@ var targets: [Target] = [
 
     // MARK: App shell (lobby, home, game container, shared screen template)
     .target(name: "AppUI", dependencies: ["GameCore", "Networking", "Cards"]),
-    .testTarget(name: "AppUITests", dependencies: ["AppUI"]),
+    .testTarget(name: "AppUITests", dependencies: ["AppUI", "Networking"]),
 
     // MARK: Reference game
     .target(name: "TicTacToe", dependencies: ["GameCore", "AppUI"]),

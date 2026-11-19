@@ -1,5 +1,6 @@
 import XCTest
 import GameCore
+import Networking
 @testable import AppUI
 
 final class HomeSectionTests: XCTestCase {
@@ -65,5 +66,29 @@ final class LabsAvailabilityTests: XCTestCase {
         store.showsExperimentalGames = true
         XCTAssertFalse(store.showsExperimentalGames)
         XCTAssertFalse(store.homeSections.contains { $0.section == .labs })
+    }
+
+    /// Fake lag is a Labs aid: a saved setting from a TestFlight build never slows an App Store build, and in a
+    /// test build it only applies while Labs is showing (where its picker is).
+    @MainActor
+    func testSimulatedLagNeedsLabs() async throws {
+        let suite = "LabsAvailabilityTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(SimulatedLag.faceTime.rawValue, forKey: AppModel.simulatedLagKey)
+        let games = [AnyGame(BumpGame.self)]
+        let store = AppModel(games: games, store: InMemoryProfileStore(), preferences: defaults, labsAvailable: false)
+        XCTAssertEqual(store.simulatedLag, .off)
+        store.simulatedLag = .rough
+        XCTAssertEqual(store.simulatedLag, .off)
+        XCTAssertEqual(store.activeSimulatedLag, .off)
+
+        defaults.set(SimulatedLag.faceTime.rawValue, forKey: AppModel.simulatedLagKey)
+        let test = AppModel(games: games, store: InMemoryProfileStore(), preferences: defaults, labsAvailable: true)
+        XCTAssertEqual(test.simulatedLag, .faceTime, "a test build keeps it")
+        test.showsExperimentalGames = false
+        XCTAssertEqual(test.activeSimulatedLag, .off, "hidden with Labs, so not applied")
+        test.showsExperimentalGames = true
+        XCTAssertEqual(test.activeSimulatedLag, .faceTime)
     }
 }

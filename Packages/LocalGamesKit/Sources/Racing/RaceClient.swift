@@ -349,6 +349,9 @@ public final class RaceClient {
     private var lastFrame: Double?
     /// Which side my kart is drawn touching each rival from (see `clearOfOthers`).
     private var contactSides: [PlayerID: Vec2] = [:]
+    /// How far my kart is drawn from its prediction right now (see `easedContactPush`).
+    private var contactPush = Vec2.zero
+    private var lastContactFrame: Double?
     private var renderClock = RenderClock()
     private var lastDisplayTime: Double?
     private var lastAck = 0
@@ -513,9 +516,9 @@ public final class RaceClient {
     /// smoothly) makes contact look solid at once; the host's real knock follows as a correction. Drawing only:
     /// the prediction itself is untouched. Karts in the air, finished karts and ones that left don't collide.
     ///
-    /// `sides` remembers which side of each rival my kart touched it from, so a fast prediction running deep into
-    /// a rival keeps my kart drawn on the side it hit from (instead of flipping to the far side as it passes the
-    /// rival's middle) until the host's knock arrives.
+    /// `sides` remembers which side of each rival my kart touched it from. While my kart is on that side it slides
+    /// round the rival's edge; once a fast prediction runs past the rival's middle it stays drawn on the side it
+    /// hit from for the rest of the contact (never flipping to the far side) until the host's knock arrives.
     static func clearOfOthers(_ mine: Racing.CarView, in cars: [Racing.CarView], sides: inout [PlayerID: Vec2]) -> Vec2 {
         let p = mine.position
         guard mine.finishTime == nil, (mine.airLift ?? 0) <= 0, (mine.air ?? 0) == 0 else {
@@ -531,8 +534,8 @@ public final class RaceClient {
             guard d < reach, d.isFinite else { continue }
             touching.insert(other.id)
             let side: Vec2
-            if let known = sides[other.id], d < reach * 0.6 {
-                side = known
+            if let known = sides[other.id] {
+                side = d > 1e-6 && away.dot(known) > 0 ? away * (1 / d) : known
             } else if d > 1e-6 {
                 side = away * (1 / d)
             } else {
@@ -544,6 +547,15 @@ public final class RaceClient {
         }
         for id in sides.keys where !touching.contains(id) { sides[id] = nil }
         return p + push
+    }
+
+    /// The push to draw my kart with this frame: a bigger one (a new or deeper contact) at once, a smaller one (a
+    /// contact letting go, above all a prediction that ran through a rival and out of the far side) eased in over
+    /// about a tenth of a second, so the kart never jumps when a contact ends.
+    static func easedContactPush(_ target: Vec2, from previous: Vec2, dt: Double) -> Vec2 {
+        guard target.length < previous.length else { return target }
+        let keep = exp(-12 * dt)
+        return target + (previous - target) * keep
     }
 
     /// The frame to draw at local time `time`.
@@ -563,7 +575,15 @@ public final class RaceClient {
                     // Sparks and flames follow my thumb at once, not a round trip later.
                     view.cars[idx].kart = predictor.kart
                     view.cars[idx].airLift = predictor.airHeight(at: time)
-                    let drawn = Self.clearOfOthers(view.cars[idx], in: view.cars, sides: &contactSides)
+                    let predicted = view.cars[idx].position
+                    let clear = Self.clearOfOthers(view.cars[idx], in: view.cars, sides: &contactSides)
+                    let gap = time - (lastContactFrame ?? time)
+                    lastContactFrame = time
+                    // Not drawn for a while (a respawn, a pause): nothing to ease out of.
+                    if gap > 0.25 || gap < 0 { contactPush = .zero }
+                    let dt = min(max(gap, 0), 0.1)
+                    contactPush = Self.easedContactPush(clear - predicted, from: contactPush, dt: dt)
+                    let drawn = predicted + contactPush
                     view.cars[idx].x = drawn.x
                     view.cars[idx].y = drawn.y
                 }

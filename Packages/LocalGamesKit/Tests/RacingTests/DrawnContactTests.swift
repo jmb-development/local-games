@@ -26,6 +26,41 @@ final class DrawnContactTests: XCTestCase {
         XCTAssertTrue(sides.isEmpty)
     }
 
+    /// Run through a rival: on the far side but still touching (past 0.6 of the reach) it stays on the side it hit
+    /// from, so it never flips ahead of the rival before the host's knock.
+    func testRunningThroughNeverFlipsToTheFarSide() {
+        let reach = 2 * RacePhysics.carRadius
+        var sides: [PlayerID: Vec2] = [:]
+        let rival = car("r", 100)
+        _ = RaceClient.clearOfOthers(car("me", 100 - reach * 0.9), in: [rival], sides: &sides)
+        for f in stride(from: -0.5, through: 0.95, by: 0.05) {
+            let drawn = RaceClient.clearOfOthers(car("me", 100 + reach * f), in: [rival], sides: &sides)
+            XCTAssertLessThanOrEqual(drawn.x, 100 - reach + 1e-9, "at \(f) of the reach past the middle")
+        }
+    }
+
+    /// A glancing contact slides round the rival's edge, following where my kart actually is.
+    func testGlancingContactSlidesRoundTheEdge() {
+        let reach = 2 * RacePhysics.carRadius
+        var sides: [PlayerID: Vec2] = [:]
+        let rival = car("r", 100)
+        _ = RaceClient.clearOfOthers(car("me", 100 - reach * 0.9, reach * 0.3), in: [rival], sides: &sides)
+        let drawn = RaceClient.clearOfOthers(car("me", 100, reach * 0.8), in: [rival], sides: &sides)
+        XCTAssertEqual(drawn.x, 100, accuracy: 1e-9)
+        XCTAssertEqual(drawn.y, reach, accuracy: 1e-9)
+    }
+
+    /// Letting go eases out instead of jumping; a new contact pushes at once.
+    func testContactPushEasesOut() {
+        let push = Vec2(-30, 0)
+        XCTAssertEqual(RaceClient.easedContactPush(push, from: .zero, dt: 1.0 / 60), push)
+        let next = RaceClient.easedContactPush(.zero, from: push, dt: 1.0 / 60)
+        XCTAssertLessThan(next.x, -20, "only a little of the push goes in one frame")
+        var p = push
+        for _ in 0..<30 { p = RaceClient.easedContactPush(.zero, from: p, dt: 1.0 / 60) }
+        XCTAssertLessThan(p.length, 0.1)
+    }
+
     func testFinishedAndAirborneKartsAreGhosts() {
         var sides: [PlayerID: Vec2] = [:]
         var rival = car("r", 100)
