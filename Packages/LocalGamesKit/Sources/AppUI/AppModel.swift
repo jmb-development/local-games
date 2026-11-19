@@ -69,7 +69,7 @@ public final class AppModel {
     /// these get Labs and testing aids like `simulatedLag`. A plain Release build (the one for the App Store) is
     /// false. A compile-time flag, not a runtime check, because App Review runs builds in the same sandbox as
     /// TestFlight and a runtime check would show them Labs.
-    public static let isTestBuild: Bool = {
+    public nonisolated static let isTestBuild: Bool = {
         #if DEBUG || KTG_LABS
         return true
         #else

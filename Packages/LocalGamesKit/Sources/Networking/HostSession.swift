@@ -373,7 +373,8 @@ public final class HostSession: PlaySession {
                 lobby.players[i].avatar = info.avatar
                 lobby.players[i].look = info.look
             }
-            lobby.gameVersions[existing.rawValue] = games
+            // A re-hello that lists no games (only a hand-made one could) keeps what the phone said before.
+            if !games.isEmpty { lobby.gameVersions[existing.rawValue] = games }
             send(.welcome(lobby), to: [peer])
             publishLobby(except: peer)
             return
