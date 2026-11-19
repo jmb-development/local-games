@@ -510,6 +510,11 @@ public enum Football: GameDefinition {
 
         Everyone always has a teammate: the computer runs any figurine nobody controls. The rim keeps the tomato in play.
         """,
+        quickStart: [
+            QuickStep(symbol: "soccerball", text: "Kick the tomato into the other team's goal"),
+            QuickStep(symbol: "hand.draw.fill", text: "Drag on the left to run, tap Pass or hold Shoot"),
+            QuickStep(symbol: "trophy.fill", text: "First team to score 5 goals wins"),
+        ],
         symbol: "soccerball",
         categories: [.realtime, .party, .kids],
         minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 4,

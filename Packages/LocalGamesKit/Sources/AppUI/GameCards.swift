@@ -118,7 +118,39 @@ private struct CardTitleStyle: ViewModifier {
     }
 }
 
-/// Rules paragraphs with the game's facts. Used by the detail sheet and the in-game "How to play" sheet.
+/// A game's quick start: one row per step, the step's symbol in the game's colour beside a short line. `compact`
+/// is the lobby's smaller version under the tagline; the full size leads the "How to play" sheet. Each row reads
+/// as one VoiceOver element, and lines wrap at any text size.
+struct QuickStartList: View {
+    let steps: [QuickStep]
+    let tint: Color
+    var compact = false
+    @ScaledMetric(relativeTo: .title3) private var iconWidth: CGFloat = 30
+    @ScaledMetric(relativeTo: .callout) private var compactIconWidth: CGFloat = 20
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? AppTheme.Spacing.xxs : AppTheme.Spacing.s) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                HStack(alignment: .firstTextBaseline, spacing: compact ? AppTheme.Spacing.xs : AppTheme.Spacing.s) {
+                    Image(systemName: step.symbol)
+                        .font(compact ? Font.callout.weight(.semibold) : Font.title3.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: compact ? compactIconWidth : iconWidth)
+                        .accessibilityHidden(true)
+                    Text(step.text)
+                        .font(compact ? Font.callout : Font.system(.title3, design: .rounded, weight: .semibold))
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+/// Rules paragraphs with the game's facts. Used by the detail sheet and the in-game "How to play" sheet. A game
+/// with a quick start shows those three lines first, under "Quick start", and the paragraphs under "All the rules".
 struct RulesContent: View {
     let info: GameInfo
 
@@ -128,13 +160,17 @@ struct RulesContent: View {
                 HStack(spacing: AppTheme.Spacing.xs) { facts }
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) { facts }
             }
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
-                    Text("How to play")
-                        .textRole(.eyebrow)
-                        .accessibilityAddTraits(.isHeader)
-                    TeaTowelRule(width: 28)
+            if !info.quickStart.isEmpty {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                    heading("Quick start")
+                    QuickStartList(steps: info.quickStart, tint: AppTheme.color(for: info))
                 }
+                .padding(AppTheme.Spacing.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .cardSurface()
+            }
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+                heading(info.quickStart.isEmpty ? "How to play" : "All the rules")
                 ForEach(Array(info.rulesParagraphs.enumerated()), id: \.offset) { _, paragraph in
                     Text(paragraph)
                         .font(.body)
@@ -147,6 +183,16 @@ struct RulesContent: View {
             .cardSurface()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// An eyebrow heading with the tea-towel rule beside it.
+    private func heading(_ title: LocalizedStringKey) -> some View {
+        HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
+            Text(title)
+                .textRole(.eyebrow)
+                .accessibilityAddTraits(.isHeader)
+            TeaTowelRule(width: 28)
+        }
     }
 
     @ViewBuilder

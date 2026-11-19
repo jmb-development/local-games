@@ -36,6 +36,19 @@ public enum GameCategory: String, Codable, Sendable, CaseIterable, Hashable {
     }
 }
 
+/// One line of a game's quick start: an SF Symbol and a short sentence a young child can follow.
+public struct QuickStep: Hashable, Codable, Sendable {
+    /// SF Symbol name shown beside the line, e.g. "hand.tap.fill".
+    public var symbol: String
+    /// One short, plain sentence, e.g. "Tap two cards to flip them over".
+    public var text: String
+
+    public init(symbol: String, text: String) {
+        self.symbol = symbol
+        self.text = text
+    }
+}
+
 /// Static metadata describing a game. Shown in the catalog and used by the session layer.
 public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     /// Stable identifier, lowercase-kebab, e.g. "crazy-eights". Sent over the wire to start a game.
@@ -45,6 +58,9 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     public var tagline: String
     /// Rules summary shown in the "How to play" sheet. Plain text with blank lines between paragraphs.
     public var rules: String
+    /// Three picture lines shown before `rules`: what you're trying to do, how you control it, how you win.
+    /// Empty for games without one yet; the "How to play" sheet then shows only `rules`.
+    public var quickStart: [QuickStep]
     /// SF Symbol name for the game's icon, e.g. "suit.club.fill". Shown on catalog cards and headers.
     public var symbol: String
     public var categories: [GameCategory]
@@ -73,8 +89,8 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     /// in from the game's `BotPlayable` conformance (`BotPlayable.botSupport`).
     public var botSupport: BotSupport?
 
-    public init(id: String, title: String, tagline: String, rules: String, symbol: String,
-                categories: [GameCategory], minPlayers: Int, maxPlayers: Int, minimumAge: Int = 7,
+    public init(id: String, title: String, tagline: String, rules: String, quickStart: [QuickStep] = [],
+                symbol: String, categories: [GameCategory], minPlayers: Int, maxPlayers: Int, minimumAge: Int = 7,
                 estimatedMinutes: Int = 10, tickRate: Double? = nil, sendsViewsUnreliably: Bool = false,
                 sendsActionsUnreliably: Bool = false, wireVersion: Int = 1) {
         precondition(minPlayers >= 1 && maxPlayers >= minPlayers)
@@ -83,6 +99,7 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
         self.title = title
         self.tagline = tagline
         self.rules = rules
+        self.quickStart = quickStart
         self.symbol = symbol
         self.categories = categories
         self.minPlayers = minPlayers

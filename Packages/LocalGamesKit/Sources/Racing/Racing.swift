@@ -494,6 +494,11 @@ public enum Racing: GameDefinition {
 
         A lap only counts if you drive the whole way round in the right direction. When the first kart finishes, everyone else has 20 seconds to cross the line.
         """,
+        quickStart: [
+            QuickStep(symbol: "car.fill", text: "Race your kart 3 laps round the kitchen table"),
+            QuickStep(symbol: "hand.tap.fill", text: "Hold the left or right side of the screen to steer"),
+            QuickStep(symbol: "flag.checkered", text: "Cross the finish line first to win"),
+        ],
         symbol: "flag.checkered",
         categories: [.realtime, .kids, .solo],
         minPlayers: 1, maxPlayers: 6, minimumAge: 6, estimatedMinutes: 6,

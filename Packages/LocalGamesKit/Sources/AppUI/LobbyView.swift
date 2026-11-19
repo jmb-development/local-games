@@ -357,7 +357,7 @@ enum LobbyReadiness: Equatable {
 }
 
 /// The top of the lobby: the chosen game's saucer set down on its wooden board (the "On FaceTime" badge in the
-/// board's corner on a call), the serif game title, who's here as seat pips with the empty seats still needed, and
+/// board's corner on a call), the serif game title, its tagline and three-line quick start, who's here as seat pips with the empty seats still needed, and
 /// a status chip that turns sage with a check when the game can start. Someone who just joined sees "You joined
 /// Ava" above the title, so the first thing they read is that it worked. The host also gets How to play and Change.
 private struct LobbyHeroCard: View {
@@ -388,6 +388,13 @@ private struct LobbyHeroCard: View {
                         .textRole(.secondary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                    // How to play in three lines, so everyone waiting reads it before the host starts.
+                    if !game.quickStart.isEmpty {
+                        QuickStartList(steps: game.quickStart, tint: AppTheme.color(for: game), compact: true)
+                            .padding(.top, AppTheme.Spacing.xs)
+                            .id(game.id)
+                            .transition(.opacity)
+                    }
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.xxs)

@@ -263,6 +263,11 @@ public enum PerkDuel: GameDefinition {
 
         Everyone needs the latest KTG.
         """,
+        quickStart: [
+            QuickStep(symbol: "target", text: "Flick peas to knock everyone off the table"),
+            QuickStep(symbol: "hand.draw.fill", text: "Left thumb runs, tap Jump, hold right thumb to aim and flick"),
+            QuickStep(symbol: "trophy.fill", text: "Last one on the table wins the round"),
+        ],
         symbol: "circle.hexagongrid.fill",
         categories: [.realtime, .party],
         minPlayers: 2, maxPlayers: 4, minimumAge: 7, estimatedMinutes: 6,

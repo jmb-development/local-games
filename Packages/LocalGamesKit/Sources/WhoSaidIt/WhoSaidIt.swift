@@ -277,6 +277,11 @@ public enum WhoSaidIt: GameDefinition {
 
         Most points after the last round wins.
         """,
+        quickStart: [
+            QuickStep(symbol: "quote.bubble.fill", text: "Answer in secret, then guess who wrote what"),
+            QuickStep(symbol: "hand.tap.fill", text: "Type your answer, then tap who you think wrote each one"),
+            QuickStep(symbol: "trophy.fill", text: "Most points after the last round wins"),
+        ],
         symbol: "quote.bubble.fill",
         categories: [.party],
         minPlayers: 3, maxPlayers: 8, minimumAge: 8, estimatedMinutes: 15)

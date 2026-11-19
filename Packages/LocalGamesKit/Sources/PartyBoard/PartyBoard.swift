@@ -132,6 +132,11 @@ public enum PartyBoard: GameDefinition {
 
         Don't worry about slow players: dice roll themselves after a few seconds.
         """,
+        quickStart: [
+            QuickStep(symbol: "fork.knife", text: "Hop round the table and collect Golden Spoons"),
+            QuickStep(symbol: "dice.fill", text: "Tap Roll the die, then play a minigame each round"),
+            QuickStep(symbol: "trophy.fill", text: "Most Golden Spoons after 12 rounds wins"),
+        ],
         symbol: "fork.knife.circle.fill",
         categories: [.party, .kids],
         minPlayers: 2, maxPlayers: 6, minimumAge: 6, estimatedMinutes: 15,
