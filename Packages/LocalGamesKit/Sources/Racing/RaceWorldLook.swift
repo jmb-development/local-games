@@ -45,7 +45,7 @@ enum RaceLook {
     // MARK: Effects (shared with the 2D controls, so the Drift button glows the same as the sparks)
 
     /// Drift sparks: still charging (chalk), then blue, orange and purple.
-    static let sparks: [HexColor] = [KitchenPalette.chalk, HexColor(0x6FA8F0), HexColor(0xF5A040), HexColor(0xB57BE8)]
+    static let sparks: [HexColor] = RaceHUDLook.sparks
     /// The boost flame and the rocket's longer, hotter flame.
     static let flame = HexColor(0xF5A03A)
     static let rocketFlame = HexColor(0xE8553A)

@@ -475,8 +475,9 @@ final class Race3DScene {
         lookTarget = Self.world(anchor + forward * rig.lookAhead, y: 4 + Self.deckTop + lift)
         eye = Self.world(anchor - forward * rig.back, y: Float(rig.height) + Self.deckTop + lift)
         camera.look(at: lookTarget, from: eye, relativeTo: nil)
-        let speedFraction = min(max((focus?.speed ?? 0) / RacePhysics.params.maxSpeed, 0), 1.25)
-        fov = Float(rig.fov + rig.speedFOV * speedFraction)
+        // The speed kick widens the view with speed (none with Reduce Motion on).
+        fov = Float(RaceFraming.fov(rig, speedFraction: (focus?.speed ?? 0) / RacePhysics.params.maxSpeed,
+                                    reduceMotion: UIAccessibility.isReduceMotionEnabled))
         camera.camera.fieldOfViewInDegrees = fov
 
         // No name cards while the lights count down and the camera swings in behind my kart.
@@ -556,9 +557,12 @@ final class Race3DScene {
             },
             { [weak entity] in
                 guard let entity else { return }
+                // Garnish and theme props across the cloth, each footprint clear of the rails, the loaf of a hill
+                // and everything above (`RaceScenery.scatter`).
                 let spots = RaceTrackShape.trackside(course, bridges: bridges, landmarks: landmarks, seed: seed)
-                Self.addProps(to: entity, course: course, theme: circuit.theme, seed: seed,
-                              avoid: landmarks.map(\.position) + spots.map(\.position))
+                let scattered = RaceScenery.scatter(course, props: circuit.theme.props, bridges: bridges,
+                                                    landmarks: landmarks, trackside: spots, seed: seed)
+                Self.addProps(to: entity, theme: circuit.theme, spots: scattered)
             },
         ]
     }
@@ -1247,56 +1251,30 @@ final class Race3DScene {
         return mesh(positions, indices, normal: nil)
     }
 
-    /// Scatters the theme's props across the cloth beyond the rails, the spice rows and the landmarks
-    /// (deterministically per circuit), never on or near any part of the road: herb pots and vegetables on boards,
-    /// mugs and teacups, toy blocks, books, bath bubbles or lollipops, with kitchen garnish (carrots, cherry
-    /// tomatoes, cookies, lemons, plates, bowls and giant cutlery) mixed in everywhere. Crockery, food and cutlery
-    /// are the shared kitchen kit's props at counter-top scale (4.5 to 5 units per cm, like the landmarks), so they
-    /// match every other game's table; theme colours on props are softened toward cream so no prop wears a
-    /// player's colour at full strength. Thinned on lower graphics tiers.
-    private static func addProps(to entity: Entity, course: RaceCourse, theme: RaceTheme, seed: Int,
-                                 avoid: [Vec2] = []) {
+    /// Builds the props `RaceScenery.scatter` laid out across the cloth beyond the rails, the spice rows and the
+    /// landmarks: herb pots and vegetables on boards, mugs and teacups, toy blocks, books, bath bubbles or
+    /// lollipops, with kitchen garnish (carrots, cherry tomatoes, cookies, lemons, plates, bowls and giant cutlery)
+    /// mixed in everywhere. Crockery, food and cutlery are the shared kitchen kit's props at counter-top scale (4.5
+    /// to 5 units per cm, like the landmarks), so they match every other game's table; theme colours on props are
+    /// softened toward cream so no prop wears a player's colour at full strength. Thinned on lower graphics tiers
+    /// (the same ones on every phone of a tier).
+    private static func addProps(to entity: Entity, theme: RaceTheme, spots: [RaceScenery.ScatterProp]) {
         let profile = GraphicsSettings.profile
-        var candidate = 0
-        let track = course.track
-        var rng = SplitMix(seed: UInt64(bitPattern: Int64(seed) &+ 1) &* 0x9E37_79B9)
         let colours = PropColours(main: RaceLook.softened(theme.prop), accent: RaceLook.softened(theme.propAlt),
                                   third: RaceLook.softened(theme.barrier))
         let meshes = PropMeshes()
         let kitchen = TrackKit()
-        // Out past the spice rows and stacks (which stand up to 76 beyond the rail), and inside the cloth
-        // (`RaceScenery.clothReach`, with the largest prop's radius and a margin).
-        let keepOut = RaceTrackShape.railInner(halfWidth: track.halfWidth) + 80
-        let reach = 200.0
         let props = Entity()
         props.name = "props"
-        var distance = 0.0
-        while distance < track.length {
-            let pose = track.pose(atDistance: distance)
-            let right = Vec2(angle: pose.heading).perpendicular
-            for side in [-1.0, 1.0] where rng.next() < 0.6 {
-                let offset = side * (keepOut + rng.next() * reach)
-                let p = pose.position + right * offset + Vec2(angle: pose.heading) * ((rng.next() - 0.5) * 60)
-                let near = track.closestPoint(to: p)
-                let scale = Float(0.85 + rng.next() * 0.4)
-                let pick = rng.next(), garnish = rng.next(), spin = rng.next()
-                guard near.distance > keepOut - 10,
-                      avoid.allSatisfy({ $0.distance(to: p) > RaceScenery.landmarkRadius + 70 }) else { continue }
-                // Fewer of them on lower graphics tiers (the same ones on every phone of a tier).
-                candidate += 1
-                guard profile.includesProp(at: candidate - 1) else { continue }
-                // About a third of the scenery is kitchen garnish.
-                let prop = garnish < 0.34
-                    ? makeGarnish(kitchen, pick: pick)
-                    : makeProp(theme.props, meshes: meshes, colours: colours, pick: pick)
-                // On a hill's raised loaf, stand on top of it.
-                let onLoaf = near.distance < track.halfWidth + RacePhysics.grassWidth + 60
-                prop.position = world(p, y: onLoaf ? Float(course.roadHeight(atDistance: near.distanceAlong)) : 0)
-                prop.scale = [scale, scale, scale]
-                prop.orientation = simd_quatf(angle: Float(spin * 6.28), axis: [0, 1, 0])
-                props.addChild(prop)
-            }
-            distance += 110
+        for (index, spot) in spots.enumerated() where profile.includesProp(at: index) {
+            let prop = spot.garnish
+                ? makeGarnish(kitchen, pick: spot.pick)
+                : makeProp(theme.props, meshes: meshes, colours: colours, pick: spot.pick)
+            prop.position = world(spot.position, y: 0)
+            let scale = Float(spot.scale)
+            prop.scale = [scale, scale, scale]
+            prop.orientation = simd_quatf(angle: Float(spot.spin), axis: [0, 1, 0])
+            props.addChild(prop)
         }
         // Static set dressing never casts (only moving heroes do), which also keeps the shadow pass cheap.
         KitchenProps.castsShadows(props, false)
@@ -1331,7 +1309,8 @@ final class Race3DScene {
     }
 
     /// A carrot standing on end, a chopping board with broccoli on it, a cherry tomato, a cookie, a lemon, a plate,
-    /// a bowl, or a giant fork, spoon or knife lying on the cloth.
+    /// a bowl, or a giant fork, spoon or knife lying on the cloth. Each one's footprint is in
+    /// `RaceScenery.scatterRadius`: keep the two in step.
     private static func makeGarnish(_ m: TrackKit, pick: Double) -> Entity {
         switch Int(pick * 10) {
         case 0:
@@ -1367,6 +1346,8 @@ final class Race3DScene {
         return g
     }
 
+    /// One of the circuit theme's props. Each one's footprint is in `RaceScenery.scatterRadius`: keep the two in
+    /// step.
     private static func makeProp(_ style: RaceTheme.Props, meshes m: PropMeshes, colours: PropColours,
                                  pick: Double) -> Entity {
         let prop = Entity()
@@ -1431,18 +1412,4 @@ final class Race3DScene {
     }
 }
 
-/// Tiny deterministic generator for scenery placement (the same props on every phone, every race).
-private struct SplitMix {
-    private var state: UInt64
-    init(seed: UInt64) { state = seed }
-    /// A uniform value in `[0, 1)`.
-    mutating func next() -> Double {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        z ^= z >> 31
-        return Double(z >> 11) / Double(1 << 53)
-    }
-}
 #endif
