@@ -31,7 +31,9 @@ final class SketchInkTests: XCTestCase {
         let line = (0...100).map { SketchPoint(x: Int16($0 * 10), y: 500) }
         XCTAssertEqual(StrokeSimplifier.simplify(line, tolerance: 6), [line.first!, line.last!])
         // An L keeps its corner.
-        let ell = (0...50).map { SketchPoint(x: Int16($0 * 20), y: 0) } + (1...50).map { SketchPoint(x: 1000, y: Int16($0 * 20)) }
+        let across: [SketchPoint] = (0...50).map { SketchPoint(x: Int16($0 * 20), y: 0) }
+        let down: [SketchPoint] = (1...50).map { SketchPoint(x: 1000, y: Int16($0 * 20)) }
+        let ell = across + down
         let s = StrokeSimplifier.simplify(ell, tolerance: 6)
         XCTAssertEqual(s, [SketchPoint(x: 0, y: 0), SketchPoint(x: 1000, y: 0), SketchPoint(x: 1000, y: 1000)])
         // Tiny inputs pass through.

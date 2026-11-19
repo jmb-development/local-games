@@ -71,7 +71,7 @@ final class GraphicsTierTests: XCTestCase {
     }
 
     @MainActor
-    func testCodeOverrideWinsAndClears() {
+    func testCodeOverrideWinsAndClears() async {
         let before = GraphicsSettings.tier
         GraphicsSettings.override = .low
         XCTAssertEqual(GraphicsSettings.tier, .low)

@@ -1,0 +1,20 @@
+# Wire shape of Sketch, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+private.hasSolved:num
+private.isDrawer:num
+private.options[].tier:num
+private.options[].word:str
+public.drawer:str
+public.inkLeft:num
+public.isCoop:num
+public.lastStrokeID:num
+public.phase:str
+public.phaseDuration:num
+public.phaseSerial:num
+public.round:num
+public.scores[]:num
+public.scores[]:str
+public.seats[]:str
+public.secondsLeft:num
+public.totalRounds:num

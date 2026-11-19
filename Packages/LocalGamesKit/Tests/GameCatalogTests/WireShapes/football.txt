@@ -1,0 +1,46 @@
+# Wire shape of Table Kickabout, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.aim.u:num
+action.aim.v:num
+action.input.seq:num
+action.input.x:num
+action.input.y:num
+action.shoot.u:num
+action.shoot.v:num
+private.a:num
+private.pr:num
+private.sc:num
+private.st:num
+private.tk:num
+private.tm:num
+private.wd:num
+public.am.f:num
+public.am.p:num
+public.am.u:num
+public.am.v:num
+public.b.k:num
+public.b.o:num
+public.b.u:num
+public.b.v:num
+public.b.w:num
+public.b.x:num
+public.b.y:num
+public.b.z:num
+public.cd:num
+public.fg[].c:str
+public.fg[].f:num
+public.fg[].s:num
+public.fg[].u:num
+public.fg[].v:num
+public.fg[].x:num
+public.fg[].y:num
+public.ko:num
+public.lg.ownGoal:num
+public.lg.scorer:str
+public.lg.team:num
+public.ph:str
+public.sc[]:num
+public.t:num
+public.tl:num
+public.ts:num

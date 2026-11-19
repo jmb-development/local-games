@@ -12,11 +12,18 @@ final class HomeSectionCatalogTests: XCTestCase {
         let groups = HomeSection.group(GameCatalog.all, showExperimental: true)
         XCTAssertFalse(groups.contains { $0.section == .more }, "no catalog game falls through to More")
         XCTAssertEqual(groups.flatMap(\.games).count, ids.count)
-        XCTAssertEqual(groups.map(\.section), [.featured, .cardsAndTable, .call, .quick, .labs])
+        XCTAssertEqual(groups.map(\.section), [.featured, .cardsAndTable, .call, .labs])
     }
 
     func testMazeChaseIsNoLongerOffered() {
         XCTAssertNil(GameCatalog.game(id: "maze-chase"))
+    }
+
+    /// The 1.0 lineup: what Home shows with experimental games off.
+    func testOneZeroLineup() {
+        let shown = HomeSection.group(GameCatalog.all, showExperimental: false).flatMap(\.games).map(\.id)
+        XCTAssertEqual(shown, ["racing", "splat-pack", "party-board", "bumper", "baseball", "football",
+                               "chess", "memory-match", "sketch", "who-said-it"])
     }
 
     @MainActor

@@ -35,7 +35,7 @@ var targets: [Target] = [
 
     // MARK: App shell (lobby, home, game container, shared screen template)
     .target(name: "AppUI", dependencies: ["GameCore", "Networking", "Cards"]),
-    .testTarget(name: "AppUITests", dependencies: ["AppUI"]),
+    .testTarget(name: "AppUITests", dependencies: ["AppUI", "Networking"]),
 
     // MARK: Reference game
     .target(name: "TicTacToe", dependencies: ["GameCore", "AppUI"]),
@@ -74,7 +74,8 @@ targets += [
         "Baseball",
         "Football",
     ]),
-    .testTarget(name: "GameCatalogTests", dependencies: ["GameCatalog"]),
+    // WireShapes/ holds the recorded wire shapes WireShapeTests reads from disk (not bundled resources).
+    .testTarget(name: "GameCatalogTests", dependencies: ["GameCatalog"], exclude: ["WireShapes"]),
 ]
 
 let package = Package(

@@ -454,7 +454,7 @@ final class PerkDuelRulesTests: XCTestCase {
         XCTAssertTrue(sim.state.silentChecked)
     }
 
-    @MainActor func testBotsKeepTheirSeatsAndTheirPicksAreAccepted() throws {
+    @MainActor func testBotsKeepTheirSeatsAndTheirPicksAreAccepted() async throws {
         // The bots' heartbeat keeps their seats past the silent-seat check, and their picks go through. A bot that
         // wins every round holds only its starter perk, so the count asserted is one each.
         let arena = BotArena<PerkDuel>(skills: [.medium, .medium], seed: 3)

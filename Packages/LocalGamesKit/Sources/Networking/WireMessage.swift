@@ -5,8 +5,9 @@ import GameCore
 ///
 /// Direction legend: C→H client to host, H→C host to client, ↔ either.
 public enum WireMessage: Codable, Hashable, Sendable {
-    /// C→H: "I want to join, this is me."
-    case hello(PlayerInfo)
+    /// C→H: "I want to join, this is me", with the wire version of every game this phone has
+    /// (`GameInfo.wireVersion`, by game id), so the lobby can tell who needs to update for which game.
+    case hello(PlayerInfo, games: [String: Int] = [:])
     /// H→C: accepted; the full lobby (the client finds itself by `PlayerID`).
     case welcome(LobbyState)
     /// H→C: the lobby changed.
@@ -46,7 +47,9 @@ public struct WireEnvelope: Codable, Hashable, Sendable {
     /// Protocol version spoken by this build. Bump on any incompatible change to `WireMessage` or to a game's
     /// wire state that an older build would misread instead of rejecting. Versions:
     /// 1: first release. 2: Racing's generated tracks (an older build would quietly draw a classic track).
-    public static let currentVersion = 2
+    /// 3: `hello` carries each game's wire version and the lobby shares them (`LobbyState.gameVersions`). From 3 on,
+    /// a change to one game's wire format bumps that game's `GameInfo.wireVersion`, not this number.
+    public static let currentVersion = 3
 
     /// Protocol version of the sender.
     public var v: Int

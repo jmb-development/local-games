@@ -1,7 +1,11 @@
 import XCTest
 import GameCore
 import RealtimeKit
+#if canImport(simd)
 import simd
+#else
+import RealtimeKit
+#endif
 @testable import Baseball
 
 /// The cameras must show what each moment needs on every phone shape, keep it clear of the HUD, and make the pitch
@@ -1097,5 +1101,22 @@ final class BaseballFramingTests: XCTestCase {
         rig.follow(.field, dt: dt, cut: true)
         XCTAssertTrue(rig.isSettled(on: .field))
         XCTAssertEqual(rig.behindPlate, 0)
+    }
+}
+
+final class SpoonBallPastPlateTests: XCTestCase {
+    typealias F = SpoonBallFraming
+
+    /// Past the plate a pitch goes straight into the mitt, starting exactly where it crossed: no curve the other
+    /// way, no jump.
+    func testPastPlateStartsAtThePlateAndEndsInTheMitt() {
+        let plate = SIMD3<Float>(0.4, 1.1, 0)
+        XCTAssertEqual(F.pastPlate(plate, after: 0), plate)
+        XCTAssertEqual(F.pastPlate(plate, after: -1), plate, "never before the plate")
+        let mitt = F.pastPlate(plate, after: F.mittSeconds)
+        XCTAssertEqual(F.pastPlate(plate, after: 5), mitt, "rests in the mitt")
+        // A straight line: the midpoint is halfway.
+        let mid = F.pastPlate(plate, after: F.mittSeconds / 2)
+        XCTAssertLessThan(simd_length(mid - (plate + mitt) / 2), 1e-5)
     }
 }

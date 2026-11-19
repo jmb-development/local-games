@@ -7,7 +7,9 @@
 #   scripts/testflight.sh --check         # only run the pre-upload checks (Info.plist, icon, privacy manifest)
 #   scripts/testflight.sh --init          # write a .testflight.env template (git-ignored) for the API key settings
 #
-# Options: --altool (export the .ipa, then upload with `xcrun altool` instead of letting xcodebuild upload it),
+# Labs: a build has Labs (Show experimental games, the Labs games, Fake FaceTime lag) only with --labs. Use --labs
+#        for builds that only testers get; upload the build you submit to App Review without it.
+# Options: --labs (include Labs, see above), --altool (export the .ipa, then upload with `xcrun altool` instead of letting xcodebuild upload it),
 #          --build-number N (use N instead of the timestamp), --no-bump (keep the build number in the project).
 #
 # App Store Connect API key, from the environment or from the git-ignored file .testflight.env at the repo root:
@@ -29,6 +31,7 @@ OUT="${TESTFLIGHT_OUT:-$ROOT/build/testflight}"
 
 MODE="upload"        # upload | dry-run | unsigned | check
 USE_ALTOOL=0
+LABS=0
 BUMP=1
 BUILD_NUMBER=""
 
@@ -36,7 +39,7 @@ die() { printf '\nerror: %s\n' "$*" >&2; exit 1; }
 note() { printf '==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 
-usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -44,6 +47,7 @@ while [ $# -gt 0 ]; do
         --unsigned) MODE="unsigned" ;;
         --check) MODE="check" ;;
         --altool) USE_ALTOOL=1 ;;
+        --labs) LABS=1 ;;
         --no-bump) BUMP=0 ;;
         --build-number)
             [ $# -ge 2 ] || die "--build-number needs a value"
@@ -335,10 +339,18 @@ EXPORT_DIR="$OUT/export-$BUILD_NUMBER-$STAMP"
 LOG="$OUT/xcodebuild-$STAMP.log"
 mkdir -p "$OUT"
 
+LABS_FLAGS=()
+# Compile-time switch read by AppModel.isTestBuild (applies to the Swift package's targets too).
+[ "$LABS" = 1 ] && LABS_FLAGS=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) KTG_LABS')
 SIGN_FLAGS=()
 [ "$MODE" = "unsigned" ] && SIGN_FLAGS=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
 
 note "Archiving $SCHEME ($CONFIG, generic iOS) -> $ARCHIVE"
+if [ "$LABS" = 1 ]; then
+    note "With Labs (--labs): for testers only. Don't submit this build to App Review."
+else
+    note "Without Labs: this build can go to App Review."
+fi
 echo "    full log: $LOG"
 if ! xcodebuild archive \
         -project "$PROJECT" -scheme "$SCHEME" -configuration "$CONFIG" \
@@ -347,6 +359,7 @@ if ! xcodebuild archive \
         -derivedDataPath "$OUT/DerivedData" \
         ${AUTH_FLAGS[@]+"${AUTH_FLAGS[@]}"} \
         CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+        ${LABS_FLAGS[@]+"${LABS_FLAGS[@]}"} \
         ${SIGN_FLAGS[@]+"${SIGN_FLAGS[@]}"} > "$LOG" 2>&1; then
     grep -E "error:|requires a provisioning profile|No Accounts|No profiles|ARCHIVE FAILED" "$LOG" | sort -u | head -30 >&2 || true
     die "archive failed. Signing errors usually mean the API key lacks the App Manager role, the team ($TEAM_ID)

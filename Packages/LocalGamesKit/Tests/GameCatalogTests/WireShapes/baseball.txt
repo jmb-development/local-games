@@ -1,0 +1,30 @@
+# Wire shape of Spoon Ball, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.pitch._0.a:num
+action.pitch._0.k:str
+action.pitch._0.r:num
+action.pitch._0.x:num
+action.pitch._0.y:num
+public.b:num
+public.bs:num
+public.bt:str
+public.c:str
+public.f:num
+public.hf:num
+public.i:num
+public.n:num
+public.o:num
+public.p.ax:num
+public.p.ay:num
+public.p.g:str
+public.p.k:str
+public.p.n:num
+public.p.x:num
+public.p.y:num
+public.ph:str
+public.ps:num
+public.pt:str
+public.r[]:num
+public.s:num
+public.tm[][]:str

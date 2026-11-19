@@ -14,7 +14,7 @@ final class ClientViewOrderingTests: XCTestCase {
         let people = testPlayers(2)
         let client = ClientSession(transport: net[1], me: people[1], games: allTestGames)
         let clientPeer = net[1].localPeer
-        guard case let .hello(info)? = messages(in: fakeHost).first else { return XCTFail("expected hello") }
+        guard case let .hello(info, _)? = messages(in: fakeHost).first else { return XCTFail("expected hello") }
         XCTAssertEqual(info.id, people[1].id)
 
         let lobby = LobbyState(sessionName: "Fake", hostID: people[0].id, players: people)

@@ -328,9 +328,12 @@ final class SessionGameTests: XCTestCase {
         let host = HostSession(transport: net[0], me: people[0], sessionName: "T", games: allTestGames)
         let client = ClientSession(transport: net[1], me: people[1], games: [AnyGame(TicTacToe.self)])
         host.selectGame("tally")
-        host.startGame()
+        // The host knows from the client's hello that its phone lacks the game, so it doesn't start it at all.
+        XCTAssertFalse(host.canStart)
+        XCTAssertEqual(host.startBlockedReason?.contains("needs to update KTG to play"), true)
+        XCTAssertFalse(host.startGame())
         XCTAssertEqual(client.phase, .lobby)
-        XCTAssertEqual(client.toasts.last?.style, .error)
+        XCTAssertEqual(host.phase, .lobby)
     }
 
     func testAutoActionsRunOnHostAndClientsUntilTheProtocolCompletes() async {

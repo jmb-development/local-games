@@ -1,0 +1,34 @@
+# Wire shape of Minefield, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.submitPlan.mines[]:num
+action.submitPlan.treasure:num
+private.plannedMines[]:num
+private.plannedTreasure:num
+private.role:str
+public.clock:num
+public.columns:num
+public.currentSweeper:str
+public.digs:num
+public.landing:num
+public.lastEvent.kind:str
+public.lastEvent.player:str
+public.lastEvent.points:num
+public.lastEvent.seq:num
+public.lastEvent.tile:num
+public.lives[]:num
+public.mineCount:num
+public.minesPlaced:num
+public.moves:num
+public.phase:str
+public.phaseDuration:num
+public.planter:str
+public.round:num
+public.rows:num
+public.scores[]:num
+public.seats[]:str
+public.sweepers[]:str
+public.tiles[]:num
+public.totalRounds:num
+public.treasureHidden:num
+public.treasureValue:num
