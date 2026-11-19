@@ -509,6 +509,12 @@ public final class RaceClient {
         return frame(at: renderClock.time(wall: wall, frameDelta: delta))
     }
 
+    /// The side of a rival my kart is drawn touching it from, and whether that is now held for the whole contact.
+    struct ContactSide: Equatable {
+        var normal: Vec2
+        var held = false
+    }
+
     /// Where to draw my kart so it never sits inside another one on my screen. My kart is predicted (where it is
     /// now) and the others are shown a moment in the past, and the host only settles a bump a round trip later,
     /// so without this my kart visibly drives into or through a rival and is then knocked back out of it. Drawing
@@ -520,12 +526,6 @@ public final class RaceClient {
     /// slides round the rival's edge; once a prediction runs deeper (inside 0.6 of the reach) the side is held for
     /// the rest of the contact, so a kart driving through a rival stays drawn on the side it hit from, never
     /// creeping round or flipping to the far side, until the host's knock arrives.
-    /// The side of a rival my kart is drawn touching it from, and whether that is now held for the whole contact.
-    struct ContactSide: Equatable {
-        var normal: Vec2
-        var held = false
-    }
-
     static func clearOfOthers(_ mine: Racing.CarView, in cars: [Racing.CarView],
                               sides: inout [PlayerID: ContactSide]) -> Vec2 {
         let p = mine.position
