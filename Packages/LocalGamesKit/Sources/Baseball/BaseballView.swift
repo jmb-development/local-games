@@ -723,7 +723,12 @@ private struct CallSlot: View {
                         big: false)
         }
         if view.phase == .play, view.chance != nil, view.isFielding(me) {
-            return Item(title: "Tap as the ring closes", symbol: "hand.raised.fill", fill: nil, isCall: false, big: false)
+            if client.showsWaitForIt(at: clock.now()) {
+                return Item(title: "Wait for it", symbol: "hourglass", fill: DesignTokens.Accent.butter.light,
+                            isCall: false, big: true)
+            }
+            return Item(title: "Catch! Tap when the rings meet", symbol: "hand.raised.fill", fill: nil, isCall: false,
+                        big: false)
         }
         return nil
     }
