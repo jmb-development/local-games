@@ -115,7 +115,9 @@ struct RacingView: View {
                     .transition(.opacity)
             }
         }
-        .background(Color(race: (circuit ?? RaceCircuit.local(view.trackID)).theme.ground))
+        // The kitchen wall, the same as the 3D view's backdrop (docs/ART_DIRECTION.md 8d), so a rotation or a
+        // letterboxed edge never flashes the circuit's old grass colour.
+        .background(KitchenPalette.wall.color)
         .animation(.smooth, value: canDrive)
         .onChange(of: canDrive) { _, can in
             // The controls went away (finished, or the race is over) mid-press: nothing stays held into the next

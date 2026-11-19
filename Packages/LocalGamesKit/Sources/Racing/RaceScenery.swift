@@ -15,8 +15,8 @@ public enum RaceScenery {
     /// Scene units per centimetre of the big landmarks beside the road: a cereal box stands about five karts tall.
     public static let landmarkUnit: Float = 4.5
     /// How far the scenery reaches from the centreline: the tablecloth covers at least this much round the road.
-    /// The scattered theme props stand up to the rail + 280 (`Race3DScene.addProps`), plus the largest prop's
-    /// radius (30) and a margin (60); 515 leaves 5 to spare.
+    /// The scattered props' middles stand up to the rail + 280 (`scatter`), and their whole footprints are kept
+    /// at least `scatterClothGap` inside this.
     public static let clothReach: Double = RaceTracks.halfWidth + RacePhysics.grassWidth + 25 + 260 + 30 + 60
     /// Bare worktop between the cloth's edge and the wall props.
     public static let counterMargin: Double = 120
@@ -169,6 +169,185 @@ public enum RaceScenery {
         }
         return out
     }
+
+    // MARK: Scattered props
+
+    /// One piece of set dressing scattered on the cloth beyond the rails: kitchen garnish (`Race3DScene.makeGarnish`:
+    /// a carrot, a produce board, cutlery, a cherry tomato, a cookie, a lemon, a plate or a bowl) or one of the
+    /// circuit theme's props (`Race3DScene.makeProp`). It stands on the cloth (y = 0).
+    public struct ScatterProp: Equatable, Sendable {
+        /// Where it stands (2D world).
+        public let position: Vec2
+        /// Kitchen garnish rather than a theme prop.
+        public let garnish: Bool
+        /// Which one, 0..<1, as the builders read it.
+        public let pick: Double
+        /// Its uniform scale.
+        public let scale: Double
+        /// Its turn about +Y, radians.
+        public let spin: Double
+        /// Its footprint's radius in the world (scale included), however it is turned.
+        public let radius: Double
+    }
+
+    /// Clear cloth kept between a scattered prop's footprint and the outer face of the guard rail.
+    public static let scatterRailGap: Double = 12
+    /// Clear cloth kept between a scattered prop's footprint and the cloth's edge.
+    public static let scatterClothGap: Double = 5
+    /// Clear cloth kept between two things standing on it.
+    public static let scatterGap: Double = 4
+    /// A hill's raised loaf of cloth reaches this far beyond the rail's inner face (`Race3DScene.makeTrack`).
+    public static let loafReach: Double = 60
+
+    /// The footprint radius, unscaled, of the prop `Race3DScene` builds for `garnish` / `pick` on a circuit dressed
+    /// with `theme` props: the farthest any part reaches from its origin, from the kit's sizes at the counter-top
+    /// scale the race uses (crockery and cutlery 4.5 units per cm, food 5, the cherry tomato 8). Keep in step with
+    /// `Race3DScene.makeGarnish` and `makeProp`.
+    public static func scatterRadius(garnish: Bool, pick: Double, theme: RaceTheme.Props) -> Double {
+        let crockery = 4.5, food = 5.0
+        if garnish {
+            switch Int(pick * 10) {
+            case 0: return 12                          // a carrot on end (cone radius 10, its leaves)
+            case 1: return produceBoardRadius          // a chopping board with broccoli and a tomato
+            case 2: return 9.4 * crockery              // a fork, 19 cm
+            case 3: return 8.5 * crockery              // a spoon, 18 cm
+            case 4: return 10.75 * crockery            // a knife, 22 cm
+            case 5: return 1.6 * 8                     // a cherry tomato and its leaves
+            case 6: return 3.5 * food                  // a cookie, 7 cm
+            case 7: return 4.05 * food                 // a lemon, 8 cm long
+            case 8: return 13 * crockery               // a plate, 26 cm
+            default: return 7.5 * crockery             // a bowl, 15 cm
+            }
+        }
+        switch theme {
+        case .trees: return pick < 0.6 ? 6.3 * crockery : produceBoardRadius   // a potted herb, or a board
+        case .cups: return 7.5 * crockery              // a mug (with its handle) or a teacup's saucer
+        case .blocks: return 27                        // up to three 30-unit blocks, a little offset
+        case .books: return 42                         // four books standing in a row
+        case .bubbles: return 41                       // three bubbles
+        case .candy: return 15                         // a lollipop
+        }
+    }
+
+    /// A 40 x 28 cm chopping board at 4.5 units per cm: half its diagonal.
+    private static let produceBoardRadius = (20.0 * 20 + 14 * 14).squareRoot() * 4.5
+
+    /// The scattered props for a circuit, deterministic per `seed` (the same on every phone): about every 110 units
+    /// along the lap, on either side, between 80 and 280 beyond the rail, and only where the whole footprint (not
+    /// just its middle) stays on the cloth, clear of the rail, a hill's raised loaf, the landmarks, the spice rows
+    /// and stacks, the bridges' feet and the whisk's handle, and every prop placed before it. A big prop that would
+    /// poke over the rail (a chopping board is 220 across at full scale) is moved out until it clears, and one
+    /// that would hang off the cloth is moved in; one that still doesn't fit is left out.
+    ///
+    /// The random draws and the old rules (a middle more than 70 beyond the rail and more than 120 from a landmark
+    /// or a trackside spot) are as they were when this lived in `Race3DScene.addProps`, so a prop that already
+    /// fitted stands exactly where it did; the footprint rules only move or drop the ones that didn't.
+    public static func scatter(_ course: RaceCourse, props theme: RaceTheme.Props, bridges: [Double],
+                               landmarks: [Landmark], trackside: [RaceTrackShape.Trackside],
+                               seed: Int) -> [ScatterProp] {
+        let track = course.track
+        let length = track.length
+        guard length > 0 else { return [] }
+        let rail = RaceTrackShape.railInner(halfWidth: track.halfWidth)
+        // The old rule for a prop's middle (past the spice rows and stacks), kept so no prop stands closer in
+        // than it used to.
+        let middleMin = rail + 70
+        let footprintMin = rail + RaceTrackShape.railThickness + scatterRailGap
+        let footprintMax = clothReach - scatterClothGap
+        var blocked = scatterKeepOuts(course, bridges: bridges, landmarks: landmarks, trackside: trackside)
+        // The old breathing room round each landmark and trackside spot (a prop's middle more than 120 from
+        // theirs), kept so the big things beside the road still stand on their own.
+        let breathingRoom = landmarks.map(\.position) + trackside.map(\.position)
+        let loaf = loafPoints(course)
+        var rng = SceneryRandom(seed: UInt64(bitPattern: Int64(seed) &+ 1) &* 0x9E37_79B9)
+        var out: [ScatterProp] = []
+        var distance = 0.0
+        while distance < length {
+            let pose = track.pose(atDistance: distance)
+            let forward = Vec2(angle: pose.heading), right = forward.perpendicular
+            for side in [-1.0, 1.0] where rng.next() < 0.6 {
+                let offset = side * (rail + 80 + rng.next() * 200)
+                var p = pose.position + right * offset + forward * ((rng.next() - 0.5) * 60)
+                let scale = 0.85 + rng.next() * 0.4
+                let pick = rng.next(), garnishRoll = rng.next(), spin = rng.next()
+                var near = track.closestPoint(to: p)
+                guard near.distance > middleMin else { continue }
+                let garnish = garnishRoll < 0.34
+                let r = scatterRadius(garnish: garnish, pick: pick, theme: theme) * scale
+                let lo = max(middleMin, footprintMin + r), hi = footprintMax - r
+                guard lo <= hi else { continue }
+                if near.distance < lo || near.distance > hi {
+                    // Move it straight out from (or in toward) the road until the whole footprint fits.
+                    let away = p - near.point
+                    guard away.length > 1e-6 else { continue }
+                    let target = near.distance < lo ? lo + 0.5 : hi - 0.5
+                    p = near.point + away.normalized * target
+                    near = track.closestPoint(to: p)
+                    guard near.distance >= lo, near.distance <= hi else { continue }
+                }
+                let clearOfLoaf = loaf.allSatisfy { $0.distance(to: p) >= rail + loafReach + scatterGap + r }
+                let clearOfOthers = blocked.allSatisfy { $0.centre.distance(to: p) >= $0.radius + r + scatterGap }
+                let roomy = breathingRoom.allSatisfy { $0.distance(to: p) > landmarkRadius + 70 }
+                guard clearOfLoaf, clearOfOthers, roomy else { continue }
+                out.append(ScatterProp(position: p, garnish: garnish, pick: pick, scale: scale, spin: spin * 6.28,
+                                       radius: r))
+                blocked.append((p, r))
+            }
+            distance += 110
+        }
+        return out
+    }
+
+    /// Everything else standing on the cloth beside the road, as footprint circles: the landmarks, each spice jar
+    /// and stack, the bridges' feet (the fork's cheese blocks, the whisk's wire ends and collar) and the whisk's
+    /// handle lying on the cloth on the road's right (`Race3DScene.addBridges`, `RaceTrackside.whiskArch`).
+    static func scatterKeepOuts(_ course: RaceCourse, bridges: [Double], landmarks: [Landmark],
+                                trackside: [RaceTrackShape.Trackside]) -> [(centre: Vec2, radius: Double)] {
+        let track = course.track
+        let rail = RaceTrackShape.railInner(halfWidth: track.halfWidth)
+        var out: [(centre: Vec2, radius: Double)] = landmarks.map { ($0.position, landmarkRadius) }
+        for spot in trackside {
+            switch spot.kind {
+            case .spiceRow:
+                let forward = Vec2(angle: spot.heading)
+                let half = Double(spot.count - 1) * RaceTrackShape.jarSpacing / 2
+                for k in 0..<spot.count {
+                    out.append((spot.position + forward * (Double(k) * RaceTrackShape.jarSpacing - half),
+                                RaceTrackShape.jarRadius))
+                }
+            case .mugStack, .plateStack:
+                out.append((spot.position, RaceTrackShape.stackRadius))
+            }
+        }
+        for (index, d) in bridges.enumerated() {
+            let pose = track.pose(atDistance: d)
+            let right = Vec2(angle: pose.heading).perpendicular
+            for side in [-1.0, 1.0] { out.append((pose.position + right * (side * (rail + 20)), 30)) }
+            if index.isMultiple(of: 2) {
+                // The whisk's 110-long wooden handle, from 28 to 138 beyond the rail on the right.
+                for k in 0...5 { out.append((pose.position + right * (rail + 28 + Double(k) * 22), 12)) }
+            }
+        }
+        return out
+    }
+
+    /// Points along the centreline where a hill lifts the road (every 20 units): the raised loaf of cloth reaches
+    /// `loafReach` beyond the rail from each.
+    static func loafPoints(_ course: RaceCourse) -> [Vec2] {
+        let track = course.track
+        let length = track.length
+        guard length > 0 else { return [] }
+        var out: [Vec2] = []
+        for hill in course.features where hill.kind == .hill {
+            let steps = Int((CourseFeature.hillHalfSpan / 20).rounded(.up))
+            for k in -steps...steps {
+                var d = (hill.distance + Double(k) * 20).truncatingRemainder(dividingBy: length)
+                if d < 0 { d += length }
+                if course.roadHeight(atDistance: d) > 0.01 { out.append(track.point(atDistance: d)) }
+            }
+        }
+        return out
+    }
 }
 
 /// Tiny deterministic generator for scenery placement (the same layout on every phone, every race).
@@ -246,6 +425,14 @@ public enum RaceFraming {
     public static let gridWide = Rig(back: 94, height: 46, lookAhead: 65, fov: 84, speedFOV: 0)
     /// Seconds after Go that the grid shot takes to ease into the chase camera.
     public static let handOff: Double = 1.2
+
+    /// The horizontal field of view for `rig` with my kart at `speedFraction` of top speed (a boost takes it up to
+    /// 1.25): the speed kick widens the view as the kart gets going, and is left out entirely with Reduce Motion on
+    /// (docs/ART_DIRECTION.md 7, "no FOV kick").
+    public static func fov(_ rig: Rig, speedFraction: Double, reduceMotion: Bool) -> Double {
+        guard !reduceMotion, speedFraction.isFinite else { return rig.fov }
+        return rig.fov + rig.speedFOV * min(max(speedFraction, 0), 1.25)
+    }
 
     // MARK: Start gantry
 
