@@ -427,11 +427,35 @@ public enum RaceFraming {
     public static let handOff: Double = 1.2
 
     /// The horizontal field of view for `rig` with my kart at `speedFraction` of top speed (a boost takes it up to
-    /// 1.25): the speed kick widens the view as the kart gets going, and is left out entirely with Reduce Motion on
-    /// (docs/ART_DIRECTION.md 7, "no FOV kick").
-    public static func fov(_ rig: Rig, speedFraction: Double, reduceMotion: Bool) -> Double {
+    /// 1.25) on a `width` x `height` view: the speed kick widens the view as the kart gets going, and is left out
+    /// entirely with Reduce Motion on (docs/ART_DIRECTION.md 7, "no FOV kick").
+    ///
+    /// The kick is capped so the *vertical* field of view (the axis the art direction states fields of view in)
+    /// never grows by more than `AppTheme.Motion.maxFOVKick` (6 degrees) over the rig's rest view, speed and
+    /// boost together. Below the cap the kick is the same straight line in speed as before; above it, it holds.
+    /// Uncapped, the sideways rig (84 + 8 at top speed, 84 + 10 boosting) adds about 6.7 and 8.5 degrees
+    /// vertically on a 667 x 375 iPhone SE and 6.1 and 7.6 on an 852 x 393 phone; capped, both hold at 6
+    /// (horizontal 84 -> about 91.2 on the SE). A view with no size yet keeps the plain kick, capped at 6
+    /// horizontally.
+    public static func fov(_ rig: Rig, speedFraction: Double, reduceMotion: Bool, width: Double,
+                           height: Double) -> Double {
         guard !reduceMotion, speedFraction.isFinite else { return rig.fov }
-        return rig.fov + rig.speedFOV * min(max(speedFraction, 0), 1.25)
+        let kicked = rig.fov + rig.speedFOV * min(max(speedFraction, 0), 1.25)
+        let cap = Double(AppTheme.Motion.maxFOVKick)
+        guard width > 0, height > 0, width.isFinite, height.isFinite else { return min(kicked, rig.fov + cap) }
+        let ceiling = horizontalFOV(vertical: verticalFOV(horizontal: rig.fov, width: width, height: height) + cap,
+                                    width: width, height: height)
+        return min(kicked, ceiling)
+    }
+
+    /// The vertical field of view (degrees) of a horizontal one on a `width` x `height` view.
+    public static func verticalFOV(horizontal: Double, width: Double, height: Double) -> Double {
+        2 * atan(tan(horizontal / 2 * .pi / 180) * height / width) * 180 / .pi
+    }
+
+    /// The horizontal field of view (degrees) of a vertical one on a `width` x `height` view.
+    public static func horizontalFOV(vertical: Double, width: Double, height: Double) -> Double {
+        2 * atan(tan(vertical / 2 * .pi / 180) * width / height) * 180 / .pi
     }
 
     // MARK: Start gantry

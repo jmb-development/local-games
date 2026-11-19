@@ -24,6 +24,12 @@ public enum RaceFormat {
         }
     }
 
+    /// The racer count beside my big place in the race HUD: "/ 4" (so it reads "2nd / 4", like "LAP 2 / 3").
+    public static func racerCount(_ racers: Int) -> String { "/ \(racers)" }
+
+    /// What VoiceOver reads for my place: "2nd of 4".
+    public static func spokenPlace(_ place: Int, of racers: Int) -> String { "\(ordinal(place)) of \(racers)" }
+
     /// The race clock in whole seconds, "0:07" or "1:02" (what the HUD shows while racing).
     public static func clock(_ seconds: Double) -> String {
         let whole = Int(max(0, seconds.isFinite ? min(seconds, 359_999) : 0))
