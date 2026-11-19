@@ -1,0 +1,10 @@
+# Wire shape of Tic-Tac-Toe, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.place._0:num
+private.mark:str
+public.board[]:null
+public.board[]:str
+public.currentPlayer:str
+public.isDraw:num
+public.seats[]:str

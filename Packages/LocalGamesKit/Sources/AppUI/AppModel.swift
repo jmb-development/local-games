@@ -450,10 +450,11 @@ public enum LobbyText {
 
     /// What a client sees while the host decides: "Waiting for Ava to pick a game…" or
     /// "Waiting for Ava to start Tic-Tac-Toe…".
-    public static func clientWaiting(_ lobby: LobbyState, game: GameInfo?) -> String {
+    public static func clientWaiting(_ lobby: LobbyState, game: GameInfo?, me: PlayerID? = nil) -> String {
         let host = lobby.host?.name ?? "the host"
         guard let game else { return "Waiting for \(host) to pick a game…" }
         if lobby.isGameInProgress { return "A round of \(game.title) is on. You'll join the next one." }
+        if let me, let gap = lobby.versionGap(for: game.id) { return gap.message(gameTitle: game.title, viewer: me) }
         return "Waiting for \(host) to start \(game.title)…"
     }
 }

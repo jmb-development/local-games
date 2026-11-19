@@ -1,0 +1,21 @@
+# Wire shape of Cheat, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+action.play._0[]:str
+private.canCall:num
+private.canPass:num
+private.hand[]:str
+private.isMyPlay:num
+public.currentPlayer:str
+public.currentRank:num
+public.lastOutcome:str
+public.lastPlay.count:num
+public.lastPlay.number:num
+public.lastPlay.player:str
+public.lastPlay.rank:num
+public.lastPlay.wasCalled:num
+public.passed[]:str
+public.phase.challengeWindow.seconds:num
+public.pileCount:num
+public.seats[].cards:num
+public.seats[].id:str

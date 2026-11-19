@@ -63,6 +63,12 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     /// latest-state input that is re-sent on a heartbeat and carries its own sequence number; one-shot actions
     /// (turns, card plays, pause) must stay reliable or taps would be silently lost.
     public var sendsActionsUnreliably: Bool
+    /// Version of this game's wire format: its actions and public and private views. Phones only start a match
+    /// when every human at the table speaks the same version, so a friend on an older build gets "needs to
+    /// update" in the lobby instead of a match that won't start or freezes. Bump it whenever an older build would
+    /// misread or fail to decode what this build sends (a field added, renamed or removed, a case added, a
+    /// meaning changed). `WireShapeTests` fails when the encoded shape changes without a bump.
+    public var wireVersion: Int
     /// Computer-opponent support, or `nil` when the game has no bots. Never set this by hand: `AnyGame` fills it
     /// in from the game's `BotPlayable` conformance (`BotPlayable.botSupport`).
     public var botSupport: BotSupport?
@@ -70,8 +76,9 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     public init(id: String, title: String, tagline: String, rules: String, symbol: String,
                 categories: [GameCategory], minPlayers: Int, maxPlayers: Int, minimumAge: Int = 7,
                 estimatedMinutes: Int = 10, tickRate: Double? = nil, sendsViewsUnreliably: Bool = false,
-                sendsActionsUnreliably: Bool = false) {
+                sendsActionsUnreliably: Bool = false, wireVersion: Int = 1) {
         precondition(minPlayers >= 1 && maxPlayers >= minPlayers)
+        precondition(wireVersion >= 1)
         self.id = id
         self.title = title
         self.tagline = tagline
@@ -85,6 +92,7 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
         self.tickRate = tickRate
         self.sendsViewsUnreliably = sendsViewsUnreliably
         self.sendsActionsUnreliably = sendsActionsUnreliably
+        self.wireVersion = wireVersion
     }
 
     public var isSolo: Bool { maxPlayers == 1 }

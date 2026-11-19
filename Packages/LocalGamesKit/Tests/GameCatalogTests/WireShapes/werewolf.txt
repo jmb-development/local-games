@@ -1,0 +1,17 @@
+# Wire shape of Werewolf, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
+#   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
+version 1
+private.fellowWolves[]:str
+private.hasActed:num
+private.isDead:num
+private.role:str
+private.team:str
+public.announcements[]:str
+public.expected:num
+public.hostID:str
+public.living[]:str
+public.pending:num
+public.phase:str
+public.phaseDuration:num
+public.phaseSerial:num
+public.round:num
