@@ -1,7 +1,9 @@
 import Foundation
 import GameCore
 import RealtimeKit
+#if canImport(simd)
 import simd
+#endif
 
 /// The tabletop cameras that show Spoon Ball, and the sizes of the toy, kept platform-free (plain `SIMD3` maths)
 /// so the framing is unit-tested; `SpoonBallScene` draws from these numbers and `SpoonBallLayout` (below) places
@@ -317,6 +319,15 @@ public enum SpoonBallFraming {
     public static func mittCatch(_ x: Float) -> SIMD3<Float> {
         SIMD3(min(max(x, -2.6), 2.6), 1.7, 2.6)
     }
+    /// Seconds a pitch nobody hit takes from the plate into the mitt.
+    public static let mittSeconds = 0.3
+    /// A pitch nobody hit, `seconds` after it crossed the plate at `plate`: straight on into the oven mitt (which has
+    /// slid under where it crossed), then held there. The same path whether or not the call has arrived yet, so the
+    /// ball never carries on along its curve past the plate and then jumps back to start again.
+    public static func pastPlate(_ plate: SIMD3<Float>, after seconds: Double) -> SIMD3<Float> {
+        let u = Float(min(max(seconds / mittSeconds, 0), 1))
+        return plate + (mittCatch(plate.x) + [0, 0.2, -0.3] - plate) * u
+    }
     /// Where the pitcher holds the tomato before the throw: out to the side at the hip (beside the body as the
     /// pitch camera sees it, never over the head), on the first-base side. The pitch leaves from here and blends
     /// onto its true line over the first `handBlend` of the flight.
@@ -596,5 +607,21 @@ public struct SpoonBallLayout: Sendable, Hashable {
         let limit = Baseball.batLimit
         let u = min(max(aim.x / limit, -1), 1), v = min(max(aim.y / limit, -1), 1)
         return ((u + 1) / 2 * side, (1 - v) / 2 * side)
+    }
+}
+
+extension SpoonBallLayout {
+    // Written out because `CGSize` isn't `Hashable` in Linux Foundation, so the synthesized version doesn't build there.
+    public static func == (a: SpoonBallLayout, b: SpoonBallLayout) -> Bool {
+        a.size.width == b.size.width && a.size.height == b.size.height && a.leading == b.leading
+            && a.trailing == b.trailing && a.bottom == b.bottom
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(size.width)
+        hasher.combine(size.height)
+        hasher.combine(leading)
+        hasher.combine(trailing)
+        hasher.combine(bottom)
     }
 }

@@ -764,7 +764,7 @@ final class SpoonBallScene {
                 target = simd_mix(F.mittRest, catching, SIMD3(repeating: smooth((Baseball.ringClosure(pitch, at: pitchTime) - 0.7) / 0.3)))
             } else if hit == nil, chance == nil, view.call != .foul {
                 target = catching
-                let age = playTime - Self.mittSeconds
+                let age = pitchTime - pitch.plateTime - F.mittSeconds
                 if age >= 0, age < 0.15 { pop = 1.15 - 0.15 * Float(age / 0.15) }
             } else {
                 target = simd_mix(catching, F.mittRest, SIMD3(repeating: smooth(playTime / 0.3)))
@@ -774,8 +774,6 @@ final class SpoonBallScene {
         if abs(mitt.scale.x - pop) > 0.0005 { mitt.scale = SIMD3(repeating: pop) }
     }
 
-    /// Seconds a pitch let go by takes from the plate into the mitt.
-    static let mittSeconds = 0.3
 
     /// Runners on their bases, breaking for the next one while a fielding chance is open, or running the
     /// settled play out (an out fades away).
@@ -836,7 +834,7 @@ final class SpoonBallScene {
     }
 
     /// The batter in the box, a supporting piece beside the zone: shuffles a little with the aim and reaches the
-    /// spoon in, its handle stretching so the bowl sits exactly on the middle of the spoon ring (lining the swing
+    /// spoon in, its handle as long as it takes for the bowl to sit exactly on the middle of the spoon ring (lining the swing
     /// up); cocks it back over the shoulder as the swing loads (my own hold, or as the pitch comes in, so the
     /// spoon is out of the ball's way by the time it arrives), then swings through the ring. Hidden once the ball
     /// is in play (they are a runner then).
@@ -894,20 +892,17 @@ final class SpoonBallScene {
             follow = p < 0.45 ? 0 : 0.7 * (p - 0.45) / 0.55
             lean = 0.18 * Float(sin(Double(p) * .pi))
         }
-        // Reaching, the spoon lies along the line from the hands to the ring and is exactly that long; cocked, it
-        // is a short spoon over the shoulder.
-        let reach = F.spoonReach(aim: aim)
+        // The spoon lies along the line from the hands to the ring and is exactly that long. It keeps that length
+        // through the cock and the swing (it only turns), so it never shrinks over the shoulder and shoots back out
+        // as it swings; its length changes only as the ring moves.
+        let length = F.spoonReach(aim: aim)
         let tilt = min(F.spoonAngle(aim: aim) * (1 - cock) + cockedTilt * cock + follow, 1.5)
-        let length = reach * (1 - cock) + min(reach, Self.cockedSpoon) * cock
         spoonPivot.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0]) * simd_quatf(angle: tilt, axis: [0, 0, 1])
         let handle = max(length - F.spoonBowlLength, 0.3)
         if abs(spoonHandle.scale.x - handle) > 0.0005 { spoonHandle.scale = [handle, 1, 1] }
         if abs(spoonBowl.position.x - length) > 0.0005 { spoonBowl.position = [length, 0, 0] }
         batter.body.orientation = simd_quatf(angle: -lean, axis: [0, 0, 1])
     }
-
-    /// The spoon's length (hands to bowl) when it is cocked back over the shoulder.
-    static let cockedSpoon: Float = 5.5
 
     /// The pointer over my figurine (the batter or the pitcher), in my colour, bobbing gently.
     private func updatePointer(client: BaseballClient, view: Baseball.PublicView) {
@@ -932,14 +927,39 @@ final class SpoonBallScene {
     private enum BallMode {
         case hidden
         case inHand(SIMD3<Float>)
+        /// In from the hand and, once past the plate (a take or a miss), on into the catcher's mitt.
         case pitch(Baseball.PitchRecord, time: Double)
         /// My hit, before the host's play arrives: off the spoon along the preview line.
         case preview(Baseball.BattedBall, contact: SIMD3<Float>, since: Double)
-        case play(Baseball.HitRecord, time: Double, contact: SIMD3<Float>)
-        case chance(Baseball.FieldChance, time: Double, contact: SIMD3<Float>)
-        /// A take or a miss: on past the plate into the catcher's mitt.
-        case toMitt(SIMD3<Float>, time: Double)
+        case play(Baseball.HitRecord, time: Double, contact: SIMD3<Float>, lead: Lead?)
+        case chance(Baseball.FieldChance, time: Double, contact: SIMD3<Float>, lead: Lead?)
         case foul(SIMD3<Float>, side: Float, time: Double)
+    }
+
+    /// What this phone drew before the host's play view arrived, blended into the play over `handOffSeconds`
+    /// from that arrival (`arrived`, play-clock seconds), so the ball eases onto the host's line instead of
+    /// snapping to it.
+    private struct Lead {
+        enum Path {
+            /// My own hit: the preview flight off the spoon.
+            case preview(Baseball.BattedBall)
+            /// Someone else's: the pitch as this phone drew it (the play clock plus `offset` is the pitch clock).
+            case pitch(Baseball.PitchRecord, offset: Double)
+        }
+        var path: Path
+        var arrived: Double
+    }
+
+    /// Seconds over which the host's play takes over from what this phone drew before it arrived.
+    static let handOffSeconds = 0.25
+
+    private func lead(client: BaseballClient, view: Baseball.PublicView, pitch: Baseball.PitchRecord) -> Lead? {
+        let arrived = client.playViewDelay
+        guard arrived > 0 else { return nil }
+        if view.batter == client.me, let preview = client.myPreview {
+            return Lead(path: .preview(preview), arrived: arrived)
+        }
+        return Lead(path: .pitch(pitch, offset: client.playStartOnPitchClock), arrived: arrived)
     }
 
     private func ballMode(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
@@ -956,13 +976,15 @@ final class SpoonBallScene {
         case .play:
             guard let pitch = view.pitch else { return .hidden }
             let contact = contactPoint(pitch)
-            if let hit { return .play(hit, time: playTime, contact: contact) }
-            if let chance { return .chance(chance, time: playTime, contact: contact) }
+            let before = lead(client: client, view: view, pitch: pitch)
+            if let hit { return .play(hit, time: playTime, contact: contact, lead: before) }
+            if let chance { return .chance(chance, time: playTime, contact: contact, lead: before) }
             if view.call == .foul {
                 let early = (view.swing?.time ?? pitch.plateTime) < pitch.plateTime
                 return .foul(contact, side: early ? -1 : 1, time: playTime)
             }
-            return .toMitt(contact, time: playTime)
+            // A take or a miss: the pitch carries on along the path this phone was already drawing, into the mitt.
+            return .pitch(pitch, time: pitchTime)
         case .switchSides, .over:
             return .hidden
         }
@@ -990,6 +1012,34 @@ final class SpoonBallScene {
         return point
     }
 
+    /// The pitch on this phone's pitch clock: in from the hand along its curve, then, once it has crossed the plate,
+    /// straight on into the mitt (`F.pastPlate`) rather than along the rest of its curve. `now` is false for the
+    /// trail, which has nothing to draw while the ball is still in the pitcher's hand.
+    private func pitchPosition(_ pitch: Baseball.PitchRecord, at time: Double, now: Bool) -> SIMD3<Float>? {
+        let crossed = time - pitch.plateTime
+        if crossed > 0 { return F.pastPlate(contactPoint(pitch), after: crossed) }
+        let point = Baseball.pitchPoint(pitch, at: time)
+        guard point.released || now else { return nil }
+        return F.drawnPitch(point, ballScale: plateScale)
+    }
+
+    /// `play` eased in from what this phone drew before the host's play arrived (`lead`), over `handOffSeconds`.
+    private func handOff(_ play: SIMD3<Float>, lead: Lead?, contact: SIMD3<Float>, at t: Double) -> SIMD3<Float> {
+        guard let lead, t < lead.arrived + Self.handOffSeconds else { return play }
+        let before: SIMD3<Float>
+        switch lead.path {
+        case let .preview(ball):
+            let (p, h) = Baseball.previewFlight(ball, at: t)
+            before = Self.inPlay(p, h, t: t, contact: contact)
+        case let .pitch(pitch, offset):
+            guard let drawn = pitchPosition(pitch, at: t + offset, now: true) else { return play }
+            before = drawn
+        }
+        let u = Float(min(max((t - lead.arrived) / Self.handOffSeconds, 0), 1))
+        let w = u * u * (3 - 2 * u)
+        return before + (play - before) * w
+    }
+
     /// The ball's position `ago` seconds before now in `mode` (nil: not out yet, or hidden).
     private func ballAt(_ mode: BallMode, ago: Double) -> SIMD3<Float>? {
         switch mode {
@@ -998,36 +1048,27 @@ final class SpoonBallScene {
         case .inHand(let p):
             return ago == 0 ? p : nil
         case let .pitch(pitch, time):
-            let point = Baseball.pitchPoint(pitch, at: time - ago)
-            guard point.released || ago == 0 else { return nil }
-            return F.drawnPitch(point, ballScale: plateScale)
+            return pitchPosition(pitch, at: time - ago, now: ago == 0)
         case let .preview(ballLine, contact, since):
             let t = since - ago
             guard t >= 0 else { return ago == 0 ? contact : nil }
             let (p, h) = Baseball.previewFlight(ballLine, at: t)
             return Self.inPlay(p, h, t: t, contact: contact)
-        case let .play(hit, time, contact):
+        case let .play(hit, time, contact, lead):
             let t = time - ago
             guard t >= 0 else { return nil }
             let (p, h) = Baseball.ballInPlay(hit, at: t)
-            return Self.inPlay(p, h, t: t, contact: contact)
-        case let .chance(chance, time, contact):
+            return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
+        case let .chance(chance, time, contact, lead):
             let t = time - ago
             guard t >= 0 else { return nil }
             if t <= chance.time {
                 let (p, h) = Baseball.ballToGlove(chance, at: t)
-                return Self.inPlay(p, h, t: t, contact: contact)
+                return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
             }
             // At the glove, waiting for the call: a little juggle.
             let juggle = Baseball.gloveHeight + 0.6 * abs(sin((t - chance.time) * 9))
             return Self.inPlay(chance.point, juggle, t: t, contact: contact)
-        case let .toMitt(plate, time):
-            let t = time - ago
-            guard t >= 0 else { return nil }
-            let u = min(1, Float(t / Self.mittSeconds))
-            guard u < 1 || ago == 0 else { return nil }
-            // Into the oven mitt, which has slid under where the pitch crossed.
-            return plate + (F.mittCatch(plate.x) + [0, 0.2, -0.3] - plate) * u
         case let .foul(plate, side, time):
             let t = Float(max(0, time - ago))
             // Popped up and off to the side, out of the picture (never back at the batting camera, 22 behind).
@@ -1039,7 +1080,7 @@ final class SpoonBallScene {
     private func updateBall(_ mode: BallMode, view: Baseball.PublicView, client: BaseballClient, now: Double,
                             playTime: Double, delta: Double) -> SIMD3<Float>? {
         var visible = true
-        if case .toMitt(_, let t) = mode, t >= Self.mittSeconds { visible = false }
+        if case let .pitch(pitch, t) = mode, t - pitch.plateTime >= F.mittSeconds { visible = false }
         let position = visible ? ballAt(mode, ago: 0) : nil
         // A released pitch casts the firm pitch shadow; everything else the soft contact one.
         var pitched = false
