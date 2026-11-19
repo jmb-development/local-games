@@ -46,9 +46,16 @@ public final class AppModel {
     public var filter = CatalogFilter()
     /// Whether experimental games (Home's Labs section) are listed and hostable. Off by default; saved in
     /// `preferences` when the model has one.
+    /// Always off where `labsAvailable` is false (App Store builds).
     public var showsExperimentalGames: Bool {
-        didSet { preferences?.set(showsExperimentalGames, forKey: Self.experimentalGamesKey) }
+        didSet {
+            if showsExperimentalGames && !labsAvailable { showsExperimentalGames = false; return }
+            preferences?.set(showsExperimentalGames, forKey: Self.experimentalGamesKey)
+        }
     }
+    /// Whether Labs (experimental games) and the switch for it exist at all: debug builds and `--labs` TestFlight
+    /// builds only, so an App Store build can't host or browse a Labs game. It can still join one a TestFlight friend hosts.
+    public let labsAvailable: Bool
     /// The `UserDefaults` key for `showsExperimentalGames`.
     public static let experimentalGamesKey = "LocalGames.showExperimentalGames"
     /// Testing aid: made-up lag on nearby (radio) games, to feel a FaceTime game with everyone in one room. Every
@@ -58,13 +65,15 @@ public final class AppModel {
     }
     /// The `UserDefaults` key for `simulatedLag`.
     public static let simulatedLagKey = "LocalGames.simulatedLag"
-    /// True in a debug build or a TestFlight build, where testing aids like `simulatedLag` are offered; false in the
-    /// App Store build.
+    /// True in a debug build, or a Release build made with the `KTG_LABS` flag (`scripts/testflight.sh --labs`):
+    /// these get Labs and testing aids like `simulatedLag`. A plain Release build (the one for the App Store) is
+    /// false. A compile-time flag, not a runtime check, because App Review runs builds in the same sandbox as
+    /// TestFlight and a runtime check would show them Labs.
     public static let isTestBuild: Bool = {
-        #if DEBUG
+        #if DEBUG || KTG_LABS
         return true
         #else
-        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        return false
         #endif
     }()
     /// Everyone seen in the current session (lobby and match rosters), so standings can name players who left.
@@ -88,15 +97,17 @@ public final class AppModel {
     ///   MultipeerConnectivity exists, otherwise a private in-memory transport.
     /// - Parameter computerRecords: where vs-computer levels and records live; in memory unless given (the app
     ///   passes a `UserDefaultsComputerRecordStore`).
+    /// - Parameter labsAvailable: whether Labs exists in this build (`isTestBuild` unless given).
     /// - Parameter learnedHabits: where what computer players learned about the player lives; by default next to
     ///   `computerRecords` (the same `UserDefaults` when that is a `UserDefaultsComputerRecordStore`, else memory).
     public init(games: [AnyGame], store: any ProfileStore, computerRecords: (any ComputerRecordStore)? = nil,
                 learnedHabits: (any PlayerHabitStore)? = nil, hostTransport: HostTransportFactory? = nil,
-                preferences: UserDefaults? = nil) {
+                preferences: UserDefaults? = nil, labsAvailable: Bool = AppModel.isTestBuild) {
         self.games = games
         self.store = store
         self.preferences = preferences
-        self.showsExperimentalGames = preferences?.bool(forKey: Self.experimentalGamesKey) ?? false
+        self.labsAvailable = labsAvailable
+        self.showsExperimentalGames = labsAvailable && (preferences?.bool(forKey: Self.experimentalGamesKey) ?? false)
         self.simulatedLag = preferences?.string(forKey: Self.simulatedLagKey).flatMap(SimulatedLag.init(rawValue:)) ?? .off
         self.computerRecords = computerRecords ?? InMemoryComputerRecordStore()
         if let learnedHabits {

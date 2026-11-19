@@ -7,7 +7,8 @@ sections for the games a build touched.
 
 The 1.0 lineup is the ten games Home shows with **Show experimental games** off: Racing, Splat Pack, Placemat
 Party, Bumper Pan, Spoon Ball, Table Kickabout, Chess, Memory Match, Sketch and Who Said It?. The rest (Werewolf,
-Hold'em, Crazy Eights, Cheat, Minefield, Reflex, Tic-Tac-Toe) sit in Labs and only need a smoke test: open, play a
+Hold'em, Crazy Eights, Cheat, Minefield, Reflex, Tic-Tac-Toe) sit in Labs, which exists only in Xcode builds
+and TestFlight builds uploaded with `scripts/testflight.sh --labs`, and only need a smoke test: open, play a
 round against the computer, leave.
 
 ## Phones and connections
@@ -19,7 +20,7 @@ round against the computer, leave.
 - Three ways to connect, because each one breaks different things:
   1. **Nearby** (same room, MultipeerConnectivity): fastest link, the baseline.
   2. **Nearby with fake lag**: turn on Show experimental games, then **Fake FaceTime lag** under it (test builds
-     only). Set it on **every** phone. "Like FaceTime" adds about 120 ms each way with jitter and a few lost
+     only: run from Xcode or upload with `--labs`). Set it on **every** phone. "Like FaceTime" adds about 120 ms each way with jitter and a few lost
      real-time updates; "Bad connection" about 300 ms and more loss. This is the quick way to feel FaceTime play
      without a call, so use it for most real-time game testing.
   3. **A real FaceTime call** (SharePlay), with the phones on **different networks**: one on Wi-Fi, one on
@@ -75,9 +76,8 @@ With one phone on the previous TestFlight build and one on the new one:
 
 - [ ] `scripts/test.sh` passes on the commit being archived.
 - [ ] The archived build is the one tested above (same build number in TestFlight).
-- [ ] Show experimental games is **off** by default, and the fake-lag control doesn't appear in a non-TestFlight
-      build. App Review sees Labs only if they turn it on; if they question it (guideline 2.2 is about apps that are
-      themselves betas or demos), be ready to hide Labs in release builds.
+- [ ] The build you submit was uploaded **without** `--labs`. Install it from TestFlight first: no Show
+      experimental games switch, no Labs games, no fake-lag control. (App Review gets exactly that binary.)
 - [ ] Listing, screenshots, privacy policy, privacy labels, age rating and review notes: see the checklist in
       [LAUNCH_NOTES.md](LAUNCH_NOTES.md).
 - [ ] Review notes say the main mode needs a FaceTime call with a second device, and that every lineup game except

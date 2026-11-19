@@ -46,3 +46,24 @@ final class HomeSectionTests: XCTestCase {
         XCTAssertFalse(noPrefs.showsExperimentalGames)
     }
 }
+
+final class LabsAvailabilityTests: XCTestCase {
+    /// An App Store build has no Labs: the switch can't turn on, even with an old saved "on", and Labs games are
+    /// neither listed nor hostable. Joining one a TestFlight friend hosts still works.
+    @MainActor
+    func testAppStoreBuildHasNoLabs() async throws {
+        let suite = "LabsAvailabilityTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: AppModel.experimentalGamesKey)
+        let games = [AnyGame(BumpGame.self), AnyGame(DuelGame.self)]
+        let test = AppModel(games: games, store: InMemoryProfileStore(), preferences: defaults, labsAvailable: true)
+        XCTAssertTrue(test.showsExperimentalGames, "a test build keeps it")
+        let store = AppModel(games: games, store: InMemoryProfileStore(), preferences: defaults, labsAvailable: false)
+        XCTAssertFalse(store.labsAvailable)
+        XCTAssertFalse(store.showsExperimentalGames, "a saved on from a TestFlight build doesn't carry over")
+        store.showsExperimentalGames = true
+        XCTAssertFalse(store.showsExperimentalGames)
+        XCTAssertFalse(store.homeSections.contains { $0.section == .labs })
+    }
+}

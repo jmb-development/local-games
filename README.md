@@ -31,7 +31,7 @@ See "Testing Play over FaceTime" in [App/README.md](App/README.md).
 | Chess | 2 | 6+ | Board | Full FIDE rules (castling, en passant, promotion, repetition, fifty-move rule); tap or drag to move. Computer opponent runs a pure-Swift alpha-beta engine, from beginner to full strength |
 | Memory Match | 1–6 | 4+ | Kids, solo, party | Shared grid of SF Symbol picture pairs, themes change every match. Computer players remember what they see, more reliably at higher levels |
 
-**Labs** (behind **Show experimental games** at the bottom of Home; not part of 1.0, still joinable when a friend hosts one):
+**Labs** (only in Xcode builds and TestFlight builds uploaded with `scripts/testflight.sh --labs`, behind **Show experimental games** at the bottom of Home; the App Store build has no Labs but can still join one a tester hosts):
 
 | Game | Players | Age | Category | Notes |
 | --- | --- | --- | --- | --- |
