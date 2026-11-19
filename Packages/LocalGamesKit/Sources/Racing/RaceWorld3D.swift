@@ -475,9 +475,11 @@ final class Race3DScene {
         lookTarget = Self.world(anchor + forward * rig.lookAhead, y: 4 + Self.deckTop + lift)
         eye = Self.world(anchor - forward * rig.back, y: Float(rig.height) + Self.deckTop + lift)
         camera.look(at: lookTarget, from: eye, relativeTo: nil)
-        // The speed kick widens the view with speed (none with Reduce Motion on).
+        // The speed kick widens the view with speed, capped at +6 degrees vertically on this screen (none with
+        // Reduce Motion on).
         fov = Float(RaceFraming.fov(rig, speedFraction: (focus?.speed ?? 0) / RacePhysics.params.maxSpeed,
-                                    reduceMotion: UIAccessibility.isReduceMotionEnabled))
+                                    reduceMotion: UIAccessibility.isReduceMotionEnabled,
+                                    width: viewport.width, height: viewport.height))
         camera.camera.fieldOfViewInDegrees = fov
 
         // No name cards while the lights count down and the camera swings in behind my kart.

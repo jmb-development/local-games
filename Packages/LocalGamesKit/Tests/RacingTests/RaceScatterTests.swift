@@ -271,15 +271,88 @@ final class RaceScatterTests: XCTestCase {
 
     func testReduceMotionDropsTheSpeedKick() {
         let rig = RaceFraming.chaseWide
-        XCTAssertEqual(RaceFraming.fov(rig, speedFraction: 0, reduceMotion: false), rig.fov)
-        XCTAssertEqual(RaceFraming.fov(rig, speedFraction: 1, reduceMotion: false), rig.fov + rig.speedFOV)
-        // A boost runs past top speed, but the kick stops at 1.25 of it.
-        XCTAssertEqual(RaceFraming.fov(rig, speedFraction: 3, reduceMotion: false), rig.fov + rig.speedFOV * 1.25)
-        XCTAssertEqual(RaceFraming.fov(rig, speedFraction: -1, reduceMotion: false), rig.fov)
-        XCTAssertEqual(RaceFraming.fov(rig, speedFraction: .nan, reduceMotion: false), rig.fov)
-        for fraction in [0, 0.5, 1, 1.25] {
-            XCTAssertEqual(RaceFraming.fov(rig, speedFraction: fraction, reduceMotion: true), rig.fov)
+        func fov(_ fraction: Double, reduceMotion: Bool = false) -> Double {
+            RaceFraming.fov(rig, speedFraction: fraction, reduceMotion: reduceMotion, width: 852, height: 393)
         }
+        XCTAssertEqual(fov(0), rig.fov)
+        // Below the art cap the kick is the same straight line in speed.
+        XCTAssertEqual(fov(0.5), rig.fov + rig.speedFOV * 0.5, accuracy: 1e-12)
+        // At top speed it reaches the cap (see `testSpeedKickStaysUnderTheArtCap`), and a boost, which runs past
+        // top speed, adds nothing beyond it.
+        XCTAssertGreaterThan(fov(1), fov(0.5))
+        XCTAssertLessThanOrEqual(fov(1), rig.fov + rig.speedFOV)
+        XCTAssertEqual(fov(3), fov(1.25))
+        XCTAssertEqual(fov(-1), rig.fov)
+        XCTAssertEqual(fov(.nan), rig.fov)
+        for fraction in [0, 0.5, 1, 1.25, 3] {
+            XCTAssertEqual(fov(fraction, reduceMotion: true), rig.fov)
+            // On every screen, upright too.
+            for (w, h) in [(667.0, 375.0), (375, 667), (0, 0)] {
+                XCTAssertEqual(RaceFraming.fov(RaceFraming.chaseTall, speedFraction: fraction, reduceMotion: true,
+                                               width: w, height: h), RaceFraming.chaseTall.fov)
+            }
+        }
+    }
+
+    /// Art direction 7: "Racing speed FOV kick capped at +6°", speed and boost together, on every screen. The
+    /// fields of view are horizontal; the cap holds on the vertical one (the axis the spec states them in), and
+    /// the horizontal one never grows by more than its own uncapped kick.
+    func testSpeedKickStaysUnderTheArtCap() {
+        let cap = Double(AppTheme.Motion.maxFOVKick)
+        XCTAssertEqual(cap, 6)
+        // Sideways: the smallest supported phone (iPhone SE), a current one, a Pro Max and an iPad. Upright: the
+        // same, turned.
+        let landscape: [(Double, Double)] = [(667, 375), (852, 393), (932, 430), (1194, 834)]
+        let portrait = landscape.map { ($0.1, $0.0) }
+        let blends = stride(from: 0.0, through: 1, by: 0.25).map {
+            RaceFraming.gridWide.mixed(with: RaceFraming.chaseWide, $0)
+        }
+        let cases = landscape.flatMap { s in blends.map { (rig: $0, w: s.0, h: s.1) } }
+            + portrait.map { (rig: RaceFraming.chaseTall, w: $0.0, h: $0.1) }
+        let fractions = stride(from: 0.0, through: 1.25, by: 0.05).map { $0 } + [1, 1.25, 2, 3, 100]
+        for c in cases {
+            let rest = RaceFraming.verticalFOV(horizontal: c.rig.fov, width: c.w, height: c.h)
+            var last = c.rig.fov
+            for f in fractions.sorted() {
+                let h = RaceFraming.fov(c.rig, speedFraction: f, reduceMotion: false, width: c.w, height: c.h)
+                let v = RaceFraming.verticalFOV(horizontal: h, width: c.w, height: c.h)
+                XCTAssertLessThanOrEqual(v - rest, cap + 1e-9, "\(c.w) x \(c.h), rig fov \(c.rig.fov), speed \(f)")
+                XCTAssertGreaterThanOrEqual(h, last, "the view never narrows as the kart speeds up")
+                XCTAssertLessThanOrEqual(h, c.rig.fov + c.rig.speedFOV * min(f, 1.25) + 1e-9)
+                last = h
+            }
+        }
+
+        // The smallest supported phone, sideways, chase camera: uncapped, top speed would add about 6.7 degrees
+        // vertically and a boost about 8.5. Both now hold at exactly 6.
+        let se = (w: 667.0, h: 375.0), rig = RaceFraming.chaseWide
+        let rest = RaceFraming.verticalFOV(horizontal: rig.fov, width: se.w, height: se.h)
+        XCTAssertEqual(rest, 53.7, accuracy: 0.1)
+        let uncappedTop = RaceFraming.verticalFOV(horizontal: rig.fov + rig.speedFOV, width: se.w, height: se.h)
+        let uncappedBoost = RaceFraming.verticalFOV(horizontal: rig.fov + rig.speedFOV * 1.25, width: se.w,
+                                                    height: se.h)
+        XCTAssertEqual(uncappedTop - rest, 6.7, accuracy: 0.1)
+        XCTAssertEqual(uncappedBoost - rest, 8.5, accuracy: 0.1)
+        for f in [1.0, 1.25, 3] {
+            let h = RaceFraming.fov(rig, speedFraction: f, reduceMotion: false, width: se.w, height: se.h)
+            XCTAssertEqual(RaceFraming.verticalFOV(horizontal: h, width: se.w, height: se.h) - rest, cap,
+                           accuracy: 1e-9, "speed \(f)")
+            XCTAssertEqual(h, 91.2, accuracy: 0.1)
+        }
+        // Below the cap, the same straight line as before: half speed adds 4 horizontally (about 3.3 vertically).
+        XCTAssertEqual(RaceFraming.fov(rig, speedFraction: 0.5, reduceMotion: false, width: se.w, height: se.h),
+                       rig.fov + 4, accuracy: 1e-12)
+
+        // The grid shot has no kick at all, and the two conversions undo each other.
+        XCTAssertEqual(RaceFraming.fov(RaceFraming.gridWide, speedFraction: 1.25, reduceMotion: false,
+                                       width: se.w, height: se.h), RaceFraming.gridWide.fov)
+        for (w, h) in landscape + portrait {
+            let v = RaceFraming.verticalFOV(horizontal: 84, width: w, height: h)
+            XCTAssertEqual(RaceFraming.horizontalFOV(vertical: v, width: w, height: h), 84, accuracy: 1e-9)
+        }
+        // Before the view has a size, the kick still stops at 6 (horizontally).
+        XCTAssertEqual(RaceFraming.fov(rig, speedFraction: 1.25, reduceMotion: false, width: 0, height: 0),
+                       rig.fov + cap)
     }
 
     func testDriftButtonLabelsReadOnEveryChargeColour() {

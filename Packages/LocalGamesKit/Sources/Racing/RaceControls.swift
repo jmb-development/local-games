@@ -58,8 +58,8 @@ struct RaceControls: View, Equatable {
             && a.halvesBraking == b.halvesBraking && a.coaching == b.coaching
     }
 
-    /// Height of the HUD row along the top: the halves' touch area starts below it, so the place pill and the
-    /// tilt switch stay tappable.
+    /// Height of the HUD row along the top: the halves' touch area starts below it, so the race-order button and
+    /// the tilt switch stay tappable.
     static let topBand: CGFloat = 96
 
     /// Where a centred bubble (a coaching hint) can sit at the bottom without covering any control: its largest
