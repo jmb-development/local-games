@@ -11,7 +11,7 @@ final class HomeSectionTests: XCTestCase {
                 seen[id] = section
             }
         }
-        XCTAssertEqual(HomeSection.experimentalIDs, ["werewolf"])
+        XCTAssertEqual(HomeSection.experimentalIDs, ["werewolf", "hold-em", "crazy-eights", "cheat", "minefield", "reflex", "tic-tac-toe"])
         XCTAssertEqual(HomeSection.section(for: "racing"), .featured)
         XCTAssertEqual(HomeSection.section(for: "not-a-game"), .more)
     }
