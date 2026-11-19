@@ -179,7 +179,7 @@ final class LearnedHabitsTests: XCTestCase {
         XCTAssertEqual(model.learnedMatches(gameID: "tell"), 1)
     }
 
-    func testUserDefaultsStoreRoundTripsVersionsAndCaps() throws {
+    func testUserDefaultsStoreRoundTripsVersionsAndCaps() async throws {
         let suite = "PlayerHabitStoreTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -220,7 +220,7 @@ final class LearnedHabitsTests: XCTestCase {
         XCTAssertNil(UserDefaultsPlayerHabitStore(defaults: defaults).habits(gameID: "h", player: p))
     }
 
-    func testModelUsesUserDefaultsNextToTheComputerRecords() throws {
+    func testModelUsesUserDefaultsNextToTheComputerRecords() async throws {
         let suite = "PlayerHabitStoreTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -237,7 +237,7 @@ final class LearnedHabitsTests: XCTestCase {
         XCTAssertEqual(model().learnedMatches(gameID: "tell"), 1, "survives a relaunch")
     }
 
-    func testSuggestedLevelPullOnlyForAdaptive() {
+    func testSuggestedLevelPullOnlyForAdaptive() async {
         let r = ComputerRecord(level: 0.5)
         let win = GameResult.winner(PlayerID("a"), among: [PlayerID("a"), PlayerID("b")], headline: "")
         let fixed = AdaptiveDifficulty.record(r, after: win, for: PlayerID("a"), difficulty: .hard, suggestedLevel: 1)

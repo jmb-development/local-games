@@ -64,7 +64,7 @@ final class HoldEmLearningTests: XCTestCase {
     // MARK: Tracker
 
     /// A maniac and a calling station read exactly as you would expect from the public views alone.
-    @MainActor func testTrackerReadsAManiacAndACallingStation() throws {
+    @MainActor func testTrackerReadsAManiacAndACallingStation() async throws {
         let arena = Self.table(.custom(Self.maniac), .custom(Self.station), seed: 3)
         var tracker = HoldEmHabitTracker()
         Self.play(arena, hands: 20) { tracker.observe($0) }
@@ -85,7 +85,7 @@ final class HoldEmLearningTests: XCTestCase {
     }
 
     /// A person's watcher (what the host runs) counts only that person.
-    @MainActor func testWatcherOnlyCountsItsPerson() {
+    @MainActor func testWatcherOnlyCountsItsPerson() async {
         let arena = Self.table(.custom(Self.bluffer), .bot(.medium), seed: 5)
         var watcher = HoldEmHabitWatcher(player: arena.ids[0])
         var tracker = HoldEmHabitTracker()
@@ -115,7 +115,7 @@ final class HoldEmLearningTests: XCTestCase {
 
     /// Heads-up against the always-bluffing person: an expert that learned their habits in earlier matches (and
     /// keeps learning) wins more chips than an expert that doesn't learn.
-    @MainActor func testLearningBotExploitsAnAlwaysBluffingPerson() throws {
+    @MainActor func testLearningBotExploitsAnAlwaysBluffingPerson() async throws {
         let hands = 20
         // Earlier matches, as the app would have stored them.
         var known: HoldEmHabits?

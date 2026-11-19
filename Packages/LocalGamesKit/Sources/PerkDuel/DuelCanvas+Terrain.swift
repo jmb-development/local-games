@@ -80,6 +80,16 @@ public enum DuelTerrainArt {
         }
     }
 
+    /// True when no box or other plank lies anywhere under `plank` (a rail standing in open air: a chair's).
+    static func hasNothingBelow(_ plank: Plank, map: MapBuild) -> Bool {
+        let x0 = min(plank.a.x, plank.b.x), x1 = max(plank.a.x, plank.b.x), y = max(plank.a.y, plank.b.y)
+        for b in map.boxes where b.min.y > y && b.max.x > x0 && b.min.x < x1 { return false }
+        for q in map.planks where q != plank && min(q.a.y, q.b.y) > y && max(q.a.x, q.b.x) > x0 && min(q.a.x, q.b.x) < x1 {
+            return false
+        }
+        return true
+    }
+
     // MARK: Painting
 
     #if canImport(CoreGraphics)
@@ -570,16 +580,6 @@ public enum DuelTerrainArt {
             br.closeSubpath()
             p.fill(br, DuelMaterial.dark(DuelMaterial.wood, 0.3))
         }
-    }
-
-    /// True when no box or other plank lies anywhere under `plank` (a rail standing in open air: a chair's).
-    static func hasNothingBelow(_ plank: Plank, map: MapBuild) -> Bool {
-        let x0 = min(plank.a.x, plank.b.x), x1 = max(plank.a.x, plank.b.x), y = max(plank.a.y, plank.b.y)
-        for b in map.boxes where b.min.y > y && b.max.x > x0 && b.min.x < x1 { return false }
-        for q in map.planks where q != plank && min(q.a.y, q.b.y) > y && max(q.a.x, q.b.x) > x0 && min(q.a.x, q.b.x) < x1 {
-            return false
-        }
-        return true
     }
 
     /// The back of a chair under its top rail: two posts to the floor and a lower slat.

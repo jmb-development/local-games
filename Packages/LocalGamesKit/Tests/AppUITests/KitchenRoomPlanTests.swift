@@ -1,5 +1,9 @@
 import XCTest
+#if canImport(simd)
 import simd
+#else
+import RealtimeKit
+#endif
 @testable import AppUI
 
 /// The kitchen room's layout maths: walls stay outside the play area, cabinets avoid the window and corners,
