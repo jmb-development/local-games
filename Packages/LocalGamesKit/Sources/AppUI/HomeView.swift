@@ -184,9 +184,11 @@ struct HomeView: View {
                     .padding(.horizontal, AppTheme.Spacing.gutter)
                 }
             }
-            ExperimentalToggle(isOn: $model.showsExperimentalGames)
-                .padding(.horizontal, AppTheme.Spacing.gutter)
-            if model.showsExperimentalGames, AppModel.isTestBuild {
+            if model.labsAvailable {
+                ExperimentalToggle(isOn: $model.showsExperimentalGames)
+                    .padding(.horizontal, AppTheme.Spacing.gutter)
+            }
+            if model.showsExperimentalGames {
                 SimulatedLagPicker(lag: $model.simulatedLag)
                     .padding(.horizontal, AppTheme.Spacing.gutter)
             }
@@ -344,7 +346,7 @@ private struct SectionHeading: View {
     }
 }
 
-/// Test builds only, under the Labs switch: made-up lag on nearby games, to feel a FaceTime game in one room.
+/// Test builds only (it sits under the Labs switch, which only they have): made-up lag on nearby games, to feel a FaceTime game in one room.
 private struct SimulatedLagPicker: View {
     @Binding var lag: SimulatedLag
 
@@ -360,7 +362,7 @@ private struct SimulatedLagPicker: View {
                 Text("Fake FaceTime lag")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.Ink.primary)
-                Text("Nearby games only. Turn it on for every phone. Test builds only.")
+                Text("Nearby games only. Turn it on for every phone.")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.Ink.secondary)
             }
