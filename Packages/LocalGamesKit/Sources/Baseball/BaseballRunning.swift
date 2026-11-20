@@ -128,13 +128,16 @@ extension Baseball {
         /// (seconds): they start that far along, already on their way. Nil: nobody stole.
         public var steal: Int?
         public var jump: Double?
+        /// How much of their lean-out (`stealLeanOut`) the stealers still had to go when the ball was hit (0...1):
+        /// they start that much short of `stealFrom`. Nil: none (they had leaned all the way out).
+        public var lean: Double?
         /// The runners the old play had safe (bits 0...3 by where they started; nil: not decided yet, or nobody):
         /// the play already gave them the base of their plan, so a throw can't beat them there or anywhere short
         /// of it (`isSafe`). Only going further than the old play took them is a risk.
         public var safe: Int?
         enum CodingKeys: String, CodingKey {
             case by, bases = "b", outs = "o", hold = "h", plan = "a", planAt = "at", calls = "c", seen = "sq"
-            case closes = "x", steal = "st", jump = "j", safe = "sf"
+            case closes = "x", steal = "st", jump = "j", safe = "sf", lean = "ln"
         }
 
         public init(by: PlayerID?, bases: Int, outs: Int, hold: Double?, plan: [Int], planAt: Double?) {
@@ -302,8 +305,10 @@ extension Baseball {
                 if start > 0, let steal = run.steal, steal & (1 << start) != 0 {
                     // Stealing: already on the way to the next base, in full stride. On a fly they are off the
                     // bag, so a catch sends them back.
+                    let from = Baseball.stealFrom(base: start)
+                    let short = (from - spot.s) * min(max(run.lean ?? 0, 0), 1)
                     motion.spot.s = min(Double(start) + 0.95,
-                                        Baseball.stealFrom(base: start) + max(0, run.jump ?? 0) * Baseball.runnerSpeed)
+                                        from - short + max(0, run.jump ?? 0) * Baseball.runnerSpeed)
                     motion.spot.target = start + 1
                     motion.spot.holding = false
                     motion.spot.left = run.hold != nil

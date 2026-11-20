@@ -168,14 +168,29 @@ extension Baseball {
         max(0.3, (basePosition(base % 4) - fielderHomes[1]).length / stealThrowSpeed)
     }
 
+    /// The least wait for the release a stealer leans out in standing (seconds). With less (a Go late in the
+    /// wind-up, or after the release) the lean-out is blended into their first strides instead
+    /// (`stealLeanOut`), so they never jump forward.
+    public static let stealLeanWait = 0.5
+
+    /// How far through leaning out from the lead-off to `stealFrom` stealers are at pitch-clock `time` (0 ... 1):
+    /// eased in and out over the wait for the release when there is time for it (`stealLeanWait`), else over their
+    /// first strides (`2 * stealGetaway`), slowing as they speed up so lean and run together are never quicker than
+    /// full stride.
+    public static func stealLeanOut(_ steal: Steal, at time: Double) -> Double {
+        let wait = stealStart(steal) - steal.time
+        let u = Easing.clamp01((time - steal.time) / (wait >= stealLeanWait ? wait : 2 * stealGetaway))
+        // The integral of 12 u (1 - u)^2: no faster than (1 - u) * full stride's worth over the strides.
+        return u * u * (6 - 8 * u + 3 * u * u)
+    }
+
     /// Where a stealing runner from `base` is on the base path at pitch-clock second `time` (and whether they are
-    /// out by then): at their lead-off until the Go, leaning out to `stealLead` until they go (at once, after a Go
-    /// past the release), then running from a standing start.
+    /// out by then): at their lead-off until the Go, leaning out to `stealLead` (`stealLeanOut`), and running from
+    /// a standing start once they go (on the release, or at once after it).
     public static func stealSpot(_ steal: Steal, base: Int, at time: Double) -> (s: Double, out: Bool) {
         let lead = Double(base) + leadOff(base: base)
         func spot(_ t: Double) -> Double {
-            let lean = (stealFrom(base: base) - lead)
-                * Easing.clamp01((t - steal.time) / max(stealStart(steal) - steal.time, 0.15))
+            let lean = (stealFrom(base: base) - lead) * stealLeanOut(steal, at: t)
             return min(Double(base + 1), lead + lean + stealRunDistance(steal, at: t))
         }
         if let ends = steal.ends, ends.indices.contains(base), ends[base] == 0, let at = steal.outAt, time >= at {
@@ -192,8 +207,9 @@ extension Baseball {
             return 0
         }
         let start = stealStart(steal)
-        if time < start { return Easing.clamp01((time - steal.time) / 0.15) }
-        return 1 - Easing.clamp01((time - start) / (2 * stealGetaway))
+        let over = Easing.easeOut(Easing.clamp01((time - steal.time) / 0.15))
+        if time < start { return over }
+        return over * (1 - Easing.clamp01((time - start) / (2 * stealGetaway)))
     }
 
     /// Whether stealers called on `steal` are still waiting for the release at pitch-clock `time`.
@@ -276,8 +292,11 @@ extension Baseball {
     static func stealIntoPlay(_ state: inout State, swing: Swing) -> [GameEffect] {
         guard let steal = state.steal, var run = state.run else { return [] }
         run.steal = steal.runners
-        // Seconds of full stride it took to get where they are (from their lean, `stealFrom`).
+        // Seconds of full stride it took to get where they are (from their lean, `stealFrom`), and how much of the
+        // lean they still had to go (a late Go), so the play picks them up where they were drawn.
         run.jump = round(stealRunDistance(steal, at: swing.time) / runnerSpeed, 3)
+        let short = 1 - stealLeanOut(steal, at: swing.time)
+        if short > 0.0005 { run.lean = round(short, 3) }
         run.calls = run.calls ?? []
         state.run = run
         state.steal = nil

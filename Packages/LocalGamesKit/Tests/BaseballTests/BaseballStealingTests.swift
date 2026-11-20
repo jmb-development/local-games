@@ -229,6 +229,60 @@ final class BaseballStealingTests: XCTestCase {
         }
     }
 
+    /// A stealer from second never jumps: whenever the Go lands (early in the wind-up, late in it, after the
+    /// release), lean-out and run together are never quicker than full stride and the forward lean comes on
+    /// smoothly. A late Go hit into play picks the runner up where they were drawn, lean-out still to go and all.
+    func testALateGoFromSecondNeverJumps() throws {
+        let dt = 0.001
+        for go in [0.0, 0.2, 0.3, 0.45, 0.6, 0.75, 0.8, 0.85, 1.0, 1.3] {
+            let steal = B.Steal(pitch: 1, runners: 1 << 2, time: go)
+            var last = B.stealSpot(steal, base: 2, at: go - 0.05).s
+            var lastTilt = 0.0
+            var worst = 0.0
+            var t = go - 0.05 + dt
+            while t < B.stealStart(steal) + 2 {
+                let s = B.stealSpot(steal, base: 2, at: t).s
+                let tilt = B.stealLean(steal, base: 2, at: t)
+                XCTAssertGreaterThanOrEqual(s, last - 1e-12, "Go \(go) at \(t): never back")
+                worst = max(worst, (s - last) / dt)
+                XCTAssertLessThan(abs(tilt - lastTilt), 0.025, "Go \(go) at \(t): the lean comes on smoothly")
+                last = s
+                lastTilt = tilt
+                t += dt
+            }
+            XCTAssertLessThanOrEqual(worst, B.runnerSpeed * 1.001, "Go \(go): never quicker than full stride")
+            // Leaned all the way out by the end of the first strides, and on the race's clock from then.
+            let done = max(B.stealStart(steal), go + 2 * B.stealGetaway)
+            XCTAssertEqual(B.stealLeanOut(steal, at: done), 1, accuracy: 1e-9)
+            XCTAssertEqual(B.stealSpot(steal, base: 2, at: B.stealArrive(steal, base: 2)).s, 3, accuracy: 1e-9)
+        }
+        // Hit into play a moment after a Go past the release: the play starts the runner where they were drawn.
+        var rng = GameRNG(seed: 12)
+        for seed in 1...600 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: true, running: true, stealing: true,
+                                             flight: true))
+            sim.state.bases = 0b010
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: 0, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            try steal(&sim, runners: 1 << 2, at: p.plateTime - 0.3)
+            let going = try XCTUnwrap(sim.state.steal)
+            while B.phaseElapsed(sim.state) < p.plateTime + 0.02 { try sim.tick(B.dt) }
+            let swing = B.Swing(pitch: p.number, time: p.plateTime + Double.random(in: -0.05...0.05, using: &rng),
+                                height: p.y + Double.random(in: -0.2...0.2, using: &rng),
+                                power: Double.random(in: 0.3...1, using: &rng))
+            try sim.send(.swing(swing), as: try XCTUnwrap(sim.state.batter))
+            guard sim.state.phase == .play, let run = sim.state.run, run.steal != nil else { continue }
+            let short = try XCTUnwrap(run.lean, "still leaning out as the ball is hit")
+            XCTAssertGreaterThan(short, 0)
+            let drawn = B.stealSpot(going, base: 2, at: swing.time).s
+            let start = try XCTUnwrap(B.runTrace(run, at: 0).first { $0.start == 2 })
+            XCTAssertEqual(start.s, drawn, accuracy: 0.003, "no step at the crack of the spoon")
+            return
+        }
+        XCTFail("no ball in play found")
+    }
+
     /// A runner can only steal a base that is empty or whose runner is going too: the runner on first alone, with
     /// second taken, is refused by the host and the phone's button is off; All sends both.
     func testAStealIntoATakenBaseIsRefused() throws {
