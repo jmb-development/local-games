@@ -12,12 +12,25 @@ final class BaseballFlightBalanceTests: XCTestCase {
     /// first few seeds: over 120 games the runs ratio at skill 0.15 read 0.80, over 300 it reads 0.87.
     private var games: Int { Int(ProcessInfo.processInfo.environment["SPOONBALL_BALANCE_GAMES"] ?? "") ?? 300 }
 
+    /// How far real flight's double plays a chance may be from the rules table's: 0.1, or two standard errors of
+    /// the difference between the two measured rates when that is wider (from the rate of both together, so a
+    /// short run that happens to turn every chance doesn't read as certain), so a short run (fewer games, and only
+    /// about one chance in five games at skill 1 with the rules table) isn't failed by its own luck. Over the
+    /// default 300 games two standard errors are under 0.1 at every skill (0.089 at most), so the band there is
+    /// 0.1.
+    static func doublePlayBand(_ on: BalanceStats, _ off: BalanceStats) -> Double {
+        let n = Double(max(on.doublePlayChances, 1)), m = Double(max(off.doublePlayChances, 1))
+        let rate = Double(on.doublePlays + off.doublePlays) / Double(max(on.doublePlayChances + off.doublePlayChances, 1))
+        return max(0.1, 2 * (rate * (1 - rate) * (1 / n + 1 / m)).squareRoot())
+    }
+
     func testRealFlightKeepsTheBalance() throws {
         for skill in [0.0, 0.15, 1.0] {
             let off = try BalanceRun.measure(skill: skill, flight: false, games: games)
             let on = try BalanceRun.measure(skill: skill, flight: true, games: games)
             print("Spoon Ball balance skill \(skill) flight off: \(off)")
             print("Spoon Ball balance skill \(skill) flight on:  \(on)")
+            print("Spoon Ball balance skill \(skill) double-play band \(String(format: "%.3f", Self.doublePlayBand(on, off)))")
             let label = "skill \(skill)"
             XCTAssertEqual(on.runsPerGame / off.runsPerGame, 1, accuracy: 0.2, "runs a game, \(label)")
             XCTAssertEqual(on.homeRunShare, off.homeRunShare, accuracy: 0.02, "home runs a ball in play, \(label)")
@@ -25,11 +38,16 @@ final class BaseballFlightBalanceTests: XCTestCase {
             XCTAssertEqual(on.foulShare, off.foulShare, accuracy: 0.03, "fouls a contact, \(label)")
             XCTAssertEqual(on.catchRate, off.catchRate, accuracy: 0.05, "chances taken, \(label)")
             XCTAssertEqual(on.chancesPerBall, off.chancesPerBall, accuracy: 0.15, "chances a ball in play, \(label)")
-            // About as many grounders with a runner on first turn two as with the rules table (within 0.1 a
-            // chance: 0.56, 0.58 and 0.97 against 0.54, 0.58 and 0.91 when this was written; 0.77, 0.79 and 0.99
-            // before the relay), and the others are ground outs or force outs.
-            XCTAssertGreaterThan(on.doublePlayChances, 100, label)
-            XCTAssertEqual(on.doublePlayRate, off.doublePlayRate, accuracy: 0.1, "double plays a chance, \(label)")
+            // About as many grounders with a runner on first turn two as with the rules table (within
+            // `doublePlayBand`, 0.1 over 300 games: 0.56, 0.58 and 0.97 against 0.54, 0.58 and 0.91 when this was
+            // written; 0.77, 0.79 and 0.99 before the relay), and the others are ground outs or force outs. Enough
+            // chances on both sides for the rates to mean something, in proportion to the games played (over 300:
+            // more than 100 with real flight, more than 30 with the rules table; there were 200 to 315, and 58 to
+            // 255).
+            XCTAssertGreaterThan(on.doublePlayChances, games / 3, label)
+            XCTAssertGreaterThan(off.doublePlayChances, games / 10, label)
+            XCTAssertEqual(on.doublePlayRate, off.doublePlayRate, accuracy: Self.doublePlayBand(on, off),
+                           "double plays a chance, \(label)")
             XCTAssertGreaterThan(on.groundOutsAdvancing + on.forceOuts, 0, label)
             // Every kind of hit still happens.
             XCTAssertGreaterThan(on.singles, 0, label)
@@ -44,8 +62,8 @@ final class BaseballFlightBalanceTests: XCTestCase {
         XCTAssertGreaterThan(kids.runsPerGame, 4)
         // Not every grounder with a runner on first is two for the youngest: a ground out with the runner moving
         // up, and the lead runner forced, both happen.
-        XCTAssertGreaterThan(kids.groundOutsAdvancing, 10)
-        XCTAssertGreaterThan(kids.forceOuts, 10)
+        XCTAssertGreaterThan(kids.groundOutsAdvancing, games / 30)
+        XCTAssertGreaterThan(kids.forceOuts, games / 30)
         XCTAssertLessThan(kids.doublePlayRate, 0.7)
     }
 }
