@@ -509,15 +509,20 @@ extension Baseball {
         }
     }
 
+    /// How far a fielder at `from` is from playing the ball at `ball`: from the ball, or for a ball by the wall
+    /// (further out than a fielder can stand, `fielderLimit`) from the spot just inside it where they play it
+    /// (`insideWall`, where the fielder is drawn), whichever is nearer, as a steered fielder's reach is judged
+    /// (`chaseGap`). Inside `fielderLimit` it is the plain distance.
+    static func wallGap(_ ball: Vec2, from: Vec2) -> Double {
+        min((ball - from).length, (insideWall(ball) - from).length)
+    }
+
     /// How much room a fielder starting at `start` has to spare reaching the ball over the field at `ball` by
-    /// `time` (field units; negative: they can't), with `extra` more reach (a dive). A ball by the wall is played
-    /// from just inside it (`insideWall`), and then the glove has to reach the rest of the way.
+    /// `time` (field units; negative: they can't), with `extra` more reach (a dive): `fielderReach` past `wallGap`.
     static func reachRoom(_ start: FieldStart, ball: Vec2, at time: Double, extra: Double = 0,
                           ground: Bool = false) -> Double {
-        let spot = insideWall(ball)
-        let room = fielderReach + extra - (ball - spot).length
-        guard room >= 0 else { return -1 }
-        let gap = (spot - start.from).length
+        let room = fielderReach + extra
+        let gap = wallGap(ball, from: start.from)
         let run = room + fielderSpeed * max(0, time - start.at) - gap
         guard ground, start.cutsOff else { return run }
         return max(run, room + diveSpeed * (time + cutOffLate) - gap)
@@ -572,9 +577,7 @@ extension Baseball {
         let ball = flight.end.ground
         var best: Reach?
         for start in starts where mayPlay(start.fielder, ball: ball) {
-            let spot = insideWall(ball)
-            let room = fielderReach - (ball - spot).length
-            let run = max(0, (spot - start.from).length - max(room, 0))
+            let run = max(0, wallGap(ball, from: start.from) - fielderReach)
             let arrive = max(stop, from, start.at + run / fielderSpeed)
             let t = (arrive * 100 - gridSlack).rounded(.up) / 100
             if best == nil || t < best!.time { best = Reach(fielder: start.fielder, time: t, point: ball, height: 0) }

@@ -336,12 +336,12 @@ final class BaseballFlightTests: XCTestCase {
     /// How much room fielder `index`, setting off from where they stand, has to reach `ball` at `time`, worked out
     /// here from the fielding rules themselves: a reaction, then running at `fielderSpeed`, plus `fielderReach`
     /// (and `extra` for a dive); an infielder may also cut a ground ball off sideways as the rules table has them.
+    /// A ball by the wall is in reach from the spot just inside it where a fielder stands to play it, as a steered
+    /// fielder's reach is judged (`chaseGap`).
     static func room(_ index: Int, ball: Vec2, at time: Double, extra: Double = 0, ground: Bool = false) -> Double {
         let home = B.fielderHomes[index]
-        let spot = B.insideWall(ball)
-        let reach = B.fielderReach + extra - (ball - spot).length
-        guard reach >= 0 else { return -1 }
-        let gap = (spot - home).length
+        let reach = B.fielderReach + extra
+        let gap = min((ball - home).length, (B.insideWall(ball) - home).length)
         var room = reach + B.fielderSpeed * max(0, time - B.fieldReaction) - gap
         if ground, index != 1, index <= 5 { room = max(room, reach + B.diveSpeed * (time + B.cutOffLate) - gap) }
         return room
@@ -351,6 +351,58 @@ final class BaseballFlightTests: XCTestCase {
     static func mayPlay(_ index: Int, _ ball: Vec2) -> Bool {
         if index == 1, ball.length >= 12 { return false }
         return !(ball.length < B.baseDistance && abs(ball.x) > ball.y)
+    }
+
+    /// A ball that rolls up to the wall and dies there, further out than a fielder can stand plus their reach
+    /// (`fielderLimit` + `fielderReach`), is played from just inside the wall as a steered fielder's is
+    /// (`chaseGap`): it is never out of everyone's reach for being there, the fielder picks it up as soon as they
+    /// are within reach of that spot (not only once they stand on it), and they are drawn inside the wall, within
+    /// reach of the ball or of the spot.
+    func testARollerDyingAtTheWallIsPlayedFromInsideIt() {
+        var rollers = 0
+        for tenths in stride(from: 300, through: 1100, by: 3) {
+            for launch in [-8.0, -4, 0, 4] {
+                for spray in stride(from: -40.0, through: 40, by: 5) {
+                    let l = B.BallLaunch(speed: Double(tenths) / 10, launch: launch, spray: spray)
+                    let flight = B.ballFlight(l)
+                    let rest = flight.end.ground
+                    guard !flight.isFoul, !flight.homeRun, rest.length > B.fielderLimit + B.fielderReach,
+                          rest.length < B.fenceDistance else { continue }
+                    rollers += 1
+                    let at = "\(l)"
+                    for f in 2..<B.fielderHomes.count {
+                        XCTAssertGreaterThanOrEqual(B.reachRoom(B.homeStarts[f], ball: rest, at: flight.end.time + 30),
+                                                    0, "\(at): \(f) can get to it in the end")
+                    }
+                    var rng = GameRNG(seed: 3)
+                    let ball = B.BattedBall(speed: l.speed, launch: l.launch, spray: l.spray, isFoul: false, real: true)
+                    let play = B.flightPlay(ball, bases: 0, outs: 0, difficulty: .easy, rng: &rng)
+                    if let chance = play.contest?.chance {
+                        XCTAssertGreaterThanOrEqual(Self.room(chance.fielder, ball: chance.point, at: chance.time,
+                                                              extra: chance.dive ? B.diveRange : 0,
+                                                              ground: chance.hang == 0), -0.08, at)
+                        continue
+                    }
+                    let hit = play.auto
+                    let spot = Vec2(hit.fieldX, hit.fieldY)
+                    let drawn = B.fielderPosition(hit.fielder, hit: hit, at: hit.fieldTime)
+                    XCTAssertLessThanOrEqual(drawn.length, B.fielderLimit + 1e-9, "\(at): inside the wall")
+                    XCTAssertLessThanOrEqual(min((spot - drawn).length, (B.insideWall(spot) - drawn).length),
+                                             B.fielderReach + 0.08, "\(at): within reach of the ball or the spot")
+                    if hit.fieldTime >= flight.end.time - 1e-9 {
+                        // Picked up at rest: by the first fielder to come within reach.
+                        let soonest = (2..<B.fielderHomes.count).map { f -> Double in
+                            let home = B.fielderHomes[f]
+                            let gap = min((rest - home).length, (B.insideWall(rest) - home).length)
+                            return B.fieldReaction + max(0, gap - B.fielderReach) / B.fielderSpeed
+                        }.min()!
+                        XCTAssertLessThanOrEqual(hit.fieldTime, max(flight.end.time, B.fieldReady, soonest) + 0.011,
+                                                 "\(at): picked up once a fielder is within reach")
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(rollers, 20)
     }
 
     /// Every fielding chance is where its fielder can get to in time, the ball low enough to glove and the glove
