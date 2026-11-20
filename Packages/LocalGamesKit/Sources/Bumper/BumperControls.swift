@@ -36,11 +36,17 @@ struct BumperControls: View, Equatable {
             // only the app's Leave capsule (top-leading) and the score card (top-trailing) need clearing.
             let wide = geo.size.width > geo.size.height
             let top = wide ? GameChrome.landscapeCorner.height : Self.topClearance
+            // On an iPad held by its sides the thumbs rest a little in from the edges and up from the bottom, so
+            // the stick's resting ring and Bonk move there (`ThumbReach`, zero on a phone). The touch areas still
+            // reach the screen's edges.
+            let w = Double(geo.size.width), h = Double(geo.size.height)
+            let reach = CGSize(width: CGFloat(ThumbReach.sideInset(width: w, height: h)),
+                               height: CGFloat(ThumbReach.bottomInset(width: w, height: h)))
             HStack(spacing: 0) {
-                StickZone(stick: $stick, tint: tint, isEnabled: isEnabled, isLandscape: wide)
+                StickZone(stick: $stick, tint: tint, isEnabled: isEnabled, isLandscape: wide, reach: reach)
                     .frame(width: geo.size.width / 2)
                 BonkZone(tint: tint, onTint: onTint, isEnabled: isEnabled, isCharging: isCharging, cooldown: cooldown,
-                         onBonk: onBonk)
+                         onBonk: onBonk, reach: reach)
                     .frame(width: geo.size.width / 2)
             }
             .padding(.top, top)
@@ -64,13 +70,17 @@ private struct StickZone: View {
     let isEnabled: Bool
     /// Landscape: the resting ring sits further into the rail and lower, clear of the pan.
     var isLandscape = false
+    /// Extra inset of the resting ring from the leading and bottom edges on a big screen (`ThumbReach`; zero on a
+    /// phone). The stick itself keeps its size in points (`Joystick.travel`) on every screen.
+    var reach: CGSize = .zero
     @GestureState private var touch: StickTouch? = nil
 
     var body: some View {
         GeometryReader { geo in
-            let rest = isLandscape
+            let base = isLandscape
                 ? CGPoint(x: min(96, geo.size.width / 2), y: max(96, geo.size.height - 104))
                 : CGPoint(x: min(120, geo.size.width / 2), y: max(96, geo.size.height - 140))
+            let rest = CGPoint(x: base.x + reach.width, y: base.y - reach.height)
             ZStack {
                 Rectangle()
                     .fill(.clear)
@@ -111,6 +121,9 @@ private struct BonkZone: View {
     let isCharging: Bool
     let cooldown: () -> Double
     let onBonk: () -> Void
+    /// Extra inset of the button from the trailing and bottom edges on a big screen (`ThumbReach`; zero on a
+    /// phone). The button keeps its size in points.
+    var reach: CGSize = .zero
     @GestureState private var pressed = false
 
     var body: some View {
@@ -123,8 +136,8 @@ private struct BonkZone: View {
                 .overlay(alignment: .bottomTrailing) {
                     BonkButton(isPressed: pressed, isEnabled: isEnabled, isCharging: isCharging, tint: tint,
                                onTint: onTint, cooldown: cooldown)
-                        .padding(.trailing, 28)
-                        .padding(.bottom, 30)
+                        .padding(.trailing, 28 + reach.width)
+                        .padding(.bottom, 30 + reach.height)
                         .allowsHitTesting(false)
                         .accessibilityElement()
                         .accessibilityLabel(Text("Bonk"))
