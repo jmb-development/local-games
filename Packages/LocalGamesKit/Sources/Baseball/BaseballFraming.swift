@@ -106,7 +106,16 @@ import simd
 /// zoom and change of pace an eye follows easily. `BaseballFollowCameraTests` checks it on real plays at round
 /// trips up to 0.8 s, against those limits from first principles.
 ///
-/// `BaseballFramingTests` checks these, on both phones.
+/// **At the toy scale** (the people at 0.4 with the zone fitted: `toyShare`, "Two sizes of people" below) the
+/// close shots have their own designs, written in the figure's and the fitted zone's terms, and the moving camera
+/// comes nearer (`followScale`, `chaseScale`). Every phone, the pitcher's included, cuts at contact out of the
+/// shot the pitch was watched in straight onto the moving camera's own framing of the play (`cutsAtContact`), since
+/// the close shots are too near the plate to ease out of in time (so the raised `pitching` view, today's
+/// pitcher's way out, isn't used there); on the batter's own phone it cuts when the play arrives, onto the play
+/// itself, rather than following the preview line first. A deep fly with a tag-up throw to come keeps today's reach
+/// (`tagUpNearest`), so the bases are in the picture when the pick opens.
+///
+/// `BaseballFramingTests` checks these, on both phones, and `BaseballFramingToyScaleTests` at the toy scale.
 public enum SpoonBallFraming {
     // MARK: Shots
 
@@ -191,6 +200,36 @@ public enum SpoonBallFraming {
         public var mirrored: Bool { self == .moundSide }
     }
 
+    // MARK: Two sizes of people
+
+    /// The close shots, and how near the moving camera comes, are designed twice: for the people at today's size
+    /// with the zone as designed, and for the toy scale (`toyFigure`, a base path about 11 figure-heights, with the
+    /// zone fitted to the batter's knees and chest, `SpoonBallProportions.zoneFit` 1). Against an unchanged field
+    /// the toy scale is not today's framing scaled down: in a person's terms the pitcher stands two and a half
+    /// times as far off and the outfield is huge, and the fitted zone is a seventh of today's, so a smaller zone
+    /// sits beside a batter twice as far out in the zone's terms. Each shot's toy design meets the same
+    /// requirements (`BaseballFramingToyScaleTests`, `BaseballFollowCameraToyScaleTests`), restated in sizes where
+    /// a size can't carry over. `toyShare` goes from today's design (0, the people at 1.0) to the toy one (1, at
+    /// 0.4 and smaller) as the knob turns.
+    public static let toyFigure: Float = 0.4
+    public static var toyShare: Float {
+        min(max((1 - SpoonBallProportions.figure) / (1 - toyFigure), 0), 1)
+    }
+
+    /// A shot by its two designs (`toyShare` of the way from `today` to `toy`): exactly `today` at today's size.
+    static func designed(_ today: Shot, toy: Shot) -> Shot {
+        let w = toyShare
+        guard w > 0 else { return today }
+        return Shot(eye: today.eye + (toy.eye - today.eye) * w, look: today.look + (toy.look - today.look) * w,
+                    fieldOfView: today.fieldOfView + (toy.fieldOfView - today.fieldOfView) * w)
+    }
+
+    /// A length by its two designs, as `designed`.
+    static func designed(_ today: Float, toy: Float) -> Float {
+        let w = toyShare
+        return w > 0 ? today + (toy - today) * w : today
+    }
+
     /// The whole field, from high behind home plate (ball in play, between half-innings).
     public static let field = Shot(eye: [0, 76, 68], look: [0, 0, -40], fieldOfView: 38)
     /// The strike-zone view: behind home plate, over the crouching catcher, straight out at the pitcher through
@@ -198,9 +237,20 @@ public enum SpoonBallFraming {
     /// exactly this view. 22 back and 16.2 up, so the near pieces (batter, catcher) are supporting pieces beside
     /// a zone about 124 pt wide, the pitcher's feet clear the zone's top bar, and the far wall ends just under
     /// the HUD.
-    public static let batting = Shot(eye: [0, 16.2, 22.0], look: [0, 7.3, 0], fieldOfView: 42)
+    ///
+    /// At the toy scale: 8 back and 5.25 up, looking at (0, 3, 0), 16 degrees down: lower and nearer, so the
+    /// batter, standing as far from the cutter in a person's terms as today, is the big piece beside the zone
+    /// (whole, about 180 pt tall on the SE, right of the aim pad), the fitted zone about 53 pt wide on the SE, the
+    /// catcher still wholly under it and the pitcher's feet still clear above it. The zone can't be bigger with
+    /// the batter where they stand: the batter's far side is 3.2 zone-widths left of the zone's middle, and the
+    /// aim pad is 217 pt left of the middle on the SE.
+    public static var batting: Shot {
+        designed(Shot(eye: [0, 16.2, 22.0], look: [0, 7.3, 0], fieldOfView: 42),
+                 toy: Shot(eye: [0, 5.25, 8], look: [0, 3, 0], fieldOfView: 42))
+    }
     /// Raised behind the plate, looking out at the mound: the pitcher's camera cuts round to it at contact
-    /// (from `moundSide`) and eases out from there after the ball.
+    /// (from `moundSide`) and eases out from there after the ball. Not used at the toy scale, where every phone,
+    /// the pitcher's included, cuts at contact straight onto the play (`cutsAtContact`).
     public static let pitching = Shot(eye: [0, 37, 29], look: [0, 2, -9], fieldOfView: 41)
     /// The pitch as everyone but the pitcher sees it come (`ShotKind.plateSide`, from the wind-up until contact or
     /// the call): behind the plate like the batting shot, a little further back and higher, with a longer lens
@@ -209,7 +259,13 @@ public enum SpoonBallFraming {
     /// catcher wholly under the zone with a low strike passing above the cap, the batter and the mitt clear, and
     /// every pitch to the scatter's limit clear of the batting HUD. 23 degrees down: exempt from the tabletop
     /// grammar's minimum like the batting shot (it is the view along the pitch).
-    public static let plateSide = Shot(eye: [0, 18, 25], look: [0, 5.6, -4], fieldOfView: 37)
+    ///
+    /// At the toy scale it is the batting shot itself: the pitch is already three times as far off at the hand as
+    /// at the plate from there, so the camera holds still through the wind-up.
+    public static var plateSide: Shot {
+        designed(Shot(eye: [0, 18, 25], look: [0, 5.6, -4], fieldOfView: 37),
+                 toy: Shot(eye: [0, 5.25, 8], look: [0, 3, 0], fieldOfView: 42))
+    }
     /// The pitcher's own view (`ShotKind.moundSide`) while aiming and until contact or the call: from behind and
     /// above the mound, a little out past the throwing (first-base) shoulder, looking in at the plate, so the
     /// pitcher stands below and beside the zone, the ball leaves the hand in the open and runs away down to the
@@ -217,7 +273,17 @@ public enum SpoonBallFraming {
     /// counter well short of its edge behind home (`counterNearZ`), so there is no sky past the plate; exempt
     /// from the grammar's minimum like the other views along the pitch. The picture is mirrored (`mirrored`):
     /// first base on the left.
-    public static let moundSide = Shot(eye: [2.5, 19, -42], look: [1, 0.5, -2], fieldOfView: 40)
+    ///
+    /// At the toy scale the plate is 19 units off, 50 times the fitted zone's half-width, so the view is a long
+    /// lens from far behind (field of view 3.5, eye 81 behind the mound and 13.5 up, 6 out past the throwing
+    /// shoulder, looking at (0, 0.75, 0)): the zone about 51 pt wide on the SE rather than 10, the pitcher whole
+    /// and beside it, every pitch on screen. 7.3 degrees down: high enough that the runner leading off second,
+    /// between the camera and the plate, passes under the bottom of the picture even on the wide phone; the
+    /// narrow picture's top still meets the counter.
+    public static var moundSide: Shot {
+        designed(Shot(eye: [2.5, 19, -42], look: [1, 0.5, -2], fieldOfView: 40),
+                 toy: Shot(eye: [6, 13.5, -100], look: [0, 0.75, 0], fieldOfView: 3.5))
+    }
     /// The diamond from behind home, closer and steeper than the field shot, while a throw is picked on a ground
     /// ball (the bases big enough to be the tap targets).
     public static let infield = Shot(eye: [0, 64, 46], look: [0, 0, -11], fieldOfView: 40)
@@ -249,19 +315,39 @@ public enum SpoonBallFraming {
     /// middle of the screen with room above it for the ball coming down. The fielder and the ring closing on
     /// them read at about twice the size they do in the field shot, so a child can see when to tap. 35 degrees
     /// down (the tabletop grammar's minimum).
-    public static func chase(at glove: Vec2) -> Shot {
+    ///
+    /// At the toy scale the whole shot comes in toward the glove spot to `chaseScale` of its size (the eye about
+    /// 37 back and 33 up from a target 10 percent short of the glove), so the fielder, 0.4 of today's height, reads
+    /// about 60 percent of today's size on screen (about 18 pt on the SE) with the same picture round them. The
+    /// moving camera that replaced it comes in further (`followScale`).
+    public static func chase(at glove: Vec2, scale: Float = chaseScale) -> Shot {
         let reach = glove.length
         let dir = reach > 0.01 ? glove * (1 / reach) : Vec2(0, 1)
-        let target = dir * (reach * 0.85)
-        let back = dir * (reach * 0.85 - chaseBack)
-        return Shot(eye: SIMD3(Float(back.x), chaseHeight, Float(-back.y)),
-                    look: SIMD3(Float(target.x), chaseLookHeight, Float(-target.y)), fieldOfView: 42)
+        // Today's shot, worked out exactly as it always was.
+        guard scale != 1 else {
+            let target = dir * (reach * 0.85)
+            let back = dir * (reach * 0.85 - chaseBack)
+            return Shot(eye: SIMD3(Float(back.x), chaseHeight, Float(-back.y)),
+                        look: SIMD3(Float(target.x), chaseLookHeight, Float(-target.y)), fieldOfView: 42)
+        }
+        let k = scale
+        let target = dir * (reach * (1 - 0.15 * Double(k)))
+        let back = target - dir * (chaseBack * Double(k))
+        return Shot(eye: SIMD3(Float(back.x), chaseHeight * k, Float(-back.y)),
+                    look: SIMD3(Float(target.x), chaseLookHeight * k, Float(-target.y)), fieldOfView: 42)
     }
 
-    /// How far behind its target, and how high, the chase shot's camera sits, and how high it looks.
+    /// How far behind its target, and how high, the chase shot's camera sits, and how high it looks (at today's
+    /// size; `chaseScale` of these at the toy scale).
     public static let chaseBack: Double = 55
     public static let chaseHeight: Float = 49
     public static let chaseLookHeight: Float = 10
+    /// How much of its size the chase shot keeps: 1 today, 0.67 at the toy scale. No nearer: it is the size the
+    /// moving camera keeps the fielder at least at through the catch window, and the moving camera is held back
+    /// there, by the ball still coming down a fifth of a second before the glove, and on a liner to the wall (the
+    /// glove 86 out 1.2 s after contact) by how fast it may come in (`SpoonBallCamera.maxZoom`): it reads a
+    /// little over 18 pt a quarter of a second before the glove.
+    public static var chaseScale: Float { designed(1, toy: 0.67) }
 
     /// A fielding chance is worth the chase shot when it is in the outfield (far from the camera in the field
     /// shot, so small there) and the ball is in the air long enough for the camera to get there and settle
@@ -370,7 +456,8 @@ public enum SpoonBallFraming {
     /// On the batter's own phone the ball leaves the spoon before the host's play arrives: the camera follows my
     /// contact's preview line, fielded as the host would field it (`Play(predicting:)`), so it moves out once and
     /// carries on when the play arrives (a foul holds the batting shot, as, with real flight, does a contact whose
-    /// play the host's spread could change, until the play arrives). Timed on the drawn play
+    /// play the host's spread could change, until the play arrives; at the toy scale every contact does, and the
+    /// camera then cuts onto the play, `cutsAtContact`). Timed on the drawn play
     /// (`BaseballClient.motionTime`), and every move away from a catch on `catchPullTime`: held at the glove until
     /// the catch's window has closed and its call is in, so while a late call holds the ball at the glove the
     /// camera holds on the catch too, then running forward only, so it never goes back in. (A tag-up's pull out to
@@ -385,6 +472,10 @@ public enum SpoonBallFraming {
         // another play of (`BaseballClient.myGuess` is nil: `Baseball.flightPlayHolds`).
         if let preview, preview.isFoul || (preview.real && client.myGuess == nil) { kind = .plateSide }
         guard !still else { return CameraAim(kind) }
+        // At the toy scale my own contact holds the plate-side shot too, until the play arrives: the camera cuts
+        // out of it rather than easing (`cutsAtContact`), so it cuts once, onto the play itself, as on every other
+        // phone, rather than onto a guess the play would then move.
+        if preview != nil, cutsAtContact { return CameraAim(.plateSide) }
         let play: Play
         var share = 1.0
         if view.phase == .play, view.hit != nil || view.chance != nil || view.foul != nil {
@@ -400,10 +491,26 @@ public enum SpoonBallFraming {
         // off without a jolt (slowly at first, so the burst at the plate still reads). The pitcher's mound shot
         // looks in at home, so their camera cuts round at contact (`SpoonBallCamera` cuts rather than swing through
         // a turn of more than a right angle) to the raised view from behind the plate (`pitching`), and sets off
-        // from there (the pitcher's cuts: see the header).
+        // from there (the pitcher's cuts: see the header). At the toy scale every phone cuts (`cutsAtContact`), the
+        // pitcher's included: the shot the pitch was watched in holds until the ball is in play (on the batter's
+        // own phone until the play arrives), then the camera cuts straight onto the play's own framing, so there
+        // is nothing to ease out of (and no raised `pitching` view on the way).
+        if cutsAtContact {
+            guard kind.behindPlate == 0 else { return CameraAim(kind) }
+            return CameraAim(kind: kind, shot: shot)
+        }
         let close = pitchShot(for: client) == .plateSide ? plateSide : pitching
         return CameraAim(kind: kind, shot: mix(close, shot, share * ease(play.playTime / leaveSeconds)))
     }
+
+    /// Whether every phone, the pitcher's included, cuts at contact from the shot the pitch was watched in
+    /// straight onto the moving camera's framing of the play, rather than easing out of it (or, on the pitcher's
+    /// phone, cutting round to the raised `pitching` view and easing out from there). At the toy scale: the
+    /// plate-side shot is a third as far from the plate as today's, and the moving camera, held to
+    /// `SpoonBallCamera.maxZoom` (under double the picture's size in half a second), would take well over a
+    /// second to pull back from it to a ball hit to the wall, which leaves the picture on the way. One cut onto
+    /// the play itself, on every phone alike, rather than a cut to a fixed view and then a move.
+    public static var cutsAtContact: Bool { toyShare > 0.5 }
 
     /// Seconds over which the camera's aim eases from the shot the pitch was watched in onto the play.
     public static let leaveSeconds: Double = 0.45
@@ -536,7 +643,8 @@ public enum SpoonBallFraming {
             var shot = throwFraming(chance, targets: targets, bases: play.bases, route: play.route, at: play.time,
                                     chased: chased)
             if chased {
-                let atGlove = chanceFraming(chance, hit: nil, route: play.route, at: min(play.time, chance.time))
+                let atGlove = chanceFraming(chance, hit: nil, route: play.route, at: min(play.time, chance.time),
+                                            nearest: tagUpNearest)
                 shot = mix(atGlove, shot, ease((play.playTime - chance.time - tagUpPullFrom) / tagUpPullSeconds))
             }
             guard missed, let hit = play.hit else { return shot }
@@ -638,8 +746,9 @@ public enum SpoonBallFraming {
     /// in on the glove ring. A ball to the deep outfield (`chases`) is followed low; a quick play
     /// anywhere else a little less close, with first base in the picture for a ball on the ground (the throw).
     /// `route`: the steered fielder's run (empty: the auto-run, as ever), so a fielder the player runs is followed.
+    /// `nearest`: how near it may come to a deep chance (`followNearest` unless given).
     static func chanceFraming(_ chance: Baseball.FieldChance, hit: Baseball.HitRecord?,
-                              route: [Baseball.ChaseMark] = [], at time: Double) -> Shot {
+                              route: [Baseball.ChaseMark] = [], at time: Double, nearest: Float? = nil) -> Shot {
         let chased = chases(chance)
         let subject = Followed(ball: { trackedBall(hit: hit, chance: chance, at: $0) },
                                fielder: { Baseball.fielderPosition(chance.fielder, hit: hit, chance: hit == nil ? chance : nil,
@@ -647,10 +756,25 @@ public enum SpoonBallFraming {
                                at: time)
         var framer = Framer(focus: subject.focus, elevation: chased ? followElevation : infieldFollowElevation)
         subject.add(to: &framer)
-        framer.addRing(chance.point)
+        if ringInGloveBox { framer.addGloveRing(chance.point) } else { framer.addRing(chance.point) }
         if !chased, chance.hang == 0 { framer.addRing(Baseball.basePosition(1), radius: baseMargin) }
-        return framer.shot(focus: subject.focus, nearest: chased ? followNearest : infieldFollowNearest)
+        return framer.shot(focus: subject.focus, nearest: chased ? nearest ?? followNearest : infieldFollowNearest)
     }
+
+    /// Whether the moving camera keeps every chance's glove ring in `gloveBox` (clear of the bottom-left column
+    /// and the catch disc), not only a catch with a throw to come: at the toy scale, where it comes in close
+    /// enough that the ring, drawn the rules' size, is a sixth of the screen across and could sit under the
+    /// column at the catch.
+    public static var ringInGloveBox: Bool { toyShare > 0.5 }
+
+    /// How near the moving camera comes to a deep catch with a tag-up throw to come: today's `followNearest` at
+    /// every scale. The pull out to the catch and the bases a tag-up throw can go to has `tagUpPullSeconds` from
+    /// the glove before the pick can open (`Baseball.throwOpens`), held to `SpoonBallCamera.maxZoom`: from
+    /// further in (the toy scale's `followNearest`) home is still off the bottom of the screen half a second after
+    /// the pick opens. So on these plays alone the toy fielder reads at today's reach (about 14 pt on the SE)
+    /// unless the host opens a tag-up's pick later: about 0.6 s later (1.3 s after the glove rather than
+    /// `chaseHold`'s 0.7) would let this be the toy `followNearest`, and the pick costs no time in the race.
+    public static let tagUpNearest: Float = 72
 
     /// A catch with a throw choice to come: the ball and the fielder going for it (at drawn time `time`, held at
     /// the glove from the moment it gets there), the glove ring, the bases the runners are on, and the bases the
@@ -841,11 +965,18 @@ public enum SpoonBallFraming {
     /// is then about 41 up and 59 back (the old chase shot's was 49 up and 55 back), so the fielder stands 1.1 to
     /// 1.2 times as tall on screen at the catch as there, with plenty of field round them. A play in the infield
     /// looks down a little more steeply and comes no closer than `infieldFollowNearest`.
+    ///
+    /// At the toy scale both come in to `followScale` of that (34 and 33), so a fielder 0.4 of today's height still
+    /// reads about 29 pt tall on the SE at a deep catch (about 0.85 of today's 34), with about 46 units of field
+    /// across the picture at the glove. The ball and the fielder are kept in the box all the way (`Framer`), so the
+    /// camera only comes this near as the ball drops in.
     public static let followElevation: Float = 35
     public static let followFieldOfView: Float = 42
-    public static let followNearest: Float = 72
+    public static var followNearest: Float { 72 * followScale }
     public static let infieldFollowElevation: Float = 40
-    public static let infieldFollowNearest: Float = 70
+    public static var infieldFollowNearest: Float { 70 * followScale }
+    /// How much of its reach the moving camera keeps at the nearest: 1 today, 0.47 at the toy scale.
+    public static var followScale: Float { designed(1, toy: 0.47) }
     /// A home run is followed from a little further back, so the wall it clears is in the picture too.
     public static let homeRunNearest: Float = 52
     /// How far ahead (seconds) the camera frames the ball and the fielder, so they never run out of the picture
@@ -1415,8 +1546,12 @@ public enum SpoonBallFraming {
 
     /// The tomato in the batting shot is drawn at this much of its field size: it is oversized so it reads from
     /// the field camera. At 0.5 it is 1.1 across at the plate: 22 pt on the SE (a sixth of the zone) and 13 pt at
-    /// the release, so it still grows on the way in and its crossing point reads.
-    public static let plateBallScale: Float = 0.5
+    /// the release, so it still grows on the way in and its crossing point reads. At the toy scale (`toyShare`)
+    /// the tomato is drawn in the fitted zone's terms, a seventh of today's size, so the batting shot draws it at
+    /// 0.64 of that: about 11 pt across at the plate on the SE (under a quarter of the zone's inside), still
+    /// growing past the release, where `ballMinimumScreen` holds it. No bigger: one resting on the plate
+    /// (`pitchFloor`) must lie under the spoon's lowest line (`SpoonBallSwing.lineFloor`).
+    public static var plateBallScale: Float { designed(0.5, toy: 0.64) }
 
     /// The scale to draw the ball at: the far boost, times the batting shot's smaller size as that shot comes in
     /// (`behindPlate` 0 ... 1), never less than `minimum` allows at `distance` from the eye (its smallest radius per
@@ -1426,10 +1561,13 @@ public enum SpoonBallFraming {
         return max(scale, minimum * distance / ballRadius)
     }
 
-    /// The camera's hook for the tomato's smallest size on screen: its radius as a share of the screen's height
-    /// (0: no minimum, as today). The camera turns it into a radius per unit of distance for its field of view
-    /// (`SpoonBallCamera.ballMinimum`).
-    public static let ballMinimumScreen: Float = 0
+    /// The tomato's smallest size on screen in every shot: its radius as a share of the screen's height. The
+    /// camera turns it into a radius per unit of distance for its field of view (`SpoonBallCamera.ballMinimum`),
+    /// which the scene draws the ball and its trail with. 0 today (none: today's tomato is drawn exactly as it
+    /// always was, small as it gets past the wall or on a deep grounder in the field shot); 0.013 at the toy scale
+    /// (a tomato at least about 10 pt across on the SE, 10.2 on the 852 x 393 phone), where the tomato is a
+    /// seventh of today's size (it is drawn in the zone's terms) and would be 2 pt across in the field.
+    public static var ballMinimumScreen: Float { designed(0, toy: 0.013) }
 
     /// The smallest radius per unit of distance that keeps the tomato `screen` of the screen's height tall (as a
     /// radius) at vertical field of view `fieldOfView` (degrees).
@@ -1477,10 +1615,15 @@ public struct SpoonBallCamera: Sendable {
     }
 
     /// Steps `dt` seconds toward `aim` (`SpoonBallFraming.aim`, which may move every frame as it follows the
-    /// ball); `cut` jumps straight there, and so does a turn round (`turnsRound`).
+    /// ball); `cut` jumps straight there, and so does a turn round (`turnsRound`), and at the toy scale the move
+    /// out of a shot from behind the plate onto the moving camera once the ball is in play
+    /// (`SpoonBallFraming.cutsAtContact`). Every other move out of those shots (to the field shot after a third
+    /// out on a strikeout, or as the game ends) eases, as today.
     public mutating func follow(_ aim: SpoonBallFraming.CameraAim, dt: Double, cut: Bool = false) {
         let shot = aim.shot
-        if cut || Self.turnsRound(from: self.shot, to: shot) {
+        let leavesPlate = SpoonBallFraming.cutsAtContact && aim.follows && behindPlate >= 0.999
+            && aim.kind.behindPlate == 0
+        if cut || leavesPlate || Self.turnsRound(from: self.shot, to: shot) {
             self = SpoonBallCamera(aim)
             return
         }

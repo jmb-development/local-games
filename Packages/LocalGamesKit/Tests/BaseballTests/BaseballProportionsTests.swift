@@ -454,10 +454,16 @@ extension BaseballProportionsTests {
     }
 
     /// With no minimum the drawn ball is exactly as today; a camera's minimum (a share of the screen's height)
-    /// keeps it at least that big however far away it is, and never shrinks a ball already bigger.
+    /// keeps it at least that big however far away it is, and never shrinks a ball already bigger. The cameras
+    /// keep it to `ballMinimumScreen` at their field of view: none today (so today's tomato is drawn exactly as it
+    /// was), 0.013 of the screen's height (as a radius) at the toy scale.
     func testTheCameraCanKeepTheTomatoReadable() {
-        XCTAssertEqual(F.ballMinimumScreen, 0)
+        XCTAssertEqual(F.ballMinimumScreen, 0, "today's tomato drawn exactly as it was")
         XCTAssertEqual(SpoonBallCamera(.field).ballMinimum, 0)
+        at(small) {
+            XCTAssertEqual(F.ballMinimumScreen, 0.013)
+            XCTAssertEqual(SpoonBallCamera(.field).ballMinimum, F.ballMinimum(screen: 0.013, fieldOfView: F.field.fieldOfView))
+        }
         for scale in [nil, small] as [Float?] {
             at(scale) {
                 for distance in [Float(0), 20, 102, 180] {
