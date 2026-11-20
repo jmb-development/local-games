@@ -504,12 +504,17 @@ public enum Baseball: GameDefinition {
         /// (`Baseball.defenseRoles`), so each phone can say its job (`defenseRole(of:)`). Optional: a view without
         /// it decodes, and its phones show no job.
         public var fielder: PlayerID? = nil
+        /// Real batted-ball flight is on in this match (`State.realFlightOn`, the host's build), so every phone
+        /// previews and guesses at its own contact by the rules the host plays (`BaseballClient.realFlightEnabled`)
+        /// whatever its own build has. nil when off: a view without it (from a host without real flight) decodes as
+        /// off.
+        public var realFlight: Bool? = nil
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
             case finished = "f", throwChoice = "tc", batterHits = "bh", route = "rt", difficulty = "df"
-            case fielder = "fb"
+            case fielder = "fb", realFlight = "rf"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -1191,7 +1196,8 @@ public enum Baseball: GameDefinition {
                    batterHits: state.batter.map { state.stats[$0]?.hits ?? 0 },
                    route: state.phase == .play && state.chance != nil && !state.route.isEmpty ? state.route : nil,
                    difficulty: state.difficulty,
-                   fielder: state.rolesOn && !state.finished ? state.fieldBy : nil)
+                   fielder: state.rolesOn && !state.finished ? state.fieldBy : nil,
+                   realFlight: state.realFlightOn ? true : nil)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }

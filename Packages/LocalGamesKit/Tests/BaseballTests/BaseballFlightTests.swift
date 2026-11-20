@@ -123,6 +123,48 @@ final class BaseballFlightTests: XCTestCase {
         }
     }
 
+    /// A phone previews and guesses at its own hit by the match's rules, read from the host's view, whatever its
+    /// own build has (`Baseball.realFlight` is this build's, and these matches set theirs either way): a host
+    /// without real flight and a phone with it preview the rules table's ball, and the other way round the flight's.
+    /// The view carries the setting only when it is on, so a view from a host without it decodes as off.
+    func testThePhoneFollowsTheMatchNotItsBuild() throws {
+        for flight in [false, true] {
+            var swung = 0
+            for seed in 1...40 as ClosedRange<UInt64> {
+                var sim = Table(playerCount: 2, seed: seed)
+                sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: true, flight: flight))
+                guard let pitcher = sim.state.pitcher, let batter = sim.state.batter else { continue }
+                let phone = BaseballClient(me: batter)
+                try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: 0, accuracy: 1)), as: pitcher)
+                let view = sim.publicView()
+                XCTAssertEqual(view.realFlight, flight ? true : nil, "the view says only when it is on")
+                let wire = try XCTUnwrap(String(data: GameCoding.encoder.encode(view), encoding: .utf8))
+                XCTAssertEqual(wire.contains("\"rf\""), flight, "left out of the wire when off")
+                phone.receive(try GameCoding.decoder.decode(B.PublicView.self, from: GameCoding.encoder.encode(view)), at: 0)
+                XCTAssertEqual(phone.realFlightEnabled, flight)
+                guard let p = view.pitch else { continue }
+                phone.setAim(Vec2(p.x, p.y))
+                guard case .swing? = phone.swing(power: 0.7, at: p.plateTime), let preview = phone.myPreview else {
+                    continue
+                }
+                swung += 1
+                XCTAssertEqual(preview.real, flight, "seed \(seed): previewed by the match's rules")
+                let contact = try XCTUnwrap(phone.myContact)
+                let expected = flight ? B.flightPreview(contact, pitch: p, difficulty: phone.level)
+                    : B.ballPreview(contact, pitch: p, difficulty: phone.level)
+                XCTAssertEqual(preview, expected)
+                if flight, !preview.isFoul, let guess = phone.myGuess {
+                    var rng = GameRNG(seed: 1)
+                    let play = B.flightPlay(preview, bases: view.bases, outs: view.outs, difficulty: phone.level,
+                                            rng: &rng)
+                    XCTAssertEqual(guess.chance, play.contest?.chance, "guessed by flightPlay")
+                    XCTAssertEqual(guess.hit, play.contest == nil ? play.auto : nil)
+                }
+            }
+            XCTAssertGreaterThan(swung, 10)
+        }
+    }
+
     // MARK: The flight
 
     /// The same launch gives the same flight, knot for knot, however and in whatever order it is computed, and the

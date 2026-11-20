@@ -442,9 +442,10 @@ public final class BaseballClient {
         return Baseball.contactReadout(contact, pitch: pitch, difficulty: level)
     }
 
-    /// Whether this phone's own hit leaves the spoon on real flight before the host's play arrives (this build's
-    /// `Baseball.realFlight`; the host's play, when it comes, says how it was decided and is drawn that way).
-    public var realFlightEnabled = Baseball.realFlight
+    /// Whether this phone's own hit leaves the spoon on real flight before the host's play arrives: the match's
+    /// setting, from the host's view (`PublicView.realFlight`), never this phone's own build, so a phone on a build
+    /// with real flight in a match without it (or the other way round) previews and guesses by the host's rules.
+    public var realFlightEnabled: Bool { view?.realFlight == true }
 
     /// Once the pitch has gone by on this screen without a swing, tell the host (it would also time out).
     public func takeIfPassed(at now: Double) -> Baseball.Action? {

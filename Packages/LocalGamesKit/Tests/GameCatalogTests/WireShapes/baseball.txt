@@ -101,6 +101,7 @@ public.ps:num
 public.pt:str
 public.q:num
 public.r[]:num
+public.rf:num
 public.rt[].n:num
 public.rt[].s:num
 public.rt[].t:num
