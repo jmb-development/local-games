@@ -850,7 +850,9 @@ final class BaseballThrowTests: XCTestCase {
         XCTAssertFalse(mine.canThrow(at: choice.opens - 0.2), "not before it opens (the chase shot)")
         XCTAssertNil(mine.throwTo(base: 1, at: choice.opens - 0.2))
         XCTAssertEqual(theirs.throwTargets(at: choice.opens - 0.2), [], "no rings before it opens")
-        XCTAssertTrue(mine.canThrow(at: choice.opens + 0.3))
+        // The choice came up here as it opened: the pad takes a touch once it has been up `throwAfterChoice`.
+        XCTAssertFalse(mine.canThrow(at: choice.opens + BaseballClient.throwAfterChoice - 0.01), "the pad's guard")
+        XCTAssertTrue(mine.canThrow(at: choice.opens + 0.31))
         XCTAssertFalse(theirs.canThrow(at: choice.opens + 0.3))
         XCTAssertNil(theirs.throwTo(base: 1, at: choice.opens + 0.3))
         XCTAssertEqual(theirs.throwTargets(at: choice.opens + 0.3), choice.targets, "everyone sees the live bases")
@@ -875,9 +877,12 @@ final class BaseballThrowTests: XCTestCase {
         XCTAssertLessThanOrEqual(F.infield.fieldOfView, 45)
     }
 
-    /// Every throw target is on screen, big and apart, and clear of the app chrome, the scoreboard and the
-    /// bottom-left column, on both phones, in the shot it is picked in.
-    func testThrowTargetsAreBigApartAndClearOfTheHUD() throws {
+    /// The base is no longer picked by tapping these rings (that is the throw pad, `BaseballThrowPadTests`): they
+    /// are the markers everyone sees on the live bases while the throw is picked (`ThrowMarkers`, never touchable).
+    /// This checks that each marker is wholly on screen, far enough from the others to read which base it is, and
+    /// clear of the app chrome, the scoreboard and the bottom-left column, on both phones, in the shot the throw
+    /// is picked in.
+    func testThrowMarkersAreOnScreenApartAndClearOfTheHUD() throws {
         let phones: [(CGSize, CGFloat, CGFloat, CGFloat)] = [(CGSize(width: 667, height: 375), 0, 0, 0),
                                                             (CGSize(width: 852, height: 393), 59, 59, 21)]
         let r = CGFloat(F.throwTargetSize / 2)

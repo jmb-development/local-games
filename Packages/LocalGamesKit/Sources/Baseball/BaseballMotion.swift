@@ -360,6 +360,11 @@ extension Baseball {
         public var arrive: Double
         public var relayStart: Double?
         public var relayArrive: Double?
+        /// Where a wide throw lands instead of the bag (`HitRecord.wide`); nil for a throw into the glove there.
+        public var miss: Vec2? = nil
+
+        /// Where the throw comes down: the bag, or beside it for a wide one.
+        public var target: Vec2 { miss ?? Baseball.basePosition(base) }
 
         /// When the ball reaches its last base.
         public var end: Double { relayArrive ?? arrive }
@@ -385,6 +390,7 @@ extension Baseball {
         guard let base = hit.throwTo, let start = hit.throwAt, let chance = hit.chance else { return nil }
         let arrive = start + throwFlight(from: chance.point, to: base)
         var plan = ThrowTimeline(from: chance.point, base: base, start: start, arrive: arrive)
+        if hit.wide == true { plan.miss = wideThrowMiss(from: chance.point, to: base) }
         if hit.relaysToFirst {
             let relay = arrive + relayPivot
             plan.relayStart = relay
@@ -392,6 +398,22 @@ extension Baseball {
         }
         return plan
     }
+
+    /// Where a wide throw to `base` from `from` comes down: past the bag and off to one side of it (the same on
+    /// every phone), clear of the fielder covering it, so the miss is plain to see.
+    public static func wideThrowMiss(from: Vec2, to base: Int) -> Vec2 {
+        let bag = basePosition(base)
+        let along = (bag - from).length > 0.01 ? (bag - from).normalized : Vec2(0, 1)
+        let side = Vec2(-along.y, along.x)
+        return bag + along * wideThrowPast + side * wideThrowAside
+    }
+
+    /// How far past the bag and how far to its side a wide throw lands (metres).
+    public static let wideThrowPast = 3.0
+    public static let wideThrowAside = 3.5
+    /// A wide throw's drop to the grass once it is down (seconds), and the height it rests at there.
+    public static let wideThrowDrop = 0.35
+    public static let wideThrowRest = 0.12
 
     /// The ball's height at a fielding chance's glove spot while its throw is being picked: as it waited at the
     /// glove (`waitingAtGlove`) until the pick opened, then lifted into the throwing hand (`throwHeight`) over
@@ -416,7 +438,7 @@ extension Baseball {
     static func thrownBall(_ plan: ThrowTimeline, chance: FieldChance, choice: ThrowChoice, at time: Double)
         -> (position: Vec2, height: Double) {
         if time <= plan.start { return (chance.point, ballAwaitingThrow(chance, choice: choice, at: time)) }
-        let target = basePosition(plan.base)
+        let target = plan.target
         if time <= plan.arrive {
             let lift = ballAwaitingThrow(chance, choice: choice, at: plan.start)
             return arc(from: plan.from, lift, to: target, flight: plan.arrive - plan.start, elapsed: time - plan.start)
@@ -427,6 +449,11 @@ extension Baseball {
                 return arc(from: target, gloveHeight, to: first, flight: relayArrive - relay, elapsed: time - relay)
             }
             return (first, gloveHeight)
+        }
+        if plan.miss != nil {
+            // Wide: nobody's glove there, so it drops to the grass beside the bag and stays.
+            let k = Easing.easeIn(Easing.clamp01((time - plan.arrive) / wideThrowDrop))
+            return (target, gloveHeight + (wideThrowRest - gloveHeight) * k)
         }
         return (target, gloveHeight)
     }

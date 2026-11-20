@@ -32,8 +32,9 @@ import RealtimeKit
 ///    call's lag), then settles the play into a `HitRecord`; the animation keeps running from the same start, so
 ///    nothing jumps. Clean hits and home runs need no tap.
 ///    **Throw** (`ThrowChoice`): when the glove gets it and a throw could matter (a grounder with a runner forced,
-///    a deep fly with a runner tagging up from third), the player who made the catch picks the base: the live
-///    bases light up and they tap one (`.throwTo`), checked by the host like a catch. The race (`throwPlay`)
+///    a deep fly with a runner tagging up from third), the player who made the catch picks the base on a
+///    four-button throw pad laid out like the diamond (`SpoonBallThrowPad`; the live bases are marked on the field
+///    for everyone) and taps one (`.throwTo`), checked by the host like a catch. The race (`throwPlay`)
 ///    decides out or safe; the pick costs no time in it. Nobody picks by the time the window closes on their phone
 ///    (plus their round trip and `fieldGrace`, `ThrowChoice.wait`) and the ball goes where the old play sent it
 ///    (`ThrowChoice.auto`).
@@ -546,6 +547,9 @@ public enum Baseball: GameDefinition {
         let who = roles ? """
         With two on the fielding side, one pitches and the other runs the fielders, and you swap every inning.
         """ : "One player on the fielding side runs the fielder for the whole half."
+        // With the throw meter on (`throwMeter`), how to throw on it; nothing while it is off.
+        let meterWords = throwMeter ? "Hold the button and let go while the needle is in the green for a strong "
+            + "throw; outside it the throw is slow and can go wide. " : ""
         let fielding = chase ? """
         Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. \(who) \
         Hold to run your fielder to the ball, let go to \
@@ -574,8 +578,10 @@ public enum Baseball: GameDefinition {
         band for a Perfect pitch (faster, more curl, right on target) or in the yellow for a Good one. Let go too \
         soon and it hangs over the middle; hold too long and it goes wild. Low pitches are harder to hit far.
 
-        \(fielding) When a throw can get someone out, the bases you can throw to light up: tap one. Throw to \
-        the base the lead runner is running to for a force out, or to first for the batter. On a deep catch with \
+        \(fielding) When a throw can get someone out, a throw pad comes up under your right thumb with a \
+        button for each base, laid out like the diamond: second at the top, first on the right, third on the \
+        left, home at the bottom. Tap the base to throw to; the best throw is lit with a star. \(meterWords)Throw to the base \
+        the lead runner is running to for a force out, or to first for the batter. On a deep catch with \
         a runner on third, throw home to race them in. If you don't pick, the throw goes to the usual base.
 
         Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. Most \
@@ -644,7 +650,10 @@ public enum Baseball: GameDefinition {
                                     by: player, lag: phaseElapsed(state) - attempt.time)
             case let .throwTo(attempt):
                 try validateThrow(state, attempt, from: player)
-                return resolveThrow(&state, to: attempt.base, at: min(attempt.time, phaseElapsed(state)))
+                // The release is judged only with the meter on: with it off a release (from a phone built with the
+                // meter, say) changes nothing, and the throw is exactly as before.
+                return resolveThrow(&state, to: attempt.base, at: min(attempt.time, phaseElapsed(state)),
+                                    release: throwMeter ? attempt.release : nil, late: attempt.late == true)
             case let .chase(mark):
                 let chance = try validateChase(state, mark, from: player)
                 return applyChase(&state, mark, chance: chance)
@@ -764,13 +773,18 @@ public enum Baseball: GameDefinition {
     /// A throw pick must come from the player who made the catch, name a live base, and be possible in time: not
     /// before the ball was in the glove, not later than the host has simulated, not after the window closed on
     /// the thrower's phone, and not stale.
-    static func validateThrow(_ state: State, _ attempt: ThrowAttempt, from player: PlayerID) throws {
+    /// `meter`: whether the throw meter is on (`throwMeter`). With it off the release (`r`) is ignored entirely.
+    static func validateThrow(_ state: State, _ attempt: ThrowAttempt, from player: PlayerID,
+                              meter: Bool = throwMeter) throws {
         guard state.phase == .play, let choice = state.throwChoice, let chance = state.chance,
               attempt.pitch == state.pitchNumber else {
             throw GameError("That play is already over")
         }
         guard choice.thrower == player else { throw GameError("It's not your throw") }
         guard choice.targets.contains(attempt.base) else { throw GameError("There's no play at that base") }
+        if meter, let release = attempt.release {
+            guard release.isFinite, (0...1).contains(release) else { throw GameError("That throw didn't make sense") }
+        }
         let elapsed = phaseElapsed(state)
         guard attempt.time.isFinite, attempt.time >= chance.time - timingTolerance,
               attempt.time <= elapsed + timingTolerance, attempt.time <= choice.closes + timingTolerance else {
@@ -936,11 +950,22 @@ public enum Baseball: GameDefinition {
 
     /// Settles a waiting throw choice: the ball goes to `base`, leaving the hand at `time` (play-clock seconds; the
     /// pick's moment, never before it opened), and the race decides the play (`throwResult`). The play keeps its
-    /// clock, like a settled catch.
-    static func resolveThrow(_ state: inout State, to base: Int, at time: Double) -> [GameEffect] {
+    /// clock, like a settled catch. `release`: the throw meter's needle when the thumb let go (`throwMeter`),
+    /// judged here (`judgeThrow`, a roll of the host's RNG only for a release outside the green); nil without the
+    /// meter, and the throw is exactly as before.
+    /// `late`: the phone marked the release as a hold that began too late to reach the green; if it was
+    /// (`isLateHold`) it is slow, never wide, with no roll.
+    static func resolveThrow(_ state: inout State, to base: Int, at time: Double,
+                             release: Double? = nil, late: Bool = false) -> [GameEffect] {
         guard let chance = state.chance, let choice = state.throwChoice, let record = state.ifFielded else { return [] }
+        let strength: ThrowStrength
+        if let release, late, isLateHold(release: release, time: time, choice: choice) {
+            strength = .slow
+        } else {
+            strength = release.map { judgeThrow(release: $0, rng: &state.rng) } ?? .strong
+        }
         var hit = throwResult(record, chance: chance, choice: choice, to: base, at: time, bases: state.bases,
-                              outs: state.outs)
+                              outs: state.outs, strength: strength)
         hit.route = state.route.isEmpty ? nil : state.route
         state.route = []
         state.chance = nil

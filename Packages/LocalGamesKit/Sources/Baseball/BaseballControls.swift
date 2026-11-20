@@ -497,120 +497,22 @@ struct ChaseControls: View {
     }
 }
 
-// MARK: - Throwing (tap a base)
-
-/// The bases a throw can go to, as big rings round each base over the 3D field, projected through the camera
-/// where it is this frame (`BaseballClient.cameraShot`), so they stay on the bases while it glides to the throw's
-/// shot (`SpoonBallFraming.throwShot`, where `BaseballThrowTests` checks them clear of the HUD on both phones). In
-/// my team's colour, gently pulsing and tappable when the throw is mine (I made the catch); quiet chalk rings that
-/// don't take a touch for everyone else, who still sees the choice. Once I pick, only that ring stays. Laid out on
-/// the whole screen, like the 3D view, so the rings sit on the bases.
-struct ThrowTargets: View {
-    let client: BaseballClient
-    let clock: SystemClock
-    let choice: Baseball.ThrowChoice
-    let tint: HexColor
-    let onThrow: (Int) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
-            let now = clock.now()
-            let bases = client.throwTargets(at: now)
-            let live = client.canThrow(at: now)
-            let pulse: CGFloat = live && !reduceMotion ? 1 + 0.05 * CGFloat(sin(now * 6)) : 1
-            GeometryReader { geo in
-                let shot = client.cameraShot ?? SpoonBallFraming.throwShot(for: choice).shot
-                ForEach(bases, id: \.self) { base in
-                    if let p = SpoonBallFraming.throwTargetPoint(base, in: shot, width: Float(geo.size.width),
-                                                                 height: Float(geo.size.height)) {
-                        ThrowRing(base: base, tint: tint, isLive: live, isPicked: client.myThrow?.base == base,
-                                  pulse: pulse, throwsOnTouchDown: client.steeringEnabled) {
-                            onThrow(base)
-                        }
-                        .position(x: CGFloat(p.x), y: CGFloat(p.y))
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
-                    }
-                }
-            }
-        }
-        .ignoresSafeArea()
-        .animation(AppTheme.Motion.state, value: client.myThrow?.base)
-    }
-}
-
-/// One throw target: a ring round the base (my team's colour when I can tap it, or the one I picked), with the
-/// base's name on a small solid label above it. With steering (`Baseball.chaseFielding`, where a catch can be a
-/// lift) it throws the moment a thumb goes down on it, a fresh touch (the thumb that made the catch, still held or
-/// sliding over, never counts, `BaseballClient.canThrow`); without it, it is a plain button, as it always was.
-private struct ThrowRing: View {
-    let base: Int
-    let tint: HexColor
-    let isLive: Bool
-    let isPicked: Bool
-    let pulse: CGFloat
-    /// Steering builds (`BaseballClient.steeringEnabled`): throw on touch-down.
-    let throwsOnTouchDown: Bool
-    let action: () -> Void
-    @State private var down = false
-
-    var body: some View {
-        if throwsOnTouchDown {
-            ring
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { _ in
-                            guard !down else { return }
-                            down = true
-                            action()
-                        }
-                        .onEnded { _ in down = false }
-                )
-                .allowsHitTesting(isLive)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { action() }
-                .accessibilityHidden(!isLive)
-        } else {
-            Button(action: action) { ring }
-                .buttonStyle(.plain)
-                .allowsHitTesting(isLive)
-                .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
-                .accessibilityHidden(!isLive)
-        }
-    }
-
-    private var ring: some View {
-        let size = CGFloat(SpoonBallFraming.throwTargetSize)
-        let lit = isLive || isPicked
-        return ZStack {
-            Circle()
-                .fill(KitchenPalette.chalk.color.opacity(lit ? 0.3 : 0.15))
-            Circle()
-                .strokeBorder(lit ? tint.color : KitchenPalette.chalk.color, lineWidth: isPicked ? 7 : 5)
-            Text(Baseball.baseName(base).capitalized)
-                .font(.subheadline.weight(.heavy))
-                .fontDesign(.rounded)
-                .foregroundStyle(AppTheme.Ink.primary)
-                .lineLimit(1)
-                .padding(.horizontal, AppTheme.Spacing.xs)
-                .padding(.vertical, 2)
-                .hudSolid(in: Capsule())
-                .offset(y: -(size / 2 + 12))
-        }
-        .frame(width: size, height: size)
-        .scaleEffect(pulse)
-        .contentShape(Circle())
-    }
-}
-
 // MARK: - Pitching
 
-/// Pitching in one gesture: pick a pitch on the left (it stays picked), then on the zone pad press where it
-/// should go and hold. The needle climbs the gauge beside the pad while the thumb is down (slide to adjust the
+/// Pitching in one gesture: pick a pitch on the left (it stays picked), then on the zone board press where it
+/// should go and hold. The needle climbs the gauge beside the board while the thumb is down (slide to adjust the
 /// spot); let go while it is in the green band (Perfect) or the yellow one (Good). Too soon and the pitch hangs;
 /// too long and it boils over into a wild one. The needle's spot is sent to the host, which judges it.
+///
+/// Where things sit (667 x 375, no insets; 852 x 393 with 59 / 59 / 21 in brackets), inside the rectangles
+/// `BaseballFramingTests` keeps the pitching shot clear of:
+///
+///     pitch chips     3 chips on the left, as before (bottom-left, x 12 to 178)
+///     hint and timer  one row, 30 to 33 tall: x 477 to 655, y 203 to 233  (x 603 to 781, y 200 to 230)
+///     board, gauge    130 + 8 + 40 across:    x 477 to 655, y 235 to 365  (x 603 to 781, y 232 to 362)
+///
+/// The aim timer sits in the hint row, a little kitchen timer over the gauge. At the largest row (33) its top is
+/// at y 200 (197), the edge of the rectangle.
 struct PitchingControls: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -618,15 +520,29 @@ struct PitchingControls: View {
     let aimSeconds: Double
     let onRelease: () -> Void
     let onAccessibleThrow: () -> Void
+    /// Left and right swapped on the board, drawing and aim alike, for a pitching camera behind the mound
+    /// (`SpoonBallAimBoard`). Off: the shot from behind the plate.
+    var mirrored: Bool = false
 
-    /// Pad side: keeps the pad, gauge and hint right of x = 470 pt and below y = 195 pt on a 667 x 375 phone,
+    /// Board side: keeps the board, gauge and hint right of x = 470 pt and below y = 195 pt on a 667 x 375 phone,
     /// clear of the zone, the pitcher and the batter in the pitching shot (see `SpoonBallFraming.pitching`).
     static let pad: CGFloat = 130
+    /// The gauge's width and the timer's size (the hint row's height) at the default text size. The row grows
+    /// with Dynamic Type up to `largestRow`: any taller and its top would cross into the pitching shot's zone and
+    /// pitcher on an 852 x 393 phone (`BaseballFramingTests`); past that the text shrinks to fit instead.
+    static let gaugeWidth: CGFloat = 40
+    static let timerSide: CGFloat = 30
+    static let largestRow: CGFloat = 33
+    /// The gap between the hint row and the board.
+    static let rowGap: CGFloat = 2
+    @ScaledMetric(relativeTo: .caption) private var scaledRow: CGFloat = PitchingControls.timerSide
+
+    /// The hint row's height (and the timer's side) now.
+    private var rowHeight: CGFloat { min(max(scaledRow, Self.timerSide), Self.largestRow) }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: AppTheme.Spacing.s) {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                AimClock(client: client, clock: clock, total: aimSeconds)
                 ForEach(Baseball.PitchKind.allCases, id: \.self) { kind in
                     PitchKindChip(kind: kind, isSelected: client.pitchKind == kind) {
                         guard client.windStart == nil else { return }
@@ -635,20 +551,29 @@ struct PitchingControls: View {
                 }
             }
             Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: 6) {
-                Text(client.windStart != nil ? "Let go in the green" : client.aimTarget == nil ? "Press where to pitch" : "Press and hold to throw")
-                    .textRole(.hudCaption)
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .lineLimit(1)
-                    .padding(.horizontal, AppTheme.Spacing.s)
-                    .padding(.vertical, AppTheme.Spacing.xxs)
-                    .hudSolid()
-                    .animation(AppTheme.Motion.state, value: client.windStart == nil)
+            VStack(alignment: .trailing, spacing: Self.rowGap) {
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    Text(client.windStart != nil ? "Let go in the green"
+                         : client.aimTarget == nil ? "Press where to pitch" : "Hold to throw")
+                        .textRole(.hudCaption)
+                        .foregroundStyle(AppTheme.Ink.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, AppTheme.Spacing.s)
+                        .frame(height: rowHeight)
+                        .hudSolid()
+                        .animation(AppTheme.Motion.state, value: client.windStart == nil)
+                    AimClock(client: client, clock: clock, total: aimSeconds)
+                        .frame(width: rowHeight, height: rowHeight)
+                        .frame(width: Self.gaugeWidth)
+                }
+                .frame(width: Self.pad + AppTheme.Spacing.xs + Self.gaugeWidth, alignment: .trailing)
                 HStack(alignment: .bottom, spacing: AppTheme.Spacing.xs) {
-                    AimPad(client: client, clock: clock, onRelease: onRelease, onAccessibleThrow: onAccessibleThrow)
+                    AimPad(client: client, clock: clock, onRelease: onRelease, onAccessibleThrow: onAccessibleThrow,
+                           mirrored: mirrored)
                         .frame(width: Self.pad, height: Self.pad)
                     HeatGauge(client: client, clock: clock, kind: client.pitchKind)
-                        .frame(width: 40, height: Self.pad)
+                        .frame(width: Self.gaugeWidth, height: Self.pad)
                 }
             }
         }
@@ -699,6 +624,9 @@ private struct PitchKindChip: View {
     }
 }
 
+/// The aim clock as a little kitchen timer: a round dial with the seconds left and a sage ring running down
+/// with them (tomato for the last four). The ring stays under Reduce Motion: it steps down with the clock, it
+/// doesn't move about. The number follows Dynamic Type, shrinking to fit the dial.
 private struct AimClock: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -706,32 +634,65 @@ private struct AimClock: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            let left = max(0, Int((total - client.phaseTime(at: clock.now())).rounded(.up)))
-            Label("\(left)", systemImage: "timer")
-                .font(.subheadline.weight(.bold).monospacedDigit())
-                .fontDesign(.rounded)
-                .foregroundStyle(left <= 4 ? AppTheme.Accent.tomato : AppTheme.Ink.primary)
-                .padding(.horizontal, AppTheme.Spacing.s)
-                .padding(.vertical, 5)
-                .hudSolid()
-                .accessibilityLabel(Text("\(left) seconds to throw"))
+            let remaining = max(0, total - client.phaseTime(at: clock.now()))
+            let left = Int(remaining.rounded(.up))
+            let urgent = left <= 4
+            ZStack {
+                Circle()
+                    .trim(from: 0, to: CGFloat(min(1, remaining / max(total, 0.1))))
+                    .stroke(urgent ? AppTheme.Accent.tomato : AppTheme.Accent.sage,
+                            style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(3)
+                Text("\(left)")
+                    .font(.caption.weight(.heavy).monospacedDigit())
+                    .fontDesign(.rounded)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 6)
+                    .foregroundStyle(urgent ? AppTheme.Accent.tomato : AppTheme.Ink.primary)
+                    .contentTransition(.numericText())
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .hudSolid(in: Circle())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("\(left) seconds to throw"))
         }
     }
 }
 
-/// The strike zone seen from behind the plate (as the camera sees it). The thumb going down aims there and starts
-/// the wind-up; sliding moves the target; letting go throws.
+/// The strike zone as a cookie cutter on a little wooden bread board (the 3D scene's cutter strike zone, seen
+/// from behind the plate as the camera sees it): wood with a grain, a chalk rim (so it stands out on the wooden
+/// field) and a hanging hole, a linen square inside a steel cutter rim, the 3x3 grid in dashes, the low band
+/// (harder to lift) in sage, and home plate in chalk under it, so the square reads as the zone over the plate.
+/// The thumb going down aims there and starts the wind-up; sliding moves the target; letting go throws. The touch
+/// maps exactly as it always has (`zonePoint`, the same gesture): only the drawing changed. While winding up the
+/// board settles a little under the thumb (not under Reduce Motion).
+///
+/// `mirrored` flips the board left to right, the drawing and the aim together (`SpoonBallAimBoard`), for a
+/// pitching camera behind the mound; the target drawn under the thumb is always where the touch aims.
 private struct AimPad: View {
     let client: BaseballClient
     let clock: SystemClock
     let onRelease: () -> Void
     let onAccessibleThrow: () -> Void
+    var mirrored: Bool = false
     @State private var pressed = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How far the board settles while held (drawn inside the canvas, not a view scale, so touches map as ever).
+    static let pressedScale: CGFloat = 0.97
 
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             Canvas { ctx, _ in
+                // While winding up the board settles a little under the thumb: drawn smaller inside its own frame,
+                // so the touch mapping (the frame) never moves.
+                if pressed && !reduceMotion {
+                    ctx.translateBy(x: side / 2, y: side / 2)
+                    ctx.scaleBy(x: Self.pressedScale, y: Self.pressedScale)
+                    ctx.translateBy(x: -side / 2, y: -side / 2)
+                }
                 draw(&ctx, side: side)
             }
             .frame(width: side, height: side)
@@ -754,7 +715,7 @@ private struct AimPad: View {
                     }
             )
         }
-        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+        .elevation(.resting)
         // The wind-up ended without the thumb's release reaching us (it boiled over): the next press starts anew.
         .onChange(of: client.windStart == nil) { _, idle in
             if idle { pressed = false }
@@ -769,26 +730,82 @@ private struct AimPad: View {
     }
 
     private func zonePoint(_ location: CGPoint, side: CGFloat) -> Vec2 {
-        let limit = Baseball.aimLimit
-        return Vec2((Double(location.x / side) * 2 - 1) * limit, -(Double(location.y / side) * 2 - 1) * limit)
+        SpoonBallAimBoard.zonePoint(location, side: side, mirrored: mirrored)
     }
 
+    /// Where `v` is drawn before the board's flip: the drawing is made unmirrored and `draw` flips the whole
+    /// canvas when `mirrored`, so the target lands at `SpoonBallAimBoard.point(v, side:, mirrored:)`.
     private func point(_ v: Vec2, side: CGFloat) -> CGPoint {
-        let limit = Baseball.aimLimit
-        return CGPoint(x: CGFloat((v.x / limit + 1) / 2) * side, y: CGFloat((1 - v.y / limit) / 2) * side)
+        SpoonBallAimBoard.point(v, side: side)
     }
 
     private func draw(_ ctx: inout GraphicsContext, side: CGFloat) {
-        // The strike zone and its 3x3 grid.
+        if mirrored {
+            // Grain, hole, zone and target all flip left to right with the aim.
+            ctx.translateBy(x: side, y: 0)
+            ctx.scaleBy(x: -1, y: 1)
+        }
+        let woodDeep = KitchenPalette.woodDark.color
+        // The board: light wood, a soft top-lit gloss and a dark-wood edge (`toyFill`, no contact shadow: the
+        // view's elevation gives it one outside the canvas).
+        // A chalk rim round it first, so the board stands out from the wooden field under it.
+        ctx.stroke(Path(roundedRect: CGRect(x: 1, y: 1, width: side - 2, height: side - 2),
+                        cornerRadius: AppTheme.Radius.tile + 1, style: .continuous),
+                   with: .color(KitchenPalette.chalk.color), lineWidth: 2)
+        let boardRect = CGRect(x: 2, y: 2, width: side - 4, height: side - 4)
+        let board = Path(roundedRect: boardRect, cornerRadius: AppTheme.Radius.tile, style: .continuous)
+        ctx.toyFill(board, colour: KitchenPalette.woodLight.mixed(with: KitchenPalette.woodDark, amount: 0.15).color,
+                    deep: woodDeep, lift: 0)
+        // The grain: a few long, slightly wavy lines across the board, faint.
+        var grain = ctx
+        grain.clip(to: board)
+        for i in 0..<6 {
+            let y0 = side * (0.12 + 0.16 * CGFloat(i))
+            var line = Path()
+            line.move(to: CGPoint(x: 0, y: y0))
+            line.addCurve(to: CGPoint(x: side, y: y0 + side * 0.03),
+                          control1: CGPoint(x: side * 0.35, y: y0 - side * (i.isMultiple(of: 2) ? 0.04 : -0.03)),
+                          control2: CGPoint(x: side * 0.7, y: y0 + side * (i.isMultiple(of: 2) ? 0.05 : -0.02)))
+            grain.stroke(line, with: .color(woodDeep.opacity(0.16)), lineWidth: 1.2)
+        }
+
+        // The strike zone and its 3x3 grid, on a linen square.
         let zoneEdge = 1 + Baseball.ballRadius
         let topLeft = point(Vec2(-zoneEdge, zoneEdge), side: side)
         let bottomRight = point(Vec2(zoneEdge, -zoneEdge), side: side)
         let zone = CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
-        ctx.fill(Path(roundedRect: zone, cornerRadius: 6), with: .color(KitchenPalette.linen.color))
+
+        // The hanging hole, in the board's margin above the zone.
+        let margin = zone.minY
+        if margin >= 12 {
+            let hole = CGRect(x: side / 2 - 11, y: margin / 2 - 3.5, width: 22, height: 7)
+            ctx.fill(Path(roundedRect: hole, cornerRadius: 3.5), with: .color(woodDeep.opacity(0.75)))
+            ctx.stroke(Path(roundedRect: hole.offsetBy(dx: 0, dy: 1), cornerRadius: 3.5),
+                       with: .color(KitchenPalette.chalk.color.opacity(0.25)), lineWidth: 1)
+        }
+        // Home plate under the zone, its point toward the camera behind it: the square above it is the zone.
+        let below = side - zone.maxY
+        if below >= 12 {
+            let w = zone.width * 0.42, h = below * 0.55
+            let x0 = zone.midX - w / 2, y0 = zone.maxY + (below - h) / 2 + 1
+            var plate = Path()
+            plate.move(to: CGPoint(x: x0, y: y0))
+            plate.addLine(to: CGPoint(x: x0 + w, y: y0))
+            plate.addLine(to: CGPoint(x: x0 + w, y: y0 + h * 0.45))
+            plate.addLine(to: CGPoint(x: zone.midX, y: y0 + h))
+            plate.addLine(to: CGPoint(x: x0, y: y0 + h * 0.45))
+            plate.closeSubpath()
+            ctx.fill(plate, with: .color(KitchenPalette.chalk.color))
+            ctx.stroke(plate, with: .color(woodDeep.opacity(0.55)), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+        }
+
+        let zonePath = Path(roundedRect: zone, cornerRadius: 6, style: .continuous)
+        ctx.fill(zonePath, with: .color(KitchenPalette.linen.color))
         // Low in the zone is harder to lift: a faint band says so.
         let low = CGRect(x: zone.minX, y: zone.midY + zone.height / 6, width: zone.width, height: zone.height / 3)
-        ctx.fill(Path(roundedRect: low, cornerRadius: 4), with: .color(AppTheme.Accent.sage.opacity(0.14)))
-        ctx.stroke(Path(roundedRect: zone, cornerRadius: 6), with: .color(AppTheme.Ink.primary.opacity(0.6)), lineWidth: 2.5)
+        var inside = ctx
+        inside.clip(to: zonePath)
+        inside.fill(Path(low), with: .color(AppTheme.Accent.sage.opacity(0.16)))
         var grid = Path()
         for i in 1...2 {
             let fx = zone.minX + zone.width * CGFloat(i) / 3
@@ -798,24 +815,35 @@ private struct AimPad: View {
             grid.move(to: CGPoint(x: zone.minX, y: fy))
             grid.addLine(to: CGPoint(x: zone.maxX, y: fy))
         }
-        ctx.stroke(grid, with: .color(AppTheme.Ink.primary.opacity(0.3)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+        inside.stroke(grid, with: .color(AppTheme.Ink.primary.opacity(0.28)),
+                      style: StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [4, 4]))
+        // The cutter: a steel rim with a dark outer edge and a bright inner line, so it reads as metal on wood.
+        let steelDeep = KitchenPalette.steel.mixed(with: KitchenPalette.rubber, amount: 0.45).color
+        ctx.stroke(zonePath, with: .color(steelDeep), lineWidth: 5)
+        ctx.stroke(zonePath, with: .color(KitchenPalette.steel.color), lineWidth: 3)
+        ctx.stroke(Path(roundedRect: zone.insetBy(dx: 2, dy: 2), cornerRadius: 4, style: .continuous),
+                   with: .color(KitchenPalette.chalk.color.opacity(0.7)), lineWidth: 0.8)
 
         guard let target = client.aimTarget else { return }
         let center = point(target, side: side)
         // How far a Good pitch may land from the target, as a dashed circle.
         let r = CGFloat(0.35 * client.pitchKind.driftScale / Baseball.aimLimit / 2) * side
         let spread = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: 2 * r, height: 2 * r))
-        ctx.stroke(spread, with: .color(AppTheme.Ink.primary.opacity(0.45)), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-        // The target: a little cherry tomato.
+        ctx.stroke(spread, with: .color(AppTheme.Ink.primary.opacity(0.5)), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+        // The target: a little cherry tomato with a leaf.
         let dot = Path(ellipseIn: CGRect(x: center.x - 8, y: center.y - 8, width: 16, height: 16))
         ctx.toyFill(dot, colour: KitchenPalette.tomato.color,
                     deep: KitchenPalette.tomato.mixed(with: KitchenPalette.chocolate, amount: 0.35).color)
+        let leaf = Path(ellipseIn: CGRect(x: center.x - 3, y: center.y - 10, width: 6, height: 4))
+        ctx.fill(leaf, with: .color(KitchenPalette.leaf.color))
     }
 }
 
-/// The wind-up gauge, bottom (cold) to top (boiling over): oat where the pitch would hang, a butter Good band, a
-/// sage Perfect band with a chalk edge (thicker, so it is not colour alone), and tomato at the top where it goes
-/// wild. The needle climbs while the thumb is down on the pad.
+/// The wind-up gauge as a kitchen thermometer standing beside the board: a steel case with a tomato bulb at the
+/// foot and ticks up one side, and in its glass, bottom (cold) to top (boiling over), oat where the pitch would
+/// hang, a butter Good band, a sage Perfect band with a chalk edge (thicker, so it is not colour alone), and tomato
+/// at the top where it goes wild. The needle climbs while the thumb is down on the board; the bands and the needle
+/// read exactly as before.
 private struct HeatGauge: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -825,8 +853,29 @@ private struct HeatGauge: View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: client.windStart == nil)) { _ in
             let needle = client.needle(at: clock.now())
             Canvas { ctx, size in
+                // The case: brushed steel with a darker edge, round at the top and the foot.
+                let steelDeep = KitchenPalette.steel.mixed(with: KitchenPalette.rubber, amount: 0.45).color
+                let shell = CGRect(x: 1, y: 1, width: size.width - 2, height: size.height - 2)
+                ctx.toyFill(Path(roundedRect: shell, cornerRadius: shell.width / 2, style: .continuous),
+                            colour: KitchenPalette.steel.color, deep: steelDeep, lift: 0)
+                // The bulb at the foot, under the glass.
+                let bulbRadius: CGFloat = 9
+                let bulbCentre = CGPoint(x: size.width / 2, y: size.height - 6 - bulbRadius)
+                let bulb = Path(ellipseIn: CGRect(x: bulbCentre.x - bulbRadius, y: bulbCentre.y - bulbRadius,
+                                                  width: 2 * bulbRadius, height: 2 * bulbRadius))
+                let tomatoDeep = KitchenPalette.tomato.mixed(with: KitchenPalette.chocolate, amount: 0.35).color
+                ctx.toyFill(bulb, colour: KitchenPalette.tomato.color, deep: tomatoDeep, lift: 0)
                 let inset: CGFloat = 8
-                let track = CGRect(x: 10, y: inset, width: size.width - 20, height: size.height - 2 * inset)
+                let track = CGRect(x: 12, y: inset, width: size.width - 24,
+                                   height: bulbCentre.y - bulbRadius - 2 - inset)
+                // Ticks up the case's side, every tenth, longer at the half.
+                var ticks = Path()
+                for i in 0...10 {
+                    let ty = track.maxY - CGFloat(i) / 10 * track.height
+                    ticks.move(to: CGPoint(x: track.maxX + 3, y: ty))
+                    ticks.addLine(to: CGPoint(x: track.maxX + (i == 5 ? 9 : 6), y: ty))
+                }
+                ctx.stroke(ticks, with: .color(steelDeep), lineWidth: 1)
                 let y = { (v: Double) in track.maxY - CGFloat(v) * track.height }
                 let band = { (lo: Double, hi: Double) in
                     CGRect(x: track.minX, y: y(min(hi, 1)), width: track.width, height: y(max(lo, 0)) - y(min(hi, 1)))
@@ -851,8 +900,8 @@ private struct HeatGauge: View {
             }
             .opacity(client.aimTarget == nil ? 0.6 : 1)
         }
-        .padding(.vertical, 2)
-        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous))
+        // Stands on the table beside the board, with the same resting shadow.
+        .elevation(.resting)
         .accessibilityHidden(true)
     }
 }

@@ -29,8 +29,9 @@ import SwiftUI
 /// anywhere to catch (bottom-right disc) when a ball comes to my side's glove (test builds, `Baseball.chaseFielding`:
 /// when I run the fielder, hold anywhere to run them to the spot under my thumb and let go in the circle to catch,
 /// `ChaseControls`; a teammate's phone cheers them on); after my catch, when a throw can get
-/// someone out, the live bases light up as rings over the field and I tap one to throw there (`ThrowTargets`;
-/// everyone else sees the same rings, unlit for tapping). The batting layout's rectangles
+/// someone out, a four-button throw pad comes up under my right thumb, laid out like the diamond (second top,
+/// first right, third left, home bottom), with the best throw lit, and I tap a base on it (`ThrowPad`); the live
+/// bases are marked on the field for everyone (`ThrowMarkers`, never touchable). The batting layout's rectangles
 /// come from `SpoonBallLayout`. Before my first pitch of a match a ghost fingertip slides over the aim pad
 /// (moving the real ring) and the Swing disc shows a ghost hold; any touch ends it.
 ///
@@ -46,6 +47,8 @@ struct SpoonBallView: View {
     @State private var whiffs = 0
     @State private var thrown = 0
     @State private var catches = 0
+    /// The throw meter's hold on the pad (`Baseball.throwMeter`; unused while it is off).
+    @State private var throwMeter = SpoonBallThrowMeter()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
     @State private var demo = SpoonBallDemoDriver()
@@ -90,10 +93,14 @@ struct SpoonBallView: View {
                 #if DEBUG
                 if SpoonBallDemoDriver.isOn {
                     demo.step(client: client, view: context.publicView, now: clock.now(), release: releaseSwing,
-                              throwPitch: accessibleThrow, field: field, throwBall: throwBall)
+                              throwPitch: accessibleThrow, field: field, throwBall: { throwBall($0) })
                 }
                 #endif
                 if let take = client.takeIfPassed(at: clock.now()) { context.send(take) }
+                // A thumb still holding a throw on the meter as the pick closes: it throws for them.
+                if Baseball.throwMeter, let held = throwMeter.releaseIfDue(client: client, at: clock.now()) {
+                    sendThrow(held)
+                }
                 // A still thumb steering the fielder aims again as the camera glides under it.
                 if let mark = client.chaseTick(now: clock.now()) { context.send(mark) }
                 if let wild = client.throwIfBoiledOver(at: clock.now()) {
@@ -126,9 +133,16 @@ struct SpoonBallView: View {
                              onRelease: throwPitch, onAccessibleThrow: accessibleThrow)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if view.phase == .play, let choice = view.throwChoice {
-            // A throw being picked: the live bases light up on every phone; only the thrower's can be tapped.
-            ThrowTargets(client: client, clock: clock, choice: choice, tint: tint, onThrow: throwBall)
-                .transition(.opacity)
+            // A throw being picked: the live bases are marked on the field on every phone (never touchable), and
+            // the thrower picks on the throw pad under the right thumb (`ThrowPad`).
+            ZStack {
+                ThrowMarkers(client: client, clock: clock, choice: choice, tint: tint)
+                if client.showsThrowPad {
+                    ThrowPad(client: client, clock: clock, tint: tint, onThrow: { throwBall($0, touchBegan: $1) },
+                             meter: Baseball.throwMeter ? $throwMeter : nil, onMeterThrow: sendThrow)
+                }
+            }
+            .transition(.opacity)
         } else if client.steersChance {
             // The chance is mine to run (test builds, `Baseball.chaseFielding`): hold to steer, let go to catch.
             ChaseControls(client: client, clock: clock, tint: tint, onAction: sendChase, onAccessibleCatch: field)
@@ -178,8 +192,18 @@ struct SpoonBallView: View {
         if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
     }
 
-    private func throwBall(_ base: Int) {
-        guard let action = client.throwTo(base: base, at: clock.now()) else { return }
+    /// A pad button's throw: a tap or a touch-down (`touchBegan`: when the thumb came down), or VoiceOver's
+    /// activate (nil; with the meter on, a release in the middle of the green, no hold needed).
+    private func throwBall(_ base: Int, touchBegan: Double? = nil) {
+        let green = Baseball.throwMeterGreen
+        throwMeter.cancel()
+        let release = Baseball.throwMeter ? (green.lowerBound + green.upperBound) / 2 : nil
+        guard let action = client.pressThrowPad(base, at: clock.now(), touchBegan: touchBegan, release: release)
+        else { return }
+        sendThrow(action)
+    }
+
+    private func sendThrow(_ action: Baseball.Action) {
         context.send(action)
         thrown += 1
     }
@@ -339,19 +363,35 @@ struct SpoonBallHUD: View {
     let me: PlayerID
     let players: [PlayerInfo]
 
+    /// A toast from the app is in the top slot (`SpoonBallTopSlot`): the turn strip steps aside meanwhile.
+    @Environment(\.sessionToastShowing) private var toastShowing
+
     var body: some View {
         let batting = SpoonBallFraming.showsBattingHUD(view, me: me)
+        // The home run banner only comes in the field shot, never with the strip.
+        let strip = SpoonBallTopSlot.occupant(toast: toastShowing, homeRun: false, turnStrip: batting) == .turnStrip
         ZStack {
-            // Top-right: the scoreboard (the top-left is the app's Leave and menu circles), with the turn strip
-            // beside it in the batting shot.
+            // Top-right: the scoreboard (the top-left is the app's Leave and menu circles). Between them, the top
+            // slot (`SpoonBallLayout.topSlot`): the turn strip in the batting shot, beside the scoreboard, or the
+            // app's toast in its place; one at a time.
             VStack {
-                HStack(spacing: AppTheme.Spacing.xs) {
-                    Spacer(minLength: 0)
-                    if batting {
-                        TurnPill(view: view, me: me, players: players, singleRow: true)
-                            .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
-                            .transition(.opacity)
+                HStack(spacing: SpoonBallTopSlot.gap) {
+                    ZStack(alignment: .trailing) {
+                        // While the home run banner is due the game holds the slot: a toast waits for it to end.
+                        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                            let homeRun = client.moment(at: clock.now())?.card.kind == .homeRun
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                                .frame(height: Self.scoreboardSize.height)
+                                .sessionToastSlot(holding: SpoonBallTopSlot.holdsAgainstToasts(homeRun: homeRun))
+                        }
+                        if strip {
+                            TurnPill(view: view, me: me, players: players, singleRow: true)
+                                .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
+                                .transition(.opacity)
+                        }
                     }
+                    .padding(.leading, SpoonBallLayout.chromeSize.width + SpoonBallTopSlot.gap)
                     Scoreboard(view: view)
                         .frame(width: Self.scoreboardSize.width, height: Self.scoreboardSize.height)
                 }
@@ -360,6 +400,7 @@ struct SpoonBallHUD: View {
             .padding(.top, Self.topMargin)
             .padding(.trailing, AppTheme.Spacing.s)
             .allowsHitTesting(false)
+            .animation(AppTheme.Motion.state, value: strip)
 
             if batting {
                 // Batting shot: the call slot, on the right above the Swing disc.
@@ -769,8 +810,9 @@ private struct CallSlot: View {
                 return Item(title: "Throw to \(Baseball.baseName(mine.base))", symbol: "arrow.up.forward.circle.fill",
                             fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
             }
-            if client.canThrow(at: clock.now()) {
-                return Item(title: "Tap a base to throw", symbol: "hand.tap.fill",
+            if client.canThrow(at: clock.now(), checkMash: false) {
+                return Item(title: Baseball.throwMeter ? "Hold a base, let go in the green" : "Throw! Tap a base",
+                            symbol: "hand.tap.fill",
                             fill: DesignTokens.Accent.butter.light, isCall: false, big: true)
             }
         }
@@ -943,6 +985,9 @@ private struct SpoonBallMomentsOverlay: View {
     let me: PlayerID
     let players: [PlayerInfo]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A toast from the app is in the top slot. The home run banner (also in that slot) outranks it: the game holds
+    /// the slot while the banner is due and the toast waits (`SpoonBallTopSlot`).
+    @Environment(\.sessionToastShowing) private var toastShowing
     /// Bumped when a card starts or ends, so `paused` and the confetti are looked at again.
     @State private var wake = 0
 
@@ -964,7 +1009,8 @@ private struct SpoonBallMomentsOverlay: View {
             TimelineView(.animation(minimumInterval: 1 / 30, paused: client.moment(at: now) == nil)) { _ in
                 let shown = client.moment(at: clock.now())
                 ZStack {
-                    if let shown {
+                    if let shown, shown.card.kind != .homeRun
+                        || SpoonBallTopSlot.occupant(toast: toastShowing, homeRun: true, turnStrip: false) == .homeRun {
                         let text = SpoonBallMoments.text(for: shown.card, me: me, myTeam: view.team(of: me),
                                                          role: view.defenseRole(of: me),
                                                          previousRole: client.defenseJobs.previous, name: name(of:))

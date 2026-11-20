@@ -504,7 +504,7 @@ final class BaseballChaseTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(choice.opens, chance.time + B.diveGetUp - 1e-9)
                 phone.receive(sim.publicView(), at: lift + 0.06)
                 XCTAssertFalse(phone.canThrow(at: chance.time + B.diveGetUp - 0.1), "still getting up")
-                XCTAssertTrue(phone.canThrow(at: choice.opens + 0.01))
+                XCTAssertTrue(phone.canThrow(at: max(choice.opens, try XCTUnwrap(phone.throwPadLive)) + 0.01))
                 thrown += 1
             } else {
                 XCTAssertEqual(sim.state.hit?.fielded, true)
@@ -1046,7 +1046,12 @@ final class BaseballChaseTests: XCTestCase {
             XCTAssertFalse(phone.canThrow(at: chance.time + BaseballClient.throwAfterCatch - 0.01),
                            "not the touch that made the catch")
         }
-        let fresh = max(opens, chance.time + BaseballClient.throwAfterCatch) + 0.01
+        // Nor before the pad has been up `throwAfterChoice` (it came up with the view, 0.01 s after the catch).
+        XCTAssertFalse(phone.canThrow(at: chance.time + 0.01 + BaseballClient.throwAfterChoice - 0.01),
+                       "not a touch that came down as the pad came up")
+        let live = try XCTUnwrap(phone.throwPadLive)
+        XCTAssertGreaterThanOrEqual(live, chance.time + BaseballClient.throwAfterCatch)
+        let fresh = max(opens, live) + 0.01
         XCTAssertTrue(phone.canThrow(at: fresh))
         XCTAssertNotNil(phone.throwTo(base: choice.targets[0], at: fresh))
     }
@@ -1316,8 +1321,10 @@ final class BaseballChaseTests: XCTestCase {
 
     // MARK: The release gate
 
-    /// With the gate off the throw is as it always was: no wait after the catch before a base takes a tap.
-    func testWithTheGateOffABaseTakesATapStraightAfterTheCatch() throws {
+    /// With the gate off there is no wait counted from the catch (`throwAfterCatch`), only the pad's own guard
+    /// counted from when the throw choice reached the phone (`throwAfterChoice`), which holds in both modes so a
+    /// thumb still on the Catch disc throws nothing. A test build's phone waits for whichever ends later.
+    func testWithTheGateOffOnlyThePadsOwnGuardHoldsATap() throws {
         var checked = 0
         for seed in 1...3000 as ClosedRange<UInt64> {
             guard var (sim, chance) = try? chanceTable(players: 2, chase: false, seeds: seed...seed, { $0.hang == 0 })
@@ -1338,9 +1345,18 @@ final class BaseballChaseTests: XCTestCase {
             else { continue }
             phone.receive(sim.publicView(), at: chance.time + 0.005)
             steering.receive(sim.publicView(), at: chance.time + 0.005)
-            let at = max(choice.opens, chance.time) + 0.01
+            let shown = chance.time + 0.005
+            XCTAssertEqual(try XCTUnwrap(phone.throwPadLive), shown + BaseballClient.throwAfterChoice, accuracy: 1e-9,
+                           "no catch term with the gate off")
+            let live = try XCTUnwrap(steering.throwPadLive)
+            XCTAssertEqual(live, max(shown + BaseballClient.throwAfterChoice, chance.time + BaseballClient.throwAfterCatch),
+                           accuracy: 1e-9)
+            let early = max(choice.opens, chance.time) + 0.01
+            XCTAssertFalse(phone.canThrow(at: early), "seed \(seed): the pad's guard, gate off")
+            XCTAssertFalse(steering.canThrow(at: early), "a test build waits for a fresh touch")
+            let at = max(choice.opens, try XCTUnwrap(phone.throwPadLive)) + 0.01
             XCTAssertTrue(phone.canThrow(at: at), "seed \(seed)")
-            XCTAssertFalse(steering.canThrow(at: at), "a test build waits for a fresh touch")
+            XCTAssertEqual(steering.canThrow(at: at), at >= live)
             checked += 1
             if checked >= 5 { break }
         }
@@ -1355,8 +1371,13 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertFalse(off.contains("Hold to run"))
         XCTAssertFalse(off.contains("Dive"))
         XCTAssertTrue(off.contains("Anyone on the fielding side taps once when it closes to catch it or field it. Miss, "
-                                   + "and it drops for a hit. When a throw can get someone out, the bases you can throw "
-                                   + "to light up: tap one."))
+                                   + "and it drops for a hit. When a throw can get someone out, a throw pad comes up "
+                                   + "under your right thumb"))
+        // Either way the base is picked on the throw pad (no longer by tapping rings on the field).
+        for text in [on, off] {
+            XCTAssertTrue(text.contains("second at the top, first on the right, third on the left, home at the bottom"))
+            XCTAssertFalse(text.contains("light up: tap one"))
+        }
         XCTAssertEqual(B.info.rules, B.rules(chase: B.chaseFielding))
     }
 
