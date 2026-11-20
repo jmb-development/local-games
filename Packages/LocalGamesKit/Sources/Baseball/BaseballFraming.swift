@@ -368,7 +368,8 @@ public enum SpoonBallFraming {
     ///
     /// On the batter's own phone the ball leaves the spoon before the host's play arrives: the camera follows my
     /// contact's preview line, fielded as the host would field it (`Play(predicting:)`), so it moves out once and
-    /// carries on when the play arrives (a foul holds the batting shot). Timed on the drawn play
+    /// carries on when the play arrives (a foul holds the batting shot, as, with real flight, does a contact whose
+    /// play the host's spread could change, until the play arrives). Timed on the drawn play
     /// (`BaseballClient.motionTime`), and every move away from a catch on `catchPullTime`: held at the glove until
     /// the catch's window has closed and its call is in, so while a late call holds the ball at the glove the
     /// camera holds on the catch too, then running forward only, so it never goes back in. (A tag-up's pull out to
@@ -379,7 +380,9 @@ public enum SpoonBallFraming {
         guard let view = client.view, !view.finished else { return CameraAim(kind) }
         // My own contact, before the host's play arrives (`myPreview` is there only after my swing met the ball).
         let preview = view.phase == .pitch ? client.myPreview : nil
-        if let preview, preview.isFoul { kind = .plateSide }
+        // A foul holds the batting shot, and so, with real flight, does a contact the host's spread could still make
+        // another play of (`BaseballClient.myGuess` is nil: `Baseball.flightPlayHolds`).
+        if let preview, preview.isFoul || (preview.real && client.myGuess == nil) { kind = .plateSide }
         guard !still else { return CameraAim(kind) }
         let play: Play
         var share = 1.0
