@@ -113,6 +113,8 @@ public final class ClientSession: PlaySession {
     @ObservationIgnored public var onProgress: ((ClientSession) -> Void)?
     /// The match this phone was in before it lost the host, checked once it is back.
     @ObservationIgnored private var matchBeforeLosingHost: String?
+    /// When the lobby last said the match is paused (`clock` time), so the runtime hears how long the pause lasted.
+    @ObservationIgnored private var pausedSince: TimeInterval?
 
     /// The id of a match: its game and seed, the same on every phone.
     nonisolated public static func matchID(gameID: String, seed: UInt64) -> String { "\(gameID)#\(seed)" }
@@ -344,8 +346,17 @@ public final class ClientSession: PlaySession {
                 }
             }
         }
+        let wasPaused = lobby.isMatchPaused
         lobby = state
         if let mine = state.player(me.id), mine != me { me = mine }
+        if state.isMatchPaused, !wasPaused {
+            pausedSince = clock.now
+            runtime?.matchPaused()
+        } else if !state.isMatchPaused, wasPaused {
+            let span = pausedSince.map { clock.now - $0 } ?? 0
+            pausedSince = nil
+            runtime?.matchResumed(after: span)
+        }
     }
 
     private func startMatch(gameID: String, players: [PlayerInfo]) {
@@ -381,6 +392,7 @@ public final class ClientSession: PlaySession {
             self.sendAction(data)
         }
         runtime = rt
+        if lobby.isMatchPaused { rt.matchPaused() }   // joined (or came back) while the table waits for someone
         phase = .playing(game: start.game, runtime: rt)
         deliver(rt, publicView: nil, privateView: nil)   // first auto actions (protocol games)
     }

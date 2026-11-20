@@ -599,6 +599,14 @@ public final class FootballClient {
         return min(max(left / full, 0), 1)
     }
 
+    /// The match was paused for `span` seconds and plays on: the Tackle wait carries on from where it stopped
+    /// instead of reading as run out. (The picture and my figure follow the host's next views, which pick up
+    /// where the paused match stopped.)
+    public func shiftLocalTimes(by span: Double) {
+        guard span > 0 else { return }
+        tackleInAt += span
+    }
+
     /// My lunge starts on this phone at once, toward the stick (or where I face), bending toward a nearby
     /// opposing carrier like the host's.
     private func startLocalLunge(at time: Double) {

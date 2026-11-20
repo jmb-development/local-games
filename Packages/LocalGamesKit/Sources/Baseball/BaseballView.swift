@@ -80,10 +80,13 @@ struct SpoonBallView: View {
             client.receive(context.publicView, at: clock.now())
             client.resetAimIfNeeded()
         }
+        // Back from a pause (someone's phone dropped): carry every local time on by the time paused.
+        .onChange(of: context.resumeCount) { _, _ in client.shiftLocalTimes(by: context.lastPauseSpan) }
         .task {
             // A pitch I let go by: tell the host as soon as it has passed on my screen. A wind-up held to the top
             // boils over and throws itself.
             while !Task.isCancelled {
+                if context.isPaused { try? await Task.sleep(for: .milliseconds(20)); continue }   // nothing passes
                 // The first-pitch teaching ghost moves my real aim (not under Reduce Motion).
                 if reduceMotion {
                     if !client.ghostDone { client.cancelGhost() }

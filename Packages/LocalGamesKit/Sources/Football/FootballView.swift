@@ -111,6 +111,12 @@ struct FootballMatchView: View {
             client.receive(context.publicView, context.privateView, at: clock.now())
             dropStaleCharge()
         }
+        // Back from a pause (someone's phone dropped): a shot held through it shows the power the host counted
+        // (its ticks stopped too), not the paused time on top.
+        .onChange(of: context.resumeCount) { _, _ in
+            client.shiftLocalTimes(by: context.lastPauseSpan)
+            charge?.started += context.lastPauseSpan
+        }
         .onChange(of: stick) { _, _ in pushInput() }
         .onChange(of: view.phase) { _, phase in
             // The controls hide behind the goal and full-time cards; a thumb that was down must not keep running.

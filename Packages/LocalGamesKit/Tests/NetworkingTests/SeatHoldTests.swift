@@ -76,6 +76,57 @@ final class SeatHoldTests: XCTestCase {
         }
     }
 
+    /// Games that keep local times (Spoon Ball's pitch arrival) hear the pause and how long it lasted, on the host's
+    /// phone and on the phones that stayed, so they can carry their times on instead of jumping ahead.
+    func testEveryPhoneStillPlayingHearsThePauseAndHowLongItLasted() async throws {
+        for lag in localPlayLagProfiles {
+            let t = LocalPlayTable(clients: 2, lag: lag)
+            let started = await t.start("fast-tally")
+            XCTAssertTrue(started, "\(lag)")
+            let host = try XCTUnwrap(t.context(FastTally.self, t.host))
+            let stayed = try XCTUnwrap(t.context(FastTally.self, t.clients[1]))
+            XCTAssertFalse(host.isPaused, "\(lag)")
+
+            t.drop(client: 0)
+            XCTAssertTrue(host.isPaused, "\(lag): the host's own game hears the pause at once")
+            let told = await waitUntil(timeout: t.timeout) { stayed.isPaused }
+            XCTAssertTrue(told, "\(lag): so does every phone still at the table")
+
+            t.clock.advance(by: 30)
+            XCTAssertEqual(host.resumeCount, 0, "\(lag)")
+            t.reconnect(client: 0)
+            let back = await waitUntil(timeout: t.timeout) {
+                host.resumeCount == 1 && stayed.resumeCount == 1 && t.clients[0].phase.kind == .playing
+            }
+            XCTAssertTrue(back, "\(lag)")
+            XCTAssertFalse(host.isPaused, "\(lag)")
+            XCTAssertFalse(stayed.isPaused, "\(lag)")
+            XCTAssertEqual(host.lastPauseSpan, 30, accuracy: 0.001, "\(lag)")
+            XCTAssertEqual(stayed.lastPauseSpan, 30, accuracy: 0.001, "\(lag)")
+            XCTAssertEqual(stayed.pausedTotal, 30, accuracy: 0.001, "\(lag)")
+            let returned = try XCTUnwrap(t.context(FastTally.self, t.clients[0]))
+            XCTAssertFalse(returned.isPaused, "\(lag): the phone that came back starts afresh from the resync")
+            t.host.leave()
+        }
+    }
+
+    /// The host's own game hears the time its app spent in the background as a pause, too.
+    func testTheHostsOwnGameHearsItsTimeInTheBackgroundAsAPause() async throws {
+        let t = LocalPlayTable(clients: 1, lag: .off)
+        let started = await t.start("fast-tally")
+        XCTAssertTrue(started)
+        let host = try XCTUnwrap(t.context(FastTally.self, t.host))
+        t.host.enterBackground()
+        let paused = await waitUntil(timeout: t.timeout) { host.isPaused }
+        XCTAssertTrue(paused)
+        t.clock.advance(by: 12)
+        t.host.returnToForeground()
+        let resumed = await waitUntil(timeout: t.timeout) { host.resumeCount == 1 }
+        XCTAssertTrue(resumed)
+        XCTAssertEqual(host.lastPauseSpan, 12, accuracy: 0.001)
+        t.host.leave()
+    }
+
     func testKeepPlayingWithoutThemGivesTheSeatUpAndResumes() async throws {
         for lag in localPlayLagProfiles {
             let t = LocalPlayTable(clients: 2, lag: lag)

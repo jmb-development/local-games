@@ -68,6 +68,34 @@ final class RuntimeTests: XCTestCase {
         XCTAssertNil(host.result)
     }
 
+    /// The session tells the game when the match's clocks stop and how long they were stopped; views that keep
+    /// local times watch `resumeCount` and shift them by `lastPauseSpan`.
+    func testThePauseSignalCarriesThePausedSpan() async throws {
+        let game = AnyGame(TicTacToe.self)
+        let players: [PlayerInfo] = .sample(2)
+        let host = game.makeHostRuntime(players: players, seed: 1)
+        let client = try game.makeClientRuntime(me: players[0].id, players: players, isHost: false,
+                                                publicView: host.publicViewData(),
+                                                privateView: host.privateViewData(for: players[0].id))
+        let ctx = client as! GameViewContext<TicTacToe>
+        XCTAssertFalse(ctx.isPaused)
+        client.matchResumed(after: 5)
+        XCTAssertEqual(ctx.resumeCount, 0, "no resume without a pause")
+
+        client.matchPaused()
+        XCTAssertTrue(ctx.isPaused)
+        client.matchResumed(after: 12.5)
+        XCTAssertFalse(ctx.isPaused)
+        XCTAssertEqual(ctx.resumeCount, 1)
+        XCTAssertEqual(ctx.lastPauseSpan, 12.5)
+
+        client.matchPaused()
+        client.matchResumed(after: 3)
+        XCTAssertEqual(ctx.resumeCount, 2)
+        XCTAssertEqual(ctx.lastPauseSpan, 3)
+        XCTAssertEqual(ctx.pausedTotal, 15.5)
+    }
+
     func testMalformedActionIsDecodingError() async throws {
         let host = AnyGame(TicTacToe.self).makeHostRuntime(players: .sample(2), seed: 1)
         XCTAssertThrowsError(try host.apply(.action(Data("garbage".utf8), from: PlayerID("p1")))) { error in

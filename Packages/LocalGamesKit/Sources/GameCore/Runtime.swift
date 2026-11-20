@@ -36,6 +36,17 @@ public protocol ClientGameRuntime: AnyObject {
     func actionRejected(_ message: String)
     /// Called by the UI/session to send an already-encoded action.
     var sendAction: (Data) -> Void { get set }
+    /// The match's clocks stopped: a real-time match waits for a dropped phone, or the host's app left the
+    /// foreground. The host sends no ticks until `matchResumed(after:)`.
+    func matchPaused()
+    /// The match's clocks run again after `span` seconds stopped. A game that keeps local times (when a ball
+    /// arrives, when a charge started) moves them on by `span`, so nothing jumps ahead.
+    func matchResumed(after span: TimeInterval)
+}
+
+public extension ClientGameRuntime {
+    func matchPaused() {}
+    func matchResumed(after span: TimeInterval) {}
 }
 
 public final class HostRuntime<G: GameDefinition>: HostGameRuntime {
@@ -92,6 +103,15 @@ public final class GameViewContext<G: GameDefinition>: ClientGameRuntime {
     public var lastError: String?
     /// Incremented every time a view arrives; useful for driving animations.
     public private(set) var updateCount: Int = 0
+    /// True while the match's clocks are stopped (`matchPaused()`).
+    public private(set) var isPaused = false
+    /// How long the last pause lasted, in seconds; read it when `resumeCount` changes.
+    public private(set) var lastPauseSpan: TimeInterval = 0
+    /// All the time this match spent paused, in seconds.
+    public private(set) var pausedTotal: TimeInterval = 0
+    /// Incremented each time play resumes. Views that keep local times watch it and shift them by
+    /// `lastPauseSpan`.
+    public private(set) var resumeCount = 0
 
     @ObservationIgnored public var sendAction: (Data) -> Void = { _ in }
 
@@ -124,6 +144,17 @@ public final class GameViewContext<G: GameDefinition>: ClientGameRuntime {
     }
 
     public func actionRejected(_ message: String) { lastError = message }
+
+    public func matchPaused() { isPaused = true }
+
+    public func matchResumed(after span: TimeInterval) {
+        guard isPaused else { return }
+        isPaused = false
+        let span = max(0, span)
+        lastPauseSpan = span
+        pausedTotal += span
+        resumeCount += 1
+    }
 
     /// Runs `autoActions` until it returns nothing (bounded at 32 rounds).
     public func runAutoActions() -> [G.Action] {

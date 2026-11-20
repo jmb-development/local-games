@@ -986,3 +986,26 @@ struct ChaseBlend {
         return offset
     }
 }
+
+// MARK: Pauses
+
+extension BaseballClient {
+    /// The match was paused for `span` seconds (a dropped phone, or the host's app away) and plays on: every local
+    /// time moves on by `span`, so a pitch, play, phase countdown, load or wind-up carries on from where it stopped
+    /// instead of jumping ahead (a pitch that "passed" during the pause, a wind-up that boiled over).
+    public func shiftLocalTimes(by span: Double) {
+        guard span > 0 else { return }
+        pitchArrival += span
+        playArrival += span
+        playViewArrival += span
+        phaseArrival += span
+        mySwingAt = mySwingAt.map { $0 + span }
+        myCatchAt = myCatchAt.map { $0 + span }
+        earlyTapAt = earlyTapAt.map { $0 + span }
+        chargeStart = chargeStart.map { $0 + span }
+        ghostStart = ghostStart.map { $0 + span }
+        ghostEase = ghostEase.map { ($0.from, $0.at + span) }
+        windStart = windStart.map { $0 + span }
+        lastSentAt = lastSentAt.map { $0 + span }
+    }
+}
