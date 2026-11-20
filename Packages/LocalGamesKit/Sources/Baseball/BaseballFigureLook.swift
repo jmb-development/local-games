@@ -89,15 +89,17 @@ extension SpoonBallLook {
             if side == glove { f.addChild(mitt(side: side)) }
         }
 
-        // Legs: deep thighs and shins, rubber shoes pointing forward.
+        // Legs: deep thighs and shins, rubber shoes pointing forward. On the low graphics tier the shoes go (the
+        // shins' round ends stand on the table), two fewer draws a figure.
         let thigh = rod(length: Fig.thigh, radius: Fig.legRadius)
         let shin = rod(length: Fig.shin, radius: Fig.legRadius)
         let sole = MeshResource.generateBox(width: Fig.shoe.x, height: Fig.shoe.y, depth: Fig.shoe.z, cornerRadius: 0.15)
+        let shoes = GraphicsSettings.tier > .low
         for name in ["Left", "Right"] {
             part(thigh, deep, "thigh", in: joint("thigh\(name)"), at: [0, -Fig.thigh / 2, 0])
             let s = joint("shin\(name)")
             part(shin, deep, "shin", in: s, at: [0, -Fig.shin / 2, 0])
-            part(sole, shoe, "shoe", in: s, at: [Fig.shoeAhead, -Fig.shin - 0.12, 0])
+            if shoes { part(sole, shoe, "shoe", in: s, at: [Fig.shoeAhead, -Fig.shin - 0.12, 0]) }
         }
 
         KitchenProps.castsShadows(root, true)
@@ -178,6 +180,87 @@ struct SpoonBallFigureRig {
         let q = joint.rotation
         entity.position = joint.position
         entity.orientation = simd_quatf(ix: q.x, iy: q.y, iz: q.z, r: q.w)
+    }
+}
+
+/// A figure in the scene: its rig, and what it carries from frame to frame (where it stood, its stride and turn,
+/// whether it has the ball, the drive last applied and where that put the glove hand). All values; nothing is
+/// allocated per frame, and the joints are only turned again when the drive changes.
+@MainActor
+struct SpoonBallFigureState {
+    typealias Fig = SpoonBallFigure
+    let rig: SpoonBallFigureRig
+    var stride: Float = 0
+    var yaw: Float?
+    var stood: SIMD3<Float>?
+    var watch = Fig.BallWatch()
+    var drive: Fig.Drive?
+    /// The glove hand in the body's frame, as last posed.
+    var glove = SIMD3<Float>(0, Fig.hipY, 0)
+
+    init(_ figure: Entity) { rig = SpoonBallFigureRig(figure) }
+
+    /// How much it runs, from how far its feet moved since last frame (`delta` seconds); and the way it moved.
+    /// A jump across the table (a runner's slot handed to another runner) is not a run, and it turns at once.
+    mutating func gait(feet: SIMD3<Float>, delta: Float) -> (run: Float, heading: Float?) {
+        var speed: Float = 0
+        var heading: Float?
+        if let stood, delta > 0 {
+            let d = (feet - stood) * SIMD3(1, 0, 1)
+            let moved = simd_length(d)
+            if moved < 6 {
+                speed = moved / delta
+                heading = Fig.yaw(facing: d)
+            } else {
+                yaw = nil
+            }
+        }
+        stood = feet
+        let run = Fig.running(speed: speed)
+        stride = Fig.advance(stride: stride, speed: run > 0 ? speed : 0, delta: delta)
+        return (run, heading)
+    }
+
+    /// Turns toward `target` (eased; at once the first time), returning the turn now.
+    mutating func turn(toward target: Float?, delta: Float) -> Float {
+        var now = yaw ?? target ?? 0
+        if let target { now = Fig.turn(now, toward: target, delta: delta) }
+        yaw = now
+        return now
+    }
+
+    /// Sets the figure's entity (feet, turn, scale) and its "body" (tip, lift) to `place`. `laid` of the tip (a
+    /// lay-out) goes on `tilt`, the node between the entity and the body that the whole figure hangs from; the
+    /// rest of it (a dive's stretch, the pitcher's rock) on the body. Both turn about the same axis through the
+    /// feet, so together they tip the figure by `place.tip`.
+    func place(_ place: Fig.Placement, entity: Entity, body: Entity, tilt: Entity? = nil, laid: Float = 0) {
+        if simd_distance(entity.position, place.feet) > 0.0001 { entity.position = place.feet }
+        entity.orientation = simd_quatf(angle: place.yaw, axis: [0, 1, 0])
+        if abs(entity.scale.x - place.scale) > 0.0001 { entity.scale = SIMD3(repeating: place.scale) }
+        var bodyTip = place.tip
+        if let tilt {
+            tilt.orientation = simd_quatf(angle: -laid, axis: [0, 0, 1])
+            bodyTip -= laid
+        }
+        body.position = [0, place.lift, 0]
+        body.orientation = simd_quatf(angle: -bodyTip, axis: [0, 0, 1])
+    }
+
+    /// Poses the joints for `drive` (only when it changed).
+    mutating func pose(_ drive: Fig.Drive) {
+        guard drive != self.drive else { return }
+        let pose = Fig.pose(drive)
+        rig.apply(pose)
+        glove = pose.gloveHand
+        self.drive = drive
+    }
+
+    /// Carries the stride, turn and footing over from the figure this one replaces (a team change).
+    mutating func carry(from old: SpoonBallFigureState?) {
+        guard let old else { return }
+        stride = old.stride
+        yaw = old.yaw
+        stood = old.stood
     }
 }
 #endif

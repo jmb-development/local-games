@@ -113,6 +113,24 @@ final class BaseballFigureTests: XCTestCase {
         }
     }
 
+    /// The smallest a figure is drawn, a deep fielder in the follow camera on an iPhone SE, is about 34 pt tall:
+    /// there the brim still sticks out past the face by a clear few points, the eyes are dots of a couple of points,
+    /// the head and the mitt are the biggest readable parts after the torso, and nothing that has to read is under
+    /// the art direction's 6 % of the figure's height.
+    func testTheCapFaceAndMittReadAtADeepFieldersSize() {
+        let points: Float = 34 / Fig.height
+        let p = Fig.standing
+        let brim = p.brimTip - p.headCentre
+        XCTAssertGreaterThan((simd_length(SIMD2(brim.x, brim.z)) - Fig.headRadius) * points, 4, "the brim's peak")
+        XCTAssertGreaterThan(2 * Fig.eyeRadius * points, 2.2, "the eyes")
+        XCTAssertGreaterThan(2 * Fig.eyeRadius, 0.06 * Fig.height)
+        XCTAssertGreaterThan(2 * Fig.headRadius * points, 10, "the head")
+        XCTAssertGreaterThan(2 * Fig.mittHalf.y * points, 8, "the mitt's length")
+        XCTAssertGreaterThan(2 * Fig.mittHalf.z * points, 6, "the mitt's width")
+        XCTAssertGreaterThan(2 * Fig.thumbHalf.y, 0.06 * Fig.height, "the mitt's thumb")
+        XCTAssertGreaterThan(Fig.brimSize.z, 0.06 * Fig.height, "the brim seen from above")
+    }
+
     // MARK: The mitt
 
     /// The oven mitt is on the glove hand: its middle just past the hand's middle along the forearm, on the glove

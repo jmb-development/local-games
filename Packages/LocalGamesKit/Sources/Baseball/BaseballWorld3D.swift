@@ -9,12 +9,14 @@ import RealtimeKit
 /// phone's arrival times). A toy on a real kitchen counter (docs/ART_DIRECTION.md, the Kickabout recipe), and
 /// every part of the field is a thing from that counter doing a job: the infield is a bread board (juice groove
 /// and all) with its lines dusted in flour, on a blue gingham cloth whose woven tapes are the foul lines; the
-/// bases are slices of toast, home plate is a plate, the mound a cookie; the strike zone is a square cookie
+/// bases are small dinner plates, home plate a bigger one, the mound a cookie; the strike zone is a square cookie
 /// cutter stood across the plate; the catcher holds an oven mitt; the outfield wall is a bar of chocolate stood
-/// on edge, ended by two utensil crocks for foul poles, with the loaf the toast was cut from beyond it; and behind
-/// it all the counter meets a tiled back wall. The teams are Table Kickabout's pieces (`SpoonBallLook`): the
-/// Tomatoes salt shakers, the Basils pepper mills with their cream band; the batter swings a wooden spoon at a
-/// cherry tomato. Team red and green stay the only saturated colours.
+/// on edge, ended by two utensil crocks for foul poles, with a loaf of bread beyond it; and behind it all the
+/// counter meets a tiled back wall. The players are small toy people (`SpoonBallFigure`, built in
+/// `SpoonBallLook.figure`): a cap whose brim points where they look, a torso in the team colour (the Basils with a
+/// cream band), oven mitts on the fielders; posed every frame by turning their joints (running, reaching,
+/// throwing, crouching behind the plate); the batter swings a wooden spoon at a cherry tomato with both hands.
+/// Team red and green stay the only saturated colours.
 ///
 /// Camera: the shots in `SpoonBallFraming` (worked out there). While a pitch is aimed and thrown, the batter and
 /// everyone watching see the strike-zone view: behind the plate, over the crouching catcher, straight out at the
@@ -99,26 +101,29 @@ final class SpoonBallScene {
     private var isSetUp = false
     private var time: Double = 0
 
-    /// A piece slot: the entity on the table, its "body" (leaned and bobbed), the look it was built with (team
+    /// A piece slot: the entity on the table, its "body" (tipped and lifted), the look it was built with (team
     /// and mark, so it is only rebuilt when that changes), its height (for the pointer), its mark token (if it
-    /// carries a player's mark) and where it stood last frame (for the run bob).
+    /// carries a player's mark) and the figure's rig and state (`SpoonBallFigureState`, posed every frame).
     private struct Piece {
         var entity: Entity
         var body: Entity
         var look: Int
         var height: Float = F.figureHeight
         var token: Entity?
-        var last: SIMD3<Float> = .zero
-        /// The body's scale as built (the catcher's is squashed from it into a crouch).
-        var bodyScale: SIMD3<Float> = [1, 1, 1]
         /// Whether it stands in a team ring (`SpoonBallLook.teamRing`): the fielders but the pitcher and the
         /// catcher, and the runners.
         var ringed = false
-        /// The node between the root and the body that a lay-out tips (`layOut`), so the ring, the contact shadow
-        /// and the mark token stay flat on the table, and a figure that replaces the body dives the same way.
+        /// The node between the root and the body that a lay-out tips (`layoutTip`), so the ring, the contact
+        /// shadow and the mark token stay flat on the table while the whole figure dives.
         var tilt: Entity?
+        /// The hand its oven mitt is on (nil: none, the batter and the runners).
+        var glove: SpoonBallFigure.Side?
+        var figure: SpoonBallFigureState?
     }
+    typealias Fig = SpoonBallFigure
     private var fielders: [Piece] = []
+    /// Whether the catcher is crouched behind the plate (posed with the big mitt) rather than out fielding.
+    private var catcherHome = true
     private var runners: [Piece] = []
     private var batter = Piece(entity: Entity(), body: Entity(), look: -1)
 
@@ -254,7 +259,7 @@ final class SpoonBallScene {
     }
 
     /// The field: the gingham cloth with its woven foul tapes, the bread-board infield with its juice groove and
-    /// flour lines (baselines, the foul lines carried on to the board's edge, the batter's box), toast for bases,
+    /// flour lines (baselines, the foul lines carried on to the board's edge, the batter's box), small plates for bases,
     /// a plate for home, the cookie mound and the two utensil crocks that stand for foul poles.
     private static func makeField() -> Entity {
         let field = Entity()
@@ -319,9 +324,9 @@ final class SpoonBallScene {
             add(.generateBox(width: w, height: Layer.thickness, depth: d), chalk, at: [box.x + dx, boardTop + Layer.flour, box.z + dz])
         }
 
-        // Toast for bases (square to the baselines) and a plate for home, as wide as the zone that stands on it.
+        // Small dinner plates for bases and a big one for home, as wide as the zone that stands on it.
         for base in 1...3 {
-            add(SpoonBallLook.toast(), at: F.world(Baseball.basePosition(base), height: boardTop), yaw: .pi / 4)
+            add(SpoonBallLook.basePlate(), at: F.world(Baseball.basePosition(base), height: boardTop))
         }
         add(KitchenProps.plate(unit: F.plateRadius / 13, tint: KitchenPalette.ceramic), at: [0, boardTop, 0])
 
@@ -360,7 +365,7 @@ final class SpoonBallScene {
 
     /// The kitchen round the toy, in the order the graphics tier keeps them: a bowl of lemons on a folded tea
     /// towel and a kettle at the edges of the field shot beside the cloth (cut by its left and right edges), then
-    /// beyond the wall, on the cloth where home runs land, the loaf the toast was cut from and a folded tea towel
+    /// beyond the wall, on the cloth where home runs land, a loaf of bread and a folded tea towel
     /// (both lower than the wall, so the batting shot never sees a sliver of them over its top). None of them is
     /// in the batting or pitching frame.
     private static func makeProps() -> Entity {
@@ -403,13 +408,13 @@ final class SpoonBallScene {
 
     private static func look(team: Int, mark: Int?) -> Int { team * 100 + (mark ?? -1) + 1 }
 
-    /// `team`'s piece (a salt shaker or a pepper mill, `SpoonBallLook.piece`) with a soft contact shadow, and, for
-    /// a player's piece, their mark on a chalk token on the table in front of it; `ringed`, in its team ring.
-    /// Faces +X.
-    private static func piece(team: Int, mark: Int?, ringed: Bool = false) -> Piece {
+    /// `team`'s figure (`SpoonBallLook.figure`, its oven mitt on `glove`'s hand, or none) with a soft contact
+    /// shadow, and, for a player's figure, their mark on a chalk token on the table in front of it; `ringed`, in
+    /// its team ring. Faces +X.
+    private static func piece(team: Int, mark: Int?, ringed: Bool = false, glove: Fig.Side? = nil) -> Piece {
         let kind = SpoonBallPieces.kind(team: team)
         let foot = SpoonBallPieces.footRadius(kind)
-        let e = SpoonBallLook.piece(team: team)
+        let e = SpoonBallLook.figure(team: team, glove: glove ?? .left)
         e.addChild(KitchenProps.contactShadow(radius: SpoonBallPieces.contactShadowScale * foot))
         if ringed { e.addChild(SpoonBallLook.teamRing(team: team)) }
         var token: Entity?
@@ -420,7 +425,7 @@ final class SpoonBallScene {
             token = t
         }
         let body = e.findEntity(named: "body") ?? e
-        // The lay-out's tilt node: the body hangs from it, pivoting at the piece's feet.
+        // The lay-out's tilt node: the whole figure (its body and every joint) hangs from it, pivoting at the feet.
         var tilt: Entity?
         if body !== e, body.parent === e {
             let node = Entity()
@@ -430,18 +435,19 @@ final class SpoonBallScene {
             e.addChild(node)
             tilt = node
         }
-        return Piece(entity: e, body: body, look: look(team: team, mark: mark),
-                     height: SpoonBallPieces.height(kind), token: token, bodyScale: body.scale, ringed: ringed,
-                     tilt: tilt)
+        let figure = SpoonBallFigureState(e)
+        if glove == nil { figure.rig.showMitt(false) }
+        return Piece(entity: e, body: body, look: look(team: team, mark: mark), height: SpoonBallPieces.height(kind),
+                     token: token, ringed: ringed, tilt: tilt, glove: glove, figure: figure)
     }
 
-    /// Rebuilds `piece` if its team or mark changed, keeping where it stands and whether it shows.
+    /// Rebuilds `piece` if its team or mark changed, keeping where it stands, how it moves and whether it shows.
     private func dress(_ piece: inout Piece, team: Int, mark: Int?) {
         guard piece.look != Self.look(team: team, mark: mark) else { return }
-        var fresh = Self.piece(team: team, mark: mark, ringed: piece.ringed)
+        var fresh = Self.piece(team: team, mark: mark, ringed: piece.ringed, glove: piece.glove)
         fresh.entity.transform = piece.entity.transform
         fresh.entity.isEnabled = piece.entity.isEnabled
-        fresh.last = piece.last
+        fresh.figure?.carry(from: piece.figure)
         piece.entity.removeFromParent()
         root.addChild(fresh.entity)
         piece = fresh
@@ -449,9 +455,11 @@ final class SpoonBallScene {
 
     private func makeFigures() {
         for (i, home) in Baseball.fielderHomes.enumerated() {
-            var f = Self.piece(team: 1, mark: nil, ringed: i >= 2)
+            // The pitcher and the catcher wear the mitt on the right hand (the pitcher throws from the first-base
+            // side, where the tomato is held; the big mitt rests on that side of the plate), the rest on the left.
+            let f = Self.piece(team: 1, mark: nil, ringed: i >= 2, glove: i <= 1 ? Fig.pitcherGlove : .left)
             f.entity.position = Self.ground(home)
-            f.last = f.entity.position
+            if i == 1 { f.entity.scale = SIMD3(repeating: Fig.catcherScale) }
             root.addChild(f.entity)
             fielders.append(f)
         }
@@ -716,7 +724,7 @@ final class SpoonBallScene {
                        pitchTime: pitchTime, ball: ballPosition, delta: delta)
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
-        updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime, held: held)
+        updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime, held: held, delta: delta)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime, delta: delta)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
         updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
@@ -749,64 +757,82 @@ final class SpoonBallScene {
 
     // MARK: Figures
 
-    /// Fielders at their spots or running a play out, facing the ball; the pitcher rocks through the wind-up;
-    /// a fielder diving for a chance stretches out; the catcher crouches behind the plate, always. The chance's
-    /// fielder runs the route as this phone draws it (`BaseballClient.fielderSpot`: steered, with any correction
-    /// blended out).
+    /// Fielders at their spots or running a play out (legs and arms swinging with their speed), facing the ball
+    /// (or the way they run, looking over at it); the mitt held ready while the ball is live, and the fielder
+    /// nearest it reaching for it and stepping back so the ball sits in the mitt; a throw brings the other arm
+    /// through (seen from the ball leaving the hands, `SpoonBallFigure.BallWatch`); a fielder laying out for a
+    /// chance tips over whole on its tilt node, mitt out; an old-style dive stretches out. The pitcher holds the
+    /// tomato through the wind-up and comes through after it, rocking back and forward. The catcher, crouched
+    /// behind the plate, is posed with its mitt (`updateMitt`). The chance's fielder runs the route as this phone
+    /// draws it (`BaseballClient.fielderSpot`: steered, with any correction blended out).
     private func updateFielders(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
                                 chance: Baseball.FieldChance?, now: Double, playTime: Double, held: Double,
                                 pitchTime: Double, ball: SIMD3<Float>?, delta: Double) {
-        let ballField = ball.map { Vec2(Double($0.x), -Double($0.z)) }
         let playing = view.phase == .play
+        let dt = Float(delta)
+        // The ball the fielders watch: in play, or (mitts ready, nobody reaching) on its way to the plate.
+        let live = playing || view.phase == .pitch ? ball : nil
+        // Only the fielder nearest a ball in play reaches for it.
+        var nearest = -1
+        if playing, let ball {
+            var best = Float.greatestFiniteMagnitude
+            for i in fielders.indices {
+                let d = simd_distance(fielders[i].entity.position * [1, 0, 1], ball * [1, 0, 1])
+                if d < best { (nearest, best) = (i, d) }
+            }
+        }
+        catcherHome = true
         for i in fielders.indices {
             let piece = fielders[i]
+            guard var figure = piece.figure else { continue }
             let p = playing ? client.fielderSpot(i, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
                                                  held: held, now: now) : Baseball.fielderHomes[i]
-            let ground = Self.ground(p)
-            piece.entity.position = ground
-            if i == 1 {
-                // The crouch: the body squashed to `catcherCrouch` of its height (set again after a rebuild).
-                let crouched = piece.bodyScale * SIMD3<Float>(1, F.catcherCrouch, 1)
-                if simd_distance(piece.body.scale, crouched) > 0.0001 { piece.body.scale = crouched }
+            if i == 1, (p - Baseball.fielderHomes[1]).length < 0.5 { continue }
+            if i == 1 { catcherHome = false }
+            // The pitcher stands a step to the first-base side of the cookie's middle, where it holds the tomato.
+            var feet = Self.ground(i == 0 ? p + Vec2(Double(Fig.pitcherStep), 0) : p)
+            let (run, heading) = figure.gait(feet: feet, delta: dt)
+            // Face the ball while it's live, home plate otherwise (the pitcher straight in); running elsewhere,
+            // the way it runs, the head turned to the ball.
+            var watching = Fig.yaw(facing: (playing ? ball ?? .zero : .zero) - feet)
+            if i == 0, !playing { watching = Fig.pitcherYaw }
+            var yaw = figure.turn(toward: run > 0.5 ? heading ?? watching : watching, delta: dt)
+            // Laid out for it (`BaseballClient.layoutPose`): turned the way it dived and the whole figure tipped
+            // over on its tilt node (the slide along the ground is in `p`).
+            let layout = client.layoutPose(i, hit: hit, chance: chance, now: now)
+            if let layout, layout.toward.length > 0.01 {
+                yaw = Float(layout.toward.angle)
+                figure.yaw = yaw
             }
-            // Face the ball while it's live, home plate otherwise.
-            let target = playing ? (ballField ?? .zero) : Vec2.zero
-            Self.face(piece.entity, along: target - p)
-            let moved = simd_distance(ground, piece.last)
-            fielders[i].last = ground
-            let running = delta > 0 && Double(moved) / delta > 2
-            var bob: Float = running ? abs(sin(Float(time) * 15)) * 0.5 : 0
-            var lean: Float = running ? 0.14 : i == 1 ? 0.1 : 0
-            let pose = client.layoutPose(i, hit: hit, chance: chance, now: now)
-            if pose == nil, let tilt = piece.tilt, abs(tilt.orientation.angle) > 1e-6 {
-                // Up again: the tilt node back upright.
-                tilt.orientation = simd_quatf(angle: 0, axis: [0, 1, 0])
+            let laid = layout.map { Self.layoutTip(piece, pose: $0, at: p) } ?? 0
+            let look = watching.map { Fig.look(from: yaw, toward: $0) } ?? 0
+            if i == nearest, layout == nil, let ball {
+                feet = Fig.steppedBack(feet: feet, ball: ball, yaw: yaw)
+                feet.y = Self.groundHeight(x: feet.x, z: feet.z)
             }
-            if let pose {
-                // Laid out for it: the body tips toward the ball on its tilt node (the slide is in `p`).
-                Self.layOut(piece, pose: pose, at: p)
-                lean = 0
-                bob = 0
-            } else if let c = chance ?? hit?.chance, c.fielder == i, c.dive {
+            var tip: Float = 0
+            if layout == nil, let c = chance ?? hit?.chance, c.fielder == i, c.dive {
                 // A dive: stretch out through the moment the ball arrives, then lie there a beat.
                 let d = playTime - c.time
-                if d > -0.3 {
-                    lean = 1.15 * Float(min(1, (d + 0.3) / 0.25))
-                    bob = 0
-                }
+                if d > -0.3 { tip = 1.15 * Float(min(1, (d + 0.3) / 0.25)) }
             }
-            if i == 0, view.phase == .pitch {
-                // The wind-up: rock back, then forward through the release.
-                let u = pitchTime / Baseball.windup
-                if u < 1 {
-                    lean = u < 0.7 ? -0.35 * Float(sin(u / 0.7 * .pi / 2)) : -0.35 + 0.8 * Float((u - 0.7) / 0.3)
-                } else {
-                    lean = Float(max(0, 0.45 - (u - 1) * 1.2))
+            if i == 0, view.phase == .pitch { tip = Fig.pitcherRock(time: pitchTime) }
+            let place = Fig.Placement(feet: feet, yaw: yaw, tip: laid + tip, scale: i == 1 ? Fig.catcherScale : 1)
+            figure.place(place, entity: piece.entity, body: piece.body, tilt: piece.tilt, laid: laid)
+            if i == 0, view.phase == .aim || view.phase == .pitch {
+                figure.pose(Fig.pitching(ball: ball.map(place.local), time: view.phase == .pitch ? pitchTime : 0))
+            } else {
+                let hands = place.world(figure.glove)
+                let throwing = figure.watch.update(distance: playing ? ball.map { simd_distance($0, hands) } : nil,
+                                                   delta: dt)
+                var weight: Float = 0
+                if i == nearest, let ball {
+                    weight = Fig.reachWeight(distance: simd_distance(ball, place.world([0, Fig.hipY + Fig.shoulderUp, 0])))
                 }
-                bob = 0
+                figure.pose(Fig.fielding(ball: live.map(place.local), weight: weight, side: piece.glove ?? .left,
+                                         throwing: throwing, run: run, stride: figure.stride, look: look))
             }
-            piece.body.position = [0, bob, 0]
-            piece.body.orientation = simd_quatf(angle: -lean, axis: [0, 0, 1])
+            fielders[i].figure = figure
         }
         // The pitcher's mark token lies on the board just past the cookie mound's edge: keep it on the surface.
         if let token = fielders.first?.token, let pitcher = fielders.first?.entity {
@@ -842,24 +868,54 @@ final class SpoonBallScene {
         }
         if simd_distance(mitt.position, target) > 0.0005 { mitt.position = target }
         if abs(mitt.scale.x - pop) > 0.0005 { mitt.scale = SIMD3(repeating: pop) }
+
+        // The catcher crouched behind the plate, its hand in the big mitt wherever it goes (shuffling across and
+        // leaning in, `SpoonBallFigure.catcher`); out fielding a ball, it wears its own and the big one is put by.
+        Self.setEnabled(mitt, catcherHome)
+        guard fielders.count > 1, var catcher = fielders[1].figure else { return }
+        catcher.rig.showMitt(!catcherHome)
+        if catcherHome {
+            let (feet, drive) = Fig.catcher(mitt: target, spot: F.catcherSpot)
+            catcher.place(Fig.Placement(feet: feet, yaw: Fig.catcherYaw, scale: Fig.catcherScale),
+                          entity: fielders[1].entity, body: fielders[1].body)
+            catcher.pose(drive)
+            catcher.yaw = Fig.catcherYaw
+            catcher.stood = feet
+        }
+        fielders[1].figure = catcher
     }
 
 
     /// Runners on their bases, breaking for the next one while a fielding chance is open, or running the
     /// settled play out (an out fades away).
     private func updateRunners(view: Baseball.PublicView, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
-                               playTime: Double, held: Double) {
+                               playTime: Double, held: Double, delta: Double) {
         var used = 0
         // The batter is still in the box finishing the swing for a moment before running.
         let batterRuns = playTime >= 0.35
-        // A runner who scores steps off the field, except a home run's batter, who waits on the plate.
+        // A runner who scores steps off the field, except a home run's batter, who waits on the plate. Facing
+        // along the base path, legs and arms going with how fast it runs.
         func place(_ s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0) {
             guard used < runners.count else { return }
-            let r = runners[used].entity
+            let k = used
             used += 1
-            Self.setEnabled(r, visible && (s < 4 || staysHome))
-            r.position = Self.ground(Baseball.basePath(s)) + [0, Float(bob), 0]
-            Self.face(r, along: Baseball.basePath(min(s + 0.05, 4)) - Baseball.basePath(s))
+            let shown = visible && (s < 4 || staysHome)
+            Self.setEnabled(runners[k].entity, shown)
+            guard var figure = runners[k].figure else { return }
+            guard shown else {
+                figure.stood = nil
+                runners[k].figure = figure
+                return
+            }
+            let feet = Self.ground(Baseball.basePath(s))
+            let (run, _) = figure.gait(feet: feet, delta: Float(delta))
+            let along = Baseball.basePath(min(s + 0.05, 4)) - Baseball.basePath(s)
+            let yaw = figure.turn(toward: along.length > 0.01 ? Float(along.angle) : nil, delta: Float(delta))
+            figure.place(Fig.Placement(feet: feet, yaw: yaw, lift: Float(bob)), entity: runners[k].entity,
+                         body: runners[k].body)
+            figure.pose(Fig.fielding(ball: nil, weight: 0, side: .left, throwing: nil, run: run, stride: figure.stride,
+                                     look: 0))
+            runners[k].figure = figure
         }
         if let hit {
             // On a home run they jog the bases with a small hop in each stride (none under Reduce Motion).
@@ -883,7 +939,10 @@ final class SpoonBallScene {
                 place(Double(base) + Baseball.leadOff(base: base), visible: true)
             }
         }
-        for i in used..<runners.count { Self.setEnabled(runners[i].entity, false) }
+        for i in used..<runners.count {
+            Self.setEnabled(runners[i].entity, false)
+            runners[i].figure?.stood = nil
+        }
     }
 
     /// The batter's spoon ring as this phone knows it: my own live aim and the power loaded so far (or the swing
@@ -908,8 +967,8 @@ final class SpoonBallScene {
         return nil
     }
 
-    /// The batter in the box, a supporting piece beside the zone, and their rigid wooden spoon
-    /// (`SpoonBallSwing.pose`): the piece shuffles a little with the aim (and steps in for a far ring), the hands
+    /// The batter in the box, side-on to the plate beside the zone, and their rigid wooden spoon held in both hands
+    /// (`SpoonBallSwing.pose`): the figure shuffles a little with the aim (and steps in for a far ring), the hands
     /// ride to the ring's height and the spoon lies level across the plate through the ring (lining the swing
     /// up); it cocks back over the shoulder as the swing loads (my own hold, or as the pitch comes in, so the
     /// spoon is out of the ball's way by the time it arrives), then swings round through that line. The spoon is
@@ -961,6 +1020,9 @@ final class SpoonBallScene {
         batter.entity.orientation = simd_quatf(angle: F.batterTurn, axis: [0, 1, 0])
         // Leaning about the world's z (in the piece's turned frame), so the body and the hands go straight in.
         batter.body.orientation = simd_quatf(angle: -pose.lean, axis: SpoonBallSwing.leanAxis)
+        // Both hands on the handle, bending to reach it, the chest turning with the swing
+        // (`SpoonBallFigure.batting`).
+        batter.figure?.pose(Fig.batting(pose))
         if simd_distance(spoonPivot.position, pose.hands) > 0.0001 { spoonPivot.position = pose.hands }
         // Yaw, then tilt, then roll about the spoon's own length: `SpoonBallSwing.Pose.rotation`.
         spoonPivot.orientation = simd_quatf(angle: pose.yaw, axis: [0, 1, 0]) * simd_quatf(angle: pose.tilt, axis: [0, 0, 1])
@@ -1483,16 +1545,15 @@ final class SpoonBallScene {
         return F.isOnCloth(x: x, z: z) ? placematTop : 0
     }
 
-    /// Turns a figure (which faces +X) to look along the field direction `d`.
     /// How far a piece that laid out leans over at full length (radians from upright).
     static let layoutTilt: Float = 1.2
 
-    /// The lay-out pose (`Baseball.layoutPose`): the piece turned the way it dived, and its tilt node alone
-    /// (`Piece.tilt`, between the root and the body) tipped forward about its feet by `down` of `layoutTilt`
-    /// (never so far that its top reaches the outfield wall), so the team ring, the contact shadow and the mark
-    /// token stay flat on the table and any figure that replaces the shaker body dives the same way. The slide
-    /// along the ground is in the piece's position (`Baseball.layoutSlide`, inside the wall like every fielder's).
-    private static func layOut(_ piece: Piece, pose: (down: Double, toward: Vec2), at p: Vec2) {
+    /// The lay-out's tip (`Baseball.layoutPose`): forward about the feet by `down` of `layoutTilt`, never so far
+    /// that the top of the cap reaches the outfield wall. The scene turns the figure the way it dived and puts
+    /// this on its tilt node alone (`Piece.tilt`, between the root and the body), so the team ring, the contact
+    /// shadow and the mark token stay flat on the table while the whole person dives. The slide along the ground
+    /// is in the piece's position (`Baseball.layoutSlide`, inside the wall like every fielder's).
+    private static func layoutTip(_ piece: Piece, pose: (down: Double, toward: Vec2), at p: Vec2) -> Float {
         var tilt = layoutTilt * Float(pose.down)
         // Room ahead to the wall's inner face along the dive.
         let along = p.x * pose.toward.x + p.y * pose.toward.y
@@ -1500,13 +1561,7 @@ final class SpoonBallScene {
             .squareRoot()
         let fits = Float(max(0, room - 0.3)) / max(piece.height, 0.1)
         if fits < 1 { tilt = min(tilt, asin(fits)) }
-        face(piece.entity, along: pose.toward)
-        piece.tilt?.orientation = simd_quatf(angle: -tilt, axis: [0, 0, 1])
-    }
-
-    static func face(_ entity: Entity, along d: Vec2) {
-        guard d.length > 0.01 else { return }
-        entity.orientation = simd_quatf(angle: Float(atan2(d.y, d.x)), axis: [0, 1, 0])
+        return tilt
     }
 
     static func setEnabled(_ entity: Entity, _ on: Bool) {
