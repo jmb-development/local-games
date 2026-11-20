@@ -820,7 +820,9 @@ final class BaseballRunningRulesTests: XCTestCase {
     // MARK: One auto throw
 
     /// Over many raced plays (random runners, outs and Go/Back calls, some made while the throw is picked), the
-    /// throw the host makes if nobody picks is always the one the throw pad stars and a computer fielder picks.
+    /// throw the host makes if nobody picks is always the one the throw pad stars and a computer fielder picks
+    /// (`BaseballBot.sensibleThrow`, the pick its `pickThrow` makes when it works out the best base), each from
+    /// the public view its phone gets.
     func testTheHostThePadAndTheComputerAgreeOnTheThrow() throws {
         var rng = GameRNG(seed: 91)
         var compared = 0
@@ -856,13 +858,14 @@ final class BaseballRunningRulesTests: XCTestCase {
                                                  runners: Int.random(in: 1...15, using: &rng),
                                                  go: Double.random(in: 0..<1, using: &rng) < 0.7, time: now)), as: by)
                 }
-                guard steps % 3 == 0, let choice = sim.state.throwChoice, let chance = sim.state.chance,
+                guard steps % 3 == 0, let choice = sim.state.throwChoice, sim.state.chance != nil,
                       let run = sim.state.run, run.raced else { continue }
                 let view = sim.publicView()
                 phone.receive(view, at: 100 + now)
                 compared += 1
                 XCTAssertEqual(phone.recommendedThrow, choice.auto, "seed \(seed): the pad's star, \(choice.targets)")
-                XCTAssertEqual(B.racedAutoThrow(try XCTUnwrap(view.run), chance: chance, choice: choice, outs: view.outs),
+                XCTAssertEqual(BaseballBot.sensibleThrow(view, choice: try XCTUnwrap(view.throwChoice),
+                                                         chance: try XCTUnwrap(view.chance)),
                                choice.auto, "seed \(seed): the computer's pick")
             }
         }
