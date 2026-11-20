@@ -293,9 +293,15 @@ extension Baseball {
     }
 
     /// The ball is in play with stealers running: they start the play already on their way, and the play is
-    /// decided by races from the start.
+    /// decided by races from the start. A ball in play with no running play (a home run: everyone scores) ends the
+    /// steal there all the same, so no phone draws a throw for it (the catcher stays down, and the cover carries
+    /// on into the play from where it was, `BaseballClient.stealCoverOffset`).
     static func stealIntoPlay(_ state: inout State, swing: Swing) -> [GameEffect] {
-        guard let steal = state.steal, var run = state.run else { return [] }
+        guard let steal = state.steal else { return [] }
+        guard var run = state.run else {
+            state.steal = nil
+            return []
+        }
         run.steal = steal.runners
         // Seconds of full stride it took to get where they are (from their lean, `stealFrom`), and how much of the
         // lean they still had to go (a late Go), so the play picks them up where they were drawn.
