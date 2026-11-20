@@ -511,7 +511,29 @@ public enum Baseball: GameDefinition {
         id: "baseball",
         title: "Spoon Ball",
         tagline: "Swing a wooden spoon at cherry tomatoes on a tablecloth diamond.",
-        rules: """
+        rules: rules(chase: chaseFielding),
+        quickStart: [
+            QuickStep(symbol: "baseball.fill", text: "Hit the tomato with your spoon and score runs"),
+            QuickStep(symbol: "hand.tap.fill", text: "Drag the ring to the ball, hold Swing, let go as it arrives"),
+            QuickStep(symbol: "trophy.fill", text: "Most runs after 3 innings wins"),
+        ],
+        symbol: "baseball.fill",
+        categories: [.realtime, .party, .kids],
+        minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 10,
+        tickRate: Baseball.stepRate, wireVersion: 3)
+
+    /// The how-to-play text. With run-to-the-ball fielding on (`chaseFielding`) the fielding part says how to run
+    /// the fielder; with it off, it reads exactly as before.
+    static func rules(chase: Bool) -> String {
+        let fielding = chase ? """
+        Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. One player on \
+        the fielding side runs the fielder for the whole half. Hold to run your fielder to the ball, let go to \
+        catch: let go when the rings meet. Miss, and it drops for a hit.
+        """ : """
+        Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. Anyone on the \
+        fielding side taps once when it closes to catch it or field it. Miss, and it drops for a hit.
+        """
+        return """
         Two teams take turns at bat for 3 innings. Players alternate seats: with 2 players it is one on one, with \
         3 or 4 it is two teams. Computer players can fill in.
 
@@ -530,24 +552,14 @@ public enum Baseball: GameDefinition {
         band for a Perfect pitch (faster, more curl, right on target) or in the yellow for a Good one. Let go too \
         soon and it hangs over the middle; hold too long and it goes wild. Low pitches are harder to hit far.
 
-        Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. Anyone on the \
-        fielding side taps once when it closes to catch it or field it. Miss, and it drops for a hit. When a throw \
-        can get someone out, the bases you can throw to light up: tap one. Throw to the base the lead runner is \
-        running to for a force out, or to first for the batter. On a deep catch with a runner on third, throw \
-        home to race them in. If you don't pick, the throw goes to the usual base.
+        \(fielding) When a throw can get someone out, the bases you can throw to light up: tap one. Throw to \
+        the base the lead runner is running to for a force out, or to first for the batter. On a deep catch with \
+        a runner on third, throw home to race them in. If you don't pick, the throw goes to the usual base.
 
         Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. Most \
         runs after 3 innings wins.
-        """,
-        quickStart: [
-            QuickStep(symbol: "baseball.fill", text: "Hit the tomato with your spoon and score runs"),
-            QuickStep(symbol: "hand.tap.fill", text: "Drag the ring to the ball, hold Swing, let go as it arrives"),
-            QuickStep(symbol: "trophy.fill", text: "Most runs after 3 innings wins"),
-        ],
-        symbol: "baseball.fill",
-        categories: [.realtime, .party, .kids],
-        minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 10,
-        tickRate: Baseball.stepRate, wireVersion: 3)
+        """
+    }
 
     // MARK: Setup
 

@@ -884,6 +884,17 @@ final class BaseballChaseTests: XCTestCase {
         if checked == 0 { throw XCTSkip("no throw that opens straight after the catch") }
     }
 
+    /// How to play says how to run the fielder only when the gate is on; with it off, the old fielding words.
+    func testTheRulesMentionRunningOnlyWithTheGateOn() {
+        let on = B.rules(chase: true), off = B.rules(chase: false)
+        XCTAssertTrue(on.contains("Hold to run your fielder to the ball, let go to catch"))
+        XCTAssertFalse(off.contains("Hold to run"))
+        XCTAssertTrue(off.contains("Anyone on the fielding side taps once when it closes to catch it or field it. Miss, "
+                                   + "and it drops for a hit. When a throw can get someone out, the bases you can throw "
+                                   + "to light up: tap one."))
+        XCTAssertEqual(B.info.rules, B.rules(chase: B.chaseFielding))
+    }
+
     func testTheGateIsOffInAppStoreBuilds() throws {
         XCTAssertFalse(B.chaseInAppStoreBuilds, "the owner decides after the playtest")
         XCTAssertFalse(B.chaseFieldingOn(testBuild: false), "an App Store build plays as before")
