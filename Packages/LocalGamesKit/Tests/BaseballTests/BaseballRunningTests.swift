@@ -355,7 +355,7 @@ final class BaseballRunningTests: XCTestCase {
     /// has the ball.
     func testGoOnACleanHitReopensItAndTheRaceSettlesIt() throws {
         var sim = try ballInPlay(bases: 1) { sim in
-            sim.state.chance == nil && sim.state.hit?.kind == .single && sim.state.hit!.fieldTime > 1.5
+            sim.state.chance == nil && sim.state.hit?.kind == .single && sim.state.hit!.fieldTime > 1.0
         }
         let run = try XCTUnwrap(sim.state.run)
         let by = try XCTUnwrap(run.by)

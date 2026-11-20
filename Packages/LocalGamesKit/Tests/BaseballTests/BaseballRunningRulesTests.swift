@@ -204,7 +204,9 @@ final class BaseballRunningRulesTests: XCTestCase {
     /// start of the play is dropped, the play is never reopened and nothing is counted twice.
     func testAClosedPlayTakesNoCallEvenOneStampedAtTheStart() throws {
         var sim = try ballInPlay(bases: 0b001) { sim in
-            sim.state.chance.map { $0.hang == 0 } == true && sim.state.ifFielded?.kind == .groundOut
+            // A grounder with a throw to pick (real flight makes a double-play ball of every one with a runner on).
+            sim.state.chance.map { $0.hang == 0 } == true
+                && [.groundOut, .doublePlay].contains(sim.state.ifFielded?.kind)
         }
         let by = try XCTUnwrap(sim.state.run?.by)
         let choice = try XCTUnwrap(try fieldIt(&sim))
@@ -228,7 +230,9 @@ final class BaseballRunningRulesTests: XCTestCase {
     /// to take back.
     func testAFirstCallNeedsSomethingOpen() throws {
         var sim = try ballInPlay(bases: 0b001) { sim in
-            sim.state.chance.map { $0.hang == 0 } == true && sim.state.ifFielded?.kind == .groundOut
+            // A grounder with a throw to pick (real flight makes a double-play ball of every one with a runner on).
+            sim.state.chance.map { $0.hang == 0 } == true
+                && [.groundOut, .doublePlay].contains(sim.state.ifFielded?.kind)
         }
         let by = try XCTUnwrap(sim.state.run?.by)
         let choice = try XCTUnwrap(try fieldIt(&sim))
@@ -320,5 +324,96 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertFalse(phone.runButton(go: true, at: 10.3).enabled)
         XCTAssertFalse(phone.runButton(go: false, at: 10.3).enabled)
         XCTAssertNil(phone.sendRun(go: true, at: 10.3))
+    }
+
+    // MARK: Real flight
+
+    /// A table with base running and real flight both on, `bases` on, and a ball in play `accept` likes.
+    private func realFlightPlay(bases: Int, _ accept: (Table) -> Bool) throws -> Table {
+        var rng = GameRNG(seed: 21)
+        for seed in 1...6000 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: true,
+                                             flight: true))
+            sim.state.bases = bases
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            let late = Double.random(in: -0.1...0.1, using: &rng)
+            let over = Double.random(in: -0.35...0.35, using: &rng)
+            let power = Double.random(in: 0.2...1, using: &rng)
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            while B.phaseElapsed(sim.state) < p.plateTime + max(late, 0) + 0.02 { try sim.tick(B.dt) }
+            try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late, height: p.y + over, power: power)),
+                         as: try XCTUnwrap(sim.state.batter))
+            if sim.state.phase == .play, sim.state.chance != nil || sim.state.hit != nil, accept(sim) { return sim }
+        }
+        throw XCTSkip("no such play found")
+    }
+
+    /// Plays a raced play out until it is on the board, and checks nobody was lost: every runner in the play ends
+    /// out, on a base or home, nobody shares a base, and the board says the same. Returns the ends.
+    private func settleAndCheck(_ sim: inout Table, bases: Int) throws -> [Int] {
+        let outs = sim.state.outs, runs = sim.state.runs.reduce(0, +)
+        var steps = 0
+        while !sim.state.runDone, sim.state.phase == .play, steps < 900 {
+            try sim.tick(B.dt)
+            steps += 1
+        }
+        XCTAssertTrue(sim.state.runDone, "the raced play settles")
+        let hit = try XCTUnwrap(sim.state.hit)
+        let starts = (0...3).filter { $0 == 0 || bases & (1 << ($0 - 1)) != 0 }
+        let ends = starts.map { hit.runners[$0] }
+        XCTAssertTrue(ends.allSatisfy { (0...4).contains($0) }, "\(hit.runners)")
+        let stand = ends.filter { (1...3).contains($0) }
+        XCTAssertEqual(Set(stand).count, stand.count, "\(hit.runners)")
+        let made = ends.filter { $0 == 0 }.count
+        if outs + made < B.outsPerHalf {
+            XCTAssertEqual(sim.state.outs, outs + made)
+            XCTAssertEqual(sim.state.runs.reduce(0, +), runs + ends.filter { $0 == 4 }.count)
+            XCTAssertEqual(sim.state.bases, stand.reduce(0) { $0 | 1 << ($1 - 1) })
+        }
+        return ends
+    }
+
+    /// Real flight on: a fly caught with a runner on third the old play kept there, who tags up after the catch.
+    /// The play is raced: the batter is out, and the runner scores or is thrown out at home, with nobody lost.
+    func testATagUpOnARealFlightCatchIsRaced() throws {
+        var sim = try realFlightPlay(bases: 0b100) { sim in
+            guard let chance = sim.state.chance else { return false }
+            // A fly the old play doesn't send them home on: the tag-up is theirs.
+            return chance.flight != nil && chance.hang > 0 && chance.time > 1.2 && sim.state.ifFielded?.kind == .flyOut
+                && sim.state.ifFielded?.runners[3] == 3
+        }
+        let by = try XCTUnwrap(sim.state.run?.by)
+        _ = try fieldIt(&sim)
+        let tag = B.phaseElapsed(sim.state) + 0.05
+        try tick(&sim, to: tag)
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 3, go: true, time: tag)), as: by)
+        XCTAssertEqual(sim.state.run?.raced, true)
+        let ends = try settleAndCheck(&sim, bases: 0b100)
+        XCTAssertEqual(ends[0], 0, "caught: the batter is out")
+        XCTAssertTrue([0, 4].contains(ends[1]), "the runner from third: \(ends)")
+    }
+
+    /// Real flight on: a hit that caroms off the wall with a runner on first, everyone sent on. The play is raced
+    /// with the ball run down where the carom took it; the runner from first gets at least to second (or is out),
+    /// nobody is lost.
+    func testRunnersAdvanceOnARealFlightCarom() throws {
+        var sim = try realFlightPlay(bases: 0b001) { sim in
+            guard let hit = sim.state.hit, let launch = hit.flightLaunch, hit.kind.isHit, hit.kind != .homeRun else {
+                return false
+            }
+            let flight = B.ballFlight(launch)
+            return flight.wall != nil && !flight.over && sim.state.run?.closes.map { $0 > 0.5 } == true
+        }
+        let by = try XCTUnwrap(sim.state.run?.by)
+        try tick(&sim, to: 0.4)
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runners: B.RunCall.all, go: true,
+                                    time: 0.4)), as: by)
+        XCTAssertEqual(sim.state.run?.raced, true)
+        // A fielder has it where the carom took it: the throw (picked, or the one nobody picks) is raced.
+        let ends = try settleAndCheck(&sim, bases: 0b001)
+        XCTAssertTrue(ends[1] == 0 || ends[1] >= 2, "the runner from first: \(ends)")
+        XCTAssertTrue(ends[0] == 0 || ends[0] >= 1, "the batter: \(ends)")
     }
 }
