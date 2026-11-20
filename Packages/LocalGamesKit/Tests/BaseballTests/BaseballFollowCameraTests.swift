@@ -251,6 +251,9 @@ class BaseballFollowCameraTests: XCTestCase {
         var shot: F.Shot
         var ball: SIMD3<Float>
         var fielder: Vec2?
+        /// The fielder who had the chance (the one a child times the tap on), even after a miss, when `fielder` is
+        /// whoever runs the loose ball down.
+        var tried: Vec2?
     }
 
     /// Plays `play` on the phone of `me` (the fielder taps when the play has them tap), from the shot its first
@@ -289,17 +292,20 @@ class BaseballFollowCameraTests: XCTestCase {
                 ballField = (Vec2(0, 0), 1)
             }
             let ball = F.world(ballField.0, height: F.ballRadius + F.drawnHeight(ballField.1))
-            var fielder: Vec2?
+            var fielder: Vec2?, tried: Vec2?
             if let c = chance ?? hit?.chance {
                 // The chance's fielder until the ball reaches the glove; after a miss, whoever runs it down.
                 let index = hit.map { $0.fielded == false && motionTime > c.time ? $0.fielder : c.fielder } ?? c.fielder
                 fielder = B.fielderPosition(index, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
                                             held: client.heldUntil, at: motionTime)
+                tried = index == c.fielder ? fielder
+                    : B.fielderPosition(c.fielder, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
+                                        held: client.heldUntil, at: motionTime)
             } else if let hit {
                 fielder = B.fielderPosition(hit.fielder, hit: hit, at: motionTime)
             }
             frames.append(Frame(now: now, playTime: playTime, motionTime: motionTime, inPlay: view.phase == .play, aim: aim,
-                                shot: rig!.shot, ball: ball, fielder: fielder))
+                                shot: rig!.shot, ball: ball, fielder: fielder, tried: tried))
             now += dt
         }
         return frames
@@ -501,10 +507,11 @@ class BaseballFollowCameraTests: XCTestCase {
             let reference = try tall(chased ? F.chase(at: chance.point, scale: tagUpComing ? 1 : F.chaseFollowScale) : F.field,
                                      chance.point)
             let at = "\(play.name) lag \(play.lag) \(me == play.fielder ? "fielder" : "watcher")"
-            // Through the window: the fielder where they are drawn, against the reference shot at the glove spot.
-            // By the play clock, which the tap window runs on.
+            // Through the window: the fielder who had the chance where they are drawn (after a miss too, not whoever
+            // runs the loose ball down), against the reference shot at the glove spot. By the play clock, which the
+            // tap window runs on.
             for g in watched where g.playTime >= chance.time - chance.window && g.playTime <= chance.time + chance.window {
-                let now = try tall(g.shot, g.fielder ?? chance.point)
+                let now = try tall(g.shot, g.tried ?? chance.point)
                 leastTall = min(leastTall, now)
                 leastShare = min(leastShare, now / reference)
                 XCTAssertGreaterThanOrEqual(now, reference, "\(at): the fielder at \(g.playTime - chance.time) s from the glove")
@@ -514,7 +521,7 @@ class BaseballFollowCameraTests: XCTestCase {
             let mine = me == play.fielder && (play.tap == .onTime || play.tap == .lateCatch) ? play.tapAt : .infinity
             let drawn = min(arrived, mine) + Self.calledHold
             for g in watched where !tagUpComing && g.motionTime >= chance.time - chance.window && g.playTime <= drawn {
-                let now = try tall(g.shot, g.fielder ?? chance.point)
+                let now = try tall(g.shot, g.tried ?? chance.point)
                 leastDrawn = min(leastDrawn, now / reference)
                 XCTAssertGreaterThanOrEqual(now, reference, "\(at): the fielder \(g.playTime - min(arrived, mine)) s after the call")
             }
