@@ -32,6 +32,8 @@ final class HostMatch {
     var scheduledTickWaited: TimeInterval = 0
     /// True while the match's clocks are stopped (`HostSession.syncClocks`): no ticks, no scheduled tick fires.
     var clockPaused = false
+    /// The clock the match's computer players think on, paused and resumed with the match's clocks.
+    var botClock: PausableBotClock?
     var isFinished = false
     /// Unreliable views only: when unchanged views were last re-sent, so an update lost on the radio heals.
     var lastUnreliableRefresh = ContinuousClock.now
@@ -106,6 +108,9 @@ extension HostSession {
 
     /// True while the running match's clocks are stopped: no ticks, and a pending scheduled tick waits.
     public var debugClocksPaused: Bool { match?.clockPaused ?? false }
+
+    /// The clock the running match's computer players think on (paused with the match's clocks).
+    public var debugBotClock: PausableBotClock? { match?.botClock }
 
     /// Fires the pending scheduled tick now (with its scheduled delay as `elapsed`) instead of waiting. Does
     /// nothing while the clocks are paused.
@@ -221,6 +226,7 @@ extension HostSession {
         guard !m.clockPaused else { return }
         m.clockPaused = true
         m.localRuntime?.matchPaused()   // it measures the pause on its own game clock
+        m.botClock?.pause()             // and the bots theirs, so a play they saw begin keeps its timing
         m.tickLoop?.cancel()
         m.tickLoop = nil
         if m.scheduledTickDelay != nil, let task = m.scheduledTick {
@@ -236,6 +242,7 @@ extension HostSession {
         guard m.clockPaused else { return }
         m.clockPaused = false
         m.localRuntime?.matchResumed()
+        m.botClock?.resume()
         startTickLoop(m)
         if let delay = m.scheduledTickDelay, m.scheduledTick == nil {
             armScheduledTick(m, wait: max(0, delay - m.scheduledTickWaited), generation: m.scheduledTickGeneration)
@@ -270,7 +277,10 @@ extension HostSession {
     /// Creates a runtime for every computer player in the match, fed from the views just computed.
     private func seatBots(_ m: HostMatch, seed: UInt64) {
         guard let pub = m.lastPublic else { return }
-        let clock = makeBotClock()
+        // Paused with the match (`pauseClocks`): a bot times its plays on `now`, which must skip a pause.
+        let clock = PausableBotClock(base: makeBotClock())
+        m.botClock = clock
+        if m.clockPaused { clock.pause() }
         if m.game.habitLearner != nil, let knownHabits, m.players.contains(where: \.isBot) {
             for p in m.players where !p.isBot && learnsHabitsOf.contains(p.id) {
                 if let known = knownHabits(m.game.id, p.id) { m.knownHabits[p.id] = known }

@@ -76,6 +76,38 @@ final class SeatHoldTests: XCTestCase {
         }
     }
 
+    /// The match's computer players think on a clock that pauses with it: a play a bot saw begin keeps its
+    /// game-time beat, instead of having the whole pause added (Spoon Ball's bot batter would swing 45 s late).
+    func testTheBotsClockPausesWithTheMatch() async throws {
+        let t = LocalPlayTable(clients: 2, lag: .off)
+        let botBase = ManualBotClock()
+        t.host.makeBotClock = { botBase }
+        let started = await t.start("fast-tally")
+        XCTAssertTrue(started)
+        let clock = try XCTUnwrap(t.host.debugBotClock)
+        botBase.advance(to: 3)
+        XCTAssertFalse(clock.isPaused)
+        XCTAssertEqual(clock.now, 3, accuracy: 1e-12)
+
+        t.drop(client: 0)
+        XCTAssertTrue(clock.isPaused)
+        botBase.advance(by: 45)
+        XCTAssertEqual(clock.now, 3, accuracy: 1e-12, "the bots' time stands still while someone is away")
+
+        t.reconnect(client: 0)
+        let back = await waitUntil(timeout: t.timeout) { !t.host.lobby.isMatchPaused }
+        XCTAssertTrue(back)
+        XCTAssertFalse(clock.isPaused)
+        botBase.advance(by: 1)
+        XCTAssertEqual(clock.now, 4, accuracy: 1e-12, "and carries on without the pause")
+
+        t.host.enterBackground()
+        XCTAssertTrue(clock.isPaused, "the host's app going away pauses them too")
+        t.host.returnToForeground()
+        XCTAssertFalse(clock.isPaused)
+        t.host.leave()
+    }
+
     /// Makes every game's own clock (`MatchTimeline`) read the table's manual clock, so a test can skip time.
     /// Returns the undo.
     private func gameTimeFollows(_ t: LocalPlayTable) -> () -> Void {
