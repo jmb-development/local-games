@@ -256,8 +256,14 @@ final class DuelRenderer {
         if let arc = frame.aimArc, !arc.isEmpty { points.append(arc[min(7, arc.count - 1)]) }
         if points.isEmpty { for s in map.spawns { points.append(s - Vec2(0, PerkDuel.Tuning.bodyHalf.y)) } }
         if playArea == nil { playArea = DuelCamera.playArea(map) }
-        let target = DuelCamera.solve(points: points, screen: screen, safe: safe, bounds: playArea)
+        // Only someone in play makes the camera hurry; the look-ahead point below just widens the view.
         let urgent = camera.map { DuelCamera.losesPoint(points, camera: $0, screen: screen, safe: safe) } ?? false
+        if let body = frame.myBody, let seat = mySeat, let k = view.seatList.firstIndex(of: seat), k < view.fighters.count,
+           view.fighters[k].alive,
+           let lead = DuelCamera.leadPoint(position: view.fighters[k].position, velocity: body.vel, bounds: playArea) {
+            points.append(lead)
+        }
+        let target = DuelCamera.solve(points: points, screen: screen, safe: safe, bounds: playArea)
         let cam = DuelCamera.eased(from: cut ? nil : camera, to: target, dt: dt, reduceMotion: reduceMotion, urgent: urgent)
         camera = cam
         client.drawnCamera = (cam, screen, safe)

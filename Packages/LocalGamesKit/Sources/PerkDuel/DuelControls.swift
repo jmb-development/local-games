@@ -13,9 +13,18 @@ import RealtimeKit
 struct DuelMoveTouch: Equatable {
     var origin: Vec2
     var location: Vec2
+    /// When the thumb came down (the input loop's clock) and the furthest it has strayed from where it landed, for
+    /// telling a tap from a push (`DuelMoveTaps`).
+    var downAt = 0.0
+    var start: Vec2 = .zero
+    var strayed = 0.0
 
     func moved(to point: Vec2) -> DuelMoveTouch {
-        DuelMoveTouch(origin: DuelStick.followedOrigin(origin: origin, touch: point), location: point)
+        var next = self
+        next.origin = DuelStick.followedOrigin(origin: origin, touch: point)
+        next.location = point
+        next.strayed = max(strayed, point.distance(to: start))
+        return next
     }
 
     /// Where to draw the knob: under the thumb, held inside the ring.
@@ -23,14 +32,17 @@ struct DuelMoveTouch: Equatable {
 }
 
 /// The move zone: a floating stick wherever the left thumb lands. At rest only a small faint hint low in the
-/// corner (`ThumbHint`); under the thumb the kit's full joystick ring, solid in my deep colour. Reports every change.
+/// corner (`ThumbHint`); under the thumb the kit's full joystick ring, solid in my deep colour, with a small arrow
+/// above it that says pushing up jumps. Reports every change.
 struct DuelMoveStick: View {
     /// The hint's centre, in this zone's own points.
     let rest: CGPoint
     let tint: Color
     /// A figure is under the resting hint: it fades further.
     var covered = false
-    let onChange: (DuelMoveTouch?) -> Void
+    /// The clock the input loop reads.
+    let now: () -> Double
+    let onChange: (_ old: DuelMoveTouch?, _ new: DuelMoveTouch?) -> Void
     @GestureState private var touch: DuelMoveTouch? = nil
 
     var body: some View {
@@ -43,18 +55,33 @@ struct DuelMoveStick: View {
                 .opacity(touch == nil ? 1 : 0)
             JoystickRing(origin: touch?.origin.cgPoint ?? rest, knob: touch?.knob, isActive: touch != nil, tint: tint,
                          travel: CGFloat(DuelStick.travel), idle: .hidden)
+            if let touch {
+                // Up jumps: a small chevron just above the ring, brighter while the push is past the jump line.
+                let up = DuelStick.vertical(origin: touch.origin, touch: touch.location) < DuelStick.jumpOn
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(up ? KitchenPalette.chalk.color : KitchenPalette.chalk.color.opacity(0.6))
+                    .shadow(color: AppTheme.Shadow.warm.opacity(0.5), radius: 2)
+                    .position(x: touch.origin.cgPoint.x, y: touch.origin.cgPoint.y - CGFloat(DuelStick.travel) - 26)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .gesture(
             DragGesture(minimumDistance: 0)
                 .updating($touch) { drag, state, _ in
                     let point = Vec2(drag.location)
-                    state = (state ?? DuelMoveTouch(origin: Vec2(drag.startLocation), location: point)).moved(to: point)
+                    if state == nil {
+                        let start = Vec2(drag.startLocation)
+                        state = DuelMoveTouch(origin: start, location: start, downAt: now(), start: start)
+                    }
+                    state = state?.moved(to: point)
                 }
         )
-        .onChange(of: touch) { _, now in onChange(now) }
+        .onChange(of: touch) { old, new in onChange(old, new) }
         .accessibilityElement()
         .accessibilityLabel(Text("Move stick"))
-        .accessibilityHint(Text("Drag left or right to run, push down to drop through a ledge"))
+        .accessibilityHint(Text("Drag left or right to run, push up to jump, push down to drop through a ledge. Tap twice to roll."))
     }
 }
 
@@ -210,8 +237,8 @@ struct DuelRollButton: View {
     }
 }
 
-/// Jump: a 56 pt cream disc up and inward from the aim stick's corner. Jumps the moment the finger comes
-/// down; holding it jumps higher.
+/// Jump: a 56 pt cream disc up and inward from the aim stick's corner, for players who like a button (pushing
+/// the move stick up jumps too). Jumps the moment the finger comes down; holding it jumps higher.
 struct DuelJumpButton: View {
     let isEnabled: Bool
     let onPress: () -> Void

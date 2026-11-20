@@ -13,11 +13,14 @@ public enum DuelStick {
     public static let travel = 56.0
     /// Pushes shorter than this share of `travel` count as no push.
     public static let deadZone = 0.1
-    /// Share of the response that is linear; the rest is quadratic.
-    public static let linearShare = 0.3
+    /// Share of the response that is linear; the rest is quadratic. Mostly linear, so a half push already runs at
+    /// a useful pace (small hands rarely push to the rim).
+    public static let linearShare = 0.6
+    /// A push this share of `travel` long is already full strength.
+    public static let fullAt = 0.85
     /// The move stick pushed up past `jumpOn` (as a share of travel) is a jump press; it re-arms above `jumpOff`,
     /// and the jump stays held (full height) while the stick is beyond `jumpOff`.
-    public static let jumpOn = -0.55, jumpOff = -0.35
+    public static let jumpOn = -0.5, jumpOff = -0.3
     /// The move stick pushed down past this is "down" (`my = 1`: drop through a plank, fast-fall).
     public static let downOn = 0.6
     /// Points the aim thumb must move before the drag aims; released sooner than `tapTime` without that is a tap.
@@ -26,7 +29,7 @@ public enum DuelStick {
     /// Strength (0...1) for a raw deflection `length` (0...1 of travel, longer is clamped).
     public static func response(_ length: Double) -> Double {
         guard length.isFinite, length > deadZone else { return 0 }
-        let t = (min(length, 1) - deadZone) / (1 - deadZone)
+        let t = (min(length, fullAt) - deadZone) / (fullAt - deadZone)
         return linearShare * t + (1 - linearShare) * t * t
     }
 
@@ -90,6 +93,35 @@ public enum DuelStick {
     /// A touch on the aim pad released after `duration` seconds is a tap when it never aimed and was quick.
     public static func isTap(duration: Double, dragged: Bool) -> Bool {
         !dragged && duration.isFinite && duration >= 0 && duration < tapTime
+    }
+}
+
+/// Roll on the left thumb: tap the move side, then put the thumb straight back down. The second touch rolls the
+/// way the stick then points (the way the figure faces when it is centred) and goes on running as a normal stick.
+/// A tap is short and nearly still, so running, jumping and lifting to re-grip never roll.
+public struct DuelMoveTaps: Equatable, Sendable {
+    /// A touch that lifts within this long (seconds) and moved less than `tapMove` points is a tap.
+    public static let tapTime = 0.22, tapMove = 14.0
+    /// The second touch must land within this long of the tap's lift.
+    public static let window = 0.3
+
+    /// When the last tap lifted.
+    public var tapLiftedAt: Double?
+
+    public init() {}
+
+    /// A thumb landed at `now`: true when it is the second half of a double tap (a roll). Uses the tap up.
+    public mutating func touchDown(at now: Double) -> Bool {
+        defer { tapLiftedAt = nil }
+        guard let lift = tapLiftedAt, now.isFinite else { return false }
+        return now - lift >= 0 && now - lift <= Self.window
+    }
+
+    /// A thumb that came down at `downAt` and strayed at most `moved` points from where it landed lifted at `now`.
+    public mutating func lift(at now: Double, downAt: Double, moved: Double, rolled: Bool) {
+        let quick = now.isFinite && downAt.isFinite && now - downAt >= 0 && now - downAt < Self.tapTime
+        // The touch that rolled never starts another double tap.
+        tapLiftedAt = !rolled && quick && moved.isFinite && moved < Self.tapMove ? now : nil
     }
 }
 
@@ -223,6 +255,13 @@ public enum DuelAimAssist {
 }
 
 extension PerkDuel {
+    /// The aim of a figure whose aim thumb is off: the last aim, mirrored when it points the other way from the
+    /// way the figure faces, so the spoon (and a hands-off flick) follows the run. Straight up or down is kept.
+    public static func restingAim(_ aim: Vec2, facing: Int) -> Vec2 {
+        guard aim.isFinite, facing != 0, aim.x * Double(facing) < -1e-6 else { return aim }
+        return Vec2(-aim.x, aim.y)
+    }
+
     /// Rivals standing in `view` (seat and position), for the aim helpers.
     static func aimRivals(_ view: PublicView, mySeat: Int?) -> [(seat: Int, pos: Vec2)] {
         zip(view.fighters, view.seatList).compactMap { f, seat in
