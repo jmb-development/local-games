@@ -307,6 +307,9 @@ extension SpoonBallMoments {
         public var detail: String?
         public var note: String?
         public var voiceOver: String
+        /// The job the note names on the inning card ("Swap! Now you pitch"), so the card draws its capsule from the
+        /// same words; nil when the note is about the team.
+        public var job: Baseball.DefenseRole? = nil
     }
 
     /// "Top 2", "Bottom 3": the half in two words, big enough to read at a glance.
@@ -326,8 +329,11 @@ extension SpoonBallMoments {
     }
 
     /// The words on `card`, with `name` giving each player's name, `me` this phone's player and `myTeam` their
-    /// team (nil for nobody playing).
-    public static func text(for card: Card, me: PlayerID?, myTeam: Int?, name: (PlayerID) -> String) -> CardText {
+    /// team (nil for nobody playing). `role`: my job on defense in the half starting, when my side splits the jobs
+    /// (`Baseball.PublicView.defenseRole(of:)`), and `previousRole` my job in my side's last defensive half
+    /// (`Baseball.DefenseJobMemory`): the inning card's line about me says the job, with "Swap!" when it changed.
+    public static func text(for card: Card, me: PlayerID?, myTeam: Int?, role: Baseball.DefenseRole? = nil,
+                            previousRole: Baseball.DefenseRole? = nil, name: (PlayerID) -> String) -> CardText {
         switch card {
         case let .nowBatting(batter, team, hits):
             let title = batter == me ? "Your turn to bat" : "Now batting"
@@ -343,14 +349,19 @@ extension SpoonBallMoments {
         case let .inningChange(inning, half, runs, batter):
             let batting = "\(Baseball.teamNames[half]) bat"
             let who = batter.map(name)
-            let note = myTeam.map { $0 == half ? "Your team bats" : "Your team fields" }
+            var note = myTeam.map { $0 == half ? "Your team bats" : "Your team fields" }
+            var job: Baseball.DefenseRole?
+            if let role, let myTeam, myTeam != half {
+                note = role.inningNote(after: previousRole)
+                job = role
+            }
             var spoken = "\(half == 0 ? "Top" : "Bottom") of inning \(inning). "
                 + "\(Baseball.teamNames[0]) \(runs[0]), \(Baseball.teamNames[1]) \(runs[1]). \(batting)"
             if let who { spoken += ", \(who) is up first" }
             spoken += "."
             if let note { spoken += " \(note)." }
             return CardText(title: halfLabel(inning: inning, half: half), name: who, detail: batting, note: note,
-                            voiceOver: spoken)
+                            voiceOver: spoken, job: job)
         }
     }
 }
