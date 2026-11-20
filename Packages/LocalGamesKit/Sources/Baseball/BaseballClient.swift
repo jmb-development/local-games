@@ -38,6 +38,17 @@ public final class BaseballClient {
     public private(set) var mySwing: Baseball.Swing?
     public private(set) var mySwingAt: Double?
     public private(set) var myContact: Baseball.Contact?
+    /// My contact's preview (`myPreview`) fielded as the host would field it, without the host's spread or its
+    /// coin flips (`Baseball.fieldBall`, `Baseball.fieldingChance`): what the camera follows on my own phone
+    /// before the host's play arrives. Worked out once, at the swing (nil: a miss or a foul).
+    public private(set) var myGuess: Guess?
+
+    /// A guess at the play my contact makes: a fielding chance (the play waits on a tap) or, with none, the
+    /// settled play.
+    public struct Guess: Equatable, Sendable {
+        public var chance: Baseball.FieldChance?
+        public var hit: Baseball.HitRecord?
+    }
     /// The take sent for this pitch (once).
     private var tookPitch: Int?
 
@@ -82,12 +93,14 @@ public final class BaseballClient {
             mySwing = nil
             mySwingAt = nil
             myContact = nil
+            myGuess = nil
         }
         if view.phase != .pitch && view.phase != .play {
             // The last swing is over once the next pitch is being aimed.
             mySwing = nil
             mySwingAt = nil
             myContact = nil
+            myGuess = nil
         }
         // A load only lasts while I am at bat with a pitch to come or on its way.
         if view.batter != me || view.finished || (view.phase != .aim && view.phase != .pitch) {
@@ -347,6 +360,21 @@ public final class BaseballClient {
         mySwing = swing
         mySwingAt = now
         myContact = Baseball.contact(pitch: pitch, swing: swing, difficulty: level)
+        myGuess = nil
+        if let contact = myContact, let view {
+            let preview = Baseball.ballPreview(contact, pitch: pitch, difficulty: level)
+            if !preview.isFoul {
+                var rng = GameRNG(seed: 1)
+                let auto = Baseball.fieldBall(preview, bases: view.bases, outs: view.outs, rng: &rng)
+                if let contest = Baseball.fieldingChance(preview, auto: auto, bases: view.bases, outs: view.outs,
+                                                         difficulty: level,
+                                                         rng: &rng) {
+                    myGuess = Guess(chance: contest.chance, hit: nil)
+                } else {
+                    myGuess = Guess(chance: nil, hit: auto)
+                }
+            }
+        }
         return .swing(swing)
     }
 
