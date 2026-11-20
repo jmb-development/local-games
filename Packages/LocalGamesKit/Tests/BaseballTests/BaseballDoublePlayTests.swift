@@ -185,4 +185,63 @@ final class BaseballDoublePlayTests: XCTestCase {
         }
         XCTAssertGreaterThan(choices, 50)
     }
+
+    /// With the bases loaded and one out, a double play forces the runner from second to third, so the runner from
+    /// third is forced home (the run doesn't count: it's the third out). They used to stay on third with the runner
+    /// from second, two runners on one base, drawn that way for the play's last moments. Checked on every way a
+    /// double play is made: the rules table (`fieldBall`), real flight (`flightPlay`) and a throw to second
+    /// (`throwPlay`, either way); no play from any of them ever ends with two runners on one base.
+    func testABasesLoadedDoublePlayNeverPutsTwoRunnersOnThird() {
+        func twoOnOneBase(_ runners: [Int]) -> Bool {
+            let on = runners.filter { (1...3).contains($0) }
+            return Set(on).count != on.count
+        }
+        func check(_ runners: [Int], _ kind: B.HitKind, bases: Int, outs: Int, _ what: String) -> Bool {
+            XCTAssertFalse(twoOnOneBase(runners), "\(what): \(kind) \(runners), bases \(bases) outs \(outs)")
+            guard kind == .doublePlay, bases == 7, outs < 2 else { return false }
+            XCTAssertEqual(runners, [0, 0, 3, 4], "\(what), outs \(outs)")
+            return true
+        }
+        var table = 0, flight = 0, thrown = 0
+        // The rules table, on a sweep of grounders.
+        var rng = GameRNG(seed: 41)
+        for speed in stride(from: 10.0, through: 60, by: 2.5) {
+            for spray in stride(from: -44.0, through: 44, by: 4) {
+                let ball = B.BattedBall(speed: speed, launch: -4, spray: spray, isFoul: false)
+                for bases in 1...7 {
+                    for outs in 0...2 {
+                        let record = B.fieldBall(ball, bases: bases, outs: outs, rng: &rng)
+                        if check(record.runners, record.kind, bases: bases, outs: outs, "table") { table += 1 }
+                    }
+                }
+            }
+        }
+        // Real flight, on the flight tests' balls with every setup.
+        for play in BaseballFlightTests.plays.prefix(1500) {
+            for bases in 1...7 {
+                for outs in 0...2 {
+                    var r = GameRNG(seed: UInt64(bases * 3 + outs))
+                    let result = B.flightPlay(play.ball, bases: bases, outs: outs, difficulty: .easy, rng: &r)
+                    for record in [result.auto, result.contest?.fielded].compactMap({ $0 }) {
+                        if check(record.runners, record.kind, bases: bases, outs: outs, "flight") { flight += 1 }
+                    }
+                }
+            }
+        }
+        // A throw to second, with real flight and with the rules table, on real-flight grounders.
+        for (_, chance, _) in doublePlayChances.prefix(400) {
+            var tableChance = chance
+            tableChance.flight = nil
+            for c in [chance, tableChance] {
+                for outs in 0...1 {
+                    let play = B.throwPlay(chance: c, choice: choice([1, 2, 3, 4], auto: 2), to: 2, bases: 7,
+                                           outs: outs)
+                    if check(play.runners, play.kind, bases: 7, outs: outs, "throw") { thrown += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(table, 10)
+        XCTAssertGreaterThan(flight, 10)
+        XCTAssertGreaterThan(thrown, 10)
+    }
 }
