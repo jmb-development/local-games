@@ -70,6 +70,8 @@ struct GameContainerView: View {
             .overlay(alignment: .top) {
                 if isLandscape, let text = awayText {
                     AwayPill(text: text, keepPlaying: keepPlaying)
+                        .frame(maxWidth: 420)
+                        .padding(.horizontal, AppTheme.Spacing.gutter)
                         .padding(.top, AppTheme.Spacing.xs)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -265,11 +267,15 @@ private struct AwayPill: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: AppTheme.Spacing.s) {
+        // Text over the button, both free to wrap, so nothing truncates at 375 pt portrait or with large text.
+        // On a rounded panel when there is a button; the plain status stays a capsule.
+        VStack(spacing: AppTheme.Spacing.xs) {
             Label {
                 Text(text)
                     .id(text)
                     .transition(.opacity)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "wifi.exclamationmark")
                     .foregroundStyle(AppTheme.Accent.terracotta)
@@ -277,17 +283,22 @@ private struct AwayPill: View {
             }
             .accessibilityElement(children: .combine)
             if let keepPlaying {
-                Button(keepPlaying.title, action: keepPlaying.action)
-                    .buttonStyle(.capsuleSecondary)
+                Button(action: keepPlaying.action) {
+                    Text(keepPlaying.title)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(.capsuleSecondary)
             }
         }
         .font(.subheadline.weight(.semibold))
         .fontDesign(.rounded)
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.m)
-        .padding(.vertical, AppTheme.Spacing.xs)
+        .padding(.vertical, keepPlaying == nil ? AppTheme.Spacing.xs : AppTheme.Spacing.s)
         .frame(minHeight: 44)
-        .hudGlass()
+        .hudGlass(in: RoundedRectangle(cornerRadius: keepPlaying == nil ? 22 : AppTheme.Radius.tile,
+                                       style: .continuous))
         .accessibilityElement(children: .contain)
     }
 }
