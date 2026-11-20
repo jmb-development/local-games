@@ -154,12 +154,13 @@ extension Baseball {
         public func has(_ start: Int) -> Bool { start == 0 || (1...3).contains(start) && bases & (1 << (start - 1)) != 0 }
 
         /// Whether `spot` can't be thrown out: the old play had that runner safe and they are heading no further
-        /// than its plan took them (a runner who held up would have made the further base). A runner caught off
-        /// the bag (`RunnerSpot.left`) never is.
+        /// than its plan took them (a runner who held up would have made the further base), nor past a base a call
+        /// held them at short of it (`RunnerSpot.short`: they lost time there). A runner caught off the bag
+        /// (`RunnerSpot.left`) never is.
         public func isSafe(_ spot: RunnerSpot) -> Bool {
             guard let safe, safe & (1 << spot.start) != 0, !spot.out, !spot.left,
                   plan.indices.contains(spot.start) else { return false }
-            return spot.target <= plan[spot.start]
+            return spot.target <= min(plan[spot.start], spot.short ?? 4)
         }
 
         /// Sets the plan from a settled old play: where everyone goes, and who it had safe. The old play's ends
@@ -220,6 +221,10 @@ extension Baseball {
         public var holding = false
         public var left = false
         public var controlled = false
+        /// The base a call held them up at, short of where the old play had them (`RunPlay.plan`; nil: never held
+        /// short). They are still safe there (`RunPlay.isSafe`), but sent on past it they have lost time the old
+        /// play never lost, and the race decides it.
+        public var short: Int?
 
         /// On the way somewhere (not standing on their base).
         public var moving: Bool { !out && abs(s - Double(target)) > 1e-6 }
@@ -453,6 +458,9 @@ extension Baseball {
                         // Sent on while the fly was up and it dropped: they go at least as far as the play takes
                         // everyone (a Go never leaves a runner short of where nobody choosing would have).
                         runners[i].spot.target = max(runners[i].spot.target, run.plan[start])
+                    } else if runners[i].spot.target < run.plan[start] {
+                        // Held up by a call before the play was decided: short of the old play's base.
+                        runners[i].spot.short = min(runners[i].spot.short ?? 4, runners[i].spot.target)
                     }
                 }
                 if wasHolding {
@@ -556,6 +564,10 @@ extension Baseball {
                 if let back = trail(i), runners[back].spot.target >= to,
                    !(unresolvedHold && runners[back].spot.start == 0) { return false }
                 r.spot.target = to
+                // Held up short of the old play's base: safe there, but a Go past it is raced.
+                if resolved, run.plan.indices.contains(r.spot.start), to < run.plan[r.spot.start] {
+                    r.spot.short = min(r.spot.short ?? 4, to)
+                }
                 if Double(to) < s { r.breakSpeed = nil }
                 if r.spot.left, to == r.spot.start { r.spot.left = false }
                 r.tagFrom = nil

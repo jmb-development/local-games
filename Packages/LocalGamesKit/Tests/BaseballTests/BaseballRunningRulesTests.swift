@@ -139,6 +139,49 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertEqual(single.safe, 0b101)
     }
 
+    /// A runner held up short of the old play's base loses its word for them: a single that scores the runner from
+    /// second, who is held at third (Back) and then sent on home (Go) late. They are no longer safe, a throw home
+    /// is offered, and a throw from the outfield beats them.
+    func testHeldUpThenSentOnIsNoLongerSafe() {
+        var single = B.RunPlay(by: nil, bases: 0b010, outs: 0, hold: nil, plan: [], planAt: 0)
+        single.setPlan(record(.single, runners: [1, -1, 4, -1]), caught: false)
+        XCTAssertEqual(single.safe, 0b101)
+        let release = 2.0 + B.throwRelease
+        let clock = B.RunClock(release: release)
+
+        // Nobody touched them: the old play's run stands.
+        var untouched = single
+        untouched.calls = [call(1, 1 << 0, go: true, at: 0.3)]
+        XCTAssertFalse(B.racedTargets(untouched, clock: clock).contains(4))
+        XCTAssertEqual(B.race(untouched, clock: clock, from: Vec2(0, 60), to: 4, outs: 0).ends[2], 4)
+
+        // Back at 0.3 s, Go at 1.9 s: short of home in between, so the race decides it.
+        var held = single
+        held.calls = [call(1, 1 << 2, go: false, at: 0.3), call(2, 1 << 2, go: true, at: 1.9)]
+        let spot = B.runTrace(held, clock: clock, at: release)[1]
+        XCTAssertEqual(spot.start, 2)
+        XCTAssertEqual(spot.target, 4)
+        XCTAssertEqual(spot.short, 3, "held at third")
+        XCTAssertFalse(held.isSafe(spot))
+        XCTAssertTrue(B.racedTargets(held, clock: clock).contains(4), "a throw home is offered")
+        XCTAssertLessThan(B.runMargin(held, clock: clock, from: Vec2(0, 60), runner: 2) ?? .infinity, -B.runnerTie,
+                          "a computer reads the throw as beating them")
+        XCTAssertEqual(B.race(held, clock: clock, from: Vec2(0, 60), to: 4, outs: 0).ends[2], 0, "thrown out at home")
+
+        // The same before the play is decided: the batter held at first while a fly is up, and it drops for a
+        // double. Sent on to second after that, they are no longer safe there.
+        var drop = B.RunPlay(by: nil, bases: 0, outs: 0, hold: 2.0, plan: B.contactPlan(bases: 0, hold: true), planAt: nil)
+        drop.setPlan(record(.double, runners: [2, -1, -1, -1]), caught: false)
+        drop.planAt = 2.0
+        XCTAssertEqual(drop.safe, 0b1)
+        drop.calls = [call(1, 1 << 0, go: true, at: 0.5), call(2, 1 << 0, go: false, at: 1.0),
+                      call(3, 1 << 0, go: true, at: 2.5)]
+        let batter = B.runTrace(drop, clock: B.RunClock(release: 3.0), at: 3.0)[0]
+        XCTAssertEqual(batter.target, 2)
+        XCTAssertFalse(drop.isSafe(batter))
+        XCTAssertTrue(B.racedTargets(drop, clock: B.RunClock(release: 3.0)).contains(2))
+    }
+
     // MARK: 3. An early Go is no better than a good tag-up
 
     /// A Go the moment the fly goes up, a Go once the runner is back on the bag, and a Go just after the catch
