@@ -20,7 +20,7 @@ jobs:
   test:
     name: LocalGamesKit tests (Linux)
     runs-on: ${{ vars.CI_RUNS_ON || 'ubuntu-server' }}
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Set up Swift 6.0
