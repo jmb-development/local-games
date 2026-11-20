@@ -1073,9 +1073,9 @@ final class BaseballFramingTests: XCTestCase {
         }
     }
 
-    /// The spoon ring at its biggest (the lightest swing) wherever the batter can aim it.
+    /// The spoon ring at its biggest (the lightest swing on Easy) wherever the batter can aim it.
     private func spoonRings() -> [(String, SIMD3<Float>)] {
-        let limit = B.batLimit, biggest = F.aimRadii(power: B.minimumSwingPower)
+        let limit = B.batLimit, biggest = F.aimRadii(power: B.minimumSwingPower, difficulty: .easy)
         var rings: [(String, SIMD3<Float>)] = []
         for (ax, ay) in [(-limit, limit), (limit, limit), (-limit, -limit), (limit, -limit), (0, 0)] {
             let c = F.aimWorld(Vec2(ax, ay))
