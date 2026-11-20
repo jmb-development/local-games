@@ -141,6 +141,31 @@ final class PerkDuelControlsTests: XCTestCase {
             }
         }
 
+        /// Moves to `p` over `seconds` the way a real thumb does (slow, fast, slow: minimum jerk), reported at `hz`
+        /// with the first report `phase` of a report gap after the move starts (0 < phase <= 1). The clock ends
+        /// on the report that arrives once the thumb has stopped.
+        mutating func ease(to p: Vec2, over seconds: Double, hz: Double = 60, phase: Double = 1) {
+            let dt = 1 / hz, from = at, start = t
+            var s = phase * dt
+            while true {
+                let u = min(1, s / seconds)
+                let k = u * u * u * (10 - 15 * u + 6 * u * u)
+                step(to: from + (p - from) * k, at: start + s)
+                if u >= 1 { break }
+                s += dt
+            }
+        }
+
+        private mutating func step(to q: Vec2, at time: Double) {
+            t = time
+            guard q != at else { return }
+            origin = DuelStick.followedOrigin(origin: origin, touch: q)
+            at = q
+            let r = flicks.move(to: q, origin: origin, at: t, otherHeld: buttonHeld)
+            if r.jump { jumps += 1 }
+            if let d = r.dash { dashes.append(d) }
+        }
+
         /// Holds still for `seconds` (a still thumb sends nothing).
         mutating func rest(_ seconds: Double) { t += seconds }
 
@@ -276,7 +301,7 @@ final class PerkDuelControlsTests: XCTestCase {
         for way in [1.0, -1.0] {
             var thumb = Thumb(o)
             thumb.rest(0.2)
-            thumb.go(to: at(30 * way, 4), over: 0.05)
+            thumb.ease(to: at(30 * way, 4), over: 0.06)
             XCTAssertEqual(thumb.dashes, [Int(way)], "way \(way)")
             XCTAssertEqual(thumb.jumps, 0)
             thumb.go(to: at(56 * way, 4), over: 0.05)
@@ -330,23 +355,90 @@ final class PerkDuelControlsTests: XCTestCase {
             var thumb = Thumb(o)
             thumb.rest(0.3)
             let r = deg * .pi / 180
-            thumb.go(to: at(36 * cos(r), -36 * sin(r)), over: 0.05)
+            thumb.ease(to: at(36 * cos(r), -36 * sin(r)), over: 0.06)
             XCTAssertEqual(thumb.jumps, jumps, "\(deg)")
             XCTAssertEqual(thumb.dashes.count, dashes, "\(deg)")
         }
     }
 
-    func testAFullPushFromRestStartsARunNotADash() {
-        // A resting, centred thumb pushed to the rim over a sixth of a second or more: an ordinary run start.
-        for seconds in [0.15, 0.2, 0.3] {
+    /// Every phase of the touch reports against the move, at 60 and 120 Hz.
+    private func eachReporting(_ body: (Double, Double) -> Void) {
+        for hz in [60.0, 120.0] {
+            for k in 1...8 { body(hz, Double(k) / 8) }
+        }
+    }
+
+    func testARealSidewaysFlickDashesAtAnyReportRate() {
+        // A thumb speeding up and slowing down, as thumbs do: 30 pt in 0.06 s, 36 pt in 0.08 s, 40 pt in 0.1 s.
+        for (distance, seconds) in [(30.0, 0.05), (30.0, 0.06), (36.0, 0.08), (40.0, 0.1)] {
             for way in [1.0, -1.0] {
-                var thumb = Thumb(o)
-                thumb.rest(0.4)
-                thumb.go(to: at(56 * way, 0), over: seconds)
-                XCTAssertEqual(thumb.dashes, [], "\(seconds) s, way \(way)")
-                XCTAssertEqual(thumb.jumps, 0)
+                eachReporting { hz, phase in
+                    var thumb = Thumb(o)
+                    thumb.rest(0.3)
+                    thumb.ease(to: at(distance * way, 3), over: seconds, hz: hz, phase: phase)
+                    XCTAssertEqual(thumb.dashes, [Int(way)], "\(distance) pt in \(seconds) s at \(hz) Hz, \(phase)")
+                    XCTAssertEqual(thumb.jumps, 0)
+                }
             }
         }
+    }
+
+    func testAFullPushFromRestStartsARunNotADash() {
+        // A resting, centred thumb pushed to the rim over 0.15 s or more: an ordinary run start, however the
+        // touches fall.
+        for (distance, seconds) in [(56.0, 0.15), (40.0, 0.15), (56.0, 0.2), (56.0, 0.3), (30.0, 0.25)] {
+            for way in [1.0, -1.0] {
+                eachReporting { hz, phase in
+                    var thumb = Thumb(o)
+                    thumb.rest(0.4)
+                    thumb.ease(to: at(distance * way, 0), over: seconds, hz: hz, phase: phase)
+                    XCTAssertEqual(thumb.dashes, [], "\(distance) pt in \(seconds) s at \(hz) Hz, \(phase)")
+                    XCTAssertEqual(thumb.jumps, 0)
+                }
+                var even = Thumb(o)
+                even.rest(0.4)
+                even.go(to: at(distance * way, 0), over: seconds)
+                XCTAssertEqual(even.dashes, [], "steady \(distance) pt in \(seconds) s")
+            }
+        }
+    }
+
+    func testSpeedingUpFromAWalkIsNotADash() {
+        // Walking with the thumb part way out, then pushed on to the rim.
+        for out in [17.0, 20.0, 25.0, 30.0] {
+            for seconds in [0.1, 0.15, 0.2] {
+                eachReporting { hz, phase in
+                    var thumb = Thumb(o)
+                    thumb.ease(to: at(out, 0), over: 0.2, hz: hz, phase: phase)
+                    thumb.rest(0.4)
+                    thumb.ease(to: at(56, 0), over: seconds, hz: hz, phase: phase)
+                    XCTAssertEqual(thumb.dashes, [], "from \(out) pt over \(seconds) s at \(hz) Hz, \(phase)")
+                }
+            }
+        }
+    }
+
+    func testAFlickUpJumpsWithTheRunningThumbALittleLow() {
+        for (from, to) in [(at(40, 5), at(40, -15)), (at(40, 10), at(40, -14)), (at(56, 6), at(56, -14)),
+                           (at(40, 10), at(60, -20))] {
+            eachReporting { hz, phase in
+                var thumb = Thumb(o)
+                thumb.ease(to: from, over: 0.15, hz: hz, phase: phase)
+                thumb.rest(0.4)
+                XCTAssertEqual(thumb.jumps, 0)
+                thumb.ease(to: to, over: 0.06, hz: hz, phase: phase)
+                XCTAssertEqual(thumb.jumps, 1, "\(from) to \(to) at \(hz) Hz, \(phase)")
+            }
+        }
+    }
+
+    func testADriftedThumbCanStillDashBack() {
+        // The thumb has crept 8 pt right of where it landed, then flicks left: a dash, not a turn.
+        var thumb = Thumb(o)
+        thumb.go(to: at(8, 0), over: 0.3)
+        thumb.rest(0.3)
+        thumb.ease(to: at(-24, 2), over: 0.05)
+        XCTAssertEqual(thumb.dashes, [-1])
     }
 
     func testComingBackUpFromAPushDownIsNotAJump() {
@@ -390,6 +482,23 @@ final class PerkDuelControlsTests: XCTestCase {
         steep.flicks.lift()
         steep.flicks = DuelMoveFlicks(downAt: steep.t, at: o, after: steep.flicks)
         XCTAssertFalse(steep.held)
+    }
+
+    func testFlickLiftFlickIsTwoJumps() {
+        // The second flick on a new touch, inside the first one's minimum hold, is the air jump.
+        for gap in [0.03, 0.06, 0.1] {
+            var thumb = Thumb(o)
+            thumb.rest(0.3)
+            thumb.ease(to: at(0, -24), over: 0.05)
+            thumb.flicks.lift()
+            thumb.rest(gap)
+            thumb.flicks = DuelMoveFlicks(downAt: thumb.t, at: o, after: thumb.flicks)
+            thumb.at = o
+            thumb.origin = o
+            thumb.ease(to: at(0, -24), over: 0.05)
+            XCTAssertEqual(thumb.jumps, 2, "gap \(gap)")
+            XCTAssertTrue(thumb.held)
+        }
     }
 
     func testAStickRollWaitsBrieflyForADirection() {
