@@ -571,10 +571,11 @@ extension Baseball {
         if let best {
             let margin = forceMargin(fieldTime: best.time, from: best.point, to: 1)
             if margin > 0 {
-                // A quick play with a runner on first and fewer than two outs turns two.
+                // A quick play with a runner on first and fewer than two outs turns two. A runner forced from
+                // second to third forces the runner from third home (with one out the run doesn't count).
                 if onFirst && outs < 2 && margin > doublePlayMargin {
                     return finish(record, .doublePlay, fielder: best.index, at: best.point, time: best.time,
-                                  runners: [0, 0, 3, outs == 0 ? 4 : 3])
+                                  runners: [0, 0, 3, outs == 0 || onSecond ? 4 : 3])
                 }
                 // The batter is out at first; only forced runners move up a base.
                 let ends = [0, 2, onFirst ? 3 : 2, onFirst && onSecond ? 4 : 3]
@@ -923,7 +924,8 @@ extension Baseball {
     ///   forced moves up a base and the others hold. A throw to second with a runner on first and fewer than two
     ///   outs on a quick play (`turnsTwo`: with real flight, `chance.flight`, the relay beats the batter; with the
     ///   rules table, `doublePlayMargin` to spare at first) goes on to first for the double play, and with
-    ///   nobody out the runner on third comes home meanwhile (with one out the double play ends the inning). So the lead runner can be got, at the price of the
+    ///   nobody out the runner on third comes home meanwhile (with one out the double play ends the inning, and the
+    ///   runner on third holds unless forced home). So the lead runner can be got, at the price of the
     ///   batter reaching first; throwing to first gets the batter and lets the forced runners move up.
     /// - A tag-up: home races the runner from third (`tagUpMargin`), but the runners on first and second move up a
     ///   base on the throw; the cut-off at second gives up the run and holds everyone else.
@@ -948,7 +950,9 @@ extension Baseball {
         let quick = turnsTwo(fieldTime: chance.time, from: chance.point, late: late, realFlight: chance.flight != nil)
         if base == 2, onFirst, outs < 2, quick {
             ends[0] = 0
-            if onThird { ends[3] = outs == 0 ? 4 : 3 }
+            // With nobody out the runner on third comes home meanwhile; with one out they hold, unless forced
+            // (the bases loaded: the run doesn't count, it's the third out), so two never end on third.
+            if onThird, outs == 0 { ends[3] = 4 }
             return (.doublePlay, ends)
         }
         return (.forceOut, ends)

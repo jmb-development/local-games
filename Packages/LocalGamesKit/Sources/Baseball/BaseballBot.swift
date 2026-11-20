@@ -306,11 +306,7 @@ public struct BaseballBot: GameBot {
             let think = throwThink + Double.random(in: -0.15...0.15, using: &rng)
             pickAt = min(choice.opens + max(0.2, think), choice.lastPick - 0.15)
             if Double.random(in: 0..<1, using: &rng) < throwSense {
-                if let run = view.run, run.raced {
-                    pickBase = Baseball.racedAutoThrow(run, chance: chance, choice: choice, outs: view.outs)
-                } else {
-                    pickBase = Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
-                }
+                pickBase = Self.sensibleThrow(view, choice: choice, chance: chance)
             } else if Double.random(in: 0..<1, using: &rng) < 0.5 {
                 pickBase = choice.targets.randomElement(using: &rng)
             } else {
@@ -322,6 +318,17 @@ public struct BaseballBot: GameBot {
         guard let base = pickBase, t >= pickAt else { return .wait }
         pickBase = nil
         return .play(.throwTo(Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: t)))
+    }
+
+    /// The base it throws to when it works out the best one (`throwSense`), from what its phone shows: on a raced
+    /// play the host's own throw if nobody picks (`Baseball.racedAutoThrow`, the throw pad's star too), otherwise
+    /// `Baseball.bestThrow`.
+    static func sensibleThrow(_ view: Baseball.PublicView, choice: Baseball.ThrowChoice,
+                              chance: Baseball.FieldChance) -> Int {
+        if let run = view.run, run.raced {
+            return Baseball.racedAutoThrow(run, chance: chance, choice: choice, outs: view.outs)
+        }
+        return Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
     }
 
     private mutating func chooseAim(_ view: Baseball.PublicView) -> Baseball.Aim {
