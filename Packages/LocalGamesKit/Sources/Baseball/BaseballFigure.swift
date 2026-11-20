@@ -60,18 +60,20 @@ public enum SpoonBallFigure {
     public static let neckUp: Float = 1.92
     public static let headUp: Float = 0.93
     public static let headRadius: Float = 0.95
-    /// The eyes: their middles from the head's middle (ahead, up, apart) and their radius.
-    public static let eye = SIMD3<Float>(0.84, -0.1, 0.36)
+    /// The eyes: their middles from the head's middle (ahead, up, apart: low on the face, half sunk in it, so the
+    /// game's 26 to 35 degree cameras see them under the brim) and their radius.
+    public static let eye = SIMD3<Float>(0.786, -0.35, 0.36)
     public static let eyeRadius: Float = 0.21
     /// The cap's crown (a squashed ball over the top of the head): its middle above the head's middle and its
     /// half-sizes, so its top is the figure's `height`.
-    public static let crownLift: Float = 0.43
-    public static let crownHalf = SIMD3<Float>(1.0, 0.62, 1.0)
-    /// The brim: its middle from the head's middle (ahead and up), its size (length ahead, thickness, width) and
-    /// how far it tips down at the front (radians).
-    public static let brimCentre = SIMD2<Float>(1.12, 0.36)
+    public static let crownLift: Float = 0.5
+    public static let crownHalf = SIMD3<Float>(1.0, 0.55, 1.0)
+    /// The brim: its middle from the head's middle (ahead and up: high, at the crown's widest, clear of the
+    /// eyes' line of sight up to the cameras), its size (length ahead, thickness, width) and how far it tips down
+    /// at the front (radians).
+    public static let brimCentre = SIMD2<Float>(1.12, 0.5)
     public static let brimSize = SIMD3<Float>(1.2, 0.14, 1.3)
-    public static let brimDip: Float = 0.12
+    public static let brimDip: Float = 0.08
     /// A fielder's oven mitt, in the glove forearm's own frame (the forearm runs down its -Y from the elbow; +X is
     /// the way the palm faces): its middle, its half-sizes (thick, long, wide), the thumb's middle and half-sizes,
     /// and the blue cuff round the wrist.

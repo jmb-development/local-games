@@ -131,6 +131,61 @@ final class BaseballFigureTests: XCTestCase {
         XCTAssertGreaterThan(Fig.brimSize.z, 0.06 * Fig.height, "the brim seen from above")
     }
 
+    /// The eyes show under the brim from the game's cameras: looking down at 26 and 35 degrees on a figure facing
+    /// the camera, or turned 30 degrees from it, most of each eye's camera-facing surface (the part standing out of
+    /// the face) has a clear line to the camera, past the brim and the cap's crown. Ray cast in the head's frame.
+    func testTheEyesShowUnderTheBrimFromTheGameCameras() {
+        let brimTurn = Quat(angle: -Fig.brimDip, axis: [0, 0, 1])
+        let brimMiddle = SIMD3<Float>(Fig.brimCentre.x, Fig.brimCentre.y, 0)
+        let brimHalf = Fig.brimSize / 2
+        func blocked(_ p: SIMD3<Float>, _ d: SIMD3<Float>) -> Bool {
+            // The brim, a box turned down at the front: slabs in its own frame.
+            let o = brimTurn.conjugate.act(p - brimMiddle), v = brimTurn.conjugate.act(d)
+            var near: Float = 1e-4, far = Float.greatestFiniteMagnitude, inBox = true
+            for k in 0..<3 {
+                if abs(v[k]) < 1e-7 {
+                    if abs(o[k]) > brimHalf[k] { inBox = false }
+                } else {
+                    var a = (-brimHalf[k] - o[k]) / v[k], b = (brimHalf[k] - o[k]) / v[k]
+                    if a > b { swap(&a, &b) }
+                    near = max(near, a)
+                    far = min(far, b)
+                }
+            }
+            if inBox, near <= far { return true }
+            // The crown, a squashed ball.
+            let c = SIMD3<Float>(0, Fig.crownLift, 0)
+            let oc = (p - c) / Fig.crownHalf, vc = d / Fig.crownHalf
+            let qa = simd_dot(vc, vc), qb = 2 * simd_dot(oc, vc), qc = simd_dot(oc, oc) - 1
+            let disc = qb * qb - 4 * qa * qc
+            return disc >= 0 && (-qb + disc.squareRoot()) / (2 * qa) > 1e-4
+        }
+        for elevation in [Float(26), 35] {
+            for turn in [Float(0), 30, -30] {
+                let e = elevation * .pi / 180, t = turn * .pi / 180
+                let toCamera = SIMD3<Float>(cos(e) * cos(t), sin(e), cos(e) * sin(t))
+                for side in [Float(-1), 1] {
+                    let middle = SIMD3<Float>(Fig.eye.x, Fig.eye.y, side * Fig.eye.z)
+                    var seen: Float = 0, all: Float = 0
+                    for i in 0..<24 {
+                        for j in 0..<48 {
+                            let a = Float.pi * (Float(i) + 0.5) / 24, b = 2 * Float.pi * Float(j) / 48
+                            let n = SIMD3<Float>(sin(a) * cos(b), cos(a), sin(a) * sin(b))
+                            let facing = simd_dot(n, toCamera)
+                            let p = middle + n * Fig.eyeRadius
+                            // Only the camera-facing part standing out of the face.
+                            guard facing > 0, simd_length(p) > Fig.headRadius else { continue }
+                            all += facing
+                            if !blocked(p, toCamera) { seen += facing }
+                        }
+                    }
+                    XCTAssertGreaterThan(all, 0)
+                    XCTAssertGreaterThan(seen / all, 0.6, "eye \(side) at \(elevation) degrees, turned \(turn)")
+                }
+            }
+        }
+    }
+
     // MARK: The mitt
 
     /// The oven mitt is on the glove hand: its middle just past the hand's middle along the forearm, on the glove

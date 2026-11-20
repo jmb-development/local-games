@@ -360,7 +360,9 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     and materials shared, nothing allocated per frame. About 19 to 20 draws a fielder, so the figures together are
     near the ~250 budget: on device, check the frame time in the field shot with runners on.
   - Readability at the smallest size (a deep fielder, about 34 pt tall on an SE): the brim sticks out past the
-    face by over 4 pt, the eyes are about 2.4 pt dots, the mitt about 8 by 6 pt (`BaseballFigureTests`).
+    face by over 4 pt, the eyes are about 2.4 pt dots, the mitt about 8 by 6 pt. The eyes sit low on the face and
+    the brim high at the crown's widest, so from the game's 26 to 35 degree cameras most of each eye shows under
+    the brim, facing the camera or turned 30 degrees from it (a ray-cast test, `BaseballFigureTests`).
   The spoon is rigid, one size (about 1.6 figures long), and never scaled: at contact it crosses the aim ring
   wherever the rules allow it, by the batter's hands moving to the ring's height, a short step and a lean, and the
   bowl turning flat for a low ring, never by stretching (`SpoonBallSwing`). A remote swing snaps to its ring.
