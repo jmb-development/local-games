@@ -552,6 +552,87 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertGreaterThan(strong, 0.6)
     }
 
+    // MARK: The follow camera
+
+    /// The follow camera follows the fielder the player runs, not the auto-run: a fielder run well off to the side
+    /// of the glove spot (and laying out from there, or just held short of it), drawn as the phone draws them
+    /// (`fielderSpot`), stays in the picture with the glove ring all the way to the ball, and at the catch the
+    /// ring is wholly on screen and clear of the HUD (where "Let go!" and "Dive!" show), on both phones.
+    func testTheCameraFollowsTheSteeredFielder() throws {
+        typealias F = SpoonBallFraming
+        typealias Cam = BaseballFollowCameraTests
+        var plays = 0, dives = 0
+        for seed in 1...3000 as ClosedRange<UInt64> {
+            guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.8 }) else {
+                continue
+            }
+            let me = try XCTUnwrap(chance.by)
+            // Off to one side of the line in (9 or 13 units), held until the band opens.
+            let home = B.fielderHomes[chance.fielder]
+            var line = chance.point - home
+            if line.length < 1e-6 { line = Vec2(0, 1) }
+            let side = Vec2(-line.y, line.x) * (1 / line.length) * (plays % 2 == 0 ? 9 : 13)
+            let route = stride(from: 0.1, to: B.chaseBandOpens(chance) - 0.01, by: 1 / B.chaseSendRate).enumerated()
+                .map { B.ChaseMark(pitch: sim.state.pitchNumber, seq: $0.offset + 1, time: $0.element,
+                                   target: chance.point + side) }
+            let laysOut = B.laysOut(route: route, chance: chance)
+            let phone = client(sim, me: me, at: 0)
+            var pending = route
+            var rig: SpoonBallCamera?
+            var sent: B.PublicView?
+            var tried = false
+            let end = chance.time
+            var now = 0.0
+            while now <= end + 1e-9 {
+                try tick(&sim, to: now)
+                while let m = pending.first, m.time <= now + 1e-9 {
+                    try sim.send(.chase(m), as: me)
+                    pending.removeFirst()
+                }
+                let view = sim.publicView()
+                if view != sent {
+                    phone.receive(view, at: now)
+                    sent = view
+                }
+                if laysOut, !tried, now >= chance.time - 0.03 {
+                    if let action = phone.field(at: now) { try sim.send(action, as: me) }
+                    tried = true
+                }
+                let aim = F.aim(for: phone, at: now)
+                if rig == nil { rig = SpoonBallCamera(aim) } else { rig?.follow(aim, dt: Cam.dt) }
+                let shot = try XCTUnwrap(rig).shot
+                if now >= F.leaveSeconds + 0.3 {
+                    let at = phone.fielderSpot(chance.fielder, hit: phone.view?.hit, chance: phone.view?.chance,
+                                               choice: phone.view?.throwChoice, held: phone.heldUntil, now: now)
+                    for size in Cam.screens {
+                        for p in [F.world(at, height: 0), F.world(at, height: F.figureHeight)] + F.ringPoints(chance.point)
+                        where !Cam.onScreen(shot.project(p, width: size.x, height: size.y), size) {
+                            return XCTFail("seed \(seed): the steered fielder or the ring off \(size) at \(now)")
+                        }
+                    }
+                }
+                now += Cam.dt
+            }
+            let shot = try XCTUnwrap(rig).shot
+            for size in Cam.screens {
+                let ring = try F.ringPoints(chance.point).map {
+                    try XCTUnwrap(shot.project($0, width: size.x, height: size.y))
+                }
+                let xs = ring.map(\.x), ys = ring.map(\.y)
+                let box = CGRect(x: CGFloat(xs.min()!), y: CGFloat(ys.min()!), width: CGFloat(xs.max()! - xs.min()!),
+                                 height: CGFloat(ys.max()! - ys.min()!))
+                for (rect, name) in Cam.hud(size) {
+                    XCTAssertFalse(box.intersects(rect), "seed \(seed): the glove ring under the \(name) on \(size)")
+                }
+            }
+            plays += 1
+            if laysOut, tried { dives += 1 }
+            if plays >= 40, dives >= 5 { break }
+        }
+        XCTAssertGreaterThanOrEqual(plays, 20)
+        XCTAssertGreaterThan(dives, 0)
+    }
+
     /// The highest mark number allowed, then the runner leaves: the lift the host adds is still in order (no
     /// overflow from a number near Int.max, which is turned away).
     func testTheLiftAddedForALeaverIsNumberedSafely() throws {

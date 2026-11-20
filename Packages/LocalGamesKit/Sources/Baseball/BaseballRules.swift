@@ -763,12 +763,20 @@ extension Baseball {
 
     /// When a throw choice opens for a catch that reached the host `elapsed` seconds into the play: once the ball
     /// is in the glove, and on a catch the camera chases (`SpoonBallFraming.chases`) once the chase shot has
-    /// shown it, as the camera pulls back to the bases, so the targets are on screen for the whole window.
+    /// shown it, as the camera pulls back to the bases, so the targets are on screen for the whole window. With a
+    /// player running the fielder (`FieldChance.by`, steering on), not before `steeredThrowDelay` after the ball
+    /// (their phone takes only a fresh touch on a base), and after a lay-out once they are up (`diveGetUp`). With
+    /// steering off, as before.
     public static func throwOpens(_ chance: FieldChance, caughtAt elapsed: Double) -> Double {
-        // A fielder who laid out for it gets up first (`diveGetUp`).
+        let fresh = chance.by == nil ? 0 : chance.time + steeredThrowDelay
         let up = chance.layout == nil ? 0 : chance.time + diveGetUp
-        return max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0), up)
+        return max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0), fresh, up)
     }
+
+    /// With steering, the throw choice opens no sooner than this after the ball reaches the glove: the beat the
+    /// catcher's phone waits for a fresh touch on a base (`BaseballClient.throwAfterCatch`), so the bases light up
+    /// when they can be touched, with the camera settled on them.
+    public static let steeredThrowDelay = 0.25
 
     /// The name of a base, for the targets and the call ("first" ... "home").
     public static func baseName(_ base: Int) -> String {

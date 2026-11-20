@@ -749,7 +749,7 @@ public final class BaseballClient {
     }
 
     /// Seconds after my catch before a base takes a touch (steering builds only, `steeringEnabled`).
-    public static let throwAfterCatch = 0.25
+    public static let throwAfterCatch = Baseball.steeredThrowDelay
 
     /// Throws to `base` now: the action to send (once per play), or nil when it isn't mine to throw, the window
     /// has closed or there is no play at that base.

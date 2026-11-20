@@ -88,7 +88,9 @@ final class BaseballFollowCameraTests: XCTestCase {
                      as: batter)
         let first = sim.publicView()
         guard first.phase == .play, first.hit != nil || first.chance != nil else { return nil }
-        let fielder = sim.state.teams[1 - sim.state.half][0]
+        // The player who takes the catch: the one running the fielder (`FieldChance.by`, with steering on in test
+        // builds; nobody steers here, so the fielder runs as ever), otherwise anyone on the fielding side.
+        let fielder = first.chance?.by ?? sim.state.teams[1 - sim.state.half][0]
         let watcher = sim.state.teams[sim.state.half][0]
         var views: [(Double, B.PublicView)] = [(0, first)]
         func record() {
