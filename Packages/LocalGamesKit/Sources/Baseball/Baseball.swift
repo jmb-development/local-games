@@ -465,11 +465,14 @@ public enum Baseball: GameDefinition {
         /// Seconds the current timed phase lasts from when this view arrived (aim clock, play length).
         public var phaseSeconds: Double
         public var finished: Bool
+        /// The batter's hits so far this match (the "Now batting" card's line, `SpoonBallMoments`); nil with
+        /// nobody at bat. Optional, so a view without it (wireVersion 2) still decodes.
+        public var batterHits: Int? = nil
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
-            case finished = "f", throwChoice = "tc"
+            case finished = "f", throwChoice = "tc", batterHits = "bh"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -529,7 +532,7 @@ public enum Baseball: GameDefinition {
         symbol: "baseball.fill",
         categories: [.realtime, .party, .kids],
         minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 10,
-        tickRate: Baseball.stepRate, wireVersion: 2)
+        tickRate: Baseball.stepRate, wireVersion: 3)
 
     // MARK: Setup
 
@@ -880,9 +883,12 @@ public enum Baseball: GameDefinition {
             if hit.kind == .homeRun { state.stats[batter, default: .init()].homeRuns += 1 }
         }
         // Runs on a play that makes the third out don't count (keeps the rule simple and familiar).
+        let before = state.runs[state.half]
         if state.outs < outsPerHalf {
             effects += score(&state, hit.runs, battedIn: true)
         }
+        // What counted goes out with the play, so every phone says what the scoreboard adds.
+        state.hit?.counted = state.runs[state.half] - before
         if hit.kind == .homeRun {
             effects.append(.haptic(.success, players: state.teams[state.half]))
         }
@@ -1045,7 +1051,8 @@ public enum Baseball: GameDefinition {
                    chance: state.phase == .play ? state.chance : nil,
                    throwChoice: state.phase == .play ? state.throwChoice : nil,
                    phaseSeconds: Double(state.phaseSteps) * dt,
-                   finished: state.finished)
+                   finished: state.finished,
+                   batterHits: state.batter.map { state.stats[$0]?.hits ?? 0 })
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }

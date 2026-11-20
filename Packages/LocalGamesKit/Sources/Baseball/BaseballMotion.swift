@@ -231,6 +231,7 @@ extension Baseball {
         if let plan = throwTimeline(hit) {
             return thrownRunner(start: start, end: end, hit: hit, plan: plan, held: held, at: time)
         }
+        if hit.kind == .homeRun, end == 4 { return (homeRunTrot(start: start, hit: hit, at: time), false) }
         let run = hit.duration - 0.8
         let u = Easing.clamp01(time / max(0.5, run))
         // From where they stood: a runner on base was leading off the bag.
@@ -258,6 +259,79 @@ extension Baseball {
         case 2: return 0.12
         default: return 0
         }
+    }
+}
+
+// MARK: - The home run trot
+
+/// On a home run nobody is in a hurry: every runner jogs the bases (first, second, third, home) at one steady
+/// pace, so the gaps between them never close and they cross the plate in order, the runner from third first and
+/// the batter last. The trot fits the play the host already times (`HitRecord.duration`, unchanged): the batter
+/// sets off when the swing is over (`trotStart`), touches home `trotSettle` before the play ends and stands on the
+/// plate for that beat. Runners already on base set off at once from their lead-off. Pure and deterministic, on
+/// the same play clock as the rest of the play, so every phone draws the same trot.
+extension Baseball {
+    /// Play-clock seconds when the batter sets off: the swing has finished (the scene stops drawing the batter in
+    /// the box at the same moment).
+    public static let trotStart = 0.35
+    /// The beat the batter stands on the plate before the play ends. It also covers a call that delivers the next
+    /// view a little sooner after the play than it delivered the play itself.
+    public static let trotSettle = 0.45
+    /// Seconds a runner takes to get up to pace from standing.
+    public static let trotRamp = 0.4
+
+    /// Seconds from the batter setting off to touching home: the rest of the play.
+    public static func trotSeconds(_ hit: HitRecord) -> Double {
+        max(1, hit.duration - trotStart - trotSettle)
+    }
+
+    /// The trot's pace in bases per second, the same for every runner: just quick enough for the batter's four
+    /// bases to fit the play (about 1.0 to 1.2 for the home runs the rules make, whose plays last 4.3 to 5 s).
+    public static func trotPace(_ hit: HitRecord) -> Double {
+        4 / (trotSeconds(hit) - trotRamp / 2)
+    }
+
+    /// When runner `start` (0 = the batter) sets off: runners on base at once, the batter at `trotStart`.
+    public static func trotDelay(start: Int) -> Double {
+        start == 0 ? trotStart : 0
+    }
+
+    /// Bases covered `t` seconds after setting off at `pace`: an even speed-up over `trotRamp`, then a steady jog.
+    static func trotDistance(_ t: Double, pace: Double) -> Double {
+        guard t > 0 else { return 0 }
+        if t < trotRamp { return pace * t * t / (2 * trotRamp) }
+        return pace * (t - trotRamp / 2)
+    }
+
+    /// A runner on a home run, `time` seconds into the play: where on the base path (`basePath`) they are, from
+    /// their lead-off (home for the batter) to home again (4), where they stop.
+    public static func homeRunTrot(start: Int, hit: HitRecord, at time: Double) -> Double {
+        let from = Double(start) + leadOff(base: start)
+        return min(4, from + trotDistance(time - trotDelay(start: start), pace: trotPace(hit)))
+    }
+
+    /// Play-clock seconds when runner `start` touches home on a home run (the batter: `duration - trotSettle`).
+    public static func trotHome(start: Int, hit: HitRecord) -> Double {
+        let pace = trotPace(hit)
+        let left = 4 - (Double(start) + leadOff(base: start))
+        let ramp = pace * trotRamp / 2
+        let t = left <= ramp ? (2 * trotRamp * left / pace).squareRoot() : left / pace + trotRamp / 2
+        return trotDelay(start: start) + t
+    }
+
+    /// How high a jogging runner bobs (field units) on a home run: a small hop with every stride while they are
+    /// on their way, nothing standing still (before setting off and once home).
+    public static func trotBob(start: Int, hit: HitRecord, at time: Double) -> Double {
+        let t = time - trotDelay(start: start)
+        guard t > 0, time < trotHome(start: start, hit: hit) else { return 0 }
+        let strides = 2.6
+        return 0.3 * min(1, t / trotRamp) * abs(sin(.pi * strides * t))
+    }
+
+    /// Whether a runner who has crossed the plate stays on it: the batter of a home run waits there for the end
+    /// of the play (everyone else steps off the field as they score).
+    public static func staysOnPlate(start: Int, hit: HitRecord) -> Bool {
+        hit.kind == .homeRun && start == 0
     }
 }
 

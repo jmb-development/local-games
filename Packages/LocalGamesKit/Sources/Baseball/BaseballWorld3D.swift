@@ -798,20 +798,25 @@ final class SpoonBallScene {
         var used = 0
         // The batter is still in the box finishing the swing for a moment before running.
         let batterRuns = playTime >= 0.35
-        func place(_ s: Double, visible: Bool) {
+        // A runner who scores steps off the field, except a home run's batter, who waits on the plate.
+        func place(_ s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0) {
             guard used < runners.count else { return }
             let r = runners[used].entity
             used += 1
-            Self.setEnabled(r, visible && s < 4)
-            r.position = Self.ground(Baseball.basePath(s))
+            Self.setEnabled(r, visible && (s < 4 || staysHome))
+            r.position = Self.ground(Baseball.basePath(s)) + [0, Float(bob), 0]
             Self.face(r, along: Baseball.basePath(min(s + 0.05, 4)) - Baseball.basePath(s))
         }
         if let hit {
+            // On a home run they jog the bases with a small hop in each stride (none under Reduce Motion).
+            let jog = hit.kind == .homeRun && !UIAccessibility.isReduceMotionEnabled
             for start in 0..<4 {
                 let end = hit.runners[start]
                 guard end >= 0 else { continue }
                 let (s, out) = Baseball.runner(start: start, end: end, hit: hit, held: held, at: playTime)
-                place(s, visible: !out && (start != 0 || batterRuns))
+                place(s, visible: !out && (start != 0 || batterRuns),
+                      staysHome: Baseball.staysOnPlate(start: start, hit: hit),
+                      bob: jog ? Baseball.trotBob(start: start, hit: hit, at: playTime) : 0)
             }
         } else if chance != nil {
             place(Baseball.pendingRunner(start: 0, at: playTime), visible: batterRuns)
