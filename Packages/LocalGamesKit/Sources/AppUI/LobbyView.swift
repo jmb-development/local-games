@@ -51,7 +51,8 @@ struct LobbyView: View {
                     LocalNetworkDeniedCard()
                         .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
-            } else if let host, let error = host.transport.lastError {
+            } else if !hostsNearby, let host, let error = host.transport.lastError {
+                // Nearby, a discovery error goes through the probe's verdict instead (it waits out the prompt).
                 Section {
                     InfoCard(systemImage: "exclamationmark.triangle.fill", tint: AppTheme.Accent.tomato, title: error)
                         .shellListRow(horizontal: AppTheme.Spacing.xxs)
@@ -130,7 +131,9 @@ struct LobbyView: View {
         .onAppear { if hostsNearby { probe.start() } }
         .onDisappear { probe.stop() }
         .localNetworkDeniedScreen(probe: probe, isEnabled: waitingForFriends,
-                                  discoveryError: hostsNearby ? host?.transport.lastError : nil)
+                                  discoveryError: hostsNearby ? host?.transport.lastError : nil) {
+            host?.transport.restartDiscovery()   // access works now: clear the old error and advertise again
+        }
         .task(id: humanCount == 1) {
             aloneForAWhile = false
             guard host != nil, humanCount == 1 else { return }
@@ -164,9 +167,8 @@ struct LobbyView: View {
     /// Local Network help for the host: the big card as soon as access looks denied, the softer one after
     /// `aloneHelpDelay` alone.
     private var help: LocalNetworkHelp {
-        guard hostsNearby, let host else { return .none }
-        return LocalNetworkHelp.card(isDenied: probe.isDenied, discoveryError: host.transport.lastError,
-                                     quietLongEnough: waitingForFriends && aloneForAWhile)
+        guard hostsNearby else { return .none }
+        return LocalNetworkHelp.card(isDenied: probe.isDenied, quietLongEnough: waitingForFriends && aloneForAWhile)
     }
 
     /// The host is the only person here, nearby (not on a FaceTime call), in a lobby others can join.

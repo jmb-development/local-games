@@ -24,9 +24,10 @@ public enum LocalNetworkPrimer {
 /// Which Local Network help a nearby screen shows. Pure, so the timing rules are tested on Linux.
 ///
 /// A denied Local Network permission is silent in MultipeerConnectivity: nobody shows up and nobody can join. The
-/// app watches for it two ways. A Network framework browser reports "policy denied" (`LocalNetworkAccess`), and
-/// MultipeerConnectivity sometimes reports a discovery failure (`discoveryError`). Either shows the big
-/// `denied` card straight away. Otherwise, after a quiet spell, the softer `quiet` card says where the switch is.
+/// app watches for it with `LocalNetworkAccess` (a Network framework browser's "policy denied", and
+/// MultipeerConnectivity failing to start), which only gives its verdict once it has held for a moment with the app
+/// active, so the permission prompt being up never counts. Its verdict alone shows the big `denied` card.
+/// Otherwise, after a quiet spell, the softer `quiet` card says where the switch is.
 public enum LocalNetworkHelp: Equatable, Sendable {
     /// Nothing to show.
     case none
@@ -40,10 +41,10 @@ public enum LocalNetworkHelp: Equatable, Sendable {
     /// Host's lobby: how long the host waits alone before the quiet card (was 20 s).
     public static let hostQuietDelay: TimeInterval = 12
 
-    /// What to show. `isDenied` is the Network framework's verdict, `discoveryError` the transport's last
-    /// discovery problem, `quietLongEnough` whether the quiet delay has passed with nobody found or joined.
-    public static func card(isDenied: Bool, discoveryError: String?, quietLongEnough: Bool) -> LocalNetworkHelp {
-        if isDenied || discoveryError != nil { return .denied }
+    /// What to show. `isDenied` is `LocalNetworkAccess`'s verdict (a transport's raw discovery error goes through
+    /// it, never straight here), `quietLongEnough` whether the quiet delay has passed with nobody found or joined.
+    public static func card(isDenied: Bool, quietLongEnough: Bool) -> LocalNetworkHelp {
+        if isDenied { return .denied }
         return quietLongEnough ? .quiet : .none
     }
 
@@ -74,8 +75,9 @@ public enum LocalNetworkHelp: Equatable, Sendable {
 /// Whether iOS lets this phone find nearby phones, worked out from what a Bonjour browser for KTG's own service
 /// reports. There is no API that answers directly; the usual way (Apple TN3179) is a Network framework browser,
 /// which waits or fails with `kDNSServiceErr_PolicyDenied` (-65570) while access is denied, and runs (`ready`) once
-/// it is allowed. MultipeerConnectivity's advertiser or browser failing to start counts too. Pure, so the rules are
-/// tested on Linux; `LocalNetworkProbe` feeds it on iOS.
+/// it is allowed. MultipeerConnectivity's advertiser or browser failing to start counts as a denial too (it can
+/// happen while the prompt is up, so it follows the same rule). Pure, so the rules are tested on Linux;
+/// `LocalNetworkProbe` feeds it on iOS.
 ///
 /// iOS asks only once. While its prompt is up the app is inactive and the browser may already report "policy
 /// denied" although nobody has answered, so a denial counts only once it has lasted `confirmDelay` with the app
@@ -119,7 +121,6 @@ public struct LocalNetworkAccess: Equatable, Sendable {
     /// When the current "policy denied" started counting (only while active).
     public private(set) var deniedSince: Date?
     private var sawPolicyDenied = false
-    private var discoveryFailed = false
 
     /// Starts with nothing known.
     public init(isAppActive: Bool = true) { self.isAppActive = isAppActive }
@@ -132,20 +133,22 @@ public struct LocalNetworkAccess: Equatable, Sendable {
         switch signal {
         case .ready, .found:
             sawPolicyDenied = false
-            discoveryFailed = false
             deniedSince = nil
             verdict = .allowed
             return
         case let .waiting(code), let .failed(code):
             guard code == Self.policyDeniedCode else { return }   // other errors say nothing about permission
-            if !sawPolicyDenied {
-                sawPolicyDenied = true
-                deniedSince = isAppActive ? now : nil
-            }
+            noteDenial(at: now)
         case .discoveryDidNotStart:
-            discoveryFailed = true
+            noteDenial(at: now)
         }
         update(at: now)
+    }
+
+    private mutating func noteDenial(at now: Date) {
+        guard !sawPolicyDenied else { return }
+        sawPolicyDenied = true
+        deniedSince = isAppActive ? now : nil
     }
 
     /// The app went inactive (the permission prompt is up) or to the background: a denial seen now waits.
@@ -165,8 +168,13 @@ public struct LocalNetworkAccess: Equatable, Sendable {
     /// already reached stays until the new browsers say otherwise, so the screen doesn't flicker.
     public mutating func restart() {
         sawPolicyDenied = false
-        discoveryFailed = false
         deniedSince = nil
+    }
+
+    /// Whether the radio's discovery should start over when the verdict goes from `old` to `new`: once access works
+    /// after a denial, or while the transport still holds a discovery error from before (restarting clears it).
+    public static func shouldRestartDiscovery(from old: Verdict, to new: Verdict, hasDiscoveryError: Bool) -> Bool {
+        new == .allowed && old != .allowed && (old == .denied || hasDiscoveryError)
     }
 
     /// When to call `update(at:)` next so a pending denial is confirmed on time; `nil` when nothing is pending.
@@ -178,9 +186,7 @@ public struct LocalNetworkAccess: Equatable, Sendable {
     /// Re-evaluates at `now`.
     public mutating func update(at now: Date) {
         guard isAppActive, verdict != .denied else { return }
-        if discoveryFailed {
-            verdict = .denied
-        } else if let deniedSince, now.timeIntervalSince(deniedSince) >= Self.confirmDelay {
+        if let deniedSince, now.timeIntervalSince(deniedSince) >= Self.confirmDelay {
             verdict = .denied
         }
     }

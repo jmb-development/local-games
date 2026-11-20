@@ -34,7 +34,9 @@ struct JoinView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
         .localNetworkDeniedScreen(probe: probe, isEnabled: !needsPrimer && !handedOff,
-                                  discoveryError: browser?.lastError)
+                                  discoveryError: browser?.lastError) {
+            browser?.restartDiscovery()   // access works now: clear the old error and look again
+        }
         .navigationTitle("Join a game")
         .onAppear { if !needsPrimer { startBrowsing() } }
         .onDisappear(perform: stopBrowsing)
@@ -128,7 +130,7 @@ private struct JoinBrowserContent: View {
     /// Which Local Network help to show. On a FaceTime call joining doesn't use the Local Network, so none.
     private var help: LocalNetworkHelp {
         guard !isInCall else { return .none }
-        return LocalNetworkHelp.card(isDenied: isDenied, discoveryError: browser.lastError,
+        return LocalNetworkHelp.card(isDenied: isDenied,
                                      quietLongEnough: searchIsSlow && browser.discoveredHosts.isEmpty)
     }
 
@@ -137,11 +139,10 @@ private struct JoinBrowserContent: View {
         ScrollView {
             VStack(spacing: AppTheme.Spacing.m) {
                 if isInCall { faceTimeCard }
+                // A discovery error (`browser.lastError`) reaches this only through the probe's verdict, which
+                // waits out the permission prompt.
                 if help == .denied {
                     LocalNetworkDeniedCard()
-                        .transition(.opacity)
-                } else if let error = browser.lastError {
-                    InfoCard(systemImage: "exclamationmark.triangle.fill", tint: AppTheme.Accent.tomato, title: error)
                         .transition(.opacity)
                 }
                 if let message = flow.failureMessage {

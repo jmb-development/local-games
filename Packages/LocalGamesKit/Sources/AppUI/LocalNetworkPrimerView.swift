@@ -207,11 +207,13 @@ struct LocalNetworkDeniedScreen: View {
 /// Shows `LocalNetworkDeniedScreen` while `probe` finds Local Network access denied, keeps the probe told about
 /// the app becoming active or not (the permission prompt makes it inactive; coming back from Settings rechecks),
 /// and passes on MultipeerConnectivity failing to start (`discoveryError`). Closed by hand, it stays closed until
-/// access works again (the inline `LocalNetworkDeniedCard` still shows meanwhile).
+/// access works again (the inline `LocalNetworkDeniedCard` still shows meanwhile). Once access works after a denial
+/// or a discovery error, `onAllowed` restarts the radio's discovery, which also clears the old error.
 private struct LocalNetworkDeniedScreenModifier: ViewModifier {
     let probe: LocalNetworkProbe
     let isEnabled: Bool
     let discoveryError: String?
+    let onAllowed: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var closed = false
 
@@ -222,6 +224,12 @@ private struct LocalNetworkDeniedScreenModifier: ViewModifier {
             }
             .onChange(of: discoveryError, initial: true) { _, error in
                 if error != nil { probe.discoveryDidNotStart() }
+            }
+            .onChange(of: probe.access.verdict) { old, new in
+                if LocalNetworkAccess.shouldRestartDiscovery(from: old, to: new,
+                                                             hasDiscoveryError: discoveryError != nil) {
+                    onAllowed()
+                }
             }
             .onChange(of: probe.isDenied) { _, denied in
                 if !denied { closed = false }
@@ -235,8 +243,10 @@ private struct LocalNetworkDeniedScreenModifier: ViewModifier {
 
 extension View {
     /// The Local Network denied screen for a nearby Host or Join screen (see `LocalNetworkDeniedScreenModifier`).
-    func localNetworkDeniedScreen(probe: LocalNetworkProbe, isEnabled: Bool, discoveryError: String?) -> some View {
-        modifier(LocalNetworkDeniedScreenModifier(probe: probe, isEnabled: isEnabled, discoveryError: discoveryError))
+    func localNetworkDeniedScreen(probe: LocalNetworkProbe, isEnabled: Bool, discoveryError: String?,
+                                  onAllowed: @escaping () -> Void) -> some View {
+        modifier(LocalNetworkDeniedScreenModifier(probe: probe, isEnabled: isEnabled, discoveryError: discoveryError,
+                                                  onAllowed: onAllowed))
     }
 }
 #endif

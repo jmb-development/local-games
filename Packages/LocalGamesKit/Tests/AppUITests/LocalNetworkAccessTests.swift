@@ -16,16 +16,43 @@ final class LocalNetworkAccessTests: XCTestCase {
         XCTAssertTrue(LocalNetworkPrimer.hasBeenShown(in: reopened), "remembered across launches")
     }
 
-    func testDeniedAccessShowsTheBigCardAtOnce() {
-        XCTAssertEqual(LocalNetworkHelp.card(isDenied: true, discoveryError: nil, quietLongEnough: false), .denied)
-        XCTAssertEqual(LocalNetworkHelp.card(isDenied: false, discoveryError: "Couldn't search", quietLongEnough: false),
-                       .denied, "a discovery failure is almost always the permission")
-        XCTAssertEqual(LocalNetworkHelp.card(isDenied: true, discoveryError: nil, quietLongEnough: true), .denied)
+    func testTheBigCardFollowsOnlyTheProbesVerdict() {
+        XCTAssertEqual(LocalNetworkHelp.card(isDenied: true, quietLongEnough: false), .denied)
+        XCTAssertEqual(LocalNetworkHelp.card(isDenied: true, quietLongEnough: true), .denied)
+        XCTAssertEqual(LocalNetworkHelp.card(isDenied: false, quietLongEnough: false), .none)
+
+        // A host's transport reports it couldn't advertise while iOS's prompt is still up on a fresh install: the
+        // verdict (and so the card) waits until the app is active again and the failure has lasted.
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var access = LocalNetworkAccess()
+        access.appResignedActive()                       // the prompt is up
+        access.receive(.discoveryDidNotStart, at: t0)
+        access.update(at: t0.addingTimeInterval(30))
+        XCTAssertEqual(LocalNetworkHelp.card(isDenied: access.isDenied, quietLongEnough: false), .none,
+                       "no denied card while the prompt is up")
+        // Allow: the probe starts over when the app is active; the fresh browser finds the host's own game.
+        access.restart()
+        access.appBecameActive(at: t0.addingTimeInterval(31))
+        access.receive(.found, at: t0.addingTimeInterval(31.5))
+        access.update(at: t0.addingTimeInterval(60))
+        XCTAssertEqual(LocalNetworkHelp.card(isDenied: access.isDenied, quietLongEnough: false), .none,
+                       "never shown, and nothing left over")
+        XCTAssertTrue(LocalNetworkAccess.shouldRestartDiscovery(from: .unknown, to: access.verdict, hasDiscoveryError: true),
+                      "the transport's stale error is cleared by restarting discovery")
+    }
+
+    func testDiscoveryRestartsOnlyWhenAccessComesBack() {
+        XCTAssertTrue(LocalNetworkAccess.shouldRestartDiscovery(from: .denied, to: .allowed, hasDiscoveryError: false))
+        XCTAssertTrue(LocalNetworkAccess.shouldRestartDiscovery(from: .unknown, to: .allowed, hasDiscoveryError: true))
+        XCTAssertFalse(LocalNetworkAccess.shouldRestartDiscovery(from: .unknown, to: .allowed, hasDiscoveryError: false),
+                       "a normal start needs no second start")
+        XCTAssertFalse(LocalNetworkAccess.shouldRestartDiscovery(from: .allowed, to: .allowed, hasDiscoveryError: true))
+        XCTAssertFalse(LocalNetworkAccess.shouldRestartDiscovery(from: .unknown, to: .denied, hasDiscoveryError: true))
     }
 
     func testQuietCardOnlyAfterTheDelay() {
-        XCTAssertEqual(LocalNetworkHelp.card(isDenied: false, discoveryError: nil, quietLongEnough: false), .none)
-        XCTAssertEqual(LocalNetworkHelp.card(isDenied: false, discoveryError: nil, quietLongEnough: true), .quiet)
+        XCTAssertEqual(LocalNetworkHelp.card(isDenied: false, quietLongEnough: false), .none)
+        XCTAssertEqual(LocalNetworkHelp.card(isDenied: false, quietLongEnough: true), .quiet)
     }
 
     func testHelpComesSoonerThanBefore() {
@@ -133,16 +160,22 @@ final class LocalNetworkAccessTests: XCTestCase {
         XCTAssertNil(access.nextCheck)
     }
 
-    func testMultipeerFailingToStartShowsTheScreenWhileActive() {
+    func testMultipeerFailingToStartFollowsTheSameTwoSecondRule() {
         var access = LocalNetworkAccess()
         access.receive(.discoveryDidNotStart, at: t0)
-        XCTAssertTrue(access.isDenied, "MultipeerConnectivity couldn't advertise or browse")
+        XCTAssertFalse(access.isDenied, "not at once")
+        access.update(at: t0.addingTimeInterval(LocalNetworkAccess.confirmDelay))
+        XCTAssertTrue(access.isDenied, "MultipeerConnectivity couldn't advertise or browse, with the app active")
 
         var behindPrompt = LocalNetworkAccess()
         behindPrompt.appResignedActive()
         behindPrompt.receive(.discoveryDidNotStart, at: t0)
-        XCTAssertFalse(behindPrompt.isDenied)
-        behindPrompt.appBecameActive(at: t0.addingTimeInterval(1))
+        behindPrompt.update(at: t0.addingTimeInterval(30))
+        XCTAssertFalse(behindPrompt.isDenied, "the prompt is up")
+        let back = t0.addingTimeInterval(31)
+        behindPrompt.appBecameActive(at: back)
+        XCTAssertFalse(behindPrompt.isDenied, "counts from coming back, not before")
+        behindPrompt.update(at: back.addingTimeInterval(LocalNetworkAccess.confirmDelay))
         XCTAssertTrue(behindPrompt.isDenied)
     }
 
@@ -175,8 +208,9 @@ final class LocalNetworkAccessTests: XCTestCase {
     func testFindingAPhoneClearsADenial() {
         var access = LocalNetworkAccess()
         access.receive(.discoveryDidNotStart, at: t0)
+        access.update(at: t0.addingTimeInterval(LocalNetworkAccess.confirmDelay))
         XCTAssertTrue(access.isDenied)
-        access.receive(.found, at: t0.addingTimeInterval(1))
+        access.receive(.found, at: t0.addingTimeInterval(3))
         XCTAssertEqual(access.verdict, .allowed)
     }
 
