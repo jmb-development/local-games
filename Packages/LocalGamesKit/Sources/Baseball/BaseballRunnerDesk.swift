@@ -153,6 +153,10 @@ extension BaseballClient {
             return RunnerButton(enabled: true, title: "Steal!", urgent: false)
         }
         guard let run = view.run else { return off }
+        pruneRunCalls(at: now)
+        // A call waiting for its slot: only a tap the same way (it joins it); and never past the most a play keeps.
+        if let queued = runDesk.queued, queued.go != go { return off }
+        guard (run.calls?.count ?? 0) + runDesk.pending.count < Baseball.runCallCap else { return off }
         let t = playTime(at: now)
         let moved = Baseball.runChoices(run, extra: runDesk.pending, clock: runClock, runners: selectionMask, go: go,
                                         pitch: view.pitchNumber, at: t)
@@ -200,6 +204,8 @@ extension BaseballClient {
             return .run(Baseball.RunCall(pitch: pitch.number, seq: 1, runners: going, go: true, time: pitchTime(at: now)))
         }
         guard let run = view.run else { return nil }
+        pruneRunCalls(at: now)
+        if let queued = runDesk.queued, queued.go != go { return nil }
         let t = playTime(at: now)
         let last = runDesk.pending.last?.time ?? run.calls?.last?.time ?? 0
         let mask = selectionMask
@@ -207,10 +213,20 @@ extension BaseballClient {
                                    pitch: view.pitchNumber, at: max(t, last)).isEmpty else { return nil }
         let count = (run.calls?.count ?? 0) + runDesk.pending.count
         guard count < Baseball.runCallCap else { return nil }
+        let tooSoon = runDesk.lastSentAt.map { now - $0 < 1 / Baseball.runSendRate - 1e-9 } ?? false
+        if tooSoon, var queued = runDesk.queued, queued.seq == runDesk.pending.last?.seq, queued.runners & mask == 0,
+           let k = runDesk.pending.firstIndex(where: { $0.seq == queued.seq }) {
+            // The call waiting for its slot takes these runners too: one call for both, at this tap's moment.
+            queued.runners |= mask
+            queued.time = max(t, last)
+            runDesk.pending[k] = queued
+            runDesk.queued = queued
+            return nil
+        }
         runDesk.seq += 1
         let call = Baseball.RunCall(pitch: view.pitchNumber, seq: runDesk.seq, runners: mask, go: go, time: max(t, last))
         runDesk.pending.append(call)
-        if let sent = runDesk.lastSentAt, now - sent < 1 / Baseball.runSendRate - 1e-9 {
+        if tooSoon {
             // Too soon: it goes with the next free slot (a later call in the queue goes with it, in order).
             if runDesk.queued == nil { runDesk.queued = call }
             return nil
@@ -219,8 +235,22 @@ extension BaseballClient {
         return .run(call)
     }
 
+    /// Calls of mine older than the host ever takes (`maxSwingLag`) and not shown back: it turned them away, so
+    /// they are no longer drawn (or sent).
+    func pruneRunCalls(at now: Double) {
+        guard view?.phase == .play, !runDesk.pending.isEmpty else { return }
+        let t = playTime(at: now)
+        let stale = { (call: Baseball.RunCall) in t - call.time > Baseball.maxSwingLag }
+        guard runDesk.pending.contains(where: stale) else { return }
+        runDesk.pending.removeAll(where: stale)
+        if let queued = runDesk.queued, !runDesk.pending.contains(where: { $0.seq == queued.seq }) {
+            runDesk.queued = runDesk.pending.first { $0.seq > queued.seq }
+        }
+    }
+
     /// Every frame: the next call waiting for a free slot goes out (one per slot, in order).
     public func runTick(now: Double) -> Baseball.Action? {
+        pruneRunCalls(at: now)
         guard let next = runDesk.queued else { return nil }
         guard runsRunners else {
             runDesk.queued = nil

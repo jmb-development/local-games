@@ -300,7 +300,7 @@ final class BaseballRunningRulesTests: XCTestCase {
         guard case let .run(next) = queued else { return XCTFail("\(queued)") }
         XCTAssertEqual(next.seq, 2)
         XCTAssertEqual(next.runners, 1 << 1 | 1 << 0, "one call for both")
-        XCTAssertNil(phone.runTick(now: 12), "nothing else waiting")
+        XCTAssertNil(phone.runTick(now: 10.2 + 2 / B.runSendRate), "nothing else waiting")
         let spots = try XCTUnwrap(phone.modelRunners(at: phone.playTime(at: 10.5)))
         XCTAssertEqual(spots.first { $0.start == 1 }?.target, 4)
         XCTAssertEqual(spots.first { $0.start == 0 }?.target, 3)
