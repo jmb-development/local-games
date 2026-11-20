@@ -7,7 +7,7 @@ import simd
 @testable import Baseball
 
 /// Spoon Ball's one proportion knob (`SpoonBallProportions`): at 1.0 every size is exactly today's, and with the
-/// people shrunk (0.4, about where the knob is headed: a base path about eleven figures long) everything sized to
+/// people shrunk (0.4, the default: a base path about eleven figures long) everything sized to
 /// them still fits together: both hands on the spoon, the spoon through the ring at contact and clear of the zone
 /// while waiting, the mitt on the hand, the catcher's hand in the big mitt, the tomato in the pitcher's hand to the
 /// release, the zone where it is on the batter today, and the footprint round the ring and the shadow. All of it
@@ -65,10 +65,14 @@ class BaseballProportionsTests: XCTestCase {
 
     // MARK: Today's look
 
-    /// The knob stands at 1.0, and there every size it drives is exactly the number it was written as.
+    /// The knobs stand at the toy scale the camera is designed for (the people at 0.4, the zone fitted:
+    /// `SpoonBallToyScale`), and at 1.0 with the zone as designed (today's look, which they can be set back to;
+    /// this class's override) every size they drive is exactly the number it was written as.
     func testAtOneEverySizeIsTodays() throws {
-        XCTAssertEqual(SpoonBallProportions.figureScale, 1)
-        XCTAssertEqual(SpoonBallProportions.zoneFit, 0)
+        XCTAssertEqual(SpoonBallProportions.figureScale, 0.4)
+        XCTAssertEqual(SpoonBallProportions.zoneFit, 1)
+        XCTAssertEqual(SpoonBallProportions.figureScale, SpoonBallToyScale.figure)
+        XCTAssertEqual(SpoonBallProportions.zoneFit, SpoonBallToyScale.fit)
         try XCTSkipIf(SpoonBallProportions.fit != 0, "today's sizes are for today's zone")
         at(nil) {
             XCTAssertEqual(F.tomatoUnit, 0.85)

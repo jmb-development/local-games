@@ -15,6 +15,17 @@ class BaseballFollowCameraTests: XCTestCase {
     typealias B = Baseball
     typealias F = SpoonBallFraming
 
+    /// Today's look (`SpoonBallToday`); the toy scale's subclass sets its own.
+    override func setUp() {
+        super.setUp()
+        SpoonBallToday.setUp()
+    }
+
+    override func tearDown() {
+        SpoonBallToday.tearDown()
+        super.tearDown()
+    }
+
     /// The smallest landscape phone (iPhone SE, no insets) and a wide one with a Dynamic Island.
     static let screens: [SIMD2<Float>] = [[667, 375], [852, 393]]
     static let dt = 1.0 / 60
