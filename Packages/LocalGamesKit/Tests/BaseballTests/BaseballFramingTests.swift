@@ -1469,6 +1469,40 @@ final class BaseballFramingTests: XCTestCase {
         XCTAssertTrue(F.isMirrored(for: pitcher, at: 1.5))
     }
 
+    /// The pitcher's aim board is mirrored as the pitcher's camera is (`isMirrored`, what `BaseballView` hands the
+    /// board): a touch left of the board's middle puts the target dot (`client.aimTarget`, drawn on the zone's
+    /// plane) left of the zone's middle on screen in the shot the pitcher is aiming in, a touch right of it right,
+    /// and a higher touch higher, on every phone. Unmirrored, the board would aim the other way across this shot.
+    func testAPadTouchAimsAtTheSameSideOfTheScreen() throws {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 4)
+        let pitcher = BaseballClient(me: try XCTUnwrap(sim.publicView().pitcher))
+        pitcher.receive(sim.publicView(), at: 0)
+        XCTAssertEqual(sim.publicView().phase, .aim)
+        let mirrored = F.isMirrored(for: pitcher, at: 0)
+        XCTAssertTrue(mirrored)
+        let shot = F.shotKind(for: pitcher, at: 0).shot
+        let side: CGFloat = 130   // `PitchingControls.pad`
+        func dot(_ touch: CGPoint, mirrored: Bool, on size: SIMD2<Float>) throws -> SIMD2<Float> {
+            pitcher.placeTarget(SpoonBallAimBoard.zonePoint(touch, side: side, mirrored: mirrored), at: 0)
+            let aim = try XCTUnwrap(pitcher.aimTarget)
+            let world = SIMD3<Float>(Float(aim.x) * F.zoneScale, F.zoneY + Float(aim.y) * F.zoneScale, 0.13)
+            return try XCTUnwrap(shot.project(world, width: size.x, height: size.y))
+        }
+        for size in screens {
+            let middle = try XCTUnwrap(shot.project([0, F.zoneY, 0.13], width: size.x, height: size.y))
+            for (x, y) in [(10, 10), (30, 100), (60, 64), (70, 64), (100, 30), (120, 120), (5, 125), (125, 5)] {
+                let touch = CGPoint(x: x, y: y)
+                let seen = try dot(touch, mirrored: mirrored, on: size)
+                let right = touch.x > side / 2
+                XCTAssertEqual(seen.x > middle.x, right, "\(touch) lands on the \(right ? "right" : "left") on \(size): \(seen)")
+                let wrong = try dot(touch, mirrored: !mirrored, on: size)
+                XCTAssertEqual(wrong.x > middle.x, !right, "unmirrored, \(touch) would land across on \(size)")
+                let higher = try dot(CGPoint(x: touch.x, y: touch.y - 4), mirrored: mirrored, on: size)
+                XCTAssertLessThan(higher.y, try dot(touch, mirrored: mirrored, on: size).y, "higher touch, higher dot")
+            }
+        }
+    }
+
     func testABallCallKeepsTheCloseShot() throws {
         var sim = GameSimulator<B>(playerCount: 2, seed: 12)
         let batter = BaseballClient(me: sim[0])

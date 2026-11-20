@@ -139,8 +139,11 @@ struct SpoonBallView: View {
                             onRelease: releaseSwing, onAccessibleSwing: accessibleSwing)
                 .transition(.opacity)
         } else if client.isPitching && view.phase == .aim {
+            // Mirrored like the pitcher's camera behind the mound, so a touch on the board's left aims at the
+            // left of the zone as the pitcher sees it.
             PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds,
-                             onRelease: throwPitch, onAccessibleThrow: accessibleThrow)
+                             onRelease: throwPitch, onAccessibleThrow: accessibleThrow,
+                             mirrored: SpoonBallFraming.isMirrored(for: client, at: clock.now()))
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if view.phase == .play, let choice = view.throwChoice {
             // A throw being picked: the live bases are marked on the field on every phone (never touchable), and
