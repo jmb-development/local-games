@@ -55,11 +55,13 @@ enum RaceLook {
     static let pad = HexColor(0xF08A3C)
     /// The shield bubble (duck-egg glaze).
     static let shield = DesignTokens.Accent.duckEgg.light
-    /// Corks and marbles.
+    /// Corks (with the wine-stained top) and marbles.
     static let cork = HexColor(0xC7945C)
+    static let corkStain = HexColor(0x7A2E3A)
     static let marble = KitchenPalette.glazes[1]
-    /// The gift-wrapped item cubes: pastel pink glaze with a cream ribbon, easy to spot over any road.
-    static let gift = KitchenPalette.glazes[2]
+    /// The item tins: tomato-red enamel with a butter-yellow lid, easy to spot over any road.
+    static let tin = KitchenPalette.tomato
+    static let tinLid = KitchenPalette.butter
 
     // MARK: Ground
 

@@ -488,7 +488,7 @@ public enum Racing: GameDefinition {
 
         The tracks are covered in kitchen stuff. Drive off the end of a giant spoon fast and you fly — you can't steer in the air, so line up first, and land on the road for a little boost. Butter slicks make you zoom but slide. Steaks are chewy and slow you down, so go round them or jump them. Bump a meatball and you bounce off. Some tracks climb right over a giant loaf of bread.
 
-        Drive through a gift-wrapped sugar cube to get an item, then tap the item button to use it. Pepper Puff is a quick boost. Jelly Shield blocks the next hit. Marble Drop leaves a marble behind you. Cork Shot fires at the kart ahead. Syrup Storm slows down whoever is in front. Toaster Rocket is a huge boost nothing can stop. Karts near the back get the best items.
+        Drive through a biscuit tin to get an item, then tap the item button to use it. Pepper Puff is a long boost. Jelly Shield blocks the next hit. Marble Drop leaves three marbles behind you. Cork Shot chases the kart ahead. Syrup Storm rains on whoever is in front, and anyone right beside them. Toaster Rocket is a huge boost nothing can stop. Karts near the back get the best items.
 
         Karts bump like bumper cars: the faster one wins, and boosting or shielded karts push hardest. Get hit by an item and you spin for a moment — then off you go again.
 
