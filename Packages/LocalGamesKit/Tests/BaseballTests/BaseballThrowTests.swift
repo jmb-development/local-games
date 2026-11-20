@@ -161,23 +161,26 @@ final class BaseballThrowTests: XCTestCase {
     /// Nobody picks a base: the host settles every fielded ground ball and fly ball exactly as it did before the
     /// throw pick existed (`OldPlayFixture`, recorded on the old code from the same setups), and the board ends
     /// the same: outs and runs.
+    /// With steering on (test builds) and off (what an App Store build plays while the gate is off).
     func testNobodyPicksAndTheOldPlayHappens() throws {
-        var checked = 0, throwChoices = 0, steered = 0, run = 0
-        for line in OldPlayFixture.lines.split(separator: "\n") {
-            let f = line.split(separator: " ").map(String.init)
-            let seed = try XCTUnwrap(UInt64(f[0]))
-            let now = try XCTUnwrap(try OldPlays.run(seed: seed, sawThrowChoice: { throwChoices += 1 },
-                                                     sawRoute: { route, by in
-                                                         if route != nil { steered += 1 }
-                                                         if by != nil { run += 1 }
-                                                     }))
-            XCTAssertEqual(now, String(line), "seed \(seed)")
-            checked += 1
+        for chase in [true, false] {
+            var checked = 0, throwChoices = 0, steered = 0, run = 0
+            for line in OldPlayFixture.lines.split(separator: "\n") {
+                let f = line.split(separator: " ").map(String.init)
+                let seed = try XCTUnwrap(UInt64(f[0]))
+                let now = try XCTUnwrap(try OldPlays.run(seed: seed, chase: chase, sawThrowChoice: { throwChoices += 1 },
+                                                         sawRoute: { route, by in
+                                                             if route != nil { steered += 1 }
+                                                             if by != nil { run += 1 }
+                                                         }))
+                XCTAssertEqual(now, String(line), "seed \(seed), chase \(chase)")
+                checked += 1
+            }
+            XCTAssertEqual(checked, 656)
+            XCTAssertEqual(steered, 0, "nobody steered: every route is empty, and the auto-run is the old run")
+            XCTAssertEqual(run, chase ? 656 : 0, "each chance is run by the half's fielder when steering is on")
+            XCTAssertGreaterThan(throwChoices, 100, "plenty of them waited on a throw that nobody picked")
         }
-        XCTAssertEqual(checked, 656)
-        XCTAssertEqual(steered, 0, "nobody steered: every route is empty, and the auto-run is the old run")
-        XCTAssertEqual(run, B.chaseFielding ? 656 : 0, "each chance is run by the half's fielder when steering is on")
-        XCTAssertGreaterThan(throwChoices, 100, "plenty of them waited on a throw that nobody picked")
     }
 
     /// The race the host runs, sent to the usual base, says what the old play said (all but rounding at the
