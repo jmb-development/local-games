@@ -110,8 +110,10 @@ extension Baseball {
     /// ball reaching the glove; the fielder stands there after). Before the first mark, and with no marks at all,
     /// the fielder auto-runs exactly as before. A mark with a target sends them hustling toward it (at
     /// `chaseSpeed`, the target kept within `chaseLeash` of where they were); a lift sends them on to the glove by
-    /// themselves from wherever they are, arriving when the auto-run would. Once the band is open, a steered
-    /// fielder within `chasePull` of the glove is drawn onto it by the moment the ball arrives.
+    /// themselves from wherever they are, easing in to arrive when the auto-run would. Once the band is open, a
+    /// steered fielder within `chasePull` of the glove is drawn toward it to arrive as the ball does. Once a
+    /// player has steered, no step is ever faster than `chaseSpeed` (the lift's run back and the pull included),
+    /// so a fielder run off the wrong way may not get back in time, and then the ball isn't caught.
     public static func chaseTrace(route: [ChaseMark], fielder: Int, chance: FieldChance, at time: Double) -> ChaseTrace {
         let glove = chance.point
         guard !route.isEmpty else {
@@ -152,6 +154,7 @@ extension Baseball {
             }
             let after = min(Double(step + 1) * chaseStep, end)
             let h = after - t
+            let from = pos
             if steering {
                 if !pulled, t >= band - 1e-9, (glove - pos).length <= chasePull { pulled = true }
                 if pulled {
@@ -167,6 +170,12 @@ extension Baseball {
                 pos = Vec2.lerp(resumed.from, glove, Easing.easeOut(Easing.clamp01(u)))
             } else {
                 pos = autoRun(fielder: fielder, chance: chance, at: after)
+            }
+            if steering || resumed != nil {
+                // Never faster than the fielder can run: the whole step, whatever moved them.
+                let moved = pos - from
+                let reach = speed * h
+                if moved.length > reach { pos = from + moved * (reach / moved.length) }
             }
             t = after
             step += 1

@@ -132,6 +132,40 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertEqual((p - B.fielderHomes[7]).length, B.chaseLeash, accuracy: 1e-6)
     }
 
+    /// No teleport: a fielder run straight away from the ball, lifted just before the circle, runs back no faster
+    /// than they can run (nor does any other steered step, the pull included) and doesn't get there in time.
+    func testRunningAwayThenLettingGoIsAMiss() {
+        var tried = 0
+        for chance in chances() where B.chaseBandOpens(chance) > 0.8 {
+            let home = B.fielderHomes[chance.fielder]
+            let away = home - chance.point
+            guard away.length > 1 else { continue }
+            let speed = B.chaseSpeed(fielder: chance.fielder, chance: chance)
+            let lift = B.chaseBandOpens(chance) - 0.05
+            var route = stride(from: 0.1, to: lift, by: 1 / B.chaseSendRate).enumerated().map {
+                B.ChaseMark(pitch: 1, seq: $0.offset + 1, time: $0.element, target: home + away * (40 / away.length))
+            }
+            route.append(B.ChaseMark(pitch: 1, seq: route.count + 1, time: lift))
+            var last = B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: 0.1)
+            var fastest = 0.0
+            for step in 4...Int((chance.time / B.chaseStep).rounded(.up)) {
+                let p = B.steeredPosition(route: route, fielder: chance.fielder, chance: chance,
+                                          at: min(Double(step) * B.chaseStep, chance.time))
+                fastest = max(fastest, (p - last).length / B.chaseStep)
+                last = p
+            }
+            XCTAssertLessThanOrEqual(fastest, speed + 1e-6, "\(chance)")
+            // Far enough out that running back at full speed can't make it: a miss, however well timed.
+            let out = B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: lift)
+            if (out - chance.point).length - speed * (chance.time - lift) > B.fielderReach + 0.1 {
+                XCTAssertFalse(B.chaseReaches(route: route, chance: chance), "\(chance)")
+                XCTAssertFalse(B.catches(at: chance.time, chance: chance, route: route))
+                tried += 1
+            }
+        }
+        XCTAssertGreaterThan(tried, 50)
+    }
+
     // MARK: Host rules
 
     func testMarkTimesAreClampedAndOrdered() throws {
