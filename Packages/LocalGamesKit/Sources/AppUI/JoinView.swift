@@ -205,14 +205,14 @@ private struct JoinBrowserContent: View {
                     .textRole(.displaySmall)
                     .foregroundStyle(AppTheme.Ink.primary)
                     .multilineTextAlignment(.center)
-                Text("Games hosted on phones close to you show up here.")
+                Text("Games hosted close to you show up here.")
                     .textRole(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                 StepRow(number: 1, text: "Ask a friend to open KTG and tap Host.", systemImage: "antenna.radiowaves.left.and.right")
-                StepRow(number: 2, text: "Keep your phones close, with Wi-Fi or Bluetooth on.", systemImage: "wave.3.right")
+                StepRow(number: 2, text: "Keep your devices close, with Wi-Fi or Bluetooth on.", systemImage: "wave.3.right")
                 StepRow(number: 3, text: "Tap their game when it appears.", systemImage: "hand.tap.fill")
             }
             .padding(AppTheme.Spacing.m)
@@ -291,7 +291,7 @@ struct LocalNetworkHelpCard: View {
 
     var body: some View {
         InfoCard(systemImage: "wifi.exclamationmark", tint: AppTheme.Accent.duckEgg, title: title,
-                 message: "Turn on Settings > Privacy & Security > Local Network > KTG, and keep Wi-Fi and Bluetooth on. Phones should be close together.") {
+                 message: "Turn on Settings > Privacy & Security > Local Network > KTG, and keep Wi-Fi and Bluetooth on. Everyone should be close together.") {
             Button("Open Settings", systemImage: "gear") {
                 if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
             }

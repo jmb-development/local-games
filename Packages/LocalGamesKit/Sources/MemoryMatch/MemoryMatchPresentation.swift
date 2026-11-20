@@ -1,5 +1,6 @@
 import Foundation
 import GameCore
+import AppUI
 
 /// Display text and layout numbers for the Memory Match screen. Pure Swift so it is tested on Linux;
 /// `MemoryMatchView` only arranges what this returns.
@@ -144,6 +145,25 @@ public enum MemoryMatchPresentation {
         let h = (height - spacing * Double(rows - 1)) / Double(rows)
         let side = min(w, h, maxCardSide).rounded(.down)
         return side.isFinite ? max(0, side) : 0
+    }
+
+    /// The size of the tea towel (the grid plus `marginX` across and `marginY` down) in a space of `width × height`.
+    ///
+    /// On a phone the towel fills the space, as it always has (the cards fill one side of it and the towel shows
+    /// round them on the other). On an iPad the cards stop at `maxCardSide`, which would leave a wide band of empty
+    /// towel either side, so there the towel hugs the grid: exactly the grid plus its normal margin, never more than
+    /// the space. The grid is sized by `cardSide` from the space less the margins, so the grid laid out on the
+    /// hugging towel gets the same card side.
+    public static func towelSize(width: Double, height: Double, columns: Int, rows: Int, spacing: Double,
+                                 marginX: Double, marginY: Double,
+                                 device: DeviceKind) -> (width: Double, height: Double) {
+        guard device == .pad, columns > 0, rows > 0 else { return (width, height) }
+        let side = cardSide(width: width - marginX, height: height - marginY, columns: columns, rows: rows,
+                            spacing: spacing)
+        guard side > 0 else { return (width, height) }
+        let gridWidth = side * Double(columns) + spacing * Double(columns - 1)
+        let gridHeight = side * Double(rows) + spacing * Double(rows - 1)
+        return (min(width, gridWidth + marginX), min(height, gridHeight + marginY))
     }
 
     /// Accessibility label for a card.

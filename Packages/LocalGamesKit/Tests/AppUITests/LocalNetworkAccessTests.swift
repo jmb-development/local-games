@@ -275,7 +275,7 @@ final class LocalNetworkAccessTests: XCTestCase {
                        "apps live under Settings > Apps since iOS 18")
         let other = LocalNetworkHelp.deniedOtherWay(appName: "KTG")
         XCTAssertEqual(other, "Or go to Settings > Privacy & Security > Local Network and turn on KTG.")
-        XCTAssertEqual(LocalNetworkHelp.deniedTitle, "This phone isn't allowed to find nearby phones")
+        XCTAssertEqual(LocalNetworkHelp.deniedTitle, "This device isn't allowed to find nearby devices")
         for text in steps + [other] { XCTAssertTrue(text.unicodeScalars.allSatisfy(\.isASCII), text) }
         XCTAssertEqual(LocalNetworkHelp.appName(in: Bundle(for: Self.self)), "KTG", "falls back when unnamed")
     }

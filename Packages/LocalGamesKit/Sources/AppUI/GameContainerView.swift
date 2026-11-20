@@ -24,6 +24,8 @@ struct GameContainerView: View {
     @State private var isWide = false
     /// Shown when iOS has not rotated to the requested orientation after a moment (iPhone).
     @State private var showingRotateHint = false
+    /// iPad: the game space as if the keyboard were down (`keyboardFreeArea`).
+    @State private var keyboardFreeSize: CGSize = .zero
     private let device = DeviceKind.current
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -43,7 +45,12 @@ struct GameContainerView: View {
                 // iPad: the game sizes itself to this space in the same pass (`.gameOrientation` reads
                 // `gameArea`), measured outside the away pill so a portrait column never changes width when
                 // someone drops or comes back.
-                GeometryReader { proxy in gameLayer(area: proxy.size) }
+                GeometryReader { proxy in gameLayer(area: keyboardFreeArea(proxy.size)) }
+                    .background {
+                        Color.clear
+                            .onGeometryChange(for: CGSize.self) { $0.size } action: { keyboardFreeSize = $0 }
+                            .ignoresSafeArea(.keyboard)
+                    }
             } else {
                 gameLayer(area: nil)
             }
@@ -125,6 +132,14 @@ struct GameContainerView: View {
             } message: {
                 Text(endForAwayMessage)
             }
+    }
+
+    /// iPad: the game's space with the keyboard ignored, so a portrait column keeps its width while typing (the
+    /// game still only gets the height above the keyboard: `.gameOrientation` caps, never stretches). A height
+    /// measured for another width (the iPad just turned) is not used, so a turn never lays out the wrong shape.
+    private func keyboardFreeArea(_ size: CGSize) -> CGSize {
+        guard abs(keyboardFreeSize.width - size.width) < 1 else { return size }
+        return CGSize(width: size.width, height: max(size.height, keyboardFreeSize.height))
     }
 
     /// The game with its overlays. `area` is the iPad's game space (`nil` on a phone, where the window rotates to

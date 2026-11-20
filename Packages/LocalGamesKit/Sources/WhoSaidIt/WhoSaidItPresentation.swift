@@ -1,8 +1,18 @@
 import Foundation
 import GameCore
+import AppUI
 
 /// Display logic for the SwiftUI screens, kept free of SwiftUI so it is tested on Linux.
 public extension WhoSaidIt {
+    /// True when the writing stage folds to its compact form (a smaller prompt, the answer and the "done" row
+    /// hidden): only while the answer box has the keyboard, and only in a space smaller than an iPad's (`width ×
+    /// height` measured as if the keyboard were down). On a phone that is every time the keyboard is up, as it
+    /// always was; on an iPad there is room for the prompt at its normal size above the keyboard. (The top bar's
+    /// player strip still folds away while typing everywhere, which is what leaves the prompt that room.)
+    static func compactsWhileTyping(typing: Bool, width: Double, height: Double) -> Bool {
+        typing && !ScreenLayout.isBig(width: width, height: height)
+    }
+
     /// Small caps title above the banner.
     static func phaseTitle(_ view: PublicView) -> String {
         switch view.phase {

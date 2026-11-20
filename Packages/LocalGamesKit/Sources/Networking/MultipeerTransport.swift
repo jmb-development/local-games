@@ -310,7 +310,7 @@ public final class MultipeerTransport: Transport {
         inviteTimeoutTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(MultipeerService.inviteTimeout + 1))
             guard !Task.isCancelled, let self, self.joinState == .inviting(host.peer) else { return }
-            self.joinState = .failed("Couldn't join \(host.sessionName). Keep both phones close with Wi-Fi or Bluetooth on.")
+            self.joinState = .failed("Couldn't join \(host.sessionName). Keep both devices close with Wi-Fi or Bluetooth on.")
         }
     }
 
@@ -393,7 +393,7 @@ public final class MultipeerTransport: Transport {
 
     fileprivate func discoveryFailed(_ error: Error) {
         NetworkLog.log("multipeer: discovery failed: \(error)")
-        lastError = "Couldn't search for nearby phones. Allow Local Network access for KTG in Settings."
+        lastError = "Couldn't search for nearby devices. Allow Local Network access for KTG in Settings."
     }
 }
 

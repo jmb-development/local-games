@@ -375,7 +375,7 @@ struct GameDetailSheet: View {
             .disabled(sharePlay?.isStarting == true)
         case .host:
             Button(action: onHost) {
-                Label(isInCall ? "Host for phones nearby" : "Host this game",
+                Label(isInCall ? "Host for players nearby" : "Host this game",
                       systemImage: "antenna.radiowaves.left.and.right")
             }
             .modifier(LeadButtonStyle(primary: primary))

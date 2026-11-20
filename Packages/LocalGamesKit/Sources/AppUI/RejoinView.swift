@@ -91,7 +91,7 @@ struct RejoinView: View {
                     .foregroundStyle(AppTheme.Ink.primary)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
-                Text("Keep your phone close to the host's phone.")
+                Text("Stay close to the host's device.")
                     .textRole(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
