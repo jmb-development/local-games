@@ -68,9 +68,13 @@ final class RuntimeTests: XCTestCase {
         XCTAssertNil(host.result)
     }
 
-    /// The session tells the game when the match's clocks stop and how long they were stopped; views that keep
-    /// local times watch `resumeCount` and shift them by `lastPauseSpan`.
-    func testThePauseSignalCarriesThePausedSpan() async throws {
+    /// The session tells the game when the match's clocks stop and start again; the game measures the pause on
+    /// its own game clock (`timeline`), which stands still meanwhile.
+    func testThePauseSignalStopsTheGamesOwnClock() async throws {
+        let raw = RawTime(100)
+        let saved = MatchTimeline.uptime
+        MatchTimeline.uptime = { raw.value }
+        defer { MatchTimeline.uptime = saved }
         let game = AnyGame(TicTacToe.self)
         let players: [PlayerInfo] = .sample(2)
         let host = game.makeHostRuntime(players: players, seed: 1)
@@ -79,21 +83,46 @@ final class RuntimeTests: XCTestCase {
                                                 privateView: host.privateViewData(for: players[0].id))
         let ctx = client as! GameViewContext<TicTacToe>
         XCTAssertFalse(ctx.isPaused)
-        client.matchResumed(after: 5)
+        client.matchResumed()
         XCTAssertEqual(ctx.resumeCount, 0, "no resume without a pause")
+        XCTAssertEqual(ctx.timeline.now(), 100)
 
+        raw.value = 101
         client.matchPaused()
         XCTAssertTrue(ctx.isPaused)
-        client.matchResumed(after: 12.5)
+        XCTAssertTrue(ctx.timeline.isPaused)
+        raw.value = 113.5
+        XCTAssertEqual(ctx.timeline.now(), 101, "game time stands still while paused")
+        client.matchResumed()
         XCTAssertFalse(ctx.isPaused)
         XCTAssertEqual(ctx.resumeCount, 1)
         XCTAssertEqual(ctx.lastPauseSpan, 12.5)
+        XCTAssertEqual(ctx.timeline.now(), 101, "and carries on from where it stopped")
 
         client.matchPaused()
-        client.matchResumed(after: 3)
+        client.matchPaused()   // twice: still one pause
+        raw.value = 116.5
+        client.matchResumed()
         XCTAssertEqual(ctx.resumeCount, 2)
         XCTAssertEqual(ctx.lastPauseSpan, 3)
         XCTAssertEqual(ctx.pausedTotal, 15.5)
+        raw.value = 120
+        XCTAssertEqual(ctx.timeline.now(), 104.5)
+    }
+
+    func testTimelineReadsGameTimeAtAnyRawReading() async {
+        let raw = RawTime(10)
+        let line = MatchTimeline(rawNow: { raw.value })
+        XCTAssertEqual(line.time(at: 12), 12)
+        raw.value = 20
+        line.pause()
+        XCTAssertEqual(line.time(at: 18), 18, "a reading from before the pause is untouched")
+        XCTAssertEqual(line.time(at: 25), 20)
+        raw.value = 50
+        XCTAssertEqual(line.resume(), 30)
+        XCTAssertEqual(line.resume(), 0, "not paused")
+        XCTAssertEqual(line.time(at: 60), 30)
+        XCTAssertEqual(line.pausedTotal, 30)
     }
 
     func testMalformedActionIsDecodingError() async throws {
@@ -102,4 +131,10 @@ final class RuntimeTests: XCTestCase {
             XCTAssertTrue(error is DecodingError)
         }
     }
+}
+
+/// A raw clock reading a test sets by hand (`MatchTimeline`).
+final class RawTime: @unchecked Sendable {
+    var value: Double
+    init(_ value: Double) { self.value = value }
 }

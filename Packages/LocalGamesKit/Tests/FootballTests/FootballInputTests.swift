@@ -203,21 +203,28 @@ final class FootballInputTests: XCTestCase {
         XCTAssertNil(F.privateView(s, for: id(1)).tackleIn)
     }
 
-    /// A match paused for a dropped phone: the host's ticks stop, so the Tackle wait shown here carries on from
-    /// where it stopped instead of reading as ready.
+    /// A match paused for a dropped phone: the host's ticks stop, and so does this phone's game time
+    /// (`SystemClock(timeline:)`), so the Tackle wait shown here carries on from where it stopped instead of
+    /// reading as ready.
     func testTackleWaitHoldsThroughAPause() throws {
+        final class Raw: @unchecked Sendable { var value: Double = 10 }
+        let raw = Raw(), line = MatchTimeline(rawNow: { raw.value })
         var s = playing()
         clearBoard(&s, ball: Vec2(-200, 0))
         s.figures[2] = F.Figure(position: Vec2(100, 0), facing: 0)
         s.controllers[1].figure = 2
         try send(&s, .tackle, as: id(1))
         let client = FootballClient(me: id(1))
-        client.receive(F.publicView(s), F.privateView(s, for: id(1)), at: 10)
-        let wait = client.tackleWait(at: 10.2)
+        client.receive(F.publicView(s), F.privateView(s, for: id(1)), at: line.now())
+        raw.value = 10.2
+        let wait = client.tackleWait(at: line.now())
         XCTAssertGreaterThan(wait, 0)
-        XCTAssertEqual(client.tackleWait(at: 40.2), 0, "without the shift, a pause reads as the wait run out")
-        client.shiftLocalTimes(by: 30)
-        XCTAssertEqual(client.tackleWait(at: 40.2), wait, accuracy: 1e-9)
+        XCTAssertEqual(client.tackleWait(at: raw.value + 30), 0, "on the raw clock, a pause reads as the wait run out")
+        line.pause()
+        raw.value += 30
+        XCTAssertEqual(client.tackleWait(at: line.now()), wait, accuracy: 1e-9, "held while paused")
+        line.resume()
+        XCTAssertEqual(client.tackleWait(at: line.now()), wait, accuracy: 1e-9, "and runs on from there")
     }
 
     // MARK: Wire

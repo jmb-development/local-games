@@ -76,11 +76,22 @@ final class SeatHoldTests: XCTestCase {
         }
     }
 
-    /// Games that keep local times (Spoon Ball's pitch arrival) hear the pause and how long it lasted, on the host's
-    /// phone and on the phones that stayed, so they can carry their times on instead of jumping ahead.
+    /// Makes every game's own clock (`MatchTimeline`) read the table's manual clock, so a test can skip time.
+    /// Returns the undo.
+    private func gameTimeFollows(_ t: LocalPlayTable) -> () -> Void {
+        let saved = MatchTimeline.uptime
+        nonisolated(unsafe) let clock = t.clock
+        MatchTimeline.uptime = { MainActor.assumeIsolated { clock.now } }
+        return { MatchTimeline.uptime = saved }
+    }
+
+    /// Games that keep local times (Spoon Ball's pitch arrival) hear the pause, on the host's phone and on the
+    /// phones that stayed, and their own clocks stand still for exactly as long as it lasted.
     func testEveryPhoneStillPlayingHearsThePauseAndHowLongItLasted() async throws {
         for lag in localPlayLagProfiles {
             let t = LocalPlayTable(clients: 2, lag: lag)
+            let undo = gameTimeFollows(t)
+            defer { undo() }
             let started = await t.start("fast-tally")
             XCTAssertTrue(started, "\(lag)")
             let host = try XCTUnwrap(t.context(FastTally.self, t.host))
@@ -113,6 +124,8 @@ final class SeatHoldTests: XCTestCase {
     /// The host's own game hears the time its app spent in the background as a pause, too.
     func testTheHostsOwnGameHearsItsTimeInTheBackgroundAsAPause() async throws {
         let t = LocalPlayTable(clients: 1, lag: .off)
+        let undo = gameTimeFollows(t)
+        defer { undo() }
         let started = await t.start("fast-tally")
         XCTAssertTrue(started)
         let host = try XCTUnwrap(t.context(FastTally.self, t.host))
@@ -125,6 +138,41 @@ final class SeatHoldTests: XCTestCase {
         XCTAssertTrue(resumed)
         XCTAssertEqual(host.lastPauseSpan, 12, accuracy: 0.001)
         t.host.leave()
+    }
+
+    /// A phone that resyncs in the middle of a pause (its own link blinked) counts the pause only from its fresh
+    /// runtime: Ben drops, 10 s later Ava's phone resyncs, 20 s later Ben is back, and Ava's game was paused 20 s.
+    func testAPhoneThatResyncsDuringAPauseCountsOnlyItsOwnPart() async throws {
+        for lag in localPlayLagProfiles {
+            let t = LocalPlayTable(clients: 2, lag: lag)
+            let undo = gameTimeFollows(t)
+            defer { undo() }
+            let started = await t.start("fast-tally")
+            XCTAssertTrue(started, "\(lag)")
+            let ava = t.clients[1]
+            let before = try XCTUnwrap(t.context(FastTally.self, ava))
+
+            t.drop(client: 0)   // Ben
+            let paused = await waitUntil(timeout: t.timeout) { before.isPaused }
+            XCTAssertTrue(paused, "\(lag)")
+            t.clock.advance(by: 10)
+            t.drop(client: 1)   // Ava's link blinks
+            t.reconnect(client: 1)
+            let resynced = await waitUntil(timeout: t.timeout) {
+                !ava.isReconnecting && ava.phase.kind == .playing
+                    && (t.context(FastTally.self, ava).map { $0 !== before } ?? false)
+            }
+            XCTAssertTrue(resynced, "\(lag): a fresh runtime from the resync")
+            let fresh = try XCTUnwrap(t.context(FastTally.self, ava))
+            XCTAssertTrue(fresh.isPaused, "\(lag): still waiting for Ben")
+
+            t.clock.advance(by: 20)
+            t.reconnect(client: 0)
+            let back = await waitUntil(timeout: t.timeout) { fresh.resumeCount == 1 }
+            XCTAssertTrue(back, "\(lag)")
+            XCTAssertEqual(fresh.lastPauseSpan, 20, accuracy: 0.001, "\(lag): not 30")
+            t.host.leave()
+        }
     }
 
     func testKeepPlayingWithoutThemGivesTheSeatUpAndResumes() async throws {

@@ -32,8 +32,6 @@ final class HostMatch {
     var scheduledTickWaited: TimeInterval = 0
     /// True while the match's clocks are stopped (`HostSession.syncClocks`): no ticks, no scheduled tick fires.
     var clockPaused = false
-    /// When the clocks stopped (`HostSession.clock` time), so the host's own runtime hears how long it lasted.
-    var clockPausedAt: TimeInterval = 0
     var isFinished = false
     /// Unreliable views only: when unchanged views were last re-sent, so an update lost on the radio heals.
     var lastUnreliableRefresh = ContinuousClock.now
@@ -215,8 +213,7 @@ extension HostSession {
     private func pauseClocks(_ m: HostMatch) {
         guard !m.clockPaused else { return }
         m.clockPaused = true
-        m.clockPausedAt = clock.now
-        m.localRuntime?.matchPaused()
+        m.localRuntime?.matchPaused()   // it measures the pause on its own game clock
         m.tickLoop?.cancel()
         m.tickLoop = nil
         if m.scheduledTickDelay != nil, let task = m.scheduledTick {
@@ -231,7 +228,7 @@ extension HostSession {
     private func resumeClocks(_ m: HostMatch) {
         guard m.clockPaused else { return }
         m.clockPaused = false
-        m.localRuntime?.matchResumed(after: clock.now - m.clockPausedAt)
+        m.localRuntime?.matchResumed()
         startTickLoop(m)
         if let delay = m.scheduledTickDelay, m.scheduledTick == nil {
             armScheduledTick(m, wait: max(0, delay - m.scheduledTickWaited), generation: m.scheduledTickGeneration)

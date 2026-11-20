@@ -48,7 +48,9 @@ struct FootballMatchView: View {
     /// My shot charge on this phone: when Shoot went down, and the aim so far.
     @State private var charge: ChargeState?
     @State private var presses = 0
-    private let clock = SystemClock()
+    /// This match's game time: it stands still while the match is paused (a charge held through a pause shows
+    /// the power the host counted, and the Tackle wait carries on) and skips the paused time after.
+    private let clock: SystemClock
 
     struct ChargeState: Equatable {
         var started: Double
@@ -59,6 +61,7 @@ struct FootballMatchView: View {
     init(context: GameViewContext<Football>) {
         self.context = context
         _client = State(initialValue: FootballClient(me: context.me, isHost: context.isHost))
+        clock = SystemClock(timeline: context.timeline)
     }
 
     var body: some View {
@@ -110,12 +113,6 @@ struct FootballMatchView: View {
         .onChange(of: context.updateCount, initial: true) { _, _ in
             client.receive(context.publicView, context.privateView, at: clock.now())
             dropStaleCharge()
-        }
-        // Back from a pause (someone's phone dropped): a shot held through it shows the power the host counted
-        // (its ticks stopped too), not the paused time on top.
-        .onChange(of: context.resumeCount) { _, _ in
-            client.shiftLocalTimes(by: context.lastPauseSpan)
-            charge?.started += context.lastPauseSpan
         }
         .onChange(of: stick) { _, _ in pushInput() }
         .onChange(of: view.phase) { _, phase in

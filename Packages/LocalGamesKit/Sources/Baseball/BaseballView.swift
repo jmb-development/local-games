@@ -40,7 +40,8 @@ import SwiftUI
 struct SpoonBallView: View {
     let context: GameViewContext<Baseball>
     @State private var client: BaseballClient
-    private let clock = SystemClock()
+    /// This match's game time: it stands still while the match is paused and skips the paused time after.
+    private let clock: SystemClock
     /// Haptic triggers.
     @State private var perfects = 0
     @State private var contacts = 0
@@ -57,6 +58,7 @@ struct SpoonBallView: View {
     init(context: GameViewContext<Baseball>) {
         self.context = context
         _client = State(initialValue: BaseballClient(me: context.me))
+        clock = SystemClock(timeline: context.timeline)
     }
 
     var body: some View {
@@ -80,8 +82,6 @@ struct SpoonBallView: View {
             client.receive(context.publicView, at: clock.now())
             client.resetAimIfNeeded()
         }
-        // Back from a pause (someone's phone dropped): carry every local time on by the time paused.
-        .onChange(of: context.resumeCount) { _, _ in client.shiftLocalTimes(by: context.lastPauseSpan) }
         .task {
             // A pitch I let go by: tell the host as soon as it has passed on my screen. A wind-up held to the top
             // boils over and throws itself.
