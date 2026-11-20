@@ -856,7 +856,10 @@ final class BaseballFramingTests: XCTestCase {
     func testTheBallWaitsBesideThePitcher() throws {
         let pitcher = F.world(B.fielderHomes[0], height: 0)
         XCTAssertGreaterThan(F.handSpot.x - pitcher.x, F.figureRadius + F.ballRadius, "out to the side")
-        XCTAssertLessThan(F.handSpot.y, F.figureHeight, "below the top of the piece")
+        // The hand is placed about the pitcher's spot on the mound (`handSpot`), so its limit is too: today's
+        // piece height scaled about the mound's top the same way (exactly that height at today's size).
+        XCTAssertLessThan(F.handSpot.y, SpoonBallProportions.above(F.moundCentre.y, F.figureHeight / SpoonBallProportions.figure),
+                          "below the top of the piece")
         for phone in phones {
             let size = phone.size
             for shot in [F.batting, F.pitching] {

@@ -1183,10 +1183,16 @@ public enum SpoonBallFraming {
     /// x = -8.0 its whole silhouette (foot ring and all) is right of the aim pad by 8 pt and left of the zone by 30
     /// on the smallest phone, and in the pitching shot it is right of the bottom-left column.
     public static var batterSpot: SIMD3<Float> {
-        // As far from the cutter's edge as today (in a person's terms) when the zone is fitted smaller.
-        let closer = SpoonBallProportions.person(designedZone.half) + SpoonBallProportions.person(0.33) - zoneOuter
-        return SpoonBallProportions.about([0, boardTop, 0], [-8.0, boardTop, 0.3]) + [closer, 0, 0]
+        var spot = SpoonBallProportions.about([0, boardTop, 0], [-8.0, boardTop, 0.3])
+        // With the zone fitted, in close: the reach round the feet `SpoonBallSwing.footClear` short of the
+        // cutter's edge, less room for a short step (`SpoonBallSwing.maxStep`).
+        let fitted = -zoneOuter - SpoonBallSwing.footClear - SpoonBallPieces.widestFoot
+            - SpoonBallProportions.person(0.2 + fittedStepRoom)
+        spot.x += (fitted - spot.x) * SpoonBallProportions.fit
+        return spot
     }
+    /// The step a batter in close still has for a far ring (a person's size, at today's).
+    static let fittedStepRoom: Float = 0.3
     /// How far the batter is turned from facing the plate toward the camera behind it (radians about +y): side-on
     /// to the plate, the spoon held across the body. The head turns from there to look out at the pitcher
     /// (`SpoonBallFigure.batting`), so the cap's brim points down the line of the pitch and the batting camera

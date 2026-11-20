@@ -158,10 +158,13 @@ final class BaseballFigureMeshTests: XCTestCase {
                 }
             }
         }
+        // The mesh is in the figure's own units: the piece's world radii brought into them (divided by the
+        // people's scale, exactly 1 today).
+        let k = SpoonBallProportions.figure
         for kind in P.Kind.allCases {
-            XCTAssertLessThanOrEqual(body, P.footRadius(kind) + 0.1, "the body, arms and mitt round the feet")
+            XCTAssertLessThanOrEqual(body, P.footRadius(kind) / k + 0.1, "the body, arms and mitt round the feet")
             let shadow = P.contactShadowScale * P.footRadius(kind)
-            XCTAssertGreaterThan(shadow, max(body, head) + 0.5, "the shadow shows round the whole figure")
+            XCTAssertGreaterThan(shadow / k, max(body, head) + 0.5, "the shadow shows round the whole figure")
             XCTAssertLessThanOrEqual(shadow, P.footprint)
         }
         XCTAssertGreaterThanOrEqual(P.contactShadowScale, 1.3)

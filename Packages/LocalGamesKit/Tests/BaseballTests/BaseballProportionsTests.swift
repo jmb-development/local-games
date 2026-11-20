@@ -22,15 +22,24 @@ class BaseballProportionsTests: XCTestCase {
     /// The scale tried: about where the knob is going.
     let small: Float = 0.4
 
+    /// Whatever the knobs stand at, these tests start from today's size with the zone as designed (the fitted
+    /// subclass fits it), so "today" always means the same thing.
+    override func setUp() {
+        super.setUp()
+        SpoonBallProportions.trying = 1
+        SpoonBallProportions.tryingZoneFit = 0
+    }
+
     override func tearDown() {
         SpoonBallProportions.trying = nil
+        SpoonBallProportions.tryingZoneFit = nil
         super.tearDown()
     }
 
-    /// Runs `body` with the people at `scale`.
+    /// Runs `body` with the people at `scale` (nil: today's size), then back to today's.
     func at(_ scale: Float?, _ body: () throws -> Void) rethrows {
-        SpoonBallProportions.trying = scale
-        defer { SpoonBallProportions.trying = nil }
+        SpoonBallProportions.trying = scale ?? 1
+        defer { SpoonBallProportions.trying = 1 }
         try body()
     }
 
@@ -87,6 +96,13 @@ class BaseballProportionsTests: XCTestCase {
             XCTAssertEqual(SpoonBallPitchPath.cock, SIMD3(4.4, 6.6, -20))
             XCTAssertEqual(SpoonBallPitchPath.catcherReach, 6.2)
             XCTAssertEqual(S.bowlCentre, 7.8)
+            XCTAssertEqual(S.spoonUnit, 1)
+            XCTAssertEqual(S.knobRadius, 0.24)
+            XCTAssertEqual(S.bowlHalf, SIMD3(1.3, 0.9, 0.3))
+            XCTAssertEqual(S.handsLow, S.lineFloor)
+            XCTAssertEqual(S.footClear, 1.05)
+            XCTAssertEqual(S.scoopFrom, 2.8)
+            XCTAssertEqual(Fig.reachFull, 3)
             XCTAssertEqual(S.handsHigh, 5)
             XCTAssertEqual(S.followCeiling, 12)
             XCTAssertEqual(Fig.pitcherStep, 1.7)
@@ -202,11 +218,12 @@ class BaseballProportionsTests: XCTestCase {
                         let what = "\(kind) at \(aim), load \(load)"
                         let body = Fig.pose(Fig.batting(pose))
                         let rear = pose.feet + Fig.batterBody(pose).act(body.upperRight.position * small)
-                        XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + small, "over the shoulder: \(what)")
-                        XCTAssertGreaterThan(pose.bowl.z, rear.z + small, "back toward the catcher: \(what)")
+                        // The spoon's margins on its own scale (the people's, unless the zone is fitted).
+                        XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + S.spoonUnit, "over the shoulder: \(what)")
+                        XCTAssertGreaterThan(pose.bowl.z, rear.z + S.spoonUnit, "back toward the catcher: \(what)")
                         for j in 0...8 {
                             let p = pose.point(along: S.butt + (S.tip - S.butt) * Float(j) / 8)
-                            XCTAssertLessThan(p.x, -F.zoneOuter - 0.25 * small, "clear of the zone: \(what)")
+                            XCTAssertLessThan(p.x, -F.zoneOuter - 0.25 * F.zoneUnit, "clear of the zone: \(what)")
                         }
                     }
                 }
@@ -231,7 +248,7 @@ class BaseballProportionsTests: XCTestCase {
             // The release point in zone units stays on the same side of the zone, beside the pitcher. Its height
             // in zone units does move (about 0.53 to 1.07 at 0.4): the mound's top is a rules surface and doesn't
             // scale, so the shrunk pitcher's hand is higher above the shrunk zone. Only the side is held.
-            SpoonBallProportions.trying = nil
+            SpoonBallProportions.trying = 1
             let release = B.releasePoint
             SpoonBallProportions.trying = small
             XCTAssertEqual(B.releasePoint.x, release.x, accuracy: 1e-5)
@@ -472,7 +489,6 @@ final class BaseballFittedZoneTests: BaseballProportionsTests {
     }
 
     override func tearDown() {
-        SpoonBallProportions.tryingZoneFit = nil
         super.tearDown()
     }
 
@@ -491,9 +507,11 @@ final class BaseballFittedZoneTests: BaseballProportionsTests {
                 let tall = 2 * F.zoneScale / P.pieceHeight
                 XCTAssertGreaterThan(tall, 0.3)
                 XCTAssertLessThan(tall, 0.4)
-                // The batter stands as far from the cutter's edge as today, in a person's terms, and the plate is
-                // as wide as the zone with its well under the spoon's lowest line.
-                XCTAssertEqual(-F.zoneOuter - F.batterSpot.x, SpoonBallProportions.person(8 - 3.33), accuracy: 1e-5)
+                // The batter stands in close, a short step from the cutter's edge, and the plate is as wide as the
+                // zone with its well under the spoon's lowest line.
+                for kind in P.Kind.allCases {
+                    XCTAssertEqual(S.maxStep(kind), SpoonBallProportions.person(0.3), accuracy: 1e-5)
+                }
                 XCTAssertEqual(F.plateRadius / F.zoneScale, 3.06 / 3, accuracy: 1e-5)
                 XCTAssertLessThan(F.pitchFloor(), S.lineFloor)
             }
