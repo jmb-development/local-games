@@ -527,6 +527,48 @@ final class BaseballFollowCameraTests: XCTestCase {
         XCTAssertGreaterThan(homers, 40)
     }
 
+    /// The home run banner (`SpoonBallMomentLayout.homeRun`: a 300 x 36 strip along the top edge, ending at y 43)
+    /// covers nothing of the trot in the moving camera's picture for as long as it shows (`SpoonBallMoments`'s
+    /// timing, on each phone's own play clock), on the SE and on a wide phone: no base, and no point of the base
+    /// paths at a runner's feet or head (4 pt clear), through the ease out of the home run's framing as well as
+    /// on the trot shot itself, and every base's middle well below it.
+    func testTheHomeRunBannerIsClearOfTheTrot() throws {
+        typealias M = SpoonBallMoments
+        var checked = 0
+        var lowest: Float = .infinity
+        try Self.everyWatch { play, _, watched in
+            let hit = play.hit
+            guard hit.kind == .homeRun else { return }
+            let end = min(hit.hang + M.homeRunDelay + M.homeRunSeconds, hit.duration - M.endMargin)
+            let start = min(hit.hang + M.homeRunDelay, end - M.homeRunShortest)
+            for f in watched where f.inPlay && f.playTime >= start && f.playTime < end {
+                for size in Self.screens {
+                    let wide = size.x > 700
+                    let layout = SpoonBallLayout(size: CGSize(width: CGFloat(size.x), height: CGFloat(size.y)),
+                                                 leading: wide ? 59 : 0, trailing: wide ? 59 : 0, bottom: wide ? 21 : 0)
+                    let banner = SpoonBallMomentLayout.homeRun(in: layout)
+                    let clear = banner.insetBy(dx: -4, dy: -4)
+                    for k in 0...32 {
+                        let at = B.basePath(Double(k) / 8)
+                        for height in [F.boardTop, F.boardTop + F.figureHeight] {
+                            let p = try XCTUnwrap(f.shot.project(F.world(at, height: height), width: size.x, height: size.y))
+                            XCTAssertFalse(clear.contains(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))),
+                                           "seed \(play.seed): the banner over the base path at \(at) at \(f.now) on \(size)")
+                        }
+                    }
+                    for base in 1...4 {
+                        let p = try XCTUnwrap(F.throwTargetPoint(base, in: f.shot, width: size.x, height: size.y))
+                        XCTAssertGreaterThan(CGFloat(p.y), banner.maxY + 20, "seed \(play.seed): \(B.baseName(base)) at \(f.now) on \(size)")
+                        lowest = min(lowest, p.y - Float(banner.maxY))
+                    }
+                }
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 1000)
+        print("Home run banner: every base's middle at least \(lowest) pt below it while it shows")
+    }
+
     // MARK: The batter's own phone
 
     /// My own hit on my own phone, the host's play arriving `trip` after my swing (it leaves the spoon at once on
