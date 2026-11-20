@@ -76,7 +76,7 @@ extension HostSession {
     static let maxScheduledTickDelay: TimeInterval = 86_400
     /// The longest gap a game is told about as it is. A longer gap than this (and than two tick intervals) means
     /// the host was suspended or stalled: the game hears an ordinary step instead, so the gap counts as paused time.
-    static let maxTickGap: TimeInterval = 0.5
+    nonisolated static let maxTickGap: TimeInterval = 0.5
 
     /// What a real-time tick reports as `elapsed` after `measured` seconds, at a tick `interval`: the measured
     /// time, unless the gap is so long (app suspended) that it must count as paused; then one ordinary interval.
