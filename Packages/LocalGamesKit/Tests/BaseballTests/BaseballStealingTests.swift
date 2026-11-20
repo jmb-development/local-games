@@ -207,6 +207,28 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertGreaterThan(checked, 40_000)
     }
 
+    /// A stealer from second starts the play where the steal had them: leaned out to `stealFrom` (a quarter of the
+    /// way, past their eighth of a lead-off) and on from there by their jump, so the play picks up the runner the
+    /// phones were drawing, with no step back.
+    func testAStealerFromSecondStartsThePlayWhereTheStealHadThem() {
+        XCTAssertGreaterThan(B.stealFrom(base: 2), 2 + B.leadOff(base: 2), "second leans out past the lead-off")
+        for jump in [0.0, 0.2, 0.45] {
+            var run = B.RunPlay(by: nil, bases: 0b010, outs: 0, hold: nil,
+                                plan: B.contactPlan(bases: 0b010, hold: false), planAt: nil)
+            run.steal = 1 << 2
+            run.jump = jump
+            let start = B.runTrace(run, at: 0)
+            let runner = start.first { $0.start == 2 }
+            XCTAssertEqual(runner?.s ?? -1, B.stealFrom(base: 2) + jump * B.runnerSpeed, accuracy: 1e-9, "jump \(jump)")
+            XCTAssertEqual(runner?.target, 3)
+            // And it matches the drawn steal at the swing that put the ball in play.
+            let steal = B.Steal(pitch: 1, runners: 1 << 2, time: 0)
+            var swing = B.windup
+            while B.stealRunDistance(steal, at: swing) / B.runnerSpeed < jump { swing += 0.0005 }
+            XCTAssertEqual(runner?.s ?? -1, B.stealSpot(steal, base: 2, at: swing).s, accuracy: 0.002)
+        }
+    }
+
     /// A runner can only steal a base that is empty or whose runner is going too: the runner on first alone, with
     /// second taken, is refused by the host and the phone's button is off; All sends both.
     func testAStealIntoATakenBaseIsRefused() throws {
