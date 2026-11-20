@@ -259,7 +259,7 @@ final class DuelRenderer {
         // Only someone in play makes the camera hurry; the look-ahead point below just widens the view.
         let urgent = camera.map { DuelCamera.losesPoint(points, camera: $0, screen: screen, safe: safe) } ?? false
         if let body = frame.myBody, let seat = mySeat, let k = view.seatList.firstIndex(of: seat), k < view.fighters.count,
-           view.fighters[k].alive,
+           view.fighters[k].alive, !map.hasFallen(pos: view.fighters[k].position),
            let lead = DuelCamera.leadPoint(position: view.fighters[k].position, velocity: body.vel, bounds: playArea) {
             points.append(lead)
         }

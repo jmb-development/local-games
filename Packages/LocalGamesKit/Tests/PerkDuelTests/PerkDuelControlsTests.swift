@@ -99,6 +99,21 @@ final class PerkDuelControlsTests: XCTestCase {
         XCTAssertFalse(taps.touchDown(at: 50.1))
     }
 
+    func testAJumpNeedsASteepPush() {
+        XCTAssertEqual(DuelStick.jumpPush(origin: o, touch: at(0, -40), held: false), -40.0 / 56, accuracy: 1e-12)
+        XCTAssertEqual(DuelStick.jumpPush(origin: o, touch: at(50, -35), held: false), 0, "running up a little is not a jump")
+        XCTAssertLessThan(DuelStick.jumpPush(origin: o, touch: at(20, -50), held: false), DuelStick.jumpOn)
+        XCTAssertEqual(DuelStick.jumpPush(origin: o, touch: at(50, -35), held: true), -35.0 / 56, accuracy: 1e-12,
+                       "once held, the real push keeps it held")
+    }
+
+    func testAStickRollWaitsBrieflyForADirection() {
+        XCTAssertFalse(DuelMoveTaps.rollGoes(move: .zero, pendingSince: 1, now: 1.02, lifted: false))
+        XCTAssertTrue(DuelMoveTaps.rollGoes(move: Vec2(-0.5, 0), pendingSince: 1, now: 1.02, lifted: false))
+        XCTAssertTrue(DuelMoveTaps.rollGoes(move: .zero, pendingSince: 1, now: 1.09, lifted: false))
+        XCTAssertTrue(DuelMoveTaps.rollGoes(move: .zero, pendingSince: 1, now: 1.01, lifted: true))
+    }
+
     func testRestingAimTurnsWithTheFigure() {
         let up = Vec2(angle: -0.4)          // up and to the right
         XCTAssertEqual(PerkDuel.restingAim(up, facing: 1), up)
@@ -137,6 +152,8 @@ final class PerkDuelControlsTests: XCTestCase {
         XCTAssertEqual(DuelCamera.leadPoint(position: p, velocity: Vec2(-900, 0), bounds: box)?.x ?? 0, 60,
                        accuracy: 1e-9, "never past the play area")
         XCTAssertNil(DuelCamera.leadPoint(position: Vec2(.nan, 0), velocity: Vec2(200, 0), bounds: nil))
+        XCTAssertEqual(DuelCamera.leadPoint(position: Vec2(100, 900), velocity: Vec2(200, 0), bounds: box)?.y ?? 0, 300,
+                       accuracy: 1e-9, "a figure below the table never drags the view down")
     }
 
     func testFollowedOriginTrailsPastTravel() {

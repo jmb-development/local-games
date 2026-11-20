@@ -111,13 +111,17 @@ public struct DuelCamera: Hashable, Sendable {
     public static let leadMax: Double = 90
     public static let leadMinSpeed: Double = 40
 
-    /// The look-ahead point for a figure at `position` moving at `velocity` (sideways only), kept inside `bounds`
-    /// across; nil when it is not running.
+    /// The look-ahead point for a figure at `position` moving at `velocity` (sideways only), kept inside `bounds`;
+    /// nil when it is not running.
     public static func leadPoint(position: Vec2, velocity: Vec2, bounds: AABB?) -> Vec2? {
         guard position.isFinite, velocity.isFinite, abs(velocity.x) > leadMinSpeed else { return nil }
         var x = position.x + min(max(velocity.x * leadTime, -leadMax), leadMax)
-        if let bounds { x = min(max(x, bounds.min.x), bounds.max.x) }
-        return Vec2(x, position.y)
+        var y = position.y
+        if let bounds {
+            x = min(max(x, bounds.min.x), bounds.max.x)
+            y = min(max(y, bounds.min.y), bounds.max.y)
+        }
+        return Vec2(x, y)
     }
 
     // MARK: Solving

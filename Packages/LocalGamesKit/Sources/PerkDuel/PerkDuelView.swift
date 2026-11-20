@@ -29,6 +29,8 @@ final class DuelThumbs {
     var moveTaps = DuelMoveTaps()
     /// The touch now on the move side started with a roll.
     var moveRolled = false
+    /// That roll is waiting (since this time) for the thumb to pick a direction.
+    var rollPendingSince: Double?
     /// The aim thumb, while it is down.
     var aim: DuelAimTouch?
 }
@@ -269,7 +271,7 @@ struct PerkDuelView: View {
     /// The short line under the score capsule, if any (for a moment only: it sits below the top band).
     private var notice: DuelNotice? {
         // Before the first two rounds, how the left thumb jumps and rolls.
-        if hud.phase == .countdown && hud.round <= 2 {
+        if hud.phase == .countdown && hud.round <= 2 && hud.alive {
             return DuelNotice(text: "Left thumb: push up to jump, tap twice to roll", symbol: "hand.point.up.left")
         }
         if outNotice { return DuelNotice(text: "You're out. Watch the others finish.", symbol: "eye") }
@@ -312,16 +314,20 @@ struct PerkDuelView: View {
         let now = clock.now()
         if old == nil, touch != nil {
             thumbs.moveRolled = thumbs.moveTaps.touchDown(at: now)
-            if thumbs.moveRolled { roll() }
+            // The roll goes once the thumb picks a way (or after a moment): see `pushInput`.
+            if thumbs.moveRolled { thumbs.rollPendingSince = now }
         }
+        thumbs.move = touch.map { DuelStick.move(origin: $0.origin, touch: $0.location) } ?? .zero
         if let old, touch == nil {
             thumbs.moveTaps.lift(at: now, downAt: old.downAt, moved: old.strayed, rolled: thumbs.moveRolled)
             thumbs.moveRolled = false
         }
-        thumbs.move = touch.map { DuelStick.move(origin: $0.origin, touch: $0.location) } ?? .zero
         if let touch {
-            let state = DuelStick.jumpState(wasHeld: thumbs.stickJump,
-                                            vertical: DuelStick.vertical(origin: touch.origin, touch: touch.location))
+            // Either jump input already held counts as held, so stick and button together are one jump.
+            let held = thumbs.stickJump || thumbs.buttonJump
+            let state = DuelStick.jumpState(wasHeld: held,
+                                            vertical: DuelStick.jumpPush(origin: touch.origin, touch: touch.location,
+                                                                         held: held))
             thumbs.stickJump = state.held
             if state.pressed && hud.canAct { client.pressJump() }
         } else {
@@ -357,6 +363,7 @@ struct PerkDuelView: View {
 
     private func releaseThumbs() {
         thumbs.move = .zero
+        thumbs.rollPendingSince = nil
         thumbs.stickJump = false
         thumbs.buttonJump = false
         pushInput()
@@ -374,6 +381,14 @@ struct PerkDuelView: View {
 
         client.stick = combat ? thumbs.move : .zero
         client.jumpHeld = combat && (thumbs.buttonJump || thumbs.stickJump)
+        if let since = thumbs.rollPendingSince,
+           DuelMoveTaps.rollGoes(move: thumbs.move, pendingSince: since, now: now, lifted: !thumbs.moveRolled) {
+            thumbs.rollPendingSince = nil
+            if combat {
+                rolls += 1
+                client.pressRoll()
+            }
+        }
 
         var aim: Vec2?
         if aiming, let hand = thumbs.aim?.aimed {
