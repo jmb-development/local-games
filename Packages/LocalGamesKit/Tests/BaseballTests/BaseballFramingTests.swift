@@ -208,13 +208,28 @@ final class BaseballFramingTests: XCTestCase {
         for (x, y) in [(-zoneEdge, zoneEdge), (zoneEdge, zoneEdge), (-zoneEdge, -zoneEdge), (zoneEdge, -zoneEdge)] {
             all.append(("zone corner \(x), \(y)", [x, F.zoneY + y, 0]))
         }
-        for pitch in pitchKinds {
-            for k in 0...10 {
-                let t = B.windup + pitch.flight * Double(k) / 10
-                all.append(("\(pitch.kind) \(pitch.x),\(pitch.y) at \(k)", F.drawnPitch(B.pitchPoint(pitch, at: t))))
+        // The ball as every phone draws it (`SpoonBallPitchPath`): back in the hand through the wind-up, out along
+        // the flight, and on into the mitt, for each pitch thrown well, as recorded, and hanging.
+        for pitch in drawnPitches {
+            let end = pitch.plateTime + SpoonBallPitchPath.catchSeconds(pitch)
+            for k in 0...30 {
+                let t = end * Double(k) / 30
+                all.append(("\(pitch.kind) \(pitch.x),\(pitch.y) \(pitch.grade?.title ?? "-") at \(k)",
+                            SpoonBallPitchPath.drawn(pitch, at: t)))
             }
         }
         return all
+    }
+
+    /// `pitchKinds` as thrown with a Perfect wind-up, as recorded (no grade) and hanging.
+    private var drawnPitches: [B.PitchRecord] {
+        pitchKinds.flatMap { p in
+            [B.PitchGrade.perfect, nil, .hanging].map { grade in
+                var graded = p
+                graded.grade = grade
+                return graded
+            }
+        }
     }
 
     private func check(_ shot: F.Shot, _ points: [(String, SIMD3<Float>)], on phone: Screen, avoiding rects: [(CGRect, String)],
@@ -369,21 +384,30 @@ final class BaseballFramingTests: XCTestCase {
             let size = phone.size
             let focal = size.y / 2 / tan(F.batting.fieldOfView / 2 * .pi / 180)
             var points: [(String, SIMD3<Float>)] = [("ball in hand", F.handSpot)]
-            for pitch in pitchKinds {
+            for pitch in drawnPitches {
+                let name = "\(pitch.kind) \(pitch.x),\(pitch.y) \(pitch.grade?.title ?? "-")"
+                // Back in the hand through the wind-up, then on into the mitt: on screen and clear of the HUD.
+                for k in 0...8 {
+                    points.append(("\(name) wind-up \(k)", SpoonBallPitchPath.drawn(pitch, at: B.windup * Double(k) / 8)))
+                    let after = pitch.plateTime + SpoonBallPitchPath.catchSeconds(pitch) * Double(k) / 8
+                    points.append(("\(name) into the mitt \(k)", SpoonBallPitchPath.drawn(pitch, at: after)))
+                }
+                // In flight it only ever comes nearer.
                 var lastDepth = Float.infinity
-                for k in 0...10 {
-                    let t = B.windup + pitch.flight * Double(k) / 10
-                    let p = F.drawnPitch(B.pitchPoint(pitch, at: t))
-                    points.append(("\(pitch.kind) \(pitch.x),\(pitch.y) at \(k)", p))
+                for k in 0...20 {
+                    let t = B.windup + pitch.flight * Double(k) / 20
+                    let p = SpoonBallPitchPath.drawn(pitch, at: t)
+                    points.append(("\(name) at \(k)", p))
                     let (depth, _) = try XCTUnwrap(F.batting.depthAndPoint(p, width: size.x, height: size.y))
                     XCTAssertLessThan(depth, lastDepth, "always nearer: it only grows")
                     lastDepth = depth
                 }
                 // Where it crosses: the zone plane, at the pitch's own spot (or resting on the plate, for one in
                 // the dirt), which is where a ring aimed there sits.
-                let cross = F.drawnPitch(B.pitchPoint(pitch, at: pitch.plateTime))
+                let cross = SpoonBallPitchPath.drawn(pitch, at: pitch.plateTime)
                 let trueY = F.zoneY + Float(pitch.y) * F.zoneScale
-                XCTAssertEqual(cross, [Float(pitch.x) * F.zoneScale, max(trueY, F.pitchFloor()), 0])
+                XCTAssertEqual(cross, [Float(pitch.x) * F.zoneScale, SpoonBallPitchPath.floored(trueY), 0])
+                XCTAssertGreaterThanOrEqual(cross.y, F.pitchFloor())
                 if trueY >= F.pitchFloor() {
                     let onScreen = try XCTUnwrap(F.batting.project(cross, width: size.x, height: size.y))
                     let ring = try XCTUnwrap(F.batting.project(F.aimWorld(Vec2(pitch.x, pitch.y)), width: size.x, height: size.y))
@@ -392,7 +416,7 @@ final class BaseballFramingTests: XCTestCase {
             }
             try check(F.batting, points, on: phone, avoiding: phone.battingHUD)
             let (plateDepth, _) = try XCTUnwrap(F.batting.depthAndPoint([0, F.zoneY, 0], width: size.x, height: size.y))
-            let release = F.drawnPitch(B.PitchPoint(x: B.releasePoint.x, y: B.releasePoint.y, depth: 0, released: true))
+            let release = SpoonBallPitchPath.drawn(pitchKinds[0], at: B.windup)
             let (handDepth, _) = try XCTUnwrap(F.batting.depthAndPoint(release, width: size.x, height: size.y))
             XCTAssertGreaterThan(handDepth / plateDepth, 1.5, "it grows well over half as big again on the way in")
             let scale = F.ballScale(distance: plateDepth, behindPlate: 1)
@@ -471,7 +495,7 @@ final class BaseballFramingTests: XCTestCase {
                 let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: x, y: y, aimX: x, aimY: y)
                 XCTAssertTrue(pitch.isStrike)
                 for k in 8...10 {
-                    let p = F.drawnPitch(B.pitchPoint(pitch, at: B.windup + pitch.flight * Double(k) / 10))
+                    let p = SpoonBallPitchPath.drawn(pitch, at: B.windup + pitch.flight * Double(k) / 10)
                     let s = try XCTUnwrap(F.batting.project(p, width: size.x, height: size.y))
                     XCTAssertLessThan(CGFloat(s.y), catcher.minY, "a low strike at \(k) behind the catcher on \(size)")
                 }
