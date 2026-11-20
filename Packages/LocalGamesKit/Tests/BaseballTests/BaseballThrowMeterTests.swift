@@ -129,14 +129,68 @@ final class BaseballThrowMeterTests: XCTestCase {
 
     // MARK: The host
 
-    /// The host judges a meter throw from the release it receives, deterministically: the same table and the
-    /// same release give the same play. A release in the green is the throw the pad sends without the meter, and
-    /// a bad release is turned away.
+    /// The host judges a meter throw from the release (`resolveThrow`, as the host runs it with the meter on),
+    /// deterministically: the same table and the same release give the same play. A release in the green is the
+    /// throw without the meter, with no roll; one outside it leaves later, and a wide one is marked on the record.
     func testTheHostJudgesTheRelease() throws {
+        var wides = 0
+        for chase in [true, false] {
+            for seeds in [1...800, 801...1600] as [ClosedRange<UInt64>] {
+                let t = try spoonBallThrowing(chase: chase, seeds: seeds)
+                let at = t.live + 0.4
+                var start = t.sim
+                while B.phaseElapsed(start.state) < at { try start.tick(B.dt) }
+                func settle(_ release: Double?) -> (B.HitRecord?, B.State) {
+                    var state = start.state
+                    _ = B.resolveThrow(&state, to: 2, at: at, release: release)
+                    return (state.hit, state)
+                }
+                let (plain, plainState) = settle(nil)
+                let (green, greenState) = settle(0.8)
+                XCTAssertNotNil(plain)
+                XCTAssertEqual(green, plain, "steering \(chase)")
+                XCTAssertEqual(greenState.rng, plainState.rng, "no roll in the green")
+                XCTAssertNil(plain?.wide)
+                for release in [0.0, 0.3, 1.0] {
+                    let (a, aState) = settle(release)
+                    let (b, bState) = settle(release)
+                    XCTAssertEqual(a, b, "deterministic")
+                    XCTAssertEqual(aState, bState)
+                    XCTAssertEqual(try XCTUnwrap(a?.throwAt), try XCTUnwrap(plain?.throwAt) + B.slowThrowSeconds,
+                                   accuracy: 0.011, "slow (or wide): leaves later")
+                    if a?.wide == true {
+                        wides += 1
+                        XCTAssertEqual(a?.throwTo, 2)
+                    }
+                }
+                // The host's own roll decides wide or slow: over many rolls a far-off release goes wide about
+                // `wideThrowChance` of the time, and the record says which, the same as the verdict.
+                var rolls = 0
+                for k in 1...200 as ClosedRange<UInt64> {
+                    var state = start.state
+                    state.rng = GameRNG(seed: k)
+                    var judge = state.rng
+                    let verdict = B.judgeThrow(release: 0.0, rng: &judge)
+                    _ = B.resolveThrow(&state, to: 2, at: at, release: 0.0)
+                    let hit = try XCTUnwrap(state.hit)
+                    XCTAssertEqual(hit.wide == true, verdict == .wide, "roll \(k)")
+                    if verdict == .wide { wides += 1; rolls += 1 }
+                }
+                XCTAssertGreaterThan(rolls, 20)
+                XCTAssertLessThan(rolls, 90)
+            }
+        }
+        XCTAssertGreaterThan(wides, 0, "a wide throw is marked on the record")
+    }
+
+    /// With the meter off (`Baseball.throwMeter`, as shipped) the host never judges a release: a throw that carries
+    /// one (a phone built with the meter on, say) is exactly the throw without it, with no roll. A release that
+    /// makes no sense is still turned away.
+    func testWithTheMeterOffAReleaseChangesNothing() throws {
+        XCTAssertFalse(B.throwMeter)
         for chase in [true, false] {
             let t = try spoonBallThrowing(chase: chase)
-            let choice = try XCTUnwrap(t.sim.state.throwChoice)
-            let at = max(choice.opens, t.chance.time + BaseballClient.throwAfterCatch) + 0.4
+            let at = t.live + 0.4
             func settle(_ release: Double?) throws -> (B.HitRecord, B.State) {
                 var sim = t.sim
                 while B.phaseElapsed(sim.state) < at { try sim.tick(B.dt) }
@@ -145,16 +199,11 @@ final class BaseballThrowMeterTests: XCTestCase {
                 return (try XCTUnwrap(sim.state.hit), sim.state)
             }
             let (plain, plainState) = try settle(nil)
-            let (green, greenState) = try settle(0.8)
-            XCTAssertEqual(green, plain, "steering \(chase)")
-            XCTAssertEqual(greenState.rng, plainState.rng, "no roll in the green")
-            for release in [0.0, 0.3, 1.0] {
-                let (a, aState) = try settle(release)
-                let (b, bState) = try settle(release)
-                XCTAssertEqual(a, b, "deterministic")
-                XCTAssertEqual(aState, bState)
-                XCTAssertEqual(try XCTUnwrap(a.throwAt), try XCTUnwrap(plain.throwAt) + B.slowThrowSeconds,
-                               accuracy: 0.011, "slow (or wide): leaves later")
+            for release in [0.0, 0.3, 0.8, 1.0] {
+                let (hit, state) = try settle(release)
+                XCTAssertEqual(hit, plain, "release \(release), steering \(chase)")
+                XCTAssertEqual(state.rng, plainState.rng, "no roll")
+                XCTAssertNil(hit.wide)
             }
             var sim = t.sim
             while B.phaseElapsed(sim.state) < at { try sim.tick(B.dt) }
@@ -172,13 +221,12 @@ final class BaseballThrowMeterTests: XCTestCase {
         for chase in [true, false] {
             let t = try spoonBallThrowing(chase: chase)
             let choice = try XCTUnwrap(t.sim.state.throwChoice)
-            let open = max(choice.opens, t.chance.time + BaseballClient.throwAfterCatch) + 0.01
+            let open = t.live + 0.01
             var meter = SpoonBallThrowMeter()
             let base = try XCTUnwrap(choice.targets.first)
             let other = try XCTUnwrap(choice.targets.last)
-            if chase {
-                XCTAssertFalse(meter.press(base, client: t.phone, at: t.chance.time + 0.05), "the fresh-touch guard")
-            }
+            // The pad's guard holds the meter off too, steering or not.
+            XCTAssertFalse(meter.press(base, client: t.phone, at: t.chance.time + 0.05), "the fresh-touch guard")
             XCTAssertFalse(meter.press(9, client: t.phone, at: open), "not a base")
             if let quiet = SpoonBallThrowPad.bases.first(where: { !choice.targets.contains($0) }) {
                 XCTAssertFalse(meter.press(quiet, client: t.phone, at: open), "no play there")
@@ -194,6 +242,39 @@ final class BaseballThrowMeterTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(attempt.release), 0.75, accuracy: 1e-3)
             XCTAssertFalse(meter.isHolding)
             XCTAssertNil(meter.release(client: t.phone, at: open + hold + 0.1))
+        }
+        // A hold that began too late for the needle to reach the green before the pick closes is not judged: it
+        // throws as a plain throw (no release), however the needle stood.
+        for chase in [true, false] {
+            let t = try spoonBallThrowing(chase: chase)
+            let choice = try XCTUnwrap(t.sim.state.throwChoice)
+            let base = try XCTUnwrap(choice.targets.first)
+            let lastCall = choice.lastPick - B.throwMeterLastCall
+            let latest = lastCall - SpoonBallThrowMeter.secondsToGreen
+            XCTAssertGreaterThan(latest, t.live, "a hold from the start always can reach the green")
+            var inTime = SpoonBallThrowMeter()
+            XCTAssertTrue(inTime.press(base, client: t.phone, at: latest - 0.01))
+            XCTAssertTrue(inTime.reachesGreen)
+            var late = SpoonBallThrowMeter()
+            XCTAssertTrue(late.press(base, client: t.phone, at: latest + 0.05))
+            XCTAssertFalse(late.reachesGreen)
+            let action = try XCTUnwrap(late.releaseIfDue(client: t.phone, at: lastCall + 0.001))
+            guard case let .throwTo(attempt) = action else { return XCTFail("\(action)") }
+            XCTAssertNil(attempt.release, "not judged: a plain throw")
+            XCTAssertEqual(attempt.base, base)
+        }
+        // A cancelled touch (the system took it) leaves no hold: the next touch-down starts afresh.
+        do {
+            let t = try spoonBallThrowing(chase: false)
+            let choice = try XCTUnwrap(t.sim.state.throwChoice)
+            let base = try XCTUnwrap(choice.targets.first)
+            var meter = SpoonBallThrowMeter()
+            XCTAssertTrue(meter.press(base, client: t.phone, at: t.live + 0.01))
+            meter.cancel()
+            XCTAssertFalse(meter.isHolding)
+            XCTAssertNil(meter.release(client: t.phone, at: t.live + 0.3), "nothing thrown for a cancelled touch")
+            XCTAssertNil(t.phone.myThrow)
+            XCTAssertTrue(meter.press(base, client: t.phone, at: t.live + 0.4), "a fresh touch holds again")
         }
         // A thumb still down at the end of the pick: the meter lets go for it, in time.
         let t = try spoonBallThrowing(chase: true)
@@ -230,5 +311,56 @@ final class BaseballThrowMeterTests: XCTestCase {
         XCTAssertEqual(B.info.wireVersion, 3)
         let action = B.Action.throwTo(metered)
         XCTAssertEqual(try GameCoding.decoder.decode(B.Action.self, from: GameCoding.encoder.encode(action)), action)
+        // The play record: `wd` only on a wide throw, so every other play encodes exactly as before.
+        let (play, _) = try XCTUnwrap(BaseballThrowTests.settledThrows(limit: 1).first)
+        let base = try XCTUnwrap(play.choice.targets.first)
+        let thrown = B.throwResult(play.record, chance: play.chance, choice: play.choice, to: base,
+                                   at: play.choice.opens + 0.5, bases: play.bases, outs: play.outs)
+        let wide = B.throwResult(play.record, chance: play.chance, choice: play.choice, to: base,
+                                 at: play.choice.opens + 0.5, bases: play.bases, outs: play.outs, strength: .wide)
+        let keys = { (hit: B.HitRecord) in
+            Set(try XCTUnwrap(JSONSerialization.jsonObject(with: GameCoding.encoder.encode(hit)) as? [String: Any]).keys)
+        }
+        XCTAssertFalse(try keys(thrown).contains("wd"))
+        XCTAssertTrue(try keys(wide).contains("wd"))
+        XCTAssertEqual(try GameCoding.decoder.decode(B.HitRecord.self, from: GameCoding.encoder.encode(wide)), wide)
+    }
+
+    // MARK: Drawn
+
+    /// A wide throw is drawn coming down off the bag, past it and to one side, clear of the fielder covering it,
+    /// and then lying on the grass there, so everyone sees why the runner went on. Every other throw goes into the
+    /// glove at the bag, as before.
+    func testAWideThrowIsDrawnOffTheBag() throws {
+        var checked = 0
+        for (play, _) in BaseballThrowTests.settledThrows(limit: 60) {
+            for base in play.choice.targets {
+                let at = play.choice.opens + 0.5
+                let thrown = B.throwResult(play.record, chance: play.chance, choice: play.choice, to: base, at: at,
+                                           bases: play.bases, outs: play.outs)
+                let wide = B.throwResult(play.record, chance: play.chance, choice: play.choice, to: base, at: at,
+                                         bases: play.bases, outs: play.outs, strength: .wide)
+                XCTAssertEqual(wide.wide, true)
+                XCTAssertNil(thrown.wide)
+                let plain = try XCTUnwrap(B.throwTimeline(thrown))
+                XCTAssertNil(plain.miss)
+                XCTAssertEqual(plain.target, B.basePosition(base))
+                let plan = try XCTUnwrap(B.throwTimeline(wide))
+                let miss = try XCTUnwrap(plan.miss)
+                let bag = B.basePosition(base)
+                XCTAssertEqual(miss.distance(to: bag), hypot(B.wideThrowPast, B.wideThrowAside), accuracy: 1e-9)
+                XCTAssertGreaterThan(miss.distance(to: play.chance.point), bag.distance(to: play.chance.point),
+                                     "past the bag, not short of it")
+                // In the air to the miss, then down on the grass beside the bag.
+                let landed = B.thrownBall(plan, chance: play.chance, choice: play.choice, at: plan.arrive)
+                XCTAssertEqual(landed.position.distance(to: miss), 0, accuracy: 1e-9)
+                let resting = B.thrownBall(plan, chance: play.chance, choice: play.choice,
+                                           at: plan.arrive + B.wideThrowDrop + 0.5)
+                XCTAssertEqual(resting.position.distance(to: miss), 0, accuracy: 1e-9)
+                XCTAssertEqual(resting.height, B.wideThrowRest, accuracy: 1e-9)
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 40)
     }
 }

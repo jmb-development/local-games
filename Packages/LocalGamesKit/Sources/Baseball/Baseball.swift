@@ -650,8 +650,10 @@ public enum Baseball: GameDefinition {
                                     by: player, lag: phaseElapsed(state) - attempt.time)
             case let .throwTo(attempt):
                 try validateThrow(state, attempt, from: player)
+                // The release is judged only with the meter on: with it off a release (from a phone built with the
+                // meter, say) changes nothing, and the throw is exactly as before.
                 return resolveThrow(&state, to: attempt.base, at: min(attempt.time, phaseElapsed(state)),
-                                    release: attempt.release)
+                                    release: throwMeter ? attempt.release : nil)
             case let .chase(mark):
                 let chance = try validateChase(state, mark, from: player)
                 return applyChase(&state, mark, chance: chance)

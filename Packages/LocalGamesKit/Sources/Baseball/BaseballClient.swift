@@ -61,6 +61,8 @@ public final class BaseballClient {
     public private(set) var earlyTapAt: Double?
     /// My pick on the current throw choice (one per play).
     public private(set) var myThrow: Baseball.ThrowAttempt?
+    /// When the current play's throw choice first reached this phone (the throw pad came up), if it has.
+    public private(set) var throwChoiceAt: Double?
     /// Where the 3D camera is this frame (the scene sets it as it moves), so the throw targets drawn over the field
     /// project the bases through the shot actually on screen. Not observed: it changes every frame, and the
     /// targets redraw on their own timeline.
@@ -130,6 +132,7 @@ public final class BaseballClient {
                 myCatchReached = nil
                 earlyTapAt = nil
                 myThrow = nil
+                throwChoiceAt = nil
                 resetChase()
                 playOpenedWithChance = view.chance != nil
                 settleDelay = 0
@@ -141,6 +144,12 @@ public final class BaseballClient {
                 settleDelay = max(0, playTime(at: now) - anchor)
             }
             acknowledgeMarks(view)
+            // The pad comes up as the choice arrives: its guard (`throwAfterChoice`) is timed from here.
+            if view.throwChoice == nil {
+                throwChoiceAt = nil
+            } else if throwChoiceAt == nil {
+                throwChoiceAt = now
+            }
             // The host threw somewhere else (my pick reached it too late, or was turned away): it isn't my throw.
             if let mine = myThrow, let hit = view.hit, hit.throwTo != mine.base { myThrow = nil }
         }
@@ -779,13 +788,20 @@ public final class BaseballClient {
     /// Whether a throw pick now would count: a throw choice is open, it is mine (I made the catch), I haven't
     /// picked yet and the window hasn't closed on this phone (`ThrowChoice.lastPick`: the host waits out my round
     /// trip after it closes, so a pick in time here always gets there in time).
-    public func canThrow(at now: Double) -> Bool {
+    ///
+    /// The throw pad takes only a fresh, deliberate touch: one that came down at least `throwAfterChoice` after the
+    /// pad came up (`throwChoiceAt`), steering or not, so a kid still mashing the Catch disc (the pad sits where
+    /// it was) never throws without choosing. `touchBegan` is when the touch came down on this phone's clock
+    /// (default: now, a touch that comes down and counts at once).
+    public func canThrow(at now: Double, touchBegan: Double? = nil) -> Bool {
         guard isFielding, let view, view.phase == .play, let choice = view.throwChoice, choice.thrower == me else {
             return false
         }
+        let began = touchBegan ?? now
+        guard began <= now, let shown = throwChoiceAt, began - shown >= Self.throwAfterChoice else { return false }
         // With steering (a catch can be a lift, and the bases throw on touch-down), a base takes only a fresh
-        // touch: never the thumb that made the catch, held or sliding on. Without it, as ever.
-        if steeringEnabled, let at = myCatchAt, now - at < Self.throwAfterCatch { return false }
+        // touch: never the thumb that made the catch, held or sliding on.
+        if steeringEnabled, let at = myCatchAt, began - at < Self.throwAfterCatch { return false }
         let time = playTime(at: now)
         // On a chased catch the choice reaches phones before it opens (`Baseball.throwOpens`): no pick while the
         // camera is still on the chase, so the bases are on screen before anyone can tap one.
@@ -794,12 +810,27 @@ public final class BaseballClient {
 
     /// Seconds after my catch before a base takes a touch (steering builds only, `steeringEnabled`).
     public static let throwAfterCatch = Baseball.steeredThrowDelay
+    /// Seconds after the throw pad comes up (the choice reaches this phone) before a touch that comes down on it
+    /// counts, steering or not: long enough that a tap meant for the Catch disc lands before it, short against the
+    /// window (`Baseball.throwWindow`, 1.8 s).
+    public static let throwAfterChoice = 0.3
+
+    /// When a touch coming down now on the pad would first count (this phone's clock): the pad's guard after it came
+    /// up and, with steering, after my catch; nil before the choice has arrived.
+    public var throwPadLive: Double? {
+        guard let shown = throwChoiceAt else { return nil }
+        var live = shown + Self.throwAfterChoice
+        if steeringEnabled, let at = myCatchAt { live = max(live, at + Self.throwAfterCatch) }
+        return live
+    }
 
     /// Throws to `base` now: the action to send (once per play), or nil when it isn't mine to throw, the window
-    /// has closed or there is no play at that base.
+    /// has closed, there is no play at that base or the touch came down too soon (`canThrow`).
     /// `release`: the throw meter's needle as the thumb let go (`Baseball.throwMeter`; nil without it).
-    public func throwTo(base: Int, at now: Double, release: Double? = nil) -> Baseball.Action? {
-        guard canThrow(at: now), let view, let choice = view.throwChoice, choice.targets.contains(base) else { return nil }
+    /// `touchBegan`: when the touch came down (default: now).
+    public func throwTo(base: Int, at now: Double, touchBegan: Double? = nil,
+                        release: Double? = nil) -> Baseball.Action? {
+        guard canThrow(at: now, touchBegan: touchBegan), let view, let choice = view.throwChoice, choice.targets.contains(base) else { return nil }
         let attempt = Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: playTime(at: now),
                                             release: release)
         myThrow = attempt

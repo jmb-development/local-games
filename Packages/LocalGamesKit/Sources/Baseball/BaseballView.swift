@@ -93,7 +93,7 @@ struct SpoonBallView: View {
                 #if DEBUG
                 if SpoonBallDemoDriver.isOn {
                     demo.step(client: client, view: context.publicView, now: clock.now(), release: releaseSwing,
-                              throwPitch: accessibleThrow, field: field, throwBall: throwBall)
+                              throwPitch: accessibleThrow, field: field, throwBall: { throwBall($0) })
                 }
                 #endif
                 if let take = client.takeIfPassed(at: clock.now()) { context.send(take) }
@@ -138,7 +138,7 @@ struct SpoonBallView: View {
             ZStack {
                 ThrowMarkers(client: client, clock: clock, choice: choice, tint: tint)
                 if client.showsThrowPad {
-                    ThrowPad(client: client, clock: clock, tint: tint, onThrow: throwBall,
+                    ThrowPad(client: client, clock: clock, tint: tint, onThrow: { throwBall($0, touchBegan: $1) },
                              meter: Baseball.throwMeter ? $throwMeter : nil, onMeterThrow: sendThrow)
                 }
             }
@@ -192,13 +192,13 @@ struct SpoonBallView: View {
         if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
     }
 
-    /// A pad button's throw: a tap or a touch-down, or VoiceOver's activate (with the meter on, a release in the
-    /// middle of the green, no hold needed).
-    private func throwBall(_ base: Int) {
+    /// A pad button's throw: a tap or a touch-down (`touchBegan`: when the thumb came down), or VoiceOver's
+    /// activate (nil; with the meter on, a release in the middle of the green, no hold needed).
+    private func throwBall(_ base: Int, touchBegan: Double? = nil) {
         let green = Baseball.throwMeterGreen
         throwMeter.cancel()
-        guard let action = client.pressThrowPad(base, at: clock.now(),
-                                                release: Baseball.throwMeter ? (green.lowerBound + green.upperBound) / 2 : nil)
+        let release = Baseball.throwMeter ? (green.lowerBound + green.upperBound) / 2 : nil
+        guard let action = client.pressThrowPad(base, at: clock.now(), touchBegan: touchBegan, release: release)
         else { return }
         sendThrow(action)
     }

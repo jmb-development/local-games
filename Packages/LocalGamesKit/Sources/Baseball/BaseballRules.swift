@@ -392,10 +392,14 @@ extension Baseball {
         public var throwAt: Double?
         /// How the chance's fielder was steered (`ChaseMark`s; nil: nobody steered), so every phone draws the run.
         public var route: [ChaseMark]? = nil
+        /// The throw went wide (the throw meter, `Baseball.throwMeter`): nobody was out at the base and the ball is
+        /// drawn landing off the bag, so everyone sees why the runner went on. nil (left out of the message) for
+        /// every other throw, and always without the meter.
+        public var wide: Bool? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
-            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt"
+            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd"
         }
 
         /// Outs made on the play.
@@ -924,6 +928,7 @@ extension Baseball {
         hit.choice = choice
         hit.throwTo = base
         hit.throwAt = round(max(time, choice.opens + pickupSeconds) + late, 2)
+        hit.wide = strength == .wide ? true : nil
         return hit
     }
 

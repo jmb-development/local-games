@@ -14,7 +14,7 @@ import RealtimeKit
 /// send, with the same window, lag allowance and auto-throw: the pad only replaces where the thumb goes.
 ///
 /// The rectangles come from `Layout`, so the view and the tests read the same numbers. On the 667 x 375 phone with
-/// the default 72 pt buttons the pad spans x 467 to 655, y 177 to 365: clear of the app chrome (top-left), the
+/// the default 72 pt buttons the pad spans x 461 to 655, y 171 to 365: clear of the app chrome (top-left), the
 /// scoreboard (top-right, down to y 46) and the bottom-left column (x 12 to 212), and every button's centre within
 /// about 195 pt of the bottom-right corner, where the right thumb rests.
 public enum SpoonBallThrowPad {
@@ -56,7 +56,7 @@ public enum SpoonBallThrowPad {
     public static let buttonSide: CGFloat = 72
     public static let largestButton: CGFloat = 88
     /// The clear gap between neighbouring buttons (across the diamond's sides).
-    public static let gap: CGFloat = 10
+    public static let gap: CGFloat = 14
     /// From the right edge and the bottom of the safe area to the pad.
     public static let sideMargin: CGFloat = 12
     public static let bottomMargin: CGFloat = 10
@@ -122,6 +122,22 @@ public enum SpoonBallThrowPad {
             return CGPoint(x: c.x - bounds.minX, y: c.y - bounds.minY)
         }
 
+        /// The button a touch at `point` (relative to the pad's top-left) is on: each button takes the whole square
+        /// round its circle, not just the circle, and where two squares overlap (the diamond's corners) the nearer
+        /// centre wins. nil off every square (the middle of the diamond, the pad's corners).
+        public func base(atLocal point: CGPoint) -> Int? {
+            let half = buttonSide / 2
+            var best: (base: Int, distance: CGFloat)?
+            for base in SpoonBallThrowPad.bases {
+                let c = localCentre(of: base)
+                let dx = point.x - c.x, dy = point.y - c.y
+                guard abs(dx) <= half, abs(dy) <= half else { continue }
+                let d = (dx * dx + dy * dy).squareRoot()
+                if best.map({ d < $0.distance }) ?? true { best = (base, d) }
+            }
+            return best?.base
+        }
+
         /// The HUD the pad must stay clear of while a throw is picked (the field shot's HUD,
         /// `SpoonBallLayout`): the app's chrome, the scoreboard and the bottom-left column.
         public var hud: [(rect: CGRect, name: String)] {
@@ -134,7 +150,8 @@ public enum SpoonBallThrowPad {
     public enum Look: String, Sendable, Hashable {
         /// No play at this base: quiet, takes no touch.
         case idle
-        /// A live base, before the pick opens (the camera is still on the catch) or inside the fresh-touch guard.
+        /// A live base, before the pick opens (the camera is still on the catch) or inside the pad's guard (a
+        /// touch only counts from `BaseballClient.throwAfterChoice` after the pad came up).
         case waiting
         /// A live base the thumb can throw to now.
         case live
@@ -171,14 +188,15 @@ extension BaseballClient {
         return recommendedThrow == base ? .best : .live
     }
 
-    /// A thumb went down on the pad button for `base` (a fresh touch: the pad takes nothing else): the throw to
-    /// send, or nil when it isn't live (not mine, not open yet, inside the guard after a steered catch, already
-    /// thrown, the window closed, or no play there).
+    /// The pad button for `base` throws now, for a touch that came down at `touchBegan` (default: now): the throw
+    /// to send, or nil when it isn't live (not mine, not open yet, a touch that came down inside the pad's guard
+    /// after it came up or, with steering, after the catch, already thrown, the window closed, or no play there).
     /// `release`: a throw meter release to send with it (`Baseball.throwMeter`; VoiceOver's activate sends the
     /// middle of the green), nil without the meter.
-    public func pressThrowPad(_ base: Int, at now: Double, release: Double? = nil) -> Baseball.Action? {
+    public func pressThrowPad(_ base: Int, at now: Double, touchBegan: Double? = nil,
+                              release: Double? = nil) -> Baseball.Action? {
         guard showsThrowPad, SpoonBallThrowPad.spot(of: base) != nil else { return nil }
-        return throwTo(base: base, at: now, release: release)
+        return throwTo(base: base, at: now, touchBegan: touchBegan, release: release)
     }
 }
 
@@ -189,21 +207,46 @@ import AppUI
 // MARK: - The pad's view
 
 /// The throw pad (`SpoonBallThrowPad`) on the thrower's phone, laid out on the whole screen so its rectangles are
-/// the ones `SpoonBallThrowPad.Layout` (and the tests) give. With steering on (`Baseball.chaseFielding`, where a
-/// catch can be a lift) a button throws the moment a fresh thumb goes down on it, as the field's rings did; with it
-/// off it is a plain button. With the throw meter on (`Baseball.throwMeter`, `meter` given) a button is held
-/// instead: a needle runs round it and letting go throws (`SpoonBallThrowMeter`). Over the 3D view and its
-/// watcher markers (`ThrowMarkers`).
+/// the ones `SpoonBallThrowPad.Layout` (and the tests) give. One touch handler covers the pad's whole square, and
+/// a touch belongs to the button whose square it came down in (`Layout.base(atLocal:)`): the whole square, not
+/// just the circle. A touch counts only if it came down at least `BaseballClient.throwAfterChoice` after the pad
+/// came up (and, with steering, after the catch), so a thumb still mashing the Catch disc that was here never
+/// throws; and only where it came down, never by sliding onto a button. With steering on (`Baseball.chaseFielding`)
+/// a button throws as the thumb comes down; with it off it throws on lift, if the thumb is still on that button.
+/// With the throw meter on (`Baseball.throwMeter`, `meter` given) the thumb holds instead: a needle runs round the
+/// button and letting go throws (`SpoonBallThrowMeter`). A touch the system cancels throws nothing and leaves no
+/// hold behind. Over the 3D view and its watcher markers (`ThrowMarkers`).
 struct ThrowPad: View {
     let client: BaseballClient
     let clock: SystemClock
     let tint: HexColor
-    let onThrow: (Int) -> Void
+    /// A button's throw: the base, and when the touch came down on this phone's clock (nil for VoiceOver's
+    /// activate, which counts as it happens).
+    let onThrow: (Int, Double?) -> Void
     /// The meter's hold (the match view keeps it, so it can let go for a thumb still down as the pick closes),
     /// and where its throw goes. nil: no meter.
     var meter: Binding<SpoonBallThrowMeter>? = nil
     var onMeterThrow: (Baseball.Action) -> Void = { _ in }
     @ScaledMetric(relativeTo: .title3) private var scaledSide: CGFloat = SpoonBallThrowPad.buttonSide
+    /// The touch on the pad now: the button it came down on (nil: between them) and when. Cleared when it lifts or
+    /// the system cancels it.
+    @State private var touch: PadTouch?
+    /// True while a touch is down on the pad; the system resets it when it cancels the touch, which never reaches
+    /// `onEnded`.
+    @GestureState private var touching = false
+
+    private struct PadTouch: Equatable {
+        let base: Int?
+        let began: Double
+    }
+
+    /// How the buttons take a touch: held on the meter, thrown on touch-down (steering), or thrown on lift.
+    private enum Mode { case tap, touchDown, hold }
+
+    private var mode: Mode {
+        if meter != nil { return .hold }
+        return client.steeringEnabled ? .touchDown : .tap
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -218,103 +261,104 @@ struct ThrowPad: View {
                     ForEach(SpoonBallThrowPad.bases, id: \.self) { base in
                         let c = layout.localCentre(of: base)
                         ThrowPadButton(base: base, look: client.throwPadLook(base, at: now), tint: tint,
-                                       side: layout.buttonSide, now: now, mode: mode(base, now: now)) {
-                            onThrow(base)
+                                       side: layout.buttonSide, now: now, pressed: touch?.base == base,
+                                       needle: needle(base, now: now)) {
+                            onThrow(base, nil)
                         }
                         .position(x: c.x, y: c.y)
                     }
                 }
                 .frame(width: layout.bounds.width, height: layout.bounds.height)
+                .contentShape(.rect)
+                .gesture(padGesture(layout))
                 .position(x: layout.bounds.midX - insets.leading, y: layout.bounds.midY - insets.top)
             }
         }
         .defersSystemGestures(on: .bottom)
+        .onChange(of: touching) { _, down in
+            guard !down else { return }
+            // A lifted thumb is handled in `onEnded`, which clears `touch`; a cancelled one never gets there, so
+            // whatever is still set after this update was cancelled: forget it, throwing nothing.
+            DispatchQueue.main.async {
+                guard touch != nil else { return }
+                touch = nil
+                if let meter { meter.wrappedValue.cancel() }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(Text("Throw to a base"))
     }
 
-    /// How button `base` takes a touch: held on the meter, thrown on touch-down (steering), or a plain tap.
-    private func mode(_ base: Int, now: Double) -> ThrowPadButton.Mode {
-        if let meter {
-            let needle = meter.wrappedValue.base == base ? meter.wrappedValue.needle(at: now) : nil
-            return .hold(needle: needle, press: {
-                _ = meter.wrappedValue.press(base, client: client, at: clock.now())
-            }, release: {
-                if let action = meter.wrappedValue.release(client: client, at: clock.now()) { onMeterThrow(action) }
-            })
-        }
-        return client.steeringEnabled ? .touchDown : .tap
+    private func needle(_ base: Int, now: Double) -> Double? {
+        guard let meter, meter.wrappedValue.base == base else { return nil }
+        return meter.wrappedValue.needle(at: now)
+    }
+
+    private func padGesture(_ layout: SpoonBallThrowPad.Layout) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .updating($touching) { _, state, _ in state = true }
+            .onChanged { value in
+                // Only the moment the thumb comes down: a touch belongs to where it landed, and sliding onto
+                // another button later does nothing.
+                guard touch == nil else { return }
+                let now = clock.now()
+                let base = layout.base(atLocal: value.startLocation)
+                touch = PadTouch(base: base, began: now)
+                guard let base else { return }
+                switch mode {
+                case .touchDown: onThrow(base, now)
+                case .hold: if let meter { _ = meter.wrappedValue.press(base, client: client, at: now) }
+                case .tap: break
+                }
+            }
+            .onEnded { value in
+                guard let down = touch else { return }
+                touch = nil
+                guard let base = down.base else { return }
+                switch mode {
+                case .tap:
+                    // A tap: thrown on lift if the thumb is still on the button it came down on.
+                    if layout.base(atLocal: value.location) == base { onThrow(base, down.began) }
+                case .hold:
+                    if let meter, let action = meter.wrappedValue.release(client: client, at: clock.now()) {
+                        onMeterThrow(action)
+                    }
+                case .touchDown: break
+                }
+            }
     }
 }
 
 /// One pad button: a circle with its base's name and a little base shape over it. Live: painted in my team's
 /// deep colour with a white label; the best throw also gets a butter ring round it (gently breathing, still
-/// under Reduce Motion) and a star; picked: a check; idle and done: quiet oat, no touch.
+/// under Reduce Motion) and a star; picked: a check; idle and done: quiet oat. The pad (`ThrowPad`) takes the
+/// touches; the button only draws them (`pressed`) and carries VoiceOver's activate (`action`).
 private struct ThrowPadButton: View {
     let base: Int
     let look: SpoonBallThrowPad.Look
     let tint: HexColor
     let side: CGFloat
     let now: Double
-    let mode: Mode
-    /// The throw as one action (a tap, a touch-down, or VoiceOver's activate).
+    /// A thumb is down on this button.
+    let pressed: Bool
+    /// The throw meter's needle while this button is held (`Baseball.throwMeter`), else nil.
+    let needle: Double?
+    /// The throw for VoiceOver's activate (with the meter on, a release in the middle of the green).
     let action: () -> Void
-
-    enum Mode {
-        /// Throws on a plain tap (no steering, as the rings did).
-        case tap
-        /// Throws the moment a fresh thumb goes down (steering builds).
-        case touchDown
-        /// The throw meter: the thumb holds (`needle` runs while it does) and letting go throws.
-        case hold(needle: Double?, press: () -> Void, release: () -> Void)
-    }
-    @State private var down = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isLive: Bool { look == .live || look == .best }
 
     var body: some View {
-        Group {
-            switch mode {
-            case .touchDown:
-                face
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in
-                                guard !down else { return }
-                                down = true
-                                action()
-                            }
-                            .onEnded { _ in down = false }
-                    )
-            case let .hold(needle, press, release):
-                face
-                    .overlay { if let needle { ThrowMeterRing(needle: needle, side: side) } }
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in
-                                guard !down else { return }
-                                down = true
-                                press()
-                            }
-                            .onEnded { _ in
-                                down = false
-                                release()
-                            }
-                    )
-            case .tap:
-                Button(action: action) { face }
-                    .buttonStyle(.plain)
-            }
-        }
-        .allowsHitTesting(isLive)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
-        .accessibilityHint(look == .best ? Text("The best throw") : Text(""))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAddTraits(look == .picked ? .isSelected : [])
-        .accessibilityAction { if isLive { action() } }
-        .accessibilityHidden(look == .idle)
+        face
+            .overlay { if let needle { ThrowMeterRing(needle: needle, side: side) } }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
+            .accessibilityHint(look == .best ? Text("The best throw") : Text(""))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(look == .picked ? .isSelected : [])
+            .accessibilityAction { if isLive { action() } }
+            .accessibilityHidden(look == .idle)
     }
 
     private var face: some View {
@@ -323,8 +367,10 @@ private struct ThrowPadButton: View {
         let ink: Color = lit ? DesignTokens.label(on: tint).color
             : look == .waiting ? AppTheme.Ink.primary : AppTheme.Ink.secondary
         let breathe: CGFloat = look == .best && !reduceMotion ? 1 + 0.04 * CGFloat(sin(now * 5)) : 1
+        let symbol = look == .picked ? "checkmark" : look == .best ? "star.fill" : base == 4 ? "pentagon.fill"
+            : "diamond.fill"
         return VStack(spacing: 1) {
-            Image(systemName: look == .picked ? "checkmark" : look == .best ? "star.fill" : base == 4 ? "pentagon.fill" : "diamond.fill")
+            Image(systemName: symbol)
                 .font(.system(size: side * 0.2, weight: .bold))
                 .rotationEffect(.degrees(base == 4 && look != .picked && look != .best ? 180 : 0))
             Text(SpoonBallThrowPad.label(base))
@@ -349,9 +395,11 @@ private struct ThrowPadButton: View {
             }
         }
         .opacity(look == .idle || look == .done ? 0.55 : 1)
-        .scaleEffect(down && isLive ? 0.94 : 1)
-        .contentShape(Circle())
-        .animation(AppTheme.Motion.state, value: look)
+        // Pressed: sinks a little (no movement under Reduce Motion; the darker press reads instead).
+        .scaleEffect(pressed && isLive && !reduceMotion ? 0.94 : 1)
+        .brightness(pressed && isLive ? -0.06 : 0)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.press, reduceMotion: reduceMotion), value: pressed)
+        .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: look)
     }
 }
 

@@ -850,7 +850,9 @@ final class BaseballThrowTests: XCTestCase {
         XCTAssertFalse(mine.canThrow(at: choice.opens - 0.2), "not before it opens (the chase shot)")
         XCTAssertNil(mine.throwTo(base: 1, at: choice.opens - 0.2))
         XCTAssertEqual(theirs.throwTargets(at: choice.opens - 0.2), [], "no rings before it opens")
-        XCTAssertTrue(mine.canThrow(at: choice.opens + 0.3))
+        // The choice came up here as it opened: the pad takes a touch once it has been up `throwAfterChoice`.
+        XCTAssertFalse(mine.canThrow(at: choice.opens + BaseballClient.throwAfterChoice - 0.01), "the pad's guard")
+        XCTAssertTrue(mine.canThrow(at: choice.opens + 0.31))
         XCTAssertFalse(theirs.canThrow(at: choice.opens + 0.3))
         XCTAssertNil(theirs.throwTo(base: 1, at: choice.opens + 0.3))
         XCTAssertEqual(theirs.throwTargets(at: choice.opens + 0.3), choice.targets, "everyone sees the live bases")

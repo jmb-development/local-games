@@ -108,18 +108,28 @@ extension Baseball {
 public struct SpoonBallThrowMeter: Sendable, Equatable {
     public private(set) var base: Int?
     public private(set) var start: Double?
+    /// The hold began in time for the needle to reach the green before the pick closes. A hold that began later is
+    /// never judged: it throws as a plain throw (no release), so a late thumb isn't punished for the clock.
+    public private(set) var reachesGreen = true
 
     public init() {}
 
     public var isHolding: Bool { start != nil }
 
-    /// A thumb went down on the button for `base`: start the needle, if a throw there is live now (the same checks
-    /// as a tap: mine, open, past the fresh-touch guard, not thrown yet, a play at that base).
+    /// Seconds of holding before the needle first reaches the green.
+    public static var secondsToGreen: Double { Baseball.throwMeterGreen.lowerBound * Baseball.throwMeterSweep }
+
+    /// A thumb went down on the button for `base` (at `now`, the touch-down): start the needle, if a throw there is
+    /// live now (the same checks as a tap: mine, open, past the pad's fresh-touch guard, not thrown yet, a play at
+    /// that base).
     public mutating func press(_ base: Int, client: BaseballClient, at now: Double) -> Bool {
         guard start == nil, client.showsThrowPad, client.canThrow(at: now),
-              client.view?.throwChoice?.targets.contains(base) == true else { return false }
+              let choice = client.view?.throwChoice, choice.targets.contains(base) else { return false }
         self.base = base
         start = now
+        // The last moment this phone lets go for the thumb (`releaseIfDue`).
+        let lastCall = choice.lastPick - Baseball.throwMeterLastCall
+        reachesGreen = client.playTime(at: now) + Self.secondsToGreen <= lastCall
         return true
     }
 
@@ -128,11 +138,14 @@ public struct SpoonBallThrowMeter: Sendable, Equatable {
         start.map { Baseball.throwNeedle(held: now - $0) }
     }
 
-    /// The thumb let go: the throw, with where the needle was (nil if nothing was held or it is too late).
+    /// The thumb let go: the throw, with where the needle was (nil if nothing was held or it is too late). A hold
+    /// that began too late to reach the green (`reachesGreen`) throws with no release: a plain throw.
     public mutating func release(client: BaseballClient, at now: Double) -> Baseball.Action? {
         guard let base, let start else { return nil }
+        let judged = reachesGreen
         cancel()
-        return client.throwTo(base: base, at: now, release: Baseball.throwNeedle(held: now - start))
+        return client.throwTo(base: base, at: now, touchBegan: start,
+                              release: judged ? Baseball.throwNeedle(held: now - start) : nil)
     }
 
     /// Lets go for a thumb still down as the pick is about to close on this phone (call every frame), and forgets a
@@ -147,8 +160,11 @@ public struct SpoonBallThrowMeter: Sendable, Equatable {
         return release(client: client, at: now)
     }
 
+    /// Forgets the hold without throwing: the pad calls it when the system cancels the touch (a notification, a
+    /// gesture the system took), so the next touch-down starts afresh.
     public mutating func cancel() {
         base = nil
         start = nil
+        reachesGreen = true
     }
 }

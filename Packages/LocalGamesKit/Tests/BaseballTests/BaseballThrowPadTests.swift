@@ -44,7 +44,7 @@ final class BaseballThrowPadTests: XCTestCase {
                 let t = try spoonBallThrowing(chase: chase)
                 let choice = try XCTUnwrap(t.sim.state.throwChoice)
                 XCTAssertEqual(choice.targets, [1, 2, 3, 4], "bases loaded: a force at every base")
-                let at = max(choice.opens, t.chance.time + BaseballClient.throwAfterCatch) + 0.05
+                let at = t.live + 0.05
                 let action = try XCTUnwrap(t.phone.pressThrowPad(Pad.base(at: spot), at: at), "\(spot), steering \(chase)")
                 guard case let .throwTo(attempt) = action else { return XCTFail("\(action)") }
                 XCTAssertEqual(attempt.base, Pad.base(at: spot), "\(spot)")
@@ -68,7 +68,7 @@ final class BaseballThrowPadTests: XCTestCase {
             let t = try spoonBallThrowing(chase: chase, bases: 3)
             let choice = try XCTUnwrap(t.sim.state.throwChoice)
             XCTAssertEqual(choice.targets, [1, 2, 3])
-            let at = max(choice.opens, t.chance.time + BaseballClient.throwAfterCatch) + 0.05
+            let at = t.live + 0.05
             XCTAssertEqual(t.phone.throwPadLook(4, at: at), .idle)
             XCTAssertNil(t.phone.pressThrowPad(4, at: at), "no force at home")
             XCTAssertNil(t.phone.pressThrowPad(0, at: at), "not a pad button")
@@ -98,8 +98,8 @@ final class BaseballThrowPadTests: XCTestCase {
             }
             let phone = t.phone
             XCTAssertTrue(phone.showsThrowPad)
-            // With steering the pad also waits out the fresh-touch guard after the catch.
-            let open = chase ? max(choice.opens, t.chance.time + BaseballClient.throwAfterCatch) : choice.opens
+            // The pad waits out its guard after it came up (and, with steering, after the catch).
+            let open = t.live
             if open > t.chance.time + 0.02 {
                 XCTAssertEqual(phone.throwPadLook(1, at: open - 0.01), .waiting, "steering \(chase)")
                 XCTAssertNil(phone.pressThrowPad(1, at: open - 0.01))
@@ -126,7 +126,7 @@ final class BaseballThrowPadTests: XCTestCase {
                 let chance = try XCTUnwrap(t.sim.state.chance)
                 let best = B.bestThrow(chance: chance, choice: choice, bases: bases, outs: t.sim.state.outs)
                 XCTAssertEqual(t.phone.recommendedThrow, best)
-                let at = max(choice.opens, t.chance.time + BaseballClient.throwAfterCatch) + 0.05
+                let at = t.live + 0.05
                 let lit = Pad.bases.filter { t.phone.throwPadLook($0, at: at) == .best }
                 XCTAssertEqual(lit, [best], "bases \(bases), steering \(chase)")
                 XCTAssertTrue(choice.targets.contains(best))
@@ -168,33 +168,127 @@ final class BaseballThrowPadTests: XCTestCase {
         }
     }
 
-    /// With steering (a catch can be a lift), the pad takes only a fresh touch: nothing within
-    /// `BaseballClient.throwAfterCatch` (0.25 s) of the catch on this phone, so the catching thumb lifting or
-    /// still sliding never throws. Without steering a button takes a tap straight away, as the rings did.
-    func testTheFreshTouchGuardHoldsOffThePad() throws {
+    /// The pad takes only a fresh, deliberate touch, steering or not: one that came down at least
+    /// `BaseballClient.throwAfterChoice` (0.3 s) after the pad came up (the throw choice reached the phone), and,
+    /// with steering (a catch can be a lift), at least `throwAfterCatch` after the catch. Inside that it waits, a
+    /// touch there throws nothing, and so does a touch that came down there and lifts once the pad is live (a tap
+    /// counts from when it came down, not when it lifted).
+    func testThePadTakesOnlyATouchThatCameDownAfterItCameUp() throws {
+        XCTAssertEqual(BaseballClient.throwAfterChoice, 0.3)
         XCTAssertEqual(BaseballClient.throwAfterCatch, 0.25)
-        var guarded = 0
-        for seeds in [1...800, 801...1600] as [ClosedRange<UInt64>] {
-            for chase in [true, false] {
-                // Caught a beat after the ball reached the glove: the host opens the pick a quarter second after
-                // the ball, before the guard on this phone (a quarter second after the catch) has run out.
-                guard let t = try? spoonBallThrowing(chase: chase, seeds: seeds, caughtAfter: 0.1) else { continue }
+        for chase in [true, false] {
+            for caughtAfter in [0, 0.1] {
+                let t = try spoonBallThrowing(chase: chase, caughtAfter: caughtAfter)
                 let choice = try XCTUnwrap(t.sim.state.throwChoice)
-                let caught = t.chance.time + 0.1
-                let inGuard = caught + BaseballClient.throwAfterCatch - 0.01
-                let after = caught + BaseballClient.throwAfterCatch + 0.01
-                guard choice.opens < inGuard else { continue }
+                let shown = try XCTUnwrap(t.phone.throwChoiceAt)
+                XCTAssertEqual(shown, t.chance.time + caughtAfter + 0.01, accuracy: 1e-9, "it came up with the view")
+                let live = t.live
+                XCTAssertGreaterThanOrEqual(live, shown + BaseballClient.throwAfterChoice - 1e-9)
                 if chase {
-                    XCTAssertEqual(t.phone.throwPadLook(1, at: inGuard), .waiting)
-                    XCTAssertNil(t.phone.pressThrowPad(1, at: inGuard), "the catch's own thumb")
-                    XCTAssertNotNil(t.phone.pressThrowPad(1, at: max(after, choice.opens + 0.01)))
-                    guarded += 1
-                } else {
-                    XCTAssertNotNil(t.phone.pressThrowPad(1, at: max(inGuard, choice.opens + 0.01)))
+                    let caught = try XCTUnwrap(t.phone.myCatchAt)
+                    XCTAssertGreaterThanOrEqual(live, caught + BaseballClient.throwAfterCatch - 1e-9)
                 }
+                let early = shown + BaseballClient.throwAfterChoice - 0.01
+                if early >= choice.opens {
+                    XCTAssertEqual(t.phone.throwPadLook(1, at: early), .waiting, "steering \(chase)")
+                }
+                XCTAssertNil(t.phone.pressThrowPad(1, at: early), "inside the guard, steering \(chase)")
+                XCTAssertNil(t.phone.pressThrowPad(1, at: live + 0.1, touchBegan: early),
+                             "came down inside the guard, lifted after it")
+                XCTAssertNil(t.phone.pressThrowPad(1, at: live + 0.1, touchBegan: live + 0.2), "not a touch to come")
+                let look = t.phone.throwPadLook(1, at: live + 0.01)
+                XCTAssertTrue(look == .live || look == .best, "\(look)")
+                XCTAssertNotNil(t.phone.pressThrowPad(1, at: live + 0.1, touchBegan: live + 0.01), "a fresh tap")
             }
         }
-        XCTAssertGreaterThan(guarded, 0, "a steered catch whose pick opens inside the guard")
+    }
+
+    /// The pad sits where the Catch disc was. A kid still mashing it as the ball arrives (a tap every 0.08 s, from
+    /// before the catch until just short of the guard's end) throws nothing, steering or not: no tap that came down
+    /// before the pad had been up `throwAfterChoice` reaches any base. Only a touch after that throws.
+    func testMashingTheCatchDiscDoesNotThrowAsThePadComesUp() throws {
+        for chase in [true, false] {
+            let t = try spoonBallThrowing(chase: chase)
+            let shown = try XCTUnwrap(t.phone.throwChoiceAt)
+            var down = t.chance.time - 0.4
+            var taps = 0
+            while down < shown + BaseballClient.throwAfterChoice - 1e-6 {
+                for base in [1, 4] {
+                    // Steering: the button throws as the thumb comes down; without it, as it lifts.
+                    let lifted = chase ? down : down + 0.05
+                    XCTAssertNil(t.phone.pressThrowPad(base, at: lifted, touchBegan: down),
+                                 "a mash at \(down) threw to \(base), steering \(chase)")
+                    taps += 1
+                }
+                down += 0.08
+            }
+            XCTAssertGreaterThan(taps, 10)
+            XCTAssertNil(t.phone.myThrow, "nothing thrown")
+            // The first tap after the guard is a throw: picking still works.
+            let fresh = t.live + 0.01
+            XCTAssertNotNil(t.phone.pressThrowPad(1, at: chase ? fresh : fresh + 0.05, touchBegan: fresh))
+        }
+    }
+
+    /// Each button takes the whole square round its circle (not only the circle): a touch anywhere in a button's
+    /// square is that button, the nearer centre wins where two squares meet at the diamond's corners, and the
+    /// middle of the diamond and the pad's corners are no button. The gaps between the circles are wider than they
+    /// were (14 pt).
+    func testEachButtonTakesItsWholeSquare() {
+        XCTAssertEqual(Pad.gap, 14)
+        for screen in Self.screens {
+            for side in [Pad.buttonSide, Pad.largestButton] {
+                let layout = Pad.Layout(size: screen.size, leading: screen.leading, trailing: screen.trailing,
+                                        bottom: screen.bottom, buttonSide: side)
+                let half = layout.buttonSide / 2
+                for base in Pad.bases {
+                    let c = layout.localCentre(of: base)
+                    XCTAssertEqual(layout.base(atLocal: c), base)
+                    // Just inside the circle's edge, every way.
+                    for (dx, dy) in [(half - 1, 0), (0, half - 1), (1 - half, 0), (0, 1 - half)] as [(CGFloat, CGFloat)] {
+                        XCTAssertEqual(layout.base(atLocal: CGPoint(x: c.x + dx, y: c.y + dy)), base)
+                    }
+                    // The two corners of the square on the button's outer side, outside its circle, are its own.
+                    let out: (x: CGFloat, y: CGFloat)
+                    switch Pad.spot(of: base)! {
+                    case .top: out = (0, -1)
+                    case .bottom: out = (0, 1)
+                    case .left: out = (-1, 0)
+                    case .right: out = (1, 0)
+                    }
+                    for sign in [-1, 1] as [CGFloat] {
+                        let dx = out.x == 0 ? sign * (half - 1) : out.x * (half - 1)
+                        let dy = out.y == 0 ? sign * (half - 1) : out.y * (half - 1)
+                        XCTAssertEqual(layout.base(atLocal: CGPoint(x: c.x + dx, y: c.y + dy)), base,
+                                       "\(Pad.label(base))'s outer corner")
+                    }
+                }
+                // Every point of a square is that button or a nearer neighbour's, never nothing.
+                var own = 0
+                for base in Pad.bases {
+                    let c = layout.localCentre(of: base)
+                    for i in 0...8 {
+                        for j in 0...8 {
+                            let p = CGPoint(x: c.x - half + CGFloat(i) / 8 * 2 * half,
+                                            y: c.y - half + CGFloat(j) / 8 * 2 * half)
+                            guard let hit = layout.base(atLocal: p) else { XCTFail("\(p) is no button"); continue }
+                            if hit == base {
+                                own += 1
+                            } else {
+                                let other = layout.localCentre(of: hit)
+                                XCTAssertLessThanOrEqual(hypot(p.x - other.x, p.y - other.y),
+                                                         hypot(p.x - c.x, p.y - c.y) + 1e-9)
+                            }
+                        }
+                    }
+                }
+                XCTAssertGreaterThan(own, 4 * 70, "nearly all of each square is its own button")
+                // The middle of the diamond and the pad's own corners are no button.
+                XCTAssertNil(layout.base(atLocal: CGPoint(x: layout.bounds.width / 2, y: layout.bounds.height / 2)))
+                XCTAssertNil(layout.base(atLocal: CGPoint(x: 1, y: 1)))
+                XCTAssertNil(layout.base(atLocal: CGPoint(x: layout.bounds.width - 1, y: layout.bounds.height - 1)))
+            }
+        }
     }
 
     // MARK: On screen
@@ -264,9 +358,9 @@ final class BaseballThrowPadTests: XCTestCase {
         }
         // The SE's numbers in the comments.
         let se = Pad.Layout(size: CGSize(width: 667, height: 375))
-        XCTAssertEqual(se.bounds.minX, 467, accuracy: 1)
+        XCTAssertEqual(se.bounds.minX, 461, accuracy: 1)
         XCTAssertEqual(se.bounds.maxX, 655, accuracy: 1)
-        XCTAssertEqual(se.bounds.minY, 177, accuracy: 1)
+        XCTAssertEqual(se.bounds.minY, 171, accuracy: 1)
         XCTAssertEqual(se.bounds.maxY, 365, accuracy: 1)
     }
 }
@@ -279,6 +373,12 @@ struct SpoonBallThrowing {
     /// The player whose catch it is, and their phone (which made the catch at `chance.time`).
     var thrower: PlayerID
     var phone: BaseballClient
+
+    /// When a touch coming down on the pad first counts (`BaseballClient.throwPadLive`, never before the pick
+    /// opens; the phone's play clock started at 0, so its clock and the play's agree).
+    var live: Double {
+        max(sim.state.throwChoice?.opens ?? 0, phone.throwPadLive ?? .infinity)
+    }
 }
 
 /// A grounder with runners on `bases`, fielded on the thrower's phone right as it reaches the glove, so a
