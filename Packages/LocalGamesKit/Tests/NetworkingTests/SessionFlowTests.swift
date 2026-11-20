@@ -61,8 +61,10 @@ final class SessionFlowTests: XCTestCase {
         XCTAssertEqual(ClientSession.EndReason(kickReason: "The host removed you from the session"), .removed)
         XCTAssertEqual(ClientSession.EndReason(kickReason: "This session is full"), .full)
         XCTAssertEqual(ClientSession.EndReason(kickReason: ClientSession.EndReason.versionMismatch.message), .versionMismatch)
+        XCTAssertEqual(ClientSession.EndReason(
+            kickReason: "This phone and the host run different versions of KTG. Update both to play together."), .versionMismatch)
         XCTAssertEqual(ClientSession.EndReason(kickReason: ClientSession.EndReason.alreadyJoinedMessage),
-                       .other("You're already in this game on another phone."))
+                       .other("You're already in this game on another device."))
 
         let t = Table(clients: 1)
         t.host.leave()

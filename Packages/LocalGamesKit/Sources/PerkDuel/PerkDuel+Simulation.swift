@@ -206,7 +206,7 @@ extension PerkDuel {
         if state.round == 1, !state.silentChecked, state.roundSteps >= Tuning.silentSeatSteps {
             state.silentChecked = true
             for i in state.fighters.indices where state.fighters[i].isPresent && !state.fighters[i].everSentInput {
-                effects.append(.announce("\(name(seat: i, in: state))'s phone needs the latest KTG to play Splat Pack"))
+                effects.append(.announce("\(name(seat: i, in: state)) needs the latest KTG to play Splat Pack"))
                 leave(&state, i, effects: &effects)
                 if state.phase != .combat { return }
             }

@@ -75,22 +75,44 @@ struct MemoryMatchView: View {
                            tint: myTint, systemImage: banner.systemImage, tapsWhenMine: !context.isSolo)
             eventLine(view)
                 .frame(maxWidth: ScreenLayout.readableWidth) // iPad: not one line across 1000 pt
-            MemoryGridView(view: view, players: context.players, me: context.me, inFlight: inFlight) { index in
-                flip(index)
+            if DeviceKind.current == .pad {
+                // iPad: the cards stop at `maxCardSide`, so the towel hugs the grid (plus its usual margin) in the
+                // middle of the space instead of stretching across it (`towelSize`).
+                GeometryReader { geo in
+                    let towel = MemoryMatchPresentation.towelSize(
+                        width: Double(geo.size.width), height: Double(geo.size.height),
+                        columns: max(1, view.columns), rows: max(1, view.rows),
+                        spacing: Double(AppTheme.Spacing.xs),
+                        marginX: Double(2 * AppTheme.Spacing.s),
+                        marginY: Double(AppTheme.Spacing.m + AppTheme.Spacing.s),
+                        device: .pad)
+                    towelGrid(view)
+                        .frame(width: CGFloat(towel.width), height: CGFloat(towel.height))
+                        .frame(width: geo.size.width, height: geo.size.height)
+                }
+            } else {
+                towelGrid(view)
             }
-            // The cards are disabled then, so without this a tap would do nothing at all.
-            .simultaneousGesture(TapGesture().onEnded { nudges += 1 },
-                                 isEnabled: MemoryMatchPresentation.isWaitingForFlipBack(view, me: context.me))
-            .sensoryFeedback(.impact(weight: .light, intensity: 0.5), trigger: nudges)
-            // Room for the towel round the tiles, and for a tile's lift and shadow.
-            .padding(.horizontal, AppTheme.Spacing.s)
-            .padding(.top, AppTheme.Spacing.m)
-            .padding(.bottom, AppTheme.Spacing.s)
-            .background { MemoryTableTop() }
         }
         .padding(.horizontal, AppTheme.Spacing.xs)
         .padding(.top, AppTheme.Spacing.xxs)
         .padding(.bottom, AppTheme.Spacing.xs)
+    }
+
+    /// The tiles on the tea towel, with the towel's margin round them (the grid fills whatever space it is given).
+    private func towelGrid(_ view: MemoryMatch.PublicView) -> some View {
+        MemoryGridView(view: view, players: context.players, me: context.me, inFlight: inFlight) { index in
+            flip(index)
+        }
+        // The cards are disabled then, so without this a tap would do nothing at all.
+        .simultaneousGesture(TapGesture().onEnded { nudges += 1 },
+                             isEnabled: MemoryMatchPresentation.isWaitingForFlipBack(view, me: context.me))
+        .sensoryFeedback(.impact(weight: .light, intensity: 0.5), trigger: nudges)
+        // Room for the towel round the tiles, and for a tile's lift and shadow (`towelSize` uses the same margins).
+        .padding(.horizontal, AppTheme.Spacing.s)
+        .padding(.top, AppTheme.Spacing.m)
+        .padding(.bottom, AppTheme.Spacing.s)
+        .background { MemoryTableTop() }
     }
 
     /// Paper-cut confetti over the cleared board while the last pair settles, before the results screen: the

@@ -49,7 +49,7 @@ final class WerewolfPresentationTests: XCTestCase {
         XCTAssertFalse(Werewolf.isQuiet(players: [me, bot, friend], me: me.id))
         XCTAssertNil(Werewolf.pokerFaceLine(quiet: true, onCall: true))
         XCTAssertEqual(Werewolf.pokerFaceLine(quiet: false, onCall: true), "Keep a straight face. Everyone on the call can see you.")
-        XCTAssertEqual(Werewolf.pokerFaceLine(quiet: false, onCall: false), "Keep your phone low and your face calm.")
+        XCTAssertEqual(Werewolf.pokerFaceLine(quiet: false, onCall: false), "Keep your screen low and your face calm.")
         XCTAssertTrue(Werewolf.discussionHint(quiet: true).hasPrefix("The computer players can't talk."))
         XCTAssertEqual(Werewolf.deathBadge(Werewolf.Death(player: me.id, role: .seer, cause: .killed, round: 1)), "Seer")
         XCTAssertEqual(Werewolf.deathBadge(Werewolf.Death(player: me.id, role: .seer, cause: .left, round: 1)), "Left")

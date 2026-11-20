@@ -109,7 +109,7 @@ struct RaceControls: View, Equatable {
                         }
                         .transition(.opacity)
                 } else if coaching {
-                    CoachCaption("Tilt your phone to steer")
+                    CoachCaption("Tilt to steer")
                         .padding(.leading, 8)
                         .padding(.bottom, 16)
                         .transition(.opacity)
@@ -416,7 +416,7 @@ struct RaceTiltSwitch: View {
         .hudSolid(in: Circle(), tint: tiltOn ? tint : nil)
         .accessibilityLabel(Text("Tilt to steer"))
         .accessibilityValue(Text(tiltOn ? "On" : "Off"))
-        .accessibilityHint(Text("Steer by tilting your phone like a steering wheel"))
+        .accessibilityHint(Text("Steer by tilting your device like a steering wheel"))
         .accessibilityAddTraits(tiltOn ? .isSelected : [])
         .animation(.snappy, value: tiltOn)
     }

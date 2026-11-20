@@ -43,12 +43,12 @@ struct LocalNetworkPrimerView: View {
                     .foregroundStyle(AppTheme.Ink.primary)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
-                Text("Next, your phone asks to find devices on your local network. Tap Allow so phones can find each other.")
+                Text("Next, KTG asks to find devices on your local network. Tap Allow so devices can find each other.")
                     .font(.title3)
                     .foregroundStyle(AppTheme.Ink.primary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("KTG only talks to phones close by. No internet needed.")
+                Text("KTG only talks to devices close by. No internet needed.")
                     .textRole(.secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -79,7 +79,7 @@ private struct PhonesIllustration: View {
         .padding(.vertical, AppTheme.Spacing.l)
         .cardSurface(radius: AppTheme.Radius.sheet, elevation: .resting)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Two phones finding each other"))
+        .accessibilityLabel(Text("Two devices finding each other"))
     }
 
     private func phone(tint: Color) -> some View {
@@ -198,7 +198,7 @@ struct LocalNetworkDeniedScreen: View {
             Text(LocalNetworkHelp.deniedOtherWay(appName: appName))
                 .textRole(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("This screen goes away by itself once phones can find each other.")
+            Text("This screen goes away by itself once devices can find each other.")
                 .textRole(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

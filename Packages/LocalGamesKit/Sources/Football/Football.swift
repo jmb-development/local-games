@@ -500,7 +500,7 @@ public enum Football: GameDefinition {
         rules: """
         Little peg figurines play two against two on a tiled board on the kitchen counter. Kick the cherry tomato into the other team's goal, a sieve lying on its side at the far end. First to 5 goals wins, or whoever leads after 3 minutes. Level at the end? The next goal wins.
 
-        Turn your phone sideways. Drag anywhere on the left half to run.
+        Turn your device sideways. Drag anywhere on the left half to run.
 
         Push the stick right out to its edge to sprint. Sprinting tires your figurine: the ring round the stick shows how much puff is left, and it refills when you ease off.
 

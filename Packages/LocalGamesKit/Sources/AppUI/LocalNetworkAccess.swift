@@ -49,7 +49,7 @@ public enum LocalNetworkHelp: Equatable, Sendable {
     }
 
     /// The big card's title.
-    public static let deniedTitle = "This phone isn't allowed to find nearby phones"
+    public static let deniedTitle = "This device isn't allowed to find nearby devices"
     /// The big card's message: plain steps a grown-up can follow.
     public static let deniedMessage = "Ask a grown-up to open Settings and turn on Local Network for KTG."
 
