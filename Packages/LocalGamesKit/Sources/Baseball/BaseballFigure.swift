@@ -534,6 +534,175 @@ public enum SpoonBallFigure {
     }
     public static let reachFrom: Float = 8
     public static let reachFull: Float = 3
+
+    // MARK: In the scene (where the scene puts a figure, and what it drives it with)
+
+    /// Where a figure stands on the table and how it is turned: its feet, its turn about +Y (0 faces the world's
+    /// +X), the forward tip of its body (a dive, the pitcher's rock), a lift of the body (a trot's hop) and its
+    /// scale (the catcher is drawn smaller). Turns world points into the body's frame, where poses live, and back.
+    /// The scene sets the same numbers on the figure's entity (`yaw`, `scale`) and its "body" (`tip`, `lift`).
+    public struct Placement: Sendable, Equatable {
+        public var feet: SIMD3<Float>
+        public var yaw: Float
+        public var tip: Float
+        public var lift: Float
+        public var scale: Float
+
+        public init(feet: SIMD3<Float>, yaw: Float, tip: Float = 0, lift: Float = 0, scale: Float = 1) {
+            self.feet = feet
+            self.yaw = yaw
+            self.tip = tip
+            self.lift = lift
+            self.scale = scale
+        }
+
+        var turn: Quat { Quat(angle: yaw, axis: [0, 1, 0]) }
+        var tipTurn: Quat { Quat(angle: -tip, axis: [0, 0, 1]) }
+
+        /// A world point in the body's frame.
+        public func local(_ world: SIMD3<Float>) -> SIMD3<Float> {
+            tipTurn.conjugate.act(turn.conjugate.act(world - feet) / scale - SIMD3(0, lift, 0))
+        }
+
+        /// A point in the body's frame in the world.
+        public func world(_ local: SIMD3<Float>) -> SIMD3<Float> {
+            feet + turn.act((tipTurn.act(local) + SIMD3(0, lift, 0)) * scale)
+        }
+
+        /// The way the figure faces, flat on the table.
+        public var forward: SIMD3<Float> { turn.act([1, 0, 0]) }
+    }
+
+    /// The turn (about +Y) that faces the world direction `d` (flat), or nil when `d` is too short to say.
+    public static func yaw(facing d: SIMD3<Float>) -> Float? {
+        guard d.x * d.x + d.z * d.z > 0.01 else { return nil }
+        return atan2(-d.z, d.x)
+    }
+
+    /// An angle wrapped into -pi ... pi.
+    public static func wrapped(_ a: Float) -> Float {
+        var r = a.truncatingRemainder(dividingBy: 2 * .pi)
+        if r > .pi { r -= 2 * .pi } else if r < -.pi { r += 2 * .pi }
+        return r
+    }
+
+    /// A turn eased the short way round toward `target` after `delta` seconds (about nine tenths of the way in a
+    /// fifth of a second), so a figure never snaps round.
+    public static func turn(_ yaw: Float, toward target: Float, delta: Float) -> Float {
+        wrapped(yaw + wrapped(target - yaw) * min(1, max(delta, 0) * turnRate))
+    }
+    public static let turnRate: Float = 12
+
+    /// How far the head turns from the body to look at something (beyond, the body has to turn).
+    public static let maxLook: Float = 1.2
+
+    /// The head's turn from a body turned `yaw` to look toward `target` (a turn about +Y).
+    public static func look(from yaw: Float, toward target: Float) -> Float {
+        min(max(wrapped(target - yaw), -maxLook), maxLook)
+    }
+
+    /// How far in front of a fielder the ball is when it has it: the scene draws a ball at the glove at the
+    /// fielder's own spot, so the figure stands this far back from it (`steppedBack`), the ball in the mitt.
+    public static let fieldAhead: Float = 1.25
+    /// How near the ball (flat) a fielder starts to step back from it.
+    public static let stepBackFrom: Float = 2.5
+
+    /// Where a fielder whose spot is `feet`, facing `yaw`, stands for the ball at `ball`: the same spot until the
+    /// ball comes within `stepBackFrom`, then eased back so the ball ends up `fieldAhead` in front of it, in reach
+    /// of the mitt. Only the feet's x and z change.
+    public static func steppedBack(feet: SIMD3<Float>, ball: SIMD3<Float>, yaw: Float) -> SIMD3<Float> {
+        let d = SIMD2<Float>(ball.x - feet.x, ball.z - feet.z)
+        let distance = (d * d).sum().squareRoot()
+        guard distance < stepBackFrom else { return feet }
+        let forward = SIMD2<Float>(cos(yaw), -sin(yaw))
+        let ahead = (d * forward).sum()
+        let w = min(stepBackFrom - distance, 1)
+        let back = w * min(0, ahead - fieldAhead)
+        return feet + SIMD3(forward.x * back, 0, forward.y * back)
+    }
+
+    /// A fielder's drive: running from its speed (`run`, `stride`), the head turned `look`, and for the ball at
+    /// `ball` (the body's frame) the mitt held ready in front of the chest, or reached out toward it by `weight`
+    /// (`reachWeight`), down into a crouch for a low one; or, through a throw at `throwing` (`BallWatch`), the
+    /// other arm coming through and the chest turning with it. No ball: arms at its sides, or swinging as it runs.
+    public static func fielding(ball: SIMD3<Float>?, weight: Float, side: Side, throwing: Float?, run: Float,
+                                stride: Float, look: Float) -> Drive {
+        var d = Drive()
+        d.run = run
+        d.stride = stride
+        d.look = look
+        d.gloveSide = side
+        if let throwing {
+            d.hand = throwHand(throwing, side: side.other)
+            d.twist = throwTwist(throwing, side: side.other)
+            d.look = min(max(look - d.twist, -maxLook), maxLook)
+            d.glove = gloveTarget(ball: .zero, weight: 0, side: side)
+            return d
+        }
+        // Running flat out after a ball still far away, the arms pump instead.
+        guard let ball, weight > 0 || run < 0.5 else { return d }
+        let glove = gloveTarget(ball: ball, weight: weight, side: side)
+        d.glove = glove
+        // Down for a low ball: the hips sink and the chest leans over it.
+        let low = min(max((hipY + 0.9 - glove.y) / 1.6, 0), 1) * min(max(weight, 0), 1)
+        d.crouch = 1.1 * low
+        d.lean = 0.45 * low
+        return d
+    }
+
+    // MARK: The pitcher
+
+    /// The pitcher stands this far to the side of the cookie's middle (toward the world's +X, the first-base
+    /// side, where the tomato is held: `SpoonBallFraming.handSpot`), so its throwing hand has the ball through the
+    /// whole wind-up and out to the release without stretching.
+    public static let pitcherStep: Float = 1.7
+    /// Facing home (the world's +Z); the mitt on the right hand, so the throwing hand (the left) is on the +X side.
+    public static let pitcherYaw: Float = -.pi / 2
+    public static let pitcherGlove: Side = .right
+
+    /// The pitcher's rock through the wind-up at `time` on the pitch clock (the body's forward tip): back as the
+    /// arm draws back, forward through the release, and settling.
+    public static func pitcherRock(time: Double) -> Float {
+        let u = time / Baseball.windup
+        guard u > 0 else { return 0 }
+        if u < 1 {
+            return u < 0.7 ? -0.35 * Float(sin(u / 0.7 * .pi / 2)) : -0.35 + 0.8 * Float((u - 0.7) / 0.3)
+        }
+        return Float(max(0, 0.45 - (u - 1) * 1.2))
+    }
+
+    /// The pitcher at `time` on the pitch clock (0 or less: waiting with the ball), the tomato at `ball` (the
+    /// body's frame) while it is drawn in the hand: the throwing hand holds it through the wind-up (the ball's own
+    /// path draws it back and whips it to the release), then follows it a moment and carries on through and down
+    /// across the body; the chest turns away and back through with it. The mitt stays ready in front.
+    public static func pitching(ball: SIMD3<Float>?, time: Double) -> Drive {
+        var d = Drive()
+        d.gloveSide = pitcherGlove
+        let side = pitcherGlove.other
+        d.glove = gloveTarget(ball: .zero, weight: 0, side: pitcherGlove)
+        let windup = Float(Baseball.windup), t = Float(time), cockAt = Float(SpoonBallPitchPath.cockAt)
+        let progress: Float
+        if t < windup {
+            let u = max(t, 0) / windup
+            progress = u < cockAt ? 0.2 * u / cockAt : 0.2 + (throwRelease - 0.2) * (u - cockAt) / (1 - cockAt)
+            d.hand = ball ?? throwHand(progress, side: side)
+        } else {
+            let age = t - windup
+            progress = min(throwRelease + (1 - throwRelease) * age / throwSeconds, 1)
+            var hand = throwHand(progress, side: side)
+            if let ball, age < letGoSeconds {
+                let u = age / letGoSeconds
+                hand = ball + (hand - ball) * (u * u * (3 - 2 * u))
+            }
+            d.hand = hand
+        }
+        d.twist = throwTwist(progress, side: side)
+        // The eyes stay on home plate as the chest turns.
+        d.look = min(max(-d.twist, -maxLook), maxLook)
+        return d
+    }
+    /// How long the pitcher's hand follows the tomato after letting go.
+    public static let letGoSeconds: Float = 0.1
 }
 
 /// A rotation as a unit quaternion (x, y, z, w), so the pose maths runs on Linux too; the scene turns it into a

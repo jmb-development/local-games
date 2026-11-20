@@ -347,4 +347,96 @@ final class BaseballFigureTests: XCTestCase {
         let rest = Fig.catcher(mitt: F.mittRest, spot: F.catcherSpot)
         XCTAssertLessThan(simd_distance(rest.feet, F.catcherSpot), 1e-4, "on the spot at rest")
     }
+
+    // MARK: In the scene
+
+    /// A point taken into a figure's body frame and back comes out where it went in, for any turn, tip, lift and
+    /// scale; and a figure's forward is the way `yaw(facing:)` turned it.
+    func testAPlacementTurnsPointsBothWays() {
+        for yaw in stride(from: Float(-3), through: 3, by: 0.75) {
+            for tip in [Float(0), 0.6, -0.35] {
+                let place = Fig.Placement(feet: [3, 0.6, -7], yaw: yaw, tip: tip, lift: 0.3, scale: 0.8)
+                for p in [SIMD3<Float>(1, 2, 3), [-2, 0.5, 0.1], [0, 6, 0]] {
+                    XCTAssertLessThan(simd_distance(place.local(place.world(p)), p), 1e-4)
+                }
+                let back = Fig.yaw(facing: place.forward)!
+                XCTAssertEqual(Fig.wrapped(back - yaw), 0, accuracy: 1e-4)
+            }
+        }
+        XCTAssertNil(Fig.yaw(facing: [0.01, 5, 0.02]), "straight up says nothing about which way")
+    }
+
+    /// Turning goes the short way round and never overshoots.
+    func testAFigureTurnsTheShortWayRound() {
+        let next = Fig.turn(3.0, toward: -3.0, delta: 1 / 60)
+        XCTAssertGreaterThan(Fig.wrapped(next - 3.0), 0, "across pi, not back round through 0")
+        XCTAssertEqual(Fig.turn(1, toward: 2, delta: 5), 2, accuracy: 1e-5)
+        XCTAssertEqual(Fig.look(from: 0, toward: 3), Fig.maxLook)
+    }
+
+    /// The ball at the glove is drawn at the fielder's own spot (a grounder on the table, a catch at glove height,
+    /// a high one): the fielder steps back from it to `fieldAhead`, faces it, and the glove hand is on the ball, so
+    /// it is in the mitt, whichever way the fielder faces and whichever hand wears the mitt.
+    func testAFielderHasTheBallInTheMitt() {
+        for side in [Fig.Side.left, .right] {
+            for yaw in stride(from: Float(-3), through: 3, by: 1) {
+                for height in [F.ballRadius, F.ballRadius + Float(B.gloveHeight) * F.flightHeightScale, 3.4] {
+                    let spot = SIMD3<Float>(10, F.boardTop, -20)
+                    let ball = spot + [0, height, 0]
+                    let feet = Fig.steppedBack(feet: spot, ball: ball, yaw: yaw)
+                    XCTAssertEqual(simd_distance(feet, spot), Fig.fieldAhead, accuracy: 1e-4)
+                    let place = Fig.Placement(feet: feet, yaw: yaw)
+                    XCTAssertEqual(simd_distance(simd_normalize((ball - feet) * [1, 0, 1]), place.forward), 0, accuracy: 0.05)
+                    let local = place.local(ball)
+                    let weight = Fig.reachWeight(distance: simd_distance(ball, place.world([0, Fig.hipY + Fig.shoulderUp, 0])))
+                    XCTAssertEqual(weight, 1, "near enough to reach in full")
+                    let drive = Fig.fielding(ball: local, weight: weight, side: side, throwing: nil, run: 0, stride: 0, look: 0)
+                    let pose = Fig.pose(drive)
+                    XCTAssertLessThan(simd_distance(pose.gloveHand, local), 0.1, "\(side) \(yaw) \(height): in the mitt")
+                    XCTAssertGreaterThan(pose.mittFacing.x, 0, "the mitt's face toward the front")
+                }
+            }
+        }
+        // Far off, it stands its ground; within reach it eases back, never jumping.
+        let spot = SIMD3<Float>(0, 0, 0)
+        XCTAssertEqual(Fig.steppedBack(feet: spot, ball: [0, 2, -6], yaw: .pi / 2), spot)
+        var last = spot
+        for k in 0...50 {
+            let ball = SIMD3<Float>(4 - Float(k) * 0.08, 2, 0)
+            let feet = Fig.steppedBack(feet: spot, ball: ball, yaw: 0)
+            XCTAssertLessThan(simd_distance(feet, last), 0.1, "no jump at \(ball.x)")
+            last = feet
+        }
+    }
+
+    /// The pitcher, a step to the side of the cookie's middle, has the tomato in its throwing hand from the set
+    /// through the whole wind-up to the release, for every pitch, rocking back and forward as it goes; then the arm
+    /// comes on through ahead of the chest and down across the body.
+    func testThePitchersHandHasTheBallThroughTheWindup() {
+        let moundTop = F.boardTop + 0.9 * 1.2   // `SpoonBallScene.moundTop`
+        let feet = F.world(B.fielderHomes[0], height: moundTop) + [Fig.pitcherStep, 0, 0]
+        var worst: Float = 0
+        for kind in B.PitchKind.allCases {
+            for (x, y) in [(0.0, 0.0), (1.1, 1.1), (-1.1, -1.1), (1.9, -1.9)] {
+                let pitch = B.PitchRecord(number: 1, kind: kind, x: x, y: y, aimX: x, aimY: y, grade: nil)
+                var t = 0.0
+                while t < B.windup {
+                    let place = Fig.Placement(feet: feet, yaw: Fig.pitcherYaw, tip: Fig.pitcherRock(time: t))
+                    let ball = place.local(SpoonBallPitchPath.drawn(pitch, at: t))
+                    let pose = Fig.pose(Fig.pitching(ball: ball, time: t))
+                    worst = max(worst, simd_distance(pose.handLeft, ball))
+                    t += 1.0 / 60
+                }
+            }
+        }
+        XCTAssertLessThan(worst, 0.12, "the tomato in the hand")
+        let set = Fig.pose(Fig.pitching(ball: Fig.Placement(feet: feet, yaw: Fig.pitcherYaw).local(F.handSpot), time: 0))
+        XCTAssertGreaterThan(set.facing.x, 0.9, "looking in at home")
+        // Through: ahead of the chest and high just after the release; down across the body after.
+        let through = Fig.pose(Fig.pitching(ball: nil, time: B.windup + 0.06))
+        XCTAssertGreaterThan(through.handLeft.x, 1)
+        let follow = Fig.pose(Fig.pitching(ball: nil, time: B.windup + 0.2))
+        XCTAssertLessThan(follow.handLeft.y, through.handLeft.y)
+        XCTAssertGreaterThan(follow.handLeft.z, -0.3, "across the body")
+    }
 }
