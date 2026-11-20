@@ -106,9 +106,9 @@ final class RacingRaceTests: XCTestCase {
             XCTAssertEqual(times.compactMap { $0 }, times.compactMap { $0 }.sorted(), name)
             XCTAssertTrue(result.standings.allSatisfy { $0.detail?.contains(".") == true }, name)
             for racer in sim.state.racers {
-                XCTAssertEqual(racer.lap, Racing.laps)
+                XCTAssertEqual(racer.lap, sim.state.laps)
                 XCTAssertNotNil(racer.bestLap)
-                XCTAssertLessThanOrEqual(racer.bestLap!, racer.finishTime! / Double(Racing.laps) + 1e-9)
+                XCTAssertLessThanOrEqual(racer.bestLap!, racer.finishTime! / Double(sim.state.laps) + 1e-9)
             }
             if players == 1 {
                 XCTAssertTrue(result.headline.hasPrefix("Time trial: "), result.headline)

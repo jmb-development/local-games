@@ -14,11 +14,14 @@ import RealtimeKit
 /// - **Meatball** (`meatball`): a big round meatball. Bonk into it and you bounce off.
 /// - **Bread loaf hill** (`hill`): the road climbs over a giant loaf and down again. Only for looks: the race
 ///   itself stays flat, so it never changes who wins. Its `lateral` holds the loaf's height instead of an offset.
+/// - **Stove burner** (`burner`): a gas ring set into one lane that flares up on a timer (`RaceBurner`). It
+///   glows for a second first; drive through the flame and you spin out. Burners on the right of the road and on
+///   the left take turns, so one side is always clear.
 ///
 /// A kind this build doesn't know (from a newer host) is kept, so the circuit still checks out, but ignored.
 public struct RaceFeature: Hashable, Sendable {
     public enum Kind: Int, CaseIterable, Sendable {
-        case ramp = 1, butter = 2, steak = 3, meatball = 4, hill = 5
+        case ramp = 1, butter = 2, steak = 3, meatball = 4, hill = 5, burner = 6
 
         /// What players call it (rules and tests).
         public var name: String {
@@ -28,6 +31,7 @@ public struct RaceFeature: Hashable, Sendable {
             case .steak: return "Steak"
             case .meatball: return "Meatball"
             case .hill: return "Bread loaf hill"
+            case .burner: return "Stove burner"
             }
         }
     }
@@ -74,6 +78,8 @@ public struct CourseFeature: Hashable, Sendable {
     public static let meatballRadius: Double = 13
     /// A bread loaf hill rises and falls over this distance either side of its top.
     public static let hillHalfSpan: Double = 320
+    /// A stove burner's ring (the flame reaches a kart whose middle comes within `RaceBurner.reach`).
+    public static let burnerRadius: Double = 22
 
     /// Half its length along the road and half its width across (a meatball: its radius both ways).
     public var halfSize: (length: Double, width: Double) {
@@ -83,6 +89,7 @@ public struct CourseFeature: Hashable, Sendable {
         case .steak: return (Self.steakHalfLength, Self.steakHalfWidth)
         case .meatball: return (Self.meatballRadius, Self.meatballRadius)
         case .hill: return (Self.hillHalfSpan, 0)
+        case .burner: return (Self.burnerRadius, Self.burnerRadius)
         }
     }
 
@@ -145,6 +152,8 @@ public enum RaceFeatures {
         case meatballs
         /// A bread loaf hill this high.
         case hill(Double)
+        /// Two stove burners, one in each lane a little apart, that flare up in turn.
+        case burners
     }
 
     /// What each classic circuit gets (by classic id), chosen to suit its setting.
@@ -189,6 +198,8 @@ public enum RaceFeatures {
     static let meatballLateral: Double = 36
     /// ...this far apart along the road.
     static let meatballGap: Double = 120
+    /// The second burner of a pair sits this far past the first, in the other lane.
+    static let burnerGap: Double = 130
     /// A steak in a jump's landing zone starts this far past the ramp's middle.
     static let steakAfterRamp: Double = 110
     /// Road kept clear of set pieces after the start line and before it.
@@ -236,6 +247,7 @@ public enum RaceFeatures {
             case .butter: (maxBend, before, after) = (1 / 350.0, 100, 140)
             case .steak: (maxBend, before, after) = (1 / 250.0, 90, 120)
             case .meatballs: (maxBend, before, after) = (1 / 220.0, 90, meatballGap + 80)
+            case .burners: (maxBend, before, after) = (1 / 250.0, 90, burnerGap + 90)
             case .hill: (maxBend, before, after) = (1 / 300.0, CourseFeature.hillHalfSpan, CourseFeature.hillHalfSpan)
             }
             var best: (d: Double, score: Double)?
@@ -281,6 +293,9 @@ public enum RaceFeatures {
             case .meatballs:
                 features.append(RaceFeature(.meatball, distance: d, lateral: side * meatballLateral))
                 features.append(RaceFeature(.meatball, distance: d + meatballGap, lateral: -side * meatballLateral))
+            case .burners:
+                features.append(RaceFeature(.burner, distance: d, lateral: side * laneLateral))
+                features.append(RaceFeature(.burner, distance: d + burnerGap, lateral: -side * laneLateral))
             case let .hill(height):
                 features.append(RaceFeature(.hill, distance: d, lateral: height))
                 hills.append(d)
@@ -334,5 +349,58 @@ public enum RaceFeatures {
             if samples.contains(where: { $0.distance(to: q) < reach }) { return false }
         }
         return true
+    }
+}
+
+// MARK: - Stove burners
+
+/// A stove burner's flame, worked out from the race clock alone, so the host and every phone agree on it without
+/// sending anything: off, then glowing orange for a second as a warning, then a column of flame. Burners on the
+/// right of the road (positive `lateral`) and on the left run half a cycle apart, and each is lit for under a third
+/// of its cycle, so there is always a clear lane past a pair.
+public enum RaceBurner {
+    public enum Phase: Equatable, Sendable { case off, warming, lit }
+
+    /// One full cycle, in host steps (5 s).
+    public static let cycleSteps = 150
+    /// The glow before the flame (1 s).
+    public static let warmSteps = 30
+    /// The flame (1.5 s).
+    public static let litSteps = 45
+    /// A kart is burnt when its middle comes this close to the burner's middle while it is lit.
+    public static let reach: Double = CourseFeature.burnerRadius + 6
+
+    /// Steps into its cycle a burner is at race step `step` (right-hand burners start half a cycle on).
+    static func cycleStep(_ f: CourseFeature, step: Int) -> Int {
+        let offset = f.lateral >= 0 ? cycleSteps / 2 : 0
+        return ((step + offset) % cycleSteps + cycleSteps) % cycleSteps
+    }
+
+    /// Where burner `f` is at race step `step`.
+    public static func phase(_ f: CourseFeature, step: Int) -> Phase {
+        guard f.kind == .burner else { return .off }
+        let t = cycleStep(f, step: step)
+        if t >= cycleSteps - litSteps { return .lit }
+        if t >= cycleSteps - litSteps - warmSteps { return .warming }
+        return .off
+    }
+
+    /// Where burner `f` is at `raceTime` seconds (as the public view gives it), and how far through that phase
+    /// (0 to 1) for drawing the glow building and the flame rising and dying.
+    public static func look(_ f: CourseFeature, raceTime: Double) -> (phase: Phase, through: Double) {
+        guard f.kind == .burner, raceTime.isFinite, raceTime > 0 else { return (.off, 0) }
+        let exact = raceTime / Racing.dt
+        let step = Int(exact.rounded(.down))
+        let frac = exact - Double(step)
+        let t = Double(cycleStep(f, step: step)) + frac
+        let litFrom = Double(cycleSteps - litSteps), warmFrom = litFrom - Double(warmSteps)
+        if t >= litFrom { return (.lit, min(1, (t - litFrom) / Double(litSteps))) }
+        if t >= warmFrom { return (.warming, (t - warmFrom) / Double(warmSteps)) }
+        return (.off, 0)
+    }
+
+    /// True when a kart centred at `p` is in burner `f`'s flame at race step `step`.
+    public static func burns(_ f: CourseFeature, at p: Vec2, step: Int) -> Bool {
+        phase(f, step: step) == .lit && f.center.distanceSquared(to: p) <= reach * reach
     }
 }

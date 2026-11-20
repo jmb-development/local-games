@@ -138,11 +138,55 @@ enum RaceSimulation {
                 let now = s.raceSteps
                 s.hits.removeAll { now - $0.step >= Racing.hitEventSteps }
             }
+            lift(&s, lapLength: course.track.length)
             drive(&s, course: course, effects: &effects)
             collide(&s, effects: &effects)
             RaceItems.step(&s, course: course, effects: &effects)
+            burn(&s, course: course, effects: &effects)
             countLaps(&s, track: course.track, effects: &effects)
             checkEnd(&s, effects: &effects)
+        }
+    }
+
+    /// Spins out any kart on the road in a lit burner's flame (`RaceBurner`): a Jelly Shield pops instead and a
+    /// Toaster Rocket shrugs it off, as for an item. A kart already spinning, flying over it or finished is left be.
+    static func burn(_ s: inout Racing.State, course: RaceCourse, effects: inout [GameEffect]) {
+        let burners = course.obstacles.filter { $0.kind == .burner }
+        guard !burners.isEmpty else { return }
+        for i in s.racers.indices {
+            let r = s.racers[i]
+            guard !r.hasLeft, r.finishTime == nil, r.kart.air == 0, r.kart.spin == 0 else { continue }
+            if burners.contains(where: { RaceBurner.burns($0, at: r.car.position, step: s.raceSteps) }) {
+                RaceItems.hit(i, in: &s, effects: &effects)
+            }
+        }
+    }
+
+    /// Sets each kart's slipstream and catch-up (`RaceKart.lift`) from where everyone is. Only while more than one
+    /// kart started the race; a finished kart, or one in the air or spinning, gets none.
+    static func lift(_ s: inout Racing.State, lapLength: Double) {
+        let racing = s.racers.indices.filter { !s.racers[$0].hasLeft && s.racers[$0].finishTime == nil }
+        guard s.startedWith > 1, racing.count > 1 || s.finishers > 0 else {
+            for i in s.racers.indices { s.racers[i].kart.lift = 0 }
+            return
+        }
+        let leader = s.racers.filter { !$0.hasLeft }.map(\.raceScore).max() ?? 0
+        for i in s.racers.indices {
+            let r = s.racers[i]
+            guard racing.contains(i), r.kart.air == 0, r.kart.spin == 0 else {
+                s.racers[i].kart.lift = 0
+                continue
+            }
+            var lift = RaceKart.catchUp(behind: (leader - r.raceScore) * lapLength)
+            for j in racing where j != i {
+                let o = s.racers[j]
+                if RaceKart.inSlipstream(me: r.car.position, heading: r.car.heading, other: o.car.position,
+                                         mySpeed: r.car.speed, otherSpeed: o.car.speed) {
+                    lift += RaceKart.slipstreamLift
+                    break
+                }
+            }
+            s.racers[i].kart.lift = min(lift, RaceKart.maxLift)
         }
     }
 
@@ -255,7 +299,7 @@ enum RaceSimulation {
         r.lapStart = crossTime
         r.lap += 1
         r.nextCheckpoint = 1
-        guard r.lap >= Racing.laps else {
+        guard r.lap >= s.laps else {
             effects.append(.haptic(.light, players: [r.id]))
             return
         }

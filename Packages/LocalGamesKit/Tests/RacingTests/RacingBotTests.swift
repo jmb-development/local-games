@@ -51,9 +51,11 @@ final class RacingBotTests: XCTestCase {
             let seed = Self.seed(forTrack: info.id)
             var row = info.name.padding(toLength: 17, withPad: " ", startingAt: 0)
             var totals: [Double] = []
+            var laps = 0.0
             for (k, skill) in Self.skillLadder.enumerated() {
                 let arena = BotArena<Racing>(skills: [skill], seed: seed)
                 XCTAssertEqual(arena.state.trackID, info.id)
+                laps = Double(arena.state.laps)
                 let result = try XCTUnwrap(arena.run(timeLimit: 400), "\(info.name) at \(skill)")
                 XCTAssertTrue(arena.rejections.isEmpty, "\(info.name) at \(skill): \(arena.rejections)")
                 let (best, total) = Self.times(arena, arena.ids[0])
@@ -66,8 +68,8 @@ final class RacingBotTests: XCTestCase {
             for k in 1..<totals.count {
                 XCTAssertLessThan(totals[k], totals[k - 1], "\(info.name): \(totals)")
             }
-            // Expert gets within reach of the line's theoretical pace (3 laps from a standing start).
-            XCTAssertLessThan(totals.last!, 3 * RaceLine.line(info.id).idealLapTime * 1.25, info.name)
+            // Expert gets within reach of the line's theoretical pace (every lap from a standing start).
+            XCTAssertLessThan(totals.last!, laps * RaceLine.line(info.id).idealLapTime * 1.25, info.name)
         }
         print("Racing bot solo times (s):\n" + table)
         print("Mean race time by skill: " + meanTotals.map { String(format: "%.2f", $0) }.joined(separator: ", "))
@@ -324,7 +326,7 @@ final class RacingBotSessionTests: XCTestCase {
         XCTAssertEqual(result.standings.count, 3)
         let bots = Set(host.bots.map(\.id))
         XCTAssertEqual(bots.count, 2)
-        // Both bots drive all 3 laps through the session path (an unfinished car's detail is "DNF — lap n of 3").
+        // Both bots drive every lap through the session path (an unfinished car's detail is "DNF — lap n of m").
         for standing in result.standings where bots.contains(standing.playerID) {
             XCTAssertFalse(standing.detail?.hasPrefix("DNF") ?? true, "\(standing)")
             XCTAssertNotEqual(standing.detail, "Left the race")
