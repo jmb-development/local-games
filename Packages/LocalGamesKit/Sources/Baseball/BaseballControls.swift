@@ -527,7 +527,7 @@ struct PitchingControls: View {
     var mirrored: Bool = false
 
     /// Board side: keeps the board, gauge and hint right of x = 470 pt and below y = 195 pt on a 667 x 375 phone,
-    /// clear of the zone, the pitcher and the batter in the pitching shot (see `SpoonBallFraming.pitching`).
+    /// clear of the zone, the pitcher and the batter in the pitcher's view (see `SpoonBallFraming.moundSide`).
     static let pad: CGFloat = 130
     /// The gauge's width and the timer's size (the hint row's height) at the default text size. The row grows
     /// with Dynamic Type up to `largestRow`: any taller and its top would cross into the pitching shot's zone and

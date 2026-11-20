@@ -161,8 +161,10 @@ final class BaseballFollowCameraTests: XCTestCase {
         var fielder: Vec2?
     }
 
-    /// Plays `play` on the phone of `me` (the fielder taps when the play has them tap), from the batting shot,
-    /// returning every frame from the first view until a little after the play ends.
+    /// Plays `play` on the phone of `me` (the fielder taps when the play has them tap), from the shot its first
+    /// view (at contact) wants: the plate-side shot the pitch was watched in, or on the pitcher's phone the raised
+    /// pitching shot their camera cuts round to at contact; returning every frame from the first view until a
+    /// little after the play ends.
     static func watch(_ play: HostPlay, as me: PlayerID, still: Bool = false) -> [Frame] {
         let client = BaseballClient(me: me)
         var pending = play.views
@@ -358,6 +360,9 @@ final class BaseballFollowCameraTests: XCTestCase {
             let reference = try tall(chased ? F.chase(at: chance.point) : F.field, chance.point)
             let at = "\(play.name) lag \(play.lag) \(me == play.fielder ? "fielder" : "watcher")"
             // Through the window: the fielder where they are drawn, against the reference shot at the glove spot.
+            // By the play clock, which the tap window runs on. (The drawn play is held at the glove until the call
+            // arrives, so on the drawn clock the catch is still on screen a little after the window has closed, at
+            // every lag: the camera has begun to ease out by then.)
             for g in watched where g.playTime >= chance.time - chance.window && g.playTime <= chance.time + chance.window {
                 let now = try tall(g.shot, g.fielder ?? chance.point)
                 leastTall = min(leastTall, now)

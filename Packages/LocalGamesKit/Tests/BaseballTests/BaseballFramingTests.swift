@@ -1028,65 +1028,48 @@ final class BaseballFramingTests: XCTestCase {
 
     // MARK: Which shot, and the move between shots
 
-    // MARK: The pitch shots (a pitch on its way)
+    // MARK: The pitch shots (the pitcher's view, and the plate side for everyone else)
 
-    /// The pitch is watched along its own line: the batting side low behind the plate, straight down the middle with
-    /// a long lens (33 to 35 degrees); the fielding side from behind the pitcher, off the throwing (first-base)
-    /// shoulder, looking in at the plate (inside the grammar's lens, 38 to 45). Both are low (under 20 degrees down,
-    /// like the batting shot exempt from the tabletop minimum), and both look at the zone.
+    /// The pitch is watched along its own line: everyone but the pitcher from behind the plate, straight down the
+    /// middle like the batting shot with a longer lens; the pitcher from behind and above the mound, a little out
+    /// past the throwing (first-base) shoulder, looking in at the plate, inside the grammar's lens (38 to 45). Both
+    /// are views along the pitch, under the grammar's 35 degree minimum like the batting shot, and both look at
+    /// the zone; only the pitcher's is mirrored.
     func testThePitchShotsLookAlongThePitch() throws {
         let plate = F.plateSide, mound = F.moundSide
         XCTAssertEqual(plate.eye.x, 0)
         XCTAssertEqual(plate.look.x, 0)
         XCTAssertGreaterThan(plate.eye.z, 0, "behind the plate")
-        XCTAssertGreaterThan(plate.eye.y, F.zoneY + F.zoneOuter, "a little above the zone's top")
-        XCTAssertTrue((33...35).contains(plate.fieldOfView))
+        XCTAssertLessThan(plate.fieldOfView, F.batting.fieldOfView, "a longer lens than the batting shot")
         XCTAssertLessThan(mound.eye.z, F.world(B.fielderHomes[0], height: 0).z, "behind the pitcher")
-        XCTAssertGreaterThan(mound.eye.x, Float(B.releaseWorld.x) - 1, "off the throwing shoulder")
+        XCTAssertGreaterThan(mound.eye.x, 0, "out on the throwing side")
+        XCTAssertLessThan(mound.eye.x, Float(B.releaseWorld.x), "but not out past the hand")
+        XCTAssertGreaterThan(mound.look.z, mound.eye.z, "looking in at the plate")
         XCTAssertTrue((38...45).contains(mound.fieldOfView))
         for shot in [plate, mound] {
-            XCTAssertGreaterThan(shot.elevation, 5)
-            XCTAssertLessThan(shot.elevation, 20)
+            XCTAssertGreaterThan(shot.elevation, 15)
+            XCTAssertLessThan(shot.elevation, 35)
         }
         XCTAssertEqual(F.ShotKind.plateSide.behindPlate, 1, "the batting side's extras, as in the batting shot")
         XCTAssertEqual(F.ShotKind.moundSide.behindPlate, 0)
+        XCTAssertTrue(F.ShotKind.moundSide.mirrored)
+        for kind in [F.ShotKind.field, .batting, .pitching, .plateSide, .infield, .chase(x: 0, y: 70)] {
+            XCTAssertFalse(kind.mirrored, "\(kind)")
+        }
     }
 
-    /// Every pitch the host can throw (each kind, thrown Perfect, Good and Hanging, to the zone's corners and out to
-    /// the scatter's limit), drawn from the wind-up in the hand, along its flight and on into the mitt, stays on
-    /// screen and clear of the HUD in both pitch shots, on the SE and on a wide phone: the batting side's HUD (the
-    /// turn strip, the aim pad, the call slot, the Swing disc) in theirs, and in the fielding side's the chrome,
-    /// the scoreboard and the bottom-left column (back as soon as the pitch is thrown; the pitch chips and pad are
-    /// only up while it is aimed, and the catch disc only once a ball is in play). The zone frame is wholly on screen and
-    /// clear of the same HUD, with the spoon ring anywhere the batter can aim it.
-    func testThePitchShotsKeepTheWholePitchOnScreenAndClearOfTheHUD() throws {
-        var pitches: [B.PitchRecord] = []
-        let edge = B.pitchLimit, corner = 1.3
-        for kind in B.PitchKind.allCases {
-            for grade in [B.PitchGrade.perfect, .good, .hanging] {
-                for (x, y) in [(corner, corner), (-corner, corner), (corner, -corner), (-corner, -corner), (0, 0),
-                               (edge, edge), (-edge, edge), (edge, -edge), (-edge, -edge)] {
-                    pitches.append(B.PitchRecord(number: 1, kind: kind, x: x, y: y, aimX: x, aimY: y, grade: grade))
-                }
-            }
-        }
-        var points: [(String, SIMD3<Float>)] = []
-        for pitch in pitches {
-            let end = pitch.plateTime + SpoonBallPitchPath.catchSeconds(pitch)
-            for k in 0...40 {
-                let t = end * Double(k) / 40
-                points.append(("\(pitch.kind) \(pitch.grade?.title ?? "-") \(pitch.x),\(pitch.y) at \(k)",
-                               SpoonBallPitchPath.drawn(pitch, at: t)))
-            }
-        }
+    /// Every pitch the host can throw (`everyPitch`), from the wind-up in the hand into the mitt, stays on screen
+    /// and clear of the batting HUD (which every phone but the pitcher's keeps through the pitch: the turn strip,
+    /// the aim pad, the call slot, the Swing disc) in the plate-side shot, on the SE and on a wide phone, with the
+    /// zone frame wholly on screen and the spoon ring anywhere the batter can aim it. (The pitcher's view:
+    /// `testThePitchersViewKeepsItsRequirements`.)
+    func testThePlateSideShotKeepsTheWholePitchClearOfTheBattingHUD() throws {
+        var points = everyPitch
         for (x, y) in [(-zoneEdge, zoneEdge), (zoneEdge, zoneEdge), (-zoneEdge, -zoneEdge), (zoneEdge, -zoneEdge)] {
             points.append(("zone corner \(x), \(y)", [x, F.zoneY + y, 0]))
         }
         for phone in phones {
             try check(F.plateSide, points + spoonRings(), on: phone, avoiding: phone.battingHUD)
-            try check(F.moundSide, points, on: phone,
-                      avoiding: [(phone.chrome, "chrome"), (phone.scoreboard, "scoreboard"),
-                                 (phone.callSlot, "bottom-left column")])
         }
     }
 
@@ -1104,44 +1087,204 @@ final class BaseballFramingTests: XCTestCase {
         return rings
     }
 
-    /// The zone stays a target in both pitch shots: on the batting side at least as big as in the batting shot
-    /// (the spoon ring and the closing ring are drawn on it), and the pitched ball at the plate at least as big;
-    /// on the fielding side as big as in the pitching shot's own requirement (68 pt or more inside), with the
-    /// pitcher (nearest the camera) beside it rather than over any of it, and the ball leaving the hand in the
-    /// open, to the side of the pitcher.
-    func testThePitchShotsKeepTheZoneATarget() throws {
-        func across(_ shot: F.Shot, _ size: SIMD2<Float>) throws -> Float {
-            let l = try XCTUnwrap(shot.project([-F.zoneScale, F.zoneY + F.zoneScale, 0], width: size.x, height: size.y))
-            let r = try XCTUnwrap(shot.project([F.zoneScale, F.zoneY + F.zoneScale, 0], width: size.x, height: size.y))
-            return simd_distance(l, r)
+    /// The batting shot's requirements on the pieces round the zone, for any shot the batting side watches a
+    /// pitch in (`batting`, `plateSide`), each as a problem found (none when the shot meets them all):
+    /// - the pitcher's feet above the cutter's top bar, their top well below the top row, clear of the HUD, with
+    ///   the second baseman and shortstop either side and the centre fielder above their head;
+    /// - the batter beside the plate, right of the aim pad, well left of the zone, wholly in frame, a supporting
+    ///   piece, clear of the HUD and of the catcher;
+    /// - the catcher wholly under the zone (the cap's middle well under it), cap and shoulders on screen, clear of
+    ///   the HUD;
+    /// - a low strike's last stretch (the final fifth of its flight) above the catcher's top;
+    /// - the oven mitt never over the zone's inner bottom edge, and at rest clear of the call slot and Swing disc.
+    private func battingSideProblems(_ shot: F.Shot, on phone: Screen) throws -> [String] {
+        let size = phone.size
+        var problems: [String] = []
+        func need(_ ok: Bool, _ what: @autoclosure () -> String) { if !ok { problems.append("\(what()) on \(size)") } }
+        let zone = try zoneBox(shot, on: size)
+        let mound = F.world(B.fielderHomes[0], height: moundTop)
+        let pitcher = try silhouette(shot, feet: mound, on: size)
+        for dx in [-F.figureRadius, 0, F.figureRadius] {
+            let foot = try XCTUnwrap(shot.project(mound + [dx, 0, 0], width: size.x, height: size.y))
+            need(CGFloat(foot.y) < zone.minY - 6, "the pitcher's feet (\(foot.y)) above the cutter's top (\(zone.minY))")
         }
-        func ballAtPlate(_ shot: F.Shot, _ size: SIMD2<Float>, behindPlate: Float) throws -> Float {
-            let (depth, _) = try XCTUnwrap(shot.depthAndPoint([0, F.zoneY, 0], width: size.x, height: size.y))
-            let focal = size.y / 2 / tan(shot.fieldOfView / 2 * .pi / 180)
-            return 2 * F.ballRadius * F.ballScale(distance: depth, behindPlate: behindPlate) * focal / depth
+        need(pitcher.minY > phone.layout.scoreboard.maxY + 40, "the pitcher's top well below the top row")
+        for (rect, what) in phone.battingHUD { need(!pitcher.intersects(rect), "the pitcher clear of the \(what)") }
+        for i in [3, 4] {
+            let other = try silhouette(shot, feet: F.world(B.fielderHomes[i], height: F.boardTop), on: size)
+            need(max(other.minX - pitcher.maxX, pitcher.minX - other.maxX) >= 15, "fielder \(i) beside the pitcher")
         }
-        let pitcher = F.world(B.fielderHomes[0], height: moundTop)
+        let centre = try XCTUnwrap(shot.project(F.world(B.fielderHomes[7], height: F.placematTop), width: size.x, height: size.y))
+        need(CGFloat(centre.y) < pitcher.minY - 15, "the centre fielder above the pitcher's head")
+        let batter = try silhouette(shot, feet: F.batterSpot, on: size)
+        for shuffle in [Float(-0.2), 0, 0.2] {
+            let b = try silhouette(shot, feet: F.batterSpot + [shuffle, 0, 0], on: size)
+            need(b.maxX < zone.minX - 30, "the batter well left of the zone")
+            need(b.minX > phone.layout.aimPad.maxX + 8, "the batter right of the aim pad")
+            need(b.minY > 50 && Float(b.maxY) < phone.safeBottom - 2, "the batter wholly in frame")
+            need(b.width * b.height < 0.9 * zone.width * zone.height, "the batter a supporting piece")
+            for (rect, what) in phone.battingHUD { need(!b.intersects(rect), "the batter clear of the \(what)") }
+        }
+        let catcher = try silhouette(shot, feet: F.catcherSpot, height: F.catcherHeight, on: size)
+        need(catcher.minY > zone.maxY + 6, "all of the catcher (top \(catcher.minY)) under the zone (\(zone.maxY))")
+        let cap = try XCTUnwrap(shot.project(F.catcherSpot + [0, F.catcherHeight, 0], width: size.x, height: size.y))
+        need(CGFloat(cap.y) > zone.maxY + 15, "the catcher's cap well under the zone")
+        need(cap.y < phone.safeBottom - 30, "the catcher's cap well on screen")
+        need(!catcher.intersects(batter), "the catcher clear of the batter")
+        for (rect, what) in phone.battingHUD { need(!catcher.intersects(rect), "the catcher clear of the \(what)") }
+        for dx in [Float(-1.9), 1.9] {
+            let shoulder = try XCTUnwrap(shot.project([dx, 2.6, F.catcherSpot.z], width: size.x, height: size.y))
+            need(shoulder.y < phone.safeBottom, "the catcher's shoulders on screen")
+        }
+        let edge = 1 + B.ballRadius
+        for (x, y) in [(-edge, -edge), (0, -edge), (edge, -edge)] {
+            let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: x, y: y, aimX: x, aimY: y)
+            for k in 8...10 {
+                let p = SpoonBallPitchPath.drawn(pitch, at: B.windup + pitch.flight * Double(k) / 10)
+                let s = try XCTUnwrap(shot.project(p, width: size.x, height: size.y))
+                need(CGFloat(s.y) < catcher.minY, "a low strike at \(x) (\(k)) above the catcher's top")
+            }
+        }
+        let bottom = try XCTUnwrap(shot.project([0, F.zoneY - F.zoneScale, 0], width: size.x, height: size.y)).y
+        var spots: [SIMD3<Float>] = [F.mittRest]
+        for x in stride(from: Float(-2.6), through: 2.6, by: 0.65) { spots.append(F.mittCatch(x)) }
+        for spot in spots {
+            for dx in [-F.mittHalf.x, 0, F.mittHalf.x] {
+                let top = try XCTUnwrap(shot.project(spot + [dx, F.mittHalf.y, 0], width: size.x, height: size.y))
+                need(top.y > bottom, "the mitt at \(spot) under the zone")
+            }
+        }
+        for (dx, dy) in [(-F.mittHalf.x, F.mittHalf.y), (F.mittHalf.x, F.mittHalf.y), (F.mittHalf.x, -F.mittHalf.y)] {
+            let p = try XCTUnwrap(shot.project(F.mittRest + [dx, dy, 0], width: size.x, height: size.y))
+            let point = CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
+            need(!phone.layout.callSlot.contains(point) && !phone.layout.swingDisc.contains(point), "the mitt at rest clear of the controls")
+        }
+        return problems
+    }
+
+    /// The plate-side shot keeps every requirement the batting shot has on the pieces round the zone
+    /// (`battingSideProblems`, which the batting shot itself still meets), and the batting shot's own requirements
+    /// on the zone and the ball: 120 pt or more wide inside at the top and 110 tall, and the pitched ball 18 to 26 pt
+    /// at the plate (big enough to time, small enough that its crossing point reads).
+    func testThePlateSideShotKeepsTheBattingShotsRequirements() throws {
         for phone in phones {
             let size = phone.size
-            XCTAssertGreaterThanOrEqual(try across(F.plateSide, size), try across(F.batting, size), "on \(size)")
-            XCTAssertGreaterThanOrEqual(try ballAtPlate(F.plateSide, size, behindPlate: 1),
-                                        try ballAtPlate(F.batting, size, behindPlate: 1), "on \(size)")
-            XCTAssertGreaterThanOrEqual(try across(F.moundSide, size), 68, "on \(size)")
-            let zone = try zoneBox(F.moundSide, on: size)
-            let body = try silhouette(F.moundSide, feet: pitcher, on: size)
-            XCTAssertFalse(body.intersects(zone), "the pitcher clear of the zone on \(size): \(body), \(zone)")
-            let hand = try XCTUnwrap(F.moundSide.project(F.handSpot, width: size.x, height: size.y))
-            XCTAssertFalse(body.insetBy(dx: -8, dy: -8).contains(CGPoint(x: CGFloat(hand.x), y: CGFloat(hand.y))),
-                           "the ball in the open beside the pitcher on \(size): \(hand), \(body)")
+            XCTAssertEqual(try battingSideProblems(F.batting, on: phone), [])
+            XCTAssertEqual(try battingSideProblems(F.plateSide, on: phone), [])
+            let l = try XCTUnwrap(F.plateSide.project([-F.zoneScale, F.zoneY + F.zoneScale, 0], width: size.x, height: size.y))
+            let r = try XCTUnwrap(F.plateSide.project([F.zoneScale, F.zoneY + F.zoneScale, 0], width: size.x, height: size.y))
+            XCTAssertGreaterThanOrEqual(r.x - l.x, 120, "wide on \(size)")
+            XCTAssertGreaterThanOrEqual(try zoneBox(F.plateSide, on: size).height, 110, "tall on \(size)")
+            let (depth, _) = try XCTUnwrap(F.plateSide.depthAndPoint([0, F.zoneY, 0], width: size.x, height: size.y))
+            let focal = size.y / 2 / tan(F.plateSide.fieldOfView / 2 * .pi / 180)
+            let ball = 2 * F.ballRadius * F.ballScale(distance: depth, behindPlate: 1) * focal / depth
+            XCTAssertGreaterThan(ball, 18, "on \(size)")
+            XCTAssertLessThan(ball, 26, "on \(size)")
         }
     }
 
-    /// The wind-up is the camera's way in. The batting side's camera glides from the batting shot into its pitch
-    /// shot and is all but there when the ball leaves the hand (within 12 pt on the SE for the hand and the plate,
-    /// within 3 pt a fifth of a second later), with every pitch on screen in the moving camera from the wind-up
-    /// into the mitt. The fielding side's pitch shot looks the other way across the table, so its camera cuts
-    /// there (from the pitcher's aiming shot, or a fielder's batting shot) and back, rather than swinging over the
-    /// plate; between every other pair of shots it glides, as before.
+    /// Every pitch the host can throw (each kind, thrown Perfect, Good and Hanging, to the zone's corners, the
+    /// middle and out to the scatter's limit), drawn from the wind-up in the hand along its flight into the mitt.
+    private var everyPitch: [(String, SIMD3<Float>)] {
+        let edge = B.pitchLimit, corner = 1.3
+        var points: [(String, SIMD3<Float>)] = []
+        for kind in B.PitchKind.allCases {
+            for grade in [B.PitchGrade.perfect, .good, .hanging] {
+                for (x, y) in [(corner, corner), (-corner, corner), (corner, -corner), (-corner, -corner), (0, 0),
+                               (edge, edge), (-edge, edge), (edge, -edge), (-edge, -edge)] {
+                    let pitch = B.PitchRecord(number: 1, kind: kind, x: x, y: y, aimX: x, aimY: y, grade: grade)
+                    let end = pitch.plateTime + SpoonBallPitchPath.catchSeconds(pitch)
+                    for k in 0...40 {
+                        points.append(("\(kind) \(grade.title) \(x),\(y) at \(k)",
+                                       SpoonBallPitchPath.drawn(pitch, at: end * Double(k) / 40)))
+                    }
+                }
+            }
+        }
+        return points
+    }
+
+    /// The pitcher's own view through aiming and the pitch (`moundSide`), each requirement as a problem found:
+    /// - while aiming (the pitch chips bottom-left and the pad and gauge bottom-right, the now-batting card in the
+    ///   top-left corner at first, the column stepped aside): the ball in the hand, the zone frame, the pitcher
+    ///   and the batter on screen and clear of all of them;
+    /// - once thrown (the chips and pad gone, the bottom-left column back): every pitch, from the hand into the
+    ///   mitt, on screen and clear of the chrome, the scoreboard and the column;
+    /// - the zone at least 68 pt wide inside (as in the pitching shot it replaces), the pitcher (nearest the camera)
+    ///   beside it rather than over any of it, the ball leaving the hand in the open beside the pitcher;
+    /// - nothing past the table: the top edge of the picture, corner to corner, meets the counter short of its
+    ///   near edge behind home (`counterNearZ`), so there is no sky or table edge behind the plate.
+    private func pitcherViewProblems(_ shot: F.Shot, on phone: Screen, pitches: [(String, SIMD3<Float>)]) throws -> [String] {
+        let size = phone.size
+        var problems: [String] = []
+        func need(_ ok: Bool, _ what: @autoclosure () -> String) { if !ok { problems.append("\(what()) on \(size)") } }
+        func onScreen(_ s: SIMD2<Float>) -> Bool {
+            s.x > phone.inset + 16 && s.x < size.x - phone.inset - 16 && s.y > 16 && s.y < phone.notesTop
+        }
+        func inside(_ s: SIMD2<Float>, _ rects: [(CGRect, String)]) -> String? {
+            rects.first { $0.0.contains(CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))) }?.1
+        }
+        let card = SpoonBallMomentLayout.nowBatting(in: phone.layout, place: .pitcherCorner)
+        let aiming: [(CGRect, String)] = [(phone.chrome, "chrome"), (phone.scoreboard, "scoreboard"), (phone.chips, "chips"),
+                                          (phone.pad, "pad"), (card.insetBy(dx: -4, dy: -4), "now-batting card")]
+        let thrown: [(CGRect, String)] = [(phone.chrome, "chrome"), (phone.scoreboard, "scoreboard"),
+                                          (phone.callSlot, "bottom-left column")]
+        for (name, p) in pitches {
+            guard let s = shot.project(p, width: size.x, height: size.y) else { problems.append("\(name) behind the camera"); continue }
+            need(onScreen(s), "\(name) on screen at \(s)")
+            if let what = inside(s, thrown) { problems.append("\(name) under the \(what) at \(s) on \(size)") }
+        }
+        let hand = try XCTUnwrap(shot.project(F.handSpot, width: size.x, height: size.y))
+        need(onScreen(hand) && inside(hand, aiming) == nil, "the ball in the hand clear while aiming at \(hand)")
+        let zone = try zoneBox(shot, on: size)
+        for corner in [CGPoint(x: zone.minX, y: zone.minY), CGPoint(x: zone.maxX, y: zone.minY),
+                       CGPoint(x: zone.minX, y: zone.maxY), CGPoint(x: zone.maxX, y: zone.maxY)] {
+            let c = SIMD2<Float>(Float(corner.x), Float(corner.y))
+            need(onScreen(c) && inside(c, aiming + thrown) == nil, "the zone's corner \(c) clear")
+        }
+        let l = try XCTUnwrap(shot.project([-F.zoneScale, F.zoneY + F.zoneScale, 0], width: size.x, height: size.y))
+        let r = try XCTUnwrap(shot.project([F.zoneScale, F.zoneY + F.zoneScale, 0], width: size.x, height: size.y))
+        need(simd_distance(l, r) >= 68, "the zone 68 pt wide inside (\(simd_distance(l, r)))")
+        let pitcher = try silhouette(shot, feet: F.world(B.fielderHomes[0], height: moundTop), on: size)
+        need(!pitcher.intersects(zone), "the pitcher \(pitcher) clear of the zone \(zone)")
+        need(!pitcher.insetBy(dx: -8, dy: -8).contains(CGPoint(x: CGFloat(hand.x), y: CGFloat(hand.y))),
+             "the ball in the open beside the pitcher")
+        let batter = try silhouette(shot, feet: F.batterSpot, on: size)
+        for (box, what) in [(pitcher, "pitcher"), (batter, "batter")] {
+            need(box.minX > CGFloat(phone.inset) && box.maxX < CGFloat(size.x - phone.inset) && box.minY > 4
+                 && Float(box.maxY) < phone.notesTop, "the \(what) wholly on screen \(box)")
+            for (rect, name) in aiming + thrown { need(!box.intersects(rect), "the \(what) \(box) clear of the \(name)") }
+        }
+        // The picture's top edge, corner to corner, meets the counter (y = 0) short of its near edge.
+        let forward = simd_normalize(shot.look - shot.eye)
+        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+        let up = simd_cross(right, forward)
+        let tanV = tan(shot.fieldOfView / 2 * .pi / 180), tanH = tanV * size.x / size.y
+        for sx in [Float(-1), 0, 1] {
+            let ray = forward + right * (sx * tanH) + up * tanV
+            let t = ray.y < 0 ? -shot.eye.y / ray.y : .infinity
+            let hit = shot.eye + ray * t
+            need(t.isFinite && hit.z < F.counterNearZ && abs(hit.x) < F.counterHalfWidth,
+                 "the top edge (\(sx)) meets the counter short of its edge (at \(hit))")
+        }
+        return problems
+    }
+
+    /// The pitcher's own view meets its requirements (`pitcherViewProblems`) on the SE and on a wide phone.
+    func testThePitchersViewKeepsItsRequirements() throws {
+        let pitches = everyPitch
+        for phone in phones {
+            XCTAssertEqual(try pitcherViewProblems(F.moundSide, on: phone, pitches: pitches), [])
+        }
+    }
+
+    /// The wind-up is the batting side's camera's way in: it glides from the batting shot into the plate-side
+    /// shot and is all but there when the ball leaves the hand (within 12 pt on the SE for the hand and the
+    /// plate, within 3 pt a fifth of a second later), with every pitch on screen in the moving camera from the
+    /// wind-up into the mitt. The pitcher's camera is already in its view from aiming. That view looks the other
+    /// way across the table from every other shot, so the camera cuts out of it (at contact) and into it (when the
+    /// next batter comes up after a ball in play) rather than swinging over the plate; between every other pair
+    /// of shots it glides, as before.
     func testTheCameraIsInThePitchShotByTheRelease() throws {
         let size: SIMD2<Float> = [667, 375]
         let pitches = B.PitchKind.allCases.flatMap { kind in
@@ -1149,27 +1292,29 @@ final class BaseballFramingTests: XCTestCase {
                 B.PitchRecord(number: 1, kind: kind, x: x, y: y, aimX: x, aimY: y, grade: .perfect)
             }
         }
-        for (from, to) in [(F.ShotKind.batting, F.ShotKind.plateSide), (.batting, .moundSide), (.pitching, .moundSide)] {
-            var camera = SpoonBallCamera(from)
-            let release = Int(B.windup * 60)
-            for frame in 1...(release + 72) {
-                camera.follow(to, dt: 1.0 / 60)
-                if to == .moundSide { XCTAssertEqual(camera.shot, to.shot, "\(from) to \(to): cut, frame \(frame)") }
-                let t = Double(frame) / 60
-                for pitch in pitches where t <= pitch.plateTime + SpoonBallPitchPath.catchSeconds(pitch) {
-                    let s = try XCTUnwrap(camera.shot.project(SpoonBallPitchPath.drawn(pitch, at: t), width: size.x, height: size.y))
-                    XCTAssertTrue(s.x > 0 && s.x < size.x && s.y > 0 && s.y < size.y,
-                                  "\(from) to \(to): \(pitch.kind) \(pitch.x),\(pitch.y) at \(s), frame \(frame)")
-                }
-                guard frame == release || frame == release + 12 else { continue }
-                for point in [F.handSpot, SIMD3<Float>(0, F.zoneY, 0)] {
-                    let seen = try XCTUnwrap(camera.shot.project(point, width: size.x, height: size.y))
-                    let settled = try XCTUnwrap(to.shot.project(point, width: size.x, height: size.y))
-                    XCTAssertLessThan(simd_distance(seen, settled), frame == release ? 12 : 3,
-                                      "\(from) to \(to): \(point) at \(seen), not \(settled), frame \(frame)")
-                }
+        var camera = SpoonBallCamera(.batting)
+        let release = Int(B.windup * 60)
+        for frame in 1...(release + 72) {
+            camera.follow(.plateSide, dt: 1.0 / 60)
+            let t = Double(frame) / 60
+            for pitch in pitches where t <= pitch.plateTime + SpoonBallPitchPath.catchSeconds(pitch) {
+                let s = try XCTUnwrap(camera.shot.project(SpoonBallPitchPath.drawn(pitch, at: t), width: size.x, height: size.y))
+                XCTAssertTrue(s.x > 0 && s.x < size.x && s.y > 0 && s.y < size.y,
+                              "\(pitch.kind) \(pitch.x),\(pitch.y) at \(s), frame \(frame)")
+            }
+            guard frame == release || frame == release + 12 else { continue }
+            for point in [F.handSpot, SIMD3<Float>(0, F.zoneY, 0)] {
+                let seen = try XCTUnwrap(camera.shot.project(point, width: size.x, height: size.y))
+                let settled = try XCTUnwrap(F.plateSide.project(point, width: size.x, height: size.y))
+                XCTAssertLessThan(simd_distance(seen, settled), frame == release ? 12 : 3,
+                                  "\(point) at \(seen), not \(settled), frame \(frame)")
             }
         }
+        var pitcher = SpoonBallCamera(.moundSide)
+        pitcher.follow(.pitching, dt: 1.0 / 60)
+        XCTAssertEqual(pitcher.shot, F.pitching, "cut out at contact")
+        pitcher.follow(.moundSide, dt: 1.0 / 60)
+        XCTAssertEqual(pitcher.shot, F.moundSide, "and cut back in")
         let others: [F.Shot] = [F.field, F.batting, F.pitching, F.plateSide, F.infield,
                                 F.chase(at: B.fielderHomes[6]), F.chase(at: B.fielderHomes[8])]
         for a in others {
@@ -1203,14 +1348,18 @@ final class BaseballFramingTests: XCTestCase {
         batter.receive(sim.publicView(), at: 0)
         pitcher.receive(sim.publicView(), at: 0)
         XCTAssertEqual(F.shotKind(for: batter, at: 0), .batting)
-        XCTAssertEqual(F.shotKind(for: pitcher, at: 0), .pitching)
+        XCTAssertEqual(F.shotKind(for: pitcher, at: 0), .moundSide, "the pitcher aims from behind the mound")
+        XCTAssertTrue(F.isMirrored(for: pitcher, at: 0))
+        XCTAssertFalse(F.isMirrored(for: batter, at: 0))
 
         try sim.send(.pitch(B.Aim(kind: .swirl, x: 0, y: 0, accuracy: 1)), as: sim[1])
         batter.receive(sim.publicView(), at: 1)
         pitcher.receive(sim.publicView(), at: 1)
         let pitch = try XCTUnwrap(sim.state.pitch)
         XCTAssertEqual(F.shotKind(for: batter, at: 1.5), .plateSide, "the batting side watches the pitch come from low behind the plate")
-        XCTAssertEqual(F.shotKind(for: pitcher, at: 1.5), .moundSide, "the pitcher watches it go from over their shoulder")
+        XCTAssertEqual(F.shotKind(for: pitcher, at: 1.5), .moundSide, "the pitcher watches it go from behind the mound")
+        XCTAssertTrue(F.isMirrored(for: pitcher, at: 1.5))
+        XCTAssertFalse(F.isMirrored(for: batter, at: 1.5))
 
         // My own contact: the batting shot holds a moment for the burst, then follows the ball out.
         let at = try 1 + XCTUnwrap(hitSwing).time
@@ -1229,6 +1378,31 @@ final class BaseballFramingTests: XCTestCase {
         XCTAssertEqual(F.shotKind(for: pitcher, at: 5 + F.contactHold + 0.01), .field)
         batter.receive(play, at: 5)
         XCTAssertEqual(F.shotKind(for: batter, at: 5.5), .field)
+    }
+
+    /// A fielder who isn't pitching watches from behind the plate like the batter: the batting shot (and the
+    /// batting HUD) while the pitch is aimed, the plate-side shot once it is thrown, never mirrored; only the
+    /// pitcher's own phone looks in from behind the mound.
+    func testOnlyThePitcherLooksInFromTheMound() throws {
+        var sim = GameSimulator<B>(playerCount: 4, seed: 3)
+        let view = sim.publicView()
+        let pitcherID = try XCTUnwrap(view.pitcher)
+        let fielderID = try XCTUnwrap(sim.ids.first { view.isFielding($0) && $0 != pitcherID })
+        let fielder = BaseballClient(me: fielderID), pitcher = BaseballClient(me: pitcherID)
+        fielder.receive(view, at: 0)
+        pitcher.receive(view, at: 0)
+        XCTAssertEqual(F.shotKind(for: fielder, at: 0.1), .batting)
+        XCTAssertTrue(F.showsBattingHUD(view, me: fielderID))
+        XCTAssertEqual(F.shotKind(for: pitcher, at: 0.1), .moundSide)
+        try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: 0, accuracy: 1)), as: pitcherID)
+        let thrown = sim.publicView()
+        fielder.receive(thrown, at: 1)
+        pitcher.receive(thrown, at: 1)
+        XCTAssertEqual(F.shotKind(for: fielder, at: 1.5), .plateSide)
+        XCTAssertTrue(F.showsBattingHUD(thrown, me: fielderID), "so the plate-side shot keeps clear of the batting HUD")
+        XCTAssertFalse(F.isMirrored(for: fielder, at: 1.5))
+        XCTAssertEqual(F.shotKind(for: pitcher, at: 1.5), .moundSide)
+        XCTAssertTrue(F.isMirrored(for: pitcher, at: 1.5))
     }
 
     func testABallCallKeepsTheCloseShot() throws {
