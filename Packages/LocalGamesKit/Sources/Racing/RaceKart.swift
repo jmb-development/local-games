@@ -111,18 +111,18 @@ public enum RaceKart {
 
     /// Top speed and acceleration while boosting.
     public static let boostSpeed: Double = 300
-    public static let boostAcceleration: Double = 420
+    public static let boostAcceleration: Double = 560
     /// Top speed and acceleration of the Toaster Rocket.
-    public static let rocketSpeed: Double = 340
-    public static let rocketAcceleration: Double = 650
+    public static let rocketSpeed: Double = 370
+    public static let rocketAcceleration: Double = 800
     /// The fastest any kart can ever go (the rocket).
     public static var topSpeed: Double { rocketSpeed }
     /// Boost from driving over a boost pad.
     public static let padBoostSteps = 24
-    /// Boost from a Pepper Puff.
-    public static let pepperBoostSteps = 45
+    /// Boost from a Pepper Puff (2.2 s).
+    public static let pepperBoostSteps = 66
     /// Toaster Rocket length.
-    public static let rocketSteps = 75
+    public static let rocketSteps = 90
     /// Rocket start: a kart holding the brake at "GO" has this many steps to let go of it...
     public static let launchWindowSteps = 12
     /// ...and gets this much boost if it does.
@@ -181,8 +181,8 @@ public enum RaceKart {
 
     // MARK: Hits and bumps
 
-    /// Spin-out length after an item hit (0.8 s).
-    public static let spinSteps = 24
+    /// Spin-out length after an item hit (1 s).
+    public static let spinSteps = 30
     /// A spinning kart slows down to this speed (it does not stop dead)...
     public static let spinFloorSpeed: Double = 60
     /// ...at this rate (units/s²).
@@ -190,8 +190,8 @@ public enum RaceKart {
     /// How far the nose swings either way during a spin-out (radians; the views add a full twirl on top).
     public static let spinWobble: Double = 0.45
     /// Syrup: top speed is cut to this fraction for `stickySteps`.
-    public static let stickySpeedFactor: Double = 0.55
-    public static let stickySteps = 45
+    public static let stickySpeedFactor: Double = 0.5
+    public static let stickySteps = 60
     /// Bump wobble length and swing.
     public static let wobbleSteps = 10
     public static let bumpWobble: Double = 0.14
@@ -241,11 +241,11 @@ public enum RaceItem: Int, Codable, CaseIterable, Sendable, Hashable {
     case pepperPuff = 1
     /// A wobbly jelly bubble: blocks the next hit for a while and makes the kart heavier in bumps.
     case jellyShield = 2
-    /// A marble dropped behind: the next kart to roll over it spins out.
+    /// Three marbles dropped behind in a fan: the next kart to roll over one spins out.
     case marbleDrop = 3
     /// A cork popped forward along the road: it curves toward the next kart ahead and spins it out.
     case corkShot = 4
-    /// A cloud of syrup that rains on the race leader and slows them right down.
+    /// A cloud of syrup that rains on the race leader (and anyone right beside them) and slows them right down.
     case syrupStorm = 5
     /// Pop up out of the toaster: a long, extra-fast boost nothing can stop. Mostly for karts at the back.
     case toasterRocket = 6
@@ -276,11 +276,11 @@ public enum RaceItem: Int, Codable, CaseIterable, Sendable, Hashable {
     /// What it does, in a few words (HUD and rules).
     public var blurb: String {
         switch self {
-        case .pepperPuff: return "Quick burst of speed"
+        case .pepperPuff: return "Big burst of speed"
         case .jellyShield: return "Blocks the next hit"
-        case .marbleDrop: return "Drops a marble behind you"
+        case .marbleDrop: return "Drops three marbles behind you"
         case .corkShot: return "Fires at the kart ahead"
-        case .syrupStorm: return "Slows down the leader"
+        case .syrupStorm: return "Rains syrup on the leader and anyone close"
         case .toasterRocket: return "Huge unstoppable boost"
         }
     }
