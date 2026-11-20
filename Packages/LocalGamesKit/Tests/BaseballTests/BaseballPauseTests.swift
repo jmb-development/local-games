@@ -53,8 +53,8 @@ final class BaseballPauseTests: XCTestCase {
         batter.beginCharge(at: 1)
         XCTAssertNotNil(batter.chargeStart, "the batter loads during the aim")
 
-        pitcher.releaseHeldInputs()
-        batter.releaseHeldInputs()
+        pitcher.releaseHeldInputs(at: 1.2)
+        batter.releaseHeldInputs(at: 1.2)
         XCTAssertNil(pitcher.windStart)
         XCTAssertNil(pitcher.throwPitch(at: 1.5), "no pitch from a wind-up let go by the pause")
         XCTAssertNil(pitcher.throwIfBoiledOver(at: 10), "and it can't boil over")

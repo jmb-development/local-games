@@ -993,13 +993,22 @@ struct ChaseBlend {
 // (`SystemClock(timeline:)`), which stands still while paused.
 
 extension BaseballClient {
-    /// The match paused (someone's phone dropped, or the host's app went away): whatever a thumb was holding is
-    /// let go without sending anything, since the host takes no input meanwhile. A loaded swing and a wind-up are
-    /// dropped; a fielder being steered runs on by itself. Touches are ignored until play resumes (the controls
-    /// check `SystemClock.isPaused`), so nothing is swung, thrown or caught on this screen that never counts.
-    public func releaseHeldInputs() {
+    /// The match paused (someone's phone dropped, or the host's app went away) at game time `now` (which stands
+    /// still until play resumes): whatever a thumb was holding is let go, with nothing sent meanwhile, since the
+    /// host takes no input. A loaded swing and a wind-up are dropped. A fielder being steered gets its lift as of
+    /// the pause, queued and sent by `chaseTick` once play resumes (the view's loop doesn't call it while paused),
+    /// so the host stops steering to the last target and the fielder runs on by itself. Inside the catch band a
+    /// lift would be a try, so there nothing is queued. Touches are ignored until play resumes (the controls check
+    /// `SystemClock.isPaused`), so nothing is swung, thrown or caught on this screen that never counts.
+    ///
+    /// An action already on its way when the pause began may still reach the host before it holds; that is
+    /// inherent and left alone.
+    public func releaseHeldInputs(at now: Double) {
         chargeStart = nil
         windStart = nil
+        if chaseHeld, steersChance, view?.chance != nil, !chaseBandIsOpen(at: now) {
+            queuedMark = (target: nil, time: playTime(at: now))
+        }
         chaseHeld = false
         chaseTouch = nil
     }

@@ -82,10 +82,10 @@ struct SpoonBallView: View {
             client.receive(context.publicView, at: clock.now())
             client.resetAimIfNeeded()
         }
-        // Paused (someone's phone dropped): let go of what a thumb holds without sending it (the host takes no
-        // input meanwhile); every control below ignores touches until play resumes.
+        // Paused (someone's phone dropped): let go of what a thumb holds, sending nothing meanwhile (the host takes no
+        // input; a steered fielder's lift goes out on resume); every control below ignores touches until then.
         .onChange(of: context.isPaused) { _, paused in
-            if paused { client.releaseHeldInputs() }
+            if paused { client.releaseHeldInputs(at: clock.now()) }
         }
         .task {
             // A pitch I let go by: tell the host as soon as it has passed on my screen. A wind-up held to the top
