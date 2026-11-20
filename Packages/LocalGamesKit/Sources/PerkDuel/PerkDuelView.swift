@@ -321,7 +321,7 @@ struct PerkDuelView: View {
             thumbs.moveRolled = thumbs.moveTaps.touchDown(at: now)
             // The roll goes once the thumb picks a way (or after a moment): see `pushInput`.
             if thumbs.moveRolled { thumbs.rollPendingSince = now }
-            thumbs.flicks = DuelMoveFlicks(downAt: first.downAt, at: first.start)
+            thumbs.flicks = DuelMoveFlicks(downAt: first.downAt, at: first.start, after: thumbs.flicks)
         }
         thumbs.move = touch.map { DuelStick.move(origin: $0.origin, touch: $0.location) } ?? .zero
         if let old, touch == nil {

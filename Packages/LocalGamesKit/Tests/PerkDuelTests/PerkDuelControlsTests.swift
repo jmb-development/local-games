@@ -153,17 +153,17 @@ final class PerkDuelControlsTests: XCTestCase {
         thumb.go(to: at(40, 0), over: 0.12)
         thumb.rest(0.4)
         XCTAssertEqual(thumb.jumps, 0)
-        thumb.go(to: at(46, -18), over: 0.06)
-        XCTAssertEqual(thumb.jumps, 1, "18 pt up in 0.06 s, 18 degrees off vertical")
+        thumb.go(to: at(46, -20), over: 0.06)
+        XCTAssertEqual(thumb.jumps, 1, "20 pt up in 0.06 s, 17 degrees off vertical")
         XCTAssertEqual(thumb.flicks.steepHeld, false, "the stick itself is not pushed up steeply")
         XCTAssertTrue(thumb.held)
         thumb.rest(0.15)
         XCTAssertTrue(thumb.held, "held for full height")
         thumb.rest(0.6)
         XCTAssertTrue(thumb.held, "held while the thumb stays up (glide)")
-        thumb.go(to: at(46, -12), over: 0.05)
+        thumb.go(to: at(46, -14), over: 0.05)
         XCTAssertTrue(thumb.held, "6 pt back down is not yet a release")
-        thumb.go(to: at(46, -8), over: 0.05)
+        thumb.go(to: at(46, -10), over: 0.05)
         XCTAssertFalse(thumb.held, "10 pt back down lets go")
         XCTAssertEqual(thumb.jumps, 1)
     }
@@ -210,9 +210,10 @@ final class PerkDuelControlsTests: XCTestCase {
         }
         XCTAssertEqual(flick(degreesFromUp: 0), 1)
         XCTAssertEqual(flick(degreesFromUp: 45), 1)
-        XCTAssertEqual(flick(degreesFromUp: 58), 1)
-        XCTAssertEqual(flick(degreesFromUp: 62), 0, "too flat: a run with the thumb a little raised")
-        XCTAssertEqual(flick(degreesFromUp: 0, rise: 14), 0, "too small")
+        XCTAssertEqual(flick(degreesFromUp: 48), 1)
+        XCTAssertEqual(flick(degreesFromUp: 55), 0, "too flat: a run start a little above level")
+        XCTAssertEqual(flick(degreesFromUp: 62), 0)
+        XCTAssertEqual(flick(degreesFromUp: 0, rise: 16), 0, "too small")
     }
 
     func testRunningWithARaisedThumbNeverJumps() {
@@ -275,7 +276,7 @@ final class PerkDuelControlsTests: XCTestCase {
         for way in [1.0, -1.0] {
             var thumb = Thumb(o)
             thumb.rest(0.2)
-            thumb.go(to: at(30 * way, 4), over: 0.06)
+            thumb.go(to: at(30 * way, 4), over: 0.05)
             XCTAssertEqual(thumb.dashes, [Int(way)], "way \(way)")
             XCTAssertEqual(thumb.jumps, 0)
             thumb.go(to: at(56 * way, 4), over: 0.05)
@@ -324,15 +325,71 @@ final class PerkDuelControlsTests: XCTestCase {
     }
 
     func testADiagonalFlickIsOneOrTheOther() {
-        // 40 degrees above level: a jump; 25 degrees: a dash; never both.
-        for (deg, jumps, dashes) in [(40.0, 1, 0), (25.0, 0, 1), (50.0, 1, 0)] {
+        // 45 degrees above level: a jump; 25 degrees: a dash; never both.
+        for (deg, jumps, dashes) in [(45.0, 1, 0), (25.0, 0, 1), (55.0, 1, 0)] {
             var thumb = Thumb(o)
             thumb.rest(0.3)
             let r = deg * .pi / 180
-            thumb.go(to: at(36 * cos(r), -36 * sin(r)), over: 0.06)
+            thumb.go(to: at(36 * cos(r), -36 * sin(r)), over: 0.05)
             XCTAssertEqual(thumb.jumps, jumps, "\(deg)")
             XCTAssertEqual(thumb.dashes.count, dashes, "\(deg)")
         }
+    }
+
+    func testAFullPushFromRestStartsARunNotADash() {
+        // A resting, centred thumb pushed to the rim over a sixth of a second or more: an ordinary run start.
+        for seconds in [0.15, 0.2, 0.3] {
+            for way in [1.0, -1.0] {
+                var thumb = Thumb(o)
+                thumb.rest(0.4)
+                thumb.go(to: at(56 * way, 0), over: seconds)
+                XCTAssertEqual(thumb.dashes, [], "\(seconds) s, way \(way)")
+                XCTAssertEqual(thumb.jumps, 0)
+            }
+        }
+    }
+
+    func testComingBackUpFromAPushDownIsNotAJump() {
+        var thumb = Thumb(o)
+        thumb.rest(0.3)
+        thumb.go(to: at(0, 40), over: 0.15)
+        thumb.rest(0.2)
+        thumb.go(to: at(0, 0), over: 0.08)
+        XCTAssertEqual(thumb.jumps, 0, "back to the centre")
+        thumb.go(to: at(4, -4), over: 0.03)
+        XCTAssertEqual(thumb.jumps, 0, "a little past the centre")
+        XCTAssertFalse(thumb.held)
+    }
+
+    func testTurningFromAPartialPushIsNotADash() {
+        for way in [1.0, -1.0] {
+            var thumb = Thumb(o)
+            thumb.rest(0.3)
+            thumb.go(to: at(15 * way, 0), over: 0.1)
+            thumb.rest(0.3)
+            thumb.go(to: at(-30 * way, 0), over: 0.1)
+            XCTAssertEqual(thumb.dashes, [], "way \(way)")
+        }
+    }
+
+    func testPuttingTheThumbStraightBackDownKeepsAFlickedJump() {
+        var thumb = Thumb(o)
+        thumb.rest(0.3)
+        thumb.go(to: at(0, -22), over: 0.04)
+        XCTAssertEqual(thumb.jumps, 1)
+        thumb.flicks.lift()
+        thumb.rest(0.03)
+        // Down again at once, somewhere else on the stick.
+        thumb.flicks = DuelMoveFlicks(downAt: thumb.t, at: at(10, 5), after: thumb.flicks)
+        XCTAssertTrue(thumb.held, "what is left of the minimum hold carries over")
+        thumb.rest(DuelMoveFlicks.jumpHoldMin)
+        XCTAssertFalse(thumb.held)
+        // A steep push carries nothing over: it let go when the thumb lifted.
+        var steep = Thumb(o)
+        steep.go(to: at(0, -40), over: 0.3)
+        steep.flicks.lift()
+        steep.flicks = DuelMoveFlicks(downAt: steep.t, at: o, after: steep.flicks)
+        XCTAssertFalse(steep.held)
     }
 
     func testAStickRollWaitsBrieflyForADirection() {

@@ -919,6 +919,12 @@ final class PerkDuelMovementTests: XCTestCase {
         var still = MoveParams()
         still.canMove = false
         XCTAssertEqual(fall(DuelInput(aim: Vec2(1, 0), fire: true), steps: 10, params: still).hoverTime, 0)
+        // Not while knocked back: a hit figure falls as hit.
+        var hit = Body(feet: Vec2(300, 100))
+        hit.vel.y = 1
+        hit.stun = 1
+        drive(&hit, in: world, steps: 10) { _ in DuelInput(aim: Vec2(1, 0), fire: true) }
+        XCTAssertEqual(hit.hoverTime, 0, "in hitstun")
     }
 
     func testTheHoverComesBackOnLandingAndRidesOnTheWire() throws {
