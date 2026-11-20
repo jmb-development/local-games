@@ -35,6 +35,15 @@ struct LobbyView: View {
                               onChange: host != nil ? { pickingGame = true } : nil)
                     .shellListRow(horizontal: AppTheme.Spacing.xxs)
             }
+            // The selected game's lobby settings (Spoon Ball's difficulty): the host picks, everyone sees the pick.
+            if let game = session.selectedGame, !game.settings.isEmpty {
+                Section {
+                    LobbySettingsCard(settings: game.settings, values: lobby.settings(for: game),
+                                      onPick: host != nil && phaseAllowsEditing
+                                          ? { id, value in host?.setGameSetting(id, to: value) } : nil)
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
+                }
+            }
             if let host, let error = host.transport.lastError {
                 Section {
                     InfoCard(systemImage: "exclamationmark.triangle.fill", tint: AppTheme.Accent.tomato, title: error)

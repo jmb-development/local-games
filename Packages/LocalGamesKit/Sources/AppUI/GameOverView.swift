@@ -58,6 +58,18 @@ struct GameOverView: View {
                     }
                     .frame(maxWidth: 520)
                 }
+                // The game's extras (a player of the game, a box score), set down once the standings have landed.
+                if let spotlight = result.spotlight {
+                    ResultSpotlightCard(spotlight: spotlight, player: roster.first { $0.id == spotlight.playerID },
+                                        me: session.me.id)
+                        .frame(maxWidth: 520)
+                        .landing(revealed >= rows.count)
+                }
+                if !result.tables.isEmpty {
+                    ResultTablesView(tables: result.tables, players: roster, me: session.me.id)
+                        .frame(maxWidth: 520)
+                        .landing(revealed >= rows.count)
+                }
             }
             .padding(AppTheme.Spacing.l)
         }
