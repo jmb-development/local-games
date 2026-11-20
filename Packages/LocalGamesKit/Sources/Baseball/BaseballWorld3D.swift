@@ -728,7 +728,9 @@ final class SpoonBallScene {
         let ballPosition = updateBall(mode, view: view, client: client, now: now, playTime: playTime, delta: delta)
         // On a throw that arrived late here, the runners and the covering fielders hold where they had got to.
         let held = client.heldUntil
-        updateFielders(client: client, view: view, hit: hit, chance: chance, now: now, playTime: motionTime, held: held,
+        // A foul pop-up nobody caught: its fielder stays where they ran for it (`PublicView.foul`).
+        let ran = chance ?? (view.phase == .play && hit == nil ? view.foul : nil)
+        updateFielders(client: client, view: view, hit: hit, chance: ran, now: now, playTime: motionTime, held: held,
                        pitchTime: pitchTime, ball: ballPosition, delta: delta)
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
@@ -1101,6 +1103,8 @@ final class SpoonBallScene {
         /// hand while a throw is picked (`choice`).
         case chance(Baseball.FieldChance, choice: Baseball.ThrowChoice?, time: Double, contact: SIMD3<Float>, lead: Lead?)
         case foul(SIMD3<Float>, side: Float, time: Double)
+        /// A foul pop-up nobody caught: on along its flight past the glove (`Baseball.missedFoulBall`).
+        case missedFoul(Baseball.FieldChance, time: Double, contact: SIMD3<Float>, lead: Lead?)
     }
 
     /// What this phone drew before the host's play view arrived, blended into the play over `handOffSeconds`
@@ -1154,6 +1158,8 @@ final class SpoonBallScene {
             if let chance {
                 return .chance(chance, choice: view.throwChoice, time: playTime, contact: contact, lead: before)
             }
+            // Carried on from the glove like a fair ball dropped (`motionTime`, `BaseballClient.settleAnchor`).
+            if let foul = view.foul { return .missedFoul(foul, time: motionTime, contact: contact, lead: before) }
             if view.call == .foul {
                 let early = (view.swing?.time ?? pitch.plateTime) < pitch.plateTime
                 return .foul(contact, side: early ? -1 : 1, time: playTime)
@@ -1175,9 +1181,10 @@ final class SpoonBallScene {
     }
 
     /// A ball-in-play point (field position and height above the ground) in the world, eased out of the contact
-    /// point over its first 0.3 s so the ball leaves the spoon where the spoon met it.
+    /// point over its first 0.3 s so the ball leaves the spoon where the spoon met it. Near the wall the tomato is
+    /// moved so its edge meets the chocolate when the rules' ball does (`SpoonBallFraming.drawnSpot`).
     private static func inPlay(_ p: Vec2, _ h: Double, t: Double, contact: SIMD3<Float>) -> SIMD3<Float> {
-        let w = F.world(p, height: 0)
+        let w = F.world(F.drawnSpot(p), height: 0)
         var point = SIMD3<Float>(w.x, groundHeight(x: w.x, z: w.z) + F.ballRadius + F.drawnHeight(h), w.z)
         let blend = max(0, 1 - Float(t) / 0.3)
         if blend > 0 {
@@ -1234,13 +1241,18 @@ final class SpoonBallScene {
         case let .chance(chance, choice, time, contact, lead):
             let t = time - ago
             guard t >= 0 else { return nil }
+            // To the glove, then at the glove waiting for the call (a little juggle), or lifted into the hand for
+            // the throw (`Baseball.openChanceBall`).
+            let (p, h) = Baseball.openChanceBall(chance, choice: choice, at: t)
             if t <= chance.time {
-                let (p, h) = Baseball.ballToGlove(chance, at: t)
                 return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
             }
-            // At the glove, waiting for the call (a little juggle), or lifted into the hand for the throw.
-            return Self.inPlay(chance.point, Baseball.ballAfterGlove(chance, choice: choice, at: t), t: t,
-                               contact: contact)
+            return Self.inPlay(p, h, t: t, contact: contact)
+        case let .missedFoul(chance, time, contact, lead):
+            let t = time - ago
+            guard t >= 0 else { return nil }
+            let (p, h) = Baseball.missedFoulBall(chance, at: t)
+            return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
         case let .foul(plate, side, time):
             let t = Float(max(0, time - ago))
             // Popped up and off to the side, out of the picture (never back at the batting camera, 22 behind).
@@ -1461,7 +1473,8 @@ final class SpoonBallScene {
         Self.setEnabled(gloveRing, gloveClosure != nil)
         Self.setEnabled(gloveApproach, gloveClosure.map { $0 < 1.1 } ?? false)
         if let glove, let c = gloveClosure {
-            let w = F.world(glove.point, height: 0)
+            // Where the ball is drawn reaching the glove (`drawnSpot`: moved only right at the wall).
+            let w = F.world(F.drawnSpot(glove.point), height: 0)
             let at = SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z)
             // A lay-out's tighter timing (`Baseball.layoutWindow`) shows as a tighter circle once the run is fixed.
             let tight = playTime >= Baseball.chaseBandOpens(glove)
@@ -1517,12 +1530,12 @@ final class SpoonBallScene {
         // The ring of light on the table at the glove, on a catch.
         var caught: (centre: SIMD3<Float>, age: Double)?
         if let glove, let made = client.myCatchMade, made, let at = client.myCatchAt, now - at < 0.45 {
-            let w = F.world(glove.point, height: 0)
+            let w = F.world(F.drawnSpot(glove.point), height: 0)
             caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), now - at)
         } else if let hit, let glove = hit.chance, hit.fielded == true, client.myCatch == nil,
                   motionTime >= glove.time, motionTime - glove.time < 0.45 {
             // Timed on the drawn play (held at the glove when the call is late), so it rings as the ball is caught.
-            let w = F.world(glove.point, height: 0)
+            let w = F.world(F.drawnSpot(glove.point), height: 0)
             caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), motionTime - glove.time)
         }
         // A home run: as the ball crosses the wall the three panels nearest its line hop, and a ring spreads on

@@ -296,7 +296,7 @@ public enum SpoonBallFraming {
             if client.myContact != nil, let at = client.mySwingAt, now - at >= contactHold { return .field }
             return thrown
         case .play:
-            guard view.hit != nil || view.chance != nil else { return thrown }
+            guard view.hit != nil || view.chance != nil || view.foul != nil else { return thrown }
             let time = client.playTime(at: now)
             guard time >= contactHold else { return thrown }
             // A throw being picked, and the throw: the diamond (after the chase shot has shown a deep catch). Timed
@@ -310,9 +310,10 @@ public enum SpoonBallFraming {
                 return throwShot(for: choice)
             }
             // Held while the call is coming, then for `chaseHold` of the drawn play (which is held back at the glove
-            // when the call is late, see `BaseballClient.motionTime`), so the catch or the drop is always seen close.
-            if let chance = view.chance ?? view.hit?.chance, chases(chance),
-               view.hit == nil || client.motionTime(at: now) < chance.time + chaseHold {
+            // when the call is late, see `BaseballClient.motionTime`), so the catch or the drop is always seen close
+            // (a foul pop-up nobody caught too, `PublicView.foul`).
+            if let chance = view.chance ?? view.hit?.chance ?? view.foul, chases(chance),
+               (view.hit == nil && view.foul == nil) || client.motionTime(at: now) < chance.time + chaseHold {
                 return .chase(x: chance.x, y: chance.y)
             }
             return .field
@@ -386,7 +387,7 @@ public enum SpoonBallFraming {
         guard !still else { return CameraAim(kind) }
         let play: Play
         var share = 1.0
-        if view.phase == .play, view.hit != nil || view.chance != nil {
+        if view.phase == .play, view.hit != nil || view.chance != nil || view.foul != nil {
             play = Play(client: client, view: view, at: now)
         } else if let preview, !preview.isFoul, let guess = client.myGuess, let at = client.mySwingAt {
             play = Play(predicting: guess, bases: view.bases, at: now - at)
@@ -432,7 +433,8 @@ public enum SpoonBallFraming {
 
         init(client: BaseballClient, view: Baseball.PublicView, at now: Double) {
             hit = view.hit
-            chance = client.drawnChance(view.chance) ?? view.hit?.chance
+            // A foul pop-up nobody caught (`PublicView.foul`) stays framed where it was played.
+            chance = client.drawnChance(view.chance) ?? view.hit?.chance ?? view.foul
             route = client.drawnRoute
             choice = view.throwChoice ?? view.hit?.choice
             bases = SpoonBallFraming.basesBefore(view)
@@ -1091,6 +1093,54 @@ public enum SpoonBallFraming {
     public static func drawnHeight(_ simulated: Double) -> Float {
         Float(max(simulated, 0)) * flightHeightScale
     }
+
+    /// Where over the field a ball in play is drawn when the field maths has its centre at `p`: at `p`, except
+    /// near the wall when the drawn tomato (`ballRadius`, which follows the people) is not the rules' ball
+    /// (`Baseball.flightBallRadius`, frozen at today's tomato). Real flight caroms a ball off the wall when the
+    /// rules' ball touches the inner face; a smaller drawn tomato at the same centre would stop short of the
+    /// chocolate (or a bigger one sink into it), so the drawn ball is moved out (or in) by the difference, eased
+    /// in over the last `wallNudgeRamp` before the face, so that its edge touches the face exactly when the rules'
+    /// ball does. Over the wall the move runs straight from out at the inner face to in at the back face, so a
+    /// home run's tomato clears the back of the chocolate as the rules' ball does, and eases out again beyond it.
+    /// The move is along the line from home plate, sized so the reach along the panel's normal (`wallReach`) moves
+    /// by exactly the difference: continuous across the panels' seams, and never more than the difference over
+    /// the cosine of half a panel. The wall stands only between the foul lines, so a ball in foul ground is drawn
+    /// where it is: the move is whole in fair ground and fades out over the rules' ball's radius past a line (as
+    /// far as that ball could still touch the wall's end), so a ball by the foul pole never jumps. Being radial,
+    /// the move never takes a ball across a line. At today's size the two balls are the same and every spot is
+    /// drawn as it is. Drawing only: it never changes a ruling.
+    public static func drawnSpot(_ p: Vec2) -> Vec2 {
+        let gap = Baseball.flightBallRadius - Double(ballRadius)
+        let distance = p.length
+        // How far into foul ground (0 in fair ground), and so how much of the move: none once clear of the wall.
+        let foulBy = max(0, (abs(p.x) - p.y) / 2.0.squareRoot())
+        let against = 1 - foulBy / Baseball.flightBallRadius
+        guard gap != 0, distance > 0, against > 0 else { return p }
+        let q = SIMD3<Double>(p.x, p.y, 0)
+        let reach = Baseball.wallReach(q)
+        let face = Baseball.fenceDistance - Baseball.flightBallRadius
+        let back = Baseball.fenceDistance + Baseball.wallThickness + Baseball.flightBallRadius
+        let ramp = wallNudgeRamp
+        func ease(_ u: Double) -> Double { u * u * (3 - 2 * u) }
+        let share: Double
+        if reach <= face - ramp || reach >= back + ramp {
+            return p
+        } else if reach < face {
+            share = ease((reach - (face - ramp)) / ramp)
+        } else if reach <= back {
+            share = 1 - 2 * (reach - face) / (back - face)
+        } else {
+            share = -ease(1 - (reach - back) / ramp)
+        }
+        let out = p * (1 / distance)
+        let normal = Baseball.wallNormal(q)
+        return p + out * (gap * share * against / (out.x * normal.x + out.y * normal.y))
+    }
+
+    /// How far before the wall's inner face the drawn ball starts moving onto it (`drawnSpot`): short, so a catch
+    /// at the wall (fielders stand up to `Baseball.fielderLimit`, the glove reaches `fielderReach` beyond) is drawn
+    /// where it was made unless it was made right at the face.
+    public static let wallNudgeRamp = 1.0
 
     // MARK: The set
 

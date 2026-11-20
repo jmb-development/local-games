@@ -122,7 +122,10 @@ public final class BaseballClient {
             ghostStart = now
         }
         if view.phase == .play {
-            let key = "\(view.pitchNumber)-\(view.call?.rawValue ?? "")"
+            // A foul pop-up nobody caught (`PublicView.foul`) is still the play its chance opened, though the call
+            // has gone from in play to foul: its clock, the catch try and the settle carry on through it.
+            let call = view.foul != nil ? Baseball.Call.inPlay : view.call
+            let key = "\(view.pitchNumber)-\(call?.rawValue ?? "")"
             if key != playKey {
                 playKey = key
                 // My own hit: the ball left the spoon when I swung (a pending chance and the settled play that
@@ -149,16 +152,16 @@ public final class BaseballClient {
                 playOpenedWithChance = view.chance != nil
                 chanceCallAt = nil
                 settleDelay = 0
-            } else if playOpenedWithChance, let hit = view.hit, let anchor = Self.settleAnchor(hit) {
+            } else if playOpenedWithChance, let anchor = Self.settleAnchor(view) {
                 // The settled play for the chance this phone has been showing: the ball has been held at the glove
                 // since the moment (or in the hand since the throw was picked), so what happens next (the toss, the
-                // drop, the roll, the throw) starts from here.
+                // drop, the roll, the throw, a foul pop-up dropping on past the glove) starts from here.
                 playOpenedWithChance = false
                 settleDelay = max(0, playTime(at: now) - anchor)
             }
             // The first view to settle the chance this play opened with (the catch's throw choice, or the play):
             // when it came, on the play clock.
-            if chanceCallAt == nil, view.throwChoice != nil || view.hit?.chance != nil {
+            if chanceCallAt == nil, view.throwChoice != nil || view.hit?.chance != nil || view.foul != nil {
                 chanceCallAt = playTime(at: now)
             }
             acknowledgeMarks(view)
@@ -210,7 +213,7 @@ public final class BaseballClient {
     /// reach their bases) before the host moves on to the next pitch.
     public func motionTime(at now: Double) -> Double {
         let t = playTime(at: now)
-        guard settleDelay > 0, let hit = view?.hit, let anchor = Self.settleAnchor(hit), t > anchor else { return t }
+        guard settleDelay > 0, let view, let anchor = Self.settleAnchor(view), t > anchor else { return t }
         let since = t - anchor - settleDelay
         guard since > 0 else { return anchor }
         guard since < Self.settleCatchUp else { return t }
@@ -221,6 +224,12 @@ public final class BaseballClient {
     public static func settleAnchor(_ hit: Baseball.HitRecord) -> Double? {
         guard let chance = hit.chance else { return nil }
         return hit.throwAt ?? chance.time
+    }
+    /// The moment the play in `view` carries on from (`settleAnchor` of its settled play; for a foul pop-up nobody
+    /// caught, the ball reaching the glove spot), nil when it is not a settled chance.
+    public static func settleAnchor(_ view: Baseball.PublicView) -> Double? {
+        if let hit = view.hit { return settleAnchor(hit) }
+        return view.foul?.time
     }
     /// Seconds over which a held-back play catches up with the play clock (see `motionTime`).
     public static let settleCatchUp = 1.0
@@ -534,8 +543,8 @@ public final class BaseballClient {
 
     /// Whether my last try was in time but the fielder wasn't there (the hint says to run to the shadow).
     public var missedTheSpot: Bool {
-        guard myCatchMade == false, myCatchReached == false, let chance = view?.chance ?? view?.hit?.chance,
-              let attempt = myCatch else { return false }
+        guard myCatchMade == false, myCatchReached == false,
+              let chance = view?.chance ?? view?.hit?.chance ?? view?.foul, let attempt = myCatch else { return false }
         return abs(attempt.time - chance.time) <= Baseball.catchWindow(chance, route: drawnRoute)
     }
 

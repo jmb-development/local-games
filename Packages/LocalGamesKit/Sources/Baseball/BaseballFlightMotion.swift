@@ -67,6 +67,29 @@ extension Baseball {
         return (Vec2.lerp(field, target, u), throwHeight + 3 * 4 * u * (1 - u))
     }
 
+    /// A foul pop-up nobody caught (`PublicView.foul`), `time` seconds into the play on the drawn play's clock
+    /// (`BaseballClient.motionTime`, held at the glove until the miss arrives, as for a fair ball dropped): on its
+    /// way to the glove spot as the chance drew it (`flightToGlove`), then on along its flight, the nudge onto the
+    /// glove spot easing back out over `flightNudgeSeconds`, as past a glove that missed a fair ball
+    /// (`flightInPlay`).
+    public static func missedFoulBall(_ chance: FieldChance, at time: Double) -> (position: Vec2, height: Double) {
+        guard let launch = chance.flight else { return ballToGlove(chance, at: time) }
+        let flight = ballFlight(launch)
+        if time <= chance.time { return flightToGlove(chance, flight, at: time) }
+        let q = flight.position(at: time)
+        let fade = max(0, 1 - (time - chance.time) / flightNudgeSeconds)
+        return (Vec2(q.x, q.y) + (chance.point - flight.point(at: chance.time)) * fade, q.z)
+    }
+
+    /// The ball of a fielding chance still open, `time` seconds into the play: on its way to the glove spot
+    /// (`ballToGlove`), then held there while the call comes (a ball in the air juggling in the glove), or lifted
+    /// into the hand for a throw being picked (`ballAfterGlove`).
+    public static func openChanceBall(_ chance: FieldChance, choice: ThrowChoice?, at time: Double)
+        -> (position: Vec2, height: Double) {
+        if time <= chance.time { return ballToGlove(chance, at: time) }
+        return (chance.point, ballAfterGlove(chance, choice: choice, at: time))
+    }
+
     /// How high the moving camera keeps room for the ball on a real flight at `time` (nil: not a real flight, or
     /// past the chance's glove): its height until it first comes down or hits the wall, then nothing (a
     /// bouncing, rolling ball is kept just above the table, as before).

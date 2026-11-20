@@ -339,9 +339,12 @@ extension Baseball {
         /// existed, which was Easy.
         public var difficulty: SpoonBallDifficulty?
         public var flight: BallLaunch?
+        /// A foul pop-up (real flight, `Baseball.flightFoulPlay`): caught, the batter is out; missed, it is a
+        /// foul ball and the at-bat goes on. nil for a fair ball.
+        public var foul: Bool?
         enum CodingKeys: String, CodingKey {
             case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
-            case difficulty = "df", flight = "bl"
+            case difficulty = "df", flight = "bl", foul = "fo"
         }
 
         public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,

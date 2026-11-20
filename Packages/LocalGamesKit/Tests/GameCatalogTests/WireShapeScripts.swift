@@ -7,7 +7,7 @@ import RealtimeKit
 enum WireShapeScripts {
     /// By game id: the views and actions of the scripted plays, each with its root ("public", "action").
     static let plays: [String: () throws -> [(Data, String)]] = [
-        "baseball": { try spoonBallLayOut() + spoonBallThrowPick() },
+        "baseball": { try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() },
     ]
 
     /// Spoon Ball's lay-out (`FieldChance.layout`): a player runs the fielder just short of the ball and dives for
@@ -67,6 +67,48 @@ enum WireShapeScripts {
             out.append((try GameCoding.encoder.encode(B.publicView(state)), "public"))
         }
         return out
+    }
+
+    /// Spoon Ball's foul pop-up (real flight, `FieldChance.foul`): the view waiting on the chance (`fc.fo`), the
+    /// view once it is caught (`h.ch.fo`), and the view once nobody caught it (`fl`, the missed chance the phones
+    /// draw on). Played with real flight on whatever the build's gate says.
+    static func spoonBallFoulPop() throws -> [(Data, String)] {
+        typealias B = Baseball
+        let players = [PlayerInfo].sample(4)
+        for seed in 1...4000 as ClosedRange<UInt64> {
+            var rng = GameRNG(seed: seed &* 13 &+ 3)
+            var state = B.initialState(players: players, seed: seed, chase: true, flight: true)
+            guard let pitcher = state.pitcher, let batter = state.batter else { continue }
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            _ = try B.reduce(&state, .action(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), from: pitcher))
+            guard let pitch = state.pitch else { continue }
+            let early = Double.random(in: -0.15...0.15, using: &rng)
+            while B.phaseElapsed(state) < pitch.plateTime + max(early, 0) + 0.02 - 1e-9 {
+                _ = try B.reduce(&state, .tick(elapsed: B.dt))
+            }
+            // The spoon under the ball: weak contact pops it up, early or late sends it down a line.
+            let swing = B.Swing(pitch: pitch.number, time: pitch.plateTime + early,
+                                height: pitch.y - Double.random(in: 0...0.35, using: &rng),
+                                power: Double.random(in: 0.2...1, using: &rng), x: pitch.x)
+            _ = try B.reduce(&state, .action(.swing(swing), from: batter))
+            guard state.chance?.foul == true else { continue }
+            let waiting = try GameCoding.encoder.encode(B.publicView(state))
+            guard let chance = state.chance, let fielder = chance.by else { continue }
+            var caught = state
+            while B.phaseElapsed(caught) < chance.time - 1e-9 { _ = try B.reduce(&caught, .tick(elapsed: B.dt)) }
+            _ = try B.reduce(&caught, .action(.field(B.CatchAttempt(pitch: caught.pitchNumber, time: chance.time)),
+                                              from: fielder))
+            guard caught.hit?.chance?.foul == true else { continue }
+            var steps = 0
+            while state.chance != nil, steps < 900 {
+                _ = try B.reduce(&state, .tick(elapsed: B.dt))
+                steps += 1
+            }
+            guard B.publicView(state).foul != nil else { continue }
+            return [(waiting, "public"), (try GameCoding.encoder.encode(B.publicView(caught)), "public"),
+                    (try GameCoding.encoder.encode(B.publicView(state)), "public")]
+        }
+        return []
     }
 
     /// Spoon Ball's throw pick (`action.throwTo`, then the settled play's `h.tc`, `h.tt` and `h.ta`): a ball fielded

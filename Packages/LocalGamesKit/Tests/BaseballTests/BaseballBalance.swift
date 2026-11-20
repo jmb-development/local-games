@@ -22,6 +22,11 @@ struct BalanceStats: CustomStringConvertible {
     var outsInPlay = 0
     var chances = 0
     var fielded = 0
+    /// Foul pop-ups a fielder could get to (real flight, `FieldChance.foul`), and how many were caught. They count
+    /// among the chances; caught, as an out in play (as a foul out counts as a ball in play in real baseball);
+    /// missed, as a foul.
+    var foulChances = 0
+    var foulCatches = 0
     var kinds: [Baseball.HitKind: Int] = [:]
 
     var runsPerGame: Double { Double(runs) / Double(max(games, 1)) }
@@ -40,7 +45,7 @@ struct BalanceStats: CustomStringConvertible {
         return "games \(games), runs/game \(f(runsPerGame)), HR/game \(f(homeRunsPerGame)), HR/BIP \(f(homeRunShare)), "
             + "hits/BIP \(f(hitShare)) (1B \(singles) 2B \(doubles) 3B \(triples)), fouls/contact \(f(foulShare)), "
             + "BIP \(inPlay), K \(strikeouts), BB \(walks), chances/BIP \(f(chancesPerBall)), fielded \(fielded)/\(chances) "
-            + "= \(f(catchRate))"
+            + "= \(f(catchRate)), foul pop-ups caught \(foulCatches)/\(foulChances)"
     }
 }
 
@@ -58,11 +63,12 @@ enum BalanceRun {
                 BaseballBot(me: $0.element.id, skill: BotSkill(level: skill), seed: seed &* 13 &+ UInt64($0.offset))
             }
             var now = 0.0
-            var lastCall = -1, lastChance = -1, lastHit = -1
+            var lastCall = -1, lastChance = -1, lastHit = -1, lastFoulMiss = -1
             while !state.finished, now < 3600 {
                 now += Baseball.dt
                 _ = try Baseball.reduce(&state, .tick(elapsed: Baseball.dt))
-                tally(&stats, state, lastCall: &lastCall, lastChance: &lastChance, lastHit: &lastHit)
+                tally(&stats, state, lastCall: &lastCall, lastChance: &lastChance, lastHit: &lastHit,
+                      lastFoulMiss: &lastFoulMiss)
                 let view = Baseball.publicView(state)
                 for i in bots.indices {
                     let ctx = BotContext<Baseball>(me: bots[i].me, players: players, publicView: view,
@@ -71,7 +77,8 @@ enum BalanceRun {
                                                    skill: bots[i].skill, now: now)
                     for action in bots[i].act(ctx).actions {
                         _ = try Baseball.reduce(&state, .action(action, from: bots[i].me))
-                        tally(&stats, state, lastCall: &lastCall, lastChance: &lastChance, lastHit: &lastHit)
+                        tally(&stats, state, lastCall: &lastCall, lastChance: &lastChance, lastHit: &lastHit,
+                      lastFoulMiss: &lastFoulMiss)
                     }
                 }
             }
@@ -86,7 +93,7 @@ enum BalanceRun {
     enum BalanceError: Error { case stalled(UInt64) }
 
     private static func tally(_ stats: inout BalanceStats, _ state: Baseball.State, lastCall: inout Int,
-                              lastChance: inout Int, lastHit: inout Int) {
+                              lastChance: inout Int, lastHit: inout Int, lastFoulMiss: inout Int) {
         guard state.phase == .play else { return }
         let n = state.pitchNumber
         if let call = state.call, lastCall != n {
@@ -99,17 +106,27 @@ enum BalanceRun {
             case .walk: stats.walks += 1
             case .inPlay:
                 stats.contacts += 1
-                stats.inPlay += 1
+                // A foul pop-up's chance: in play only if it is caught (below), a foul if it isn't.
+                if state.chance?.foul != true { stats.inPlay += 1 }
             default: break
             }
         }
-        if state.chance != nil, lastChance != n {
+        if let chance = state.chance, lastChance != n {
             lastChance = n
             stats.chances += 1
+            if chance.foul == true { stats.foulChances += 1 }
+        }
+        if state.foulMiss != nil, lastFoulMiss != n {
+            lastFoulMiss = n
+            stats.fouls += 1
         }
         if let hit = state.hit, lastHit != n {
             lastHit = n
             if hit.fielded == true { stats.fielded += 1 }
+            if hit.chance?.foul == true {
+                stats.inPlay += 1
+                if hit.fielded == true { stats.foulCatches += 1 }
+            }
             stats.kinds[hit.kind, default: 0] += 1
             switch hit.kind {
             case .single: stats.singles += 1; stats.hits += 1
