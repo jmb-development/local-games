@@ -16,10 +16,14 @@ import RealtimeKit
 /// through `stickRun`, a fixed-step, RNG-free run, so they agree on where the fielder was. A phone draws its own
 /// marks at once (a mark waiting for its send slot too) and blends any correction out (`ChaseBlend`).
 ///
-/// Easy helps: the run bends a little toward the ball (`stickLean`), a stick let go jogs on to the ball by itself,
-/// the fielder near the ball as it comes down is drawn onto it (`chasePull`), a Catch a beat early waits for the
-/// window, and a Catch just out of reach becomes a dive at the ball. Pro is the stick and the timing alone.
-/// Until the stick is first pushed the fielder runs to the ball by itself, exactly as before.
+/// Easy helps: the run bends a little toward the ball (`stickLean`), a stick let go (or not yet touched) jogs on
+/// to the ball by itself at half speed (`stickIdleJog`, so pushing the stick clearly gets there sooner), the
+/// fielder near the ball as it comes down is drawn onto it (`chasePull`), a Catch a beat early waits for the
+/// window, a Catch just out of reach becomes a dive at the ball, and the window is wider. Pro is the stick and the
+/// timing alone: a fielder whose stick isn't pushed stands. The stick layer opens the run with a let-go mark
+/// (`BaseballClient.stickOpened`), so the stick has the fielder from the first moment; a play with no marks at all
+/// (VoiceOver's plain Catch, a computer fielder) still runs by itself exactly as before, and so does a fielder
+/// whose player left mid-run (`dropChaser` adds a mark with no stick: from there they run on by themselves).
 extension Baseball {
     // MARK: Tuning
 
@@ -32,6 +36,8 @@ extension Baseball {
     /// Easy: with the stick let go the fielder jogs to the ball at up to this much speed per unit still to go (so
     /// they ease in rather than stop dead).
     public static let stickHomeIn = 3.0
+    /// Easy: the share of full speed of that jog (the stick let go, or never touched).
+    public static let stickIdleJog = 0.5
     /// The longest a stick mark may be (it is sent on 2 places, so a full stick can come out a hair over 1).
     public static let stickLimit = 1.01
     /// A held stick is sent again only once it has changed this much (field directions, stick lengths).
@@ -88,12 +94,14 @@ extension Baseball {
     }
 
     /// Walks a stick `route` (sorted by time, as the host keeps it) in fixed `chaseStep` steps up to `time` (never
-    /// past the ball reaching the glove; the fielder stands there after). Before the first mark the fielder runs
-    /// to the glove by themselves exactly as ever (`autoRun`). From it, the stick sets the run they want: its way,
-    /// at its length times `chaseSpeed` (on Easy bent toward the ball by `stickLean`; let go, on Easy a jog on to
-    /// the ball, on Pro standing). They get there smoothly: up to full speed over `stickRamp`, down from it over
-    /// `stickStop`, never faster than `chaseSpeed`, always inside the outfield wall (sliding along it). On Easy,
-    /// within `chasePull` of the ball once the catch band is open, they are drawn onto it by the time it arrives.
+    /// past the ball reaching the glove; the fielder stands there after). The stick has the fielder from the start
+    /// (let go until the first mark): it sets the run they want, its way at its length times `chaseSpeed` (on Easy
+    /// bent toward the ball by `stickLean`; let go, on Easy a half-speed jog on to the ball, `stickIdleJog`, on Pro
+    /// standing). A mark with no stick (the player left, `dropChaser`) sends them on to the ball by themselves at
+    /// full speed. They get there smoothly: up to full speed over `stickRamp`, down from it over `stickStop`, never
+    /// faster than `chaseSpeed`, always inside the outfield wall (sliding along it). On Easy (and running by
+    /// themselves, at the level's `pull`), within reach of the pull once the catch band is open, they are drawn
+    /// onto the ball by the time it arrives.
     public static func stickRun(route: [ChaseMark], fielder: Int, chance: FieldChance, at time: Double) -> StickRun {
         let end = min(max(time, 0), chance.time)
         let spot = insideWall(chance.point)
@@ -102,46 +110,43 @@ extension Baseball {
         let speedUp = speed / stickRamp
         let slowDown = speed / stickStop
         let help = stickHelps(chance)
-        let pullDistance = help ? chasePull : 0
         var pos = fielderHomes[fielder]
         var velocity = Vec2.zero
-        var stick: Vec2?
+        // nil: running on by themselves (the player left).
+        var stick: Vec2? = .zero
         var pulled = false
         var t = 0.0
         var next = 0
         var step = 0
         while t < end - 1e-9 {
             while next < route.count, route[next].time <= t + 1e-9 {
-                if let s = route[next].stick { stick = s }
+                stick = route[next].stick
                 next += 1
             }
             let after = min(Double(step + 1) * chaseStep, end)
             let h = after - t
             let from = pos
-            if let stick {
-                if !pulled, pullDistance > 0, t >= band - 1e-9, (spot - pos).length <= pullDistance { pulled = true }
-                if pulled {
-                    let left = chance.time - t
-                    pos = left <= h + 1e-9 ? spot : pos + (spot - pos) * (h / left)
-                } else {
-                    let want = stickWant(stick, at: pos, spot: spot, speed: speed, help: help)
-                    let change = want - velocity
-                    let limit = (want.length >= velocity.length ? speedUp : slowDown) * h
-                    velocity = velocity + (change.length > limit ? change * (limit / change.length) : change)
-                    pos = pos + velocity * h
-                }
-                // Never faster than the fielder can run, and never into the wall (what either takes off the step
-                // comes off the speed too).
-                let proposed = pos
-                let moved = pos - from
-                let reach = speed * h
-                if moved.length > reach { pos = from + moved * (reach / moved.length) }
-                pos = insideWall(pos)
-                if pulled || (pos - proposed).length > 1e-12, h > 1e-6 { velocity = (pos - from) * (1 / h) }
+            let pullDistance = stick == nil ? pull(for: chance) : help ? chasePull : 0
+            if !pulled, pullDistance > 0, t >= band - 1e-9, (spot - pos).length <= pullDistance { pulled = true }
+            if pulled {
+                let left = chance.time - t
+                pos = left <= h + 1e-9 ? spot : pos + (spot - pos) * (h / left)
             } else {
-                pos = autoRun(fielder: fielder, chance: chance, at: after)
-                if h > 1e-6 { velocity = (pos - from) * (1 / h) }
+                let want = stick.map { stickWant($0, at: pos, spot: spot, speed: speed, help: help) }
+                    ?? homeIn(at: pos, spot: spot, speed: speed)
+                let change = want - velocity
+                let limit = (want.length >= velocity.length ? speedUp : slowDown) * h
+                velocity = velocity + (change.length > limit ? change * (limit / change.length) : change)
+                pos = pos + velocity * h
             }
+            // Never faster than the fielder can run, and never into the wall (what either takes off the step comes
+            // off the speed too).
+            let proposed = pos
+            let moved = pos - from
+            let reach = speed * h
+            if moved.length > reach { pos = from + moved * (reach / moved.length) }
+            pos = insideWall(pos)
+            if pulled || (pos - proposed).length > 1e-12, h > 1e-6 { velocity = (pos - from) * (1 / h) }
             t = after
             step += 1
         }
@@ -149,20 +154,28 @@ extension Baseball {
     }
 
     /// The run the stick asks for (field units a second): its way at its length times `speed`. On Easy bent toward
-    /// `spot` by `stickLean` of full speed (less close in), and let go, a jog to `spot` easing in (`stickHomeIn`).
-    /// Let go on Pro: standing.
+    /// `spot` by `stickLean` of full speed (less close in), and let go, a half-speed jog to `spot` (`stickIdleJog`)
+    /// easing in (`stickHomeIn`). Let go on Pro: standing.
     static func stickWant(_ stick: Vec2, at pos: Vec2, spot: Vec2, speed: Double, help: Bool) -> Vec2 {
         let push = min(stick.length, 1)
         let toSpot = spot - pos
         let gap = toSpot.length
         guard push > 1e-6 else {
-            guard help, gap > 1e-6 else { return .zero }
-            return toSpot * (min(speed, gap * stickHomeIn) / gap)
+            guard help else { return .zero }
+            return homeIn(at: pos, spot: spot, speed: speed * stickIdleJog)
         }
         var want = stick * (speed / max(1, stick.length))
         if help, gap > 1e-6 { want = want + toSpot * (speed * stickLean * push * min(1, gap / 2) / gap) }
         let most = speed * push
         return want.length > most ? want * (most / want.length) : want
+    }
+
+    /// A run on to `spot` at up to `speed`, easing in over the last stretch (`stickHomeIn`).
+    static func homeIn(at pos: Vec2, spot: Vec2, speed: Double) -> Vec2 {
+        let toSpot = spot - pos
+        let gap = toSpot.length
+        guard gap > 1e-6 else { return .zero }
+        return toSpot * (min(speed, gap * stickHomeIn) / gap)
     }
 
     // MARK: Diving
@@ -198,10 +211,18 @@ extension Baseball {
         return (nearerSpot(chance, to: from) - (from + toward * lunge)).length <= fielderReach + 1e-6
     }
 
-    /// Whether a dive at play-clock `time` along `toward` takes the ball: in time (from the catch band opening, a
-    /// beat before the window, to the window's end) and covering the ball (`diveReaches`).
+    /// When a dive is in time, as seconds either side of the ball arriving: on Pro the same as Catch (the chance's
+    /// window), on Easy from the catch band opening (a beat before the window) to the window's end.
+    public static func diveWindow(_ chance: FieldChance) -> (early: Double, late: Double) {
+        let early = stickHelps(chance) ? max(chance.window, chance.time - chaseBandOpens(chance)) : chance.window
+        return (early, chance.window)
+    }
+
+    /// Whether a dive at play-clock `time` along `toward` takes the ball: in time (`diveWindow`) and covering the
+    /// ball (`diveReaches`).
     public static func diveCatches(at time: Double, toward: Vec2, chance: FieldChance, route: [ChaseMark]) -> Bool {
-        guard time >= chaseBandOpens(chance) - 1e-9, time <= chance.time + chance.window + 1e-9 else { return false }
+        let window = diveWindow(chance)
+        guard time >= chance.time - window.early - 1e-9, time <= chance.time + window.late + 1e-9 else { return false }
         return diveReaches(at: time, toward: toward, chance: chance, route: route)
     }
 
@@ -220,12 +241,14 @@ extension Baseball {
     public static let bobbleShare = 1.6
 
     /// How a try at play-clock `time` went (`made`: it took the ball; `reached`: the fielder was there; `window`:
-    /// the window it was judged against).
+    /// the window it was judged against, and `early` how far before the ball it opened, if not `window`, as a
+    /// dive's on Easy, `diveWindow`). In time but not there is out of reach, whichever button it was.
     public static func catchFeel(made: Bool, reached: Bool, time: Double, chance: FieldChance,
-                                 window: Double) -> CatchFeel {
+                                 window: Double, early: Double? = nil) -> CatchFeel {
         let off = time - chance.time
         if made { return abs(off) <= window * cleanShare + 1e-9 ? .clean : .juggled }
-        if abs(off) <= window + 1e-9 { return .outOfReach }
+        let opens = early ?? window
+        if off >= -opens - 1e-9, off <= window + 1e-9 { return .outOfReach }
         if reached, abs(off) <= window * bobbleShare + 1e-9 { return .bobbled }
         return off < 0 ? .early : .late
     }
@@ -306,8 +329,9 @@ extension Baseball {
         if let toward = attempt.diveToward, !isTargetRoute(route) {
             if diveCatches(at: attempt.time, toward: toward, chance: chance, route: route) { return nil }
             reached = diveReaches(at: attempt.time, toward: toward, chance: chance, route: route)
-            window = chance.window
-            early = chance.time - chaseBandOpens(chance)
+            let edges = diveWindow(chance)
+            early = edges.early
+            window = edges.late
         } else {
             if catches(at: attempt.time, chance: chance, route: route) { return nil }
             reached = chaseReaches(route: route, chance: chance) || laysOut(route: route, chance: chance)

@@ -60,6 +60,11 @@ public final class BaseballClient {
     /// The catch window my tap was judged against (`Baseball.catchWindow` with the run as this phone had it then),
     /// kept as it was: the host's route, when the settled play lands, can judge the window differently.
     public private(set) var myCatchWindow: Double?
+    /// For a dive, how far before the ball its window opened (`Baseball.diveWindow`; nil: as far as `myCatchWindow`).
+    @ObservationIgnored var myCatchEarly: Double?
+    /// My try was a press a beat early that waited for the window (`tryOrWait`): made just inside the window's
+    /// edge, it still counts as a clean catch here (it was made where it was on purpose).
+    @ObservationIgnored var myCatchWaited = false
     /// When (play-clock seconds) the host's call on the current fielding chance arrived here: the throw choice a
     /// catch opens, or the settled play (nil while the chance is still open, and on a play with no chance).
     public private(set) var chanceCallAt: Double?
@@ -145,6 +150,8 @@ public final class BaseballClient {
                 myCatchAt = nil
                 myCatchMade = nil
                 myCatchWindow = nil
+                myCatchEarly = nil
+                myCatchWaited = false
                 myCatchReached = nil
                 earlyTapAt = nil
                 myThrow = nil
@@ -513,6 +520,8 @@ public final class BaseballClient {
         refreshDrawnRoute()
         let at = time ?? playTime(at: now)
         let route = drawnRoute
+        myCatchWaited = time != nil
+        myCatchEarly = nil
         var dive = dive
         if dive == nil, chaseIsMine, !Baseball.isTargetRoute(route), Baseball.stickHelps(chance),
            !Baseball.chaseReaches(route: route, chance: chance) {
@@ -527,7 +536,9 @@ public final class BaseballClient {
         if let toward = attempt.diveToward {
             myCatchReached = Baseball.diveReaches(at: attempt.time, toward: toward, chance: chance, route: route)
             myCatchMade = Baseball.diveCatches(at: attempt.time, toward: toward, chance: chance, route: route)
-            myCatchWindow = chance.window
+            let edges = Baseball.diveWindow(chance)
+            myCatchWindow = edges.late
+            myCatchEarly = edges.early
             // The dive is drawn here at once, as the host will record it.
             myLayout = (view.pitchNumber, attempt.time, toward)
             return .field(attempt)

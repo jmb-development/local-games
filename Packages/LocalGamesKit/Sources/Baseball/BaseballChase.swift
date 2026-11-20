@@ -461,11 +461,12 @@ extension Baseball {
             // `validateChase` keeps every kept seq at most `maxChaseSeq`, so this can't overflow.
             state.route.append(ChaseMark(pitch: state.pitchNumber, seq: min(last.seq, maxChaseSeq) + 1,
                                          time: max(time, last.time)))
-        } else if let last = state.route.last, let stick = last.stick, stick.length > 0, time < chance.time,
-                  state.route.count < stickRouteCap {
-            // On the stick: let go (on Easy they jog on to the ball, on Pro they pull up).
+        } else if let last = state.route.last, last.stick != nil, time < chance.time {
+            // On the stick: a mark with no stick, so from here they run on to the ball by themselves at full speed
+            // on either level (`stickRun`), as a fielder nobody steers always has. It may take the place the stick
+            // cap kept for nothing else: the player is gone, so no other mark comes.
             state.route.append(ChaseMark(pitch: state.pitchNumber, seq: min(last.seq, maxChaseSeq) + 1,
-                                         time: max(time, last.time), stick: .zero))
+                                         time: max(time, last.time)))
         }
     }
 }

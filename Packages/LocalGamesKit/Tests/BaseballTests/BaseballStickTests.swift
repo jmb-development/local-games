@@ -15,12 +15,12 @@ final class BaseballStickTests: XCTestCase {
     /// A table with a fielding chance open (the swing just made it) that someone runs (`FieldChance.by`), from the
     /// first seed and swing that gives one matching `want`, at `difficulty`.
     private func chanceTable(players: Int = 2, difficulty: SpoonBallDifficulty = .easy,
-                             seeds: ClosedRange<UInt64> = 1...800,
+                             seeds: ClosedRange<UInt64> = 1...800, chase: Bool = true,
                              _ want: (B.FieldChance) -> Bool = { _ in true }) throws -> (Table, B.FieldChance) {
         for seed in seeds {
             var rng = GameRNG(seed: seed &* 31 &+ 7)
             var sim = Table(playerCount: players, seed: seed)
-            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: true))
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: chase))
             sim.state.difficulty = difficulty
             let y = Double.random(in: -0.8...0.8, using: &rng)
             let late = Double.random(in: -0.12...0.12, using: &rng)
@@ -32,7 +32,7 @@ final class BaseballStickTests: XCTestCase {
             while B.phaseElapsed(sim.state) < p.plateTime + max(late, 0) + 0.02 { try sim.tick(B.dt) }
             try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late, height: p.y + over, power: power)),
                          as: batter)
-            if let chance = sim.state.chance, chance.by != nil, want(chance) { return (sim, chance) }
+            if let chance = sim.state.chance, chance.by != nil || !chase, want(chance) { return (sim, chance) }
         }
         throw XCTSkip("no fielding chance like that")
     }
@@ -167,10 +167,11 @@ final class BaseballStickTests: XCTestCase {
         XCTAssertLessThan(gap, B.fielderReach + B.diveRange)
         XCTAssertFalse(B.catches(at: chance.time, chance: chance, route: route), "a Catch is short")
         let toward = (chance.point - stood) * (1 / gap)
-        let band = B.chaseBandOpens(chance)
         XCTAssertTrue(B.diveCatches(at: chance.time - 0.1, toward: toward, chance: chance, route: route))
-        XCTAssertTrue(B.diveCatches(at: band + 0.01, toward: toward, chance: chance, route: route))
-        XCTAssertFalse(B.diveCatches(at: band - 0.05, toward: toward, chance: chance, route: route), "too early")
+        XCTAssertTrue(B.diveCatches(at: chance.time - chance.window + 0.01, toward: toward, chance: chance,
+                                    route: route))
+        XCTAssertFalse(B.diveCatches(at: chance.time - chance.window - 0.05, toward: toward, chance: chance,
+                                     route: route), "too early")
         XCTAssertFalse(B.diveCatches(at: chance.time + chance.window + 0.05, toward: toward, chance: chance,
                                      route: route), "too late")
         XCTAssertFalse(B.diveCatches(at: chance.time, toward: toward * -1, chance: chance, route: route), "wrong way")
@@ -245,17 +246,38 @@ final class BaseballStickTests: XCTestCase {
         XCTAssertThrowsError(try sim.send(.chase(stick(sim, 4, late, Vec2(1, 0))), as: other))
     }
 
-    /// The runner leaving mid-run lets go of the stick (the host adds it), so the fielder never runs on forever.
-    func testTheRunnerLeavingLetsGoOfTheStick() throws {
-        var (sim, chance) = try chanceTable(players: 4) { B.chaseBandOpens($0) > 1 }
-        let by = try XCTUnwrap(chance.by)
-        try tick(&sim, to: 0.2)
-        try sim.send(.chase(stick(sim, 1, 0.2, Vec2(1, 0))), as: by)
-        try tick(&sim, to: 0.5)
-        try sim.playerLeft(by)
-        XCTAssertNotNil(sim.state.chance, "the play goes on without them")
-        XCTAssertNil(sim.state.chance?.by)
-        XCTAssertEqual(sim.state.route.last?.stick, .zero)
+    /// The runner leaving mid-run hands the fielder back to running by themselves (the host adds a mark with no
+    /// stick): on either level they run on to the ball at full speed, as a fielder nobody steers always has, never
+    /// frozen where the stick left them (Pro) nor running on forever.
+    func testAFielderWhoseRunnerLeftRunsOnByThemselves() throws {
+        for level in [SpoonBallDifficulty.easy, .pro] {
+            var (sim, chance) = try chanceTable(players: 4, difficulty: level) {
+                B.chaseBandOpens($0) > 1.5 && (B.fielderHomes[$0.fielder] - $0.point).length > B.fielderReach + 3
+            }
+            let by = try XCTUnwrap(chance.by)
+            try tick(&sim, to: 0.2)
+            try sim.send(.chase(stick(sim, 1, 0.2, .zero)), as: by)
+            if level == .pro {
+                XCTAssertFalse(B.chaseReaches(route: sim.state.route, chance: chance), "a stick let go stands on Pro")
+            }
+            try tick(&sim, to: 0.5)
+            try sim.playerLeft(by)
+            XCTAssertNotNil(sim.state.chance, "the play goes on without them")
+            XCTAssertNil(sim.state.chance?.by)
+            let last = try XCTUnwrap(sim.state.route.last)
+            XCTAssertNil(last.stick, "running by themselves from here")
+            XCTAssertNil(last.target)
+            XCTAssertTrue(B.chaseReaches(route: sim.state.route, chance: chance), "\(level): they get there")
+            // Running, not teleporting: never faster than the fielder can run.
+            let speed = B.chaseSpeed(fielder: chance.fielder, chance: chance)
+            var prev = B.steeredPosition(route: sim.state.route, fielder: chance.fielder, chance: chance, at: 0.5)
+            for k in 1...Int((chance.time - 0.5) / B.chaseStep) {
+                let t = 0.5 + Double(k) * B.chaseStep
+                let p = B.steeredPosition(route: sim.state.route, fielder: chance.fielder, chance: chance, at: t)
+                XCTAssertLessThanOrEqual((p - prev).length, speed * B.chaseStep + 1e-6, "\(level), t \(t)")
+                prev = p
+            }
+        }
     }
 
     // MARK: The phone
@@ -353,20 +375,21 @@ final class BaseballStickTests: XCTestCase {
         for level in [SpoonBallDifficulty.easy, .pro] {
             let (sim, chance) = try chanceTable(difficulty: level) { B.chaseBandOpens($0) > 1 && !$0.dive }
             let c = phone(sim, me: try XCTUnwrap(chance.by))
-            XCTAssertNil(c.catchPress(at: 0.2), "too early: forgiven")
+            XCTAssertEqual(c.catchPress(at: 0.2), [], "too early: forgiven")
             XCTAssertNotNil(c.earlyTapAt)
             XCTAssertTrue(c.showsWaitForIt(at: 0.3))
             // A beat before the window (inside the band on both levels).
             let grace = chance.time - chance.window - 0.05
             let action = c.catchPress(at: grace)
             if level == .easy {
-                XCTAssertNil(action, "waits for the window")
+                XCTAssertEqual(action, [], "waits for the window")
+                XCTAssertEqual(c.catchPress(at: grace + 0.02), [], "a second press while it waits sends nothing")
                 guard case let .field(attempt)? = c.chaseTick(now: chance.time) else { return XCTFail("made") }
                 XCTAssertLessThanOrEqual(abs(attempt.time - chance.time), chance.window, "in time")
                 XCTAssertEqual(c.myCatchMade, true, "the fielder ran there by itself")
-                XCTAssertEqual(c.myCatchFeel, .juggled, "held, at the edge of the window")
+                XCTAssertEqual(c.myCatchFeel, .clean, "a press that waited for the window is a clean catch")
             } else {
-                guard case .field? = action else { return XCTFail("taken as it comes") }
+                guard case .field? = action.last, action.count == 1 else { return XCTFail("taken as it comes") }
                 XCTAssertEqual(c.myCatchMade, false)
                 XCTAssertEqual(c.myCatchFeel, .bobbled, "the glove was there, a beat early")
                 let misplay = try XCTUnwrap(c.myMisplay, "a clean hook for the misplayed ball")
@@ -383,7 +406,7 @@ final class BaseballStickTests: XCTestCase {
         let me = try XCTUnwrap(chance.by)
         let idle = phone(sim, me: me)
         let band = B.chaseBandOpens(chance) + 0.01
-        guard case let .field(attempt)? = idle.divePress(at: band) else { return XCTFail("a dive") }
+        guard case let .field(attempt)? = idle.divePress(at: band).last else { return XCTFail("a dive") }
         let toward = try XCTUnwrap(attempt.diveToward)
         let at = B.steeredPosition(route: [], fielder: chance.fielder, chance: chance, at: band)
         let ball = chance.point - at
@@ -394,7 +417,7 @@ final class BaseballStickTests: XCTestCase {
         let pushed = phone(sim, me: me)
         pushed.cameraShot = SpoonBallFraming.Shot(eye: [0, 10, 20], look: [0, 0, -60], fieldOfView: 40)
         _ = pushed.stickMoved(Vec2(1, 0), now: 0.1)
-        guard case let .field(sideways)? = pushed.divePress(at: band) else { return XCTFail("a dive") }
+        guard case let .field(sideways)? = pushed.divePress(at: band).last else { return XCTFail("a dive") }
         XCTAssertEqual(sideways.diveToward?.x ?? 0, 1, accuracy: 0.02, "the stick's way")
     }
 
@@ -420,7 +443,7 @@ final class BaseballStickTests: XCTestCase {
             _ = c.stickMoved(Vec2(1, 0), now: 0)
             _ = c.stickReleased(now: release)
             XCTAssertEqual(c.drawnRoute, route(release))
-            guard case let .field(attempt)? = c.catchPress(at: chance.time) else { return XCTFail("a try") }
+            guard case let .field(attempt)? = c.catchPress(at: chance.time).last else { return XCTFail("a try") }
             if level == .easy {
                 XCTAssertNotNil(attempt.diveToward, "dived for it")
                 XCTAssertEqual(c.myCatchMade, true)
@@ -430,6 +453,177 @@ final class BaseballStickTests: XCTestCase {
                 XCTAssertEqual(c.myCatchFeel, .outOfReach)
             }
         }
+    }
+
+    /// A let-go (or any stick mark) still waiting for its send slot when Catch is pressed goes out at once, ahead of
+    /// the try: the host and the phone judge the run the player made, stopped where they let go. Without it the
+    /// fielder would have run on past the ball.
+    func testALetGoJustBeforeCatchReachesTheHostFirst() throws {
+        var (sim, chance) = try chanceTable(difficulty: .pro) {
+            // A fly with time to get there at the eased stick's pace and push off a beat after the start.
+            $0.hang > 0 && $0.window >= 0.21 && $0.time > 1.8 && !$0.dive
+                && (B.fielderHomes[$0.fielder] - $0.point).length
+                    < B.chaseSpeed(fielder: $0.fielder, chance: $0) * ($0.time - 1)
+        }
+        let by = try XCTUnwrap(chance.by)
+        let home = B.fielderHomes[chance.fielder]
+        let d = chance.point - home
+        // Just short of full, so the phone sends exactly these (no rounding past full).
+        let dir = B.stickRounded(d * (0.99 / d.length))
+        let eased = B.stickRounded(dir * 0.8)
+        let r = chance.time - 0.3
+        let press = r + 0.1
+        let n = sim.state.pitchNumber
+        func route(push t0: Double, letGo: Bool) -> [B.ChaseMark] {
+            var marks = [B.ChaseMark(pitch: n, seq: 1, time: 0, stick: .zero),
+                         B.ChaseMark(pitch: n, seq: 2, time: t0, stick: dir),
+                         B.ChaseMark(pitch: n, seq: 3, time: r - 0.02, stick: eased)]
+            if letGo { marks.append(B.ChaseMark(pitch: n, seq: 4, time: r, stick: .zero)) }
+            return marks
+        }
+        // When to push off so that letting go stops them just past the ball, in reach, and running on would take
+        // them out of it.
+        let t0 = try XCTUnwrap(stride(from: 0.15, through: r - 0.2, by: 0.005).first { t0 in
+            B.chaseGap(route: route(push: t0, letGo: true), chance: chance) <= B.fielderReach - 0.3
+                && B.chaseGap(route: route(push: t0, letGo: false), chance: chance) >= B.fielderReach + 0.3
+        }, "no push-off time splits the two runs")
+        let c = phone(sim, me: by)
+        var sent: [B.Action] = []
+        sent += [c.stickOpened(now: 0)].compactMap { $0 }
+        sent += [c.stickMoved(dir, now: t0)].compactMap { $0 }
+        sent += [c.stickMoved(eased, now: r - 0.02)].compactMap { $0 }
+        XCTAssertNil(c.stickReleased(now: r), "too soon after the last mark: it waits for its slot")
+        XCTAssertEqual(sent.count, 3)
+        let pressed = c.catchPress(at: press)
+        guard pressed.count == 2, case let .chase(letGo) = pressed[0], case let .field(attempt) = pressed[1] else {
+            return XCTFail("the waiting let-go, then the try: \(pressed)")
+        }
+        XCTAssertEqual(letGo.stick, .zero)
+        XCTAssertEqual(c.myCatchMade, true, "judged with the let-go")
+        XCTAssertFalse(B.catches(at: attempt.time, chance: chance, route: route(push: t0, letGo: false)),
+                       "without it the fielder runs on past the ball")
+        for action in sent + pressed {
+            let time: Double
+            switch action {
+            case let .chase(mark): time = mark.time
+            case let .field(attempt): time = attempt.time
+            default: return XCTFail("\(action)")
+            }
+            try tick(&sim, to: time + 0.01)
+            try sim.send(action, as: by)
+            if case let .chase(mark) = action, mark.seq == letGo.seq {
+                XCTAssertEqual(sim.state.route.last?.stick, .zero, "the host has the let-go before the try")
+            }
+        }
+        XCTAssertEqual((sim.state.hit?.route ?? sim.state.route).last?.stick, .zero, "and judged the run with it")
+        let fielded = sim.state.throwChoice != nil || sim.state.hit?.fielded == true
+        XCTAssertTrue(fielded, "and the host's call is the phone's")
+    }
+
+    /// On Pro the Dive keeps Catch's window: a press a beat early misses either way, in the window either takes
+    /// the ball. Easy's dive keeps its lean from the band opening.
+    func testOnProTheDiveKeepsCatchsWindow() {
+        let chance = fly(fielder: 7, point: Vec2(0, 70), time: 3, difficulty: .pro)
+        // Ran in, then stood a dive short of the ball.
+        let route = [B.ChaseMark(pitch: 1, seq: 1, time: 0, stick: Vec2(0, -1)),
+                     B.ChaseMark(pitch: 1, seq: 2, time: 0.15, stick: .zero)]
+        let stood = B.steeredPosition(route: route, fielder: 7, chance: chance, at: chance.time)
+        let toward = (chance.point - stood) * (1 / (chance.point - stood).length)
+        let early = chance.time - chance.window - 0.15
+        XCTAssertGreaterThanOrEqual(early, B.chaseBandOpens(chance), "inside the band")
+        XCTAssertFalse(B.catches(at: early, chance: chance, route: route), "a Catch then is early")
+        XCTAssertFalse(B.diveCatches(at: early, toward: toward, chance: chance, route: route), "and so is a Dive")
+        XCTAssertTrue(B.diveCatches(at: chance.time - chance.window * 0.9, toward: toward, chance: chance,
+                                    route: route), "in the window")
+        XCTAssertFalse(B.diveCatches(at: chance.time + chance.window + 0.05, toward: toward, chance: chance,
+                                     route: route), "late")
+        XCTAssertEqual(B.diveWindow(chance).early, chance.window)
+        XCTAssertEqual(B.diveWindow(chance).late, chance.window)
+        // The misplay hook judges the dive against the same window.
+        let attempt = B.CatchAttempt(pitch: 1, time: chance.time - chance.window - 0.05, dive: toward)
+        XCTAssertNotNil(B.misplay(attempt, chance: chance, route: route), "the glove got there a beat early")
+        // Easy keeps its leniency: a dive is in time from the band opening.
+        let easy = fly(fielder: 7, point: Vec2(0, 70), time: 3, difficulty: .easy)
+        XCTAssertEqual(B.diveWindow(easy).early, easy.time - B.chaseBandOpens(easy), accuracy: 1e-9)
+        XCTAssertEqual(B.diveWindow(easy).late, easy.window)
+    }
+
+    /// The stick has the fielder from the moment its layer comes up: on Pro, never touching it, the fielder stands
+    /// (a timed Catch alone doesn't field a ball away from them); on Easy they jog in at half speed, so pushing the
+    /// stick at the ball gets there clearly sooner. With no marks at all (VoiceOver's plain Catch, which never
+    /// opens the stick) the fielder still runs to the ball by themselves exactly as before.
+    func testTheStickHasTheFielderFromTheStart() throws {
+        for level in [SpoonBallDifficulty.pro, .easy] {
+            var (sim, chance) = try chanceTable(difficulty: level) {
+                B.chaseBandOpens($0) > 1.2 && (B.fielderHomes[$0.fielder] - $0.point).length > B.fielderReach + 4
+            }
+            let by = try XCTUnwrap(chance.by)
+            let c = phone(sim, me: by)
+            guard case let .chase(open)? = c.stickOpened(now: 0.02) else { return XCTFail("\(level): opened") }
+            XCTAssertEqual(open.stick, .zero)
+            XCTAssertNil(c.stickOpened(now: 0.3), "once")
+            try tick(&sim, to: open.time + 0.01)
+            try sim.send(.chase(open), as: by)
+            let home = B.fielderHomes[chance.fielder]
+            let speed = B.chaseSpeed(fielder: chance.fielder, chance: chance)
+            let untouched = sim.state.route
+            let at1 = B.steeredPosition(route: untouched, fielder: chance.fielder, chance: chance, at: 1)
+            // The old auto-run, for a play with no marks at all.
+            XCTAssertEqual(B.steeredPosition(route: [], fielder: chance.fielder, chance: chance, at: 1),
+                           B.autoRun(fielder: chance.fielder, chance: chance, at: 1))
+            let pushed = untouched + [B.ChaseMark(pitch: sim.state.pitchNumber, seq: 2, time: 0.02,
+                                                  stick: B.stickRounded((chance.point - home)
+                                                      * (1 / (chance.point - home).length)))]
+            let pushedAt1 = B.steeredPosition(route: pushed, fielder: chance.fielder, chance: chance, at: 1)
+            if level == .pro {
+                XCTAssertEqual(at1, home, "Pro: stands until the stick is pushed")
+                XCTAssertFalse(B.chaseReaches(route: untouched, chance: chance))
+                // A Catch in time with the stick never touched: the ball drops.
+                let pressed = c.catchPress(at: chance.time)
+                guard case let .field(attempt)? = pressed.last else { return XCTFail("a try") }
+                XCTAssertEqual(c.myCatchMade, false)
+                try tick(&sim, to: attempt.time + 0.01)
+                try sim.send(.field(attempt), as: by)
+                XCTAssertNil(sim.state.throwChoice)
+                XCTAssertNotEqual(sim.state.hit?.fielded, true)
+            } else {
+                let jog = (at1 - home).length
+                XCTAssertGreaterThan(jog, 0.5, "Easy: jogs toward the ball")
+                XCTAssertLessThanOrEqual(jog, speed * B.stickIdleJog * 1 + 1e-6, "at half speed at most")
+                XCTAssertGreaterThan((pushedAt1 - home).length, jog * 1.5, "pushing the stick gets there sooner")
+                XCTAssertLessThan((chance.point - at1).dot(chance.point - home), (chance.point - home).dot(
+                    chance.point - home), "toward the ball")
+            }
+        }
+    }
+
+    /// A dive only ever comes from the stick: with the gate off (or from anyone but the player running the
+    /// fielder) the host turns a dive away; the plain tap is taken as ever.
+    func testTheHostTakesADiveOnlyOnTheStick() throws {
+        let (start, chance) = try chanceTable(chase: false) { B.chaseBandOpens($0) > 1 }
+        XCTAssertFalse(start.state.chaseOn)
+        XCTAssertNil(chance.by)
+        let fielders = start.state.teams[1 - start.state.half]
+        let player = try XCTUnwrap(fielders.first)
+        var sim = start
+        let at = chance.time
+        try tick(&sim, to: at + 0.01)
+        let dive = B.CatchAttempt(pitch: sim.state.pitchNumber, time: at, dive: Vec2(0, 1))
+        XCTAssertThrowsError(try sim.send(.field(dive), as: player), "no dive with the gate off")
+        XCTAssertNil(sim.state.chance?.layout)
+        XCTAssertNoThrow(try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: at)), as: player),
+                         "the old tap")
+
+        // Gate on, but the runner left (nobody runs it now): a teammate's dive is turned away too.
+        var (left, onChance) = try chanceTable(players: 4) { B.chaseBandOpens($0) > 1 }
+        let by = try XCTUnwrap(onChance.by)
+        let mate = try XCTUnwrap(left.state.teams[1 - left.state.half].first { $0 != by })
+        try left.playerLeft(by)
+        try tick(&left, to: onChance.time + 0.01)
+        XCTAssertThrowsError(try left.send(.field(B.CatchAttempt(pitch: left.state.pitchNumber, time: onChance.time,
+                                                                 dive: Vec2(0, 1))), as: mate))
+        onChance = try XCTUnwrap(left.state.chance)
+        XCTAssertNil(onChance.layout)
     }
 
     // MARK: Feel, cue and wire
@@ -442,6 +636,13 @@ final class BaseballStickTests: XCTestCase {
         XCTAssertEqual(B.catchFeel(made: false, reached: true, time: 3 + w * 1.3, chance: chance, window: w), .bobbled)
         XCTAssertEqual(B.catchFeel(made: false, reached: true, time: 2, chance: chance, window: w), .early)
         XCTAssertEqual(B.catchFeel(made: false, reached: false, time: 3, chance: chance, window: w), .outOfReach)
+        // An Easy dive is in time from the band opening: one out of reach there was out of reach, not early.
+        let dive = B.diveWindow(chance)
+        XCTAssertGreaterThan(dive.early, w)
+        XCTAssertEqual(B.catchFeel(made: false, reached: false, time: 3 - dive.early + 0.01, chance: chance, window: w,
+                                   early: dive.early), .outOfReach)
+        XCTAssertEqual(B.catchFeel(made: false, reached: false, time: 3 - dive.early - 0.2, chance: chance, window: w,
+                                   early: dive.early), .early)
         // The cue closes as the ball comes in and lights for the window, on both levels; Easy's band is wider.
         let early = B.catchCue(at: 1, chance: chance, route: [])
         XCTAssertEqual(early.closing, 1)
@@ -475,7 +676,8 @@ final class BaseballStickTests: XCTestCase {
         c.receive(sim.publicView(), at: 0)
         XCTAssertFalse(c.usesStick)
         XCTAssertNil(c.stickMoved(Vec2(1, 0), now: 0.1))
-        XCTAssertNil(c.divePress(at: B.chaseBandOpens(chance) + 0.01))
-        XCTAssertNil(c.catchPress(at: 0.1), "the old tap's early grace")
+        XCTAssertEqual(c.divePress(at: B.chaseBandOpens(chance) + 0.01), [])
+        XCTAssertEqual(c.catchPress(at: 0.1), [], "the old tap's early grace")
+        XCTAssertNil(c.stickOpened(now: 0.05), "nor does the stick open the run")
     }
 }

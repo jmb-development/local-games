@@ -12,6 +12,18 @@ extension BaseballClient {
     /// (`steeringEnabled`, the `Baseball.chaseFielding` gate). Off, the catch is the old tap anywhere.
     public var usesStick: Bool { steeringEnabled }
 
+    /// The stick layer came up for a chance that is mine to run: the run is the stick's from here, opened with a
+    /// let-go mark (on Easy the fielder jogs toward the ball at half speed until the stick is pushed, on Pro they
+    /// stand). Sent once, as the play's first mark; nil once the run has a mark, or with nothing to run. VoiceOver
+    /// doesn't open it: its plain Catch (`field`) keeps the fielder running to the ball by themselves.
+    public func stickOpened(now: Double) -> Baseball.Action? {
+        guard usesStick, steersChance, let chance = view?.chance, sentRoute.isEmpty, queuedMark == nil,
+              lastSentStick == nil else { return nil }
+        let time = playTime(at: now)
+        guard time < chance.time else { return nil }
+        return emitMark(target: nil, stick: .zero, time: time, now: now)
+    }
+
     /// The left thumb moved the stick to `stick` (`SpoonBallStick.vector`). Steers the fielder the way it points
     /// through the camera as it is now, until the ball arrives.
     public func stickMoved(_ stick: Vec2, now: Double) -> Baseball.Action? {
@@ -32,8 +44,8 @@ extension BaseballClient {
     /// The stick as the field has it now: through this frame's camera (`Baseball.stickToField`).
     public func stickField(_ stick: Vec2) -> Vec2 { Baseball.stickToField(stick, shot: cameraShot) }
 
-    /// Sends the stick as it is now (let go: length 0), if it says something new: never before it is first pushed
-    /// (until then the fielder runs by itself, as ever), and while held only once it has changed by
+    /// Sends the stick as it is now (let go: length 0), if it says something new: never a let-go before it is
+    /// first pushed or opened (`stickOpened`), and while held only once it has changed by
     /// `Baseball.stickSendChange` (or gone to or from let go). One that comes too soon after the last mark waits
     /// for the slot (`queuedMark`, drawn at once, the latest replacing any waiting one; `chaseTick` sends it).
     func sendStick(now: Double, force: Bool) -> Baseball.Action? {
@@ -58,37 +70,55 @@ extension BaseballClient {
 
     // MARK: Catch and Dive
 
-    /// The Catch button. Too early (before the catch band) the first press is forgiven ("Wait for it"); after that
-    /// a press is the try. On Easy a press a beat before the window waits for it (`tryOrWait`); on Pro it is taken
-    /// as it comes. Not running the chance: the old tap (`field`).
-    public func catchPress(at now: Double) -> Baseball.Action? {
-        guard usesStick, steersChance, let chance = view?.chance else { return field(at: now) }
+    /// The Catch button: what to send, in order. Too early (before the catch band) the first press is forgiven
+    /// ("Wait for it"); after that a press is the try. On Easy a press a beat before the window waits for it
+    /// (`tryOrWait`); on Pro it is taken as it comes. A stick mark still waiting for its slot goes first, at once
+    /// (`flushingStick`). Not running the chance: the old tap (`field`).
+    public func catchPress(at now: Double) -> [Baseball.Action] {
+        guard usesStick, steersChance, let chance = view?.chance else { return field(at: now).map { [$0] } ?? [] }
+        guard waitingTry == nil else { return [] }
         let time = playTime(at: now)
         if time < Baseball.chaseBandOpens(chance) {
             if earlyTapAt == nil {
                 earlyTapAt = now
-                return nil
+                return []
             }
-            return tryCatch(at: now)
+            return flushingStick(now: now) { tryCatch(at: now) }
         }
-        return Baseball.stickHelps(chance) ? tryOrWait(at: now) : tryCatch(at: now)
+        return flushingStick(now: now) { Baseball.stickHelps(chance) ? tryOrWait(at: now) : tryCatch(at: now) }
     }
 
-    /// The Dive button: a dive now, the way the stick points (or at the ball with the stick let go). Too early,
-    /// the first press is forgiven as Catch's is.
-    public func divePress(at now: Double) -> Baseball.Action? {
-        guard usesStick, steersChance, let chance = view?.chance else { return nil }
+    /// The Dive button: a dive now, the way the stick points (or at the ball with the stick let go), after any
+    /// stick mark still waiting for its slot. Too early, the first press is forgiven as Catch's is.
+    public func divePress(at now: Double) -> [Baseball.Action] {
+        guard usesStick, steersChance, waitingTry == nil, let chance = view?.chance else { return [] }
         let time = playTime(at: now)
         if time < Baseball.chaseBandOpens(chance), earlyTapAt == nil {
             earlyTapAt = now
-            return nil
+            return []
         }
-        var toward = diveTowardBall(route: drawnRoute, chance: chance, at: time)
-        if let stick = stickScreen, stick.length > 0.25 {
-            let field = stickField(stick)
-            if field.length > 1e-6 { toward = field * (1 / field.length) }
+        return flushingStick(now: now) {
+            var toward = diveTowardBall(route: drawnRoute, chance: chance, at: time)
+            if let stick = stickScreen, stick.length > 0.25 {
+                let field = stickField(stick)
+                if field.length > 1e-6 { toward = field * (1 / field.length) }
+            }
+            return tryCatch(at: now, dive: toward)
         }
-        return tryCatch(at: now, dive: toward)
+    }
+
+    /// A press that tries for the ball (`press`), after the stick mark still waiting for its slot, sent at once
+    /// out of turn: the try settles the play on the host, so a let-go (or a turn) made just before it would never
+    /// get there and the host and this phone would judge a run the player had already changed. Once a play at
+    /// most (the try ends the running), so the stick still keeps to `Baseball.chaseSendRate` all run long.
+    func flushingStick(now: Double, _ press: () -> Baseball.Action?) -> [Baseball.Action] {
+        var sent: [Baseball.Action] = []
+        if let queued = queuedMark, let stick = queued.stick,
+           let mark = emitMark(target: nil, stick: stick, time: queued.time, now: now) {
+            sent.append(mark)
+        }
+        if let action = press() { sent.append(action) }
+        return sent
     }
 
     /// The way at the ball from where my fielder is at play-clock `time` (unit length).
@@ -119,8 +149,10 @@ extension BaseballClient {
     public var myCatchFeel: Baseball.CatchFeel? {
         guard let made = myCatchMade, let attempt = myCatch, let window = myCatchWindow,
               let chance = view?.chance ?? view?.hit?.chance ?? view?.foul else { return nil }
+        // A press that waited for the window was made on its edge on purpose: a clean catch.
+        if made, myCatchWaited { return .clean }
         return Baseball.catchFeel(made: made, reached: myCatchReached ?? false, time: attempt.time, chance: chance,
-                                  window: window)
+                                  window: window, early: myCatchEarly)
     }
 
     /// My last try's misplay (`Baseball.misplay`): the glove got to the ball but didn't hold it.

@@ -855,8 +855,16 @@ private struct CallSlot: View {
                 return Item(title: feel == .juggled ? "Juggled it, got it!" : "Got it", symbol: "checkmark.circle.fill",
                             fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
             }
-            if let feel, feel != .outOfReach {
-                let title = feel == .bobbled ? "Bobbled it!" : feel == .early ? "Too early" : "Too late"
+            // In time but out of reach: a dive says so, a Catch says where to run next time (below).
+            if let feel, feel != .outOfReach || client.myCatch?.diveToward != nil {
+                let title: String
+                switch feel {
+                case .bobbled: title = "Bobbled it!"
+                case .early: title = "Too early"
+                case .late: title = "Too late"
+                case .outOfReach: title = "Couldn't reach it"
+                case .clean, .juggled: title = "Missed it"
+                }
                 return Item(title: title, symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
             }
             if client.missedTheSpot {

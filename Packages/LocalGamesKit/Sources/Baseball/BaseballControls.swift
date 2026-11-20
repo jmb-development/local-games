@@ -446,6 +446,8 @@ struct StickFieldingControls: View {
     @State private var diveDown = false
     @State private var catchTaps = 0
     @State private var diveTaps = 0
+    /// VoiceOver keeps the fielder running to the ball by themselves (the stick never opens the run).
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -474,6 +476,10 @@ struct StickFieldingControls: View {
             .spoonBallThumbReach(.bottomTrailing)
         }
         .defersSystemGestures(on: .bottom)
+        .onAppear {
+            // The run is the stick's from now (on Pro the fielder stands until it is pushed).
+            if !voiceOverEnabled, !clock.isPaused { send(client.stickOpened(now: clock.now())) }
+        }
         .onDisappear {
             // The layer went (the try, or the play ended under a held thumb): nothing is held any more.
             stickOrigin = nil
@@ -577,10 +583,14 @@ struct StickFieldingControls: View {
     }
 
     /// The Dive disc: live once the catch band is open, painted bright when the run is coming up just short.
+    /// Drawn at four fifths of the Catch disc and laid out at that size too, so its touch circle is exactly the
+    /// disc drawn (and never reaches over the Catch half beside it).
     private func diveDisc(live: Bool, urgent: Bool) -> some View {
-        ActionDisc(title: "Dive", symbol: "figure.fall", tint: urgent ? DesignTokens.Accent.butter.light : tint,
-                   isLive: live, taps: diveTaps)
-            .scaleEffect(0.8, anchor: .bottomTrailing)
+        let size = AppTheme.HUD.mainActionSize * 0.8
+        return ActionDisc(title: "Dive", symbol: "figure.fall",
+                          tint: urgent ? DesignTokens.Accent.butter.light : tint, isLive: live, taps: diveTaps)
+            .scaleEffect(0.8)
+            .frame(width: size, height: size)
             .overlay {
                 Circle()
                     .fill(.clear)
@@ -590,20 +600,31 @@ struct StickFieldingControls: View {
                             .onChanged { _ in
                                 guard !diveDown else { return }
                                 diveDown = true
-                                guard !clock.isPaused else { return }
-                                diveTaps += 1
-                                send(client.divePress(at: clock.now()))
+                                dive()
                             }
                             .onEnded { _ in diveDown = false }
                     )
                     .accessibilityElement()
                     .accessibilityLabel(Text("Dive"))
+                    .accessibilityHint(Text("Dives for the ball"))
                     .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { dive() }
             }
+    }
+
+    private func dive() {
+        guard !clock.isPaused else { return }
+        diveTaps += 1
+        send(client.divePress(at: clock.now()))
     }
 
     private func send(_ action: Baseball.Action?) {
         if let action { onAction(action) }
+    }
+
+    /// Sends a press's actions in order (a stick mark still waiting for its slot, then the try).
+    private func send(_ actions: [Baseball.Action]) {
+        for action in actions { onAction(action) }
     }
 }
 

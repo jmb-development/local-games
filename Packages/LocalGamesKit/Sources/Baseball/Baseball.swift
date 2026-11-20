@@ -861,8 +861,10 @@ public enum Baseball: GameDefinition {
         }
         guard elapsed - attempt.time <= maxSwingLag else { throw GameError("That catch arrived too late") }
         if attempt.dx != nil || attempt.dy != nil {
-            // A dive: a way to go, about one long (it is sent on 2 places).
-            guard let toward = attempt.diveToward, toward.isFinite, abs(toward.length - 1) <= 0.05 else {
+            // A dive: only on the stick (steering on, from the player running the fielder), a way to go, about
+            // one long (it is sent on 2 places).
+            guard state.chaseOn, chance.by == player, let toward = attempt.diveToward, toward.isFinite,
+                  abs(toward.length - 1) <= 0.05 else {
                 throw GameError("That dive didn't make sense")
             }
         }
