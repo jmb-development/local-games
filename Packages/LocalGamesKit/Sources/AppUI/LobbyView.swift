@@ -15,11 +15,13 @@ struct LobbyView: View {
     @State private var kickTarget: PlayerInfo?
     /// The host has been alone for a while: offer Local Network help (a denied permission is silent).
     @State private var aloneForAWhile = false
+    /// Tells the host at once when iOS has denied Local Network access (nobody could find this game).
+    @State private var probe = LocalNetworkProbe()
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How long a host waits alone before the lobby suggests the Local Network setting.
-    static let aloneHelpDelay: Duration = .seconds(20)
+    static let aloneHelpDelay: Duration = .seconds(LocalNetworkHelp.hostQuietDelay)
 
     private var host: HostSession? { session as? HostSession }
     private var lobby: LobbyState { session.lobby }
@@ -44,13 +46,18 @@ struct LobbyView: View {
                         .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
             }
-            if let host, let error = host.transport.lastError {
+            if help == .denied {
+                Section {
+                    LocalNetworkDeniedCard()
+                        .shellListRow(horizontal: AppTheme.Spacing.xxs)
+                }
+            } else if let host, let error = host.transport.lastError {
                 Section {
                     InfoCard(systemImage: "exclamationmark.triangle.fill", tint: AppTheme.Accent.tomato, title: error)
                         .shellListRow(horizontal: AppTheme.Spacing.xxs)
                 }
             }
-            if waitingForFriends, aloneForAWhile {
+            if help == .quiet {
                 Section {
                     LocalNetworkHelpCard(title: "Friends can't find your game?")
                         .shellListRow(horizontal: AppTheme.Spacing.xxs)
@@ -120,6 +127,8 @@ struct LobbyView: View {
                             titleVisibility: .visible, presenting: kickTarget) { player in
             Button("Remove \(player.name)", role: .destructive) { host?.kick(player.id) }
         }
+        .onAppear { if hostsNearby { probe.start() } }
+        .onDisappear { probe.stop() }
         .task(id: humanCount == 1) {
             aloneForAWhile = false
             guard host != nil, humanCount == 1 else { return }
@@ -143,6 +152,19 @@ struct LobbyView: View {
     private var leaveMessage: String {
         guard host != nil else { return "You can join again while \(hostName) is still playing." }
         return humanCount == 1 ? "You'll go back to the games." : "Everyone goes back home."
+    }
+
+    /// The host's game is found over the Local Network (not SharePlay, solo or vs computer).
+    private var hostsNearby: Bool {
+        host != nil && !model.isOnSharePlay && lobby.maxPlayers > 1 && host?.isVsComputer != true
+    }
+
+    /// Local Network help for the host: the big card as soon as access looks denied, the softer one after
+    /// `aloneHelpDelay` alone.
+    private var help: LocalNetworkHelp {
+        guard hostsNearby, let host else { return .none }
+        return LocalNetworkHelp.card(isDenied: probe.isDenied, discoveryError: host.transport.lastError,
+                                     quietLongEnough: waitingForFriends && aloneForAWhile)
     }
 
     /// The host is the only person here, nearby (not on a FaceTime call), in a lobby others can join.
