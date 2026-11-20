@@ -108,7 +108,9 @@ import simd
 ///
 /// **At the toy scale** (the people at 0.4 with the zone fitted: `toyShare`, "Two sizes of people" below) the
 /// close shots have their own designs, written in the figure's and the fitted zone's terms, and the moving camera
-/// comes nearer (`followScale`, `chaseFollowScale`). Every phone, the pitcher's included, cuts at contact out of the
+/// comes nearer (`followScale`, `chaseFollowScale`). The batting shot is a broadcast's low strike-zone camera
+/// from the catcher's place (the catcher put away, `hidesCatcher`), the pitcher's view a long lens from well
+/// behind and above the mound. Every phone, the pitcher's included, cuts at contact out of the
 /// shot the pitch was watched in straight onto the moving camera's own framing of the play (`cutsAtContact`), since
 /// the close shots are too near the plate to ease out of in time (so the raised `pitching` view, today's
 /// pitcher's way out, isn't used there); on the batter's own phone it cuts when the play arrives, onto the play
@@ -239,16 +241,21 @@ public enum SpoonBallFraming {
     /// a zone about 124 pt wide, the pitcher's feet clear the zone's top bar, and the far wall ends just under
     /// the HUD.
     ///
-    /// At the toy scale: 8 back and 5.25 up, looking at (0, 3, 0), 16 degrees down: lower and nearer, so the
-    /// batter, standing as far from the cutter in a person's terms as today, is the big piece beside the zone
-    /// (whole, about 180 pt tall on the SE, right of the aim pad), the fitted zone about 53 pt wide on the SE, the
-    /// catcher still wholly under it and the pitcher's feet still clear above it. The zone can't be bigger with
-    /// the batter where they stand: the batter's far side is 3.2 zone-widths left of the zone's middle, and the
-    /// aim pad is 217 pt left of the middle on the SE.
+    /// At the toy scale it is a broadcast's low strike-zone camera instead: the catcher's own eye height just
+    /// behind the plate (3.6 back, 1.7 up), looking level out at the pitcher (at (0, 1.5, -20), half a degree
+    /// down), field of view 42. The catcher, whose place the camera takes, is put away with the mitt
+    /// (`hidesCatcher`), so nothing stands between the eye and the zone. The fitted zone is big and centred (the
+    /// cutter's outer edge x 270 to 397, y 149 to 276 on the SE; 115 pt inside), the pitcher stands in its opening
+    /// (cap about y 145, feet about y 198, inside the top two thirds), so every pitch comes straight at the
+    /// camera, and the batter is the near piece framing the left side, cut by the edge, the top and the bottom.
+    /// The far wall's foot is about halfway up the picture, and the wall runs up past the top edge. Exempt from
+    /// the grammar's elevation (the owner's view along the pitch); the lens is inside it.
     public static var batting: Shot {
         designed(Shot(eye: [0, 16.2, 22.0], look: [0, 7.3, 0], fieldOfView: 42),
-                 toy: Shot(eye: [0, 5.25, 8], look: [0, 3, 0], fieldOfView: 42))
+                 toy: toyBatting)
     }
+    /// The batting shot's toy design (`batting`).
+    static let toyBatting = Shot(eye: [0, 1.7, 3.6], look: [0, 1.5, -20], fieldOfView: 42)
     /// Raised behind the plate, looking out at the mound: the pitcher's camera cuts round to it at contact
     /// (from `moundSide`) and eases out from there after the ball. Not used at the toy scale, where every phone,
     /// the pitcher's included, cuts at contact straight onto the play (`cutsAtContact`).
@@ -261,11 +268,12 @@ public enum SpoonBallFraming {
     /// every pitch to the scatter's limit clear of the batting HUD. 23 degrees down: exempt from the tabletop
     /// grammar's minimum like the batting shot (it is the view along the pitch).
     ///
-    /// At the toy scale it is the batting shot itself: the pitch is already three times as far off at the hand as
-    /// at the plate from there, so the camera holds still through the wind-up.
+    /// At the toy scale it is the batting shot itself (the low strike-zone camera): the pitch comes straight at
+    /// the camera from six times as far off at the hand as at the plate, so the camera holds still through the
+    /// wind-up and the pitch. The ball is not drawn once it is past the plate (`drawsBall`): the catcher it
+    /// would land on is put away.
     public static var plateSide: Shot {
-        designed(Shot(eye: [0, 18, 25], look: [0, 5.6, -4], fieldOfView: 37),
-                 toy: Shot(eye: [0, 5.25, 8], look: [0, 3, 0], fieldOfView: 42))
+        designed(Shot(eye: [0, 18, 25], look: [0, 5.6, -4], fieldOfView: 37), toy: toyBatting)
     }
     /// The pitcher's own view (`ShotKind.moundSide`) while aiming and until contact or the call: from behind and
     /// above the mound, a little out past the throwing (first-base) shoulder, looking in at the plate, so the
@@ -276,14 +284,16 @@ public enum SpoonBallFraming {
     /// first base on the left.
     ///
     /// At the toy scale the plate is 19 units off, 50 times the fitted zone's half-width, so the view is a long
-    /// lens from far behind (field of view 3.5, eye 81 behind the mound and 13.5 up, 6 out past the throwing
-    /// shoulder, looking at (-0.04, 0.75, 0)): the zone about 51 pt wide on the SE rather than 10, the pitcher whole
-    /// and beside it, every pitch on screen. 7.3 degrees down: high enough that the runner leading off second,
-    /// between the camera and the plate, passes under the bottom of the picture even on the wide phone; the
-    /// narrow picture's top still meets the counter.
+    /// lens from far behind and well up (field of view 4, eye 91 behind the mound and 22 up, 3 out on the glove
+    /// side, looking at (0.3, -0.3, 0)), pulled back so the pitcher is a smaller piece lower-left and the plate
+    /// end reads as the subject: the zone centred (about x 325 to 370, y 82 to 126 on the SE), the catcher and
+    /// the batter whole round it, the pitcher (about x 240 to 318, y 190 to 337) lower-left with the hand clear of
+    /// the zone, and every pitch, with its preview (`SpoonBallPitchPreview`), on screen. 11.5 degrees down: the
+    /// runner leading off second passes under the bottom of the picture, and the narrow picture's top meets the
+    /// counter.
     public static var moundSide: Shot {
         designed(Shot(eye: [2.5, 19, -42], look: [1, 0.5, -2], fieldOfView: 40),
-                 toy: Shot(eye: [6, 13.5, -100], look: [-0.04, 0.75, 0], fieldOfView: 3.5))
+                 toy: Shot(eye: [-3, 22, -110], look: [0.3, -0.3, 0], fieldOfView: 4))
     }
     /// The diamond from behind home, closer and steeper than the field shot, while a throw is picked on a ground
     /// ball (the bases big enough to be the tap targets).
@@ -1213,11 +1223,26 @@ public enum SpoonBallFraming {
     public static let boardTop: Float = 0.6
     /// The cloth's top (the outfield).
     public static let placematTop: Float = 0.25
-    /// The top of the pitcher's mound (the cookie, kit unit 1.2, `SpoonBallScene.cookieUnit`, on the board), where the
-    /// pitcher stands.
-    public static let moundTop: Float = boardTop + 0.9 * 1.2
+    /// The top of the pitcher's mound (the cookie, `SpoonBallMound`, on the board), where the pitcher stands: 1.08
+    /// up today (the kit's cookie at unit 1.2), 0.45 at the toy scale.
+    public static var moundTop: Float { boardTop + SpoonBallMound.thickness }
     /// The middle of the mound's top in the world: what the pitcher's hand spots scale about.
     public static var moundCentre: SIMD3<Float> { world(Baseball.fielderHomes[0], height: moundTop) }
+    /// The middle of today's cookie top (1.68 up): the pitcher's points (`handSpot`, `SpoonBallPitchPath.cock`,
+    /// `Baseball.releaseWorld`) are written as today's world points standing on it.
+    static var designedMoundCentre: SIMD3<Float> { world(Baseball.fielderHomes[0], height: boardTop + 1.08) }
+    /// A pitcher's point written on today's cookie (`designedMoundCentre`) where the drawn pitcher has it: scaled
+    /// with the people about the mound's middle and carried onto the drawn cookie's top, so it keeps its height
+    /// over the pitcher's feet however thick the cookie is drawn (exactly the written point today).
+    public static func onMound(_ point: SIMD3<Float>) -> SIMD3<Float> {
+        let k = SpoonBallProportions.figure
+        return point * k + (moundCentre - designedMoundCentre * k)
+    }
+    /// `onMound` in doubles, for the flight's maths.
+    public static func onMound(_ point: SIMD3<Double>) -> SIMD3<Double> {
+        let m = moundCentre, d = designedMoundCentre, k = Double(SpoonBallProportions.figure)
+        return point * k + (SIMD3(Double(m.x), Double(m.y), Double(m.z)) - SIMD3(Double(d.x), Double(d.y), Double(d.z)) * k)
+    }
     /// Balls in play are drawn this much lower than the field maths says, so even a towering fly stays on screen
     /// (its shadow on the cloth shows where it is). Read only by `drawnHeight`.
     public static let flightHeightScale: Float = 0.75
@@ -1369,7 +1394,7 @@ public enum SpoonBallFraming {
     /// (1 at today's size and fit; the people's scale when only they shrink).
     public static var zoneUnit: Float { zoneScale / SpoonBallProportions.person(designedZone.half) * SpoonBallProportions.figure }
     /// Where the pitcher lets go (z), just in front of the mound at field y = 19 (a step ahead of the pitcher).
-    public static var releaseZ: Float { SpoonBallProportions.about(moundCentre, [0, 0, -17]).z }
+    public static var releaseZ: Float { onMound([0, 0, -17]).z }
 
     /// A pitch point (zone units, depth 0 at the hand ... 1 at the plate) in the world.
     public static func pitchWorld(_ point: Baseball.PitchPoint) -> SIMD3<Float> {
@@ -1423,6 +1448,25 @@ public enum SpoonBallFraming {
     public static var catcherSpot: SIMD3<Float> {
         SpoonBallProportions.about([0, boardTop, 0], world(Baseball.fielderHomes[1], height: boardTop))
     }
+    /// Whether a camera at `eye` sits so low behind the crouching catcher that the catcher would stand in front
+    /// of the strike zone: the sight line from the eye to the bottom of the zone's cutter passes under the
+    /// catcher's cap where it crosses the catcher. The scene then draws neither the catcher nor its oven mitt (the
+    /// view from behind the plate is the catcher's own, as a broadcast's strike-zone camera is), and the ball only
+    /// up to the back of the plate (`drawsBall`), so a pitch let go by flies on out of the picture rather than
+    /// stopping in an unseen mitt. Only the toy-scale batting shot (and the plate-side shot, the same) is that
+    /// low; every other shot looks down over the catcher and keeps it.
+    public static func hidesCatcher(eye: SIMD3<Float>) -> Bool {
+        let catcher = catcherSpot
+        guard eye.z > catcher.z else { return false }
+        let bottom = SIMD3<Float>(0, zoneY - zoneOuter, 0)
+        let sight = eye + (bottom - eye) * ((eye.z - catcher.z) / (eye.z - bottom.z))
+        return abs(sight.x - catcher.x) < figureRadius + zoneOuter && sight.y < catcher.y + catcherHeight
+    }
+    /// Whether the ball at `p` is drawn from a camera at `eye`: always, unless the camera `hidesCatcher`; then
+    /// only until it has passed the back of the plate (`plateRadius` behind the zone plane).
+    public static func drawsBall(at p: SIMD3<Float>, eye: SIMD3<Float>) -> Bool {
+        !hidesCatcher(eye: eye) || p.z <= plateRadius
+    }
     /// The catcher's oven mitt (its middle; it is 1.6 wide and 2.0 tall): at rest beside the plate, and where it
     /// slides to under a pitch crossing at world x (a pitch let go by, or missed, ends up in it).
     public static var mittRest: SIMD3<Float> { SpoonBallProportions.about([0, boardTop, 0], [1.5, 2.0, 3.6]) }
@@ -1443,7 +1487,7 @@ public enum SpoonBallFraming {
     /// Where the pitcher holds the tomato before the throw: out to the side at the hip (beside the body as the
     /// pitch camera sees it, never over the head), on the first-base side. The pitch leaves from here and blends
     /// onto its true line over the first `handBlend` of the flight.
-    public static var handSpot: SIMD3<Float> { SpoonBallProportions.about(moundCentre, [3.9, 5.2, -19]) }
+    public static var handSpot: SIMD3<Float> { onMound([3.9, 5.2, -19]) }
     public static let handBlend: Double = 0.18
 
     /// The lowest a pitch (or its crossing mark) is drawn at ball scale `scale`: resting on the plate's well, so a
@@ -1497,6 +1541,21 @@ public enum SpoonBallFraming {
     public static func aimWorld(_ aim: Vec2) -> SIMD3<Float> {
         SIMD3(Float(aim.x) * zoneScale, zoneY + Float(aim.y) * zoneScale, 0.12)
     }
+
+    /// The pitcher's target mark on the zone (a butter dot in a dark ring, drawn at unit size with a ring of
+    /// `aimMarkDrawn`): its ring's radius in the world, `distance` from a camera with vertical field of view
+    /// `fieldOfView` (degrees). Today 0.6 everywhere, as it always was. At the toy scale it is drawn in the fitted
+    /// zone's terms, a little over half the zone wide (0.55 of its half-width), so from behind the plate it marks
+    /// a spot in the zone rather than covering it; but never under `aimMarkMinimumScreen` of the screen's height,
+    /// so from behind the mound, 100 units back, the target still reads (about 18 pt across on the SE).
+    public static func aimMarkRadius(distance: Float, fieldOfView: Float) -> Float {
+        let minimum = designed(0, toy: aimMarkMinimumScreen) * 2 * tan(fieldOfView * .pi / 360) * distance
+        return max(designed(aimMarkDrawn, toy: 0.55 * zoneScale), minimum)
+    }
+    /// The target mark's ring radius as built (today's size).
+    public static let aimMarkDrawn: Float = 0.6
+    /// The target mark's least ring radius at the toy scale, as a share of the screen's height.
+    public static let aimMarkMinimumScreen: Float = 0.024
 
     /// The spoon ring's half-width and half-height in the world for a swing of `power` at the match's `difficulty` (the
     /// rules' reach oval, `SpoonBallDifficulty.Tuning.reach`).

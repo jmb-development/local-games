@@ -306,6 +306,11 @@ normal maps. Tile with `textureCoordinateTransform.scale`. One textured cloth pl
     rather than holding the whole field, because the owner asked for it so catches and fielding feel real
     (`SpoonBallFraming.aim`). Limits: elevation at least 35° and FOV 38-45° throughout, only short eased moves (no
     mid-play cuts or jolts), and Reduce Motion falls back to the fixed shots, cut to.
+  - Owner exemption: Spoon Ball's views along the pitch (`SpoonBallFraming.batting`, `plateSide`, `moundSide`)
+    look along the pitch rather than down on the table, because the owner asked for a broadcast's strike-zone
+    camera: today 22 to 25° down; with the toy people the batting shot is the low strike-zone camera from the
+    catcher's place (about level, the catcher put away, FOV 42) and the pitcher's own view a long lens from well
+    behind the mound (11.5° down). Limits: only while a pitch is aimed and thrown; the play keeps the grammar.
 - **Chase** grammar (Racing): existing wide FOV, never below 18° elevation.
 - Every scene: unlit gradient sky dome `wall` (horizon) -> `wallZenith`, and a matching SwiftUI `.background(wall)` so
   letterboxing never flashes. Racing outdoor themes keep their sky, warmed 10% toward #FFE0B8.

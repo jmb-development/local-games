@@ -409,12 +409,24 @@ class BaseballSwingTests: XCTestCase {
     /// The spoon (knob, hands, along the handle, the bowl's middle and edges, the tip) and the stepped batter are
     /// in the batting shot on both phones through every moment of every swing, clear of the HUD's top row and
     /// the controls; the batter's piece also stays clear of the zone and right of the aim pad.
+    ///
+    /// At the toy scale the batting shot is the low strike-zone camera just behind the plate, and the batter is
+    /// the near piece framing its left side, cut by the edge and the top (`BaseballFramingTests`'
+    /// `batterAtTheEdge`). The swing itself, from the tap through contact and the follow-through, is still wholly
+    /// in the picture and clear of the HUD: what the batter needs to see, the spoon meeting the ball over the
+    /// plate. While aiming and loading the spoon is cocked up over the batter's back shoulder and goes out of
+    /// the top-left of the picture with the batter's cap: the hands stay in the picture, clear of the HUD, and
+    /// no part of the cocked spoon crosses the zone or the pitcher, so it never hides the pitch or the ring. The
+    /// batter's piece stays clear of the zone, with a good part of it (40 pt or more) showing right of the aim
+    /// pad, which sits over the edge it is cut by.
     func testTheSpoonAndTheBatterStayInTheBattingShot() throws {
+        let toy = SpoonBallToyScale.isOn
         for layout in layouts {
             let w = Float(layout.size.width), h = Float(layout.size.height)
             let floor = Float(layout.size.height - layout.bottom)
             var hud = layout.battingHUD
             hud = hud.map { ($0.rect.insetBy(dx: -2, dy: -2), $0.name) }
+            let zone = try zoneBox(width: w, height: h)
             for kind in kinds {
                 for aim in aims {
                     for (load, progress) in moments {
@@ -431,6 +443,11 @@ class BaseballSwingTests: XCTestCase {
                         for (name, p) in points {
                             let what = "\(name) of the \(kind)'s spoon at \(aim), \(load), \(String(describing: progress)) on \(w)"
                             let s = try XCTUnwrap(F.batting.project(p, width: w, height: h), what)
+                            if toy && progress == nil && name != "hands" {
+                                // Cocked: out of the top-left with the batter's cap, never over the zone.
+                                XCTAssertLessThan(CGFloat(s.x), zone.minX, "\(what) clear of the zone at \(s)")
+                                continue
+                            }
                             XCTAssertGreaterThan(s.x, Float(layout.leading) + 4, what)
                             XCTAssertLessThan(s.x, w - Float(layout.trailing) - 4, what)
                             XCTAssertGreaterThan(s.y, 4, what)
@@ -444,8 +461,11 @@ class BaseballSwingTests: XCTestCase {
                     // The piece itself, stepped and shuffled for this aim.
                     let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: 0, progress: nil)
                     let piece = try silhouette(feet: pose.feet, kind: kind, width: w, height: h)
-                    let zone = try zoneBox(width: w, height: h)
                     XCTAssertLessThan(piece.maxX, zone.minX - 12, "the batter clear of the zone at \(aim) on \(w)")
+                    if toy {
+                        XCTAssertGreaterThan(piece.maxX, layout.aimPad.maxX + 40, "showing right of the aim pad at \(aim) on \(w)")
+                        continue
+                    }
                     XCTAssertGreaterThan(piece.minX, layout.aimPad.maxX + 8, "right of the aim pad at \(aim) on \(w)")
                     for (rect, hudName) in hud {
                         XCTAssertFalse(piece.intersects(rect), "the batter under the \(hudName) at \(aim) on \(w)")
