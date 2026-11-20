@@ -307,6 +307,9 @@ extension SpoonBallMoments {
         public var detail: String?
         public var note: String?
         public var voiceOver: String
+        /// The job the note names on the inning card ("Swap! Now you pitch"), so the card draws its capsule from the
+        /// same words; nil when the note is about the team.
+        public var job: Baseball.DefenseRole? = nil
     }
 
     /// "Top 2", "Bottom 3": the half in two words, big enough to read at a glance.
@@ -347,14 +350,18 @@ extension SpoonBallMoments {
             let batting = "\(Baseball.teamNames[half]) bat"
             let who = batter.map(name)
             var note = myTeam.map { $0 == half ? "Your team bats" : "Your team fields" }
-            if let role, let myTeam, myTeam != half { note = role.inningNote(after: previousRole) }
+            var job: Baseball.DefenseRole?
+            if let role, let myTeam, myTeam != half {
+                note = role.inningNote(after: previousRole)
+                job = role
+            }
             var spoken = "\(half == 0 ? "Top" : "Bottom") of inning \(inning). "
                 + "\(Baseball.teamNames[0]) \(runs[0]), \(Baseball.teamNames[1]) \(runs[1]). \(batting)"
             if let who { spoken += ", \(who) is up first" }
             spoken += "."
             if let note { spoken += " \(note)." }
             return CardText(title: halfLabel(inning: inning, half: half), name: who, detail: batting, note: note,
-                            voiceOver: spoken)
+                            voiceOver: spoken, job: job)
         }
     }
 }

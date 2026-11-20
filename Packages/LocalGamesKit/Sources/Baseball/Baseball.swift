@@ -443,8 +443,8 @@ public enum Baseball: GameDefinition {
         public var bots: Set<PlayerID> = []
         /// Who runs the fielder on every fielding chance this half (`chooseFieldBy`); copied into `FieldChance.by`.
         public var fieldBy: PlayerID?
-        /// Defense roles are on in this match (`Baseball.defenseRoles` on the host that started it): the pitcher
-        /// goes by the inning (`whoDefends`) and the view names the half's fielder (`PublicView.fielder`).
+        /// Defense roles are on in this match (`Baseball.defenseRoles` on the host that started it): the view names
+        /// the half's fielder (`PublicView.fielder`), so each phone can say its job.
         public var rolesOn = false
         /// The steering marks on the open fielding chance, in order (`ChaseMark`, at most `routeCap`).
         public var route: [ChaseMark] = []
@@ -1117,16 +1117,15 @@ public enum Baseball: GameDefinition {
         return id
     }
 
-    /// The fielding team's next present pitcher (advances the order).
+    /// The fielding team's next present pitcher (advances the order): `whoDefends` on the side's pitching turn,
+    /// which goes round the side once a half it fields (and on when its pitcher leaves), so two teammates take turns
+    /// an inning at a time.
     static func nextPitcher(_ state: inout State) -> PlayerID? {
         let side = 1 - state.half
         let team = present(state.teams[side], state)
         guard !team.isEmpty else { return nil }
-        let id = team[state.pitchingOrder[side] % team.count]
+        let id = whoDefends(side: team, turn: state.pitchingOrder[side], bots: state.bots).pitcher
         state.pitchingOrder[side] += 1
-        // Defense roles: the pitcher goes by the inning, so teammates swap every inning however anyone came and went
-        // (the same pitcher as the rotation above whenever nobody has left).
-        if state.rolesOn { return whoDefends(side: team, turn: state.inning - 1, bots: state.bots).pitcher }
         return id
     }
 

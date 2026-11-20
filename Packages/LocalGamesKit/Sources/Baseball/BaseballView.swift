@@ -841,8 +841,9 @@ private struct CallSlot: View {
             return Item(title: "Catch! Tap when the rings meet", symbol: "hand.raised.fill", fill: nil, isCall: false,
                         big: false)
         }
-        // Two on my side: my job this half while there is nothing else to say ("You pitch", "You field").
-        if view.phase == .aim || view.phase == .pitch, let role = view.defenseRole(of: me) {
+        // Two on my side and I catch this half: my job while there is nothing else to say ("You catch"). The
+        // pitcher's phone has the pitching controls to say theirs (a label here would come and go every pitch).
+        if view.phase == .aim || view.phase == .pitch, let role = view.defenseRole(of: me), role == .field {
             return Item(title: role.label, symbol: role.symbol, fill: nil, isCall: false, big: false)
         }
         return nil
@@ -1057,8 +1058,7 @@ private struct SpoonBallMomentsOverlay: View {
         case let .homeRun(batter, team, _):
             HomeRunCard(text: text, player: batter.flatMap { player($0) }, team: team)
         case let .inningChange(_, half, runs, batter):
-            InningCard(text: text, player: batter.flatMap { player($0) }, battingTeam: half, runs: runs,
-                       role: view.defenseRole(of: me))
+            InningCard(text: text, player: batter.flatMap { player($0) }, battingTeam: half, runs: runs)
         }
     }
 }
@@ -1220,13 +1220,12 @@ private struct HomeRunCard: View {
 /// Between half-innings, for a six year old: the half in big numbers ("Top 2"), the score as two tiles in the
 /// teams' colours (mark, name, runs), who bats now with their first batter, and whether my team bats or fields;
 /// with two on my fielding side, my job instead ("Swap! Now you pitch", or "Now you pitch" when my job didn't
-/// change hands) on a butter capsule, so it stands out.
+/// change hands) on a butter capsule, so it stands out (the job comes with the words, `CardText.job`).
 private struct InningCard: View {
     let text: SpoonBallMoments.CardText
     let player: PlayerInfo?
     let battingTeam: Int
     let runs: [Int]
-    var role: Baseball.DefenseRole? = nil
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.s) {
@@ -1254,9 +1253,9 @@ private struct InningCard: View {
             }
             .foregroundStyle(AppTheme.Ink.primary)
             if let note = text.note {
-                if let role {
+                if let job = text.job {
                     let fill = DesignTokens.Accent.butter.light
-                    Label(note, systemImage: role.symbol)
+                    Label(note, systemImage: job.symbol)
                         .font(.headline.weight(.bold))
                         .fontDesign(.rounded)
                         .foregroundStyle(DesignTokens.label(on: fill).color)
