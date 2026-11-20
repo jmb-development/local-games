@@ -75,7 +75,7 @@ Packages/LocalGamesKit/Sources/
   WhoSaidIt Sketch Minefield PartyBoard Bumper PerkDuel
   GameCatalog
 App/                      Xcode project, Info.plist, assets, setup guide (App/README.md)
-scripts/test.sh           runs the whole suite on Linux or macOS
+scripts/test.sh           runs the tests on Linux or macOS (tiers in TESTING.md)
 scripts/check_pbxproj.py  validates the hand-written Xcode project
 scripts/testflight.sh     one-command TestFlight upload (docs/TESTFLIGHT.md)
 ```
@@ -92,7 +92,8 @@ setting). For TestFlight (friends and family over FaceTime): `scripts/testflight
 **Tests (Linux or macOS, no Xcode needed):**
 
 ```
-scripts/test.sh                      # everything (about 2,500 tests)
+scripts/test.sh                      # the PR tier, what CI runs (a few minutes)
+scripts/test.sh all                  # everything (about 3,100 tests, over half an hour)
 scripts/test.sh --filter HoldEmTests # one module
 ```
 
