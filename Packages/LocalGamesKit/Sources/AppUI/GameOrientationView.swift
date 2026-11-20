@@ -19,10 +19,65 @@ public extension View {
     ///
     ///     MyArena().gameOrientation(.landscape)
     ///     if view.phase == .board { BoardView() } else { MinigameView().gameOrientation(.landscape) }
+    ///
+    /// On an iPad this also sizes the game (`ScreenLayout.gameFrame`): a landscape game in an upright window is
+    /// letterboxed to 4:3 at the bottom, a portrait game in a wide window gets a centred column. It does so in the
+    /// same layout pass the game first appears in, so a game never sees the wrong shape. Declare it once, at the root
+    /// of the game's view (an inner declaration still wins the orientation, but only the outermost one sizes).
     func gameOrientation(_ orientation: GameOrientation) -> some View {
-        transformPreference(GameOrientationPreferenceKey.self) { value in
-            if value == nil { value = orientation }
-        }
+        modifier(GameFrameModifier(orientation: orientation))
+            .transformPreference(GameOrientationPreferenceKey.self) { value in
+                if value == nil { value = orientation }
+            }
+    }
+}
+
+private struct GameAreaKey: EnvironmentKey {
+    static let defaultValue: CGSize? = nil
+}
+
+extension EnvironmentValues {
+    /// iPad only: the space the game container has for the game (set by `GameContainerView`); `nil` on a phone,
+    /// where the window always rotates to the game's orientation and the game gets all of it.
+    var gameArea: CGSize? {
+        get { self[GameAreaKey.self] }
+        set { self[GameAreaKey.self] = newValue }
+    }
+}
+
+/// Sizes a game on an iPad to `ScreenLayout.gameFrame` inside the container's `gameArea`. No change on a phone
+/// (`gameArea` is nil there): every frame is given nil, which passes the layout straight through. Always the same view structure, so the game's state is
+/// never reset when the iPad turns.
+private struct GameFrameModifier: ViewModifier {
+    let orientation: GameOrientation
+    @Environment(\.gameArea) private var area
+
+    private var frame: (width: CGFloat, height: CGFloat)? {
+        guard let area, area.width > 0, area.height > 0 else { return nil }
+        let f = ScreenLayout.gameFrame(for: orientation, width: Double(area.width), height: Double(area.height),
+                                       device: .pad)
+        return (CGFloat(f.width), CGFloat(f.height))
+    }
+
+    func body(content: Content) -> some View {
+        let f = frame
+        content
+            // Only the outermost declaration sizes the game.
+            .environment(\.gameArea, nil)
+            // `nil` everywhere on a phone: these frames then pass the layout straight through.
+            .frame(maxWidth: f?.width, maxHeight: f?.height)
+            // A letterboxed landscape game sits at the bottom of an upright iPad, where the thumbs are; the
+            // "Turn your iPad sideways" pill goes in the band above. A portrait column is centred.
+            .frame(maxWidth: f == nil ? nil : .infinity, maxHeight: f == nil ? nil : .infinity,
+                   alignment: orientation.isLandscape ? .bottom : .center)
+    }
+}
+
+public extension DeviceKind {
+    /// True when the app's window scene is in a portrait interface orientation (an iPad held upright).
+    @MainActor static var interfaceIsPortrait: Bool {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        return scene?.effectiveGeometry.interfaceOrientation.isPortrait ?? false
     }
 }
 
@@ -64,17 +119,22 @@ public final class OrientationController {
     /// The orientation currently applied.
     public private(set) var current: GameOrientation = .portrait
 
-    /// The interface orientations the app allows right now.
+    /// The interface orientations the app allows right now. An iPad allows every orientation all the time: it is
+    /// never rotated for the player (it may be in a Stage Manager or Split View window, where iPadOS ignores
+    /// orientation locks anyway); games letterbox instead (`ScreenLayout.gameFrame`).
     public var supportedMask: UIInterfaceOrientationMask {
-        current.isLandscape ? .landscape : .portrait
+        if DeviceKind.current == .pad { return .all }
+        return current.isLandscape ? .landscape : .portrait
     }
 
     private init() {}
 
-    /// Allows only `orientation` and asks iOS to rotate there. Does nothing when it is already applied.
+    /// Allows only `orientation` and asks iOS to rotate there. Does nothing when it is already applied, and only
+    /// records it on an iPad.
     public func apply(_ orientation: GameOrientation) {
         guard orientation != current else { return }
         current = orientation
+        guard DeviceKind.current == .phone else { return }
         let mask = supportedMask
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for window in scene.windows {
@@ -90,7 +150,8 @@ public final class OrientationController {
 }
 
 /// Install in the app target so iOS asks KTG which orientations are allowed (Info.plist lists portrait and both
-/// landscapes; this narrows it to portrait except while a game asks for landscape):
+/// landscapes for iPhone, all four for iPad; on an iPhone this narrows it to portrait except while a game asks for
+/// landscape):
 ///
 ///     @UIApplicationDelegateAdaptor(GameOrientationAppDelegate.self) private var orientationDelegate
 @MainActor
@@ -101,12 +162,16 @@ public final class GameOrientationAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// A small pill asking the player to turn the phone, shown only when iOS could not rotate for us.
+/// A small pill asking the player to turn the phone, shown only when iOS could not rotate for us; on an iPad, under a
+/// landscape game letterboxed in an upright window.
 struct RotateHint: View {
     let orientation: GameOrientation
+    var device: DeviceKind = .phone
+
+    private var deviceName: String { device == .pad ? "iPad" : "phone" }
 
     var body: some View {
-        Label(orientation.isLandscape ? "Turn your phone sideways" : "Turn your phone upright",
+        Label(orientation.isLandscape ? "Turn your \(deviceName) sideways" : "Turn your \(deviceName) upright",
               systemImage: orientation.isLandscape ? "rotate.right" : "rotate.left")
             .font(.headline)
             .fontDesign(.rounded)

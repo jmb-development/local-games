@@ -157,7 +157,8 @@ public enum SpoonBallFraming {
             let d = p - eye
             let z = simd_dot(d, forward)
             guard z > 0.01 else { return nil }
-            let t = tan(fieldOfView / 2 * .pi / 180)
+            // Widened on a screen squarer than a phone's (an iPad), as the scene's camera is: `SpoonBallNarrowScreen`.
+            let t = tan(fieldOfView / 2 * .pi / 180) * SpoonBallNarrowScreen.tangentScale(width: width, height: height)
             let aspect = width / height
             let u = simd_dot(d, right) / z / (t * aspect)
             let v = simd_dot(d, up) / z / t

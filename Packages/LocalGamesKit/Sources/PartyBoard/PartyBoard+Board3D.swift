@@ -345,6 +345,8 @@ public enum BoardHUD {
     public static let statusHeight: Double = 36
     /// Clear space the camera keeps under the top HUD and over the bottom bar.
     public static let air: Double = 8
+    /// The widest the top HUD and the bottom bar get (an iPad; every phone is narrower).
+    public static let maxWidth: Double = 620
     /// From the navigation bar's bottom edge to the top of the free area: 4 + 40 + 4 + 36 + 8 = 92 pt (the last
     /// build's two-row strip and two-line status pill took 116).
     public static var belowNavigationBar: Double { topPadding + stripHeight + gap + statusHeight + air }
@@ -392,6 +394,20 @@ public struct BoardViewport: Hashable, Sendable {
     }
 
     public var aspect: Double { width / height }
+
+    /// The screen height the camera's point limits were tuned on (the 393 x 852 phone).
+    public static let tunedHeight: Double = 852
+
+    /// How much the camera's limits in points (`BoardCamera.readableHeight`, `BoardCameraDirector.movingHeight`)
+    /// scale on this screen: 1 on every phone (so phones frame exactly as before), and on a big screen (an iPad,
+    /// `ScreenLayout.isBig`) the height over `tunedHeight`, so a figure keeps a phone's share of the height (on a
+    /// big but short space, such as a 726 pt Stage Manager window, that is a little under 1). The field of view is vertical, so a figure takes the
+    /// same share of the screen's height at the same distance on any screen; on a 1376 pt tall iPad a fixed
+    /// 62 pt cap would push the follow about 1.6 times further back than on the phone (the pieces drawn small,
+    /// the eye nearer the kitchen walls), while scaled it keeps the phone's shots.
+    public var pointScale: Double {
+        ScreenLayout.isBig(width: width, height: height) ? height / Self.tunedHeight : 1
+    }
 
     /// The free area in normalised device coordinates (x and y in -1...1, +y up).
     public var region: (minX: Double, maxX: Double, minY: Double, maxY: Double) {
@@ -1110,7 +1126,7 @@ public enum BoardCameraDirector {
                 let pose = BoardCamera.anchoredFraming(framed, mover: at, anchor: anchor, in: viewport, overview: overview,
                                                        yaw: yaw, elevation: elevation, closest: closest)
                 let height = BoardCamera.figureHeight(at: at, pose, in: viewport)
-                if readableOnly && height < BoardCamera.readableHeight { continue }
+                if readableOnly && height < BoardCamera.readableHeight * viewport.pointScale { continue }
                 let off = anchor == BoardCamera.moverAnchor ? 0 : offAnchorCost
                 let turn = abs(BoardCamera.turn(from: preferred, to: yaw)) / BoardCamera.yawLimit
                 let score = height * (1 - yawCost * turn) * (1 - off)
@@ -1242,11 +1258,13 @@ public enum BoardCameraDirector {
                          }) ?? overview
             }
             var pose = compose(closest)
-            // No closer than `movingHeight`: step back along the same framing until the mover is no taller.
+            // No closer than `movingHeight` (in phone points: `pointScale` on an iPad): step back along the same
+            // framing until the mover is no taller.
+            let tallest = movingHeight * viewport.pointScale
             for _ in 0..<4 {
                 let h = BoardCamera.figureHeight(at: foot, pose, in: viewport)
-                guard h > movingHeight + 0.5 else { break }
-                pose = compose(max(closest, pose.distance * h / movingHeight))
+                guard h > tallest + 0.5 else { break }
+                pose = compose(max(closest, pose.distance * h / tallest))
             }
             // The slide from the last shot to this one (straight, turning as it goes) keeps the spaces ahead of the
             // hop in view: a turn round a corner or over a long hop can swing the far ones out mid-way, so stand

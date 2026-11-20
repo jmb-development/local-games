@@ -7,7 +7,9 @@ import SwiftUI
 extension WhoSaidIt: GameUI {
     #if os(iOS)
     @MainActor public static func makeView(_ context: GameViewContext<WhoSaidIt>) -> some View {
+        // Portrait (the default) said out loud so that on an iPad the game gets its column (`gameOrientation`).
         WhoSaidItView(context: context)
+            .gameOrientation(.portrait)
     }
     #endif
 }
@@ -92,7 +94,8 @@ struct WhoSaidItView: View {
         stage(phase)
             .padding(.horizontal, AppTheme.Spacing.gutter)
             .padding(.vertical, AppTheme.Spacing.m)
-            .frame(maxWidth: 560)
+            // The cards and the player tiles keep to a card's width on an iPad (phones are narrower).
+            .frame(maxWidth: CGFloat(ScreenLayout.sheetWidth))
             .frame(maxWidth: .infinity)
     }
 
@@ -130,11 +133,15 @@ struct WhoSaidItView: View {
                 EmptyView()
             } else {
                 switch view.phase {
+                // On an iPad the answer box and Next keep to the cards' column (560 pt, like the stage above them)
+                // instead of stretching across the screen; a phone is narrower, so nothing changes there.
                 case .writing:
                     writingControls(me: me)
+                        .readableColumn(maxWidth: ScreenLayout.sheetWidth)
                 case .reveal, .roundEnd:
                     nextButton(view: view, me: me)
                         .padding(.horizontal, AppTheme.Spacing.gutter)
+                        .readableColumn(maxWidth: ScreenLayout.sheetWidth)
                 case .packVote, .guessing, .gameOver:
                     EmptyView()
                 }
@@ -355,6 +362,8 @@ struct WhoSaidItTopBar: View {
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.gutter)
+            // On an iPad the status and the clock line up with the cards' column instead of the screen's edges.
+            .frame(maxWidth: CGFloat(ScreenLayout.sheetWidth))
         }
         .padding(.top, compact ? AppTheme.Spacing.xs : 0)
         .padding(.bottom, AppTheme.Spacing.xs)

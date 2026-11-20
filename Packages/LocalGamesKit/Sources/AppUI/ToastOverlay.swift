@@ -58,6 +58,9 @@ public struct ToastOverlay: View {
                             .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
                     }
                 }
+                // A long message wraps at a readable width on an iPad instead of running across the window.
+                // Phones are narrower than this, so nothing changes there.
+                .frame(maxWidth: CGFloat(ScreenLayout.sheetWidth))
                 .padding(.horizontal, AppTheme.Spacing.gutter)
                 .padding(.top, 4)
                 .frame(maxWidth: .infinity)

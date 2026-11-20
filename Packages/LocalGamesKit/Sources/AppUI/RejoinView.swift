@@ -114,6 +114,8 @@ struct RejoinView: View {
             }
         }
         .padding(AppTheme.Spacing.xl)
+        // On an iPad the card stays in a readable centred column. No change on a phone.
+        .readableColumn()
     }
 
     private func start() {

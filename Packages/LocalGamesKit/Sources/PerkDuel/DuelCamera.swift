@@ -1,4 +1,5 @@
 import Foundation
+import AppUI
 import RealtimeKit
 
 // The side-on camera (spec 7.2): every living fighter in frame, zooming in when they are close and out when they
@@ -103,6 +104,23 @@ public struct DuelCamera: Hashable, Sendable {
     /// Points per unit at the closest and widest zoom, for a screen this tall.
     public static func maxScale(screenHeight: Double) -> Double { 1.5 * screenHeight / 375 }
     public static func minScale(screenHeight: Double) -> Double { 0.5 * screenHeight / 375 }
+
+    /// The narrowest screen shape the zoom limits were tuned for: a phone held sideways, 667 x 375 or wider.
+    public static let phoneShape = Vec2(667, 375)
+
+    /// The height the zoom limits are measured against on `screen`. On a phone (and any screen below iPad size)
+    /// its own height. On an iPad the screen is much squarer (4:3 to about 1.52:1), so limits by height alone
+    /// would show far less of the kitchen across than a phone does (on 1180 x 820, 329 u wide at the closest zoom
+    /// against 423 u on 667 x 375); there it is the height a 667:375 screen of the same width would have, when
+    /// that is less, so the closest zoom shows about as much of the arena across as on a phone.
+    public static func zoomHeight(screen: Vec2) -> Double {
+        guard ScreenLayout.isBig(width: screen.x, height: screen.y) else { return screen.y }
+        return Swift.min(screen.y, screen.x * phoneShape.y / phoneShape.x)
+    }
+
+    /// `maxScale` and `minScale` for a whole screen (`zoomHeight`): the same as by height on a phone.
+    public static func maxScale(screen: Vec2) -> Double { maxScale(screenHeight: zoomHeight(screen: screen)) }
+    public static func minScale(screen: Vec2) -> Double { minScale(screenHeight: zoomHeight(screen: screen)) }
 
     /// How far ahead of a running figure the camera also keeps in frame: its speed times `leadTime`, at most
     /// `leadMax` world units, only past `leadMinSpeed`. So the player sees where they are heading, not only where
@@ -214,7 +232,7 @@ public struct DuelCamera: Hashable, Sendable {
     /// clear of each thumb (up above it, or sideways past its inner edge). Pure and deterministic; it allocates
     /// nothing (it runs every frame).
     public static func place(points: [Vec2], screen: Vec2, safe: ScreenInsets, bounds: AABB? = nil) -> Placement {
-        let minS = minScale(screenHeight: screen.y), maxS = maxScale(screenHeight: screen.y)
+        let minS = minScale(screen: screen), maxS = maxScale(screen: screen)
         let frame = frameRect(screen: screen, safe: safe)
         guard let box = trackedBox(points), screen.x > 0, screen.y > 0, frame.width > 0, frame.height > 0 else {
             let c = trackedBox(points)?.center ?? .zero
@@ -384,6 +402,8 @@ public struct DuelCamera: Hashable, Sendable {
     }
 
     /// The two thumb corners no fighter is drawn under: bottom-leading 150 x 130 pt, bottom-trailing 190 x 150 pt.
+    /// On an iPad the controls sit further in and up (`ThumbReach`, `DuelControlsLayout`), so each corner grows by
+    /// those insets (zero on a phone) and still covers them and the hand between them and the edge.
     public static func keepOuts(screen: Vec2, safe: ScreenInsets) -> [AABB] {
         let (left, right) = thumbs(screen: screen, safe: safe)
         return [left, right]
@@ -392,7 +412,9 @@ public struct DuelCamera: Hashable, Sendable {
     /// `keepOuts` without an array (the per-frame path).
     static func thumbs(screen: Vec2, safe: ScreenInsets) -> (left: AABB, right: AABB) {
         let left = safe.leading, right = screen.x - safe.trailing, bottom = screen.y - safe.bottom
-        return (AABB(min: Vec2(left, bottom - leftThumb.y), max: Vec2(left + leftThumb.x, bottom)),
-                AABB(min: Vec2(right - rightThumb.x, bottom - rightThumb.y), max: Vec2(right, bottom)))
+        let side = ThumbReach.sideInset(width: screen.x, height: screen.y)
+        let up = ThumbReach.bottomInset(width: screen.x, height: screen.y)
+        return (AABB(min: Vec2(left, bottom - leftThumb.y - up), max: Vec2(left + leftThumb.x + side, bottom)),
+                AABB(min: Vec2(right - rightThumb.x - side, bottom - rightThumb.y - up), max: Vec2(right, bottom)))
     }
 }

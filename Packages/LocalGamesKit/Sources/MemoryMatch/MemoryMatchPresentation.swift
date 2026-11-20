@@ -131,12 +131,18 @@ public enum MemoryMatchPresentation {
         return Array(waiting.prefix(max(0, 2 - up)))
     }
 
-    /// Side of a square card so `columns × rows` cards with `spacing` fit in `width × height` (whole points).
+    /// The largest a card gets, in points. A phone's cards are at most about 100 pt, so this only matters on an
+    /// iPad, where a 4 × 4 grid could otherwise grow to 245 pt tiles: big, easy targets for small hands, but not
+    /// so big that a pair is a long reach apart or the grid swallows the table. The grid stays centred on the towel.
+    public static let maxCardSide: Double = 180
+
+    /// Side of a square card so `columns × rows` cards with `spacing` fit in `width × height` (whole points), never
+    /// more than `maxCardSide`.
     public static func cardSide(width: Double, height: Double, columns: Int, rows: Int, spacing: Double) -> Double {
         guard columns > 0, rows > 0, width.isFinite, height.isFinite else { return 0 }
         let w = (width - spacing * Double(columns - 1)) / Double(columns)
         let h = (height - spacing * Double(rows - 1)) / Double(rows)
-        let side = min(w, h).rounded(.down)
+        let side = min(w, h, maxCardSide).rounded(.down)
         return side.isFinite ? max(0, side) : 0
     }
 

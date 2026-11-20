@@ -10,6 +10,8 @@ struct DuelOverlay: View {
     let context: GameViewContext<PerkDuel>
     /// Landscape: cards scroll when the short screen can't hold them, and the perk pick lays its cards side by side.
     var isLandscape = false
+    /// An iPad-sized screen (`ScreenLayout.isBig`): the perk pick panel may be a little larger (still capped).
+    var isBig = false
 
     var body: some View {
         let view = context.publicView
@@ -32,7 +34,7 @@ struct DuelOverlay: View {
             case .picking:
                 if !context.privateView.offer.isEmpty {
                     PerkPickPanel(offer: context.privateView.offer, picksLeft: context.privateView.picksLeft,
-                                  view: view, me: context.me, isLandscape: isLandscape,
+                                  view: view, me: context.me, isLandscape: isLandscape, isBig: isBig,
                                   tint: DuelPalette.playerMarkColor(index: context.player(context.me)?.colorIndex ?? 1)) { perk in
                         context.send(.pick(perk))
                     }
@@ -277,6 +279,8 @@ struct PerkPickPanel: View {
     let me: PlayerID
     /// Landscape: the cards stand side by side as tall tiles under a one-line header.
     var isLandscape = false
+    /// An iPad-sized screen: the landscape panel's caps are `wideMaxWidthBig` x `wideMaxHeightBig`.
+    var isBig = false
     let tint: Color
     let onPick: (PerkDuel.Perk) -> Void
     @State private var chosen: PerkDuel.Perk?
@@ -332,6 +336,13 @@ struct PerkPickPanel: View {
     /// spare height going above its foot line so the feet still line up. When a tile needs more, its text shrinks
     /// (each line has a minimum scale factor) rather than the panel scrolling.
     private static let wideMaxHeight: CGFloat = 320
+    private static let wideMaxWidth: CGFloat = 760
+
+    /// On an iPad (a game frame 744 to 1032 pt tall) the phone caps left the three cards small in the middle of a
+    /// big screen; there the panel may grow to 840 x 400, so each tile is about 270 x 260 pt (bigger targets for
+    /// small fingers, the text unchanged), and it stays centred instead of spreading across 1000+ pt.
+    private static let wideMaxWidthBig: CGFloat = 840
+    private static let wideMaxHeightBig: CGFloat = 400
 
     private var wide: some View {
         let owned = view.fighter(me)?.perks ?? []
@@ -365,7 +376,8 @@ struct PerkPickPanel: View {
             }
         }
         .padding(AppTheme.Spacing.s)
-        .frame(maxWidth: 760, maxHeight: Self.wideMaxHeight)
+        .frame(maxWidth: isBig ? Self.wideMaxWidthBig : Self.wideMaxWidth,
+               maxHeight: isBig ? Self.wideMaxHeightBig : Self.wideMaxHeight)
         .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
         .padding(.horizontal, AppTheme.Spacing.s)
     }

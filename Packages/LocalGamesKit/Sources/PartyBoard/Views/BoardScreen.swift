@@ -45,6 +45,9 @@ struct BoardStage: View {
                                round: view.round, totalRounds: view.totalRounds)
                 BoardStatusRow(view: view, myNote: context.privateView.note, players: context.players, me: context.me)
             }
+            // On an iPad the strip and status row stay as wide as the bottom bar instead of running across the
+            // whole 1000+ pt screen (no change on a phone, which is narrower).
+            .frame(maxWidth: BoardHUD.maxWidth)
             .padding(.top, BoardHUD.topPadding)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { topFrame = $0 }
         }
@@ -53,7 +56,7 @@ struct BoardStage: View {
                 BoardActionBar(context: context)
                 WholeBoardButton(control: scene.control)
             }
-            .frame(maxWidth: 620)
+            .frame(maxWidth: BoardHUD.maxWidth)
             .padding(.horizontal, AppTheme.Spacing.s)
             .padding(.bottom, AppTheme.Spacing.xs)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }

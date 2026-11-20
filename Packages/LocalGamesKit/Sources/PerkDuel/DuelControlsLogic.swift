@@ -1,5 +1,6 @@
 import Foundation
 import GameCore
+import AppUI
 import RealtimeKit
 
 // The thumb controls' arithmetic (spec 3.1 and 3.2): the floating move stick with jump on the up gesture, the
@@ -371,15 +372,22 @@ public struct DuelControlsLayout: Hashable, Sendable {
         let zoneTop = top + Self.topBand
         moveZone = AABB(min: Vec2(0, zoneTop), max: Vec2(split, screen.y))
         aimZone = AABB(min: Vec2(split, zoneTop), max: Vec2(screen.x, screen.y))
-        moveRest = Vec2(left + 84, bottom - 60)
+        // On an iPad held by its sides the thumbs rest a little in from the side edges and up from the bottom, so
+        // the resting hints, Roll and Jump move in and up by `ThumbReach` (zero on a phone; the camera's thumb
+        // corners grow by the same, `DuelCamera.keepOuts`). The thumb zones still run to the edges, and every
+        // control keeps its size in points.
+        let reachSide = ThumbReach.sideInset(width: screen.x, height: screen.y)
+        let thumbLeft = left + reachSide, thumbRight = right - reachSide
+        let thumbBottom = bottom - ThumbReach.bottomInset(width: screen.x, height: screen.y)
+        moveRest = Vec2(thumbLeft + 84, thumbBottom - 60)
         // The aim stick rests in the bottom-trailing corner, where the right thumb sits and a shoot control is
         // expected. Roll and Jump fan out from it toward the middle: Roll level with it on its inner side, Jump up
         // and inward, both just outside the full ring a thumb opens on the hint.
-        aimRest = Vec2(right - 48, bottom - 52)
+        aimRest = Vec2(thumbRight - 48, thumbBottom - 52)
         func disc(_ c: Vec2, _ d: Double) -> AABB { AABB(min: c - Vec2(d / 2, d / 2), max: c + Vec2(d / 2, d / 2)) }
-        roll = disc(Vec2(right - 156, bottom - 52), Self.rollSize)
+        roll = disc(Vec2(thumbRight - 156, thumbBottom - 52), Self.rollSize)
         // Its top is 150 pt above the safe bottom, the top of the camera's trailing thumb corner.
-        jump = disc(Vec2(right - 122, bottom - 122), Self.jumpSize)
+        jump = disc(Vec2(thumbRight - 122, thumbBottom - 122), Self.jumpSize)
         let mid = (left + right) / 2
         score = AABB(min: Vec2(mid - Self.scoreSize.x / 2, top + 6), max: Vec2(mid + Self.scoreSize.x / 2, top + 6 + Self.scoreSize.y))
         notice = AABB(min: Vec2(mid - Self.noticeSize.x / 2, score.max.y + 6),

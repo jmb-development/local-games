@@ -7,7 +7,9 @@ import SwiftUI
 extension Chess: GameUI {
     #if os(iOS)
     @MainActor public static func makeView(_ context: GameViewContext<Chess>) -> some View {
+        // Portrait (the default) said out loud so that on an iPad the game gets its column (`gameOrientation`).
         ChessView(context: context)
+            .gameOrientation(.portrait)
     }
     #endif
 }
@@ -79,6 +81,9 @@ struct ChessView: View {
                 }
                 .padding(.horizontal, AppTheme.Spacing.gutter)
                 .padding(.vertical, AppTheme.Spacing.xs)
+                // iPad: keep the bars, move list and buttons about as wide as the board (whole width on a phone).
+                .readableColumn(maxWidth: ChessPresentation.columnWidth(width: Double(geo.size.width),
+                                                                        height: Double(geo.size.height)))
             }
         }
         .background { AppBackground() }

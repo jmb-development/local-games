@@ -59,6 +59,10 @@ struct BaseballWorld3DView: View {
         } update: { _ in
             scene.players = players
         }
+        // iPad: the view's shape, so a squarer screen widens the camera (`SpoonBallNarrowScreen`).
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            scene.viewSize = SIMD2(Float(size.width), Float(size.height))
+        }
         .background(SpoonBallScene.backdrop)
     }
 }
@@ -98,6 +102,8 @@ final class SpoonBallScene {
     /// Where the camera is between shots, and whether it has been placed yet (the first frame cuts).
     private var rig = SpoonBallCamera()
     private var rigPlaced = false
+    /// The view's size in points (`SpoonBallNarrowScreen` widens the camera on a squarer screen); zero until laid out.
+    var viewSize: SIMD2<Float> = .zero
     private var isSetUp = false
     private var time: Double = 0
 
@@ -767,8 +773,10 @@ final class SpoonBallScene {
         let aim = F.aim(for: client, at: now, still: still)
         rig.follow(aim, dt: delta, cut: !rigPlaced || still)
         rigPlaced = true
-        if abs(camera.camera.fieldOfViewInDegrees - rig.fieldOfView) > 0.001 {
-            camera.camera.fieldOfViewInDegrees = rig.fieldOfView
+        // Widened on a screen squarer than a phone's (an iPad); exactly `rig.fieldOfView` on a phone.
+        let fieldOfView = SpoonBallNarrowScreen.fieldOfView(rig.fieldOfView, width: viewSize.x, height: viewSize.y)
+        if abs(camera.camera.fieldOfViewInDegrees - fieldOfView) > 0.001 {
+            camera.camera.fieldOfViewInDegrees = fieldOfView
         }
         camera.look(at: rig.look, from: rig.eye, relativeTo: nil)
         // The throw targets over the field project the bases through this frame's camera.

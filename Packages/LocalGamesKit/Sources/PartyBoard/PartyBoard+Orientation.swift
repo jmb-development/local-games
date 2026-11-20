@@ -39,8 +39,15 @@ public struct ArenaLandscapeLayout: Hashable, Sendable {
 
     public init(width: Double, height: Double, padding: Double = 8) {
         let w = max(width, 0), h = max(height, 0)
-        side = max(0, min(h - 2 * padding, w - 2 * Self.minRail))
+        side = max(0, min(h - 2 * padding, w - 2 * Self.railMinimum(width: w, height: h)))
         rail = max(0, (w - side) / 2)
+    }
+
+    /// The narrowest a rail may get on a screen this size: `minRail`, plus on a big screen (an iPad) the
+    /// `ThumbReach` side inset, so the stick's ring and the Dash button sit in from the edges where the thumbs of
+    /// hands holding an iPad by its sides rest (the arena gives up a little width; phones are unchanged).
+    public static func railMinimum(width: Double, height: Double) -> Double {
+        minRail + ThumbReach.sideInset(width: width, height: height)
     }
 
     /// A screen this shape gets the landscape arena layout (a little wider than square, so a phone part-way

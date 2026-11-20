@@ -241,6 +241,17 @@ final class MemoryMatchPresentationTests: XCTestCase {
         XCTAssertEqual(MemoryMatchPresentation.cardSide(width: .infinity, height: 400, columns: 4, rows: 4, spacing: 8), 0)
     }
 
+    func testCardSideIsCappedOnAnIPad() {
+        // 13-inch iPad upright (1032 pt wide column): 4 x 4 would be 245 pt tiles; capped.
+        XCTAssertEqual(MemoryMatchPresentation.cardSide(width: 1000, height: 1100, columns: 4, rows: 4, spacing: 8),
+                       MemoryMatchPresentation.maxCardSide)
+        // 5 x 6 on a mini (744 pt wide): fits by width, under the cap.
+        XCTAssertEqual(MemoryMatchPresentation.cardSide(width: 712, height: 900, columns: 5, rows: 6, spacing: 8), 136)
+        // The biggest phone never reaches the cap.
+        XCTAssertLessThan(MemoryMatchPresentation.cardSide(width: 420, height: 700, columns: 4, rows: 4, spacing: 8),
+                          MemoryMatchPresentation.maxCardSide)
+    }
+
     func testCardLabelsAndBest() {
         let p = PlayerID("p2")
         XCTAssertEqual(MemoryMatchPresentation.cardLabel(.init(faceUp: false, matchedBy: nil, symbol: nil), index: 5,

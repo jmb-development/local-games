@@ -41,6 +41,11 @@ struct BumperWorld3DView: View {
             scene.me = me
             scene.players = players
         }
+        // The view's shape sets how far the camera zooms out (`BumperStage.zoomOut`): on an iPad's squarer screen
+        // the pan keeps its side rails for the thumbs. Never on a phone.
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            scene.viewSize = size
+        }
         .background(BumperColors.backdrop)
     }
 }
@@ -74,6 +79,10 @@ final class Bumper3DScene {
         didSet { if players != oldValue { resetToys() } }
     }
     var subscription: EventSubscription?
+    /// The RealityView's size in points (zero until laid out): the camera's field of view follows its shape.
+    var viewSize: CGSize = .zero {
+        didSet { if viewSize != oldValue { applyFieldOfView() } }
+    }
 
     private lazy var camera = PerspectiveCamera()
     private var isSetUp = false
@@ -172,7 +181,7 @@ final class Bumper3DScene {
         camera.camera.near = 5
         camera.camera.far = 6000
         camera.camera.fieldOfViewOrientation = .vertical
-        camera.camera.fieldOfViewInDegrees = Float(BumperStage.fieldOfViewDegrees)
+        applyFieldOfView()
         root.addChild(camera)
         placeCamera(roll: 0)
 
@@ -620,6 +629,15 @@ final class Bumper3DScene {
         camera.look(at: SIMD3<Float>(Float(t.x), Float(t.y), Float(t.z)),
                     from: SIMD3<Float>(Float(e.x), Float(e.y), Float(e.z)), relativeTo: nil)
         if roll != 0 { camera.orientation = camera.orientation * simd_quatf(angle: roll, axis: [0, 0, 1]) }
+    }
+
+    /// The vertical field of view for the view's shape: `BumperStage.fieldOfViewDegrees` on every phone (and
+    /// before the first layout), a little wider on a squarer iPad screen so the whole pan fits with room either
+    /// side for the stick and Bonk (`BumperStage.zoomOut`).
+    private func applyFieldOfView() {
+        let size = Vec2(Double(viewSize.width), Double(viewSize.height))
+        let degrees = BumperStage.zoomedFieldOfViewDegrees(viewSize: size)
+        camera.camera.fieldOfViewInDegrees = Float(degrees)
     }
 
     /// Moves the camera in as the heat shrinks the safe surface, so the toys stay big on a small middle, and back

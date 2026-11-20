@@ -43,6 +43,10 @@ struct CookieFlickView: View {
             .accessibilityLabel(Text("\(left) cookies left"))
             table(left: left)
                 .aspectRatio(CGFloat(CookieFlick.halfWidth * 2 / CookieFlick.length), contentMode: .fit)
+                // At most a big phone's table on an iPad (as Icing Trace's cake): the flick is read in table
+                // units, so it scores the same anywhere, and a phone-sized table keeps the pull a thumb's length
+                // rather than a long drag down a tall iPad (every phone is narrower, so no change there).
+                .frame(maxWidth: 420)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .fontDesign(.rounded)

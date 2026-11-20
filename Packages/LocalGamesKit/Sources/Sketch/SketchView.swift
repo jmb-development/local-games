@@ -7,7 +7,9 @@ import SwiftUI
 extension Sketch: GameUI {
     #if os(iOS)
     @MainActor public static func makeView(_ context: GameViewContext<Sketch>) -> some View {
+        // Portrait (the default) said out loud so that on an iPad the game gets its column (`gameOrientation`).
         SketchView(context: context)
+            .gameOrientation(.portrait)
     }
     #endif
 }
@@ -35,6 +37,8 @@ struct SketchView: View {
     @State private var confirmingGiveUp = false
     /// Choice sent but not answered yet, keyed by the phase serial it was sent in.
     @State private var pendingChoice = PendingAction<Int>()
+    /// The table area's size, for the reveal's drawing on a big screen (`SketchLayout.revealPaperSide`).
+    @State private var tableSize: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var view: Sketch.PublicView { context.publicView }
@@ -47,11 +51,14 @@ struct SketchView: View {
         GameScaffold {
             SketchTopBar(context: context)
         } table: {
+            // The page is square and fits the stage: on an iPad the wider cap lets it fill most of the screen
+            // (phones never reach it). See `SketchLayout.stageMaxWidth`.
             stage
                 .padding(.horizontal, AppTheme.Spacing.gutter)
                 .padding(.vertical, AppTheme.Spacing.s)
-                .frame(maxWidth: 560)
+                .frame(maxWidth: CGFloat(SketchLayout.stageMaxWidth))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { tableSize = $0 }
                 .background { SketchTableBackground() }
         } hand: {
             bottom
@@ -111,7 +118,9 @@ struct SketchView: View {
         case .reveal, .gameOver:
             // Scrolls when a big table's points list doesn't fit (iPhone SE with eight players).
             ScrollView {
-                SketchRevealStage(context: context)
+                SketchRevealStage(context: context,
+                                  paperSide: CGFloat(SketchLayout.revealPaperSide(tableWidth: Double(tableSize.width),
+                                                                                  tableHeight: Double(tableSize.height))))
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
@@ -147,8 +156,11 @@ struct SketchView: View {
 
     @ViewBuilder
     private var bottom: some View {
+        // Each bar keeps to a readable column on an iPad (no change on a phone, which is narrower), so the
+        // colours, the guess field and Next don't stretch across a 1000 pt screen.
         if view.phase == .reveal {
             SketchNextBar(context: context)
+                .readableColumn()
         } else if view.phase == .drawing {
             if me.isDrawer {
                 VStack(spacing: AppTheme.Spacing.xs) {
@@ -162,11 +174,14 @@ struct SketchView: View {
                 .padding(.horizontal, AppTheme.Spacing.xs)
                 .padding(.top, AppTheme.Spacing.xs)
                 .padding(.bottom, AppTheme.Spacing.xxs)
+                .readableColumn()
             } else if me.hasSolved {
                 SketchSolvedBar()
+                    .readableColumn()
                     .transition(.scale(scale: 0.9).combined(with: .opacity))
             } else {
                 SketchGuessBar(context: context)
+                    .readableColumn()
                     .transition(.opacity)
             }
         }
@@ -236,6 +251,8 @@ struct SketchTopBar: View {
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.gutter)
+            // On an iPad the status and the clock line up with the paper's edges instead of the screen's.
+            .frame(maxWidth: CGFloat(SketchLayout.stageMaxWidth))
             SketchScoreRow(context: context)
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }

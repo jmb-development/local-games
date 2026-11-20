@@ -59,6 +59,48 @@ final class BumperStageTests: XCTestCase {
         XCTAssertLessThanOrEqual(BumperStage.toyDrawScale, 1.2)
     }
 
+    // MARK: iPad
+
+    /// iPad game frames held sideways, from 4:3 (13-inch, 11-inch letterboxed in an upright window, and the mini
+    /// letterboxed upright) to the widest (the mini sideways, about 1.52 : 1).
+    private let iPads: [Vec2] = [Vec2(1376, 1032), Vec2(1032, 774), Vec2(744, 558), Vec2(1180, 820),
+                                 Vec2(1210, 834), Vec2(1194, 834), Vec2(1133, 744)]
+
+    /// Phones never zoom: the field of view and every projection are exactly what they were.
+    func testPhonesKeepTheirFraming() {
+        for phone in phones {
+            XCTAssertEqual(BumperStage.zoomOut(viewSize: phone), 1, "\(phone)")
+            XCTAssertEqual(BumperStage.zoomedFieldOfViewDegrees(viewSize: phone), BumperStage.fieldOfViewDegrees)
+        }
+        XCTAssertEqual(BumperStage.zoomOut(viewSize: .zero), 1)
+        XCTAssertEqual(BumperStage.zoomedFieldOfViewDegrees(viewSize: .zero), BumperStage.fieldOfViewDegrees)
+    }
+
+    /// On a squarer iPad frame the whole pan shows, with rails either side for the stick and Bonk, by zooming out a
+    /// little (4:3: about 8%, a field of view of about 43 degrees); the toys still read well.
+    func testThePanFitsEveryIPadWithRails() {
+        for pad in iPads {
+            let zoom = BumperStage.zoomOut(viewSize: pad)
+            XCTAssertLessThanOrEqual(zoom, 1.1, "\(pad)")
+            let b = BumperStage.panBounds(viewSize: pad)
+            XCTAssertGreaterThanOrEqual(b.minY, 8, "far lip clear of the top edge on \(pad)")
+            // As on a phone, the near lip may run a few points off the bottom edge (it is not playable).
+            XCTAssertLessThanOrEqual(b.maxY, pad.y * 1.04, "near lip barely past the bottom edge on \(pad)")
+            XCTAssertGreaterThanOrEqual(BumperStage.railWidth(viewSize: pad), pad.x * 0.1, "rails on \(pad)")
+            XCTAssertLessThanOrEqual(b.maxX - b.minX, pad.x * BumperStage.maxPanWidthShare + 0.5, "\(pad)")
+            for r in stride(from: Bumper.minRadius, through: Bumper.panRadius, by: 4) {
+                let p = BumperStage.playBounds(liveRadius: r, viewSize: pad)
+                XCTAssertGreaterThanOrEqual(p.minY, pad.y * 0.075, "far rim toy at radius \(r) on \(pad)")
+                XCTAssertLessThanOrEqual(p.maxY, pad.y - 1, "near rim toy at radius \(r) on \(pad)")
+            }
+        }
+        // 4:3 zooms out; an 11-inch iPad held sideways (about 1.45 : 1) barely or not at all.
+        XCTAssertGreaterThan(BumperStage.zoomOut(viewSize: Vec2(1032, 774)), 1.05)
+        XCTAssertEqual(BumperStage.zoomOut(viewSize: Vec2(1210, 834)), 1)
+        XCTAssertGreaterThan(BumperStage.zoomedFieldOfViewDegrees(viewSize: Vec2(1032, 774)),
+                             BumperStage.fieldOfViewDegrees)
+    }
+
     func testCameraEasesTowardTheLiveRadius() {
         XCTAssertEqual(BumperStage.framedRadius(Bumper.minRadius), BumperStage.closestFramedRadius)
         XCTAssertEqual(BumperStage.framedRadius(400), Bumper.panRadius)

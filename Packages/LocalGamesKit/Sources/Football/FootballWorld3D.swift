@@ -47,6 +47,11 @@ struct FootballWorld3DView: View {
             scene.me = me
             scene.players = players
         }
+        // The view's shape, so the camera can widen its vertical angle on a squarer iPad screen
+        // (`FootballFraming.fittedFOV`); a phone is always 16:9 or wider and keeps its framing.
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            scene.viewAspect = size.height > 0 ? Double(size.width / size.height) : 0
+        }
         .background(FootballColors.backdrop)
     }
 }
@@ -162,6 +167,9 @@ final class Football3DScene {
     private var cameraVX: Double = 0
     private var focusZ: Double = 0
     private var fov: Float = Football3DScene.baseFOV
+    /// The view's width / height (0 until measured). Below 16:9 (an iPad) the drawn field of view opens up so the
+    /// board's length shows as on a phone (`FootballFraming.fittedFOV`).
+    var viewAspect: Double = 0
     /// 0…1 of the swing toward the net that was scored in (eased), and that net's end (+1 / -1).
     private var goalSwing: Double = 0
     private var goalEnd: Double = 1
@@ -383,7 +391,9 @@ final class Football3DScene {
             targetFOV = Self.baseFOV
         }
         fov += (targetFOV - fov) * Float(1 - exp(-5 * dt))
-        if abs(camera.camera.fieldOfViewInDegrees - fov) > 0.001 { camera.camera.fieldOfViewInDegrees = fov }
+        // The same angle on a phone; wider on a squarer iPad screen, so the sides of the board are not cut off.
+        let drawnFOV = Float(FootballFraming.fittedFOV(Double(fov), aspect: viewAspect))
+        if abs(camera.camera.fieldOfViewInDegrees - drawnFOV) > 0.001 { camera.camera.fieldOfViewInDegrees = drawnFOV }
         var eye = SIMD3<Float>(Float(cameraX), Self.cameraHeight, Float(Football.halfWidth) + Self.cameraBack)
         var target = SIMD3<Float>(Float(cameraX), 0, Float(focusZ))
         // A goal: the camera swings down and along toward the net the ball went into, looking into its mouth

@@ -87,10 +87,43 @@ public enum BumperStage {
         return SIMD3(0, d * sin(e), targetZ(framing: radius) + d * cos(e))
     }
 
+    /// The widest the full pan (lip to lip) may be on screen, as a share of the view's width, before the camera
+    /// zooms out (`zoomOut`). Every landscape phone stays well under it (the pan is about 1.13 times the view's
+    /// height across, and a phone is 1.78 or more times as wide as tall), so phones never zoom.
+    public static let maxPanWidthShare: Double = 0.78
+
+    /// How much the camera zooms out (1: not at all) so the pan keeps side rails on a squarer view.
+    ///
+    /// The field of view is vertical, so the pan's on-screen size follows the view's height: on a phone held
+    /// sideways (1.78 to 2.2 : 1) that leaves 110 pt or more of rail either side for the stick and Bonk. An iPad
+    /// is squarer (4:3 to about 1.5 : 1): at 4:3 the pan would still fit, but with rails of only 57 to 106 pt, so
+    /// the thumbs' controls would sit over the pan's edge. Below `maxPanWidthShare` the field of view widens until
+    /// the pan's width is that share of the view's width (about 8% at 4:3, nothing from about 1.45 : 1). Widening
+    /// the field of view scales the whole picture down round the view's centre, so the framing's look (elevation,
+    /// perspective, the camera moving in on the shrinking heat) is unchanged; everything is just a little smaller.
+    public static func zoomOut(viewSize: Vec2) -> Double {
+        guard viewSize.x > 0, viewSize.y > 0, viewSize.x.isFinite, viewSize.y.isFinite else { return 1 }
+        let b = circleBounds(radius: lipRadius, low: 0, high: lipHeight, viewSize: viewSize, framing: Bumper.panRadius,
+                             zoom: 1)
+        let width = b.maxX - b.minX
+        guard width.isFinite, width > 0 else { return 1 }
+        return max(1, width / (maxPanWidthShare * viewSize.x))
+    }
+
+    /// The vertical field of view (degrees) for a view of `viewSize` points: `fieldOfViewDegrees`, widened on a
+    /// view squarer than a phone's (`zoomOut`). Exactly `fieldOfViewDegrees` on every phone.
+    public static func zoomedFieldOfViewDegrees(viewSize: Vec2) -> Double {
+        let zoom = zoomOut(viewSize: viewSize)
+        guard zoom > 1 else { return fieldOfViewDegrees }
+        return 2 * atan(tan(fieldOfViewDegrees * .pi / 360) * zoom) * 180 / .pi
+    }
+
     /// Where world point `p` lands on a view of `viewSize` points (origin top-left, y down), for the camera
-    /// framing `radius`, with a vertical field of view (RealityKit's `.vertical` orientation). Nil behind it.
+    /// framing `radius`, with a vertical field of view (RealityKit's `.vertical` orientation) of
+    /// `zoomedFieldOfViewDegrees(viewSize:)`. `zoom` overrides `zoomOut(viewSize:)` (worked out once per box by
+    /// `circleBounds`). Nil behind the camera.
     public static func project(_ p: SIMD3<Double>, viewSize: Vec2,
-                               framing radius: Double = Bumper.panRadius) -> Vec2? {
+                               framing radius: Double = Bumper.panRadius, zoom: Double? = nil) -> Vec2? {
         let eye = self.eye(framing: radius)
         var f = target(framing: radius) - eye
         f /= length(f)
@@ -101,21 +134,22 @@ public enum BumperStage {
         let d = p - eye
         let depth = dot(d, f)
         guard depth > 1e-6, viewSize.y > 0 else { return nil }
-        let k = (viewSize.y / 2) / tan(fieldOfViewDegrees * .pi / 360)
+        let k = (viewSize.y / 2) / tan(fieldOfViewDegrees * .pi / 360) / (zoom ?? zoomOut(viewSize: viewSize))
         return Vec2(viewSize.x / 2 + dot(d, r) / depth * k, viewSize.y / 2 - dot(d, u) / depth * k)
     }
 
     /// The on-screen bounding box of a circle of `radius` round the pan's centre, between heights `low` and
-    /// `high`, for the camera framing `framing`.
+    /// `high`, for the camera framing `framing` (and zoomed out as `zoomOut` says, unless `zoom` is given).
     public static func circleBounds(radius: Double, low: Double, high: Double, viewSize: Vec2,
-                                    framing: Double = Bumper.panRadius)
+                                    framing: Double = Bumper.panRadius, zoom: Double? = nil)
         -> (minX: Double, maxX: Double, minY: Double, maxY: Double) {
+        let zoom = zoom ?? zoomOut(viewSize: viewSize)
         var minX = Double.infinity, maxX = -Double.infinity, minY = Double.infinity, maxY = -Double.infinity
         for k in 0..<72 {
             let a = Double(k) / 72 * 2 * .pi
             for h in [low, high] {
                 guard let s = project(SIMD3(radius * cos(a), h, radius * sin(a)), viewSize: viewSize,
-                                      framing: framing) else { continue }
+                                      framing: framing, zoom: zoom) else { continue }
                 minX = min(minX, s.x); maxX = max(maxX, s.x)
                 minY = min(minY, s.y); maxY = max(maxY, s.y)
             }

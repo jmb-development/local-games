@@ -44,10 +44,15 @@ struct FootballControls: View, Equatable {
 
     var body: some View {
         GeometryReader { geo in
+            // On an iPad the buttons and the stick's resting hint move in from the edges and up off the bottom,
+            // where the thumbs reach holding it by its sides (`ThumbReach`: zero on a phone). The stick zone itself
+            // still runs to the edges, so a thumb anywhere on the left half steers. Sizes stay fixed in points.
+            let reachSide = ThumbReach.sideInset(width: Double(geo.size.width), height: Double(geo.size.height))
+            let reachBottom = ThumbReach.bottomInset(width: Double(geo.size.width), height: Double(geo.size.height))
             ZStack(alignment: .bottomTrailing) {
                 HStack(spacing: 0) {
                     FootballStickZone(stick: $stick, tint: FootballColors.teamsDeep[team], isEnabled: isEnabled,
-                                      stamina: stamina)
+                                      reachSide: reachSide, reachBottom: reachBottom, stamina: stamina)
                         .frame(width: geo.size.width * 0.5)
                         .padding(.top, AppChromeClearance.top)
                     Spacer(minLength: 0)
@@ -63,8 +68,8 @@ struct FootballControls: View, Equatable {
                         .allowsHitTesting(false)
                 }
                 buttons
-                    .padding(.trailing, FootballButtonsLayout.trailing)
-                    .padding(.bottom, FootballButtonsLayout.bottom)
+                    .padding(.trailing, FootballButtonsLayout.trailing + CGFloat(reachSide))
+                    .padding(.bottom, FootballButtonsLayout.bottom + CGFloat(reachBottom))
             }
         }
         .animation(.spring(response: 0.25, dampingFraction: 0.8), value: hasBall)
@@ -131,12 +136,16 @@ private struct FootballStickZone: View {
     @Binding var stick: Vec2
     let tint: Color
     let isEnabled: Bool
+    /// How far the resting hint moves in and up on an iPad (`ThumbReach`; zero on a phone).
+    var reachSide: Double = 0
+    var reachBottom: Double = 0
     let stamina: () -> (value: Double, winded: Bool)?
     @GestureState private var touch: StickTouch? = nil
 
     var body: some View {
         GeometryReader { geo in
-            let hint = FootballStickHint.center(zoneHeight: geo.size.height)
+            let hint = FootballStickHint.center(zoneHeight: geo.size.height, reachSide: reachSide,
+                                                reachBottom: reachBottom)
             ZStack {
                 Rectangle()
                     .fill(.clear)
@@ -567,6 +576,23 @@ enum FootballFraming {
     static let focusFollow: Double = 0.14
     static let focusTravel: Double = 22
 
+    /// The narrowest screen shape (width / height) the vertical field of view was tuned for: a phone held sideways
+    /// is 1.775:1 (an SE in Display Zoom, 568 x 320) or wider; 1.75 leaves every phone untouched. An iPad's game frame is squarer (4:3 to about 1.52:1), and with a vertical
+    /// field of view a squarer screen sees less of the board's length, so there `fittedFOV` opens the vertical
+    /// angle until the screen shows as much of the board across as a 1.75:1 screen does (about a 16:9 phone). Phones are never narrower,
+    /// so they keep the tuned angles exactly.
+    static let narrowestAspect: Double = 1.75
+
+    /// The vertical field of view (degrees) to draw `fov` with on a screen `aspect` wide (width / height): `fov`
+    /// itself at 1.75:1 or wider (every phone); on a narrower screen (an iPad) the wider vertical angle whose
+    /// horizontal angle equals what `fov` gives at 1.75:1, so the board is never cut off at the sides. The camera
+    /// only ever pulls back (more of the wall above and the worktop below show), never in.
+    static func fittedFOV(_ fov: Double, aspect: Double) -> Double {
+        guard aspect.isFinite, aspect > 0, aspect < narrowestAspect, fov > 0, fov < 180 else { return fov }
+        let halfTan = tan(fov / 2 * .pi / 180) * narrowestAspect / aspect
+        return 2 * atan(halfTan) * 180 / .pi
+    }
+
     /// Where the camera wants to be along the board for a ball at `ballX`.
     static func cameraX(ballX: Double) -> Double {
         let follow = min(max(ballX * cameraFollow, ballX - ballLead), ballX + ballLead)
@@ -615,8 +641,10 @@ enum FootballStickHint {
     /// How strongly it shows.
     static let opacity: Double = 0.45
 
-    /// The hint's centre in the stick zone's coordinates, for a zone `zoneHeight` tall.
-    static func center(zoneHeight: Double) -> (x: Double, y: Double) {
-        (margin + size / 2, max(size / 2 + margin, zoneHeight - margin - size / 2))
+    /// The hint's centre in the stick zone's coordinates, for a zone `zoneHeight` tall. On an iPad the hint also
+    /// moves `reachSide` in from the leading edge and `reachBottom` up from the bottom (`ThumbReach`, zero on a
+    /// phone), where the left thumb rests while the hands hold the iPad by its sides.
+    static func center(zoneHeight: Double, reachSide: Double = 0, reachBottom: Double = 0) -> (x: Double, y: Double) {
+        (margin + size / 2 + reachSide, max(size / 2 + margin, zoneHeight - margin - size / 2 - reachBottom))
     }
 }

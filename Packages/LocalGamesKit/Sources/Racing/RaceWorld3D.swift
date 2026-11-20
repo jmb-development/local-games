@@ -46,9 +46,13 @@ struct RaceWorld3DView: View {
             scene.players = players
         }
         .onGeometryChange(for: RaceFraming.Viewport.self) { proxy in
-            RaceFraming.Viewport(width: proxy.size.width, height: proxy.size.height,
-                                 top: proxy.safeAreaInsets.top, leading: proxy.safeAreaInsets.leading,
-                                 bottom: proxy.safeAreaInsets.bottom, trailing: proxy.safeAreaInsets.trailing)
+            // On an iPad the controls sit further in from the trailing edge and up from the bottom
+            // (`ThumbReach`, zero on a phone), so the name cards' keep-out zones move with them.
+            let w = Double(proxy.size.width), h = Double(proxy.size.height)
+            let insets = proxy.safeAreaInsets
+            return RaceFraming.Viewport(width: w, height: h, top: Double(insets.top), leading: Double(insets.leading),
+                                        bottom: Double(insets.bottom) + ThumbReach.bottomInset(width: w, height: h),
+                                        trailing: Double(insets.trailing) + ThumbReach.sideInset(width: w, height: h))
         } action: { viewport in
             scene.viewport = viewport
         }

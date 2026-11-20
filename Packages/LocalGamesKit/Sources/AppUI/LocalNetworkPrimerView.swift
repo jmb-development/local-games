@@ -28,6 +28,8 @@ struct LocalNetworkPrimerView: View {
             .buttonStyle(.bigPrimary)
             .padding(.horizontal, AppTheme.Spacing.gutter)
             .padding(.vertical, AppTheme.Spacing.xs)
+            // Under the 520 pt text column on an iPad, not stretched edge to edge. No change on a phone.
+            .readableColumn(maxWidth: ScreenLayout.sheetWidth)
         }
     }
 
@@ -154,6 +156,8 @@ struct LocalNetworkDeniedScreen: View {
                 .buttonStyle(.bigPrimary)
                 .padding(.horizontal, AppTheme.Spacing.gutter)
                 .padding(.vertical, AppTheme.Spacing.xs)
+                // Under the 520 pt text column on an iPad, not stretched edge to edge. No change on a phone.
+                .readableColumn(maxWidth: ScreenLayout.sheetWidth)
             }
         }
     }
