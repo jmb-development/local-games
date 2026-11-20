@@ -8,7 +8,9 @@ import RealtimeKit
 enum WireShapeScripts {
     /// By game id: the views and actions of the scripted plays, each with its root ("public", "action").
     static let plays: [String: () throws -> [(Data, String)]] = [
-        "baseball": { try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() + spoonBallRunning() },
+        "baseball": {
+            try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() + spoonBallRunning() + spoonBallStick()
+        },
         "splat-pack": { try splatPackFourAtTheTable() },
     ]
 
@@ -23,6 +25,48 @@ enum WireShapeScripts {
         state.patches = [Patch(surface: floor.surface, x: (floor.a.x + floor.b.x) / 2, owner: 0, traits: [])]
         state.phase = .combat
         return [(try GameCoding.encoder.encode(PerkDuel.publicView(state)), "public")]
+    }
+
+    /// Spoon Ball on the stick (`ChaseMark.stick`, `CatchAttempt` with a dive, `FieldChance.layoutX`): a player runs
+    /// the fielder on the stick toward the ball and dives for it, in the view while the chance or its throw is open
+    /// and once the play is settled.
+    static func spoonBallStick() throws -> [(Data, String)] {
+        typealias B = Baseball
+        let players = [PlayerInfo].sample(4)
+        for seed in 1...400 as ClosedRange<UInt64> {
+            var rng = GameRNG(seed: seed &* 29 &+ 3)
+            var state = B.initialState(players: players, seed: seed, chase: true)
+            func send(_ action: B.Action, _ player: PlayerID) throws {
+                _ = try B.reduce(&state, .action(action, from: player))
+            }
+            func tick(to time: Double) throws {
+                while B.phaseElapsed(state) < time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+            }
+            guard let pitcher = state.pitcher, let batter = state.batter else { continue }
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), pitcher)
+            guard let pitch = state.pitch else { continue }
+            try tick(to: pitch.plateTime + 0.02)
+            try send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime, height: pitch.y,
+                                    power: Double.random(in: 0.3...1, using: &rng))), batter)
+            guard let chance = state.chance, let by = chance.by, B.chaseBandOpens(chance) > 0.6 else { continue }
+            var way = chance.point - B.fielderHomes[chance.fielder]
+            if way.length < 1e-6 { way = Vec2(0, 1) }
+            way = way * (1 / way.length)
+            try tick(to: 0.1)
+            let mark = B.ChaseMark(pitch: state.pitchNumber, seq: 1, time: 0.1, stick: way)
+            try send(.chase(mark), by)
+            var out = [(try GameCoding.encoder.encode(B.Action.chase(mark)), "action"),
+                       (try GameCoding.encoder.encode(B.publicView(state)), "public")]
+            let at = B.chaseBandOpens(chance) + 0.02
+            try tick(to: at)
+            let dive = B.CatchAttempt(pitch: state.pitchNumber, time: at, dive: way)
+            try send(.field(dive), by)
+            out.append((try GameCoding.encoder.encode(B.Action.field(dive)), "action"))
+            out.append((try GameCoding.encoder.encode(B.publicView(state)), "public"))
+            return out
+        }
+        return []
     }
 
     /// Spoon Ball's lay-out (`FieldChance.layout`): a player runs the fielder just short of the ball and dives for

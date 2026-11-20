@@ -26,7 +26,18 @@ extension Baseball {
     public static func chaseFieldingOn(testBuild: Bool) -> Bool { testBuild || chaseInAppStoreBuilds }
 
     /// Whether this build steers fielders (`AppModel.isTestBuild` is the build-time Labs flag).
-    public static let chaseFielding: Bool = chaseFieldingOn(testBuild: AppModel.isTestBuild)
+    public static let chaseFielding: Bool = chaseFieldingOverride ?? chaseFieldingOn(testBuild: AppModel.isTestBuild)
+
+    /// DEBUG builds only: `SPOONBALL_CHASE_FIELDING=0` (or `1`) in the environment switches the gate for a whole
+    /// test run, so the suites can be run both ways (as `SPOONBALL_BASE_RUNNING` does for base running).
+    static var chaseFieldingOverride: Bool? {
+        #if DEBUG
+        guard let flag = ProcessInfo.processInfo.environment["SPOONBALL_CHASE_FIELDING"] else { return nil }
+        return flag != "0"
+        #else
+        return nil
+        #endif
+    }
 
     // MARK: Tuning
 
@@ -110,26 +121,42 @@ extension Baseball {
     /// One steering message: from play-clock second `time` the fielder runs toward (`x`, `y`) (field units), or
     /// with no target, the thumb lifted and the fielder runs to the glove by itself again. `seq` counts up through
     /// the play, so a mark that arrives after a newer one is ignored.
+    /// A mark from the stick (`stick`, `BaseballStick.swift`) carries the stick instead of a target: from `time`
+    /// the fielder runs that way, as fast as the stick is pushed (a stick of length 0: let go). One play is run
+    /// one way or the other, never both (`validateChase`).
     public struct ChaseMark: Codable, Sendable, Hashable {
         public var pitch: Int
         public var seq: Int
         public var time: Double
         public var x: Double?
         public var y: Double?
-        enum CodingKeys: String, CodingKey { case pitch = "n", seq = "s", time = "t", x, y }
+        /// The stick in field directions (`Baseball.stickToField`), at most 1 long, on 2 places; nil on a mark
+        /// that steers to a spot (and left out of the message).
+        public var sx: Double?
+        public var sy: Double?
+        enum CodingKeys: String, CodingKey { case pitch = "n", seq = "s", time = "t", x, y, sx, sy }
 
-        public init(pitch: Int, seq: Int, time: Double, target: Vec2? = nil) {
+        public init(pitch: Int, seq: Int, time: Double, target: Vec2? = nil, stick: Vec2? = nil) {
             self.pitch = pitch
             self.seq = seq
             self.time = Baseball.round(time, 3)
             self.x = target.map { Baseball.round($0.x, 1) }
             self.y = target.map { Baseball.round($0.y, 1) }
+            let stick = stick.map { Baseball.stickRounded($0) }
+            self.sx = stick?.x
+            self.sy = stick?.y
         }
 
         /// Where the thumb is, or nil for a lift.
         public var target: Vec2? {
             guard let x, let y else { return nil }
             return Vec2(x, y)
+        }
+
+        /// The stick this mark sets (nil: not a stick mark).
+        public var stick: Vec2? {
+            guard let sx, let sy else { return nil }
+            return Vec2(sx, sy)
         }
     }
 
@@ -238,10 +265,14 @@ extension Baseball {
         return trace
     }
 
-    /// Where the chance's fielder is `time` seconds into the play, run along `route` (`chaseTrace`). Pure and the
-    /// same on every phone and the host for the same marks; an empty route is the old auto-run.
+    /// Where the chance's fielder is `time` seconds into the play, run along `route` (`chaseTrace`, or on the
+    /// stick `stickRun`). Pure and the same on every phone and the host for the same marks; an empty route is the
+    /// old auto-run. A stick dive (`FieldChance.layoutToward`) ends the run at its moment (the dive itself is
+    /// `layoutSlide`).
     public static func steeredPosition(route: [ChaseMark], fielder: Int, chance: FieldChance, at time: Double) -> Vec2 {
-        chaseTrace(route: route, fielder: fielder, chance: chance, at: time).position
+        let time = stickDiveStop(route: route, chance: chance, at: time)
+        if isStickRoute(route) { return stickRun(route: route, fielder: fielder, chance: chance, at: time).position }
+        return chaseTrace(route: route, fielder: fielder, chance: chance, at: time).position
     }
 
     /// Whether the fielder is within reach of the glove spot as the ball gets there (or, for a ball coming down
@@ -274,7 +305,8 @@ extension Baseball {
     /// the ball goes on past for the hit. Once the band is open the route is fixed, so this is settled by then and
     /// every phone and the host agree on it.
     public static func laysOut(route: [ChaseMark], chance: FieldChance) -> Bool {
-        guard !route.isEmpty else { return false }
+        // On the stick a dive is the player's own (`diveCatches`): the Catch never lays out by itself.
+        guard !route.isEmpty, !isStickRoute(route) else { return false }
         let gap = chaseGap(route: route, chance: chance)
         return gap > fielderReach + 1e-6 && gap <= fielderReach + diveRange + 1e-6
     }
@@ -289,6 +321,12 @@ extension Baseball {
     /// ball, covering the gap left over their reach (`chaseGap` less `fielderReach`, at most `diveRange`) over
     /// `layoutStretch`, and lies there. Zero before the lay-out, and with none.
     public static func layoutSlide(route: [ChaseMark], chance: FieldChance, at time: Double) -> Vec2 {
+        if let toward = chance.layoutToward, !isTargetRoute(route) {
+            // A stick dive: out along the way it dived (`diveLunge`).
+            guard let start = chance.layout, time > start else { return .zero }
+            let lunge = diveLunge(route: route, chance: chance, at: start, toward: toward)
+            return toward * (lunge * Easing.easeOut(Easing.clamp01((time - start) / layoutStretch)))
+        }
         guard let start = chance.layout, time > start, !route.isEmpty else { return .zero }
         let at = steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
         let ball = (at - chance.point).length <= (at - insideWall(chance.point)).length ? chance.point
@@ -305,9 +343,10 @@ extension Baseball {
     /// unit length), for the 3D view to tilt the piece.
     public static func layoutPose(route: [ChaseMark], chance: FieldChance, at time: Double)
         -> (down: Double, toward: Vec2)? {
-        guard let start = chance.layout, time >= start, !route.isEmpty else { return nil }
+        let stickDive = chance.layoutToward.flatMap { isTargetRoute(route) ? nil : $0 }
+        guard let start = chance.layout, time >= start, !route.isEmpty || stickDive != nil else { return nil }
         let at = steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
-        var toward = chance.point - at
+        var toward = stickDive ?? chance.point - at
         if toward.length < 1e-6 { toward = chance.point }
         guard toward.length > 1e-9 else { return nil }
         let up = chance.time + diveGetUp
@@ -326,7 +365,7 @@ extension Baseball {
     /// A dive the player ran down themselves: steering when the band opened, already within `chasePull` of the
     /// spot. It is no longer a dive, so it gets a normal fly ball's window.
     public static func hustledDive(route: [ChaseMark], chance: FieldChance) -> Bool {
-        guard chance.dive, !route.isEmpty else { return false }
+        guard chance.dive, !route.isEmpty, !isStickRoute(route) else { return false }
         let trace = chaseTrace(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
         return trace.bandSteering == true && (trace.bandGap ?? .infinity) <= pull(for: chance)
     }
@@ -375,6 +414,17 @@ extension Baseball {
         guard (mark.x == nil) == (mark.y == nil), (1...maxChaseSeq).contains(mark.seq) else {
             throw GameError("That run didn't make sense")
         }
+        if mark.sx != nil || mark.sy != nil {
+            // A stick mark: the stick alone, no longer than full.
+            guard let sx = mark.sx, let sy = mark.sy, mark.x == nil, sx.isFinite, sy.isFinite,
+                  sx * sx + sy * sy <= stickLimit * stickLimit else {
+                throw GameError("That run didn't make sense")
+            }
+        }
+        // One play is run one way: on the stick, or to a spot.
+        if let first = state.route.first, (first.sx != nil) != (mark.sx != nil) {
+            throw GameError("That run didn't make sense")
+        }
         if let x = mark.x, let y = mark.y {
             guard x.isFinite, y.isFinite, abs(x) <= chaseFieldLimit, abs(y) <= chaseFieldLimit else {
                 throw GameError("That run is off the table")
@@ -386,11 +436,14 @@ extension Baseball {
     /// Keeps a valid mark: in order (an older `seq` is dropped), its moment never before the last mark's nor
     /// after what the host has simulated, and only while the band is still closed (after that steering is locked
     /// and a mark changes nothing).
+    /// On the stick (`ChaseMark.stick`) the run stays open until the ball arrives (the Catch and Dive are their own
+    /// buttons), and a play keeps up to `stickRouteCap` marks.
     static func applyChase(_ state: inout State, _ mark: ChaseMark, chance: FieldChance) -> [GameEffect] {
         if let last = state.route.last, mark.seq <= last.seq { return [] }
-        guard state.route.count < routeCap else { return [] }
+        let stick = mark.sx != nil
+        guard state.route.count < (stick ? stickRouteCap : routeCap) else { return [] }
         let time = min(max(mark.time, state.route.last?.time ?? 0), phaseElapsed(state))
-        guard time < chaseBandOpens(chance) else { return [] }
+        guard time < (stick ? chance.time : chaseBandOpens(chance)) else { return [] }
         var kept = mark
         kept.time = round(time, 3)
         state.route.append(kept)
@@ -406,6 +459,12 @@ extension Baseball {
         let time = phaseElapsed(state)
         if let last = state.route.last, last.target != nil, time < chaseBandOpens(chance) {
             // `validateChase` keeps every kept seq at most `maxChaseSeq`, so this can't overflow.
+            state.route.append(ChaseMark(pitch: state.pitchNumber, seq: min(last.seq, maxChaseSeq) + 1,
+                                         time: max(time, last.time)))
+        } else if let last = state.route.last, last.stick != nil, time < chance.time {
+            // On the stick: a mark with no stick, so from here they run on to the ball by themselves at full speed
+            // on either level (`stickRun`), as a fielder nobody steers always has. It may take the place the stick
+            // cap kept for nothing else: the player is gone, so no other mark comes.
             state.route.append(ChaseMark(pitch: state.pitchNumber, seq: min(last.seq, maxChaseSeq) + 1,
                                          time: max(time, last.time)))
         }
