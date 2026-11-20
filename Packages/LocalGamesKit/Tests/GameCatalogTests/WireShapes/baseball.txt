@@ -3,9 +3,13 @@
 version 3
 action.chase._0.n:num
 action.chase._0.s:num
+action.chase._0.sx:num
+action.chase._0.sy:num
 action.chase._0.t:num
 action.chase._0.x:num
 action.chase._0.y:num
+action.field._0.dx:num
+action.field._0.dy:num
 action.field._0.n:num
 action.field._0.t:num
 action.pitch._0.a:num
@@ -72,6 +76,8 @@ public.h.ch.f:num
 public.h.ch.fo:num
 public.h.ch.h:num
 public.h.ch.lo:num
+public.h.ch.lx:num
+public.h.ch.ly:num
 public.h.ch.t:num
 public.h.ch.w:num
 public.h.ch.x:num
@@ -92,6 +98,8 @@ public.h.rn[]:num
 public.h.rs:num
 public.h.rt[].n:num
 public.h.rt[].s:num
+public.h.rt[].sx:num
+public.h.rt[].sy:num
 public.h.rt[].t:num
 public.h.rt[].x:num
 public.h.rt[].y:num
@@ -139,6 +147,8 @@ public.rp.sq:num
 public.rp.x:num
 public.rt[].n:num
 public.rt[].s:num
+public.rt[].sx:num
+public.rt[].sy:num
 public.rt[].t:num
 public.rt[].x:num
 public.rt[].y:num
