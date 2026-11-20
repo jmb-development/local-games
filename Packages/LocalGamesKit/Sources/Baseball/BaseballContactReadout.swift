@@ -3,20 +3,21 @@ import Foundation
 // MARK: - The contact readout (how a swing came off the spoon)
 
 extension Baseball {
-    /// How the spoon met the ball, judged from the contact's quality and the launch angle it makes (the preview's,
-    /// before the host's small spread, so the batter's phone and everyone else's say the same thing). Separate
-    /// from the timing grade (`ContactGrade`: Perfect, Good, Early, Late): a well-timed swing can still be under
-    /// the ball or on top of it.
+    /// How the ball came off the spoon, judged from what it does (its exit speed, launch angle and how far it can
+    /// carry: the preview's, before the host's small spread, so the batter's phone and everyone else's say the
+    /// same thing) and never at odds with how the play ends: a ball that can clear the fence is never Weak or
+    /// Under it, and a Sweet spot always leaves the ground. Separate from the timing grade (`ContactGrade`:
+    /// Perfect, Good, Early, Late): a well-timed swing can still be under the ball or on top of it.
     public enum ContactQuality: String, Sendable, Hashable, CaseIterable {
-        /// Hit hard on a line or a carry: high quality and a launch in `sweetSpotLaunch`.
+        /// Hit hard on a line or a carry: `sweetSpotSpeed` or faster at a launch in `sweetSpotLaunch`.
         case sweetSpot
-        /// Hit well, but not both hard and at a good angle.
+        /// Hit well, but not both hard and at a good angle (and any ball that can reach the fence).
         case solid
-        /// Spoon under the ball: it goes almost straight up (`underLaunch` or higher).
+        /// Spoon under the ball: it goes almost straight up (`underLaunch` or higher), and not far.
         case under
         /// Spoon over the ball: it is beaten into the ground (below `toppedLaunch`).
         case topped
-        /// Barely met: low quality at an ordinary angle.
+        /// Barely met: slower than `weakSpeed`, and not far.
         case weak
 
         public var title: String {
@@ -30,25 +31,51 @@ extension Baseball {
         }
     }
 
-    /// Contact quality (`Contact.quality`) a sweet-spot hit needs, and the launch angles (degrees) it must fall in.
-    public static let sweetSpotQuality = 0.8
-    public static let sweetSpotLaunch: ClosedRange<Double> = 8...38
-    /// Quality at or above which contact that isn't under or topped is Solid (below: Weak).
-    public static let solidQuality = 0.5
+    /// Exit speed (miles an hour, as shown) a Sweet spot needs, and the launch angles (degrees) it must fall in.
+    /// The low edge is above `airborneLaunch` by more than the host's `launchSpread`, so a Sweet spot is always in
+    /// the air, never a grounder.
+    public static let sweetSpotSpeed = 75
+    public static let sweetSpotLaunch: ClosedRange<Double> = 11...38
+    /// Below this exit speed (miles an hour) contact that isn't under or topped is Weak. Too slow to reach the
+    /// fence at any angle (about 77 at best), so a Weak ball is never a home run.
+    public static let weakSpeed = 60
     /// At or above this launch the spoon was under the ball; below `toppedLaunch` it was on top of it.
     public static let underLaunch = 45.0
     public static let toppedLaunch = 0.0
+    /// A ball that can carry this close to the fence (`fenceDistance`) or past it is never Weak or Under it.
+    public static let deepMargin = 8.0
     /// Exit speed shown in miles an hour: field units per second times this. The hardest swing (about 81 units a
-    /// second) reads about 114 mph, a weak tap about 30.
+    /// second) reads about 114 mph, a soft tap about 34.
     public static let exitSpeedMPH = 1.4
+    /// The host's spread on a batted ball's launch angle either way (degrees, `battedBall`).
+    public static let launchSpread = 4.0
+    /// Above this launch a batted ball is in the air (`fieldBall`); at or below it, on the ground.
+    public static let airborneLaunch = 6.0
 
-    /// The grade for contact `c` that leaves the spoon as `ball` (the order matters: a sweet spot first, then the
-    /// angle's two failures, then how hard).
-    public static func contactQuality(_ c: Contact, ball: BattedBall) -> ContactQuality {
-        if c.quality >= sweetSpotQuality, sweetSpotLaunch.contains(ball.launch) { return .sweetSpot }
-        if ball.launch >= underLaunch { return .under }
-        if ball.launch < toppedLaunch { return .topped }
-        return c.quality >= solidQuality ? .solid : .weak
+    /// The grade for a ball leaving the spoon at `exitSpeed` (miles an hour), `launch` (degrees), that can carry
+    /// `carry` field units in the air at most (0 on the ground). A small pure function of what the ball does, so
+    /// it can be pointed at any flight model. The order matters: a sweet spot first, then topped, then a ball that
+    /// can reach the fence (Solid), then the two shortfalls.
+    public static func contactQuality(exitSpeed: Int, launch: Double, carry: Double) -> ContactQuality {
+        if exitSpeed >= sweetSpotSpeed, sweetSpotLaunch.contains(launch) { return .sweetSpot }
+        if launch < toppedLaunch { return .topped }
+        if carry >= fenceDistance - deepMargin { return .solid }
+        if launch >= underLaunch { return .under }
+        return exitSpeed < weakSpeed ? .weak : .solid
+    }
+
+    /// How far a ball at `speed` (field units per second) and `launch` (degrees) flies before it lands: 0 on the
+    /// ground (`airborneLaunch` or lower), else the parabola `fieldBall` flies.
+    public static func carry(speed: Double, launch: Double) -> Double {
+        guard launch > airborneLaunch else { return 0 }
+        return speed * speed * sin(2 * launch * .pi / 180) / gravity
+    }
+
+    /// The furthest `ball` (a preview) can carry once the host spreads its launch by up to `launchSpread` either
+    /// way: at the angle in that range nearest 45 degrees.
+    public static func furthestCarry(_ ball: BattedBall) -> Double {
+        let low = max(ball.launch - launchSpread, -12), high = min(ball.launch + launchSpread, 70)
+        return carry(speed: ball.speed, launch: min(max(45, low), high))
     }
 
     /// An exit speed (field units per second) in whole miles an hour.
@@ -72,7 +99,10 @@ extension Baseball {
     public static func contactReadout(_ c: Contact, pitch: PitchRecord,
                                       difficulty: SpoonBallDifficulty) -> ContactReadout {
         let ball = ballPreview(c, pitch: pitch, difficulty: difficulty)
-        return ContactReadout(timing: c.grade, quality: contactQuality(c, ball: ball), exitSpeed: milesPerHour(ball.speed))
+        let mph = milesPerHour(ball.speed)
+        return ContactReadout(timing: c.grade,
+                              quality: contactQuality(exitSpeed: mph, launch: ball.launch, carry: furthestCarry(ball)),
+                              exitSpeed: mph)
     }
 
     /// The readout for `swing` at `pitch`, or nil for a miss: from the pitch and swing every view carries, so no

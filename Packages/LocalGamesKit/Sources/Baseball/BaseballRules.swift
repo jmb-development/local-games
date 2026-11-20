@@ -273,7 +273,7 @@ extension Baseball {
                            rng: inout GameRNG) -> BattedBall {
         let centre = ballPreview(c, pitch: pitch, difficulty: difficulty)
         let spray = centre.spray + Double.random(in: -4...4, using: &rng)
-        let launch = min(max(centre.launch + Double.random(in: -4...4, using: &rng), -12), 70)
+        let launch = min(max(centre.launch + Double.random(in: -launchSpread...launchSpread, using: &rng), -12), 70)
         let isFoul = abs(spray) > foulAngle || c.quality < 0.12
         return BattedBall(speed: centre.speed, launch: launch, spray: spray, isFoul: isFoul)
     }
@@ -484,7 +484,7 @@ extension Baseball {
             return r
         }
 
-        if ball.launch > 6 {
+        if ball.launch > airborneLaunch {
             // In the air: a parabola that lands `distance` away after `hang` seconds.
             var r = record
             let vz = ball.speed * sin(a), vh = ball.speed * cos(a)

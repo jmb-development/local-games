@@ -8,39 +8,52 @@ import RealtimeKit
 final class BaseballCompetitiveTests: XCTestCase {
     // MARK: Contact readout
 
-    private func contact(quality: Double) -> Baseball.Contact {
-        Baseball.Contact(quality: quality, timing: 0, grade: .perfect, spot: 0, under: 0, side: 0, power: 0.5, height: 0)
-    }
-
-    private func ball(launch: Double) -> Baseball.BattedBall {
-        Baseball.BattedBall(speed: 60, launch: launch, spray: 0, isFoul: false)
-    }
-
-    private func grade(_ quality: Double, _ launch: Double) -> Baseball.ContactQuality {
-        Baseball.contactQuality(contact(quality: quality), ball: ball(launch: launch))
+    private func grade(_ mph: Int, _ launch: Double, carry: Double = 0) -> Baseball.ContactQuality {
+        Baseball.contactQuality(exitSpeed: mph, launch: launch, carry: carry)
     }
 
     func testContactGradeBoundaries() {
-        // The sweet spot: quality at least 0.8, launch 8 to 38 inclusive.
-        XCTAssertEqual(grade(0.8, 8), .sweetSpot)
-        XCTAssertEqual(grade(0.8, 38), .sweetSpot)
-        XCTAssertEqual(grade(1, 20), .sweetSpot)
-        XCTAssertEqual(grade(0.7999, 20), .solid, "just short of the quality")
-        XCTAssertEqual(grade(0.9, 7.999), .solid, "just under the angle")
-        XCTAssertEqual(grade(0.9, 38.001), .solid, "just over the angle")
-        // Under it from 45 degrees up, whatever the quality.
-        XCTAssertEqual(grade(0.9, 45), .under)
-        XCTAssertEqual(grade(0.2, 70), .under)
-        XCTAssertEqual(grade(0.9, 44.999), .solid)
-        XCTAssertEqual(grade(0.3, 44.999), .weak)
+        // The sweet spot: 75 mph or more, launch 11 to 38 inclusive.
+        XCTAssertEqual(grade(75, 11), .sweetSpot)
+        XCTAssertEqual(grade(75, 38), .sweetSpot)
+        XCTAssertEqual(grade(110, 20, carry: 200), .sweetSpot)
+        XCTAssertEqual(grade(74, 20), .solid, "just short of the speed")
+        XCTAssertEqual(grade(90, 10.999), .solid, "just under the angle")
+        XCTAssertEqual(grade(90, 38.001), .solid, "just over the angle")
+        // Under it from 45 degrees up, unless it can reach the fence.
+        XCTAssertEqual(grade(70, 45, carry: 50), .under)
+        XCTAssertEqual(grade(40, 70, carry: 10), .under)
+        XCTAssertEqual(grade(70, 44.999, carry: 50), .solid)
+        XCTAssertEqual(grade(50, 44.999, carry: 50), .weak)
         // Topped below 0 degrees.
-        XCTAssertEqual(grade(0.95, -0.001), .topped)
-        XCTAssertEqual(grade(0.2, -12), .topped)
-        XCTAssertEqual(grade(0.95, 0), .solid)
-        // Solid from quality 0.5, weak below.
-        XCTAssertEqual(grade(0.5, 3), .solid)
-        XCTAssertEqual(grade(0.4999, 3), .weak)
-        XCTAssertEqual(grade(0.4999, 20), .weak)
+        XCTAssertEqual(grade(95, -0.001), .topped)
+        XCTAssertEqual(grade(40, -12), .topped)
+        XCTAssertEqual(grade(95, 0), .solid)
+        // Solid from 60 mph, Weak below.
+        XCTAssertEqual(grade(60, 3), .solid)
+        XCTAssertEqual(grade(59, 3), .weak)
+        XCTAssertEqual(grade(59, 20, carry: 60), .weak)
+        // A ball that can carry within `deepMargin` of the fence is never Weak or Under it.
+        let deep = Baseball.fenceDistance - Baseball.deepMargin
+        XCTAssertEqual(grade(70, 50, carry: deep), .solid)
+        XCTAssertEqual(grade(70, 50, carry: deep - 0.001), .under)
+        XCTAssertEqual(grade(59, 30, carry: deep), .solid)
+        XCTAssertEqual(grade(59, 30, carry: deep - 0.001), .weak)
+
+        // Carry: nothing on the ground, the parabola in the air, and the furthest the host's spread allows.
+        XCTAssertEqual(Baseball.carry(speed: 60, launch: Baseball.airborneLaunch), 0)
+        XCTAssertEqual(Baseball.carry(speed: 60, launch: 45), 60 * 60 / Baseball.gravity, accuracy: 1e-9)
+        func preview(_ launch: Double) -> Baseball.BattedBall {
+            Baseball.BattedBall(speed: 60, launch: launch, spray: 0, isFoul: false)
+        }
+        XCTAssertEqual(Baseball.furthestCarry(preview(10)), Baseball.carry(speed: 60, launch: 14), accuracy: 1e-9)
+        XCTAssertEqual(Baseball.furthestCarry(preview(43)), Baseball.carry(speed: 60, launch: 45), accuracy: 1e-9)
+        XCTAssertEqual(Baseball.furthestCarry(preview(55)), Baseball.carry(speed: 60, launch: 51), accuracy: 1e-9)
+        XCTAssertEqual(Baseball.furthestCarry(preview(2)), 0, "stays on the ground")
+        // A Weak ball is too slow to reach the fence at any angle, and a Sweet spot leaves the ground.
+        XCTAssertLessThan(Baseball.carry(speed: (Double(Baseball.weakSpeed) - 0.5) / Baseball.exitSpeedMPH, launch: 45),
+                          Baseball.fenceDistance)
+        XCTAssertGreaterThan(Baseball.sweetSpotLaunch.lowerBound - Baseball.launchSpread, Baseball.airborneLaunch)
 
         XCTAssertEqual(Baseball.milesPerHour(64), 90)
         XCTAssertEqual(Baseball.milesPerHour(0), 0)
@@ -68,6 +81,55 @@ final class BaseballCompetitiveTests: XCTestCase {
         XCTAssertNil(Baseball.contactReadout(
             pitch: pitch, swing: Baseball.Swing(pitch: 1, time: pitch.plateTime + 1, height: 0, power: 0.5, x: 0),
             difficulty: .easy))
+    }
+
+    /// The readout never contradicts how the play ends, after the host's spread, on either level: no home run
+    /// reads Weak or Under it, and no Sweet spot is a grounder.
+    func testTheReadoutNeverContradictsThePlay() {
+        for difficulty in SpoonBallDifficulty.allCases {
+            var homers = 0, sweetSpots = 0, weakOrUnder = 0, draws: UInt64 = 0
+            for kind in Baseball.PitchKind.allCases {
+                for grade in [Baseball.PitchGrade.perfect, .good, .hanging] {
+                    let pitch = Baseball.PitchRecord(number: 1, kind: kind, x: 0, y: -0.1, aimX: 0, aimY: 0, grade: grade)
+                    for power in stride(from: Baseball.minimumSwingPower, through: 1, by: 0.17) {
+                        for late in stride(from: -0.2, through: 0.2, by: 0.025) {
+                            for high in stride(from: -0.6, through: 0.6, by: 0.1) {
+                                let swing = Baseball.Swing(pitch: 1, time: pitch.plateTime + late, height: -0.1 + high,
+                                                           power: power, x: 0)
+                                guard let c = Baseball.contact(pitch: pitch, swing: swing, difficulty: difficulty)
+                                else { continue }
+                                let readout = Baseball.contactReadout(c, pitch: pitch, difficulty: difficulty)
+                                if readout.quality == .weak || readout.quality == .under { weakOrUnder += 1 }
+                                let what = "\(difficulty) \(kind) power \(power) late \(late) high \(high): \(readout.detail)"
+                                for _ in 0..<6 {
+                                    draws += 1
+                                    var rng = GameRNG(seed: draws)
+                                    let ball = Baseball.battedBall(c, pitch: pitch, difficulty: difficulty, rng: &rng)
+                                    if readout.quality == .sweetSpot {
+                                        sweetSpots += 1
+                                        XCTAssertGreaterThan(ball.launch, Baseball.airborneLaunch, "a sweet-spot grounder, \(what)")
+                                    }
+                                    guard !ball.isFoul else { continue }
+                                    let play = Baseball.fieldBall(ball, bases: 0, outs: 0, rng: &rng)
+                                    if readout.quality == .sweetSpot {
+                                        XCTAssertNotEqual(play.kind, .groundOut, what)
+                                        XCTAssertNotEqual(play.kind, .doublePlay, what)
+                                    }
+                                    if play.kind == .homeRun {
+                                        homers += 1
+                                        XCTAssertNotEqual(readout.quality, .weak, "a Weak home run, \(what)")
+                                        XCTAssertNotEqual(readout.quality, .under, "an Under-it home run, \(what)")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            XCTAssertGreaterThan(homers, 100, "\(difficulty)")
+            XCTAssertGreaterThan(sweetSpots, 100, "\(difficulty)")
+            XCTAssertGreaterThan(weakOrUnder, 100, "\(difficulty)")
+        }
     }
 
     /// The speed shown stays believable: every swing that meets the ball, at every power, pitch, timing and spot
