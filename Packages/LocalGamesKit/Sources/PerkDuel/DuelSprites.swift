@@ -433,10 +433,13 @@ public final class DuelAssets: @unchecked Sendable {
     public struct MapKey: Hashable, Sendable {
         public var map: MapID
         public var mirror: Bool
+        /// The wider cut for three or four players.
+        public var wide: Bool
         public var tier: GraphicsTier
-        public init(map: MapID, mirror: Bool, tier: GraphicsTier) {
+        public init(map: MapID, mirror: Bool, wide: Bool = false, tier: GraphicsTier) {
             self.map = map
             self.mirror = mirror
+            self.wide = wide
             self.tier = tier
         }
     }
@@ -497,7 +500,7 @@ public final class DuelAssets: @unchecked Sendable {
     }
 
     static func build(_ key: MapKey) -> MapSet {
-        let map = MapBuild.cached(key.map, mirror: key.mirror)
+        let map = MapBuild.cached(key.map, mirror: key.mirror, wide: key.wide)
         let detail = DuelDetail(tier: key.tier)
         let wall = DuelBackdrop.render(map: map, detail: detail, layer: detail.backdropLayers > 1 ? .wall : .both)
         let far = detail.backdropLayers > 1 ? DuelBackdrop.render(map: map, detail: detail, layer: .far) : nil

@@ -69,15 +69,15 @@ public struct NavGraph: Sendable {
     }
 
     /// The graph for a map, cached (safe to call from any thread; the first call for a map builds it).
-    public static func cached(_ map: MapID, mirror: Bool) -> NavGraph {
-        let key = map.rawValue * 2 + (mirror ? 1 : 0)
+    public static func cached(_ map: MapID, mirror: Bool, wide: Bool = false) -> NavGraph {
+        let key = MapBuild.key(map, mirror, wide)
         if let hit = NavCache.shared.get(key) { return hit }
         let graph: NavGraph
         if mirror {
-            let build = MapBuild.cached(map, mirror: true)
-            graph = cached(map, mirror: false).mirrored(width: build.size.x)
+            let build = MapBuild.cached(map, mirror: true, wide: wide)
+            graph = cached(map, mirror: false, wide: wide).mirrored(width: build.size.x)
         } else {
-            graph = NavGraph(map: MapBuild.cached(map, mirror: false))
+            graph = NavGraph(map: MapBuild.cached(map, mirror: false, wide: wide))
         }
         NavCache.shared.set(key, graph)
         return graph

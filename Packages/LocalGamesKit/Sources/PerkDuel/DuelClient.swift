@@ -195,7 +195,8 @@ public final class DuelClient {
             return
         }
         let previous = newest
-        let newRound = previous.map { $0.round != filled.round || $0.map != filled.map || $0.mirror != filled.mirror } ?? true
+        let newRound = previous.map { $0.round != filled.round || $0.map != filled.map || $0.mirror != filled.mirror
+                                       || $0.wide != filled.wide } ?? true
         if newRound {
             buffer.removeAll()
             clearPeas()

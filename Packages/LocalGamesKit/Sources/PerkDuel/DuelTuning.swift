@@ -134,6 +134,13 @@ extension PerkDuel {
         /// Round wins needed to take the match.
         public static func winsToTake(players: Int) -> Int { players <= 2 ? 5 : 4 }
 
+        /// A round that starts with at least `widerMapsFrom` players in it is played on the map's wider cut
+        /// (`DuelMaps.widenings`: 120 to 220 u wider, same heights, spawns spread out), so four players have room
+        /// to spread out. The host decides per round and sends it (`PublicView.wide`); phones build the same map.
+        /// Off: every round is on the two-player maps.
+        public static let widerMapsForMore = true
+        public static let widerMapsFrom = 3
+
         // MARK: Peas (spec 4.1, 4.2)
 
         /// Launch speed at power 1.

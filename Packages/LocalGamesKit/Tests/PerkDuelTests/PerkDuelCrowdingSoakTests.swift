@@ -4,8 +4,9 @@ import RealtimeKit
 @testable import PerkDuel
 
 /// How crowded each map is with two and with four computer players: deterministic rounds at fixed seeds, measured
-/// every combat step. Prints a table (`CROWD` lines) and checks only that the runs are sane, so the numbers can be
-/// compared before and after a map or movement change. Slow tier (a soak).
+/// every combat step. Four players are measured on the two-player map and on its wider cut (`Tuning.widerMapsForMore`,
+/// what a real four-player round plays). Prints a table (`CROWD` lines) and checks only that the runs are sane, so
+/// the numbers can be compared before and after a map or movement change. Slow tier (a soak).
 final class PerkDuelCrowdingSoakTests: XCTestCase {
     /// Rounds measured per map and player count (set SPLAT_CROWD_ROUNDS for more).
     private var roundsPerRun: Int {
@@ -15,12 +16,12 @@ final class PerkDuelCrowdingSoakTests: XCTestCase {
     func testCrowdingOnEveryMapWithTwoAndFourBots() {
         var lines: [String] = []
         for id in DuelMaps.all.map(\.id) {
-            for players in [2, 4] {
-                let c = Self.measure(map: id, players: players, rounds: roundsPerRun)
+            for (players, wide) in [(2, false), (4, false), (4, true)] {
+                let c = Self.measure(map: id, players: players, rounds: roundsPerRun, widerMaps: wide)
                 XCTAssertGreaterThanOrEqual(c.rounds, roundsPerRun, "\(id) \(players)")
                 XCTAssertGreaterThan(c.fighterSteps, 0)
                 XCTAssertTrue(c.medianNearest.isFinite && c.medianNearest > 0, "\(id) \(players)")
-                lines.append(c.line(map: id, players: players))
+                lines.append(c.line(map: id, players: players, label: wide ? " wide" : ""))
             }
         }
         print(Crowding.header)
@@ -53,18 +54,18 @@ final class PerkDuelCrowdingSoakTests: XCTestCase {
         var fallsPerRound: Double { rounds > 0 ? Double(falls) / Double(rounds) : 0 }
         var meanRound: Double { roundSeconds.isEmpty ? 0 : roundSeconds.reduce(0, +) / Double(roundSeconds.count) }
 
-        static let header = "CROWD map         players  rounds  median-nearest  within-60u  hits/s  falls/round  round-s"
+        static let header = "CROWD map            players  rounds  median-nearest  within-60u  hits/s  falls/round  round-s"
         func line(map: MapID, players: Int, label: String = "") -> String {
             func f(_ v: Double, _ places: Int) -> String { String(format: "%.\(places)f", v) }
-            let name = "\(map)\(label)".padding(toLength: 13, withPad: " ", startingAt: 0)
+            let name = "\(map)\(label)".padding(toLength: 16, withPad: " ", startingAt: 0)
             return "CROWD \(name) \(players)        \(rounds)       \(f(medianNearest, 0))u"
                 + "            \(f(closeShare * 100, 1))%       \(f(hitsPerSecond, 2))    \(f(fallsPerRound, 2))         \(f(meanRound, 1))"
         }
     }
 
     /// Plays `rounds` rounds (over as many matches as it takes, seed after seed) on `map` with `players` bots of
-    /// mixed skill, and measures every combat step.
-    static func measure(map: MapID, players: Int, rounds: Int, firstSeed: UInt64 = 7) -> Crowding {
+    /// mixed skill, and measures every combat step. `widerMaps` false keeps four players on the two-player map.
+    static func measure(map: MapID, players: Int, rounds: Int, firstSeed: UInt64 = 7, widerMaps: Bool = false) -> Crowding {
         var c = Crowding()
         var seed = firstSeed
         let skills: [BotSkill] = [.medium, .hard, .expert, .easy]
@@ -74,6 +75,7 @@ final class PerkDuelCrowdingSoakTests: XCTestCase {
             var s = PerkDuel.initialState(players: infos, seed: seed)
             s.mapOrder = [map]
             s.map = map
+            s.widerMaps = widerMaps
             var bots = (0..<players).map { PerkDuelBot(me: infos[$0].id, skill: skills[$0 % skills.count], seed: seed &* 131 &+ UInt64($0)) }
             var effects: [GameEffect] = []
             var falls = s.fighters.map(\.falls)
