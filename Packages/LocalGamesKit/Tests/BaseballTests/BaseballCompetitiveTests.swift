@@ -458,14 +458,19 @@ final class BaseballCompetitiveTests: XCTestCase {
             XCTAssertLessThan(p.window, e.window)
             XCTAssertEqual(p.window, Baseball.round(e.window * 0.8, 3), accuracy: 0.0011)
             XCTAssertEqual(onEasy?.fielded, onPro?.fielded, "only the window changes")
+            XCTAssertEqual(e.difficulty, .easy, "the chance carries its level")
+            XCTAssertEqual(p.difficulty, .pro)
             seen.insert(e.dive ? "dive" : "\(auto.kind.rawValue)")
         }
         XCTAssertGreaterThanOrEqual(seen.count, 3, "\(seen)")
-        // The nervous early tap is forgiven for less long.
-        let chance = Baseball.FieldChance(fielder: 7, x: 0, y: 70, time: 3, window: 0.28, hang: 3, dive: false)
+        // The nervous early tap is forgiven for less long (the chance's level decides; an older chance is Easy).
+        var chance = Baseball.FieldChance(fielder: 7, x: 0, y: 70, time: 3, window: 0.28, hang: 3, dive: false)
         let tap = 3 - 0.28 - 0.25
-        XCTAssertFalse(Baseball.isTooEarlyToField(tap, chance: chance, difficulty: .easy))
-        XCTAssertTrue(Baseball.isTooEarlyToField(tap, chance: chance, difficulty: .pro))
+        XCTAssertFalse(Baseball.isTooEarlyToField(tap, chance: chance))
+        chance.difficulty = .easy
+        XCTAssertFalse(Baseball.isTooEarlyToField(tap, chance: chance))
+        chance.difficulty = .pro
+        XCTAssertTrue(Baseball.isTooEarlyToField(tap, chance: chance))
     }
 
     /// The host scatters a pitch with the match's level's table: the same pitch from the same seed lands where

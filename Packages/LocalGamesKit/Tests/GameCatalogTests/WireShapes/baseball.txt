@@ -31,6 +31,7 @@ public.df:str
 public.f:num
 public.fc.by:str
 public.fc.d:num
+public.fc.df:str
 public.fc.f:num
 public.fc.h:num
 public.fc.lo:num
@@ -40,6 +41,7 @@ public.fc.x:num
 public.fc.y:num
 public.h.ch.by:str
 public.h.ch.d:num
+public.h.ch.df:str
 public.h.ch.f:num
 public.h.ch.h:num
 public.h.ch.lo:num

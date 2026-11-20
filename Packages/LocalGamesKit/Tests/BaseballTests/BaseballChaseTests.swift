@@ -13,13 +13,15 @@ final class BaseballChaseTests: XCTestCase {
     // MARK: Finding plays
 
     /// A table with a fielding chance open (the swing just made it), from the first seed and swing that gives one
-    /// matching `want`. `chase`: steering on in this match.
+    /// matching `want`. `chase`: steering on in this match; `difficulty`: the match's level.
     private func chanceTable(players: Int = 2, chase: Bool = true, seeds: ClosedRange<UInt64> = 1...600,
+                             difficulty: SpoonBallDifficulty = .easy,
                              _ want: (B.FieldChance) -> Bool = { _ in true }) throws -> (Table, B.FieldChance) {
         for seed in seeds {
             var rng = GameRNG(seed: seed &* 31 &+ 7)
             var sim = Table(playerCount: players, seed: seed)
             sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: chase))
+            sim.state.difficulty = difficulty
             sim.state.bases = Int.random(in: 0...7, using: &rng)
             let y = Double.random(in: -0.8...0.8, using: &rng)
             let late = Double.random(in: -0.12...0.12, using: &rng)
@@ -44,8 +46,8 @@ final class BaseballChaseTests: XCTestCase {
         .chase(B.ChaseMark(pitch: sim.state.pitchNumber, seq: seq, time: time, target: target))
     }
 
-    /// Chances from many swings, straight from the rules (no table).
-    private func chances(count: Int = 2500, seed: UInt64 = 11) -> [B.FieldChance] {
+    /// Chances from many swings, straight from the rules (no table), at `difficulty`.
+    private func chances(count: Int = 2500, seed: UInt64 = 11, difficulty: SpoonBallDifficulty = .easy) -> [B.FieldChance] {
         var rng = GameRNG(seed: seed)
         var out: [B.FieldChance] = []
         for _ in 0..<count {
@@ -53,12 +55,12 @@ final class BaseballChaseTests: XCTestCase {
             let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: y, aimX: 0, aimY: y)
             let swing = B.Swing(pitch: 1, time: pitch.plateTime + Double.random(in: -0.2...0.2, using: &rng),
                                 height: y, power: Double.random(in: 0.15...1, using: &rng))
-            guard let contact = B.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
-            let ball = B.battedBall(contact, pitch: pitch, difficulty: .easy, rng: &rng)
+            guard let contact = B.contact(pitch: pitch, swing: swing, difficulty: difficulty) else { continue }
+            let ball = B.battedBall(contact, pitch: pitch, difficulty: difficulty, rng: &rng)
             guard !ball.isFoul else { continue }
             let bases = Int.random(in: 0...7, using: &rng)
             let auto = B.fieldBall(ball, bases: bases, outs: 0, rng: &rng)
-            if let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: 0, difficulty: .easy, rng: &rng) {
+            if let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: 0, difficulty: difficulty, rng: &rng) {
                 out.append(contest.chance)
             }
         }
@@ -787,12 +789,36 @@ final class BaseballChaseTests: XCTestCase {
     /// on its edge), and the host takes it as a catch, every time: across hundreds of chances, for a fielder run
     /// to the ball and for one held short who dives for it.
     func testALiftJustBeforeTheWindowWaitsForIt() throws {
+        let (caught, dives, fresh) = try liftsInTheGrace(.easy)
+        print("Spoon Ball grace tries: \(caught), every one caught, \(dives) dives, \(fresh) fresh touches")
+        XCTAssertGreaterThan(caught, 200)
+        XCTAssertGreaterThan(dives, 20)
+        XCTAssertGreaterThan(fresh, 50)
+    }
+
+    /// The same on Pro, where the grace is shorter (`Tuning.earlyTapGrace`): the band opens when the phone stops
+    /// calling a tap too early, so a lift or touch anywhere in Pro's band, its very first moments included, waits
+    /// for the window and the host takes it as the phone judged it.
+    func testOnProALiftAnywhereInTheBandIsJudgedAlike() throws {
+        let (caught, dives, fresh) = try liftsInTheGrace(.pro)
+        print("Spoon Ball Pro grace tries: \(caught), every one caught, \(dives) dives, \(fresh) fresh touches")
+        XCTAssertGreaterThan(caught, 200)
+        XCTAssertGreaterThan(dives, 20)
+        XCTAssertGreaterThan(fresh, 50)
+    }
+
+    /// Runs `testALiftJustBeforeTheWindowWaitsForIt` at `difficulty`: (tries caught, of them dives, fresh touches).
+    private func liftsInTheGrace(_ difficulty: SpoonBallDifficulty) throws -> (Int, Int, Int) {
         var rng = GameRNG(seed: 99)
         var caught = 0, dives = 0, fresh = 0
         for seed in 1...2000 as ClosedRange<UInt64> {
-            guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.8 }) else {
+            guard var (sim, chance) = try? chanceTable(seeds: seed...seed, difficulty: difficulty,
+                                                       { B.chaseBandOpens($0) > 0.8 }) else {
                 continue
             }
+            XCTAssertEqual(chance.difficulty, difficulty)
+            XCTAssertEqual(B.chaseBandOpens(chance), chance.time - chance.window - difficulty.tuning.earlyTapGrace,
+                           accuracy: 1e-12)
             let me = try XCTUnwrap(chance.by)
             let phone = client(sim, me: me, at: 0)
             let band = B.chaseBandOpens(chance)
@@ -820,8 +846,10 @@ final class BaseballChaseTests: XCTestCase {
             let held = B.heldTryTime(chance, route: route)
             XCTAssertGreaterThan(held, opens)
             XCTAssertLessThanOrEqual(held, opens + B.heldTryInset + 0.001)
-            // The try, somewhere in the grace.
-            let at = Double.random(in: (band + 0.002)...(opens - 0.002), using: &rng)
+            // The try, somewhere in the grace (every fourth, in its very first moments).
+            let anywhere = Double.random(in: (band + 0.002)...(opens - 0.002), using: &rng)
+            let at = seed % 4 == 1 ? band + 0.002 : anywhere
+            XCTAssertFalse(B.isTooEarlyToField(at, chance: chance), "the phone never drops a try in the band")
             if touch {
                 XCTAssertNil(phone.chaseDown(at: chance.point, now: at), "a touch in the grace waits")
                 fresh += 1
@@ -832,7 +860,10 @@ final class BaseballChaseTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(phone.waitingTry), held, accuracy: 1e-12)
             XCTAssertNil(phone.chaseTick(now: opens - 0.001), "not before the window")
             let action = try XCTUnwrap(phone.chaseTick(now: held + 1 / 60))
-            guard case let .field(attempt) = action else { return XCTFail("\(action)") }
+            guard case let .field(attempt) = action else {
+                XCTFail("\(action)")
+                return (caught, dives, fresh)
+            }
             XCTAssertEqual(attempt.time, held, "made as if lifted just inside the window")
             XCTAssertEqual(phone.myCatchMade, true, "seed \(seed)")
             XCTAssertNil(phone.waitingTry)
@@ -850,10 +881,49 @@ final class BaseballChaseTests: XCTestCase {
             caught += 1
             if B.laysOut(route: route, chance: chance) { dives += 1 }
         }
-        print("Spoon Ball grace tries: \(caught), every one caught, \(dives) dives, \(fresh) fresh touches")
-        XCTAssertGreaterThan(caught, 200)
-        XCTAssertGreaterThan(dives, 20)
-        XCTAssertGreaterThan(fresh, 50)
+        return (caught, dives, fresh)
+    }
+
+    /// Every size the run is judged by follows the chance's level: the band opens the grace before the window
+    /// (where a tap stops being too early), a hustled dive gets a fly ball's window and a lay-out the tighter one,
+    /// each scaled like the chance's own, and the pull and the hustle shrink with `Tuning.assist`. Easy's are
+    /// exactly the old numbers.
+    func testOnProTheRunsSizesScale() throws {
+        for difficulty in SpoonBallDifficulty.allCases {
+            let tuning = difficulty.tuning
+            var laid = 0
+            for chance in chances(count: 1500, difficulty: difficulty) where B.chaseBandOpens(chance) > 0.6 {
+                XCTAssertEqual(chance.difficulty, difficulty)
+                let band = B.chaseBandOpens(chance)
+                XCTAssertEqual(band, chance.time - chance.window - tuning.earlyTapGrace, accuracy: 1e-12)
+                XCTAssertTrue(B.isTooEarlyToField(band - 0.001, chance: chance))
+                XCTAssertFalse(B.isTooEarlyToField(band, chance: chance))
+                XCTAssertEqual(B.pull(for: chance), B.chasePull * tuning.assist, accuracy: 1e-12)
+                XCTAssertEqual(B.hustle(for: chance), 1 + (B.chaseHustle - 1) * tuning.assist, accuracy: 1e-12)
+                XCTAssertGreaterThanOrEqual(B.hustle(for: chance), 1, "steering is never slower than letting go")
+                let route = shortRoute(chance, offset: 9)
+                if B.laysOut(route: route, chance: chance) {
+                    XCTAssertEqual(B.catchWindow(chance, route: route),
+                                   min(chance.window, B.layoutWindow * tuning.catchWindow), accuracy: 1e-12)
+                    laid += 1
+                }
+            }
+            XCTAssertGreaterThan(laid, 30, "\(difficulty)")
+            // A dive run down by hand: a fly ball's window at this level.
+            let (sim, chance) = try chanceTable(seeds: 1...4000, difficulty: difficulty) {
+                $0.dive && B.chaseBandOpens($0) > 0.7
+            }
+            XCTAssertEqual(chance.window, Baseball.round(B.diveWindow * tuning.catchWindow, 3), accuracy: 1e-9)
+            let route = stride(from: 0.1, to: B.chaseBandOpens(chance) - 0.01, by: 1 / B.chaseSendRate).enumerated().map {
+                B.ChaseMark(pitch: sim.state.pitchNumber, seq: $0.offset + 1, time: $0.element, target: chance.point)
+            }
+            XCTAssertTrue(B.hustledDive(route: route, chance: chance))
+            XCTAssertEqual(B.catchWindow(chance, route: route), B.flyWindow * tuning.catchWindow, accuracy: 1e-12)
+        }
+        let easy = B.FieldChance(fielder: 7, x: 0, y: 70, time: 3, window: 0.28, hang: 3, dive: false)
+        XCTAssertEqual(B.pull(for: easy), B.chasePull, "an older chance is Easy: today's numbers")
+        XCTAssertEqual(B.hustle(for: easy), B.chaseHustle)
+        XCTAssertEqual(B.chaseBandOpens(easy), 3 - 0.28 - B.earlyTapGrace)
     }
 
     /// A thumb drumming on the screen at 60 touches a second still sends at most 8 marks a second, and the last

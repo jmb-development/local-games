@@ -45,8 +45,9 @@ public enum SpoonBallDifficulty: String, Codable, Sendable, Hashable, CaseIterab
         public var perfectSpot: Double
         /// How long before a catch window a first tap is ignored instead of spent (`Baseball.earlyTapGrace`).
         public var earlyTapGrace: Double
-        /// One scale for help that is not timing or reach: the fielders' steering pull toward the ball, the pitch
-        /// aim help, base-running help. 1 on Easy; work that adds such help multiplies it by this.
+        /// One scale for help that is not timing or reach: a steered fielder's pull onto the ball and the extra
+        /// speed of their run (`Baseball.pull(for:)`, `hustle(for:)`), and later the pitch aim help and base-running
+        /// help. 1 on Easy; work that adds such help multiplies it by this.
         public var assist: Double
         /// How far a pitch lands from where it was aimed, by how well the wind-up gauge was let go (the host's
         /// scatter in `Baseball.throwPitch`).

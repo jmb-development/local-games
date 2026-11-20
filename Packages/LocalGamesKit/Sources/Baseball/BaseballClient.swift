@@ -399,7 +399,7 @@ public final class BaseballClient {
     /// ever steer, and whose try in the last moment before the window waits for it (`tryOrWait`).
     public func field(at now: Double) -> Baseball.Action? {
         guard canField, let view, let chance = view.chance else { return nil }
-        if Baseball.isTooEarlyToField(playTime(at: now), chance: chance, difficulty: view.level) {
+        if Baseball.isTooEarlyToField(playTime(at: now), chance: chance) {
             if chaseIsMine { return nil }
             if earlyTapAt == nil {
                 earlyTapAt = now

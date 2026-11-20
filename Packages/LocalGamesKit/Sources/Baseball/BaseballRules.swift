@@ -330,8 +330,14 @@ extension Baseball {
         public var dive: Bool
         public var by: PlayerID?
         public var layout: Double?
+        /// The match's level, set by the host (`fieldingChance`), so the chance carries every size its play is
+        /// judged by (`tuning`: the early-tap grace, the run's pull and hustle, a dive's and a lay-out's window)
+        /// and the host, every phone and the bots read the same ones. Nil only in a chance from before the field
+        /// existed, which was Easy.
+        public var difficulty: SpoonBallDifficulty?
         enum CodingKeys: String, CodingKey {
             case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
+            case difficulty = "df"
         }
 
         public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,
@@ -348,6 +354,9 @@ extension Baseball {
 
         /// The glove spot.
         public var point: Vec2 { Vec2(x, y) }
+
+        /// The sizes this chance is judged by (`difficulty`'s).
+        public var tuning: SpoonBallDifficulty.Tuning { (difficulty ?? .easy).tuning }
     }
 
     /// A ball in play and everything that happened, enough for every phone to animate it the same way.
@@ -581,8 +590,9 @@ extension Baseball {
         case .flyOut, .lineOut, .popOut:
             // A catch. Dropped, it squirts on a few steps and the batter is safe (a double if it was deep).
             let window = (auto.kind == .popOut ? popUpWindow : auto.kind == .flyOut ? flyWindow : lineDriveWindow) * catchScale
-            let chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.hang,
+            var chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.hang,
                                      window: window, hang: auto.hang, dive: false)
+            chance.difficulty = difficulty
             var missed = auto
             let vh = auto.speed * cos(auto.launch * .pi / 180)
             let stop = dir * min(auto.distance + max(4, vh * 0.15), fenceDistance - 3)
@@ -596,8 +606,9 @@ extension Baseball {
         case .groundOut, .doublePlay:
             // A grounder to an infielder. Fumbled, it gets through to the outfield.
             let window = (auto.speed > 50 ? hardGrounderWindow : grounderWindow) * catchScale
-            let chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.fieldTime,
+            var chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.fieldTime,
                                      window: window, hang: 0, dive: false)
+            chance.difficulty = difficulty
             let (kind, stop, chaser, time) = throughTheInfield(BattedBall(speed: auto.speed, launch: auto.launch,
                                                                           spray: auto.spray, isFoul: false))
             var missed = auto
@@ -618,8 +629,9 @@ extension Baseball {
             let (diver, gap) = nearestFielder(to: landing, outfieldOnly: auto.distance > 45)
             let reach = fielderReach + fielderSpeed * max(0, auto.hang - 0.35)
             guard gap <= reach + diveRange else { return nil }
-            let chance = FieldChance(fielder: diver, x: landing.x, y: landing.y, time: auto.hang,
+            var chance = FieldChance(fielder: diver, x: landing.x, y: landing.y, time: auto.hang,
                                      window: diveWindow * catchScale, hang: auto.hang, dive: true)
+            chance.difficulty = difficulty
             var fielded = auto
             fielded.kind = auto.launch < 18 ? .lineOut : .flyOut
             fielded.fielder = diver
@@ -649,11 +661,10 @@ extension Baseball {
     /// over and over still lands too early and misses.
     public static let earlyTapGrace = 0.3
 
-    /// Whether a fielding tap `time` seconds into the play is too early to count as a try (see `earlyTapGrace`;
-    /// the match's `difficulty` sets its size, `SpoonBallDifficulty.Tuning.earlyTapGrace`).
-    public static func isTooEarlyToField(_ time: Double, chance: FieldChance,
-                                         difficulty: SpoonBallDifficulty) -> Bool {
-        time < chance.time - chance.window - difficulty.tuning.earlyTapGrace
+    /// Whether a fielding tap `time` seconds into the play is too early to count as a try: before the catch band
+    /// opens (`chaseBandOpens`; the grace is the chance's level's, `SpoonBallDifficulty.Tuning.earlyTapGrace`).
+    public static func isTooEarlyToField(_ time: Double, chance: FieldChance) -> Bool {
+        time < chaseBandOpens(chance)
     }
 
     /// End bases for batter, first, second, third on a clean hit (runners not on base are dropped by the caller).
