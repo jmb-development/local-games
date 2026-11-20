@@ -19,6 +19,9 @@ struct RunnerDesk {
     var blend: [Int: (offset: Double, at: Double)] = [:]
     var drawn: [Int: Double] = [:]
     var drawnAt: Double?
+    /// The steal made on this pitch, kept once the ball is hit (the host then clears it), so the fielder who was
+    /// covering it carries on from where it was (`BaseballClient.stealCoverOffset`).
+    var steal: Baseball.Steal?
 
     /// The host's view arrived: a new pitch starts afresh (All picked); calls the host has seen are no longer this
     /// phone's to draw (taken or dropped).
@@ -27,6 +30,7 @@ struct RunnerDesk {
             self = RunnerDesk()
             pitch = view.pitchNumber
         }
+        if let made = view.steal, made.pitch == view.pitchNumber, made.ends == nil { steal = made }
         guard let run = view.run else {
             pending = []
             if view.phase != .pitch { queued = nil }
@@ -126,9 +130,12 @@ extension BaseballClient {
     public func runnerPicks(at now: Double) -> [RunnerPick] {
         guard runsRunners, let view else { return [] }
         if view.phase == .pitch {
+            // A stealer waits (leaning) for the pitcher to let go, then runs.
+            let waiting = view.steal.map { Baseball.stealWaiting($0, at: pitchTime(at: now)) } ?? false
             return (1...3).filter { view.hasRunner(on: $0) }.map { base in
-                RunnerPick(start: base, selected: runDesk.selection.map { $0 == base } ?? true,
-                           mark: view.steal?.has(base) == true ? .running : .safe)
+                let stealing = view.steal?.has(base) == true
+                return RunnerPick(start: base, selected: runDesk.selection.map { $0 == base } ?? true,
+                                  mark: stealing ? (waiting ? .waiting : .running) : .safe)
             }
         }
         return controlRunners(at: now).map { spot in
@@ -177,12 +184,28 @@ extension BaseballClient {
         return RunnerButton(enabled: true, title: title, urgent: go && tagging)
     }
 
+    /// How far fielder `index` is drawn from where the play has it at `now`, when the ball was hit with stealers
+    /// going (nil: not at all): the fielder covering the steal carries on from where it was as the spoon met the
+    /// ball and eases onto the play (`Baseball.stealCoverOffset`). Every phone, runner or not.
+    public func stealCoverOffset(_ index: Int, at now: Double) -> Vec2? {
+        guard let view, view.phase == .play, view.steal == nil, view.run?.steal != nil, let steal = runDesk.steal,
+              steal.pitch == view.pitchNumber, let pitch = view.pitch, let swing = view.swing,
+              swing.pitch == pitch.number else { return nil }
+        return Baseball.stealCoverOffset(index, steal: steal, pitch: pitch, swingTime: swing.time,
+                                         playTime: motionTime(at: now))
+    }
+
     /// One line on what is happening to my runners ("Tag up: wait for the catch", "Caught! Tap Go!", ...).
     public func runnerHeadline(at now: Double) -> String? {
         guard runsRunners, let view else { return nil }
         if view.phase == .pitch {
-            if let steal = view.steal, steal.runners != 0 { return "They're stealing!" }
-            return runCallsOpen(at: now) ? "Pick runners and tap Steal" : nil
+            if let steal = view.steal, steal.runners != 0 {
+                return Baseball.stealWaiting(steal, at: pitchTime(at: now)) ? "Leaning… they go on the pitch!"
+                    : "They're stealing!"
+            }
+            guard runCallsOpen(at: now) else { return nil }
+            // Once the pitcher has let go a Go is a late jump, and a late jump is thrown out.
+            return pitchTime(at: now) < Baseball.windup ? "Tap Steal: they go on the pitch" : "Too late to steal this one"
         }
         guard let run = view.run else { return nil }
         let spots = controlRunners(at: now)

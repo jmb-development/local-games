@@ -810,14 +810,25 @@ final class SpoonBallScene {
             }
         }
         catcherHome = true
+        // A steal (`Baseball.StealThrow`): the fielder covering the bag runs over to it (and back if nothing is
+        // thrown; on from where it was if the ball is hit), and the catcher pops up out of the crouch to throw.
+        let stealing = view.phase == .pitch || view.phase == .play ? view.steal : nil
+        let stealThrow = stealing.flatMap { steal in view.pitch.flatMap { Baseball.stealThrow(steal, pitch: $0) } }
+        let catcherUp = stealThrow.map { Baseball.stealCatcherUp($0, at: pitchTime) } ?? false
         for i in fielders.indices {
             let piece = fielders[i]
             guard var figure = piece.figure else { continue }
-            let p = playing ? client.fielderSpot(i, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
+            var p = playing ? client.fielderSpot(i, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
                                                  held: held, now: now) : Baseball.fielderHomes[i]
+            if let steal = stealing, let pitch = view.pitch, hit == nil, chance == nil,
+               let cover = Baseball.stealCoverSpot(i, steal: steal, pitch: pitch, at: pitchTime) {
+                p = cover
+            } else if hit != nil || chance != nil, let carry = client.stealCoverOffset(i, at: now) {
+                p = p + carry
+            }
             // How far the catcher is from its spot behind the plate (used for the catcher only).
             let catcherAway = Float((p - Baseball.fielderHomes[1]).length)
-            if i == 1, catcherAway < Fig.catcherHome { continue }
+            if i == 1, catcherAway < Fig.catcherHome, !catcherUp { continue }
             if i == 1 { catcherHome = false }
             // The pitcher stands a step to the first-base side of the cookie's middle, where it holds the tomato.
             var feet = Self.ground(i == 0 ? p + Vec2(Double(Fig.pitcherStep), 0) : p)
@@ -947,7 +958,8 @@ final class SpoonBallScene {
         let batterRuns = playTime >= 0.35
         // A runner who scores steps off the field, except a home run's batter, who waits on the plate. Facing
         // along the base path, legs and arms going with how fast it runs.
-        func place(_ s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0) {
+        func place(_ s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0, slide: Double = 0,
+                   lean: Double = 0) {
             guard used < runners.count else { return }
             let k = used
             used += 1
@@ -963,7 +975,11 @@ final class SpoonBallScene {
             let (run, _) = figure.gait(feet: feet, delta: Float(delta))
             let along = Baseball.basePath(min(s + 0.05, 4)) - Baseball.basePath(s)
             let yaw = figure.turn(toward: along.length > 0.01 ? Float(along.angle) : nil, delta: Float(delta))
-            figure.place(Fig.Placement(feet: feet, yaw: yaw, lift: Float(bob), scale: SpoonBallProportions.figure),
+            // A stealer sliding into the bag leans back, feet first (`Baseball.stealSlide`); one waiting for the
+            // release leans forward toward the next base (`Baseball.stealLean`).
+            let tip = lean * Baseball.stealLeanTilt - slide * Baseball.stealSlideTilt
+            figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: Float(tip),
+                                       lift: Float(bob), scale: SpoonBallProportions.figure),
                          entity: runners[k].entity, body: runners[k].body)
             figure.pose(Fig.fielding(ball: nil, weight: 0, side: .left, throwing: nil, run: run, stride: figure.stride,
                                      look: 0))
@@ -999,7 +1015,8 @@ final class SpoonBallScene {
             var stealers = 0
             for base in 1...3 where steal.has(base) {
                 let spot = Baseball.stealSpot(steal, base: base, at: pitchTime)
-                place(spot.s, visible: !spot.out)
+                place(spot.s, visible: !spot.out, slide: Baseball.stealSlide(steal, base: base, at: pitchTime),
+                      lean: Baseball.stealLean(steal, base: base, at: pitchTime))
                 if !spot.out { targets.insert(base + 1) }
                 let end = steal.ends?[base] ?? base
                 if (1...3).contains(end) { stealers |= 1 << (end - 1) }
@@ -1152,6 +1169,9 @@ final class SpoonBallScene {
         case foul(SIMD3<Float>, side: Float, time: Double)
         /// A foul pop-up nobody caught: on along its flight past the glove (`Baseball.missedFoulBall`).
         case missedFoul(Baseball.FieldChance, time: Double, contact: SIMD3<Float>, lead: Lead?)
+        /// A pitch let go by with runners stealing: into the mitt, then the catcher's throw to the bag
+        /// (`Baseball.StealThrow`), on the pitch clock.
+        case steal(Baseball.StealThrow, pitch: Baseball.PitchRecord, time: Double)
     }
 
     /// What this phone drew before the host's play view arrived, blended into the play over `handOffSeconds`
@@ -1210,6 +1230,10 @@ final class SpoonBallScene {
             if view.call == .foul {
                 let early = (view.swing?.time ?? pitch.plateTime) < pitch.plateTime
                 return .foul(contact, side: early ? -1 : 1, time: playTime)
+            }
+            // A steal settled on the pitch: into the mitt, then the catcher's throw.
+            if let steal = view.steal, steal.ends != nil, let thrown = Baseball.stealThrow(steal, pitch: pitch) {
+                return .steal(thrown, pitch: pitch, time: pitchTime)
             }
             // A take or a miss: the pitch carries on along the path this phone was already drawing, into the mitt.
             return .pitch(pitch, time: pitchTime)
@@ -1304,6 +1328,13 @@ final class SpoonBallScene {
             let t = Float(max(0, time - ago))
             // Popped up and off to the side, out of the picture (never back at the batting camera, 22 behind).
             return SIMD3<Float>(plate.x + side * 14 * t, plate.y + 11 * t - 7 * t * t, plate.z + 4 * t)
+        case let .steal(thrown, pitch, time):
+            let t = time - ago
+            // The pitch into the mitt, lifted out of it into the popped-up catcher's hand, then thrown.
+            guard let mitt = pitchPosition(pitch, at: t, now: ago == 0) else { return nil }
+            guard let ball = Baseball.stealBall(thrown, at: t) else { return mitt }
+            let field = Self.inPlay(ball.position, ball.height, t: 1, contact: mitt)
+            return field + (mitt - field) * Float(ball.mitt)
         }
     }
 

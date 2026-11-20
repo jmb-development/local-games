@@ -490,6 +490,17 @@ public enum SpoonBallFigure {
         let shift = (SpoonBallFraming.catcherSpot - home) * (1 - catcherGrown(away: away))
         return field + SIMD3(shift.x, 0, shift.z)
     }
+    /// Where the popped-up catcher holds the ball on a steal before it throws (world): up out of the crouch at its
+    /// spot behind the plate (`SpoonBallFraming.catcherSpot`, at the crouch's size, `catcherScale`), facing the
+    /// pitcher, the glove ready in front of the chest (`gloveTarget`), between the hands so it is in reach of
+    /// either. The steal's throw is drawn from here (`Baseball.stealHand`), so at every size of the people the
+    /// ball is in the catcher's hands before the throw and its `BallWatch` sees it held, then thrown.
+    public static var catcherThrowSpot: SIMD3<Float> {
+        let ready = gloveTarget(ball: .zero, weight: 0, side: .left)
+        return Placement(feet: SpoonBallFraming.catcherSpot, yaw: catcherYaw, scale: catcherScale)
+            .world(SIMD3(ready.x, ready.y, 0))
+    }
+
     /// How near its spot the catcher still counts as at home (the scene poses it crouched there), and how much
     /// further away it is at full size.
     public static let catcherHome: Float = 0.5

@@ -565,7 +565,8 @@ public enum Baseball: GameDefinition {
         id: "baseball",
         title: "Spoon Ball",
         tagline: "Swing a wooden spoon at cherry tomatoes on a tablecloth diamond.",
-        rules: rules(chase: chaseFielding, roles: defenseRoles, running: baseRunning),
+        rules: rules(chase: chaseFielding, roles: defenseRoles, running: baseRunning,
+                     stealing: baseRunning && baseStealing),
         quickStart: [
             QuickStep(symbol: "baseball.fill", text: "Hit the tomato with your spoon and score runs"),
             QuickStep(symbol: "hand.tap.fill", text: "Drag the ring to the ball, hold Swing, let go as it arrives"),
@@ -580,7 +581,7 @@ public enum Baseball: GameDefinition {
     /// the fielder, and with defense roles on too (`defenseRoles`) that two on a side split pitching and fielding
     /// and swap every inning; with base running on (`baseRunning`), how to run the runners; with them off, it
     /// reads exactly as before.
-    static func rules(chase: Bool, roles: Bool = defenseRoles, running: Bool = false) -> String {
+    static func rules(chase: Bool, roles: Bool = defenseRoles, running: Bool = false, stealing: Bool = false) -> String {
         let who = roles ? """
         With two on the fielding side, one pitches and the other runs the fielders, and you swap every inning.
         """ : "One player on the fielding side runs the fielder for the whole half."
@@ -596,6 +597,11 @@ public enum Baseball: GameDefinition {
         and they wait on the base until it is caught, then run. A runner who gets to the base before the throw is \
         safe, and holding a runner up never costs them a base. If you don't touch anything, the runners run the \
         usual way.
+        """ : ""
+        let stealingText = running && stealing ? """
+         Stealing: while the pitch is on its way, the one running the runners (not the batter) can pick runners \
+        and tap Steal: they lean and go the moment the pitcher lets go. The catcher throws to the base: get there \
+        first and it's yours. A foul sends them back, and if the batter hits it they have a head start.
         """ : ""
         let fielding = chase ? """
         Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. \(who) \
@@ -629,7 +635,7 @@ public enum Baseball: GameDefinition {
         button for each base, laid out like the diamond: second at the top, first on the right, third on the \
         left, home at the bottom. Tap the base to throw to; the best throw is lit with a star. \(meterWords)Throw to the base \
         the lead runner is running to for a force out, or to first for the batter. On a deep catch with \
-        a runner on third, throw home to race them in. If you don't pick, the throw goes to the usual base.\(runningText)
+        a runner on third, throw home to race them in. If you don't pick, the throw goes to the usual base.\(runningText)\(stealingText)
 
         Four balls is a walk and three strikes is out. Three outs, or 5 runs, and the teams switch sides. Most \
         runs after 3 innings wins.
@@ -916,8 +922,12 @@ public enum Baseball: GameDefinition {
     static func resolveTake(_ state: inout State, pitch: PitchRecord) -> [GameEffect] {
         guard state.steal != nil else { return callPitch(&state, pitch: pitch) }
         // Stealers: the catcher's throw first, then the call.
-        let stolen = settleSteal(&state, foul: false, strikeout: pitch.isStrike && state.strikes + 1 >= strikesForOut)
-        return stolen + callPitch(&state, pitch: pitch)
+        let at = phaseElapsed(state)
+        let stolen = settleSteal(&state, foul: false, strikeout: pitch.isStrike && state.strikes + 1 >= strikesForOut,
+                                 walk: !pitch.isStrike && state.balls + 1 >= ballsForWalk)
+        let effects = stolen + callPitch(&state, pitch: pitch)
+        holdForStealThrow(&state, pitchClock: at)
+        return effects
     }
 
     /// The call on a pitch the batter let go: a strike, a ball or a walk.
@@ -975,8 +985,11 @@ public enum Baseball: GameDefinition {
         state.swing = swing
         guard let contact = contact(pitch: pitch, swing: swing, difficulty: state.difficulty) else {
             state.contactQuality = nil
+            let at = phaseElapsed(state)
             let stolen = settleSteal(&state, foul: false, strikeout: state.strikes + 1 >= strikesForOut)
-            return stolen + callStrike(&state, swinging: true)
+            let effects = stolen + callStrike(&state, swinging: true)
+            holdForStealThrow(&state, pitchClock: at)
+            return effects
         }
         state.contactQuality = contact.quality
         // Real flight (`flightPlay`) or the rules table (`fieldBall`, `fieldingChance`), drawing on the RNG in the
@@ -1242,6 +1255,11 @@ public enum Baseball: GameDefinition {
         if state.half == 1, lateGame, state.runs[0] != state.runs[1] || state.inning >= maxInnings {
             finish(&state)
             return []
+        }
+        // A steal can end the half in the middle of an at-bat (thrown out for the third out on a ball, or a steal of
+        // home that reaches the run limit): that batter's turn wasn't used, so they lead off next time.
+        if !state.atBatOver, state.steal != nil, state.battingOrder[state.half] > 0 {
+            state.battingOrder[state.half] -= 1
         }
         if state.half == 1 { state.inning += 1 }
         state.half = 1 - state.half

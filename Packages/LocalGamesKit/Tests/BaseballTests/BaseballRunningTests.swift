@@ -616,10 +616,9 @@ final class BaseballRunningTests: XCTestCase {
         XCTAssertGreaterThan(thrower, 0)
     }
 
-    // MARK: Stealing (its own gate, off)
+    // MARK: Stealing (its own gate: `BaseballStealingTests`)
 
-    func testStealingIsOffAndOnlyForTheOneNotBatting() throws {
-        XCTAssertFalse(B.baseStealing, "stealing waits for the catcher's throw to be drawn")
+    func testStealingIsOnlyForTheOneNotBattingAndOnlyWhenTheMatchHasIt() throws {
         func table(players: Int, stealing: Bool) throws -> Table {
             var sim = Table(playerCount: players, seed: 4)
             sim.overrideState(B.initialState(players: sim.players, seed: 4, chase: true, running: true, stealing: stealing))
@@ -663,12 +662,15 @@ final class BaseballRunningTests: XCTestCase {
             XCTAssertEqual(on.state.bases & 2, 2, "safe at second")
         }
         XCTAssertEqual(on.state.bases & 1, on.state.call == .walk ? 1 : 0)
-        // A late jump against a quick pitch is thrown out; an early one makes it.
+        // Against an average throw: a late jump is thrown out even on a slow pitch; a good one (a Go in the
+        // wind-up) makes it on a slow pitch, not on a quick one.
         let quick = B.PitchRecord(number: 1, kind: .sizzler, x: 0, y: 0, aimX: 0, aimY: 0)
-        let late = B.Steal(pitch: 1, runners: 1 << 1, time: quick.plateTime)
-        XCTAssertEqual(B.stealRace(late, pitch: quick, bases: 1, outs: 0, strikeout: false).ends[1], 0)
+        let slow = B.PitchRecord(number: 1, kind: .simmer, x: 0, y: 0, aimX: 0, aimY: 0)
+        let late = B.Steal(pitch: 1, runners: 1 << 1, time: slow.plateTime)
+        XCTAssertEqual(B.stealRace(late, pitch: slow, bases: 1, outs: 0, strikeout: false).ends[1], 0)
         let early = B.Steal(pitch: 1, runners: 1 << 1, time: 0)
-        XCTAssertEqual(B.stealRace(early, pitch: quick, bases: 1, outs: 0, strikeout: false).ends[1], 2)
+        XCTAssertEqual(B.stealRace(early, pitch: slow, bases: 1, outs: 0, strikeout: false).ends[1], 2)
+        XCTAssertEqual(B.stealRace(early, pitch: quick, bases: 1, outs: 0, strikeout: false).ends[1], 0)
         XCTAssertEqual(B.stealRace(early, pitch: quick, bases: 1, outs: 2, strikeout: true).ends[1], 1,
                        "strike three for the third out: no throw")
         // Only to an open base (or behind a runner who is going too).
@@ -689,11 +691,16 @@ final class BaseballRunningTests: XCTestCase {
             try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime, height: p.y, power: 0.5)), as: sim[0])
             guard sim.state.phase == .play, let run = sim.state.run, sim.state.hit?.kind != .homeRun else { continue }
             XCTAssertEqual(run.steal, 1 << 1)
-            XCTAssertEqual(try XCTUnwrap(run.jump), p.plateTime, accuracy: 0.01)
+            // Off on the release from a standing start (speeding up over `2 * stealGetaway`): the stride's worth of
+            // running by the swing.
+            let running = p.plateTime - B.windup, ramp = 2 * B.stealGetaway
+            let stride = running < ramp ? running * running / (2 * ramp) : running - B.stealGetaway
+            XCTAssertEqual(try XCTUnwrap(run.jump), stride, accuracy: 0.01)
             XCTAssertTrue(run.raced, "decided by races from the start")
             XCTAssertNil(sim.state.steal)
             let start = B.runTrace(run, at: 0)
-            XCTAssertGreaterThan(start[1].s, 1.5, "already on the way")
+            XCTAssertGreaterThan(start[1].s, B.stealFrom(base: 1) + 0.2, "already on the way")
+            XCTAssertEqual(start[1].s, B.stealFrom(base: 1) + stride * B.runnerSpeed, accuracy: 0.01)
             XCTAssertGreaterThanOrEqual(start[1].target, 2)
             XCTAssertEqual(sim.state.bases, 1, "nothing on the board until the race is run")
             try playOut(&sim)
@@ -738,11 +745,25 @@ final class BaseballRunningTests: XCTestCase {
         let games = Int(ProcessInfo.processInfo.environment["SPOONBALL_BALANCE_GAMES"] ?? "") ?? 100
         for level in [0, 0.15, 1.0] {
             var runs = 0, hits = 0, atBats = 0, n = 0
+            // Steals (with stealing on): pitches the runners went on, of those the ones the catcher threw on, and
+            // whether the lead runner made it. The rest went into a ball in play or a foul.
+            var tries = 0, safe = 0, out = 0
             for i in 0..<games {
                 let count = i % 2 == 0 ? 2 : 4
                 let arena = BotArena<Baseball>(skills: Array(repeating: BotSkill(level: level), count: count),
                                                seed: UInt64(1000 + i))
-                _ = arena.run(timeLimit: 3600)
+                // Event by event, as `run` does, looking at each steal on the way.
+                var went = Set<Int>(), thrown = Set<Int>()
+                while arena.step(until: 3600) {
+                    guard let steal = arena.state.steal else { continue }
+                    went.insert(steal.pitch)
+                    if let ends = steal.ends, steal.outAt != nil, !thrown.contains(steal.pitch),
+                       let lead = (1...3).last(where: { steal.has($0) }) {
+                        thrown.insert(steal.pitch)
+                        if ends[lead] == 0 { out += 1 } else { safe += 1 }
+                    }
+                }
+                tries += went.count
                 runs += arena.state.runs.reduce(0, +)
                 for s in arena.state.stats.values {
                     hits += s.hits
@@ -751,8 +772,10 @@ final class BaseballRunningTests: XCTestCase {
                 n += 1
                 XCTAssertTrue(arena.rejections.isEmpty, "\(arena.rejections)")
             }
-            print(String(format: "BALANCE running=%d skill=%.2f games=%d runs/game=%.2f avg=%.3f", B.baseRunning ? 1 : 0,
-                         level, n, Double(runs) / Double(n), Double(hits) / Double(max(atBats, 1))))
+            print(String(format: "BALANCE running=%d stealing=%d skill=%.2f games=%d runs/game=%.2f avg=%.3f "
+                         + "steal tries=%d thrown=%d safe=%d out=%d", B.baseRunning ? 1 : 0, B.baseStealing ? 1 : 0,
+                         level, n, Double(runs) / Double(n), Double(hits) / Double(max(atBats, 1)), tries,
+                         safe + out, safe, out))
         }
     }
 }
