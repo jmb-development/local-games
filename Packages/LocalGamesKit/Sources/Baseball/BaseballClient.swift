@@ -158,7 +158,7 @@ public final class BaseballClient {
             }
             // The first view to settle the chance this play opened with (the catch's throw choice, or the play):
             // when it came, on the play clock.
-            if chanceCallAt == nil, view.throwChoice != nil || view.hit?.chance != nil {
+            if chanceCallAt == nil, view.throwChoice != nil || view.hit?.chance != nil || view.foul != nil {
                 chanceCallAt = playTime(at: now)
             }
             acknowledgeMarks(view)

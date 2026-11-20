@@ -962,6 +962,7 @@ private struct CallSlot: View {
             if let chance = hit.chance {
                 if hit.fielded == true {
                     if chance.dive { title = "Diving catch" }
+                    if chance.foul == true { sub = "In foul ground" }
                 } else {
                     sub = chance.hang > 0 ? "Dropped" : "Through the infield"
                 }

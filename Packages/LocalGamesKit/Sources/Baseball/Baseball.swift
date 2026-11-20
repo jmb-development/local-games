@@ -438,6 +438,9 @@ public enum Baseball: GameDefinition {
         public var ifMissed: HitRecord?
         /// A throw waiting for the fielding player's pick (the ball is in the glove; `ifFielded` is the default).
         public var throwChoice: ThrowChoice?
+        /// A foul pop-up's chance that was missed (real flight): the call is a foul ball, and the phones draw the
+        /// ball on along its flight and the fielder where they ran (`PublicView.foul`) until the next pitch.
+        public var foulMiss: FieldChance?
         /// Run-to-the-ball fielding is on in this match (`Baseball.chaseFielding` on the host that started it).
         public var chaseOn = false
         /// Real batted-ball flight is on in this match (`Baseball.realFlight` on the host that started it): the ball
@@ -509,12 +512,15 @@ public enum Baseball: GameDefinition {
         /// whatever its own build has. nil when off: a view without it (from a host without real flight) decodes as
         /// off.
         public var realFlight: Bool? = nil
+        /// A foul pop-up nobody caught (`State.foulMiss`): the call is a foul ball, and every phone draws the ball
+        /// on along its flight (`Baseball.missedFoulBall`) and the fielder where they ran (`route`). nil otherwise.
+        public var foul: FieldChance? = nil
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
             case finished = "f", throwChoice = "tc", batterHits = "bh", route = "rt", difficulty = "df"
-            case fielder = "fb", realFlight = "rf"
+            case fielder = "fb", realFlight = "rf", foul = "fl"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -854,6 +860,7 @@ public enum Baseball: GameDefinition {
         state.swing = nil
         state.contactQuality = nil
         state.route = []
+        state.foulMiss = nil
         beginPhase(&state, .pitch, seconds: 0)
         return []
     }
@@ -899,6 +906,14 @@ public enum Baseball: GameDefinition {
         return []
     }
 
+    /// A foul ball: a strike, but never the third.
+    static func callFoul(_ state: inout State) -> [GameEffect] {
+        state.call = .foul
+        if state.strikes < strikesForOut - 1 { state.strikes += 1 }
+        beginPhase(&state, .play, seconds: callSeconds + 0.3)
+        return []
+    }
+
     static func resolveSwing(_ state: inout State, _ swing: Swing, pitch: PitchRecord) -> [GameEffect] {
         state.swing = swing
         guard let contact = contact(pitch: pitch, swing: swing, difficulty: state.difficulty) else {
@@ -912,10 +927,21 @@ public enum Baseball: GameDefinition {
         let ball = real ? flightBattedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng)
             : battedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng)
         if ball.isFoul {
-            state.call = .foul
-            if state.strikes < strikesForOut - 1 { state.strikes += 1 }
-            beginPhase(&state, .play, seconds: callSeconds + 0.3)
-            return []
+            // Real flight: a foul pop-up a fielder can get under is a chance to catch it (`flightFoulPlay`).
+            if real, let foul = flightFoulPlay(ball, quality: contact.quality, bases: state.bases, outs: state.outs,
+                                               difficulty: state.difficulty) {
+                state.call = .inPlay
+                state.hit = nil
+                var chance = foul.chance
+                chance.by = state.fieldBy
+                state.chance = chance
+                state.route = []
+                state.ifFielded = foul.fielded
+                state.ifMissed = nil
+                beginPhase(&state, .play, seconds: chance.time + chance.window + fieldGrace)
+                return []
+            }
+            return callFoul(&state)
         }
         let auto: HitRecord
         let play: (chance: FieldChance, fielded: HitRecord, missed: HitRecord)?
@@ -949,6 +975,7 @@ public enum Baseball: GameDefinition {
     /// `lag`: how long after its moment on the catcher's phone their tap reached the host (their round trip).
     static func resolveCatch(_ state: inout State, fielded: Bool, by player: PlayerID? = nil,
                              lag: Double = 0) -> [GameEffect] {
+        if !fielded, let chance = state.chance, chance.foul == true { return missFoul(&state, chance) }
         guard let chance = state.chance, var hit = fielded ? state.ifFielded : state.ifMissed else { return [] }
         if fielded, let player, let throwing = throwTargets(for: hit, bases: state.bases) {
             let opens = throwOpens(chance, caughtAt: phaseElapsed(state))
@@ -970,6 +997,22 @@ public enum Baseball: GameDefinition {
         var effects = applyHit(&state, hit, continuing: true)
         if fielded { effects.append(.haptic(.medium, players: state.teams[1 - state.half])) }
         return effects
+    }
+
+    /// A foul pop-up that wasn't caught: a foul ball (a strike, never the third), on the play's own clock, which
+    /// runs on for the call; the ball and the fielder's run stay with the phones (`foulMiss`) until the next
+    /// pitch. The at-bat goes on.
+    static func missFoul(_ state: inout State, _ chance: FieldChance) -> [GameEffect] {
+        state.foulMiss = chance
+        state.chance = nil
+        state.ifFielded = nil
+        state.ifMissed = nil
+        state.call = .foul
+        if state.strikes < strikesForOut - 1 { state.strikes += 1 }
+        // From the miss, or from the ball reaching the glove spot if the try came early.
+        let from = max(state.step - state.phaseStep, Int((chance.time * stepRate).rounded(.up)))
+        state.phaseSteps = from + Int(((callSeconds + 0.3) * stepRate).rounded())
+        return []
     }
 
     /// Settles a waiting throw choice: the ball goes to `base`, leaving the hand at `time` (play-clock seconds; the
@@ -1133,6 +1176,7 @@ public enum Baseball: GameDefinition {
         state.ifMissed = nil
         state.throwChoice = nil
         state.route = []
+        state.foulMiss = nil
         state.batter = nextBatter(&state)
         state.pitcher = nextPitcher(&state)
         state.fieldBy = chooseFieldBy(state)
@@ -1194,10 +1238,12 @@ public enum Baseball: GameDefinition {
                    phaseSeconds: Double(state.phaseSteps) * dt,
                    finished: state.finished,
                    batterHits: state.batter.map { state.stats[$0]?.hits ?? 0 },
-                   route: state.phase == .play && state.chance != nil && !state.route.isEmpty ? state.route : nil,
+                   route: state.phase == .play && (state.chance != nil || state.foulMiss != nil) && !state.route.isEmpty
+                       ? state.route : nil,
                    difficulty: state.difficulty,
                    fielder: state.rolesOn && !state.finished ? state.fieldBy : nil,
-                   realFlight: state.realFlightOn ? true : nil)
+                   realFlight: state.realFlightOn ? true : nil,
+                   foul: state.phase == .play ? state.foulMiss : nil)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }

@@ -67,6 +67,18 @@ extension Baseball {
         return (Vec2.lerp(field, target, u), throwHeight + 3 * 4 * u * (1 - u))
     }
 
+    /// A foul pop-up nobody caught (`PublicView.foul`), `time` seconds into the play: on its way to the glove spot
+    /// as the chance drew it (`flightToGlove`), then on along its flight, the nudge onto the glove spot easing back
+    /// out over `flightNudgeSeconds`, as past a glove that missed a fair ball (`flightInPlay`).
+    public static func missedFoulBall(_ chance: FieldChance, at time: Double) -> (position: Vec2, height: Double) {
+        guard let launch = chance.flight else { return ballToGlove(chance, at: time) }
+        let flight = ballFlight(launch)
+        if time <= chance.time { return flightToGlove(chance, flight, at: time) }
+        let q = flight.position(at: time)
+        let fade = max(0, 1 - (time - chance.time) / flightNudgeSeconds)
+        return (Vec2(q.x, q.y) + (chance.point - flight.point(at: chance.time)) * fade, q.z)
+    }
+
     /// How high the moving camera keeps room for the ball on a real flight at `time` (nil: not a real flight, or
     /// past the chance's glove): its height until it first comes down or hits the wall, then nothing (a
     /// bouncing, rolling ball is kept just above the table, as before).

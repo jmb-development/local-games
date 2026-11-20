@@ -728,7 +728,9 @@ final class SpoonBallScene {
         let ballPosition = updateBall(mode, view: view, client: client, now: now, playTime: playTime, delta: delta)
         // On a throw that arrived late here, the runners and the covering fielders hold where they had got to.
         let held = client.heldUntil
-        updateFielders(client: client, view: view, hit: hit, chance: chance, now: now, playTime: motionTime, held: held,
+        // A foul pop-up nobody caught: its fielder stays where they ran for it (`PublicView.foul`).
+        let ran = chance ?? (view.phase == .play && hit == nil ? view.foul : nil)
+        updateFielders(client: client, view: view, hit: hit, chance: ran, now: now, playTime: motionTime, held: held,
                        pitchTime: pitchTime, ball: ballPosition, delta: delta)
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
@@ -1101,6 +1103,8 @@ final class SpoonBallScene {
         /// hand while a throw is picked (`choice`).
         case chance(Baseball.FieldChance, choice: Baseball.ThrowChoice?, time: Double, contact: SIMD3<Float>, lead: Lead?)
         case foul(SIMD3<Float>, side: Float, time: Double)
+        /// A foul pop-up nobody caught: on along its flight past the glove (`Baseball.missedFoulBall`).
+        case missedFoul(Baseball.FieldChance, time: Double, contact: SIMD3<Float>, lead: Lead?)
     }
 
     /// What this phone drew before the host's play view arrived, blended into the play over `handOffSeconds`
@@ -1154,6 +1158,7 @@ final class SpoonBallScene {
             if let chance {
                 return .chance(chance, choice: view.throwChoice, time: playTime, contact: contact, lead: before)
             }
+            if let foul = view.foul { return .missedFoul(foul, time: playTime, contact: contact, lead: before) }
             if view.call == .foul {
                 let early = (view.swing?.time ?? pitch.plateTime) < pitch.plateTime
                 return .foul(contact, side: early ? -1 : 1, time: playTime)
@@ -1241,6 +1246,11 @@ final class SpoonBallScene {
             // At the glove, waiting for the call (a little juggle), or lifted into the hand for the throw.
             return Self.inPlay(chance.point, Baseball.ballAfterGlove(chance, choice: choice, at: t), t: t,
                                contact: contact)
+        case let .missedFoul(chance, time, contact, lead):
+            let t = time - ago
+            guard t >= 0 else { return nil }
+            let (p, h) = Baseball.missedFoulBall(chance, at: t)
+            return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
         case let .foul(plate, side, time):
             let t = Float(max(0, time - ago))
             // Popped up and off to the side, out of the picture (never back at the batting camera, 22 behind).

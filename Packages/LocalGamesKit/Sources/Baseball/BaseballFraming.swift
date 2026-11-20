@@ -296,7 +296,7 @@ public enum SpoonBallFraming {
             if client.myContact != nil, let at = client.mySwingAt, now - at >= contactHold { return .field }
             return thrown
         case .play:
-            guard view.hit != nil || view.chance != nil else { return thrown }
+            guard view.hit != nil || view.chance != nil || view.foul != nil else { return thrown }
             let time = client.playTime(at: now)
             guard time >= contactHold else { return thrown }
             // A throw being picked, and the throw: the diamond (after the chase shot has shown a deep catch). Timed
@@ -310,9 +310,10 @@ public enum SpoonBallFraming {
                 return throwShot(for: choice)
             }
             // Held while the call is coming, then for `chaseHold` of the drawn play (which is held back at the glove
-            // when the call is late, see `BaseballClient.motionTime`), so the catch or the drop is always seen close.
-            if let chance = view.chance ?? view.hit?.chance, chases(chance),
-               view.hit == nil || client.motionTime(at: now) < chance.time + chaseHold {
+            // when the call is late, see `BaseballClient.motionTime`), so the catch or the drop is always seen close
+            // (a foul pop-up nobody caught too, `PublicView.foul`).
+            if let chance = view.chance ?? view.hit?.chance ?? view.foul, chases(chance),
+               (view.hit == nil && view.foul == nil) || client.motionTime(at: now) < chance.time + chaseHold {
                 return .chase(x: chance.x, y: chance.y)
             }
             return .field
@@ -386,7 +387,7 @@ public enum SpoonBallFraming {
         guard !still else { return CameraAim(kind) }
         let play: Play
         var share = 1.0
-        if view.phase == .play, view.hit != nil || view.chance != nil {
+        if view.phase == .play, view.hit != nil || view.chance != nil || view.foul != nil {
             play = Play(client: client, view: view, at: now)
         } else if let preview, !preview.isFoul, let guess = client.myGuess, let at = client.mySwingAt {
             play = Play(predicting: guess, bases: view.bases, at: now - at)
@@ -432,7 +433,8 @@ public enum SpoonBallFraming {
 
         init(client: BaseballClient, view: Baseball.PublicView, at now: Double) {
             hit = view.hit
-            chance = client.drawnChance(view.chance) ?? view.hit?.chance
+            // A foul pop-up nobody caught (`PublicView.foul`) stays framed where it was played.
+            chance = client.drawnChance(view.chance) ?? view.hit?.chance ?? view.foul
             route = client.drawnRoute
             choice = view.throwChoice ?? view.hit?.choice
             bases = SpoonBallFraming.basesBefore(view)

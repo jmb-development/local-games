@@ -529,9 +529,11 @@ extension Baseball {
     }
 
     /// Whether a fielder may play the ball at `ball`: the catcher only near home plate (as with the rules
-    /// table), and nobody touches a ball short of the bases in foul ground.
-    static func mayPlay(_ fielder: Int, ball: Vec2) -> Bool {
+    /// table), and nobody touches a ball short of the bases in foul ground, except a foul pop-up (`foulGround`),
+    /// which anyone may catch anywhere.
+    static func mayPlay(_ fielder: Int, ball: Vec2, foulGround: Bool = false) -> Bool {
         if fielder == 1, ball.length >= 12 { return false }
+        if foulGround { return true }
         if ball.length < baseDistance, abs(ball.x) > ball.y { return false }
         return true
     }
@@ -551,8 +553,11 @@ extension Baseball {
     /// The first moment on the 0.01 s grid in `from ... until` that a fielder in `starts` can reach the ball
     /// while it is no higher than `catchHeight`, and the fielder with the most room then. `stillAfter`: once the
     /// ball has stopped, the first anyone gets to it there.
+    /// `foulGround`: a foul pop-up, which any fielder may run into foul ground for (the catcher still only near
+    /// the plate).
     static func firstReach(_ flight: BallFlight, starts: [FieldStart], from: Double, until: Double,
-                           extra: Double = 0, ground: Bool = false, stillAfter: Bool = false) -> Reach? {
+                           extra: Double = 0, ground: Bool = false, stillAfter: Bool = false,
+                           foulGround: Bool = false) -> Reach? {
         let stop = flight.end.time
         // Grid steps from `from` to `until`, as hundredths that a time on the grid (0.3, 1.14) rounds to itself.
         let first = max(1, Int((min(from, stop) * 100 - gridSlack).rounded(.up)))
@@ -565,7 +570,7 @@ extension Baseball {
                 let ball = Vec2(q.x, q.y)
                 if ball.length >= fenceDistance { continue }
                 var best: (room: Double, fielder: Int)?
-                for start in starts where mayPlay(start.fielder, ball: ball) {
+                for start in starts where mayPlay(start.fielder, ball: ball, foulGround: foulGround) {
                     let room = reachRoom(start, ball: ball, at: t, extra: extra, ground: ground)
                     if room >= 0, room > best?.room ?? -1 { best = (room, start.fielder) }
                 }
@@ -601,6 +606,39 @@ extension Baseball {
     }
 
     static func hitKind(bases: Int) -> HitKind { bases >= 3 ? .triple : bases == 2 ? .double : .single }
+
+    /// A foul ball in the air that a fielder can get under before it comes down (real flight): a chance to catch
+    /// it, made as a fair fly's is (`flightPlay`: from `airReady`, the fielder with the most room, the same tap
+    /// windows), except that it may be anywhere in foul ground and is marked `foul`. Caught, the batter is out
+    /// (a pop-up, a fly or a liner by its launch) and a runner on third tags up on a deep enough one with fewer
+    /// than two outs, as on a fair fly; nobody else moves. Missed, it is a foul ball. nil for a foul tip (contact
+    /// `quality` under `foulTipQuality`: the spoon only ticked it, wherever its flight would go), a ball on the
+    /// ground, a fair ball, or one nobody can get to. Draws nothing from the RNG.
+    static func flightFoulPlay(_ ball: BattedBall, quality: Double, bases: Int, outs: Int,
+                               difficulty: SpoonBallDifficulty) -> (chance: FieldChance, fielded: HitRecord)? {
+        let launch = BallLaunch(speed: ball.speed, launch: ball.launch, spray: ball.spray)
+        let flight = ballFlight(launch)
+        // Foul by its flight, not a tip, and in the air.
+        guard ball.isFoul, quality >= foulTipQuality, flight.isFoul, launch.launch > flightLaunch(airborneLaunch)
+        else { return nil }
+        guard let grab = firstReach(flight, starts: homeStarts, from: airReady, until: flight.firstContact - 1e-9,
+                                    foulGround: true) else { return nil }
+        let kind: HitKind = launch.launch > 48 ? .popOut : launch.launch < 18 ? .lineOut : .flyOut
+        let window = kind == .popOut ? popUpWindow : kind == .flyOut ? flyWindow : lineDriveWindow
+        var chance = FieldChance(fielder: grab.fielder, x: grab.point.x, y: grab.point.y, time: grab.time,
+                                 window: window * difficulty.tuning.catchWindow, hang: grab.time, dive: false,
+                                 flight: launch)
+        chance.difficulty = difficulty
+        chance.foul = true
+        let tag = kind == .flyOut && outs < 2 && chance.point.length > tagUpDepth
+        var caught = HitRecord(kind: kind, speed: launch.speed, launch: launch.launch, spray: launch.spray,
+                               hang: chance.hang, distance: 0, fielder: grab.fielder, fieldX: chance.x,
+                               fieldY: chance.y, fieldTime: chance.time, runners: [-1, -1, -1, -1], runs: 0)
+        caught.realFlight = true
+        if let landing = flight.landing { caught.distance = round(landing.ground.length, 1) }
+        settle(&caught, runners: [0, 1, 2, tag ? 4 : 3], bases: bases)
+        return (chance, caught)
+    }
 
     /// The play real flight makes of `ball` (a `flightBattedBall`, fair): the record if nobody touches anything
     /// but the fielders' legs (`auto`), and, when it hangs on the fielding side's tap, the chance and how it ends
