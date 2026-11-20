@@ -42,9 +42,9 @@ final class BaseballMomentsTests: XCTestCase {
         var problems: [String] = []
         /// Home runs whose trot was checked to the end, and samples of the trot.
         var trotsFinished = 0
-        /// Samples of a now-batting card while a pitch was being aimed, by where it was (the pitcher's corner or
-        /// the band), and what each place covers in each shot (worked out once).
-        var aimingCards: [L.Place: Int] = [:]
+        /// Samples of a now-batting card while a pitch was being aimed, by the shot it was over (the pitcher's
+        /// own view or the batting shot), and what each place covers in each shot (worked out once).
+        var aimingCards: [F.ShotKind: Int] = [:]
         /// The runs this phone says counted on each play (by pitch number), as the call slot and the home run card
         /// show them.
         var counted: [Int: Int] = [:]
@@ -108,7 +108,7 @@ final class BaseballMomentsTests: XCTestCase {
                     let key = "\(place)-\(shot)"
                     if clear[key] == nil { clear[key] = BaseballMomentsTests.aimingProblems(place: place, shot: shot) }
                     for problem in clear[key] ?? [] { problems.append("\(name): \(problem) at \(t)") }
-                    aimingCards[place, default: 0] += 1
+                    aimingCards[shot, default: 0] += 1
                 case .none:
                     break
                 }
@@ -217,7 +217,7 @@ final class BaseballMomentsTests: XCTestCase {
     @MainActor
     func testEachMomentShowsOnceAtTheRightTimeOnEveryPhone() async throws {
         var homers = 0, innings = 0, atBats = 0, trots = 0
-        var aiming: [L.Place: Int] = [:]
+        var aiming: [F.ShotKind: Int] = [:]
         for (skills, seed) in [([BotSkill.expert, .expert], UInt64(3)), ([.expert, .hard, .expert, .medium], 8),
                                ([.hard, .expert, .easy], 21), ([.expert, .expert, .expert, .expert], 12),
                                ([.expert, .expert], 30)] {
@@ -272,7 +272,7 @@ final class BaseballMomentsTests: XCTestCase {
                 XCTAssertEqual(other.moment.start - record.moment.start, 0.275, accuracy: 0.126, id)
                 XCTAssertEqual(other.moment.card, record.moment.card, id)
             }
-            for phone in phones { for (place, n) in phone.aimingCards { aiming[place, default: 0] += n } }
+            for phone in phones { for (shot, n) in phone.aimingCards { aiming[shot, default: 0] += n } }
             trots += phones[0].trotsFinished
             XCTAssertEqual(phones[0].trotsFinished, expected[.homeRun]!)
             XCTAssertEqual(phones[1].trotsFinished, expected[.homeRun]!)
@@ -280,8 +280,8 @@ final class BaseballMomentsTests: XCTestCase {
         print("Spoon Ball moments: \(atBats) now batting, \(homers) home runs, \(innings) inning cards, \(trots) trots")
         XCTAssertGreaterThan(homers, 0, "the games include home runs")
         XCTAssertGreaterThan(innings, 6)
-        XCTAssertGreaterThan(aiming[.pitcherCorner] ?? 0, 0, "now-batting cards seen on the pitcher's own phone")
-        XCTAssertGreaterThan(aiming[.band] ?? 0, 0, "and on the batting shot")
+        XCTAssertGreaterThan(aiming[.moundSide] ?? 0, 0, "now-batting cards seen on the pitcher's own phone")
+        XCTAssertGreaterThan(aiming[.batting] ?? 0, 0, "and on the batting shot")
     }
 
     /// `testEachMomentShowsOnceAtTheRightTimeOnEveryPhone` with real flight: the same checks on every phone,
@@ -680,7 +680,7 @@ final class BaseballMomentsTests: XCTestCase {
                     problems.append("\(on): over the \(what) at \(s)")
                 }
             }
-            if shot == .batting {
+            if shot == .batting, place == .band {
                 // The pitcher, the ball and the zone are below the band, not beside it.
                 for (p, what) in points {
                     guard let s = shot.shot.project(p, width: size.x, height: size.y) else { continue }
@@ -698,27 +698,40 @@ final class BaseballMomentsTests: XCTestCase {
     /// clear of their chips and pad and of every piece on the infield. (A
     /// high Simmer floats up into the band in flight, but the card is long gone by then: it ends when the pitch
     /// view arrives, at the start of the 0.8 s wind-up.) The band would cover the infield in the pitching shot,
-    /// which is why the pitcher's card goes in the corner.
+    /// which is why the pitcher's card goes in the corner. At the toy scale every phone has the corner card
+    /// (`battingPlace`): the batting shot there puts the pitcher and the ball in the hand up in the band.
     func testNowBattingCardIsClearOfThePitchAndTheControls() throws {
+        XCTAssertEqual(Self.aimingProblems(place: L.battingPlace, shot: .batting), [])
+        if F.toyShare > 0.5 {
+            XCTAssertEqual(L.battingPlace, .pitcherCorner)
+            XCTAssertFalse(Self.aimingProblems(place: .band, shot: .batting).isEmpty, "the band over the pitcher")
+        }
+        // Today's look (people 1.0, zone as designed), which the knobs can still be set back to: the band.
+        SpoonBallProportions.trying = 1
+        SpoonBallProportions.tryingZoneFit = 0
+        XCTAssertEqual(L.battingPlace, .band)
         XCTAssertEqual(Self.aimingProblems(place: .band, shot: .batting), [])
+        SpoonBallProportions.trying = nil
+        SpoonBallProportions.tryingZoneFit = nil
         XCTAssertEqual(Self.aimingProblems(place: .pitcherCorner, shot: .moundSide), [])
         XCTAssertEqual(Self.aimingProblems(place: .pitcherCorner, shot: .pitching), [])
         XCTAssertFalse(Self.aimingProblems(place: .band, shot: .pitching).isEmpty, "the band over the infield")
         for screen in Self.screens {
             XCTAssertGreaterThan(L.nowBatting(in: screen.layout).minY, screen.layout.scoreboard.maxY)
         }
-        // Who gets which: the pitcher the corner, everyone else (the batter, the fielders, a watcher) the band.
+        // Who gets which: the pitcher the corner, everyone else (the batter, the fielders, a watcher) the batting
+        // shot's place.
         let sim = GameSimulator<B>(playerCount: 4, seed: 3)
         let view = sim.publicView()
         let pitcher = try XCTUnwrap(view.pitcher), batter = try XCTUnwrap(view.batter)
         XCTAssertEqual(L.nowBattingPlace(view, me: pitcher), .pitcherCorner)
-        XCTAssertEqual(L.nowBattingPlace(view, me: batter), .band)
-        XCTAssertEqual(L.nowBattingPlace(view, me: nil), .band)
+        XCTAssertEqual(L.nowBattingPlace(view, me: batter), L.battingPlace)
+        XCTAssertEqual(L.nowBattingPlace(view, me: nil), L.battingPlace)
         for id in sim.ids {
             let client = BaseballClient(me: id)
             client.receive(view, at: 0)
             let shot = F.shotKind(for: client, at: 0.1)
-            XCTAssertEqual(shot, L.nowBattingPlace(view, me: id) == .pitcherCorner ? .moundSide : .batting)
+            XCTAssertEqual(shot, id == pitcher ? .moundSide : .batting)
         }
     }
 

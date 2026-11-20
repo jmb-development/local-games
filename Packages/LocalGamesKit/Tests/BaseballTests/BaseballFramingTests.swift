@@ -551,7 +551,7 @@ class BaseballFramingTests: XCTestCase {
     /// pad, well left of the zone, smaller in area than the zone's frame, and clear of the HUD; the catcher
     /// crouches straight behind the plate, its top under the zone and its shoulders on screen.
     func testTheBatterAndTheCatcherStandClearOfTheZone() throws {
-        XCTAssertEqual(F.batterSpot.x, toy ? -1.509 : -8.0, accuracy: toy ? 1e-3 : 1e-5, "the third-base side")
+        XCTAssertEqual(F.batterSpot.x, toy ? -1.589 : -8.0, accuracy: toy ? 1e-3 : 1e-5, "the third-base side")
         XCTAssertEqual(F.catcherSpot.x, 0, "straight behind the plate")
         XCTAssertEqual(F.catcherSpot.z, SpoonBallProportions.person(5.5), accuracy: 1e-5)
         XCTAssertEqual(F.catcherHeight, SpoonBallProportions.person(3.3), accuracy: 1e-4)

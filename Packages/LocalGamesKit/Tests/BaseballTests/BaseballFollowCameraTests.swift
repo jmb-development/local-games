@@ -359,9 +359,10 @@ class BaseballFollowCameraTests: XCTestCase {
     /// The field reads big, not the pieces, and the fielder a child is timing the tap on never shrinks under them.
     /// Requirements, on every phone at every lag, on the SE:
     /// - through the whole catch window (from the window opening before the glove to its closing after), a deep
-    ///   catch's fielder (`chases`, a tag-up's too) stands at least as tall as in the chase shot (`chase(at:)`,
-    ///   still the Reduce Motion shot, about 30 pt), and any other chance's at least as tall as in the field
-    ///   shot: the camera may ease out of a catch only once its window has closed;
+    ///   catch's fielder (`chases`, a tag-up's too) stands at least as tall as in the chase shot
+    ///   (`chase(at:scale:)` at `chaseFollowScale`: today the Reduce Motion shot, about 30 pt), and any other
+    ///   chance's at least as tall as in the field shot: the camera may ease out of a catch only once its window
+    ///   has closed;
     /// - on the drawn clock, until the call on the catch is drawn (the host's call arriving, or my own good tap on
     ///   my own phone) and `calledHold` after, the fielder stays as tall too, however late the call: a late call
     ///   holds the camera on the catch as it holds the drawn ball at the glove (`SpoonBallFraming.catchPullTime`).
@@ -389,7 +390,7 @@ class BaseballFollowCameraTests: XCTestCase {
             // A deep fly the camera sees a tag-up throw coming from (a runner on third) is followed at today's reach
             // at every scale (`SpoonBallFraming.tagUpNearest`), so its reference is the chase shot at today's reach.
             let tagUpComing = chased && play.views[0].view.bases & 4 != 0 && chance.point.length > F.tagUpReach
-            let reference = try tall(chased ? F.chase(at: chance.point, scale: tagUpComing ? 1 : F.chaseScale) : F.field,
+            let reference = try tall(chased ? F.chase(at: chance.point, scale: tagUpComing ? 1 : F.chaseFollowScale) : F.field,
                                      chance.point)
             let at = "\(play.name) lag \(play.lag) \(me == play.fielder ? "fielder" : "watcher")"
             // Through the window: the fielder where they are drawn, against the reference shot at the glove spot.
@@ -455,8 +456,8 @@ class BaseballFollowCameraTests: XCTestCase {
     /// The most a fielder at a catch may grow over the shot it replaced (the chase shot for a deep catch, the
     /// field shot otherwise): the field reads bigger, the pieces stay about the size the game was built for.
     /// At the toy scale the moving camera comes further in than the chase shot (`followScale` against
-    /// `chaseScale`), and this goes up by that much (1.85): the pieces are 0.4 as tall, and are meant to read bigger.
-    static var pieceGrowth: Float { 1.3 * F.chaseScale / F.followScale }
+    /// `chaseFollowScale`), and this goes up by that much (1.85): the pieces are 0.4 as tall, and are meant to read bigger.
+    static var pieceGrowth: Float { 1.3 * F.chaseFollowScale / F.followScale }
     /// The least a deep catch's fielder stands on the SE at the catch, in points: 32 today (34 measured), 24 at
     /// the toy scale (24 to 29 measured, a tag-up's aside: `SpoonBallFraming.tagUpNearest`).
     static var fielderAtCatch: Float { F.toyShare > 0 ? 24 : 32 }

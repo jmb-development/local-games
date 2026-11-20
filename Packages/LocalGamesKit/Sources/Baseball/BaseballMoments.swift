@@ -382,6 +382,9 @@ extension SpoonBallMoments {
 ///   screen is the infield (second base and the shortstop at y 25 to 65, the pitcher's cap at about 84), so the card
 ///   is a small stacked one in the top-left corner instead, `pitcherCornerSize`, under the app's Leave and menu
 ///   circles and left of third base and its fielder, above the pitch chips.
+/// - **At the toy scale** (`SpoonBallFraming.toyShare`) the batting shot looks in low, so the pitcher's cap and
+///   the ball in the hand stand up in the band (about 24 pt under the top row): every phone has the stacked
+///   corner card there (`battingPlace`), which covers nothing in that shot.
 /// - **The home run** (the camera pulls back to the diamond for the trot): a compact banner along the top edge,
 ///   `homeRunSize`, in the top row between the app's circles and the scoreboard, so it ends 43 pt down, above
 ///   the whole diamond, the runners and the infielders in the field and infield shots.
@@ -391,7 +394,7 @@ public enum SpoonBallMomentLayout {
     public enum Place: Sendable, Hashable {
         /// One row centred in the top band (the batting shot).
         case band
-        /// Stacked in the top-left corner (the pitcher's own pitching shot).
+        /// Stacked in the top-left corner (the pitcher's own pitching shot; at the toy scale every phone's).
         case pitcherCorner
     }
 
@@ -411,10 +414,15 @@ public enum SpoonBallMomentLayout {
     public static let homeRunTrailing: CGFloat = SpoonBallLayout.sideMargin + SpoonBallLayout.scoreboardSize.width + 8
 
     /// Where the now-batting card goes on `me`'s phone for `view`: the pitcher's corner while I pitch (my phone is
-    /// in the pitching shot), the band for everyone else (the batting shot), as `SpoonBallFraming.shotKind` picks.
+    /// in the pitching shot), `battingPlace` for everyone else (the batting shot), as `SpoonBallFraming.shotKind`
+    /// picks.
     public static func nowBattingPlace(_ view: Baseball.PublicView, me: PlayerID?) -> Place {
-        view.pitcher != nil && view.pitcher == me ? .pitcherCorner : .band
+        view.pitcher != nil && view.pitcher == me ? .pitcherCorner : battingPlace
     }
+
+    /// Where the now-batting card goes in the batting shot: the band today; the corner at the toy scale, where the
+    /// pitcher and the ball in the hand stand in the band (`SpoonBallFraming.batting`).
+    public static var battingPlace: Place { SpoonBallFraming.toyShare > 0.5 ? .pitcherCorner : .band }
 
     /// The now-batting card's rectangle on `layout`'s screen at `place` (its largest).
     public static func nowBatting(in layout: SpoonBallLayout, place: Place = .band) -> CGRect {
