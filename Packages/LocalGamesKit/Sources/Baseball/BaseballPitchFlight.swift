@@ -26,8 +26,11 @@ import RealtimeKit
 ///   side.
 extension Baseball {
     /// Where the pitcher lets go (world units): beside the pitcher on the first-base side at shoulder height, two
-    /// units in front of the mound's middle, on the release plane (`SpoonBallFraming.releaseZ`). Sized to the
-    /// pitcher (`SpoonBallProportions`): written at today's size, scaled about the middle of the mound's top.
+    /// units in front of the mound's middle, on the release plane (`SpoonBallFraming.releaseZ`). It is the drawn
+    /// pitcher's throwing hand at the release (`SpoonBallFigure.pitching` holds the ball in that hand through the
+    /// wind-up), so it is sized to the pitcher (`SpoonBallProportions`): written at today's size, scaled about the
+    /// middle of the mound's top, where the pitcher stands. It does not move with the zone's fit
+    /// (`SpoonBallProportions.zoneFit`): the pitcher is the same size either way, only the zone it throws to is not.
     public static var releaseWorld: SIMD3<Double> {
         let m = SpoonBallFraming.moundCentre
         return SpoonBallProportions.about(SIMD3<Double>(Double(m.x), Double(m.y), Double(m.z)),
@@ -45,8 +48,11 @@ extension Baseball {
         /// The pull down on a pitch (world units per second squared): two thirds of a batted ball's
         /// (`Baseball.gravity`). Pitches here are slow (a second or more from the hand), so full gravity would loop
         /// them far over the zone like lobs; this keeps the arcs a real pitch's shape, and a Hanging Simmer's float
-        /// under the HUD's top row. Scaled with the people (`SpoonBallProportions`), as the zone is, so a pitch's
-        /// drop and break in zone units keep their shape whatever size the people are drawn.
+        /// under the HUD's top row. Scaled with the people (`SpoonBallProportions.figure`), as the spin push is:
+        /// a pitch's drop and break are the pitcher's throw, so they keep their shape against the pitcher and the
+        /// hand they leave (`releaseWorld`) whatever size the people are drawn. They do not follow the zone's fit:
+        /// the batter's own zone is smaller than the designed one, so against it the same throw starts further
+        /// out and bends further, as a real pitch does (only where it crosses, in zone units, is the zone's).
         public static let gravity: Double = 16
 
         /// Where it crosses the zone plane (world), its velocity there, and the steady acceleration on it.
@@ -60,7 +66,7 @@ extension Baseball {
             let t = pitch.flight
             plate = Baseball.plateCrossing(pitch)
             acceleration = (SIMD3(0, -Self.gravity, 0) + pitch.kind.spinAcceleration * pitch.breakScale)
-                * Double(SpoonBallFraming.zoneUnit)
+                * Double(SpoonBallProportions.figure)
             duration = t
             // From release + v0 t + a t^2 / 2 = plate, written from the plate end.
             plateVelocity = (plate - Baseball.releaseWorld + acceleration * (0.5 * t * t)) / t

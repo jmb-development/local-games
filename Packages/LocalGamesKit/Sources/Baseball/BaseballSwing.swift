@@ -81,6 +81,10 @@ public enum SpoonBallSwing {
     /// The spoon cocked over the shoulder, fully loaded: yaw (back toward the catcher) and tilt (up).
     public static let cockedYaw: Float = -.pi / 2 - 0.45
     public static let cockedTilt: Float = 1.2
+    /// Fitted, the bat-length spoon tips flatter over the shoulder as it loads, to this tilt fully loaded (and
+    /// through the swing): with the hands come forward to the swing's depth, it still lies up and back over the
+    /// rear shoulder, as a real bat wraps back in the load.
+    static let fittedCockedTilt: Float = 0.5
     /// The lowest the spoon's line goes at contact: just over the plate's rim with the bowl turned flat, through
     /// any ball drawn at the lowest a pitch is ever drawn (`SpoonBallFraming.pitchFloor`).
     public static var lineFloor: Float { F.plateRimTop + bowlHalf.z + spoon(0.06) }
@@ -310,15 +314,20 @@ public enum SpoonBallSwing {
             swing = swingLean(p)
         } else {
             up = min(max(line.up, readyHandsUp), handsHigh - line.feet.y)
+            // Fitted, the hands wait back by the rear shoulder and come forward to the swing's depth as the spoon
+            // loads, so by the time the ball arrives (the count-in fully loaded) the swing starts from where they
+            // are, with no jump in depth at the tap.
+            let back = line.feet.z + person(readyHandsBack)
             upright = SIMD3(line.feet.x + sideRadius(kind, at: up), line.feet.y + up,
-                            fitting(F.spoonHandsZ, line.feet.z + person(readyHandsBack)))
+                            fitting(F.spoonHandsZ, back + (F.spoonHandsZ - back) * eased))
         }
         // Waiting, cocked back and in the follow-through, the tip never rises past `followCeiling` (under the
         // HUD's top row): only the contact line itself may be steeper (for a high ring right beside the batter),
         // rising to it as the swing comes round and settling back after.
         let room = asin(min(max((followCeiling - (progress == nil ? upright.y : line.hands.y)) / tip, -1), 1))
         let held = min(line.tilt, room)
-        let cocked = min(cockedTilt, room)
+        let loadedTilt = progress == nil ? cockedTilt + (fittedCockedTilt - cockedTilt) * eased : fittedCockedTilt
+        let cocked = min(fitting(cockedTilt, loadedTilt), room)
         let through = progress == nil ? held : line.tilt + (held - line.tilt) * settle
         let lifted = through * (1 - cock) + cocked * cock
         let tilt = min(lifted + follow, max(lifted, min(room, 1.5)))

@@ -8,8 +8,8 @@ import RealtimeKit
 /// catcher's big one, the plates (home and the bases), the team rings, contact shadows and mark tokens, the
 /// footprint a piece spreads on the table (`SpoonBallPieces.footprint`), the strike zone (its size, and its
 /// height over the batter's feet), the batter's box and where the batter and the catcher stand round the plate,
-/// and where the pitcher holds and lets go of the ball (with the pitch's pull, so its flight in zone units keeps
-/// its shape). It never changes a rule: the field itself (base paths, fielders' spots, the wall and how far inside
+/// and where the pitcher holds and lets go of the ball (with the pitch's pull, so its flight keeps its shape
+/// against the pitcher). It never changes a rule: the field itself (base paths, fielders' spots, the wall and how far inside
 /// it a fielder stays, `Baseball.wallClearance`, which the footprint must fit inside), the tomato, the timing and
 /// the host's judging do not follow it, and the zone stays normalised.
 ///
@@ -31,7 +31,7 @@ public enum SpoonBallProportions {
     /// The second knob: how far the drawn strike zone is fitted to the batter's own body, from the zone it was
     /// designed with (0: 4.6 above the feet, 3 each way, so hip to well over the cap on a 6-tall batter) to knees to
     /// chest (1, `SpoonBallFraming.fittedZone`). Aims, rings and pitches stay in zone units and everything drawn in
-    /// the zone's own terms (the tomato, the cutter's band, the rings, a pitch's drop and break) goes with it, so it
+    /// the zone's own terms (the tomato, the cutter's band, the rings) goes with it, so it
     /// changes drawing only, never a rule. Off until the camera is redesigned to frame the smaller zone.
     public static let zoneFit: Float = 0
 
