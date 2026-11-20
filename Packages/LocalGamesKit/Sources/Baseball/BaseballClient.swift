@@ -393,9 +393,13 @@ public final class BaseballClient {
         mySwingAt = now
         myContact = Baseball.contact(pitch: pitch, swing: swing, difficulty: level)
         myGuess = nil
-        if myContact != nil, let view, let preview = myPreview {
+        if let contact = myContact, let view, let preview = myPreview {
             if !preview.isFoul, preview.real {
-                // Real flight: the play `flightPlay` makes of the preview (no spread, so no coin flips either).
+                // Real flight: the play `flightPlay` makes of the preview (no spread, so no coin flips either),
+                // and only when the host's spread can't make another play of it (`flightPlayHolds`); otherwise no
+                // guess, and the camera holds the batting shot until the play arrives, as it does for a foul.
+                guard Baseball.flightPlayHolds(contact, pitch: pitch, bases: view.bases, outs: view.outs,
+                                               difficulty: level) else { return .swing(swing) }
                 var rng = GameRNG(seed: 1)
                 let play = Baseball.flightPlay(preview, bases: view.bases, outs: view.outs, difficulty: level, rng: &rng)
                 myGuess = Guess(chance: play.contest?.chance, hit: play.contest == nil ? play.auto : nil)

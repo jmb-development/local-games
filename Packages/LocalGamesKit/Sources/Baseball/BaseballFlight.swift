@@ -7,7 +7,8 @@ import AppUI
 
 /// **Real flight**: the ball off the spoon is one continuous physical flight that both decides and draws the play.
 ///
-/// - **Off the spoon** (`flightPreview`, `exitSpeed`): exit speed, launch angle and spray come from the contact.
+/// - **Off the spoon** (`flightPreview`): exit speed, launch angle and spray come from the contact, the exit
+///   speed exactly the one the contact readout shows (`ballPreview`'s; it flies at `flightSpeed` of it).
 ///   The sweet spot hits hard (line drives, deep flies), the spoon over the ball tops it into the ground, under it
 ///   pops it up, and weak contact barely gets it moving (dribblers).
 /// - **In the air** (`BallFlight`): gravity (`gravity`, 24), a mild drag that grows with the square of the speed
@@ -121,10 +122,17 @@ extension Baseball {
         let fade = min(max(1 - launch / flightLaunchShiftTop, 0), 1)
         return min(max(launch - flightLaunchShift * fade, -12), 70)
     }
-    /// The slowest a ball leaves the spoon, as a share of the hardest for that swing (`exitSpeed`).
-    public static let flightSpeedFloor = 0.3
-    /// Real flight's exit speeds run this much over the rules table's (drag and the wall take some carry back).
-    public static let flightSpeedScale = 1.16
+    /// The speed a ball flies at for its exit speed (the speed on the wire and in the contact readout, the rules
+    /// table's `ballPreview` speed): `flightSpeedGain` of it less `flightSpeedLoss`, never under half of it. A
+    /// hard-hit ball carries more than the rules table's parabola (drag and the wall take some back), a weak one
+    /// less: it dies off the spoon.
+    public static let flightSpeedGain = 1.4
+    public static let flightSpeedLoss = 15.4
+
+    /// The speed a ball with exit speed `speed` flies at (see `flightSpeedGain`).
+    public static func flightSpeed(_ speed: Double) -> Double {
+        max(speed * flightSpeedGain - flightSpeedLoss, speed / 2)
+    }
     /// Contact this weak just ticks the ball (a foul, as with the rules table).
     public static let foulTipQuality = 0.12
 
@@ -146,25 +154,12 @@ extension Baseball {
         }
     }
 
-    /// The exit speed (field units per second) of a contact: quality (timing and how near the middle of the spoon
-    /// it met) and the loaded power drive it, and a fast pitch comes off a little faster. A small pure function so
-    /// it can be read out ("Sweet spot, 92 mph") as well as flown.
-    public static func exitSpeed(quality: Double, power: Double, kind: PitchKind) -> Double {
-        let q = min(max(quality, 0), 1)
-        return maxExitSpeed * flightSpeedScale * (flightSpeedFloor + (1 - flightSpeedFloor) * q) * powerBoost(power)
-            * kind.exitScale
-    }
-
-    public static func exitSpeed(_ c: Contact, kind: PitchKind) -> Double {
-        exitSpeed(quality: c.quality, power: c.power, kind: kind)
-    }
-
     /// Where real flight sends my contact, before the host's small spread: the launch and spray of `ballPreview`
     /// (timing aims it, the spoon's spot and the pitch's height lift or top it, weak contact pops it up or tops it)
-    /// at `exitSpeed`, judged fair or foul by its own flight. The batter's phone draws this the moment they swing.
+    /// at its exit speed, judged fair or foul by its own flight. The batter's phone draws this the moment they swing.
     public static func flightPreview(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty) -> BattedBall {
         let aim = ballPreview(c, pitch: pitch, difficulty: difficulty)
-        return flightBall(c, speed: exitSpeed(c, kind: pitch.kind), launch: flightLaunch(aim.launch), spray: aim.spray)
+        return flightBall(c, speed: aim.speed, launch: flightLaunch(aim.launch), spray: aim.spray)
     }
 
     /// The ball the host flies: `flightPreview` with the same small random spread the rules table adds.
@@ -174,7 +169,34 @@ extension Baseball {
         let spray = aim.spray + Double.random(in: -4...4, using: &rng)
         let launch = flightLaunch(min(max(aim.launch + Double.random(in: -launchSpread...launchSpread, using: &rng),
                                           -12), 70))
-        return flightBall(c, speed: exitSpeed(c, kind: pitch.kind), launch: launch, spray: spray)
+        return flightBall(c, speed: aim.speed, launch: launch, spray: spray)
+    }
+
+    /// Whether the play real flight makes of my contact is the same (fair or foul, who fields it, and as a chance
+    /// or as what kind of play) wherever in the host's spread (`flightBattedBall`) the ball goes: at its middle and
+    /// at the corners and edges of its spray and launch spread. The batter's phone guesses at the play before the
+    /// host's arrives (`BaseballClient.myGuess`) only when it is, so the camera never sets off after a play the
+    /// spread then overturns (a comebacker the pitcher snags that the spread puts past them for a chance at short,
+    /// a ball down the line that it puts foul).
+    public static func flightPlayHolds(_ c: Contact, pitch: PitchRecord, bases: Int, outs: Int,
+                                       difficulty: SpoonBallDifficulty) -> Bool {
+        let aim = ballPreview(c, pitch: pitch, difficulty: difficulty)
+        func outcome(spray: Double, launch: Double) -> String {
+            let ball = flightBall(c, speed: aim.speed, launch: flightLaunch(min(max(aim.launch + launch, -12), 70)),
+                                  spray: aim.spray + spray)
+            if ball.isFoul { return "foul" }
+            var rng = GameRNG(seed: 1)
+            let play = flightPlay(ball, bases: bases, outs: outs, difficulty: difficulty, rng: &rng)
+            if let chance = play.contest?.chance { return "chance \(chance.fielder) \(chance.hang > 0)" }
+            return "\(play.auto.kind) \(play.auto.fielder)"
+        }
+        let middle = outcome(spray: 0, launch: 0)
+        for spray in [-4.0, 0, 4] {
+            for launch in [-launchSpread, 0, launchSpread] where spray != 0 || launch != 0 {
+                if outcome(spray: spray, launch: launch) != middle { return false }
+            }
+        }
+        return true
     }
 
     private static func flightBall(_ c: Contact, speed: Double, launch: Double, spray: Double) -> BattedBall {
@@ -235,9 +257,10 @@ extension Baseball {
             self.launch = launch
             let a = launch.launch * .pi / 180, s = launch.spray * .pi / 180
             let dx = sin(s), dy = cos(s)
-            let flat = launch.speed * cos(a)
+            let speed = B.flightSpeed(launch.speed)
+            let flat = speed * cos(a)
             var p = SIMD3<Double>(0, 0, B.flightStartHeight)
-            var v = SIMD3<Double>(flat * dx, flat * dy, launch.speed * sin(a))
+            var v = SIMD3<Double>(flat * dx, flat * dy, speed * sin(a))
             let face = B.fenceDistance - B.flightBallRadius
             let back = B.fenceDistance + Double(SpoonBallFraming.wallDepth) + B.flightBallRadius
             let top = B.wallTop
