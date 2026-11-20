@@ -705,8 +705,9 @@ private struct CallSlot: View {
             .accessibilityElement(children: .combine)
         } else if let sub = item.sub {
             // A swing that met the ball (`Baseball.ContactReadout`): the timing on top, how it came off the spoon
-            // and how fast under it, on the timing's tile. 49 pt tall in the compact slot (60) and 62 in the
-            // column's (66) at the default text size; capped at xLarge like the turn pill so it stays in its slot.
+            // and how fast under it, on the timing's tile. Capped at xLarge like the turn pill, where it is about 54 pt
+            // tall in the compact slot (60) and 61 in the column's (66): the two lines (about 24 and 19, or 28 and
+            // 22) plus 1 between and 5 above and below.
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: AppTheme.Spacing.xs) {
                     if let symbol = item.symbol { Image(systemName: symbol) }
@@ -723,7 +724,7 @@ private struct CallSlot: View {
             .minimumScaleFactor(0.7)
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .padding(.horizontal, AppTheme.Spacing.s)
-            .padding(.vertical, compact ? 5 : AppTheme.Spacing.xs)
+            .padding(.vertical, 5)
             .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous), tint: item.fill?.color)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(item.spoken ?? "\(item.title). \(sub)"))
