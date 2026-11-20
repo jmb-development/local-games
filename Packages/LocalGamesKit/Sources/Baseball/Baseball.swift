@@ -711,38 +711,32 @@ public enum Baseball: GameDefinition {
 
     // MARK: Pitch and swing
 
-    static func throwPitch(_ state: inout State, _ aim: Aim) -> [GameEffect] {
+    /// Releases the pitch: the host grades the wind-up and scatters the pitch from its aim by the miss
+    /// (`SpoonBallPitchAccuracy`, from its own seeded RNG). `accuracy` holds the scatter table (Easy by default).
+    static func throwPitch(_ state: inout State, _ aim: Aim,
+                           accuracy table: SpoonBallPitchAccuracy = .easy) -> [GameEffect] {
         var grade: PitchGrade?
-        var accuracy = aim.accuracy
         var centre = Vec2(aim.x, aim.y)
-        var isWild = false
+        let landed: Vec2
         if let release = aim.release {
             // The host judges the wind-up from the raw needle position.
             let g = pitchGrade(release: release, kind: aim.kind)
             grade = g
-            accuracy = pitchExecution(release: release, kind: aim.kind)
-            switch g {
-            case .hanging:
+            if g == .hanging {
                 // Not enough heat: it sags toward the heart of the zone, a gift for the batter.
                 let pull = min(0.75, 0.35 + 0.6 * (aim.kind.sweetSpot - aim.kind.goodBand - release))
                 centre = Vec2.lerp(centre, Vec2(0, 0.1), pull)
-            case .wild:
-                isWild = true
-            case .perfect, .good:
-                break
             }
-        }
-        let angle = Double.random(in: 0..<(2 * .pi), using: &state.rng)
-        let distance: Double
-        if isWild {
-            // Boiled over: always well off the spot, sometimes right out of the zone.
-            distance = (0.75 + 0.6 * (1 - accuracy)) * aim.kind.driftScale * Double.random(in: 0.8...1.15, using: &state.rng)
+            landed = table.scatter(centre, release: release, kind: aim.kind, rng: &state.rng)
         } else {
-            let drift = (0.05 + 0.95 * pow(1 - accuracy, 1.3)) * aim.kind.driftScale
-            distance = drift * Double.random(in: 0.55...1, using: &state.rng)
+            // No wind-up (a pitch thrown for a pitcher who ran out of time): the older ring measure.
+            let angle = Double.random(in: 0..<(2 * .pi), using: &state.rng)
+            let drift = (0.05 + 0.95 * pow(1 - aim.accuracy, 1.3)) * aim.kind.driftScale
+            let distance = drift * Double.random(in: 0.55...1, using: &state.rng)
+            landed = Vec2(centre.x + cos(angle) * distance, centre.y + sin(angle) * distance)
         }
-        let x = min(max(centre.x + cos(angle) * distance, -pitchLimit), pitchLimit)
-        let y = min(max(centre.y + sin(angle) * distance, -pitchLimit), pitchLimit)
+        let x = min(max(landed.x, -pitchLimit), pitchLimit)
+        let y = min(max(landed.y, -pitchLimit), pitchLimit)
         state.pitchNumber += 1
         state.pitch = PitchRecord(number: state.pitchNumber, kind: aim.kind, x: round(x, 2), y: round(y, 2),
                                   aimX: round(aim.x, 2), aimY: round(aim.y, 2), grade: grade)
