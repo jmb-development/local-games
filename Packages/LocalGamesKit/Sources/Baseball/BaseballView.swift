@@ -85,7 +85,9 @@ struct SpoonBallView: View {
         // Paused (someone's phone dropped): let go of what a thumb holds, sending nothing meanwhile (the host takes no
         // input; a steered fielder's lift goes out on resume); every control below ignores touches until then.
         .onChange(of: context.isPaused) { _, paused in
-            if paused { client.releaseHeldInputs(at: clock.now()) }
+            guard paused else { return }
+            client.releaseHeldInputs(at: clock.now())
+            throwMeter.cancel()   // a throw-meter hold is let go too, unthrown
         }
         .task {
             // A pitch I let go by: tell the host as soon as it has passed on my screen. A wind-up held to the top
@@ -396,7 +398,8 @@ struct SpoonBallHUD: View {
                             Color.clear
                                 .frame(maxWidth: .infinity)
                                 .frame(height: Self.scoreboardSize.height)
-                                .sessionToastSlot(holding: SpoonBallTopSlot.holdsAgainstToasts(homeRun: homeRun))
+                                .sessionToastSlot(holding: SpoonBallTopSlot.holdsAgainstToasts(homeRun: homeRun,
+                                                                                                paused: clock.isPaused))
                         }
                         if strip {
                             TurnPill(view: view, me: me, players: players, singleRow: true)

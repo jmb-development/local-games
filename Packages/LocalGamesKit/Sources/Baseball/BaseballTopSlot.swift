@@ -26,9 +26,11 @@ public enum SpoonBallTopSlot {
     }
 
     /// Whether the game holds the slot against the app's toasts (`sessionToastSlot(holding:)`): while the home
-    /// run banner is due, so a toast never hides it.
-    public static func holdsAgainstToasts(homeRun: Bool) -> Bool {
-        occupant(toast: true, homeRun: homeRun, turnStrip: false) != .toast
+    /// run banner is due, so a toast never hides it. Not while the match is paused (`paused`): the banner stands
+    /// still under the pause scrim then, and holding would keep a toast (say, who dropped) unseen for the whole
+    /// pause. A toast shown meanwhile waits again, with its full time, if the banner is still due on resume.
+    public static func holdsAgainstToasts(homeRun: Bool, paused: Bool = false) -> Bool {
+        !paused && occupant(toast: true, homeRun: homeRun, turnStrip: false) != .toast
     }
 
     /// Where a toast is drawn in `slot`: centred on it, at least `toastHeight` (a full touch target) tall.

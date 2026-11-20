@@ -88,6 +88,24 @@ final class BaseballPauseTests: XCTestCase {
         XCTAssertNil(client.moment(at: line.now()), "and gone when it would have been")
     }
 
+    /// The throw pad's fresh-touch guard (0.3 s after the pad came up, `throwChoiceAt`) counts game time, so a
+    /// pause just after the pad came up doesn't use it up: the pad is still waiting after a 45 s pause and goes live
+    /// when it would have.
+    func testTheThrowPadsGuardHoldsThroughAPause() throws {
+        let t = try spoonBallThrowing(chase: true)
+        let shown = try XCTUnwrap(t.phone.throwChoiceAt)
+        let raw = Raw(), line = MatchTimeline(rawNow: { raw.value })
+        raw.value = shown + 0.1                     // game time = raw time until the pause
+        XCTAssertFalse(t.phone.canThrow(at: line.now(), checkMash: false))
+        line.pause()
+        raw.value += 45
+        XCTAssertFalse(t.phone.canThrow(at: raw.value, checkMash: false), "on the wall clock the pick would be over")
+        line.resume()
+        XCTAssertFalse(t.phone.canThrow(at: line.now(), checkMash: false), "still inside the guard after the pause")
+        raw.value += t.live + 0.01 - line.now()
+        XCTAssertTrue(t.phone.canThrow(at: line.now(), checkMash: false), "live when it would have been")
+    }
+
     func testAPitchOnItsWayDoesNotPassDuringAPause() throws {
         let raw = Raw(), line = MatchTimeline(rawNow: { raw.value })
         var sim = GameSimulator<B>(playerCount: 2, seed: 5)
