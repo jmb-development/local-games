@@ -17,6 +17,9 @@ public struct LobbyState: Codable, Hashable, Sendable {
     public var isGameInProgress: Bool
     /// Players (`PlayerID.rawValue`) whose phone dropped mid-match and whose seat the host is holding, sorted.
     public var awayPlayerIDs: [String]
+    /// True while a real-time match is paused until the away players are back (or the host keeps playing without
+    /// them): every phone shows "Waiting for …". Turn-based matches never pause.
+    public var isMatchPaused: Bool
     /// Strength of each computer player, by `PlayerID.rawValue`, so every phone can show it.
     public var botSkills: [String: BotSkill]
     /// The wire version of each game every human phone has (`GameInfo.wireVersion` by game id), by
@@ -30,7 +33,8 @@ public struct LobbyState: Codable, Hashable, Sendable {
     public init(sessionName: String, hostID: PlayerID, players: [PlayerInfo], selectedGameID: String? = nil,
                 maxPlayers: Int = PlayerPalette.count, isGameInProgress: Bool = false,
                 awayPlayerIDs: [String] = [], botSkills: [String: BotSkill] = [:],
-                gameVersions: [String: [String: Int]] = [:], gameSettings: [String: [String: String]] = [:]) {
+                gameVersions: [String: [String: Int]] = [:], gameSettings: [String: [String: String]] = [:],
+                isMatchPaused: Bool = false) {
         self.sessionName = sessionName
         self.hostID = hostID
         self.players = players
@@ -41,15 +45,16 @@ public struct LobbyState: Codable, Hashable, Sendable {
         self.botSkills = botSkills
         self.gameVersions = gameVersions
         self.gameSettings = gameSettings
+        self.isMatchPaused = isMatchPaused
     }
 
     private enum CodingKeys: String, CodingKey {
         case sessionName, hostID, players, selectedGameID, maxPlayers, isGameInProgress, awayPlayerIDs, botSkills
-        case gameVersions, gameSettings
+        case gameVersions, gameSettings, isMatchPaused
     }
 
-    /// Decodes a snapshot; fields added later (`awayPlayerIDs`, `botSkills`, `gameVersions`, `gameSettings`)
-    /// default to empty, so an older host's lobby still decodes.
+    /// Decodes a snapshot; fields added later (`awayPlayerIDs`, `botSkills`, `gameVersions`, `gameSettings`,
+    /// `isMatchPaused`) default to empty or false, so an older host's lobby still decodes.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sessionName = try c.decode(String.self, forKey: .sessionName)
@@ -62,10 +67,11 @@ public struct LobbyState: Codable, Hashable, Sendable {
         botSkills = try c.decodeIfPresent([String: BotSkill].self, forKey: .botSkills) ?? [:]
         gameVersions = try c.decodeIfPresent([String: [String: Int]].self, forKey: .gameVersions) ?? [:]
         gameSettings = try c.decodeIfPresent([String: [String: String]].self, forKey: .gameSettings) ?? [:]
+        isMatchPaused = try c.decodeIfPresent(Bool.self, forKey: .isMatchPaused) ?? false
     }
 
-    /// Encodes a snapshot as it always was; `gameSettings` only once the host has picked something, so a lobby
-    /// with no picks sends what it did before settings existed.
+    /// Encodes a snapshot as it always was; `gameSettings` only once the host has picked something, and
+    /// `isMatchPaused` only while a match is paused, so an ordinary lobby sends what it did before either existed.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(sessionName, forKey: .sessionName)
@@ -78,6 +84,7 @@ public struct LobbyState: Codable, Hashable, Sendable {
         try c.encode(botSkills, forKey: .botSkills)
         try c.encode(gameVersions, forKey: .gameVersions)
         if !gameSettings.isEmpty { try c.encode(gameSettings, forKey: .gameSettings) }
+        if isMatchPaused { try c.encode(isMatchPaused, forKey: .isMatchPaused) }
     }
 
     /// The picks for `game`'s settings: the host's where valid, the defaults otherwise (every setting present).

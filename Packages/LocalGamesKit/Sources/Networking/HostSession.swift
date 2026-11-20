@@ -13,6 +13,12 @@ import Observation
 /// running match. Only when the grace runs out does the game see `.playerLeft`. A client that leaves on
 /// purpose says `goodbye` and is removed at once.
 ///
+/// While a seat is held, a real-time game (`GameInfo.tickRate`) is paused: no ticks, and every input is ignored
+/// (inputs are steering and taps that would be stale by the time play resumes), with `LobbyState.isMatchPaused`
+/// telling every phone to show "Waiting for Ben…". A turn-based game goes on, and simply waits if it is the missing
+/// player's turn. `continueWithoutAwayPlayers()` (the host's "Keep playing without them") gives the held seats up
+/// early. Either way the game hears `.playerLeft` only when a seat is given up, never about the drop itself.
+///
 /// When the host's own app goes to the background (`enterBackground()`), iOS suspends it and every phone drops off
 /// the radio. The match's clocks stop and no seat runs out while the host is away; `returnToForeground()` starts
 /// advertising again, gives every held seat a fresh `reconnectGrace`, and restarts the clocks without a catch-up
@@ -95,8 +101,9 @@ public final class HostSession: PlaySession {
     @ObservationIgnored public var onMatchFinished: ((AnyGame, GameResult) -> Void)?
     @ObservationIgnored var botNameRNG = GameRNG(seed: UInt64.random(in: .min ... .max))
 
-    /// Default `reconnectGrace`: long enough to unlock a phone, answer a message or walk back into range.
-    nonisolated public static let defaultReconnectGrace: TimeInterval = 25
+    /// Default `reconnectGrace`: a minute and a half, long enough to unlock a phone, answer a message, walk back
+    /// into range or reopen the app after it was closed (the same as `ClientSession.defaultReconnectGrace`).
+    nonisolated public static let defaultReconnectGrace: TimeInterval = 90
 
     /// Creates the session, takes over `transport.onEvent` and starts the transport.
     /// - Parameters:
@@ -313,6 +320,16 @@ public final class HostSession: PlaySession {
 
     /// Removes a toast.
     public func dismissToast(_ id: Toast.ID) { feedback.dismiss(id) }
+
+    /// "Keep playing without them": gives up every held seat now instead of waiting for `reconnectGrace`. The game
+    /// hears `.playerLeft` for each, as it would when the hold runs out, and a paused real-time game resumes.
+    public func continueWithoutAwayPlayers() {
+        guard !hasLeft else { return }
+        pump.perform { [weak self] in
+            guard let self, !self.hasLeft else { return }
+            for pid in self.awayPlayers.sorted(by: { $0.rawValue < $1.rawValue }) { self.awayExpired(pid) }
+        }
+    }
 
     // MARK: - App lifecycle
 
@@ -535,6 +552,7 @@ public final class HostSession: PlaySession {
             lobby.players[i].avatar = info.avatar
             lobby.players[i].look = info.look
         }
+        syncPause()   // before the welcome, so the returning phone doesn't see a pause that just ended
         resync(pid, peer: peer)
         send(.welcome(lobby), to: [peer])
         publishLobby(except: peer)
@@ -590,7 +608,10 @@ public final class HostSession: PlaySession {
         playerLeftMatch(pid)
     }
 
+    /// Broadcasts the lobby. Every change of who is away goes through here, so it first brings the match's pause
+    /// (`syncPause`) up to date.
     func publishLobby(except excluded: PeerID? = nil) {
+        syncPause()
         send(.lobby(lobby), to: playerPeers.filter { $0 != excluded })
     }
 

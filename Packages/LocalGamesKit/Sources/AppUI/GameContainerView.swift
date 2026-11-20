@@ -38,9 +38,16 @@ struct GameContainerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(GameOrientationPreferenceKey.self) { value in declaredOrientation = value }
             .background { AppBackground(subtle: true) }
+            // A real-time match waiting for someone: a card over the game (the chrome stays usable on top).
+            .overlay {
+                if let names = pausedNames {
+                    PausedForAwayCard(names: names, onKeepPlaying: keepPlayingAction)
+                        .transition(.opacity)
+                }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !isLandscape, let text = awayText {
-                    AwayPill(text: text)
+                    AwayPill(text: text, onKeepPlaying: keepPlayingAction)
                         .padding(.horizontal, AppTheme.Spacing.gutter)
                         .padding(.vertical, AppTheme.Spacing.xs)
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -60,7 +67,7 @@ struct GameContainerView: View {
             }
             .overlay(alignment: .top) {
                 if isLandscape, let text = awayText {
-                    AwayPill(text: text)
+                    AwayPill(text: text, onKeepPlaying: keepPlayingAction)
                         .padding(.top, AppTheme.Spacing.xs)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -95,6 +102,7 @@ struct GameContainerView: View {
             .statusBarHidden(isLandscape)
             .persistentSystemOverlays(isLandscape ? .hidden : .automatic)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: awayText)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: pausedNames)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isLandscape)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: showingRotateHint)
             .navigationBarTitleDisplayMode(.inline)
@@ -152,11 +160,30 @@ struct GameContainerView: View {
         return host != nil ? "End the game for everyone?" : "Leave the game?"
     }
 
-    /// "Waiting for Dad to reconnect…" while someone's seat is held for them; `nil` when nobody is away.
+    /// Who the table waits for, except this phone's player.
+    private var awayNames: [String] {
+        session.lobby.awayPlayers.filter { $0.id != session.me.id }.map(\.name)
+    }
+
+    /// "Waiting for Dad to reconnect…" while someone's seat is held in a turn-based match (play goes on); `nil`
+    /// when nobody is away or the match is paused (the card says it then).
     private var awayText: String? {
-        let names = session.lobby.awayPlayers.filter { $0.id != session.me.id }.map(\.name)
-        guard !names.isEmpty else { return nil }
+        let names = awayNames
+        guard !names.isEmpty, !session.lobby.isMatchPaused else { return nil }
         return "Waiting for \(Self.list(names)) to reconnect\u{2026}"
+    }
+
+    /// "Dad and Ava" while a real-time match is paused for them; `nil` otherwise.
+    private var pausedNames: String? {
+        let names = awayNames
+        guard session.lobby.isMatchPaused, !names.isEmpty else { return nil }
+        return Self.list(names)
+    }
+
+    /// The host's "Keep playing without them"; `nil` on other phones.
+    private var keepPlayingAction: (() -> Void)? {
+        guard let host else { return nil }
+        return { host.continueWithoutAwayPlayers() }
     }
 
     /// "Dad", "Dad and Ava", "Dad, Ava and Ben".
@@ -203,20 +230,29 @@ private struct LandscapeControls: View {
     }
 }
 
-/// A glass pill under the toolbar (top-centre in landscape) while the table waits for someone to come back.
+/// A glass pill under the toolbar (top-centre in landscape) while a turn-based table waits for someone to come
+/// back. Play goes on meanwhile; the host also gets "Keep playing without them", for when it is that player's turn.
 private struct AwayPill: View {
     let text: String
+    let onKeepPlaying: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Label {
-            Text(text)
-                .id(text)
-                .transition(.opacity)
-        } icon: {
-            Image(systemName: "wifi.exclamationmark")
-                .foregroundStyle(AppTheme.Accent.terracotta)
-                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+        HStack(spacing: AppTheme.Spacing.s) {
+            Label {
+                Text(text)
+                    .id(text)
+                    .transition(.opacity)
+            } icon: {
+                Image(systemName: "wifi.exclamationmark")
+                    .foregroundStyle(AppTheme.Accent.terracotta)
+                    .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+            }
+            .accessibilityElement(children: .combine)
+            if let onKeepPlaying {
+                Button("Keep playing without them", action: onKeepPlaying)
+                    .buttonStyle(.capsuleSecondary)
+            }
         }
         .font(.subheadline.weight(.semibold))
         .fontDesign(.rounded)
@@ -225,7 +261,63 @@ private struct AwayPill: View {
         .padding(.vertical, AppTheme.Spacing.xs)
         .frame(minHeight: 44)
         .hudGlass()
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A real-time match paused because someone's phone dropped (`LobbyState.isMatchPaused`): a warm scrim and a card
+/// with "Waiting for Ben…". The host's card has the big "Keep playing without them". The game's own chrome (Leave,
+/// menu) stays above it, so anyone can still leave.
+private struct PausedForAwayCard: View {
+    let names: String
+    let onKeepPlaying: (() -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // In landscape (375 pt tall) with large text the card can be taller than the screen: scroll then.
+        ViewThatFits(in: .vertical) {
+            card
+            ScrollView { card }.scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(KitchenPalette.contact.color.opacity(0.35))   // a warm scrim, never black
+        .contentShape(.rect)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private var card: some View {
+        VStack(spacing: AppTheme.Spacing.m) {
+            Image(systemName: "pause.fill")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(AppTheme.Accent.terracotta)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                .frame(width: 64, height: 64)
+                .background(AppTheme.Surface.oat, in: .circle)
+                .accessibilityHidden(true)
+            Text("Waiting for \(names)\u{2026}")
+                .font(.title2.weight(.bold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("The game is paused until they're back.")
+                .textRole(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let onKeepPlaying {
+                Button(action: onKeepPlaying) {
+                    Label("Keep playing without them", systemImage: "play.fill")
+                }
+                .buttonStyle(.bigPrimary)
+            }
+        }
+        .padding(AppTheme.Spacing.xl)
+        .frame(maxWidth: 380)
+        .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
+        .padding(AppTheme.Spacing.m)
+        .frame(maxWidth: .infinity)
     }
 }
 #endif

@@ -185,8 +185,23 @@ extension HostSession {
 
     // MARK: - Pausing the clocks
 
-    /// True when the running match's clocks should run: the host's app is in the foreground.
-    var matchClocksShouldRun: Bool { !isInBackground }
+    /// True when the running match's clocks should run: the host's app is in the foreground and no real-time
+    /// match is waiting for someone (`isHoldingForAway`).
+    var matchClocksShouldRun: Bool { !isInBackground && !isHoldingForAway }
+
+    /// True while a running real-time match waits for a player whose seat is held: paused, inputs ignored.
+    /// Turn-based matches go on.
+    var isHoldingForAway: Bool {
+        guard let m = match, !m.isFinished, m.game.info.tickRate != nil else { return false }
+        return !awayPlayers.isEmpty
+    }
+
+    /// Mirrors `isHoldingForAway` into the lobby and stops or restarts the clocks to match.
+    func syncPause() {
+        let paused = isHoldingForAway
+        if lobby.isMatchPaused != paused { lobby.isMatchPaused = paused }
+        syncClocks()
+    }
 
     /// Stops or restarts the running match's clocks to match `matchClocksShouldRun`. Idempotent.
     func syncClocks() {
@@ -319,6 +334,7 @@ extension HostSession {
     func apply(_ input: GameInput<Data>, source: InputSource) {
         guard let m = match, !m.isFinished else { return }
         if case .tick = input, m.clockPaused { return }   // a tick already queued when the clocks stopped
+        if case .action = input, isHoldingForAway { return }   // paused for someone: inputs would be stale
         let effects: [GameEffect]
         do {
             effects = try m.runtime.apply(input)
