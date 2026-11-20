@@ -200,7 +200,11 @@ public struct RacingBot: GameBot {
         switch item {
         case .pepperPuff, .toasterRocket:
             // A clear run ahead where the extra speed is usable.
-            let reach = item == .toasterRocket ? 3 : 4
+            // Look most of the way down a Pepper Puff's burst (the rocket steers itself, so it needs less).
+            let run = item == .toasterRocket
+                ? Double(RaceKart.rocketSteps / 2) * Racing.dt * RaceKart.rocketSpeed
+                : Double(RaceKart.pepperBoostSteps) * Racing.dt * RaceKart.boostSpeed
+            let reach = max(3, Int(run * 0.6 / 90))
             return (1...reach).allSatisfy { line.speedLimit(atDistance: s + Double($0) * 90) >= RaceKart.boostSpeed }
                 && !isOffRoad(car, track: track)
         case .jellyShield:
@@ -443,7 +447,21 @@ public struct RacingBot: GameBot {
             }
         }
         if avoidsMarbles {
-            for trap in view.traps ?? [] { obstacles.append((trap.position, 0, car.heading, 11, 0)) }
+            // Marbles close together (a Marble Drop's fan) are one obstacle, so the bot steers round the whole fan
+            // instead of dodging one marble into the next.
+            var clusters: [[Vec2]] = []
+            for trap in view.traps ?? [] {
+                if let c = clusters.firstIndex(where: { $0.contains { $0.distance(to: trap.position) < 50 } }) {
+                    clusters[c].append(trap.position)
+                } else {
+                    clusters.append([trap.position])
+                }
+            }
+            for cluster in clusters {
+                let middle = cluster.reduce(Vec2.zero, +) * (1 / Double(cluster.count))
+                let spread = cluster.map { $0.distance(to: middle) }.max() ?? 0
+                obstacles.append((middle, 0, car.heading, spread + 11, 0))
+            }
             for f in kitchen where f.kind == .steak || f.kind == .meatball {
                 // A steak in the landing zone of the ramp being taken at speed is flown over, not steered round.
                 if f.kind == .steak, (ramp != nil || flying), car.speed >= Self.steakJumpSpeed,

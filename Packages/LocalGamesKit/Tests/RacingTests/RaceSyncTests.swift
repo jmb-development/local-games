@@ -109,7 +109,7 @@ final class RaceSyncTests: XCTestCase {
 
     // MARK: Interpolation
 
-    func testShotsAndMarblesBlendBetweenSnapshotsWhileTheyLineUp() {
+    func testShotsBlendBetweenSnapshotsWhileTheyLineUpAndMarblesNeverDo() {
         func view(shots: [Racing.ShotView]?, traps: [Racing.TrapView]?) -> Racing.PublicView {
             var v = Racing.PublicView(tick: 1, phase: .racing, countdown: 0, raceTime: 0, trackID: 0, laps: 3,
                                       closing: nil, cars: [])
@@ -127,8 +127,8 @@ final class RaceSyncTests: XCTestCase {
         XCTAssertEqual(mid.shots?[0].x ?? 0, 10, accuracy: 1e-9)
         XCTAssertEqual(mid.shots?[0].heading ?? 0, 0.1, accuracy: 1e-9)
         XCTAssertEqual(mid.shots?[1], syrup)
-        XCTAssertEqual(mid.traps?[0].x ?? 0, 2, accuracy: 1e-9)
-        XCTAssertEqual(mid.traps?[0].y ?? 0, 1, accuracy: 1e-9)
+        // Marbles never move: a different list (the oldest rolled away) must not slide one marble onto another.
+        XCTAssertEqual(mid.traps, [Racing.TrapView(x: 4, y: 2)])
         // A cork that hit something changes the list: nothing is blended across that.
         let after = RaceInterpolation.interpolate(a, view(shots: [syrup], traps: nil), 0.5)
         XCTAssertEqual(after.shots, [syrup])
