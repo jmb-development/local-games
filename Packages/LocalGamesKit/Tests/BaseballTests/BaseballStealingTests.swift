@@ -189,6 +189,49 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertFalse(B.stealForced(3, bases: 0b101))
     }
 
+    /// Ball four with the bases loaded and every runner stealing: the walk forces the run home, so it is batted in
+    /// (an RBI for the batter), as it is with nobody stealing; the board ends the same either way. A steal of home
+    /// the walk doesn't force is still no RBI.
+    func testABasesLoadedWalkWithEveryoneStealingIsBattedIn() throws {
+        func ballFour(stealing: Bool) throws -> Table {
+            var sim = try pitched(bases: 0b111, kind: .sizzler, y: 1.6)
+            sim.state.balls = B.ballsForWalk - 1
+            if stealing {
+                let quick = try XCTUnwrap(sim.state.pitch)
+                try steal(&sim, runners: 0b1110, at: quick.plateTime - 0.1)
+                XCTAssertEqual(sim.state.steal?.runners, 0b1110)
+            }
+            try take(&sim)
+            XCTAssertEqual(sim.state.call, .walk)
+            return sim
+        }
+        let plain = try ballFour(stealing: false)
+        let stolen = try ballFour(stealing: true)
+        for sim in [plain, stolen] {
+            let batter = try XCTUnwrap(sim.state.batter)
+            XCTAssertEqual(sim.state.runs[sim.state.half], 1)
+            XCTAssertEqual(sim.state.halfRuns, 1)
+            XCTAssertEqual(sim.state.bases, 0b111)
+            XCTAssertEqual(sim.state.outs, 0)
+            XCTAssertEqual(sim.state.stats[batter]?.runsBattedIn, 1, "forced home by the walk: batted in")
+        }
+        XCTAssertEqual(stolen.state.steal?.ends?[3], 4)
+        XCTAssertNil(stolen.state.steal?.outAt, "nobody thrown at")
+        // First and third, both going, on ball four: first is forced, third isn't, and the runner from third beats
+        // a slow throw home: a stolen run, no RBI.
+        var corners = try pitched(bases: 0b101, kind: .simmer, y: 1.6)
+        corners.state.balls = B.ballsForWalk - 1
+        try steal(&corners, runners: (1 << 1) | (1 << 3), at: 0)
+        corners.state.steal?.release = 5
+        try take(&corners)
+        XCTAssertEqual(corners.state.call, .walk)
+        let batter = try XCTUnwrap(corners.state.batter)
+        XCTAssertEqual(corners.state.steal?.ends?[3], 4)
+        XCTAssertEqual(corners.state.halfRuns, 1)
+        XCTAssertEqual(corners.state.bases, 0b011)
+        XCTAssertEqual(corners.state.stats[batter]?.runsBattedIn ?? 0, 0, "a steal of home is not batted in")
+    }
+
     /// The race is decided on the time that goes on the wire (`Steal.outAt`, rounded to the millisecond), so a
     /// phone working it out again from the board always agrees with the host, right at the edge too.
     func testTheRaceIsDecidedOnTheTimeOnTheWire() {
