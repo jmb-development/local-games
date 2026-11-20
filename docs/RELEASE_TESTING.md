@@ -1,6 +1,6 @@
 # Release testing: what to check before a build goes to App Review
 
-`scripts/test.sh` covers the rules, networking and maths of every game on Linux or a Mac. It can't see the screen,
+`scripts/test.sh all` covers the rules, networking and maths of every game on Linux or a Mac. It can't see the screen,
 feel the controls or test the radio and SharePlay. This is the on-device half: what to play, on which phones,
 over which connection, before submitting. Run all of it for the first submission; afterwards run section 1 and the
 sections for the games a build touched.
@@ -79,7 +79,7 @@ From the next release on, with one phone on the previous TestFlight build and on
 
 ## 5. Before pressing Submit
 
-- [ ] `scripts/test.sh` passes on the commit being archived.
+- [ ] `scripts/test.sh all` passes on the commit being archived (both tiers, see TESTING.md).
 - [ ] The archived build is the one tested above (same build number in TestFlight).
 - [ ] The build you submit was uploaded **without** `--labs`. Install it from TestFlight first: no Show
       experimental games switch, no Labs games, no fake-lag control. (App Review gets exactly that binary.)

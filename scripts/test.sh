@@ -1,12 +1,49 @@
 #!/usr/bin/env bash
-# Runs the whole LocalGamesKit test suite on Linux or macOS. Extra arguments go to `swift test`
-# (for example: scripts/test.sh --filter TicTacToeTests).
+# Runs the LocalGamesKit tests on Linux or macOS. See TESTING.md for what each tier is for.
+#
+#   scripts/test.sh                       the PR tier: what CI runs on every pull request (a few minutes)
+#   scripts/test.sh slow                  the slow tier: bot matches, learning, fuzz and soak runs, camera and
+#                                         flight sweeps, and the Labs games
+#   scripts/test.sh all                   everything (about 3,100 tests; over half an hour on 4 cores)
+#   scripts/test.sh --filter RacingTests  exactly what you filter, from any tier (one module, class or test)
+#
+# Extra arguments go to `swift test`. With a tier, `--skip` narrows it; repeated `--filter`s are OR'd, so to run part
+# of a tier give the filter alone (`scripts/test.sh --filter RacingTests.RacingBotTests`).
+# Set SWIFT_TEST_SCRATCH to keep the build somewhere other than .build (CI keeps it between runs).
 #
 # Prints only errors, failures and the summary lines. Exits with `swift test`'s status, so a failing test or a
 # build error makes this script fail too.
 set -uo pipefail
-export PATH=/opt/swift/usr/bin:$PATH
+# Use the Swift already on PATH (CI's setup step puts one there); fall back to /opt/swift where it is installed.
+command -v swift >/dev/null 2>&1 || export PATH=/opt/swift/usr/bin:$PATH
 cd "$(dirname "$0")/../Packages/LocalGamesKit"
-swift test "$@" 2>&1 | grep -E "error:|failed|Executed|Test Suite 'All tests'"
+
+# Games that are only in Labs (not in the 1.0 App Store build), and the modules only they use.
+labs='^(HoldEm|Cheat|CrazyEights|Werewolf|Reflex|TicTacToe|Minefield|Cards|MentalPoker)Tests\.'
+# Test classes that simulate rather than check a rule: whole bot matches, learning, fuzz and soak runs, and sweeps
+# over many camera or ball-flight cases. New classes named like the first group land in the slow tier on their own.
+# GameCore's own bot tests stay in the PR tier: they are quick unit tests of the bot engine every game uses.
+sims='^(?!GameCoreTests\.)[A-Za-z]+Tests\.[A-Za-z]*(Bot|Learning|Fuzz|Soak|Benchmark|Arena|Competitive)Tests/'
+sweeps='\.(BaseballFollowCamera[A-Za-z]*|BaseballFlightBalance|BaseballFlight|BaseballFoulPop|BaseballChase|PartyBoardCameraComposition|PartyBoardIPadCamera|TrackGenerator|SteeringFeel|RaceScatter)Tests/'
+
+tier=pr
+case "${1:-}" in
+  pr|slow|all) tier=$1; shift ;;
+  -*) for arg in "$@"; do
+        case "$arg" in --filter|--filter=*|--skip|--skip=*) tier=custom ;; esac
+      done ;;
+esac
+
+args=()
+[ -n "${SWIFT_TEST_SCRATCH:-}" ] && args+=(--scratch-path "$SWIFT_TEST_SCRATCH")
+case "$tier" in
+  pr)   args+=(--parallel --skip "$labs" --skip "$sims" --skip "$sweeps") ;;
+  slow) args+=(--parallel --filter "$labs" --filter "$sims" --filter "$sweeps") ;;
+  all)  args+=(--parallel) ;;
+esac
+
+echo "Running the $tier tests" >&2
+swift test ${args[@]+"${args[@]}"} "$@" 2>&1 | grep -E "error:|failed|Executed|Test Suite 'All tests'"
 status=${PIPESTATUS[0]}
+if [ "$status" -eq 0 ]; then echo "The $tier tests passed" >&2; else echo "The $tier tests failed (exit $status)" >&2; fi
 exit "$status"
