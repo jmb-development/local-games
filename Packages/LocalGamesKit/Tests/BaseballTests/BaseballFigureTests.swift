@@ -333,6 +333,22 @@ final class BaseballFigureTests: XCTestCase {
         XCTAssertNil(empty.update(distance: nil, delta: frame))
     }
 
+    /// The chest turns with the throw, not against it: the throwing shoulder goes back as the arm draws back and
+    /// comes forward through the follow-through, for a right-handed and a left-handed thrower.
+    func testTheThrowingShoulderGoesBackThenThrough() {
+        for glove in [Fig.Side.left, .right] {
+            let thrower = glove.other
+            func shoulder(_ progress: Float) -> SIMD3<Float> {
+                let p = Fig.pose(Fig.fielding(ball: nil, weight: 0, side: glove, throwing: progress, run: 0, stride: 0,
+                                              look: 0))
+                return thrower == .left ? p.upperLeft.position : p.upperRight.position
+            }
+            XCTAssertLessThan(shoulder(0.2).x, 0, "\(thrower) thrower: the shoulder back as the arm draws back")
+            XCTAssertGreaterThan(shoulder(0.6).x, 0, "\(thrower) thrower: the shoulder through after the release")
+            XCTAssertGreaterThan(shoulder(0.6).x - shoulder(0.2).x, 0.5)
+        }
+    }
+
     // MARK: The catcher
 
     /// The catcher crouches exactly `catcherHeight` tall (under the zone in the batting shot), smaller than the

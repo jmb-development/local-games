@@ -312,8 +312,9 @@ public enum SpoonBallFigure {
         let p = min(max(progress, 0), 1)
         let turn = p < 0.25 ? -0.55 * sin(p / 0.25 * .pi / 2) : -0.55 + 1.0 * min((p - 0.25) / 0.3, 1)
         let settle = p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3
-        // + twists the front toward the left (-Z): drawing back the right arm turns the front to the left.
-        return -side.sign * turn * settle
+        // + twists the front toward the left (-Z), which brings the right shoulder forward: drawing back the right
+        // arm turns the front to the right (the right shoulder back), and the throw turns it round to the left.
+        return side.sign * turn * settle
     }
 
     /// Seconds a throw takes from the release on (the follow-through and settling back).
