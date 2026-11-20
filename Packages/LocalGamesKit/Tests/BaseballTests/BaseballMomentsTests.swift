@@ -534,8 +534,8 @@ final class BaseballMomentsTests: XCTestCase {
 
     /// What the now-batting card at `place` would cover while a pitch is aimed, on a phone in `shot`, on both phone
     /// shapes (empty: nothing). Batting shot: the top row, the batter's pad and its label, the call slot and the
-    /// Swing disc, and the pitcher, the ball in the hand and the top of the zone below it. Pitching shot (the
-    /// pitcher's own, with their controls live): the top row, the chips, the pad and gauge, and every piece on
+    /// Swing disc, and the pitcher, the ball in the hand and the top of the zone below it. The pitcher's view (the
+    /// mound shot, and the raised pitching shot it replaced; their controls live): the top row, the chips, the pad and gauge, and every piece on
     /// screen (the pitcher, the ball, the zone, the batter, the catcher, the infielders and runners on every base).
     static func aimingProblems(place: L.Place, shot: F.ShotKind) -> [String] {
         var problems: [String] = []
@@ -559,7 +559,7 @@ final class BaseballMomentsTests: XCTestCase {
             switch shot {
             case .batting:
                 rects += layout.battingHUD.map { ($0.rect.insetBy(dx: -2, dy: -2), $0.name) }
-            case .pitching:
+            case .pitching, .moundSide:
                 rects += [(screen.chips, "pitch chips"), (screen.pad, "pad")]
                 for (x, y) in [(-edge, -edge), (edge, -edge)] { points.append(([x, F.zoneY + y, 0], "zone bottom")) }
                 var feet: [(SIMD3<Float>, Float, String)] = [(pitcher, F.figureHeight, "pitcher"),
@@ -571,7 +571,7 @@ final class BaseballMomentsTests: XCTestCase {
                     feet.append((spot, F.figureHeight, "runner on \(base)"))
                 }
                 for (spot, height, what) in feet {
-                    if let box = silhouette(F.pitching, feet: spot, height: height, on: size) { pieces.append((box, what)) }
+                    if let box = silhouette(shot.shot, feet: spot, height: height, on: size) { pieces.append((box, what)) }
                 }
             default:
                 problems.append("\(on): no card is drawn over this shot while aiming")
@@ -600,12 +600,14 @@ final class BaseballMomentsTests: XCTestCase {
     /// The now-batting card covers nothing anyone is aiming with or at: one row in the top band on every phone in
     /// the batting shot (under the top row; the pitcher, the ball in the hand and the zone below it; the pad, the
     /// call slot and the Swing disc beside it), and on the pitcher's own phone a small stacked card in the
-    /// top-left corner of the pitching shot, clear of their chips and pad and of every piece on the infield. (A
+    /// top-left corner of the pitcher's view from behind the mound (and of the raised pitching shot before it),
+    /// clear of their chips and pad and of every piece on the infield. (A
     /// high Simmer floats up into the band in flight, but the card is long gone by then: it ends when the pitch
     /// view arrives, at the start of the 0.8 s wind-up.) The band would cover the infield in the pitching shot,
     /// which is why the pitcher's card goes in the corner.
     func testNowBattingCardIsClearOfThePitchAndTheControls() throws {
         XCTAssertEqual(Self.aimingProblems(place: .band, shot: .batting), [])
+        XCTAssertEqual(Self.aimingProblems(place: .pitcherCorner, shot: .moundSide), [])
         XCTAssertEqual(Self.aimingProblems(place: .pitcherCorner, shot: .pitching), [])
         XCTAssertFalse(Self.aimingProblems(place: .band, shot: .pitching).isEmpty, "the band over the infield")
         for screen in Self.screens {
@@ -622,7 +624,7 @@ final class BaseballMomentsTests: XCTestCase {
             let client = BaseballClient(me: id)
             client.receive(view, at: 0)
             let shot = F.shotKind(for: client, at: 0.1)
-            XCTAssertEqual(shot, L.nowBattingPlace(view, me: id) == .pitcherCorner ? .pitching : .batting)
+            XCTAssertEqual(shot, L.nowBattingPlace(view, me: id) == .pitcherCorner ? .moundSide : .batting)
         }
     }
 

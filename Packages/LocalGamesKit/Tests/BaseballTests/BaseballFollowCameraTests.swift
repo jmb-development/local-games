@@ -161,8 +161,10 @@ final class BaseballFollowCameraTests: XCTestCase {
         var fielder: Vec2?
     }
 
-    /// Plays `play` on the phone of `me` (the fielder taps when the play has them tap), from the batting shot,
-    /// returning every frame from the first view until a little after the play ends.
+    /// Plays `play` on the phone of `me` (the fielder taps when the play has them tap), from the shot its first
+    /// view (at contact) wants: the plate-side shot the pitch was watched in, or on the pitcher's phone the raised
+    /// pitching shot their camera cuts round to at contact; returning every frame from the first view until a
+    /// little after the play ends.
     static func watch(_ play: HostPlay, as me: PlayerID, still: Bool = false) -> [Frame] {
         let client = BaseballClient(me: me)
         var pending = play.views
@@ -337,6 +339,12 @@ final class BaseballFollowCameraTests: XCTestCase {
     ///   catch's fielder (`chases`, a tag-up's too) stands at least as tall as in the chase shot (`chase(at:)`,
     ///   still the Reduce Motion shot, about 30 pt), and any other chance's at least as tall as in the field
     ///   shot: the camera may ease out of a catch only once its window has closed;
+    /// - on the drawn clock, until the call on the catch is drawn (the host's call arriving, or my own good tap on
+    ///   my own phone) and `calledHold` after, the fielder stays as tall too, however late the call: a late call
+    ///   holds the camera on the catch as it holds the drawn ball at the glove (`SpoonBallFraming.catchPullTime`).
+    ///   Except a deep fly the camera sees a tag-up throw coming from (a runner on third): its pull out to the
+    ///   bases runs on the play clock from the glove, because the pick opens on the host's clock (`chaseHold`
+    ///   after the glove, `Baseball.throwOpens`) whenever the call arrives, and the bases must be on screen then;
     /// - at a deep catch the fielder is no more than `pieceGrowth` times as tall as in the chase shot: the field
     ///   grows, not the pieces;
     /// - the ball at the glove reads at least as big as in the field shot;
@@ -346,7 +354,7 @@ final class BaseballFollowCameraTests: XCTestCase {
     func testTheCatchShowsTheFieldAroundIt() throws {
         let size = Self.screens[0]
         var deep: [Float] = [], tagUps: [Float] = [], other: [Float] = [], across: [Float] = []
-        var balls: Float = .infinity, leastTall: Float = .infinity, leastShare: Float = .infinity
+        var balls: Float = .infinity, leastTall: Float = .infinity, leastShare: Float = .infinity, leastDrawn: Float = .infinity
         func tall(_ shot: F.Shot, _ at: Vec2) throws -> Float {
             let feet = try XCTUnwrap(shot.project(F.world(at, height: 0), width: size.x, height: size.y))
             let head = try XCTUnwrap(shot.project(F.world(at, height: F.figureHeight), width: size.x, height: size.y))
@@ -358,11 +366,22 @@ final class BaseballFollowCameraTests: XCTestCase {
             let reference = try tall(chased ? F.chase(at: chance.point) : F.field, chance.point)
             let at = "\(play.name) lag \(play.lag) \(me == play.fielder ? "fielder" : "watcher")"
             // Through the window: the fielder where they are drawn, against the reference shot at the glove spot.
+            // By the play clock, which the tap window runs on.
             for g in watched where g.playTime >= chance.time - chance.window && g.playTime <= chance.time + chance.window {
                 let now = try tall(g.shot, g.fielder ?? chance.point)
                 leastTall = min(leastTall, now)
                 leastShare = min(leastShare, now / reference)
                 XCTAssertGreaterThanOrEqual(now, reference, "\(at): the fielder at \(g.playTime - chance.time) s from the glove")
+            }
+            // On the drawn clock, until the call is drawn and a moment after (a predicted tag-up excepted).
+            let tagUpComing = chased && play.views[0].view.bases & 4 != 0 && chance.point.length > F.tagUpReach
+            let arrived = play.views.first { $0.view.hit != nil || $0.view.throwChoice != nil }?.at ?? .infinity
+            let mine = me == play.fielder && (play.tap == .onTime || play.tap == .lateCatch) ? play.tapAt : .infinity
+            let drawn = min(arrived, mine) + Self.calledHold
+            for g in watched where !tagUpComing && g.motionTime >= chance.time - chance.window && g.playTime <= drawn {
+                let now = try tall(g.shot, g.fielder ?? chance.point)
+                leastDrawn = min(leastDrawn, now / reference)
+                XCTAssertGreaterThanOrEqual(now, reference, "\(at): the fielder \(g.playTime - min(arrived, mine)) s after the call")
             }
             let new = try tall(f.shot, chance.point)
             let ratio = new / reference
@@ -395,7 +414,11 @@ final class BaseballFollowCameraTests: XCTestCase {
                      other.min() ?? 0, other.max() ?? 0, median(other), leastTall, leastShare,
                      across.min() ?? 0, across.max() ?? 0, median(across)))
         print("Ball at the glove on the SE: at least \(balls) pt across")
+        print("Fielder until the call is drawn on the SE: at least \(leastDrawn) of its reference shot")
     }
+
+    /// How long after the call on a catch is drawn the fielder must still read at least the reference size.
+    static let calledHold = 0.15
 
     /// The most a fielder at a catch may grow over the shot it replaced (the chase shot for a deep catch, the
     /// field shot otherwise): the field reads bigger, the pieces stay about the size the game was built for.
@@ -405,10 +428,10 @@ final class BaseballFollowCameraTests: XCTestCase {
     static let fieldAcross: Float = 75
 
     /// Every moving shot keeps the tabletop grammar: 35 to 55 degrees down, a field of view of 38 to 45 (once it
-    /// has eased out of the batting shot, which is exempt).
+    /// has eased out of the shot the pitch was watched in, which is exempt).
     func testTheMovingCameraKeepsTheTabletopGrammar() {
         Self.everyWatch { play, _, watched in
-            for f in watched where f.aim.kind != .batting && f.aim.kind != .pitching
+            for f in watched where ![.batting, .pitching, .plateSide, .moundSide].contains(f.aim.kind)
                 && f.playTime >= F.leaveSeconds {
                 XCTAssertGreaterThanOrEqual(f.aim.shot.elevation, 34.99, "\(play.name) at \(f.now)")
                 XCTAssertLessThanOrEqual(f.aim.shot.elevation, 55)
@@ -495,6 +518,88 @@ final class BaseballFollowCameraTests: XCTestCase {
             }
         }
         print("Picture per frame on the SE: slide up to \(slides) pt, zoom up to \(zooms), slide change up to \(slideKicks), zoom change up to \(zoomKicks), \(turns) turns back")
+    }
+
+    /// The clock the camera eases away from a catch on (`catchPullTime`): the play clock up to the glove, held there
+    /// until the later of the window closing and the call coming in, and only ever running forward, the call's
+    /// arrival included. On the phone that tapped, never more than `lateCallWait` after the window (a lost call);
+    /// on every other phone however late the call is, so a call landing long after the window still eases out
+    /// from the start rather than part way through.
+    func testALateCallHoldsTheCameraOnTheCatch() throws {
+        let chance = try XCTUnwrap(Self.plays[0]?.lazy.compactMap(\.chance).first)
+        let window = B.catchWindow(chance, route: [])
+        let close = chance.time + window
+        func pull(_ t: Double, _ called: Double?, tapped: Bool) -> Double {
+            F.catchPullTime(t, chance: chance, window: window, calledAt: called, tapped: tapped)
+        }
+        for tapped in [true, false] {
+            XCTAssertEqual(pull(chance.time - 0.2, nil, tapped: tapped), chance.time - 0.2, "the play clock up to the glove")
+            XCTAssertEqual(pull(close - 0.01, chance.time, tapped: tapped), chance.time, "an early call: held to the close")
+            XCTAssertEqual(pull(close + 0.1, chance.time, tapped: tapped), chance.time + 0.1, accuracy: 1e-9)
+            let late = close + 0.3
+            XCTAssertEqual(pull(late - 0.01, nil, tapped: tapped), chance.time, "a late call: held until it comes")
+            XCTAssertEqual(pull(late + 0.1, late, tapped: tapped), chance.time + 0.1, accuracy: 1e-9)
+        }
+        let lost = close + F.lateCallWait
+        XCTAssertEqual(pull(lost + 0.1, nil, tapped: true), chance.time + 0.1, accuracy: 1e-9, "tapped: no longer than the cap")
+        XCTAssertEqual(pull(lost + 0.1, lost + 1, tapped: true), chance.time + 0.1, accuracy: 1e-9)
+        // Everyone else: a call 1.3 s after the window (well past the cap) holds until it lands, then eases from 0.
+        let veryLate = close + 1.3
+        XCTAssertEqual(pull(veryLate - 0.01, nil, tapped: false), chance.time, "held, uncapped")
+        XCTAssertEqual(pull(veryLate, veryLate, tapped: false), chance.time, "eases out from the start")
+        XCTAssertEqual(pull(veryLate + 0.1, veryLate, tapped: false), chance.time + 0.1, accuracy: 1e-9)
+        for tapped in [true, false] {
+            for arrival in [chance.time, close + 0.3, lost + 1, veryLate] {
+                var last = -Double.infinity
+                for k in 0...300 {
+                    let t = chance.time - 0.5 + Double(k) / 100
+                    let now = pull(t, t >= arrival ? arrival : nil, tapped: tapped)
+                    XCTAssertGreaterThanOrEqual(now, last - 1e-9, "only forward at \(t), the call at \(arrival)")
+                    last = now
+                }
+            }
+        }
+    }
+
+    /// On the phone that made the catch, the window the camera holds to is the one the tap was judged by
+    /// (`BaseballClient.myCatchWindow`), not one worked out again from the host's route when the settled play lands
+    /// (which can judge a lay-out differently). Replaying every tapped play at every lag on the fielder's phone,
+    /// the window never changes once tapped, and the pull clock (`Play.pullTime`) never runs backward, the settled
+    /// play's arrival (where the drawn route switches to the host's) included.
+    func testThePullClockOnlyRunsForwardOnTheCatchersPhone() throws {
+        var checked = 0
+        for lag in Self.lags {
+            for play in Self.plays[lag] ?? [] where play.tapped {
+                let client = BaseballClient(me: play.fielder)
+                var pending = play.views
+                var tapped = false
+                var window: Double?
+                var last = -Double.infinity
+                var now = 0.0
+                while now <= max(play.hit.duration, play.settledAt) + 0.3 {
+                    while let next = pending.first, next.at <= now + 1e-9 {
+                        client.receive(next.view, at: next.at)
+                        pending.removeFirst()
+                    }
+                    if !tapped, client.playTime(at: now) >= play.tapAt - 1e-9 {
+                        _ = client.field(at: now)
+                        tapped = true
+                        window = client.myCatchWindow
+                    }
+                    if let view = client.view, view.phase == .play {
+                        if tapped {
+                            XCTAssertEqual(client.myCatchWindow, window, "\(play.name) lag \(lag): the window kept")
+                        }
+                        let pull = F.Play(client: client, view: view, at: now).pullTime
+                        XCTAssertGreaterThanOrEqual(pull, last - 1e-9, "\(play.name) lag \(lag): earlier at \(now)")
+                        last = pull
+                    }
+                    now += Self.dt
+                }
+                if window != nil { checked += 1 }
+            }
+        }
+        XCTAssertGreaterThan(checked, 300)
     }
 
     /// The camera never goes back in to a catch once it has started out of it: on every fielded play from a
