@@ -567,6 +567,39 @@ final class BaseballRunningRulesTests: XCTestCase {
                       "the sides switch")
     }
 
+    // MARK: Raced double plays follow the double-play rule
+
+    /// Real flight: a raced grounder with a runner on first and nobody out, thrown to second. The relay on to first
+    /// gets the batter exactly when the double-play rule turns two (`turnsTwo`: fed from where it was fielded,
+    /// turned, thrown across), over fielding spots and times on both sides of the line.
+    func testARacedDoublePlayTurnsTwoExactlyWhenTheRuleDoes() {
+        var two = 0, one = 0
+        for fieldTime in stride(from: 0.4, through: 2.2, by: 0.05) {
+            for distance in stride(from: 18.0, through: 42.0, by: 4.0) {
+                for degrees in stride(from: -40.0, through: 40.0, by: 10.0) {
+                    let point = B.polar(distance, degrees)
+                    var run = B.RunPlay(by: nil, bases: 0b001, outs: 0, hold: nil,
+                                        plan: B.contactPlan(bases: 0b001, hold: false), planAt: nil)
+                    var dp = record(.doublePlay, runners: [0, 0, -1, -1], fieldTime: fieldTime)
+                    dp.fieldX = point.x
+                    dp.fieldY = point.y
+                    run.setPlan(dp, caught: false)
+                    run.planAt = fieldTime
+                    run.calls = []
+                    let clock = B.RunClock(release: fieldTime + B.throwRelease)
+                    let outcome = B.race(run, clock: clock, from: point, to: 2, outs: 0, realFlight: true)
+                    guard outcome.ends[1] == 0 else { continue }
+                    let turns = B.turnsTwo(fieldTime: fieldTime, from: point, realFlight: true)
+                    XCTAssertEqual(outcome.ends[0] == 0, turns, "fielded at \(point) at \(fieldTime)")
+                    XCTAssertEqual(outcome.relay, turns)
+                    if turns { two += 1 } else { one += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(two, 50, "some turn two")
+        XCTAssertGreaterThan(one, 50, "some don't")
+    }
+
     // MARK: An early-tapped catch is the catch
 
     /// Taps the catch `early` seconds before the ball reaches the glove (inside the window): the host takes it there

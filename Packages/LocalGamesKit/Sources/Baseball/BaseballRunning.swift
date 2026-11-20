@@ -647,7 +647,7 @@ extension Baseball {
     /// isn't over, the ball goes on to first for the batter (`relayPivot`, the same race). Everyone else reaches
     /// their base. A batter caught out is out.
     public static func race(_ run: RunPlay, clock: RunClock, from: Vec2?, to base: Int?, outs: Int,
-                            at time: Double = 0) -> RaceOutcome {
+                            at time: Double = 0, realFlight: Bool = false) -> RaceOutcome {
         var sim = RunSim(run)
         let lock = clock.release ?? time
         sim.walk(calls: run.calls ?? [], clock: clock, to: lock)
@@ -676,8 +676,10 @@ extension Baseball {
                 made += 1
                 if base == 2, outs + made < outsPerHalf, let batter = sim.runners.first(where: { $0.spot.start == 0 }),
                    !batter.spot.out, batter.spot.target == 1, batter.spot.moving, !run.isSafe(batter.spot) {
-                    let relayAt = ballAt + relayPivot + throwFlight(from: basePosition(2), to: 1)
-                    if arrive[0] > relayAt + runnerTie {
+                    // With real flight the double-play rule's own turn (`turnMargin`): no tie to the runner, so
+                    // the race and `turnsTwo` agree on every ball.
+                    let relayAt = relayArrival(from: from, thrown: lock, realFlight: realFlight)
+                    if arrive[0] > relayAt + (realFlight ? 0 : runnerTie) {
                         ends[0] = 0
                         outAt[0] = relayAt
                         relay = true
@@ -715,13 +717,26 @@ extension Baseball {
         return bases.filter { (1...4).contains($0) }.sorted()
     }
 
+    /// When a double play's relay reaches first (race clock): the ball thrown at `thrown` from `from` to second,
+    /// turned there and thrown across. With real flight it is the double-play rule's relay (`turnMargin`: the feed,
+    /// `doublePlayTurn`, the throw across), so a raced double play turns two exactly when `turnsTwo` says; with the
+    /// rules table, the quick pivot (`relayPivot`).
+    static func relayArrival(from: Vec2, thrown: Double, realFlight: Bool) -> Double {
+        if realFlight {
+            return thrown + (basePosition(2) - from).length / throwSpeed + doublePlayTurn
+                + (basePosition(1) - basePosition(2)).length / throwSpeed
+        }
+        return thrown + throwFlight(from: from, to: 2) + relayPivot + throwFlight(from: basePosition(2), to: 1)
+    }
+
     /// The best of `targets` to throw to, by `throwValue` of the race (outs first, then runs, then bases), the
     /// lead runner's base on a tie.
-    public static func bestRaceThrow(_ run: RunPlay, clock: RunClock, from: Vec2, targets: [Int], outs: Int) -> Int {
+    public static func bestRaceThrow(_ run: RunPlay, clock: RunClock, from: Vec2, targets: [Int], outs: Int,
+                                     realFlight: Bool = false) -> Int {
         var best = targets.last ?? 1
         var top = -Double.infinity
         for base in targets.sorted(by: >) {
-            let v = throwValue(race(run, clock: clock, from: from, to: base, outs: outs).ends)
+            let v = throwValue(race(run, clock: clock, from: from, to: base, outs: outs, realFlight: realFlight).ends)
             if v > top + 1e-9 {
                 best = base
                 top = v
@@ -895,7 +910,8 @@ extension Baseball {
         let more = heading.filter { !choice.targets.contains($0) }
         if !more.isEmpty { choice.targets = (choice.targets + more).sorted() }
         if run.raced, !heading.isEmpty, let chance = state.chance {
-            choice.auto = bestRaceThrow(run, clock: clock, from: chance.point, targets: heading, outs: state.outs)
+            choice.auto = bestRaceThrow(run, clock: clock, from: chance.point, targets: heading, outs: state.outs,
+                                        realFlight: chance.flight != nil)
         }
         if choice != state.throwChoice { state.throwChoice = choice }
         return []
@@ -946,7 +962,8 @@ extension Baseball {
         let clock = RunClock(release: chance.time + throwRelease)
         let targets = racedTargets(run, clock: clock)
         guard !targets.isEmpty else { return settleRaced(&state) }
-        let auto = bestRaceThrow(run, clock: clock, from: chance.point, targets: targets, outs: state.outs)
+        let auto = bestRaceThrow(run, clock: clock, from: chance.point, targets: targets, outs: state.outs,
+                                 realFlight: chance.flight != nil)
         let choice = ThrowChoice(targets: targets, auto: auto, opens: throwOpens(chance, caughtAt: phaseElapsed(state)),
                                  window: throwWindow, thrower: thrower, lag: lag)
         state.throwChoice = choice
@@ -1011,7 +1028,8 @@ extension Baseball {
         let release = chance.time + throwRelease
         let thrown = round(max(time, choice.opens + pickupSeconds, release), 2)
         let clock = RunClock(release: release, thrown: thrown)
-        let outcome = race(run, clock: clock, from: chance.point, to: base, outs: state.outs)
+        let outcome = race(run, clock: clock, from: chance.point, to: base, outs: state.outs,
+                           realFlight: chance.flight != nil)
         var hit = record
         let batterTarget = runTrace(run, clock: clock, at: release).first { $0.start == 0 }?.target ?? 1
         hit.kind = racedKind(record, ends: outcome.ends, batterTarget: batterTarget)
@@ -1099,7 +1117,7 @@ extension Baseball {
             let arrive = thrown + throwFlight(from: chance.point, to: base)
             for start in 0...3 where hit.runners.indices.contains(start) && hit.runners[start] == 0 {
                 outAt[start] = start == 0 && hit.relaysToFirst
-                    ? arrive + relayPivot + throwFlight(from: basePosition(2), to: 1) : arrive
+                    ? relayArrival(from: chance.point, thrown: thrown, realFlight: chance.flight != nil) : arrive
             }
         }
         var spots = runTrace(run, clock: clock, at: clock.race(time))
