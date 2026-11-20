@@ -209,7 +209,7 @@ public enum SpoonBallPitchPath {
     // MARK: Into the mitt
 
     /// How far either side of the plate's middle the crouching catcher's mitt reaches (world units, its middle).
-    public static let catcherReach: Float = 4.6
+    public static let catcherReach: Float = 6.2
 
     /// Where the pitch is heading as it crosses: the plate crossing (before any floor), its velocity there, the
     /// seconds it takes on at that speed to reach the mitt's depth, and the side-to-side spot it reaches there.

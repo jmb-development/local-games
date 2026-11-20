@@ -354,6 +354,16 @@ final class BaseballPitchFlightTests: XCTestCase {
         }
     }
 
+    /// Every pitch thrown into the zone (any kind, any grade but wild) ends in the catcher's pocket, never beside the
+    /// glove: the catcher reaches as far as any of them is heading.
+    func testEveryStrikeEndsInTheGlove() {
+        for pitch in pitches where abs(pitch.x) <= 1.1 && abs(pitch.y) <= 1.1 && pitch.grade != .wild {
+            let rest = Path.drawn(pitch, at: pitch.plateTime + Path.catchSeconds(pitch) + 0.2)
+            XCTAssertLessThanOrEqual(abs(rest.x), Path.catcherReach,
+                                     "\(pitch.kind) \(pitch.x),\(pitch.y) \(pitch.grade?.title ?? "-") lands beside the glove")
+        }
+    }
+
     /// Wherever the mitt goes it stays under the zone in the batting shot: it never covers a strike.
     func testTheMittNeverCoversTheZone() throws {
         for size in [SIMD2<Float>(667, 375), SIMD2<Float>(852, 393)] {
