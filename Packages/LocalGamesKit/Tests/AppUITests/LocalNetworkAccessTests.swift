@@ -50,6 +50,25 @@ final class LocalNetworkAccessTests: XCTestCase {
         XCTAssertFalse(LocalNetworkAccess.shouldRestartDiscovery(from: .unknown, to: .denied, hasDiscoveryError: true))
     }
 
+    /// The advertiser fails after access already works: the verdict won't change, so nothing else would restart
+    /// discovery. The first error restarts it; one that comes straight back counts as a denial instead of looping.
+    func testADiscoveryErrorAfterAccessWorksRestartsDiscoveryOnce() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        var access = LocalNetworkAccess()
+        access.receive(.found, at: t0)
+        XCTAssertEqual(access.verdict, .allowed)
+        XCTAssertEqual(LocalNetworkAccess.response(toDiscoveryErrorWith: access.verdict, alreadyRestarted: false),
+                       .restartDiscovery)
+        XCTAssertFalse(LocalNetworkAccess.shouldRestartDiscovery(from: .allowed, to: .allowed, hasDiscoveryError: true),
+                       "the verdict path alone never would")
+        XCTAssertEqual(LocalNetworkAccess.response(toDiscoveryErrorWith: .allowed, alreadyRestarted: true),
+                       .countAsDenial, "it failed again right after the restart")
+        XCTAssertEqual(LocalNetworkAccess.response(toDiscoveryErrorWith: .unknown, alreadyRestarted: false),
+                       .countAsDenial, "before access is known it may be the prompt")
+        XCTAssertEqual(LocalNetworkAccess.response(toDiscoveryErrorWith: .denied, alreadyRestarted: false),
+                       .countAsDenial)
+    }
+
     func testQuietCardOnlyAfterTheDelay() {
         XCTAssertEqual(LocalNetworkHelp.card(isDenied: false, quietLongEnough: false), .none)
         XCTAssertEqual(LocalNetworkHelp.card(isDenied: false, quietLongEnough: true), .quiet)

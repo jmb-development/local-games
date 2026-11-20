@@ -208,7 +208,8 @@ struct LocalNetworkDeniedScreen: View {
 /// the app becoming active or not (the permission prompt makes it inactive; coming back from Settings rechecks),
 /// and passes on MultipeerConnectivity failing to start (`discoveryError`). Closed by hand, it stays closed until
 /// access works again (the inline `LocalNetworkDeniedCard` still shows meanwhile). Once access works after a denial
-/// or a discovery error, `onAllowed` restarts the radio's discovery, which also clears the old error.
+/// or a discovery error, `onAllowed` restarts the radio's discovery, which also clears the old error; a discovery
+/// error while access already works restarts it too, once (`LocalNetworkAccess.response(toDiscoveryErrorWith:...)`).
 private struct LocalNetworkDeniedScreenModifier: ViewModifier {
     let probe: LocalNetworkProbe
     let isEnabled: Bool
@@ -216,6 +217,7 @@ private struct LocalNetworkDeniedScreenModifier: ViewModifier {
     let onAllowed: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var closed = false
+    @State private var restartedForError = false
 
     func body(content: Content) -> some View {
         content
@@ -223,9 +225,18 @@ private struct LocalNetworkDeniedScreenModifier: ViewModifier {
                 if phase == .active { probe.appBecameActive() } else { probe.appResignedActive() }
             }
             .onChange(of: discoveryError, initial: true) { _, error in
-                if error != nil { probe.discoveryDidNotStart() }
+                guard error != nil else { return }
+                switch LocalNetworkAccess.response(toDiscoveryErrorWith: probe.access.verdict,
+                                                   alreadyRestarted: restartedForError) {
+                case .restartDiscovery:
+                    restartedForError = true
+                    onAllowed()
+                case .countAsDenial:
+                    probe.discoveryDidNotStart()
+                }
             }
             .onChange(of: probe.access.verdict) { old, new in
+                restartedForError = false
                 if LocalNetworkAccess.shouldRestartDiscovery(from: old, to: new,
                                                              hasDiscoveryError: discoveryError != nil) {
                     onAllowed()

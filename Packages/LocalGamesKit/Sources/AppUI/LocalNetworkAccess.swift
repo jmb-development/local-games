@@ -199,6 +199,22 @@ public struct LocalNetworkAccess: Equatable, Sendable {
         new == .allowed && old != .allowed && (old == .denied || hasDiscoveryError)
     }
 
+    /// What to do when MultipeerConnectivity's advertiser or browser reports it did not start.
+    public enum DiscoveryErrorResponse: Equatable, Sendable {
+        /// Access already works, so the radio hit a passing snag: start discovery over (which clears the error).
+        case restartDiscovery
+        /// Count it as a sign of denial (`Signal.discoveryDidNotStart`).
+        case countAsDenial
+    }
+
+    /// The response to a discovery error arriving while the verdict is `verdict`. Once access is allowed nothing
+    /// else would restart discovery (the verdict doesn't change), so the first error restarts it; one that comes
+    /// back before the verdict changes (`alreadyRestarted`) counts as a denial, so a radio that keeps failing
+    /// doesn't restart forever.
+    public static func response(toDiscoveryErrorWith verdict: Verdict, alreadyRestarted: Bool) -> DiscoveryErrorResponse {
+        verdict == .allowed && !alreadyRestarted ? .restartDiscovery : .countAsDenial
+    }
+
     /// When to call `update(at:)` next so a pending denial or a pending `ready` is confirmed on time; `nil` when
     /// nothing is pending.
     public var nextCheck: Date? {
