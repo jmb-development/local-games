@@ -107,7 +107,7 @@ final class PerkComboTests: XCTestCase {
         }
         XCTAssertTrue(plain.fighters[0].body.grounded)
         XCTAssertFalse(s.fighters[0].body.grounded, "still up after 1.5 s")
-        XCTAssertGreaterThanOrEqual(flicks, 3)
+        XCTAssertGreaterThanOrEqual(flicks, Int(1.5 / T.fireInterval), "flicking at the plain rate the whole time")
         XCTAssertLessThan(lowest, 200, "never sank more than 80 u")
     }
 
