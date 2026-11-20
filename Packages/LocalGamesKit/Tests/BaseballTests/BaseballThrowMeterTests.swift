@@ -183,9 +183,9 @@ final class BaseballThrowMeterTests: XCTestCase {
         XCTAssertGreaterThan(wides, 0, "a wide throw is marked on the record")
     }
 
-    /// With the meter off (`Baseball.throwMeter`, as shipped) the host never judges a release: a throw that carries
-    /// one (a phone built with the meter on, say) is exactly the throw without it, with no roll. A release that
-    /// makes no sense is still turned away.
+    /// With the meter off (`Baseball.throwMeter`, as shipped) the host ignores a release entirely: a throw that
+    /// carries one (a phone built with the meter on, say), even one that makes no sense, or marked late, is exactly
+    /// the throw without it, with no roll. With the meter on a release that makes no sense is turned away.
     func testWithTheMeterOffAReleaseChangesNothing() throws {
         XCTAssertFalse(B.throwMeter)
         for chase in [true, false] {
@@ -199,7 +199,7 @@ final class BaseballThrowMeterTests: XCTestCase {
                 return (try XCTUnwrap(sim.state.hit), sim.state)
             }
             let (plain, plainState) = try settle(nil)
-            for release in [0.0, 0.3, 0.8, 1.0] {
+            for release in [0.0, 0.3, 0.8, 1.0, -0.1, 1.2, .nan, .infinity] {
                 let (hit, state) = try settle(release)
                 XCTAssertEqual(hit, plain, "release \(release), steering \(chase)")
                 XCTAssertEqual(state.rng, plainState.rng, "no roll")
@@ -207,11 +207,20 @@ final class BaseballThrowMeterTests: XCTestCase {
             }
             var sim = t.sim
             while B.phaseElapsed(sim.state) < at { try sim.tick(B.dt) }
+            var late = B.ThrowAttempt(pitch: sim.state.pitchNumber, base: 2, time: at, release: 0.1)
+            late.late = true
+            try sim.send(.throwTo(late), as: t.thrower)
+            XCTAssertEqual(try XCTUnwrap(sim.state.hit), plain, "marked late: still ignored")
+            // With the meter on, the host checks the release.
+            var on = t.sim
+            while B.phaseElapsed(on.state) < at { try on.tick(B.dt) }
             for bad in [-0.1, 1.2, .nan, .infinity] {
-                XCTAssertThrowsError(try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: 2, time: at,
-                                                                          release: bad)), as: t.thrower))
+                let attempt = B.ThrowAttempt(pitch: on.state.pitchNumber, base: 2, time: at, release: bad)
+                XCTAssertThrowsError(try B.validateThrow(on.state, attempt, from: t.thrower, meter: true), "\(bad)")
+                XCTAssertNoThrow(try B.validateThrow(on.state, attempt, from: t.thrower, meter: false), "\(bad)")
             }
-            XCTAssertNotNil(sim.state.throwChoice, "nothing settled by a bad release")
+            XCTAssertNoThrow(try B.validateThrow(on.state, B.ThrowAttempt(pitch: on.state.pitchNumber, base: 2, time: at,
+                                                                          release: 0.5), from: t.thrower, meter: true))
         }
     }
 
@@ -243,8 +252,8 @@ final class BaseballThrowMeterTests: XCTestCase {
             XCTAssertFalse(meter.isHolding)
             XCTAssertNil(meter.release(client: t.phone, at: open + hold + 0.1))
         }
-        // A hold that began too late for the needle to reach the green before the pick closes is not judged: it
-        // throws as a plain throw (no release), however the needle stood.
+        // A hold that began too late for the needle to reach the green before the pick closes is sent marked late,
+        // with its needle: the host judges it slow, never wide, however its roll would have gone.
         for chase in [true, false] {
             let t = try spoonBallThrowing(chase: chase)
             let choice = try XCTUnwrap(t.sim.state.throwChoice)
@@ -252,29 +261,63 @@ final class BaseballThrowMeterTests: XCTestCase {
             let lastCall = choice.lastPick - B.throwMeterLastCall
             let latest = lastCall - SpoonBallThrowMeter.secondsToGreen
             XCTAssertGreaterThan(latest, t.live, "a hold from the start always can reach the green")
-            var inTime = SpoonBallThrowMeter()
-            XCTAssertTrue(inTime.press(base, client: t.phone, at: latest - 0.01))
-            XCTAssertTrue(inTime.reachesGreen)
+            do {
+                let early = try spoonBallThrowing(chase: chase)
+                var inTime = SpoonBallThrowMeter()
+                XCTAssertTrue(inTime.press(base, client: early.phone, at: latest - 0.01))
+                XCTAssertTrue(inTime.reachesGreen)
+                let sent = try XCTUnwrap(inTime.release(client: early.phone, at: latest + 0.1))
+                guard case let .throwTo(attempt) = sent else { return XCTFail("\(sent)") }
+                XCTAssertNil(attempt.late, "a hold that could reach the green is judged as usual")
+            }
             var late = SpoonBallThrowMeter()
             XCTAssertTrue(late.press(base, client: t.phone, at: latest + 0.05))
             XCTAssertFalse(late.reachesGreen)
             let action = try XCTUnwrap(late.releaseIfDue(client: t.phone, at: lastCall + 0.001))
             guard case let .throwTo(attempt) = action else { return XCTFail("\(action)") }
-            XCTAssertNil(attempt.release, "not judged: a plain throw")
+            let release = try XCTUnwrap(attempt.release)
+            XCTAssertLessThan(release, B.throwMeterGreen.lowerBound)
+            XCTAssertEqual(attempt.late, true)
             XCTAssertEqual(attempt.base, base)
+            XCTAssertTrue(B.isLateHold(release: release, time: attempt.time, choice: choice))
+            // The host (as with the meter on): slow every time, never wide, and no roll.
+            var start = t.sim
+            while B.phaseElapsed(start.state) < attempt.time { try start.tick(B.dt) }
+            var plainState = start.state
+            _ = B.resolveThrow(&plainState, to: base, at: attempt.time)
+            let plain = try XCTUnwrap(plainState.hit)
+            for k in 1...100 as ClosedRange<UInt64> {
+                var state = start.state
+                state.rng = GameRNG(seed: k)
+                let before = state.rng
+                _ = B.resolveThrow(&state, to: base, at: attempt.time, release: release, late: true)
+                let hit = try XCTUnwrap(state.hit)
+                XCTAssertNil(hit.wide, "never wide")
+                XCTAssertEqual(try XCTUnwrap(hit.throwAt), try XCTUnwrap(plain.throwAt) + B.slowThrowSeconds,
+                               accuracy: 0.011, "slow")
+                XCTAssertEqual(state.rng, before, "no roll")
+            }
+        }
+        // Marked late but not one (the needle in the green, or a hold that could have reached it): judged as usual.
+        do {
+            let t = try spoonBallThrowing(chase: false)
+            let choice = try XCTUnwrap(t.sim.state.throwChoice)
+            XCTAssertFalse(B.isLateHold(release: 0.8, time: choice.lastPick - 0.1, choice: choice), "in the green")
+            XCTAssertFalse(B.isLateHold(release: 0.2, time: choice.opens + 0.5, choice: choice), "early enough")
         }
         // A cancelled touch (the system took it) leaves no hold: the next touch-down starts afresh.
         do {
             let t = try spoonBallThrowing(chase: false)
             let choice = try XCTUnwrap(t.sim.state.throwChoice)
             let base = try XCTUnwrap(choice.targets.first)
+            let live = t.live
             var meter = SpoonBallThrowMeter()
-            XCTAssertTrue(meter.press(base, client: t.phone, at: t.live + 0.01))
+            XCTAssertTrue(meter.press(base, client: t.phone, at: live + 0.01))
             meter.cancel()
             XCTAssertFalse(meter.isHolding)
-            XCTAssertNil(meter.release(client: t.phone, at: t.live + 0.3), "nothing thrown for a cancelled touch")
+            XCTAssertNil(meter.release(client: t.phone, at: live + 0.3), "nothing thrown for a cancelled touch")
             XCTAssertNil(t.phone.myThrow)
-            XCTAssertTrue(meter.press(base, client: t.phone, at: t.live + 0.4), "a fresh touch holds again")
+            XCTAssertTrue(meter.press(base, client: t.phone, at: live + 0.4), "a fresh touch holds again")
         }
         // A thumb still down at the end of the pick: the meter lets go for it, in time.
         let t = try spoonBallThrowing(chase: true)
@@ -293,8 +336,8 @@ final class BaseballThrowMeterTests: XCTestCase {
 
     // MARK: The message
 
-    /// One optional field, `r`, only with the meter: without it the throw encodes exactly as before, and a throw
-    /// from an older phone (no `r`) decodes with no release.
+    /// Two optional fields, `r` and `lt`, only with the meter: without it the throw encodes exactly as before, and
+    /// a throw from an older phone (neither) decodes with no release.
     func testTheWireShape() throws {
         let plain = B.ThrowAttempt(pitch: 3, base: 2, time: 1.23456)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: GameCoding.encoder.encode(plain)) as? [String: Any])
@@ -308,6 +351,10 @@ final class BaseballThrowMeterTests: XCTestCase {
         XCTAssertNil(decoded.release)
         XCTAssertEqual(decoded, plain)
         XCTAssertEqual(try GameCoding.decoder.decode(B.ThrowAttempt.self, from: GameCoding.encoder.encode(metered)), metered)
+        let late = B.ThrowAttempt(pitch: 3, base: 2, time: 1.23456, release: 0.3, late: true)
+        let ljson = try XCTUnwrap(JSONSerialization.jsonObject(with: GameCoding.encoder.encode(late)) as? [String: Any])
+        XCTAssertEqual(Set(ljson.keys), ["n", "b", "t", "r", "lt"])
+        XCTAssertEqual(try GameCoding.decoder.decode(B.ThrowAttempt.self, from: GameCoding.encoder.encode(late)), late)
         XCTAssertEqual(B.info.wireVersion, 3)
         let action = B.Action.throwTo(metered)
         XCTAssertEqual(try GameCoding.decoder.decode(B.Action.self, from: GameCoding.encoder.encode(action)), action)

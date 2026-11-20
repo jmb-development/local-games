@@ -20,8 +20,14 @@ public struct ToastQueue: Equatable, Sendable {
 
     /// Toasts currently tracked, oldest first.
     public private(set) var toasts: [Toast] = []
-    /// When each tracked toast was first seen.
+    /// When each tracked toast was first seen (while `held`, the clock hasn't started: it starts when the hold ends).
     public private(set) var firstSeen: [Toast.ID: Date] = [:]
+    /// The game's slot is busy with its own banner (`sessionToastSlot(holding:)`, a home run): nothing shows and no
+    /// clock runs; the toasts wait, and each gets its full time once the hold ends.
+    public private(set) var held = false
+
+    /// The least height of a toast drawn in a game's slot: a full touch target (it dismisses on tap).
+    public static let slotToastHeight: CGFloat = 44
 
     /// Creates a queue with sensible defaults (3 visible, info 2.5 s, error 4 s).
     public init(maxVisible: Int = 3, infoDuration: TimeInterval = 2.5, errorDuration: TimeInterval = 4,
@@ -41,35 +47,46 @@ public struct ToastQueue: Equatable, Sendable {
     }
 
     /// Adopts the session's current list: new toasts start their clock at `now`, removed ones are forgotten.
-    public mutating func sync(_ current: [Toast], now: Date) {
+    /// `held`: the slot is busy (`held`); while it is, every clock restarts at `now`, so the toasts waiting get their
+    /// full time from the moment the hold ends.
+    public mutating func sync(_ current: [Toast], now: Date, held: Bool = false) {
         toasts = current
         let ids = Set(current.map(\.id))
         firstSeen = firstSeen.filter { ids.contains($0.key) }
         for t in current where firstSeen[t.id] == nil { firstSeen[t.id] = now }
+        if held || self.held {
+            for id in firstSeen.keys { firstSeen[id] = now }
+        }
+        self.held = held
     }
 
-    /// The toasts to draw, oldest first (only the newest `maxVisible`).
-    public var visible: [Toast] { Array(toasts.suffix(maxVisible)) }
+    /// The newest `maxVisible` toasts: the ones on screen unless the slot is held.
+    private var newest: [Toast] { Array(toasts.suffix(maxVisible)) }
+
+    /// The toasts to draw, oldest first (only the newest `maxVisible`; none while `held`).
+    public var visible: [Toast] { held ? [] : newest }
 
     /// When `toast` should be dismissed, if tracked. Toasts hidden behind newer ones expire on the same schedule.
     public func deadline(for toast: Toast) -> Date? {
         firstSeen[toast.id].map { $0.addingTimeInterval(duration(for: toast)) }
     }
 
-    /// IDs whose time is up at `now`. Toasts pushed out of `visible` by newer ones expire immediately.
+    /// IDs whose time is up at `now`. Toasts pushed out of the newest `maxVisible` by newer ones expire
+    /// immediately; while `held` nothing else does.
     public func expired(now: Date) -> [Toast.ID] {
-        let shown = Set(visible.map(\.id))
+        let shown = Set(newest.map(\.id))
         return toasts.filter { t in
             guard shown.contains(t.id) else { return true }
-            guard let d = deadline(for: t) else { return false }
+            guard !held, let d = deadline(for: t) else { return false }
             return d <= now
         }.map(\.id)
     }
 
-    /// The earliest moment something expires, or `nil` when nothing is tracked.
+    /// The earliest moment something expires, or `nil` when nothing is tracked (or, while `held`, nothing is due).
     public var nextDeadline: Date? {
-        let shown = Set(visible.map(\.id))
+        let shown = Set(newest.map(\.id))
         if toasts.contains(where: { !shown.contains($0.id) }) { return firstSeen.values.min() ?? Date.distantPast }
+        if held { return nil }
         return toasts.compactMap { deadline(for: $0) }.min()
     }
 }

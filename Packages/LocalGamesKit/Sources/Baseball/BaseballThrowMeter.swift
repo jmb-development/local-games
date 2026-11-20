@@ -66,6 +66,17 @@ extension Baseball {
         return roll < wideThrowChance * miss ? .wide : .slow
     }
 
+    /// Whether a release marked late (`ThrowAttempt.late`) is one: a needle still rising short of the green
+    /// (`release` under it) whose hold, at `time` (play clock), began too late to reach the green before the
+    /// phone's last call on `choice` (`throwMeterLastCall`). Anything else marked late is judged as usual.
+    static func isLateHold(release: Double, time: Double, choice: ThrowChoice) -> Bool {
+        guard release < throwMeterGreen.lowerBound else { return false }
+        let began = time - release * throwMeterSweep
+        return began + throwMeterGreen.lowerBound * throwMeterSweep > choice.lastPick - throwMeterLastCall - lateHoldSlack
+    }
+    /// Clock slack for `isLateHold` (the phone's play clock and the attempt's rounding).
+    static let lateHoldSlack = 0.05
+
     /// The same with the host's RNG, rolled only for a release outside the green.
     static func judgeThrow(release: Double, rng: inout GameRNG) -> ThrowStrength {
         guard throwMiss(release: release) > 0 else { return .strong }
@@ -109,7 +120,7 @@ public struct SpoonBallThrowMeter: Sendable, Equatable {
     public private(set) var base: Int?
     public private(set) var start: Double?
     /// The hold began in time for the needle to reach the green before the pick closes. A hold that began later is
-    /// never judged: it throws as a plain throw (no release), so a late thumb isn't punished for the clock.
+    /// sent marked late and judged slow but never wide, so a late thumb isn't gambled on for the clock.
     public private(set) var reachesGreen = true
 
     public init() {}
@@ -123,7 +134,9 @@ public struct SpoonBallThrowMeter: Sendable, Equatable {
     /// live now (the same checks as a tap: mine, open, past the pad's fresh-touch guard, not thrown yet, a play at
     /// that base).
     public mutating func press(_ base: Int, client: BaseballClient, at now: Double) -> Bool {
-        guard start == nil, client.showsThrowPad, client.canThrow(at: now),
+        guard start == nil, client.showsThrowPad else { return false }
+        client.notePadTouch(at: now)
+        guard client.canThrow(at: now),
               let choice = client.view?.throwChoice, choice.targets.contains(base) else { return false }
         self.base = base
         start = now
@@ -139,13 +152,13 @@ public struct SpoonBallThrowMeter: Sendable, Equatable {
     }
 
     /// The thumb let go: the throw, with where the needle was (nil if nothing was held or it is too late). A hold
-    /// that began too late to reach the green (`reachesGreen`) throws with no release: a plain throw.
+    /// that began too late to reach the green (`reachesGreen`) is marked late: the host judges it slow, never wide.
     public mutating func release(client: BaseballClient, at now: Double) -> Baseball.Action? {
         guard let base, let start else { return nil }
-        let judged = reachesGreen
+        let late = !reachesGreen
         cancel()
-        return client.throwTo(base: base, at: now, touchBegan: start,
-                              release: judged ? Baseball.throwNeedle(held: now - start) : nil)
+        return client.throwTo(base: base, at: now, touchBegan: start, release: Baseball.throwNeedle(held: now - start),
+                              late: late)
     }
 
     /// Lets go for a thumb still down as the pick is about to close on this phone (call every frame), and forgets a

@@ -170,9 +170,10 @@ final class BaseballThrowPadTests: XCTestCase {
 
     /// The pad takes only a fresh, deliberate touch, steering or not: one that came down at least
     /// `BaseballClient.throwAfterChoice` (0.3 s) after the pad came up (the throw choice reached the phone), and,
-    /// with steering (a catch can be a lift), at least `throwAfterCatch` after the catch. Inside that it waits, a
-    /// touch there throws nothing, and so does a touch that came down there and lifts once the pad is live (a tap
-    /// counts from when it came down, not when it lifted).
+    /// with steering (a catch can be a lift), at least `throwAfterCatch` after the catch (a backstop: it never ends
+    /// later than the pad's own guard). Inside that it waits, a touch there throws nothing, and so does a touch that
+    /// came down there and lifts once the pad is live (a tap counts from when it came down, not when it lifted).
+    /// The next tap counts once the pad is live and `padTouchGap` has passed since that touch.
     func testThePadTakesOnlyATouchThatCameDownAfterItCameUp() throws {
         XCTAssertEqual(BaseballClient.throwAfterChoice, 0.3)
         XCTAssertEqual(BaseballClient.throwAfterCatch, 0.25)
@@ -198,35 +199,56 @@ final class BaseballThrowPadTests: XCTestCase {
                 XCTAssertNil(t.phone.pressThrowPad(1, at: live + 0.1, touchBegan: live + 0.2), "not a touch to come")
                 let look = t.phone.throwPadLook(1, at: live + 0.01)
                 XCTAssertTrue(look == .live || look == .best, "\(look)")
-                XCTAssertNotNil(t.phone.pressThrowPad(1, at: live + 0.1, touchBegan: live + 0.01), "a fresh tap")
+                let after = max(choice.opens, try XCTUnwrap(t.phone.throwPadLive))
+                XCTAssertEqual(after, max(live, early + BaseballClient.padTouchGap), accuracy: 1e-9)
+                XCTAssertNotNil(t.phone.pressThrowPad(1, at: after + 0.1, touchBegan: after + 0.01), "a fresh tap")
             }
         }
     }
 
     /// The pad sits where the Catch disc was. A kid still mashing it as the ball arrives (a tap every 0.08 s, from
     /// before the catch until just short of the guard's end) throws nothing, steering or not: no tap that came down
-    /// before the pad had been up `throwAfterChoice` reaches any base. Only a touch after that throws.
+    /// before the pad had been up `throwAfterChoice` reaches any base. Nor does a kid who keeps mashing well past
+    /// the guard (8 taps a second, to 0.7 s past it): a tap counts only after a `padTouchGap` pause with no touch on
+    /// the pad. The first tap after such a pause throws.
     func testMashingTheCatchDiscDoesNotThrowAsThePadComesUp() throws {
+        XCTAssertEqual(BaseballClient.padTouchGap, 0.25)
         for chase in [true, false] {
             let t = try spoonBallThrowing(chase: chase)
+            let choice = try XCTUnwrap(t.sim.state.throwChoice)
             let shown = try XCTUnwrap(t.phone.throwChoiceAt)
+            /// Steering: the button throws as the thumb comes down; without it, as it lifts.
+            func tap(_ base: Int, down: Double) -> Baseball.Action? {
+                t.phone.pressThrowPad(base, at: chase ? down : down + 0.05, touchBegan: down)
+            }
             var down = t.chance.time - 0.4
             var taps = 0
             while down < shown + BaseballClient.throwAfterChoice - 1e-6 {
                 for base in [1, 4] {
-                    // Steering: the button throws as the thumb comes down; without it, as it lifts.
-                    let lifted = chase ? down : down + 0.05
-                    XCTAssertNil(t.phone.pressThrowPad(base, at: lifted, touchBegan: down),
-                                 "a mash at \(down) threw to \(base), steering \(chase)")
+                    XCTAssertNil(tap(base, down: down), "a mash at \(down) threw to \(base), steering \(chase)")
                     taps += 1
                 }
                 down += 0.08
             }
             XCTAssertGreaterThan(taps, 10)
-            XCTAssertNil(t.phone.myThrow, "nothing thrown")
-            // The first tap after the guard is a throw: picking still works.
-            let fresh = t.live + 0.01
-            XCTAssertNotNil(t.phone.pressThrowPad(1, at: chase ? fresh : fresh + 0.05, touchBegan: fresh))
+            // Still mashing, 8 a second, well past the guard: nothing.
+            let past = shown + BaseballClient.throwAfterChoice + 0.7
+            XCTAssertLessThan(past + 0.5, choice.lastPick, "the pick is still open after the pause")
+            var last = down
+            var pastGuard = 0
+            while down < past {
+                XCTAssertNil(tap(pastGuard % 2 == 0 ? 1 : 4, down: down), "a mash at \(down), steering \(chase)")
+                if down >= max(choice.opens, shown + BaseballClient.throwAfterChoice) { pastGuard += 1 }
+                last = down
+                down += 0.125
+            }
+            XCTAssertGreaterThanOrEqual(pastGuard, 5, "taps after the guard")
+            XCTAssertNil(t.phone.myThrow, "nothing thrown while mashing")
+            XCTAssertEqual(try XCTUnwrap(t.phone.throwPadLive), last + BaseballClient.padTouchGap, accuracy: 1e-9)
+            // Too short a pause is still mashing; a full one, then a tap, throws: picking still works.
+            XCTAssertNil(tap(1, down: last + BaseballClient.padTouchGap - 0.02), "a pause too short")
+            let after = last + BaseballClient.padTouchGap - 0.02 + BaseballClient.padTouchGap + 0.01
+            XCTAssertNotNil(tap(1, down: after), "the tap after a pause")
         }
     }
 

@@ -184,7 +184,7 @@ extension BaseballClient {
         guard showsThrowPad, let choice = view?.throwChoice else { return .idle }
         if let mine = myThrow { return mine.base == base ? .picked : .done }
         guard choice.targets.contains(base) else { return .idle }
-        guard canThrow(at: now) else { return playTime(at: now) > choice.lastPick ? .done : .waiting }
+        guard canThrow(at: now, checkMash: false) else { return playTime(at: now) > choice.lastPick ? .done : .waiting }
         return recommendedThrow == base ? .best : .live
     }
 
@@ -195,7 +195,10 @@ extension BaseballClient {
     /// middle of the green), nil without the meter.
     public func pressThrowPad(_ base: Int, at now: Double, touchBegan: Double? = nil,
                               release: Double? = nil) -> Baseball.Action? {
-        guard showsThrowPad, SpoonBallThrowPad.spot(of: base) != nil else { return nil }
+        guard showsThrowPad else { return nil }
+        let began = touchBegan ?? now
+        if began <= now { notePadTouch(at: began) }
+        guard SpoonBallThrowPad.spot(of: base) != nil else { return nil }
         return throwTo(base: base, at: now, touchBegan: touchBegan, release: release)
     }
 }
@@ -211,8 +214,10 @@ import AppUI
 /// a touch belongs to the button whose square it came down in (`Layout.base(atLocal:)`): the whole square, not
 /// just the circle. A touch counts only if it came down at least `BaseballClient.throwAfterChoice` after the pad
 /// came up (and, with steering, after the catch), so a thumb still mashing the Catch disc that was here never
-/// throws; and only where it came down, never by sliding onto a button. With steering on (`Baseball.chaseFielding`)
-/// a button throws as the thumb comes down; with it off it throws on lift, if the thumb is still on that button.
+/// throws, and nor does a thumb that keeps mashing once it is up (a touch counts only after a
+/// `BaseballClient.padTouchGap` pause); and only where it came down, never by sliding onto a button. With steering
+/// on (`Baseball.chaseFielding`) a button throws as the thumb comes down; with it off it throws on lift, if the
+/// thumb is still on that button.
 /// With the throw meter on (`Baseball.throwMeter`, `meter` given) the thumb holds instead: a needle runs round the
 /// button and letting go throws (`SpoonBallThrowMeter`). A touch the system cancels throws nothing and leaves no
 /// hold behind. Over the 3D view and its watcher markers (`ThrowMarkers`).
@@ -304,6 +309,8 @@ struct ThrowPad: View {
                 let now = clock.now()
                 let base = layout.base(atLocal: value.startLocation)
                 touch = PadTouch(base: base, began: now)
+                // Every touch-down on the pad counts for the mash check, on a button or not, live or not.
+                client.notePadTouch(at: now)
                 guard let base else { return }
                 switch mode {
                 case .touchDown: onThrow(base, now)

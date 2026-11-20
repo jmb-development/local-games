@@ -25,7 +25,7 @@ struct SessionContainerView: View {
                 .overlayPreferenceValue(ToastSlotPreferenceKey.self, alignment: .top) { slot in
                     GeometryReader { proxy in
                         ToastOverlay(session: session, players: model.rosterForStandings(lobby: session.lobby.players),
-                                     slot: slot.map { proxy[$0] })
+                                     slot: slot.map { proxy[$0.bounds] }, slotHeld: slot?.holding ?? false)
                     }
                 }
                 .overlay {

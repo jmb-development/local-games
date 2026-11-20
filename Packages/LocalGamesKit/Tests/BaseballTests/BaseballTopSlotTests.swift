@@ -3,7 +3,7 @@ import Foundation
 @testable import Baseball
 
 /// The top row's one slot (`SpoonBallTopSlot`, `SpoonBallLayout.topSlot`): the app's toasts, the turn strip and
-/// the home run banner all go in it, one at a time, the newest first, so nothing at the top of the screen draws
+/// the home run banner all go in it, one at a time by a fixed priority, so nothing at the top of the screen draws
 /// over anything else (John's playtest: "The pitch hasn't reached you yet" over the turn strip).
 final class BaseballTopSlotTests: XCTestCase {
     typealias Slot = SpoonBallTopSlot
@@ -17,16 +17,35 @@ final class BaseballTopSlotTests: XCTestCase {
         (SpoonBallLayout(size: CGSize(width: 1194, height: 834), leading: 0, trailing: 0, bottom: 20), "iPad"),
     ]
 
-    /// Only one thing is ever in the slot, and the newest wins: a toast over everything, the home run banner over
-    /// the strip; with nothing to show it is empty, and each comes back once what was over it has gone.
-    func testOneBannerAtATimeTheNewestFirst() {
-        XCTAssertEqual(Slot.occupant(toast: true, homeRun: true, turnStrip: true), .toast)
+    /// Only one thing is ever in the slot, by fixed priority: the home run banner over everything (a toast that
+    /// comes during it waits), a toast over the strip; with nothing to show it is empty, and each comes back once
+    /// what was over it has gone.
+    func testOneBannerAtATimeByAFixedPriority() {
+        XCTAssertEqual(Slot.occupant(toast: true, homeRun: true, turnStrip: true), .homeRun)
         XCTAssertEqual(Slot.occupant(toast: true, homeRun: false, turnStrip: true), .toast, "the strip steps aside")
-        XCTAssertEqual(Slot.occupant(toast: true, homeRun: true, turnStrip: false), .toast, "the banner waits")
+        XCTAssertEqual(Slot.occupant(toast: true, homeRun: true, turnStrip: false), .homeRun, "the toast waits")
         XCTAssertEqual(Slot.occupant(toast: false, homeRun: true, turnStrip: true), .homeRun)
         XCTAssertEqual(Slot.occupant(toast: false, homeRun: false, turnStrip: true), .turnStrip, "back once it's gone")
         XCTAssertEqual(Slot.occupant(toast: false, homeRun: true, turnStrip: false), .homeRun)
         XCTAssertEqual(Slot.occupant(toast: false, homeRun: false, turnStrip: false), .empty)
+        XCTAssertTrue(Slot.holdsAgainstToasts(homeRun: true), "the game holds the slot while the banner is due")
+        XCTAssertFalse(Slot.holdsAgainstToasts(homeRun: false))
+    }
+
+    /// A toast in the slot is a full touch target (it dismisses on tap): at least 44 pt tall, centred on the slot,
+    /// still clear of the app's circles and the scoreboard and above the now-batting band and the pitcher's card.
+    func testAToastInTheSlotIsAFullTouchTarget() {
+        XCTAssertEqual(Slot.toastHeight, 44)
+        for (layout, name) in Self.screens {
+            let toast = Slot.toastRect(in: layout.topSlot)
+            XCTAssertGreaterThanOrEqual(toast.height, 44, name)
+            XCTAssertEqual(toast.midY, layout.topSlot.midY, accuracy: 0.01, name)
+            XCTAssertGreaterThanOrEqual(toast.minY, 0, name)
+            XCTAssertFalse(toast.intersects(layout.chrome), name)
+            XCTAssertFalse(toast.intersects(layout.scoreboard), name)
+            XCTAssertLessThanOrEqual(toast.maxY, SpoonBallMomentLayout.bandTop, name)
+            XCTAssertLessThanOrEqual(toast.maxY, SpoonBallMomentLayout.pitcherCornerTop, name)
+        }
     }
 
     /// The slot is the top row between the app's circles and the scoreboard: clear of both, on screen, above the

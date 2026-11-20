@@ -653,7 +653,7 @@ public enum Baseball: GameDefinition {
                 // The release is judged only with the meter on: with it off a release (from a phone built with the
                 // meter, say) changes nothing, and the throw is exactly as before.
                 return resolveThrow(&state, to: attempt.base, at: min(attempt.time, phaseElapsed(state)),
-                                    release: throwMeter ? attempt.release : nil)
+                                    release: throwMeter ? attempt.release : nil, late: attempt.late == true)
             case let .chase(mark):
                 let chance = try validateChase(state, mark, from: player)
                 return applyChase(&state, mark, chance: chance)
@@ -773,14 +773,16 @@ public enum Baseball: GameDefinition {
     /// A throw pick must come from the player who made the catch, name a live base, and be possible in time: not
     /// before the ball was in the glove, not later than the host has simulated, not after the window closed on
     /// the thrower's phone, and not stale.
-    static func validateThrow(_ state: State, _ attempt: ThrowAttempt, from player: PlayerID) throws {
+    /// `meter`: whether the throw meter is on (`throwMeter`). With it off the release (`r`) is ignored entirely.
+    static func validateThrow(_ state: State, _ attempt: ThrowAttempt, from player: PlayerID,
+                              meter: Bool = throwMeter) throws {
         guard state.phase == .play, let choice = state.throwChoice, let chance = state.chance,
               attempt.pitch == state.pitchNumber else {
             throw GameError("That play is already over")
         }
         guard choice.thrower == player else { throw GameError("It's not your throw") }
         guard choice.targets.contains(attempt.base) else { throw GameError("There's no play at that base") }
-        if let release = attempt.release {
+        if meter, let release = attempt.release {
             guard release.isFinite, (0...1).contains(release) else { throw GameError("That throw didn't make sense") }
         }
         let elapsed = phaseElapsed(state)
@@ -951,10 +953,17 @@ public enum Baseball: GameDefinition {
     /// clock, like a settled catch. `release`: the throw meter's needle when the thumb let go (`throwMeter`),
     /// judged here (`judgeThrow`, a roll of the host's RNG only for a release outside the green); nil without the
     /// meter, and the throw is exactly as before.
+    /// `late`: the phone marked the release as a hold that began too late to reach the green; if it was
+    /// (`isLateHold`) it is slow, never wide, with no roll.
     static func resolveThrow(_ state: inout State, to base: Int, at time: Double,
-                             release: Double? = nil) -> [GameEffect] {
+                             release: Double? = nil, late: Bool = false) -> [GameEffect] {
         guard let chance = state.chance, let choice = state.throwChoice, let record = state.ifFielded else { return [] }
-        let strength = release.map { judgeThrow(release: $0, rng: &state.rng) } ?? .strong
+        let strength: ThrowStrength
+        if let release, late, isLateHold(release: release, time: time, choice: choice) {
+            strength = .slow
+        } else {
+            strength = release.map { judgeThrow(release: $0, rng: &state.rng) } ?? .strong
+        }
         var hit = throwResult(record, chance: chance, choice: choice, to: base, at: time, bases: state.bases,
                               outs: state.outs, strength: strength)
         hit.route = state.route.isEmpty ? nil : state.route

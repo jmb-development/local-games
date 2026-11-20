@@ -377,10 +377,14 @@ struct SpoonBallHUD: View {
             VStack {
                 HStack(spacing: SpoonBallTopSlot.gap) {
                     ZStack(alignment: .trailing) {
-                        Color.clear
-                            .frame(maxWidth: .infinity)
-                            .frame(height: Self.scoreboardSize.height)
-                            .sessionToastSlot()
+                        // While the home run banner is due the game holds the slot: a toast waits for it to end.
+                        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                            let homeRun = client.moment(at: clock.now())?.card.kind == .homeRun
+                            Color.clear
+                                .frame(maxWidth: .infinity)
+                                .frame(height: Self.scoreboardSize.height)
+                                .sessionToastSlot(holding: SpoonBallTopSlot.holdsAgainstToasts(homeRun: homeRun))
+                        }
                         if strip {
                             TurnPill(view: view, me: me, players: players, singleRow: true)
                                 .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
@@ -806,7 +810,7 @@ private struct CallSlot: View {
                 return Item(title: "Throw to \(Baseball.baseName(mine.base))", symbol: "arrow.up.forward.circle.fill",
                             fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
             }
-            if client.canThrow(at: clock.now()) {
+            if client.canThrow(at: clock.now(), checkMash: false) {
                 return Item(title: Baseball.throwMeter ? "Hold a base, let go in the green" : "Throw! Tap a base",
                             symbol: "hand.tap.fill",
                             fill: DesignTokens.Accent.butter.light, isCall: false, big: true)
@@ -981,7 +985,8 @@ private struct SpoonBallMomentsOverlay: View {
     let me: PlayerID
     let players: [PlayerInfo]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// A toast from the app is in the top slot: the home run banner (also in that slot) waits for it to go.
+    /// A toast from the app is in the top slot. The home run banner (also in that slot) outranks it: the game holds
+    /// the slot while the banner is due and the toast waits (`SpoonBallTopSlot`).
     @Environment(\.sessionToastShowing) private var toastShowing
     /// Bumped when a card starts or ends, so `paused` and the confetti are looked at again.
     @State private var wake = 0

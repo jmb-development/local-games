@@ -770,13 +770,17 @@ extension Baseball {
         /// Where the throw meter's needle was when the thumb let go (0...1; `Baseball.throwMeter`), judged by the
         /// host (`judgeThrow`). nil (and left out of the message) without the meter: the throw is as it always was.
         public var release: Double?
-        enum CodingKeys: String, CodingKey { case pitch = "n", base = "b", time = "t", release = "r" }
+        /// The hold began too late for the needle to reach the green (`SpoonBallThrowMeter.reachesGreen`): judged
+        /// slow, never wide (`isLateHold`). nil (left out) otherwise, and always without the meter.
+        public var late: Bool?
+        enum CodingKeys: String, CodingKey { case pitch = "n", base = "b", time = "t", release = "r", late = "lt" }
 
-        public init(pitch: Int, base: Int, time: Double, release: Double? = nil) {
+        public init(pitch: Int, base: Int, time: Double, release: Double? = nil, late: Bool? = nil) {
             self.pitch = pitch
             self.base = base
             self.time = Baseball.round(time, 3)
             self.release = release.map { Baseball.round($0, 3) }
+            self.late = late
         }
     }
 
