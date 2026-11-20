@@ -330,7 +330,7 @@ final class PerkDuelControlsTests: XCTestCase {
         jitter.rest(0.1)
         jitter.go(to: at(-2, 1), over: 0.05)
         jitter.rest(0.1)
-        jitter.go(to: at(28, 1), over: 0.05)
+        jitter.ease(to: at(28, 1), over: 0.05)
         XCTAssertEqual(jitter.dashes, [1])
     }
 
@@ -345,8 +345,14 @@ final class PerkDuelControlsTests: XCTestCase {
         var on = Thumb(o)
         on.go(to: at(56, 0), over: 0.15)
         on.rest(0.5)
-        on.go(to: at(90, 0), over: 0.06)
+        on.ease(to: at(90, 0), over: 0.06)
         XCTAssertEqual(on.dashes, [1])
+        // Running right, pushed on past the rim at an ordinary pace: still a run.
+        var further = Thumb(o)
+        further.go(to: at(45, 0), over: 0.15)
+        further.rest(0.5)
+        further.ease(to: at(80, 0), over: 0.15)
+        XCTAssertEqual(further.dashes, [])
     }
 
     func testADiagonalFlickIsOneOrTheOther() {
@@ -404,9 +410,9 @@ final class PerkDuelControlsTests: XCTestCase {
     }
 
     func testSpeedingUpFromAWalkIsNotADash() {
-        // Walking with the thumb part way out, then pushed on to the rim.
-        for out in [17.0, 20.0, 25.0, 30.0] {
-            for seconds in [0.1, 0.15, 0.2] {
+        // Walking with the thumb part way out, then pushed on to the rim. (A 40 pt push in 0.1 s is a flick.)
+        for (out, list) in [(17.0, [0.15, 0.2]), (20.0, [0.15, 0.2]), (25.0, [0.1, 0.15, 0.2]), (30.0, [0.1, 0.15, 0.2])] {
+            for seconds in list {
                 eachReporting { hz, phase in
                     var thumb = Thumb(o)
                     thumb.ease(to: at(out, 0), over: 0.2, hz: hz, phase: phase)
@@ -432,6 +438,31 @@ final class PerkDuelControlsTests: XCTestCase {
         }
     }
 
+    func testAThumbThatShiftedOnItsRestStillDashes() {
+        // Thumbs drift a few points after landing; a flick from there is still a flick.
+        for drift in [2.0, 3.0, 4.0, 5.5] {
+            for way in [1.0, -1.0] {
+                eachReporting { hz, phase in
+                    var thumb = Thumb(o)
+                    thumb.go(to: at(drift * way, 1), over: 0.2)
+                    thumb.rest(0.3)
+                    thumb.ease(to: at((drift + 30) * way, 2), over: 0.06, hz: hz, phase: phase)
+                    XCTAssertEqual(thumb.dashes, [Int(way)], "drift \(drift), way \(way), \(hz) Hz, \(phase)")
+                }
+            }
+        }
+        // And from a walking or running thumb, a real flick on is a dash.
+        for out in [20.0, 26.0, 38.0, 45.0] {
+            eachReporting { hz, phase in
+                var thumb = Thumb(o)
+                thumb.ease(to: at(out, 0), over: 0.2, hz: hz, phase: phase)
+                thumb.rest(0.4)
+                thumb.ease(to: at(out + 30, 0), over: 0.06, hz: hz, phase: phase)
+                XCTAssertEqual(thumb.dashes, [1], "from \(out) pt at \(hz) Hz, \(phase)")
+            }
+        }
+    }
+
     func testADriftedThumbCanStillDashBack() {
         // The thumb has crept 8 pt right of where it landed, then flicks left: a dash, not a turn.
         var thumb = Thumb(o)
@@ -451,6 +482,18 @@ final class PerkDuelControlsTests: XCTestCase {
         thumb.go(to: at(4, -4), over: 0.03)
         XCTAssertEqual(thumb.jumps, 0, "a little past the centre")
         XCTAssertFalse(thumb.held)
+        // Snapping back up from the bottom of the stick and overshooting the centre is still not a flick.
+        for depth in [40.0, 56.0] {
+            for over in [8.0, 12.0, 16.0] {
+                eachReporting { hz, phase in
+                    var snap = Thumb(o)
+                    snap.ease(to: at(0, depth), over: 0.15, hz: hz, phase: phase)
+                    snap.rest(0.3)
+                    snap.ease(to: at(0, -over), over: 0.1, hz: hz, phase: phase)
+                    XCTAssertEqual(snap.jumps, 0, "from \(depth) down to \(over) up, \(hz) Hz, \(phase)")
+                }
+            }
+        }
     }
 
     func testTurningFromAPartialPushIsNotADash() {

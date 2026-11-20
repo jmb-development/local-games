@@ -167,10 +167,11 @@ public struct DuelMoveTaps: Equatable, Sendable {
 public struct DuelMoveFlicks: Equatable, Sendable {
     /// How far back (seconds) a flick is measured.
     public static let window = 0.1
-    /// Points the thumb must rise within `window` to jump. Rise counts from at most `jumpBelow` under the stick's
-    /// centre, so coming back up from a push down never jumps, but a running thumb sitting a little low still can.
+    /// Points the thumb must rise within `window` to jump. Rise counts from the low point if that was at most
+    /// `jumpBelow` under the stick's centre (a running thumb sitting a little low), and from the centre if it was
+    /// deeper, so coming back up from a push down never jumps.
     public static let jumpRise = 18.0
-    public static let jumpBelow = 10.0
+    public static let jumpBelow = 14.0
     /// A flick must end at least this far above the stick's centre.
     public static let jumpAbove = 8.0
     /// The most a jump flick may lean from straight up (radians, 50 degrees): a quick run start a little above
@@ -191,14 +192,13 @@ public struct DuelMoveFlicks: Equatable, Sendable {
     /// A dash flick may start with the stick leaning against it by at most this share of `DuelStick.travel`
     /// (more than that is a run being turned round).
     public static let dashLean = 0.2
-    /// From a stick that isn't already leaning the dash's way by `dashFromRun` of travel (standing, walking, or
-    /// barely moving), the flick must go from `dashStir` to `dashDistance` points past its rest within `dashQuick`
-    /// seconds: a real flick, not the push that starts or speeds up a run. A thumb speeds up then slows down, and a
-    /// run start that reaches the rim in 0.15 s takes about 47 ms over that stretch; a 30 pt flick in 0.06 s about
-    /// 32 ms. The times are read between samples, so 60 or 120 Hz touches give the same answer.
-    public static let dashFromRun = 0.7
+    /// A dash flick averages at least `dashSpeed` points a second from `dashStir` points past where the thumb sat
+    /// behind it: a real flick, not the push that starts or speeds up a run, from a standing, walking or running
+    /// thumb alike. A thumb speeds up then slows down: a run start that reaches the rim in 0.15 s averages about
+    /// 510 to 540; a flick of 30 pt in 0.06 s or 40 pt in 0.1 s at least 565. The start is read between touch
+    /// reports, so 60 and 120 Hz touches agree.
+    public static let dashSpeed = 555.0
     public static let dashStir = 2.0
-    public static let dashQuick = 0.043
     /// The longest a moving thumb goes between touch reports (60 Hz). A still thumb sends nothing, so the report
     /// before a move can be much older than the move.
     static let sampleGap = 1.0 / 60
@@ -321,13 +321,17 @@ public struct DuelMoveFlicks: Equatable, Sendable {
             if !blocked, !flickHeld(at: now) { press(flick: false) }
         } else if !otherHeld, rearmed, !blocked, let low = samples.max(by: { $0.p.y < $1.p.y }) {
             // The flick: a quick rise, not leaning too far.
-            let rise = min(low.p.y, origin.y + Self.jumpBelow) - point.y, side = abs(point.x - low.p.x)
+            // Rise counts from the low point when the thumb started near the centre, else from the centre.
+            let from = low.p.y - origin.y <= Self.jumpBelow ? low.p.y : origin.y
+            let rise = from - point.y, side = abs(point.x - low.p.x)
             if rise >= Self.jumpRise, point.y - origin.y <= -Self.jumpAbove, side <= tan(Self.jumpTilt) * rise {
                 press(flick: true)
             }
         }
 
-        // The dash: a quick sideways move away from a spot the thumb had settled on.
+        // The dash: a quick sideways move away from a spot the thumb had settled on. A flight from before the
+        // thumb settled is over (a still thumb sends nothing, so it is only seen now).
+        if let f = flight, now - f.at > Self.dashWindow { flight = nil }
         if point.distance(to: restPoint) > Self.settleRadius {
             if flight == nil {
                 flight = Flight(from: restPoint, at: now, settled: now - restSince >= Self.settleTime, origin: restOrigin)
@@ -343,8 +347,7 @@ public struct DuelMoveFlicks: Equatable, Sendable {
             } else if f.settled, !f.dashed, !out.jump, abs(dx) >= Self.dashDistance, abs(dy) <= Self.dashSlant * abs(dx) {
                 let way = dx > 0 ? 1 : -1
                 let lean = (f.from.x - f.origin.x) * Double(way)
-                let quick = lean >= Self.dashFromRun * DuelStick.travel
-                    || (flickTime(from: f.from, way: way) ?? .infinity) <= Self.dashQuick
+                let quick = (flickSpeed(way: way) ?? 0) >= Self.dashSpeed
                 if lean >= -Self.dashLean * DuelStick.travel, quick {
                     out.dash = way
                 }
@@ -355,19 +358,20 @@ public struct DuelMoveFlicks: Equatable, Sendable {
         return out
     }
 
-    /// How long (seconds) the thumb took from `dashStir` to `dashDistance` points past `from` the `way` it is
-    /// going, read between samples; nil when it was already past `dashStir` before the samples kept.
-    func flickTime(from: Vec2, way: Int) -> Double? {
+    /// The thumb's average speed (points a second) the `way` it is going, from `dashStir` points past the
+    /// rearmost spot it sat on in the samples kept (where it rested, however it drifted on that rest) to where it
+    /// is now. Where it crossed `dashStir` is read between reports. Nil when it has not moved on past that.
+    func flickSpeed(way: Int) -> Double? {
         let w = Double(way)
-        let q = samples.map { (t: $0.t, d: ($0.p.x - from.x) * w) }
-        guard q.count >= 2, let i = q.lastIndex(where: { $0.d <= Self.dashStir }), i < q.count - 1 else { return nil }
-        func cross(_ a: (t: Double, d: Double), _ b: (t: Double, d: Double), _ level: Double) -> Double {
-            let ta = max(a.t, b.t - Self.sampleGap)
-            if a.d >= level { return ta }
-            return b.d > a.d ? ta + (b.t - ta) * min(1, (level - a.d) / (b.d - a.d)) : b.t
-        }
-        let reached = cross(q[q.count - 2], q[q.count - 1], Self.dashDistance)
-        return reached - cross(q[i], q[i + 1], Self.dashStir)
+        let q = samples.map { (t: $0.t, d: $0.p.x * w) }
+        guard q.count >= 2, let base = q.dropLast().map(\.d).min(), let now = q.last else { return nil }
+        let start = base + Self.dashStir
+        guard now.d > start, let i = q.dropLast().lastIndex(where: { $0.d <= start }) else { return nil }
+        let a = q[i], b = q[i + 1]
+        let ta = max(a.t, b.t - Self.sampleGap)
+        let left = b.d > a.d ? ta + (b.t - ta) * (start - a.d) / (b.d - a.d) : b.t
+        let took = now.t - left
+        return took > 1e-6 ? (now.d - start) / took : .infinity
     }
 }
 
