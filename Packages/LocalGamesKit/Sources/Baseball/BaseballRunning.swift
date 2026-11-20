@@ -302,7 +302,8 @@ extension Baseball {
                 if start > 0, let steal = run.steal, steal & (1 << start) != 0 {
                     // Stealing: already on the way to the next base, in full stride. On a fly they are off the
                     // bag, so a catch sends them back.
-                    motion.spot.s = min(Double(start) + 0.95, spot.s + max(0, run.jump ?? 0) * Baseball.runnerSpeed)
+                    motion.spot.s = min(Double(start) + 0.95,
+                                        Baseball.stealFrom(base: start) + max(0, run.jump ?? 0) * Baseball.runnerSpeed)
                     motion.spot.target = start + 1
                     motion.spot.holding = false
                     motion.spot.left = run.hold != nil

@@ -6,14 +6,15 @@ import AppUI
 // MARK: - Stealing (behind its own gate, off in App Store builds)
 
 /// **Stealing**: while the pitch is on its way, the player running the runners (`chooseRunBy`) may pick runners on
-/// the diamond and tap Go: they run for the next base (`Steal`). Only when that player isn't the batter (a side of
-/// two: the one waiting their turn), so nobody has to bat and run at once.
+/// the diamond and tap Go: they run for the next base (`Steal`), never before the pitcher lets go (a Go during the
+/// wind-up leans them out and they go on the release, `stealStart`). Only when that player isn't the batter (a
+/// side of two: the one waiting their turn), so nobody has to bat and run at once.
 ///
 /// - The ball is hit: the stealers are already on their way (`RunPlay.steal`, `RunPlay.jump`), and the play is
 ///   decided by races (on a fly that is caught they are off the bag and head back).
 /// - A foul: everyone goes back.
 /// - Any other pitch (a ball, a strike, a walk, a strikeout): the catcher has it at the plate and throws to the
-///   lead stealer's base (`stealThrowRelease` after it arrives, at `throwSpeed`); that runner is out if the ball
+///   lead stealer's base (`Steal.release` after it arrives, at `stealThrowSpeed`); that runner is out if the ball
 ///   gets there first (a tie, within `runnerTie`, goes to the runner), and everyone else makes it. A strikeout for
 ///   the third out ends it before the throw. Then the call goes on as ever (a walk forces from where the runners
 ///   now stand).
@@ -47,8 +48,31 @@ extension Baseball {
         #endif
     }
 
-    /// Seconds from the ball reaching the catcher's mitt to it leaving the hand on a steal.
+    /// Seconds from the ball reaching the catcher's mitt to it leaving the hand on a steal, on an average throw.
     public static let stealThrowRelease = 0.35
+
+    // MARK: The race (a choice for the playtest)
+    //
+    // A stealer can't leave before the pitch is let go (the end of the wind-up, `windup`): a Go during the wind-up
+    // leans them out and they go on the release; a Go after it goes at once. Tuned so that a good jump (a Go
+    // before the release) against an average throw (`stealThrowRelease`) makes second about 7 times in 10 over
+    // the pitches thrown, third about 4 in 10, and home hardly ever (`testAGoodJumpAgainstAnAverageThrow`). Before
+    // this, runners went the instant the Go landed, during the wind-up, and every steal was safe. The levers:
+
+    /// How far off the bag a stealer leans out before going (bases): a quarter of the way, the lead-off at first and
+    /// third (`leadOff`); at second they lean out to it from their eighth.
+    public static let stealLead = 0.25
+    /// A stealer goes from a standing start, up to full stride (`runnerSpeed`) over `2 * stealGetaway` seconds at an
+    /// even pace of speeding up, so they reach the base `stealGetaway` later than a runner already in stride would.
+    public static let stealGetaway = 0.45
+    /// How hard the catcher throws on a steal (field units a second): a snap throw from the crouch, harder than a
+    /// fielder's (`throwSpeed`).
+    public static let stealThrowSpeed = 60.0
+    /// How much the catcher's release varies from steal to steal, either way of `stealThrowRelease` (seconds): rolled
+    /// by the host as the runners go (`Steal.release`), the sum of two even rolls, so most throws are near average.
+    public static let stealThrowSpread = 0.15
+    /// How far forward a stealer leans waiting for the release (radians).
+    public static let stealLeanTilt = 0.35
 
     /// A steal: the runners who went (`runners`, bits 1...3 by base), on which pitch and when (pitch-clock seconds),
     /// and once it is decided, where each ended (`ends`, as `HitRecord.runners`: -1 nobody, 0 out, 1...3 a base, 4
@@ -59,7 +83,13 @@ extension Baseball {
         public var time: Double
         public var ends: [Int]?
         public var outAt: Double?
-        enum CodingKeys: String, CodingKey { case pitch = "n", runners = "r", time = "t", ends = "e", outAt = "oa" }
+        /// The catcher's release on this steal, seconds after the catch (`stealThrowRelease` and its spread), rolled
+        /// by the host as the runners go so every phone draws the same throw. nil (left out of the message): the
+        /// average throw.
+        public var release: Double?
+        enum CodingKeys: String, CodingKey {
+            case pitch = "n", runners = "r", time = "t", ends = "e", outAt = "oa", release = "rl"
+        }
 
         public func has(_ base: Int) -> Bool { (1...3).contains(base) && runners & (1 << base) != 0 }
     }
@@ -103,19 +133,70 @@ extension Baseball {
         guard state.steal == nil, call.time < pitch.plateTime else { return [] }
         let going = stealable(call.runners, bases: state.bases)
         guard going != 0 else { return [] }
-        state.steal = Steal(pitch: pitch.number, runners: going, time: round(min(call.time, phaseElapsed(state)), 3))
+        var steal = Steal(pitch: pitch.number, runners: going, time: round(min(call.time, phaseElapsed(state)), 3))
+        let roll = Double.random(in: 0..<1, using: &state.rng) + Double.random(in: 0..<1, using: &state.rng) - 1
+        steal.release = round(stealThrowRelease + stealThrowSpread * roll, 3)
+        state.steal = steal
         return []
     }
 
-    /// Where a stealing runner from `base` is on the base path at pitch-clock second `time` (and whether they are
-    /// out by then).
-    public static func stealSpot(_ steal: Steal, base: Int, at time: Double) -> (s: Double, out: Bool) {
-        let from = Double(base) + leadOff(base: base)
-        if let ends = steal.ends, ends.indices.contains(base), ends[base] == 0, let at = steal.outAt, time >= at {
-            return (min(Double(base + 1), from + (at - steal.time) * runnerSpeed), true)
-        }
-        return (min(Double(base + 1), from + max(0, time - steal.time) * runnerSpeed), false)
+    /// When the stealers go (pitch clock): on the release if the Go came during the wind-up, else at the Go.
+    public static func stealStart(_ steal: Steal) -> Double { max(steal.time, windup) }
+
+    /// The spot a stealer from `base` goes from: leaned out to `stealLead` (never back from their lead-off).
+    public static func stealFrom(base: Int) -> Double { Double(base) + max(leadOff(base: base), stealLead) }
+
+    /// How far (bases) stealers have run from their lean by pitch-clock `time`: nothing before they go, then a
+    /// standing start up to full stride over `2 * stealGetaway`.
+    public static func stealRunDistance(_ steal: Steal, at time: Double) -> Double {
+        let run = max(0, time - stealStart(steal))
+        let ramp = 2 * stealGetaway
+        return run < ramp ? runnerSpeed * run * run / (2 * ramp) : runnerSpeed * (run - stealGetaway)
     }
+
+    /// When a stealer from `base` reaches the next base if nobody stops them (pitch clock).
+    public static func stealArrive(_ steal: Steal, base: Int) -> Double {
+        stealStart(steal) + stealGetaway + (Double(base + 1) - stealFrom(base: base)) / runnerSpeed
+    }
+
+    /// The catcher's release on `steal`, seconds after the catch.
+    public static func stealRelease(_ steal: Steal) -> Double { steal.release ?? stealThrowRelease }
+
+    /// The catcher's throw to `base` on a steal (seconds; home is a step to the plate and the tag).
+    public static func stealThrowFlight(to base: Int) -> Double {
+        max(0.3, (basePosition(base % 4) - fielderHomes[1]).length / stealThrowSpeed)
+    }
+
+    /// Where a stealing runner from `base` is on the base path at pitch-clock second `time` (and whether they are
+    /// out by then): at their lead-off until the Go, leaning out to `stealLead` until they go (at once, after a Go
+    /// past the release), then running from a standing start.
+    public static func stealSpot(_ steal: Steal, base: Int, at time: Double) -> (s: Double, out: Bool) {
+        let lead = Double(base) + leadOff(base: base)
+        func spot(_ t: Double) -> Double {
+            let lean = (stealFrom(base: base) - lead)
+                * Easing.clamp01((t - steal.time) / max(stealStart(steal) - steal.time, 0.15))
+            return min(Double(base + 1), lead + lean + stealRunDistance(steal, at: t))
+        }
+        if let ends = steal.ends, ends.indices.contains(base), ends[base] == 0, let at = steal.outAt, time >= at {
+            return (spot(at), true)
+        }
+        return (spot(time), false)
+    }
+
+    /// How far forward a stealer from `base` leans at pitch-clock `time` (0 upright ... 1 fully): over as the Go
+    /// lands, held until they go on the release, and up again as they get into stride. Upright once out.
+    public static func stealLean(_ steal: Steal, base: Int, at time: Double) -> Double {
+        guard steal.has(base), time >= steal.time else { return 0 }
+        if let ends = steal.ends, ends.indices.contains(base), ends[base] == 0, let at = steal.outAt, time >= at {
+            return 0
+        }
+        let start = stealStart(steal)
+        if time < start { return Easing.clamp01((time - steal.time) / 0.15) }
+        return 1 - Easing.clamp01((time - start) / (2 * stealGetaway))
+    }
+
+    /// Whether stealers called on `steal` are still waiting for the release at pitch-clock `time`.
+    public static func stealWaiting(_ steal: Steal, at time: Double) -> Bool { time < stealStart(steal) }
 
     /// The race on a pitch nobody put in play: where every stealer ends, and when the ball reached the base. A
     /// strikeout for the third out (`strikeout`) leaves the board as it was.
@@ -129,10 +210,8 @@ extension Baseball {
         for base in 1...3 where steal.has(base) { ends[base] = base + 1 }
         guard let lead = (1...3).last(where: { steal.has($0) }) else { return (ends, nil) }
         let target = lead + 1
-        let ballAt = pitch.plateTime + stealThrowRelease + throwFlight(from: fielderHomes[1], to: target % 4)
-        let from = Double(lead) + leadOff(base: lead)
-        let arrive = steal.time + (Double(target) - from) / runnerSpeed
-        if arrive > ballAt + runnerTie { ends[lead] = 0 }
+        let ballAt = pitch.plateTime + stealRelease(steal) + stealThrowFlight(to: target)
+        if stealArrive(steal, base: lead) > ballAt + runnerTie { ends[lead] = 0 }
         return (ends, round(ballAt, 3))
     }
 
@@ -184,7 +263,8 @@ extension Baseball {
     static func stealIntoPlay(_ state: inout State, swing: Swing) -> [GameEffect] {
         guard let steal = state.steal, var run = state.run else { return [] }
         run.steal = steal.runners
-        run.jump = round(max(0, swing.time - steal.time), 3)
+        // Seconds of full stride it took to get where they are (from their lean, `stealFrom`).
+        run.jump = round(stealRunDistance(steal, at: swing.time) / runnerSpeed, 3)
         run.calls = run.calls ?? []
         state.run = run
         state.steal = nil
@@ -224,8 +304,8 @@ extension Baseball {
     public static func stealThrow(_ steal: Steal, pitch: PitchRecord) -> StealThrow? {
         guard let lead = (1...3).last(where: { steal.has($0) }) else { return nil }
         let base = lead + 1
-        let release = pitch.plateTime + stealThrowRelease
-        var arrive = release + throwFlight(from: fielderHomes[1], to: base % 4)
+        let release = pitch.plateTime + stealRelease(steal)
+        var arrive = release + stealThrowFlight(to: base)
         if steal.ends != nil {
             guard let at = steal.outAt else { return nil }
             arrive = at
@@ -263,7 +343,7 @@ extension Baseball {
         guard index == t.coverer else { return nil }
         let start = fielderHomes[index]
         let end = coverSpot(t.base)
-        let leave = min(steal.time, t.arrive - 0.6)
+        let leave = min(stealStart(steal), t.arrive - 0.6)
         let u = Easing.clamp01((time - leave) / max(t.arrive - 0.15 - leave, 0.1))
         return Vec2.lerp(start, end, u * u * (3 - 2 * u))
     }
@@ -276,8 +356,7 @@ extension Baseball {
         guard !spot.out, steal.ends?[base] != 0 else { return 0 }
         let bag = Double(base + 1)
         let down = Easing.clamp01((spot.s - (bag - stealSlideLength)) / stealSlideLength)
-        let from = Double(base) + leadOff(base: base)
-        let there = steal.time + (bag - from) / runnerSpeed
+        let there = stealArrive(steal, base: base)
         let up = Easing.clamp01((time - there - 0.6) / 0.3)
         return down * (1 - up)
     }

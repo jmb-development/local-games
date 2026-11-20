@@ -125,12 +125,13 @@ public struct BaseballBot: GameBot {
     /// Marks a second while it steers.
     static let botChaseRate = 4.0
     /// Stealing: seconds into the pitch before it can send its runners, how far off (seconds) its read of the race
-    /// with the catcher's throw is, the margin it wants, and the chance it goes when it reads the steal as on. The
-    /// weakest rarely go and read it badly; the strongest go on most pitches they would make it on, and seldom on
-    /// one they wouldn't.
+    /// with the catcher's throw is, the margin it wants over an average throw, and the chance it goes when it reads
+    /// the steal as on. The weakest rarely go and read it badly (a coin flip on a close one); the strongest go on
+    /// most pitches where an average throw leaves them `stealMargin` to spare, about 4 in 5 safe against the
+    /// catcher's spread (`Baseball.stealThrowSpread`), and seldom on one that doesn't.
     var stealReaction: Double { skill.scaled(weakest: 0.45, strongest: 0.12) }
     var stealJudgement: Double { skill.scaled(weakest: 0.5, strongest: 0.04) }
-    var stealMargin: Double { skill.scaled(weakest: 0, strongest: 0.12) }
+    var stealMargin: Double { skill.scaled(weakest: 0, strongest: 0.05) }
     var stealWill: Double { skill.scaled(weakest: 0.08, strongest: 0.6) }
 
     public mutating func act(_ ctx: BotContext<Baseball>) -> BotDecision<Baseball.Action> {
@@ -357,24 +358,34 @@ public struct BaseballBot: GameBot {
         return Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
     }
 
-    /// Whether to steal on this pitch, and with whom: everyone who can go (`Baseball.stealable`), as soon as it
-    /// has read the pitch (`stealReaction`), if its read of the race to the lead runner's base (the same race the
-    /// host runs, `Baseball.stealRace`, off by its `stealJudgement`) leaves its `stealMargin`, and it has the will.
-    /// Draws only from its running stream.
+    /// Whether to steal on this pitch, and with whom, as soon as it has read the pitch (`stealReaction`): of
+    /// everyone who can go (`Baseball.stealable`) and each runner who can go alone, the send whose lead runner has
+    /// the most to spare against an average throw (the same race the host runs, `Baseball.stealRace`, from a Go
+    /// that waits for the release); it goes if its read of that (off by its `stealJudgement`) leaves its
+    /// `stealMargin`, and it has the will. Draws only from its running stream.
     private mutating func planSteal(_ view: Baseball.PublicView, pitch: Baseball.PitchRecord) -> (at: Double, runners: Int)? {
-        let runners = Baseball.stealable(0b1110, bases: view.bases)
-        guard runners != 0, let lead = (1...3).last(where: { runners & (1 << $0) != 0 }) else { return nil }
+        let all = Baseball.stealable(0b1110, bases: view.bases)
+        guard all != 0 else { return nil }
         let at = stealReaction + Double.random(in: 0...0.1, using: &runRng)
         let read = Self.gaussian(&runRng) * stealJudgement
         let will = Double.random(in: 0..<1, using: &runRng)
         guard at < pitch.plateTime - 0.1 else { return nil }
-        let steal = Baseball.Steal(pitch: pitch.number, runners: runners, time: at)
-        guard let ballAt = Baseball.stealRace(steal, pitch: pitch, bases: view.bases, outs: view.outs,
-                                              strikeout: false).outAt else { return nil }
-        let from = Double(lead) + Baseball.leadOff(base: lead)
-        let arrive = at + (Double(lead + 1) - from) / Baseball.runnerSpeed
-        guard ballAt - arrive + read > stealMargin, will < stealWill else { return nil }
-        return (at, runners)
+        var sends = [all]
+        for base in 1...3 where all & (1 << base) != 0 {
+            let alone = Baseball.stealable(1 << base, bases: view.bases)
+            if alone != 0, !sends.contains(alone) { sends.append(alone) }
+        }
+        var best: (runners: Int, spare: Double)?
+        for runners in sends {
+            guard let lead = (1...3).last(where: { runners & (1 << $0) != 0 }) else { continue }
+            let steal = Baseball.Steal(pitch: pitch.number, runners: runners, time: at)
+            guard let ballAt = Baseball.stealRace(steal, pitch: pitch, bases: view.bases, outs: view.outs,
+                                                  strikeout: false).outAt else { continue }
+            let spare = ballAt + Baseball.runnerTie - Baseball.stealArrive(steal, base: lead)
+            if best.map({ spare > $0.spare }) ?? true { best = (runners, spare) }
+        }
+        guard let best, best.spare + read > stealMargin, will < stealWill else { return nil }
+        return (at, best.runners)
     }
 
     private mutating func chooseAim(_ view: Baseball.PublicView) -> Baseball.Aim {

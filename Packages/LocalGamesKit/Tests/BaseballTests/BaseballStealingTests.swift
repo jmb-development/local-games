@@ -52,13 +52,17 @@ final class BaseballStealingTests: XCTestCase {
 
     // MARK: Outcomes
 
-    /// The race on a pitch nobody hits: an early jump on a slow pitch makes second; a late one on a quick pitch is
-    /// thrown out there; a double steal is thrown at the lead runner (the one behind makes it); strike three for
-    /// the third out ends it before the throw. The board shows each.
+    /// The race on a pitch nobody hits: a Go in the wind-up on a slow pitch makes second against an average
+    /// throw; a late one on a quick pitch is thrown out there; a double steal is thrown at the lead runner (the one
+    /// behind makes it); strike three for the third out ends it before the throw. The board shows each. The host
+    /// rolls the catcher's release as the runners go, inside its spread.
     func testStealOutcomes() throws {
-        // Safe: off at the first instant on a slow pitch.
+        // Safe: a Go at the first instant (it waits for the release) on a slow pitch, an average throw.
         var safe = try pitched(bases: 0b001, kind: .simmer, y: 1.6)
         try steal(&safe, runners: 1 << 1, at: 0)
+        let rolled = try XCTUnwrap(safe.state.steal?.release)
+        XCTAssertEqual(rolled, B.stealThrowRelease, accuracy: B.stealThrowSpread + 1e-9)
+        safe.state.steal?.release = B.stealThrowRelease
         try take(&safe)
         let made = try XCTUnwrap(safe.state.steal?.ends)
         XCTAssertEqual(made[1], 2)
@@ -232,6 +236,123 @@ final class BaseballStealingTests: XCTestCase {
 
     // MARK: Drawing
 
+    /// The host's roll of the catcher's release, over many steals: always inside the spread, most near the average
+    /// (the sum of two even rolls), the same steal on every phone (it is on the steal in the view).
+    func testTheCatchersReleaseIsRolledAsTheRunnersGo() throws {
+        var rolls: [Double] = []
+        for seed in 1...200 as ClosedRange<UInt64> {
+            var sim = try pitched(bases: 0b001, seed: seed)
+            try steal(&sim, runners: 1 << 1, at: 0.1)
+            let release = try XCTUnwrap(sim.state.steal?.release)
+            XCTAssertEqual(sim.publicView().steal?.release, release)
+            rolls.append(release)
+        }
+        let spread = B.stealThrowSpread
+        XCTAssertTrue(rolls.allSatisfy { abs($0 - B.stealThrowRelease) <= spread + 1e-9 })
+        let near = rolls.filter { abs($0 - B.stealThrowRelease) <= spread / 2 }.count
+        XCTAssertGreaterThan(Double(near) / Double(rolls.count), 0.65, "most near the average (3 in 4 expected)")
+        XCTAssertGreaterThan(Set(rolls).count, 100, "it varies")
+        // Without the roll (the computer's read of the race): the average throw.
+        XCTAssertEqual(B.stealRelease(B.Steal(pitch: 1, runners: 2, time: 0)), B.stealThrowRelease)
+    }
+
+    // MARK: Leaving on the release
+
+    /// A Go during the wind-up waits for the pitcher to let go: the runner leans out from the lead-off (to
+    /// `stealLead`) and leans forward, standing, until the release, then goes from a standing start. A Go after
+    /// the release goes at once. The runner pad shows the wait: the runner marked waiting and "Leaning..." until
+    /// the release, then running and "They're stealing!".
+    func testAStealerWaitsForTheRelease() throws {
+        var sim = try pitched(bases: 0b010)
+        let by = try XCTUnwrap(B.stealBy(sim.state))
+        let phone = BaseballClient(me: by)
+        phone.receive(sim.publicView(), at: 0)
+        XCTAssertEqual(phone.runnerHeadline(at: 0.05), "Tap Steal: they go on the pitch")
+        try steal(&sim, runners: 1 << 2, at: 0.1)
+        let steal = try XCTUnwrap(sim.state.steal)
+        XCTAssertEqual(B.stealStart(steal), B.windup)
+        // At the lead-off as the Go lands; leaned out (not running) through the wind-up; leaning forward.
+        XCTAssertEqual(B.stealSpot(steal, base: 2, at: 0.1).s, 2 + B.leadOff(base: 2), accuracy: 1e-9)
+        XCTAssertEqual(B.stealSpot(steal, base: 2, at: B.windup).s, B.stealFrom(base: 2), accuracy: 1e-9)
+        XCTAssertEqual(B.stealFrom(base: 2), 2 + B.stealLead, accuracy: 1e-9)
+        XCTAssertEqual(B.stealFrom(base: 1), 1 + B.leadOff(base: 1), accuracy: 1e-9, "first: the lead-off already")
+        XCTAssertEqual(B.stealLean(steal, base: 2, at: B.windup - 0.1), 1, accuracy: 1e-9)
+        XCTAssertEqual(B.stealLean(steal, base: 2, at: B.windup + 2 * B.stealGetaway), 0, accuracy: 1e-9)
+        XCTAssertEqual(B.stealLean(steal, base: 1, at: 0.5), 0, "nobody on first is stealing")
+        // Off on the release, from a standing start: slower than full stride at first, full stride after.
+        let first = B.stealSpot(steal, base: 2, at: B.windup + 0.3).s - B.stealFrom(base: 2)
+        XCTAssertGreaterThan(first, 0)
+        XCTAssertLessThan(first, 0.3 * B.runnerSpeed / 2)
+        let later = B.stealSpot(steal, base: 2, at: B.windup + 1.5).s - B.stealSpot(steal, base: 2, at: B.windup + 1.4).s
+        XCTAssertEqual(later, 0.1 * B.runnerSpeed, accuracy: 1e-9)
+        XCTAssertEqual(B.stealSpot(steal, base: 2, at: B.stealArrive(steal, base: 2)).s, 3, accuracy: 1e-9)
+        // The pad: waiting, then running.
+        phone.receive(sim.publicView(), at: 0.1)
+        XCTAssertEqual(phone.runnerHeadline(at: 0.3), "Leaning\u{2026} they go on the pitch!")
+        XCTAssertEqual(phone.runnerPicks(at: 0.3).first { $0.start == 2 }?.mark, .waiting)
+        XCTAssertEqual(phone.runnerHeadline(at: B.windup + 0.05), "They're stealing!")
+        XCTAssertEqual(phone.runnerPicks(at: B.windup + 0.05).first { $0.start == 2 }?.mark, .running)
+        // A Go after the release goes at once, and is a later jump than any Go in the wind-up, all of which are
+        // the same jump.
+        let late = B.Steal(pitch: 1, runners: 1 << 1, time: 1.0)
+        XCTAssertEqual(B.stealStart(late), 1.0)
+        XCTAssertFalse(B.stealWaiting(late, at: 1.0))
+        let early = B.Steal(pitch: 1, runners: 1 << 1, time: 0)
+        XCTAssertGreaterThan(B.stealArrive(late, base: 1), B.stealArrive(early, base: 1))
+        XCTAssertEqual(B.stealArrive(early, base: 1),
+                       B.stealArrive(B.Steal(pitch: 1, runners: 1 << 1, time: 0.7), base: 1), accuracy: 1e-9)
+    }
+
+    /// A good jump (a Go in the wind-up) against an average throw, over a mix of pitches (each kind as often, and
+    /// grades as a pitcher lets go: 25% perfect, 45% good, 20% hanging, 10% wild): second is made most of the time
+    /// but not always, third less, home hardly ever. Against the catcher's spread too; and a late jump (a Go just
+    /// before the ball reaches the plate) is mostly thrown out at second.
+    func testAGoodJumpAgainstAnAverageThrow() {
+        let grades: [(B.PitchGrade, Double)] = [(.perfect, 0.25), (.good, 0.45), (.hanging, 0.2), (.wild, 0.1)]
+        func safeShare(base: Int, go: (B.PitchRecord) -> Double, releases: [(Double, Double)]) -> Double {
+            var safe = 0.0, all = 0.0
+            for kind in [B.PitchKind.sizzler, .swirl, .simmer] {
+                for (grade, weight) in grades {
+                    let pitch = B.PitchRecord(number: 1, kind: kind, x: 0, y: 1.6, aimX: 0, aimY: 0, grade: grade)
+                    for (release, w) in releases {
+                        var steal = B.Steal(pitch: 1, runners: 1 << base, time: go(pitch))
+                        steal.release = release
+                        let race = B.stealRace(steal, pitch: pitch, bases: 1 << (base - 1), outs: 0, strikeout: false)
+                        if race.ends[base] != 0 { safe += weight * w }
+                        all += weight * w
+                    }
+                }
+            }
+            return safe / all
+        }
+        let average = [(B.stealThrowRelease, 1.0)]
+        // The catcher's spread: the sum of two even rolls, on a fine grid.
+        let spread = (-40...40).map { i -> (Double, Double) in
+            let u = Double(i) / 40
+            return (B.stealThrowRelease + B.stealThrowSpread * u, 1 - abs(u))
+        }
+        let good: (B.PitchRecord) -> Double = { _ in 0.2 }
+        let late: (B.PitchRecord) -> Double = { $0.plateTime - 0.1 }
+        var lines: [String] = []
+        var shares: [Int: (Double, Double)] = [:]
+        for base in 1...3 {
+            let a = safeShare(base: base, go: good, releases: average)
+            let s = safeShare(base: base, go: good, releases: spread)
+            shares[base] = (a, s)
+            lines.append(String(format: "STEAL RACE to %d: average throw %.2f, any throw %.2f, late jump %.2f",
+                                base + 1, a, s, safeShare(base: base, go: late, releases: spread)))
+        }
+        print(lines.joined(separator: "\n"))
+        let second = shares[1]!, third = shares[2]!, home = shares[3]!
+        XCTAssertTrue((0.65...0.75).contains(second.0), "second, average throw: \(second.0)")
+        XCTAssertTrue((0.6...0.8).contains(second.1), "second, any throw: \(second.1)")
+        XCTAssertTrue((0.2...0.5).contains(third.0), "third: \(third.0)")
+        XCTAssertLessThan(third.1, second.1 - 0.15)
+        XCTAssertLessThan(home.0, 0.1, "home hardly ever")
+        XCTAssertLessThan(home.1, 0.1)
+        XCTAssertLessThan(safeShare(base: 1, go: late, releases: spread), 0.3, "a late jump is mostly out at second")
+    }
+
     /// Every phone draws the same throw from the pitch and the steal: the pitch into the mitt, the catcher up out
     /// of the crouch with it, the throw on an arc into the glove of the fielder covering the bag (there before the
     /// ball), and the stealer sliding in when safe (tagged standing when not).
@@ -265,6 +386,13 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertEqual((there.position - B.basePosition(2)).length, 0, accuracy: 1e-6)
         XCTAssertEqual((try XCTUnwrap(B.stealBall(t, at: t.arrive + 1)).position - B.basePosition(2)).length, 0,
                        accuracy: 1e-6)
+        // The catcher's snap throw (`stealThrowSpeed`), off the release rolled for this steal.
+        XCTAssertEqual(t.release, pitch.plateTime + B.stealThrowRelease, accuracy: 1e-9)
+        XCTAssertEqual(t.arrive - t.release, B.stealThrowFlight(to: 2), accuracy: 0.01)
+        var quick = B.Steal(pitch: 1, runners: 1 << 1, time: 0)
+        quick.release = B.stealThrowRelease - B.stealThrowSpread
+        XCTAssertEqual(try XCTUnwrap(B.stealThrow(quick, pitch: pitch)).release, t.release - B.stealThrowSpread,
+                       accuracy: 1e-9)
         // The catcher pops up; the cover is on the bag before the ball; nobody else moves.
         XCTAssertFalse(B.stealCatcherUp(t, at: t.popUp - 0.01))
         XCTAssertTrue(B.stealCatcherUp(t, at: t.popUp))
@@ -284,8 +412,8 @@ final class BaseballStealingTests: XCTestCase {
         var safe = B.Steal(pitch: 1, runners: 1 << 1, time: 0)
         safe.ends = [-1, 2, -1, -1]
         safe.outAt = 3
-        let reach = (2 - (1 + B.leadOff(base: 1))) / B.runnerSpeed
-        XCTAssertEqual(B.stealSlide(safe, base: 1, at: 0.1), 0, "running")
+        let reach = B.stealArrive(safe, base: 1)
+        XCTAssertEqual(B.stealSlide(safe, base: 1, at: reach - 0.6), 0, "running")
         XCTAssertEqual(B.stealSlide(safe, base: 1, at: reach), 1, accuracy: 1e-9, "down on the bag")
         XCTAssertEqual(B.stealSlide(safe, base: 1, at: reach + 2), 0, "back up")
         var out = safe
@@ -305,7 +433,7 @@ final class BaseballStealingTests: XCTestCase {
         /// ball in play or fouled it), and of those the ones the lead runner made.
         func steals(level: Double) -> (chances: Int, tries: Int, thrown: Int, safe: Int) {
             var chances = 0, tries = 0, thrown = 0, safe = 0
-            for seed in 1...12 as ClosedRange<UInt64> {
+            for seed in 1...40 as ClosedRange<UInt64> {
                 let arena = BotArena<Baseball>(skills: Array(repeating: BotSkill(level: level), count: 4), seed: seed)
                 var offered = Set<Int>()
                 var went = Set<Int>()
@@ -336,6 +464,7 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertLessThan(weakRate, 0.1, "the weakest rarely go")
         XCTAssertGreaterThan(strongRate, 2 * weakRate, "the strongest go far more")
         XCTAssertGreaterThan(Double(strong.safe) / Double(strong.thrown), 0.75, "the strongest mostly make it")
+        XCTAssertLessThan(weak.safe, weak.thrown, "the weakest are thrown out")
         if weak.thrown > 0 {
             XCTAssertGreaterThanOrEqual(Double(strong.safe) / Double(strong.thrown), Double(weak.safe) / Double(weak.thrown))
         }

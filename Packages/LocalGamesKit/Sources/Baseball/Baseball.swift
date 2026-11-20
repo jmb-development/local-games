@@ -600,8 +600,8 @@ public enum Baseball: GameDefinition {
         """ : ""
         let stealingText = running && stealing ? """
          Stealing: while the pitch is on its way, the one running the runners (not the batter) can pick runners \
-        and tap Steal. The catcher throws to the base: get there first and it's yours. A foul sends them back, and \
-        if the batter hits it they have a head start.
+        and tap Steal: they lean and go the moment the pitcher lets go. The catcher throws to the base: get there \
+        first and it's yours. A foul sends them back, and if the batter hits it they have a head start.
         """ : ""
         let fielding = chase ? """
         Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. \(who) \

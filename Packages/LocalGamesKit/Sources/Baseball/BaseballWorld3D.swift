@@ -956,7 +956,8 @@ final class SpoonBallScene {
         let batterRuns = playTime >= 0.35
         // A runner who scores steps off the field, except a home run's batter, who waits on the plate. Facing
         // along the base path, legs and arms going with how fast it runs.
-        func place(_ s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0, slide: Double = 0) {
+        func place(_ s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0, slide: Double = 0,
+                   lean: Double = 0) {
             guard used < runners.count else { return }
             let k = used
             used += 1
@@ -972,8 +973,10 @@ final class SpoonBallScene {
             let (run, _) = figure.gait(feet: feet, delta: Float(delta))
             let along = Baseball.basePath(min(s + 0.05, 4)) - Baseball.basePath(s)
             let yaw = figure.turn(toward: along.length > 0.01 ? Float(along.angle) : nil, delta: Float(delta))
-            // A stealer sliding into the bag leans back, feet first (`Baseball.stealSlide`).
-            figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: -Float(slide * Baseball.stealSlideTilt),
+            // A stealer sliding into the bag leans back, feet first (`Baseball.stealSlide`); one waiting for the
+            // release leans forward toward the next base (`Baseball.stealLean`).
+            let tip = lean * Baseball.stealLeanTilt - slide * Baseball.stealSlideTilt
+            figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: Float(tip),
                                        lift: Float(bob), scale: SpoonBallProportions.figure),
                          entity: runners[k].entity, body: runners[k].body)
             figure.pose(Fig.fielding(ball: nil, weight: 0, side: .left, throwing: nil, run: run, stride: figure.stride,
@@ -1010,7 +1013,8 @@ final class SpoonBallScene {
             var stealers = 0
             for base in 1...3 where steal.has(base) {
                 let spot = Baseball.stealSpot(steal, base: base, at: pitchTime)
-                place(spot.s, visible: !spot.out, slide: Baseball.stealSlide(steal, base: base, at: pitchTime))
+                place(spot.s, visible: !spot.out, slide: Baseball.stealSlide(steal, base: base, at: pitchTime),
+                      lean: Baseball.stealLean(steal, base: base, at: pitchTime))
                 if !spot.out { targets.insert(base + 1) }
                 let end = steal.ends?[base] ?? base
                 if (1...3).contains(end) { stealers |= 1 << (end - 1) }

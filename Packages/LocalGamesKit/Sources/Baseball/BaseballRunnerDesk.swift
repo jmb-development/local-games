@@ -126,9 +126,12 @@ extension BaseballClient {
     public func runnerPicks(at now: Double) -> [RunnerPick] {
         guard runsRunners, let view else { return [] }
         if view.phase == .pitch {
+            // A stealer waits (leaning) for the pitcher to let go, then runs.
+            let waiting = view.steal.map { Baseball.stealWaiting($0, at: pitchTime(at: now)) } ?? false
             return (1...3).filter { view.hasRunner(on: $0) }.map { base in
-                RunnerPick(start: base, selected: runDesk.selection.map { $0 == base } ?? true,
-                           mark: view.steal?.has(base) == true ? .running : .safe)
+                let stealing = view.steal?.has(base) == true
+                return RunnerPick(start: base, selected: runDesk.selection.map { $0 == base } ?? true,
+                                  mark: stealing ? (waiting ? .waiting : .running) : .safe)
             }
         }
         return controlRunners(at: now).map { spot in
@@ -181,8 +184,12 @@ extension BaseballClient {
     public func runnerHeadline(at now: Double) -> String? {
         guard runsRunners, let view else { return nil }
         if view.phase == .pitch {
-            if let steal = view.steal, steal.runners != 0 { return "They're stealing!" }
-            return runCallsOpen(at: now) ? "Pick runners and tap Steal" : nil
+            if let steal = view.steal, steal.runners != 0 {
+                return Baseball.stealWaiting(steal, at: pitchTime(at: now)) ? "Leaning… they go on the pitch!"
+                    : "They're stealing!"
+            }
+            guard runCallsOpen(at: now) else { return nil }
+            return pitchTime(at: now) < Baseball.windup ? "Tap Steal: they go on the pitch" : "Pick runners and tap Steal"
         }
         guard let run = view.run else { return nil }
         let spots = controlRunners(at: now)
