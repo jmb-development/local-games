@@ -17,6 +17,12 @@ struct SessionContainerView: View {
         session.lobby.host?.name ?? active.client?.hostPeer?.displayName
     }
 
+    /// What the game does while this phone is away: a real-time one waits, a turn-based one waits on my turn.
+    private var reconnectingMatch: ReconnectingCopy.Match {
+        guard session.phase.kind == .playing, let game = session.phase.game else { return .none }
+        return game.info.tickRate != nil ? .realtime : .turnBased
+    }
+
     var body: some View {
         NavigationStack {
             content
@@ -31,7 +37,11 @@ struct SessionContainerView: View {
                 }
                 .overlay {
                     if let client = active.client, client.isReconnecting {
-                        ReconnectingOverlay(hostName: hostName, isOnSharePlay: model.isOnSharePlay) {
+                        ReconnectingOverlay(title: ReconnectingCopy.title(sessionName: session.lobby.sessionName,
+                                                                          hostName: hostName),
+                                            message: ReconnectingCopy.message(hostName: hostName,
+                                                                              isOnSharePlay: model.isOnSharePlay,
+                                                                              match: reconnectingMatch)) {
                             model.leaveSession()
                         }
                         .transition(.opacity)
@@ -162,11 +172,12 @@ private struct JoiningView: View {
     }
 }
 
-/// The link to the host dropped (the host's phone locked or switched apps, or someone walked off); the session is
-/// finding it again for up to `ClientSession.reconnectGrace` (90 s). Covers the game so taps don't go nowhere.
+/// The link to the host dropped (this phone locked or was carried off, or the host's did); the session is finding
+/// it again for up to `ClientSession.reconnectGrace` (90 s). Covers the game so taps don't go nowhere. The words
+/// come from `ReconnectingCopy`.
 private struct ReconnectingOverlay: View {
-    let hostName: String?
-    let isOnSharePlay: Bool
+    let title: String
+    let message: String
     let onLeave: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -192,15 +203,14 @@ private struct ReconnectingOverlay: View {
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 64, height: 64)
                 .background(AppTheme.Surface.oat, in: .circle)
-            Text("Waiting for \(hostName ?? "the host")\u{2026}")
+            Text(title)
                 .font(.title2.weight(.bold))
                 .fontDesign(.rounded)
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text(isOnSharePlay ? "Keep KTG open and stay on the FaceTime call. The game goes on when they're back."
-                               : "Keep KTG open and stay close to \(hostName ?? "the host"). The game goes on when they're back.")
+            Text(message)
                 .textRole(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
