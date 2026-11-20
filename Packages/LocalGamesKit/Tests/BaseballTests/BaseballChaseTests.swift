@@ -808,6 +808,49 @@ final class BaseballChaseTests: XCTestCase {
         }
     }
 
+    /// Real flight's far chances, a fielder's long run into the outfield (the spot further from where they start
+    /// than the leash, `Baseball.chaseLeash`, so it moves every target along with them): a thumb held on the spot
+    /// from the crack of the spoon runs the fielder all the way there, every time; the host has the same run; and
+    /// the lift as the ball comes down is a catch on the phone and at the host.
+    func testSteeringALongRunIntoTheOutfieldWithRealFlight() throws {
+        // Few chances are that far (a run of 12 or more in the time a chance gives), so many swings.
+        var runs = 0
+        for seed in 1...20000 as ClosedRange<UInt64> {
+            guard var (sim, chance) = try? chanceTable(flight: true, seeds: seed...seed, {
+                B.chaseBandOpens($0) > 0.8 && !$0.dive && ($0.point - B.fielderHomes[$0.fielder]).length > B.chaseLeash
+            }) else { continue }
+            let me = try XCTUnwrap(chance.by)
+            let phone = client(sim, me: me, at: 0)
+            let band = B.chaseBandOpens(chance)
+            if let a = phone.chaseDown(at: chance.point, now: 0.1) {
+                try tick(&sim, to: 0.1)
+                try sim.send(a, as: me)
+            }
+            for t in stride(from: 0.125, to: band - 0.05, by: 0.025) {
+                try tick(&sim, to: t)
+                if let a = phone.chaseMove(to: chance.point, now: t) { try sim.send(a, as: me) }
+                if let a = phone.chaseTick(now: t) { try sim.send(a, as: me) }
+            }
+            let route = phone.drawnRoute
+            XCTAssertFalse(route.isEmpty, "seed \(seed): steered")
+            XCTAssertEqual(sim.state.route, route, "seed \(seed): the host has the same run")
+            XCTAssertTrue(B.chaseReaches(route: route, chance: chance),
+                          "seed \(seed): run \((chance.point - B.fielderHomes[chance.fielder]).length) to the ball, "
+                          + "\(B.chaseGap(route: route, chance: chance)) short")
+            let lift = chance.time
+            let action = try XCTUnwrap(phone.chaseUp(now: lift), "seed \(seed)")
+            guard case .field = action else { return XCTFail("seed \(seed): \(action)") }
+            XCTAssertEqual(phone.myCatchMade, true, "seed \(seed)")
+            try tick(&sim, to: lift + 0.02)
+            try sim.send(action, as: me)
+            try tick(&sim, to: chance.time + chance.window + 1)
+            XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil, "seed \(seed): caught")
+            runs += 1
+        }
+        print("Spoon Ball long steered runs: \(runs), every one there and caught")
+        XCTAssertGreaterThan(runs, 20)
+    }
+
     private func heldThumbLiftedInTheBand(flight: Bool, _ premise: @escaping (B.FieldChance) -> Bool = { _ in true })
         throws {
         let (sim, chance) = try chanceTable(flight: flight, seeds: 1...3000) { B.chaseBandOpens($0) > 0.8 && premise($0) }
