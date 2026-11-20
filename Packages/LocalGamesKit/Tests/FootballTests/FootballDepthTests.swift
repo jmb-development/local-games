@@ -3,7 +3,7 @@ import GameCore
 import RealtimeKit
 @testable import Football
 
-/// The deeper play: sprinting on stamina, chipped passes over a defender in the lane, body blocks and diving
+/// The deeper play: sprinting on stamina, firm ground passes and lobs over a defender in the lane, body blocks and diving
 /// saves (by players and by the computer), match stats on the results, and the compact new wire fields.
 final class FootballDepthTests: XCTestCase {
     typealias F = Football
@@ -126,36 +126,172 @@ final class FootballDepthTests: XCTestCase {
         XCTAssertNil(none, "an older host without sprinting: no ring, no sprint")
     }
 
-    // MARK: Chipped passes
+    // MARK: Pass and Lob
 
-    func testPassIsChippedOverAnOpponentInTheLane() throws {
+    func testLobGoesOverAnOpponentInTheLaneAndTheTeammateTakesIt() throws {
         var s = playing()
         s.figures[0] = F.Figure(position: Vec2(-26, 0), facing: 0)
-        s.figures[1] = F.Figure(position: Vec2(170, 10), facing: 0)
-        s.figures[2] = F.Figure(position: Vec2(70, 4), facing: .pi)   // p1, standing still in the lane
+        s.figures[1] = F.Figure(position: Vec2(200, 10), facing: 0)
+        s.figures[2] = F.Figure(position: Vec2(80, 4), facing: .pi)   // p1, standing still in the lane
         s.ball.owner = 0
         try tick(&s)
-        try send(&s, .pass, as: id(0))
-        XCTAssertEqual(s.ball.vz, F.chipLift, accuracy: 0.01, "chipped")
+        try send(&s, .lob, as: id(0))
+        XCTAssertGreaterThan(s.ball.vz, 0, "lofted")
+        XCTAssertEqual(s.ball.passTarget, 1)
         var peak = 0.0
         for _ in 0..<60 where s.ball.owner == nil {
             try tick(&s)
             peak = max(peak, s.ball.z)
         }
-        XCTAssertGreaterThan(peak, F.grabHeight + 8, "well over the defender's reach")
+        XCTAssertGreaterThan(peak, F.bodyBlockHeight + 20, "well over the defender's head")
         XCTAssertEqual(s.ball.owner, 1, "the teammate collects it")
         XCTAssertEqual(s.controllers[0].passes, 1)
     }
 
-    func testOpenPassStaysOnTheGround() throws {
+    func testPassAlwaysStaysOnTheGroundEvenWithSomeoneInTheWay() throws {
         var s = playing()
         s.figures[0] = F.Figure(position: Vec2(-26, 0), facing: 0)
-        s.figures[1] = F.Figure(position: Vec2(170, 10), facing: 0)
-        s.figures[2] = F.Figure(position: Vec2(70, 90), facing: .pi)   // well off the line
+        s.figures[1] = F.Figure(position: Vec2(200, 10), facing: 0)
+        s.figures[2] = F.Figure(position: Vec2(80, 4), facing: .pi)   // in the lane: your call, not the game's
         s.ball.owner = 0
         try tick(&s)
         try send(&s, .pass, as: id(0))
         XCTAssertEqual(s.ball.vz, 0)
+        XCTAssertEqual(s.ball.passTarget, 1)
+    }
+
+    func testPassIsStruckFirmlyEnoughToArriveRolling() {
+        for d in [80.0, 200, 350] {
+            let v0 = FootballPhysics.passSpeed(distance: d)
+            let arrive = v0 - F.rollFriction * d
+            XCTAssertGreaterThanOrEqual(arrive, F.passArriveSpeed - 0.01, "a \(d) pass still rolls briskly when it arrives")
+        }
+        XCTAssertLessThanOrEqual(FootballPhysics.passSpeed(distance: 5000), F.passMaxSpeed)
+    }
+
+    func testAGroundPassReachesAnOpenTeammateQuickly() throws {
+        var s = playing()
+        s.figures[0] = F.Figure(position: Vec2(-100, 0), facing: 0)
+        s.figures[1] = F.Figure(position: Vec2(150, 40), facing: 0)
+        s.figures[2] = F.Figure(position: Vec2(0, 200), facing: .pi)
+        s.figures[3] = F.Figure(position: Vec2(-300, -200), facing: .pi)
+        s.ball.owner = 0
+        try tick(&s)
+        try send(&s, .pass, as: id(0))
+        var steps = 0
+        while s.ball.owner == nil && steps < 60 { try tick(&s); steps += 1 }
+        XCTAssertEqual(s.ball.owner, 1)
+        XCTAssertLessThan(Double(steps) * F.dt, 0.75, "about a quarter of a second per 100 units, not a slow roll")
+    }
+
+    func testAFastPassIsOnlyCutOutBySomeoneRightInItsPath() throws {
+        // An opponent standing just off the line (inside the old grab reach, outside the cut-out reach) lets a
+        // firm pass by; the teammate gets it.
+        var s = playing()
+        s.figures[0] = F.Figure(position: Vec2(-100, 0), facing: 0)
+        s.figures[1] = F.Figure(position: Vec2(150, 0), facing: 0)
+        s.figures[2] = F.Figure(position: Vec2(20, F.cutOutDistance + 3), facing: .pi)
+        s.figures[3] = F.Figure(position: Vec2(-300, -200), facing: .pi)
+        s.ball.owner = 0
+        try tick(&s)
+        try send(&s, .pass, as: id(0))
+        for _ in 0..<40 where s.ball.owner == nil { try tick(&s) }
+        XCTAssertEqual(s.ball.owner, 1)
+
+        // Right in the path: it's cut out.
+        var t = playing()
+        t.figures[0] = F.Figure(position: Vec2(-100, 0), facing: 0)
+        t.figures[1] = F.Figure(position: Vec2(150, 0), facing: 0)
+        t.figures[2] = F.Figure(position: Vec2(20, 6), facing: .pi)
+        t.ball.owner = 0
+        try tick(&t)
+        try send(&t, .pass, as: id(0))
+        for _ in 0..<40 where t.ball.owner == nil { try tick(&t) }
+        XCTAssertEqual(t.ball.owner, 2)
+    }
+
+    func testTheReceiverTakesAPassFromFurtherOut() throws {
+        var s = playing(ball: .zero)
+        s.ball.velocity = Vec2(100, 0)
+        s.figures[1] = F.Figure(position: Vec2(0, F.grabDistance + F.receiveExtra - 4), facing: 0)
+        s.ball.passTarget = 1
+        try tick(&s)
+        XCTAssertEqual(s.ball.owner, 1)
+    }
+
+    // MARK: Standing and slide tackles
+
+    /// p1 (figurine 2) facing a Mint carrier (figurine 0) `gap` away along -x.
+    func facingCarrier(gap: Double) throws -> F.State {
+        var s = playing()
+        s.figures[0] = F.Figure(position: Vec2(0, 0), facing: .pi)
+        s.ball.owner = 0
+        s.ball.position = FootballPhysics.dribbleSpot(position: Vec2(0, 0), facing: .pi)
+        s.figures[2] = F.Figure(position: Vec2(-gap, 0), facing: 0)
+        s.carried = 5
+        return s
+    }
+
+    func testASlideReachesACarrierAStandingTackleCannot() throws {
+        let gap = 95.0
+        var stand = try facingCarrier(gap: gap)
+        try send(&stand, .tackle, as: id(1))
+        try tick(&stand, 12)
+        XCTAssertNotEqual(stand.ball.owner.map(F.team(ofFigure:)), 1, "a standing tackle falls short")
+        XCTAssertNotEqual(stand.lastGoal?.team, 1)
+        XCTAssertFalse(stand.figures[2].sliding)
+
+        var slide = try facingCarrier(gap: gap)
+        try send(&slide, .slide, as: id(1))
+        XCTAssertTrue(F.publicView(slide).figures[2].isSliding)
+        try tick(&slide, 4)
+        XCTAssertGreaterThan(slide.figures[0].stun, 0, "the carrier is taken out")
+        XCTAssertNil(slide.ball.owner.flatMap { $0 == 0 ? $0 : nil }, "and loses the ball")
+    }
+
+    func testAMissedSlideLeavesYouOnTheFloorLongerThanAMissedTackle() throws {
+        var stand = playing()
+        stand.figures[2] = F.Figure(position: Vec2(0, 0), facing: 0)
+        try send(&stand, .tackle, as: id(1))
+        var standSteps = 0
+        while stand.figures[2].isBusy && standSteps < 200 { try tick(&stand); standSteps += 1 }
+
+        var slide = playing()
+        slide.figures[2] = F.Figure(position: Vec2(0, 0), facing: 0)
+        try send(&slide, .slide, as: id(1))
+        var slideSteps = 0
+        var down = false
+        while slide.figures[2].isBusy && slideSteps < 200 {
+            try tick(&slide); slideSteps += 1
+            if slide.figures[2].lunge == 0 && slide.figures[2].stun > 0 {
+                down = down || F.publicView(slide).figures[2].isSliding
+            }
+        }
+        XCTAssertTrue(down, "drawn on the floor while it gets up")
+        XCTAssertGreaterThan(slideSteps, standSteps + 10)
+        XCTAssertFalse(slide.figures[2].sliding, "back up afterwards")
+        let travelled = slide.figures[2].position.x
+        XCTAssertGreaterThan(travelled, stand.figures[2].position.x + 40, "a slide covers more ground")
+    }
+
+    func testLobAndSlidePressCountsAct() throws {
+        var s = playing()
+        s.figures[0] = F.Figure(position: Vec2(-26, 0), facing: 0)
+        s.figures[1] = F.Figure(position: Vec2(200, 10), facing: 0)
+        s.ball.owner = 0
+        try tick(&s)
+        try send(&s, .input(x: 0, y: 0, seq: 1, buttons: F.Buttons(lob: 1)), as: id(0))
+        XCTAssertNil(s.ball.owner)
+        XCTAssertGreaterThan(s.ball.vz, 0, "the press count lobbed it")
+
+        s.figures[2] = F.Figure(position: Vec2(100, 100), facing: 0)
+        try send(&s, .input(x: 0, y: 0, seq: 1, buttons: F.Buttons(slide: 1)), as: id(1))
+        XCTAssertTrue(s.figures[2].sliding)
+        let b = F.Buttons(pass: 1, tackle: 2, swap: 3, shots: 4, lob: 5, slide: 6)
+        XCTAssertEqual(try JSONDecoder().decode(F.Buttons.self, from: JSONEncoder().encode(b)), b)
+        XCTAssertEqual(b.total, 21)
+        let old = try JSONDecoder().decode(F.Buttons.self, from: Data(#"{"p":1,"t":0,"w":0,"k":0}"#.utf8))
+        XCTAssertEqual(old.lobs, 0, "an older phone's counts read as no lobs")
     }
 
     // MARK: Blocks and saves

@@ -31,6 +31,7 @@ public enum FootballBrain {
         public var figs: [Fig]
         public var ball: Vec2
         public var ballZ: Double
+        public var ballVZ: Double = 0
         public var ballVelocity: Vec2
         public var owner: Int?
         /// The loose ball is a struck shot.
@@ -41,27 +42,33 @@ public enum FootballBrain {
         public var ownerHeld: Double = .infinity
         /// Seconds of match so far (nil: unknown). Drives the slow steering wander.
         public var clock: Double?
+        /// The figurine the loose ball was passed to.
+        public var passTarget: Int?
 
         init(state s: Football.State) {
             figs = s.figures.map { Fig(position: $0.position, velocity: $0.velocity, facing: $0.facing, busy: $0.isBusy) }
             ball = s.ball.position
             ballZ = s.ball.z
+            ballVZ = s.ball.vz
             ballVelocity = s.ball.velocity
             owner = s.ball.owner
             ballShot = s.ball.isShot
             shotRoll = s.ball.shotRoll
             ownerHeld = s.carried
             clock = s.played
+            passTarget = s.ball.passTarget
         }
 
         public init(view: Football.PublicView) {
             figs = view.figures.map { Fig(position: $0.position, velocity: $0.velocity, facing: $0.facing, busy: $0.isBusy) }
             ball = view.ball.position
             ballZ = view.ball.z
+            ballVZ = view.ball.vz
             ballVelocity = view.ball.velocity
             owner = view.ball.owner
             ballShot = view.ball.isShot
             clock = Double(view.tick) * Football.dt
+            passTarget = view.ball.target
         }
     }
 
@@ -75,7 +82,11 @@ public enum FootballBrain {
     public struct Intent: Sendable, Equatable {
         public var stick: Vec2 = .zero
         public var pass = false
+        /// The pass goes through the air (an opponent stands across the ground line).
+        public var lob = false
         public var tackle = false
+        /// The tackle is a slide (the carrier is a little out of reach of a standing one).
+        public var slide = false
         public var shot: Shot?
         /// The teammate is much better placed to defend (for a player who can switch).
         public var wantsSwitch = false
@@ -93,7 +104,7 @@ public enum FootballBrain {
     /// time it takes to get going).
     public static let chaseSpeed: Double = 200
     /// The covering defender keeps at least this far from the one pressing.
-    public static let coverGap: Double = 75
+    public static let coverGap: Double = 95
 
     public static func think(_ p: Pitch, me f: Int, skill: Double, rng: inout GameRNG) -> Intent {
         guard p.figs.count == 4, f >= 0, f < 4 else { return Intent() }
@@ -169,7 +180,7 @@ public enum FootballBrain {
         var intent = Intent()
 
         // Shoot: in range, not from too wide, facing the goal.
-        let range = 120 + 100 * skill
+        let range = 170 + 120 * skill
         let wide = abs(pos.y) > abs(goal.x - pos.x) * 1.1 + 30
         if dGoal < range && !wide {
             let facingError = abs(AngleMath.shortestDifference(from: me.facing, to: toGoal.angle))
@@ -199,11 +210,15 @@ public enum FootballBrain {
         // Never a little square ball to a teammate right beside you; back only when someone blocks the way.
         let worthPassing = toMate.length > 80 && (mateAhead > -40 || blockerInFront)
         let wantsPass = worthPassing && (blockerInFront && mateFree > 60 && !mate.busy)
-            || (mateAhead > 90 && mateFree > 95 && toMate.length < 360 && Double.random(in: 0..<1, using: &rng) < passiness * 0.3)
+            || (mateAhead > 110 && mateFree > 110 && toMate.length < 480 && Double.random(in: 0..<1, using: &rng) < passiness * 0.3)
         if wantsPass {
             let facingError = abs(AngleMath.shortestDifference(from: me.facing, to: toMate.angle))
             if facingError < 0.9 {
                 intent.pass = true
+                // Over the top when someone stands across the ground line (or the teammate is far away).
+                intent.lob = FootballPhysics.laneBlocked(opponents: opps.map(\.position), from: p.ball,
+                                                         dir: toMate.normalized, distance: toMate.length)
+                    || toMate.length > 380
                 intent.stick = toMate.normalized
                 return intent
             }
@@ -233,8 +248,8 @@ public enum FootballBrain {
     static func support(_ p: Pitch, me f: Int, carrier o: Int) -> Vec2 {
         let sign = Football.attackSign(team: Football.team(ofFigure: f))
         let c = p.figs[o].position
-        let x = min(max(c.x + sign * 110, -Football.halfLength + 70), Football.halfLength - 70)
-        let y = c.y > 0 ? min(-60, c.y - 130) : max(60, c.y + 130)
+        let x = min(max(c.x + sign * 150, -Football.halfLength + 80), Football.halfLength - 80)
+        let y = c.y > 0 ? min(-70, c.y - 160) : max(70, c.y + 160)
         let spot = clampToBoard(Vec2(x, y), margin: 45)
         return spaced(steer(from: p.figs[f].position, to: spot, slowWithin: 40), me: p.figs[f].position, mate: c)
     }
@@ -289,10 +304,17 @@ public enum FootballBrain {
             }
             let reach = 44 + 30 * (1 - skill)
             let facingError = abs(AngleMath.shortestDifference(from: me.facing, to: (carrier.position - me.position).angle))
-            if p.ownerHeld >= tackleGrace, dMe < reach, facingError < 0.85 - 0.25 * (1 - skill), !me.busy,
-               Double.random(in: 0..<1, using: &rng) < 0.1 + 0.6 * skill {
-                intent.tackle = true
-                intent.stick = (carrier.position - me.position).normalized
+            if p.ownerHeld >= tackleGrace, dMe < reach + 40, facingError < 0.85 - 0.25 * (1 - skill), !me.busy {
+                let roll = Double.random(in: 0..<1, using: &rng)
+                if dMe < reach, roll < 0.1 + 0.6 * skill {
+                    intent.tackle = true
+                    intent.stick = (carrier.position - me.position).normalized
+                } else if dMe >= reach, roll < 0.04 + 0.08 * skill {
+                    // Just out of reach: now and then a slide (a miss leaves it on the floor).
+                    intent.tackle = true
+                    intent.slide = true
+                    intent.stick = (carrier.position - me.position).normalized
+                }
             }
         } else {
             // Cover: with the carrier near our goal, guard its mouth; further out, mark the other attacker from
@@ -303,7 +325,7 @@ public enum FootballBrain {
             let mark = own + (other - own) * 0.6
             let shade = own + (carrier.position - own) * 0.45
             let markSpot = mark * 0.7 + shade * 0.3
-            let t = min(max((carrier.position.distance(to: own) - 170) / 120, 0), 1)
+            let t = min(max((carrier.position.distance(to: own) - 230) / 160, 0), 1)
             var spot = mouthSpot + (markSpot - mouthSpot) * t
             let gap = spot - mate.position
             if gap.length < coverGap {
@@ -327,7 +349,7 @@ public enum FootballBrain {
         let own = goals(for: f).own
         guard (own.x - p.ball.x) * v.x > 0 else { return nil }   // heading for our end
         let t = (own.x - p.ball.x) / v.x
-        guard abs(p.ball.y + v.y * t) < Football.goalRadius else { return nil }   // on target
+        guard abs(p.ball.y + v.y * t) < Football.goalHalfWidth + 8 else { return nil }   // on target
         guard let heading = FootballPhysics.assistedDive(from: me.position, aim: nil, ball: p.ball, z: p.ballZ,
                                                          velocity: v) else { return nil }
         // One read per shot and figurine (the computer thinks many times while a shot flies; a fresh roll each
@@ -340,18 +362,32 @@ public enum FootballBrain {
 
     static func loose(_ p: Pitch, me f: Int) -> Intent {
         let me = p.figs[f]
-        let mate = p.figs[Football.teammate(of: f)]
-        let mine = intercept(ball: p.ball, velocity: p.ballVelocity, from: me.position)
-        let theirs = intercept(ball: p.ball, velocity: p.ballVelocity, from: mate.position)
+        let matef = Football.teammate(of: f)
+        let mate = p.figs[matef]
+        // A ball in the air is met where it comes down.
+        var ball = p.ball, velocity = p.ballVelocity, extra = 0.0
+        if p.ballZ > 1 || p.ballVZ > 1 {
+            let land = FootballPhysics.landing(position: p.ball, z: p.ballZ, velocity: p.ballVelocity, vz: p.ballVZ)
+            ball = land.point
+            velocity = p.ballVelocity * exp(-Football.airDrag * land.time) * 0.85
+            extra = land.time
+        }
+        var mine = intercept(ball: ball, velocity: velocity, from: me.position)
+        var theirs = intercept(ball: ball, velocity: velocity, from: mate.position)
+        mine.time = max(mine.time, extra)
+        theirs.time = max(theirs.time, extra)
         var intent = Intent()
-        let chases = abs(mine.time - theirs.time) < 0.08 ? f < Football.teammate(of: f) : mine.time < theirs.time
+        // The one a pass is meant for goes to meet it; the passer leaves it to them.
+        let chases = p.passTarget == f ? true
+            : p.passTarget == matef ? false
+            : abs(mine.time - theirs.time) < 0.08 ? f < matef : mine.time < theirs.time
         if chases || mate.busy {
             intent.stick = steer(from: me.position, to: clampToBoard(mine.point, margin: 12), slowWithin: 8)
         } else {
             let (attack, own) = goals(for: f)
             let attacking = (p.ball - own).length > (p.ball - attack).length
             let spot = attacking
-                ? clampToBoard(Vec2(p.ball.x + (attack.x > 0 ? 90 : -90), p.ball.y > 0 ? -70 : 70), margin: 50)
+                ? clampToBoard(Vec2(p.ball.x + (attack.x > 0 ? 120 : -120), p.ball.y > 0 ? -90 : 90), margin: 50)
                 : clampToBoard(own + (p.ball - own) * 0.45, margin: 30)
             intent.stick = spaced(steer(from: me.position, to: spot, slowWithin: 30), me: me.position, mate: mate.position)
             intent.wantsSwitch = theirs.time + 0.3 < mine.time
