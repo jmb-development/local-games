@@ -15,8 +15,8 @@ import simd
 /// cloth (`clothSide` 120, a diamond centred 65 out) on a walnut counter that ends at a tiled back wall
 /// (`backWallZ`); the outfield wall is a bar of chocolate, sixteen panels `wallHeight` tall on the rules' fence
 /// circle; home is a plate (`plateRadius`) and the strike zone a square cookie cutter standing across it (the
-/// plane z = 0, centred `zoneY` up, `zoneScale` world units per zone unit). The pieces are Kickabout's salt
-/// shakers and pepper mills, both `SpoonBallPieces.pieceHeight` (6) tall.
+/// plane z = 0, centred `zoneY` up, `zoneScale` world units per zone unit). The players are toy people
+/// (`SpoonBallFigure`), all `SpoonBallPieces.pieceHeight` (6) tall to the top of the cap.
 ///
 /// Three shot kinds, one per moment (`shotKind`), with a short critically damped move between them
 /// (`SpoonBallCamera`). Screens below are the smallest landscape phone, 667 x 375 pt (no insets), and an
@@ -940,17 +940,25 @@ public enum SpoonBallFraming {
 
     /// World units per real centimetre for kitchen props at true size.
     public static let figureUnit: Float = 1.7
-    /// The tallest piece's height (the pepper mill) and the widest foot (the salt shaker), `SpoonBallPieces`.
-    public static let figureHeight: Float = SpoonBallPieces.tallest
-    public static let figureRadius: Float = SpoonBallPieces.widestFoot
-    /// The cherry tomato's kit unit: a 2.2-wide ball, oversized so it reads at the far end of the field.
-    public static let tomatoUnit: Float = 0.85
+    /// The figures' height (to the cap) and their reach round the feet, `SpoonBallPieces`.
+    public static var figureHeight: Float { SpoonBallPieces.tallest }
+    public static var figureRadius: Float { SpoonBallPieces.widestFoot }
+    /// The cherry tomato's kit unit: a 2.2-wide ball at today's size, oversized so it reads at the far end of the
+    /// field. Drawn in the zone's terms (`zoneUnit`): sized to the people as the zone is, and keeping its size against
+    /// the zone when the zone is fitted to the batter. The rules' ball (`Baseball.ballRadius`) never changes; a
+    /// camera that needs it bigger on screen sets `ballMinimumScreen`.
+    public static var tomatoUnit: Float { 0.85 * zoneUnit }
     /// The tomato's radius (`KitchenProps.cherryTomato` is 1.3 cm in radius).
-    public static let ballRadius: Float = 1.3 * tomatoUnit
+    public static var ballRadius: Float { 1.3 * tomatoUnit }
     /// The bread-board infield's top (the batter, the bases and the infielders stand on it).
     public static let boardTop: Float = 0.6
     /// The cloth's top (the outfield).
     public static let placematTop: Float = 0.25
+    /// The top of the pitcher's mound (the cookie, kit unit 1.2, `SpoonBallScene.cookieUnit`, on the board), where the
+    /// pitcher stands.
+    public static let moundTop: Float = boardTop + 0.9 * 1.2
+    /// The middle of the mound's top in the world: what the pitcher's hand spots scale about.
+    public static var moundCentre: SIMD3<Float> { world(Baseball.fielderHomes[0], height: moundTop) }
     /// Balls in play are drawn this much lower than the field maths says, so even a towering fly stays on screen
     /// (its shadow on the cloth shows where it is).
     public static let flightHeightScale: Float = 0.75
@@ -969,16 +977,20 @@ public enum SpoonBallFraming {
         abs(x) + abs(z - boardCentreZ) <= side / 2 * Float(2).squareRoot()
     }
     /// Half the batter's box (a flour rectangle round the batter's feet).
-    public static let boxHalf = SIMD2<Float>(2.8, 3.2)
+    public static var boxHalf: SIMD2<Float> { SpoonBallProportions.person(SIMD2<Float>(2.8, 3.2)) }
     /// Home plate is a plate: its radius, the top of its rim and of its well, and the well's radius (the pitch's
-    /// shadow rides on the well while it is over it).
-    public static let plateRadius: Float = 3.06
-    public static let plateRimTop: Float = 1.14
-    public static let plateWellTop: Float = 0.79
-    public static let plateWellRadius: Float = 2.0
+    /// shadow rides on the well while it is over it). As wide as the zone and drawn in its terms (`zoneUnit`), so a
+    /// pitch at the bottom of the zone still rests in its well, under the spoon's lowest line.
+    public static var plateRadius: Float { 3.06 * zoneUnit }
+    public static var plateRimTop: Float { zoneAbove(boardTop, 1.14) }
+    public static var plateWellTop: Float { zoneAbove(boardTop, 0.79) }
+    public static var plateWellRadius: Float { 2.0 * zoneUnit }
+    /// A height written at today's size over `surface`, drawn in the zone's terms (as `SpoonBallProportions.above`
+    /// is in a person's).
+    static func zoneAbove(_ surface: Float, _ height: Float) -> Float { height * zoneUnit + surface * (1 - zoneUnit) }
     /// The cookie cutter's band (the strike-zone frame): how wide it is on its face, so its outer edge is
     /// `zoneOuter` from the zone's middle.
-    public static let cutterBand: Float = 0.33
+    public static var cutterBand: Float { 0.33 * zoneUnit }
     public static var zoneOuter: Float { zoneScale + cutterBand }
     /// The chocolate wall: `wallPanels` panels between the foul lines, their inner faces on the rules' fence
     /// circle (so their centres are `wallRadius` out), `wallHeight` tall, standing on the cloth.
@@ -1011,11 +1023,32 @@ public enum SpoonBallFraming {
 
     // MARK: Strike zone and pitch
 
-    /// Strike zone: centre height above the table and world units per zone unit.
-    public static let zoneY: Float = 4.6
-    public static let zoneScale: Float = 3.0
-    /// Where the pitcher lets go (z), just in front of the mound at field y = 19.
-    public static let releaseZ: Float = -17
+    /// Strike zone: centre height above the table and world units per zone unit, sized to the batter (its height
+    /// over the board the batter stands on and its size scale with the people, `SpoonBallProportions`): today's
+    /// design, or fitted to the batter's knees and chest (`SpoonBallProportions.zoneFit`).
+    public static var zoneY: Float {
+        SpoonBallProportions.above(boardTop, designedZone.middle + (fittedZone.middle - designedZone.middle) * fit)
+    }
+    public static var zoneScale: Float {
+        SpoonBallProportions.person(designedZone.half + (fittedZone.half - designedZone.half) * fit)
+    }
+    private static var fit: Float { SpoonBallProportions.fit }
+    /// The zone as designed (at today's size; the middle a height in the world, 4 above the board the batter
+    /// stands on): its middle and half-size.
+    public static let designedZone: (middle: Float, half: Float) = (4.6, 3.0)
+    /// The batter's own zone (at today's size, as `designedZone`): from the knee, standing as it waits (the batter
+    /// only crouches to reach low), to the chest, three quarters of the way from the hips to the shoulders, above
+    /// the board the batter stands on. Square, as the zone is everywhere in the game.
+    public static var fittedZone: (middle: Float, half: Float) {
+        let knee = boardTop + SpoonBallFigure.ankleY + SpoonBallFigure.shin
+        let chest = boardTop + SpoonBallFigure.hipY + 0.75 * SpoonBallFigure.shoulderUp
+        return ((knee + chest) / 2, (chest - knee) / 2)
+    }
+    /// The zone's size against its design at today's size: what is drawn in the zone's own terms scales by this
+    /// (1 at today's size and fit; the people's scale when only they shrink).
+    public static var zoneUnit: Float { zoneScale / SpoonBallProportions.person(designedZone.half) * SpoonBallProportions.figure }
+    /// Where the pitcher lets go (z), just in front of the mound at field y = 19 (a step ahead of the pitcher).
+    public static var releaseZ: Float { SpoonBallProportions.about(moundCentre, [0, 0, -17]).z }
 
     /// A pitch point (zone units, depth 0 at the hand ... 1 at the plate) in the world.
     public static func pitchWorld(_ point: Baseball.PitchPoint) -> SIMD3<Float> {
@@ -1030,22 +1063,28 @@ public enum SpoonBallFraming {
     // MARK: Batter and spoon
 
     /// The batter's feet: beside the plate on the third-base side, well clear of the zone (the cutter's edge is at
-    /// x = -3.33, a piece's foot reaches 2.4 from its centre), so the piece is a supporting one in the batting
+    /// x = -3.33, a figure reaches `figureRadius` round its feet), so the figure is a supporting one in the batting
     /// shot and the spoon (with a short step toward the plate, `SpoonBallSwing.maxStep`) does the reaching. At
     /// x = -8.0 its whole silhouette (foot ring and all) is right of the aim pad by 8 pt and left of the zone by 30
     /// on the smallest phone, and in the pitching shot it is right of the bottom-left column.
-    public static let batterSpot = SIMD3<Float>(-8.0, boardTop, 0.3)
-    /// How far the batter is turned from facing the plate toward the camera behind it (radians about +y, so the
-    /// spout or crank still points at the plate and the painted chevron shows).
+    public static var batterSpot: SIMD3<Float> {
+        // As far from the cutter's edge as today (in a person's terms) when the zone is fitted smaller.
+        let closer = SpoonBallProportions.person(designedZone.half) + SpoonBallProportions.person(0.33) - zoneOuter
+        return SpoonBallProportions.about([0, boardTop, 0], [-8.0, boardTop, 0.3]) + [closer, 0, 0]
+    }
+    /// How far the batter is turned from facing the plate toward the camera behind it (radians about +y): side-on
+    /// to the plate, the spoon held across the body. The head turns from there to look out at the pitcher
+    /// (`SpoonBallFigure.batting`), so the cap's brim points down the line of the pitch and the batting camera
+    /// sees the cap and the side of the face.
     public static let batterTurn: Float = -0.4
     /// How far behind the zone plane the batter's hands are (the spoon's pivot): half a unit, so the spoon (0.3
     /// deep at its bowl) lies behind the aim ring and its dot, never over them. The rest of the spoon's pose is
     /// `SpoonBallSwing`.
-    public static let spoonHandsZ: Float = -0.5
+    public static var spoonHandsZ: Float { SpoonBallProportions.person(-0.5) }
 
     /// The batter shuffles in the box with the aim (world units along x), so the piece is alive while aiming.
     public static func batterShuffle(aim: Vec2) -> Float {
-        min(max(Float(aim.x) * 0.15, -0.2), 0.2)
+        SpoonBallProportions.person(min(max(Float(aim.x) * 0.15, -0.2), 0.2))
     }
 
     /// The catcher crouches (in every shot): this much of a piece's full height, standing at
@@ -1054,13 +1093,16 @@ public enum SpoonBallFraming {
     public static let catcherCrouch: Float = 0.55
     public static var catcherHeight: Float { figureHeight * catcherCrouch }
     /// The catcher's feet in the world.
-    public static var catcherSpot: SIMD3<Float> { world(Baseball.fielderHomes[1], height: boardTop) }
+    public static var catcherSpot: SIMD3<Float> {
+        SpoonBallProportions.about([0, boardTop, 0], world(Baseball.fielderHomes[1], height: boardTop))
+    }
     /// The catcher's oven mitt (its middle; it is 1.6 wide and 2.0 tall): at rest beside the plate, and where it
     /// slides to under a pitch crossing at world x (a pitch let go by, or missed, ends up in it).
-    public static let mittRest = SIMD3<Float>(3.4, 1.7, 3.0)
-    public static let mittHalf = SIMD2<Float>(0.8, 1.0)
+    public static var mittRest: SIMD3<Float> { SpoonBallProportions.about([0, boardTop, 0], [1.5, 2.0, 3.6]) }
+    public static var mittHalf: SIMD2<Float> { SpoonBallProportions.person(SIMD2<Float>(0.8, 1.0)) }
     public static func mittCatch(_ x: Float) -> SIMD3<Float> {
-        SIMD3(min(max(x, -2.6), 2.6), 1.7, 2.6)
+        let reach = SpoonBallProportions.person(2.6)
+        return SpoonBallProportions.about([0, boardTop, 0], [0, 1.7, 2.6]) + [min(max(x, -reach), reach), 0, 0]
     }
     /// Seconds a pitch nobody hit takes from the plate into the mitt.
     public static let mittSeconds = 0.3
@@ -1069,12 +1111,12 @@ public enum SpoonBallFraming {
     /// ball never carries on along its curve past the plate and then jumps back to start again.
     public static func pastPlate(_ plate: SIMD3<Float>, after seconds: Double) -> SIMD3<Float> {
         let u = Float(min(max(seconds / mittSeconds, 0), 1))
-        return plate + (mittCatch(plate.x) + [0, 0.2, -0.3] - plate) * u
+        return plate + (mittCatch(plate.x) + SpoonBallProportions.person(SIMD3<Float>(0, 0.2, -0.3)) - plate) * u
     }
     /// Where the pitcher holds the tomato before the throw: out to the side at the hip (beside the body as the
     /// pitch camera sees it, never over the head), on the first-base side. The pitch leaves from here and blends
     /// onto its true line over the first `handBlend` of the flight.
-    public static let handSpot = SIMD3<Float>(3.9, 5.2, -19)
+    public static var handSpot: SIMD3<Float> { SpoonBallProportions.about(moundCentre, [3.9, 5.2, -19]) }
     public static let handBlend: Double = 0.18
 
     /// The lowest a pitch (or its crossing mark) is drawn at ball scale `scale`: resting on the plate's well, so a
@@ -1119,7 +1161,7 @@ public enum SpoonBallFraming {
     }
 
     /// The ring of light that spreads from the point of contact: its starting radius.
-    public static let contactRingRadius: Float = 2.4
+    public static var contactRingRadius: Float { 2.4 * zoneUnit }
 
     // MARK: The spoon ring (the batter's aim)
 
@@ -1188,9 +1230,22 @@ public enum SpoonBallFraming {
     public static let plateBallScale: Float = 0.5
 
     /// The scale to draw the ball at: the far boost, times the batting shot's smaller size as that shot comes in
-    /// (`behindPlate` 0 ... 1).
-    public static func ballScale(distance: Float, behindPlate: Float) -> Float {
-        ballBoost(distance: distance) * (1 + (plateBallScale - 1) * min(max(behindPlate, 0), 1))
+    /// (`behindPlate` 0 ... 1), never less than `minimum` allows at `distance` from the eye (its smallest radius per
+    /// unit of distance, `SpoonBallCamera.ballMinimum`; 0, the default, for none).
+    public static func ballScale(distance: Float, behindPlate: Float, minimum: Float = 0) -> Float {
+        let scale = ballBoost(distance: distance) * (1 + (plateBallScale - 1) * min(max(behindPlate, 0), 1))
+        return max(scale, minimum * distance / ballRadius)
+    }
+
+    /// The camera's hook for the tomato's smallest size on screen: its radius as a share of the screen's height
+    /// (0: no minimum, as today). The camera turns it into a radius per unit of distance for its field of view
+    /// (`SpoonBallCamera.ballMinimum`).
+    public static let ballMinimumScreen: Float = 0
+
+    /// The smallest radius per unit of distance that keeps the tomato `screen` of the screen's height tall (as a
+    /// radius) at vertical field of view `fieldOfView` (degrees).
+    public static func ballMinimum(screen: Float = ballMinimumScreen, fieldOfView: Float) -> Float {
+        screen * 2 * tan(fieldOfView * .pi / 360)
     }
 }
 
@@ -1210,6 +1265,11 @@ public struct SpoonBallCamera: Sendable {
 
     /// Angular frequency of the spring (per second).
     public static let stiffness: Float = 9
+
+    /// The tomato's smallest radius per unit of distance from the eye in this shot
+    /// (`SpoonBallFraming.ballMinimumScreen` at the current field of view): what `SpoonBallFraming.ballScale` keeps
+    /// the drawn ball to.
+    public var ballMinimum: Float { SpoonBallFraming.ballMinimum(fieldOfView: fieldOfView) }
 
     public init(_ kind: SpoonBallFraming.ShotKind = .field) {
         self.init(SpoonBallFraming.CameraAim(kind))

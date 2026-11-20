@@ -344,14 +344,49 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   Migrate `RaceTheme` / `KitchenMeshes` onto shared props so cookie, tomato and board match every game. Heaviest scene:
   `lite` materials allowed, no `glass` material, outlines only if frame time allows. HUD: place in heavy rounded
   `.largeTitle`, "LAP 2 / 3" eyebrow, minimap with mark-shaped dots.
-- **Spoon Ball.** Bread-board infield with flour lines on a blue gingham cloth, toast bases, a plate for home, a
-  cookie-cutter strike zone, a chocolate-bar wall, an oven mitt for the catcher. Wooden-spoon bat in `wood(.light)`,
-  tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required torso band. Backdrop moves to `wall`.
-  The spoon is rigid, one size (about 1.6 pieces long), and never scaled: at contact it crosses the aim ring
+- **Spoon Ball.** Bread-board infield with flour lines on a blue gingham cloth, small dinner plates for bases, a
+  bigger plate for home, a cookie-cutter strike zone, a chocolate-bar wall, an oven mitt for the catcher.
+  Wooden-spoon bat in `wood(.light)`, tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required
+  torso band. Backdrop moves to `wall`.
+  - Owner exemption from the peg figurine: Spoon Ball's players are small chunky toy people
+    (`SpoonBallFigure`, built in `SpoonBallLook.figure`), because the game needs to show which way each player
+    faces, that the batter holds the spoon in both hands, where the glove is, and a throw; a peg or a salt shaker
+    shows none of that to a 6-year-old. Each is still a toy, not a character: rounded boxes and balls, about three
+    heads tall, 6 units to the top of the cap. A cap in the team colour with a deep brim that points where the
+    figure looks, a skin head with two rubber dot eyes and no mouth, a team torso (the Basils with the cream band),
+    team sleeves and bare forearms, deep legs, rubber shoes, and a linen oven mitt with a blue cuff on each
+    fielder's glove hand. Posed only by turning joint entities (running from speed, reaching, throwing, the
+    batter's grip, the catcher's crouch into the big mitt); nothing allocated per frame.
+  - Draw budget. A figure is one mesh on each of its ten joints in one material, its team's toy-paint palette
+    (`KitchenMaterial.palette`: a small texture of colour cells, each with the separate material's roughness and
+    clearcoat; every part samples the middle of its cell), so ten draws; only the chest and the head cast shadows
+    (two shadow draws; the contact shadow grounds the feet). With the contact shadow and the team ring (one
+    two-colour mesh) a ringed fielder or runner is 12 draws, the pitcher, catcher and batter 11. With the bases
+    loaded the figures with their rings and contact shadows are 153 draws (7 x 12 + 3 x 11 + 3 x 12), and about
+    163 all told on a review recount, down from about 284; the whole scene is about 270 (it was about 390 with
+    the separate-part figures, about 240 to 270 with the salt shakers), plus about 26 shadow draws for the figures. Counted on Linux from the part list (`BaseballFigureMeshTests`); on device, check the
+    frame time in the field shot with runners on.
+  - Readability at the smallest size (a deep fielder, about 34 pt tall on an SE): the brim sticks out past the
+    face by over 4 pt, the eyes are about 2.4 pt dots, the mitt about 8 by 6 pt. The eyes sit low on the face and
+    the brim high at the crown's widest, so from the game's 26 to 35 degree cameras most of each eye shows under
+    the brim, facing the camera or turned 30 degrees from it (a ray-cast test, `BaseballFigureTests`).
+  The spoon is rigid, one size (about 1.6 figures long), and never stretched: at contact it crosses the aim ring
   wherever the rules allow it, by the batter's hands moving to the ring's height, a short step and a lean, and the
   bowl turning flat for a low ring, never by stretching (`SpoonBallSwing`). A remote swing snaps to its ring.
-  Fielders (not pitcher or catcher) and runners stand in a thin team ring, team deep on a chalk edge, raised over
-  every flour and chalk line (`SpoonBallLayers`). The team deeps keep a clear lightness step (1.6:1); Basils
+  Before the swing the batter waits in a ready stance, the spoon up and back over the rear shoulder, clear of the
+  zone; the count-in draws it on back and the swing brings it round from there.
+  - Proportions: one knob, `SpoonBallProportions.figureScale` (1.0 today). Everything sized to a person follows
+    it: the figures, the spoon, the mitts and the catcher's big one, the plates, team rings, contact shadows and
+    mark tokens, the footprint, the zone (size and height over the batter's feet) and its frame, the box and
+    where the batter and catcher stand, and the pitcher's hand and release (the pitch's pull scales with it, so its
+    shape in zone units holds). It never changes a rule: the field, the wall clearance (fixed; the footprint must
+    fit inside it), the tomato, timings and the host's judging do not follow it, nor do the cameras. Lowering it
+    (about 0.4 puts a base path at about 11 figure-heights) is a one-line change; `BaseballProportionsTests`
+    checks the geometry there.
+  - The strike zone is a thin frame (a slim, shallow enamel band with a chalk hairline and a very faint fill),
+    not a glass box: it marks the zone without covering the batter and the pitch.
+  Fielders (not pitcher or catcher) and runners stand in a thin team ring, team deep on a chalk edge (one mesh),
+  raised over every flour and chalk line (`SpoonBallLayers`). The team deeps keep a clear lightness step (1.6:1); Basils
   controls use a darker green (`TeamStyle.controlFill`) so their white labels reach 4.5:1.
 - **Table Kickabout.** Chopping-board pitch (`wood`, chalk lines) on gingham cloth (replaces cool #D6E3F7 table and
   #E6EDFA backdrop). Goals are kitchen sieves on their side: team-coloured rim and handle, see-through steel mesh net. Mint / Mustard figurines, mark-shaped

@@ -3,108 +3,12 @@ import RealityKit
 import UIKit
 import AppUI
 
-/// Spoon Ball's pieces and table in RealityKit (docs/ART_DIRECTION.md, the Kickabout recipe): the Tomatoes are
-/// salt shakers and the Basils pepper mills, the same pieces Table Kickabout plays with, in the Spoon Ball team
-/// colours; and the whole toy stands on a walnut kitchen table. Built once and cached; the scene clones.
+/// Spoon Ball's table and props in RealityKit (docs/ART_DIRECTION.md, the Kickabout recipe): the whole toy stands
+/// on a walnut kitchen table. The players are toy people (`SpoonBallLook.figure`, BaseballFigureLook.swift).
+/// Built once and cached; the scene clones.
 @MainActor
 enum SpoonBallLook {
     typealias P = SpoonBallPieces
-
-    private static var pieces: [String: Entity] = [:]
-
-    /// A team's table piece standing on y = 0 and facing +X. The returned entity holds one child named "body"
-    /// (lean, bob and tip that; it carries the scale), which holds the parts. No faces: the front shows as the
-    /// salt's spout or the mill's crank, and a cream chevron on the body.
-    ///
-    /// Salt (Tomatoes): a deep-red foot, a glazed tomato-red ceramic body, a steel dome cap with a rosette of holes
-    /// and a spout. Mill (Basils): a deep-green foot, a basil-green painted body with the cream band, a light wooden
-    /// cap and knob and a steel crank with a wooden handle.
-    static func piece(team: Int) -> Entity {
-        let t = min(max(team, 0), 1)
-        let key = "piece-\(t)-\(KitchenMaterial.quality.rawValue)-\(GraphicsSettings.tier.rawValue)"
-        if let proto = pieces[key] { return proto.clone(recursive: true) }
-        let style = TeamColor.spoonBall[t]
-        let kind = P.kind(team: t)
-        let root = Entity()
-        root.name = kind == .saltShaker ? "saltShaker" : "pepperMill"
-        let body = Entity()
-        body.name = "body"
-        body.scale = SIMD3(repeating: P.scale(kind))
-        root.addChild(body)
-
-        let deep = KitchenMaterial.toyPaintDeep(style.deep)
-        let cream = KitchenMaterial.enamel(tint: KitchenPalette.ceramic)
-        let steel = KitchenMaterial.steel
-        let wood = KitchenMaterial.wood(.light)
-        func lathe(_ profile: [SIMD2<Float>], _ material: any RealityKit.Material, _ name: String) {
-            body.addChild(KitchenProps.model(KitchenMeshes.lathe(profile: profile, segments: 28), material, name: name))
-        }
-
-        switch kind {
-        case .saltShaker:
-            lathe(P.saltFoot, deep, "foot")
-            lathe(P.saltBody, KitchenMaterial.ceramic(tint: style.bright), "shaker")
-            lathe(P.saltCap, steel, "cap")
-            let spout = P.saltSpout
-            let tube = KitchenProps.model(.generateCylinder(height: spout.length, radius: spout.radius), steel, name: "spout")
-            tube.orientation = simd_quatf(angle: -(.pi / 2 - spout.tilt), axis: [0, 0, 1])
-            tube.position = [spout.centre.x, spout.centre.y, 0]
-            body.addChild(tube)
-            if GraphicsSettings.profile.materials > .simple {
-                let holes = P.saltHoles
-                let mesh = MeshResource.generateSphere(radius: holes.radius)
-                let dark = KitchenMaterial.unlit(KitchenPalette.rubber)
-                let top = KitchenProps.model(mesh, dark, name: "hole")
-                top.position = [0, (P.saltCap.last?.y ?? 36) - 0.55, 0]
-                body.addChild(top)
-                for k in 0..<holes.count {
-                    let a = Float(k) / Float(holes.count) * 2 * .pi
-                    let hole = KitchenProps.model(mesh, dark, name: "hole")
-                    hole.position = [cos(a) * holes.ring, holes.ringHeight - 0.45, sin(a) * holes.ring]
-                    body.addChild(hole)
-                }
-            }
-        case .pepperMill:
-            lathe(P.millFoot, deep, "foot")
-            lathe(P.millBody, KitchenMaterial.toyPaint(style.bright), "mill")
-            if style.hasCreamBand {
-                lathe(P.millBand, KitchenMaterial.toyPaint(KitchenPalette.ceramic), "band")
-            }
-            lathe(P.millCap, wood, "cap")
-            let crank = P.millCrank
-            let arm = KitchenProps.model(.generateBox(width: crank.reach, height: crank.thickness, depth: crank.width,
-                                                      cornerRadius: crank.thickness * 0.4), steel, name: "crank")
-            arm.position = [crank.reach / 2, crank.height, 0]
-            body.addChild(arm)
-            let handle = KitchenProps.model(.generateCylinder(height: crank.handleHeight, radius: crank.handleRadius), wood,
-                                            name: "handle")
-            handle.position = [crank.reach - crank.handleRadius - 0.3,
-                               crank.height + crank.thickness / 2 + crank.handleHeight / 2 - 0.3, 0]
-            body.addChild(handle)
-        }
-
-        // The chevron: two short cream bars meeting in an upward point on the front of the body, each laid along
-        // the curve so it hugs the surface.
-        let chevron = P.chevron(kind)
-        let slope: Float = 0.7
-        let bar = MeshResource.generateBox(width: 1.8, height: chevron.thickness, depth: chevron.bar,
-                                           cornerRadius: min(0.8, chevron.thickness * 0.35))
-        for side in [-1, 1] as [Float] {
-            let half = chevron.bar / 2
-            let z = side * half * cos(slope)
-            let y = chevron.apex - half * sin(slope)
-            let around = asin(min(max(z / chevron.surface, -1), 1))
-            let r = chevron.surface - 0.25
-            let e = KitchenProps.model(bar, cream, name: "chevron")
-            e.position = [r * cos(around), y, r * sin(around)]
-            e.orientation = simd_quatf(angle: -around, axis: [0, 1, 0]) * simd_quatf(angle: side * slope, axis: [1, 0, 0])
-            body.addChild(e)
-        }
-
-        KitchenProps.castsShadows(root, true)
-        pieces[key] = root
-        return root.clone(recursive: true)
-    }
 
     /// A player's mark on the board in front of their piece (the batter or the pitcher): a chalk token with their
     /// shape in their deep colour, flat on the table like the chalk lines, its top away from the camera. Sits
@@ -141,28 +45,21 @@ enum SpoonBallLook {
 
     /// The team ring on the table round a fielder's or runner's foot (`SpoonBallPieces.teamRingRadius`): the
     /// team's deep colour on a wider chalk edge, flat and unlit (it reads on the board, the gingham and in shade),
-    /// standing over every flour and chalk line (`SpoonBallPieces.teamRingEdgeLift`). Built once per team, then
-    /// cloned (the clones share its meshes and materials).
+    /// standing over every flour and chalk line (`SpoonBallPieces.teamRingBandLift`). One mesh in a two-colour
+    /// palette (`SpoonBallPieces.teamRingMesh`), so one draw. Built once per team, then cloned (the clones share
+    /// its mesh and material).
     static func teamRing(team: Int) -> Entity {
         let t = min(max(team, 0), 1)
         if let proto = teamRings[t] { return proto.clone(recursive: true) }
-        let holder = Entity()
-        holder.name = "teamRing"
         let style = TeamColor.spoonBall[t]
-        let r = P.teamRingRadius
-        if let edge = KitchenMeshes.ring(radius: r, width: P.teamRingEdge) {
-            let e = KitchenProps.model(edge, KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.85), name: "teamRingEdge")
-            e.position = [0, P.teamRingEdgeLift, 0]
-            holder.addChild(e)
-        }
-        if let band = KitchenMeshes.ring(radius: r, width: P.teamRingWidth) {
-            let e = KitchenProps.model(band, KitchenMaterial.unlit(style.deep), name: "teamRingBand")
-            e.position = [0, P.teamRingBandLift, 0]
-            holder.addChild(e)
-        }
-        KitchenProps.castsShadows(holder, false)
-        teamRings[t] = holder
-        return holder.clone(recursive: true)
+        let key = "spoonball-ring-\(t)"
+        let material = KitchenTextures.palette(key, colours: [KitchenPalette.chalk, style.deep])
+            .map { KitchenMaterial.unlitOpaque($0, key: key) } ?? KitchenMaterial.unlit(style.deep)
+        let ring = KitchenProps.model(meshResource(P.teamRingMesh()), material, name: "teamRing")
+        ring.position = [0, P.teamRingBandLift, 0]
+        KitchenProps.castsShadows(ring, false)
+        teamRings[t] = ring
+        return ring.clone(recursive: true)
     }
 
     // MARK: The table
@@ -186,8 +83,6 @@ enum SpoonBallLook {
         static let clothCheck = KitchenPalette.ginghamBlue.mixed(with: KitchenPalette.linen, amount: 0.45)
         /// The cloth's hem and the foul tapes: the blue glaze, softened toward linen.
         static let hem = KitchenPalette.glazes[1].mixed(with: KitchenPalette.linen, amount: 0.35)
-        /// The cut face of a slice of toast.
-        static let crumb = KitchenPalette.woodRaw.mixed(with: KitchenPalette.chalk, amount: 0.35)
         /// Milk chocolate (the outfield wall), so the scene keeps no near-black.
         static let chocolate = KitchenPalette.chocolate.mixed(with: KitchenPalette.cookie, amount: 0.3)
         /// The bread board's juice groove.
@@ -211,20 +106,13 @@ enum SpoonBallLook {
         return holder
     }
 
-    /// A slice of toast for a base: a crust slab with a pale face, 4.4 across and 0.58 tall, standing on y = 0.
-    static func toast() -> Entity {
-        let holder = Entity()
-        holder.name = "toast"
-        let crust = KitchenProps.model(.generateBox(width: 4.4, height: 0.5, depth: 4.4, cornerRadius: 0.24),
-                                       KitchenMaterial.matteFood(KitchenPalette.crust), name: "crust")
-        crust.position = [0, 0.25, 0]
-        holder.addChild(crust)
-        let face = KitchenProps.model(.generateBox(width: 3.6, height: 0.08, depth: 3.6, cornerRadius: 0.03),
-                                      KitchenMaterial.matteFood(Tint.crumb), name: "crumb")
-        face.position = [0, 0.54, 0]
-        holder.addChild(face)
-        KitchenProps.castsShadows(holder, false)
-        return holder
+    /// A base: a small dinner plate lying on the board (`SpoonBallPieces.baseRadius` round, the kit's plate with
+    /// its raised rim), cream ceramic like home's bigger plate, standing on y = 0.
+    static func basePlate() -> Entity {
+        let e = KitchenProps.plate(unit: P.baseRadius / 13, tint: KitchenPalette.ceramic)
+        e.name = "basePlate"
+        KitchenProps.castsShadows(e, false)
+        return e
     }
 
     /// The catcher's oven mitt: a linen palm and thumb on a blue cuff, 1.6 wide and 2.0 tall about its origin,

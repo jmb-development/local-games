@@ -351,6 +351,40 @@ public enum KitchenTextures {
         return MaterialParameters.Texture(resource, sampler: .init(descriptor))
     }
 
+    // MARK: Palettes
+
+    /// A palette for a toy painted in a few flat colours with one material: `colours` as equal vertical cells,
+    /// left to right (cell i's middle is at u = (i + 0.5) / count; give every vertex of a part its cell's middle,
+    /// so filtering never blends two cells). 64 x 64, colour (sRGB). `key` names it in the cache.
+    public static func palette(_ key: String, colours: [HexColor]) -> TextureResource? {
+        cells("palette-\(key)", count: colours.count, raw: false) { i in
+            let c = colours[i]
+            return SIMD4<Float>(Float(c.red), Float(c.green), Float(c.blue), 1)
+        }
+    }
+
+    /// The same cells holding plain numbers in 0...1 (linear, raw): a palette's roughness or clearcoat.
+    public static func paletteValues(_ key: String, values: [Float]) -> TextureResource? {
+        cells("paletteValues-\(key)", count: values.count, raw: true) { i in
+            SIMD4<Float>(values[i], values[i], values[i], 1)
+        }
+    }
+
+    /// `count` equal vertical cells across a 64 x 64 texture, cell i filled with `cell(i)`: colour (sRGB) or,
+    /// `raw`, plain linear numbers.
+    private static func cells(_ key: String, count: Int, raw: Bool, cell: (Int) -> SIMD4<Float>) -> TextureResource? {
+        if let hit = cache[key] { return hit }
+        guard count > 0 else { return nil }
+        let n = 64
+        let image = pixelImage(size: n, linear: raw) { x, _ in cell(min(x * count / n, count - 1)) }
+        guard let image,
+              let tex = try? TextureResource(image: image, withName: "kitchen-\(key)",
+                                             options: .init(semantic: raw ? .raw : .color))
+        else { return nil }
+        cache[key] = tex
+        return tex
+    }
+
     // MARK: Drawing helpers
 
     /// Hermite smoothstep: 0 below `e0`, 1 above `e1`.

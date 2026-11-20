@@ -208,6 +208,53 @@ public enum KitchenMaterial {
         return m
     }
 
+    /// Toy paint over palette textures, for a toy painted in several flat colours as one material (one draw for
+    /// a mesh whose parts sample different cells): `colours` (`KitchenTextures.palette`), each cell with its own
+    /// `roughness` and `clearcoat` (`KitchenTextures.paletteValues`; without them toy paint's 0.5 and 0.6), the
+    /// clearcoat's roughness toy paint's 0.2. On the simple quality the colours alone. `key` names it in the cache.
+    public static func palette(_ colours: TextureResource, roughness: TextureResource? = nil,
+                               clearcoat: TextureResource? = nil, key: String) -> any RealityKit.Material {
+        let fullKey = "q\(quality.rawValue)-palette-\(key)"
+        if let hit = cache[fullKey] { return hit }
+        let material: any RealityKit.Material
+        if quality == .simple {
+            var m = SimpleMaterial()
+            m.color = .init(tint: .white, texture: .init(colours))
+            m.roughness = .float(0.55)
+            m.metallic = .float(0)
+            material = m
+        } else {
+            var m = PhysicallyBasedMaterial()
+            m.baseColor = .init(tint: .white, texture: .init(colours))
+            if let roughness {
+                m.roughness = PhysicallyBasedMaterial.Roughness(scale: 1, texture: .init(roughness))
+            } else {
+                m.roughness = .init(floatLiteral: 0.5)
+            }
+            m.metallic = .init(floatLiteral: 0)
+            if let clearcoat {
+                m.clearcoat = PhysicallyBasedMaterial.Clearcoat(scale: 1, texture: .init(clearcoat))
+            } else {
+                m.clearcoat = .init(floatLiteral: 0.6)
+            }
+            m.clearcoatRoughness = .init(floatLiteral: 0.2)
+            material = m
+        }
+        cache[fullKey] = material
+        return material
+    }
+
+    /// An unlit material that shows `texture` opaque (no blending; its alpha ignored), for flat markings in a
+    /// palette's colours. `key` names it in the cache.
+    public static func unlitOpaque(_ texture: TextureResource, key: String) -> any RealityKit.Material {
+        let k = "unlitOpaque-\(key)"
+        if let hit = cache[k] { return hit }
+        var m = UnlitMaterial()
+        m.color = .init(tint: .white, texture: .init(texture))
+        cache[k] = m
+        return m
+    }
+
     /// An unlit material showing `texture` (with its alpha), tinted by `tint`; for decals, badges and fades.
     public static func unlitTexture(_ texture: TextureResource, tint: HexColor = .white, opacity: Float = 1,
                                     key: String) -> any RealityKit.Material {
