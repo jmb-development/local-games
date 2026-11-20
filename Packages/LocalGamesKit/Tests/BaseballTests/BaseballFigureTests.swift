@@ -231,6 +231,13 @@ final class BaseballFigureTests: XCTestCase {
             }
         }
         all.append(Fig.catcher(mitt: F.mittRest, spot: F.catcherSpot).drive)
+        for side in [Fig.Side.left, .right] {
+            for down in [Float(0), 0.5, 1] {
+                for ball in [nil, SIMD3<Float>(0.5, 6, 1), SIMD3<Float>(3, -1, -2)] {
+                    all.append(Fig.layingOut(ball: ball, down: down, side: side))
+                }
+            }
+        }
         for drive in all {
             let p = Fig.pose(drive)
             XCTAssertEqual(simd_distance(p.upperLeft.position, p.foreLeft.position), Fig.upperArm, accuracy: 1e-3)
@@ -501,6 +508,39 @@ final class BaseballFigureTests: XCTestCase {
             XCTAssertLessThan(simd_distance(feet, last), 0.1, "no jump at \(ball.x)")
             last = feet
         }
+    }
+
+    /// A fielder laid out for a ball dives, not topples: it stops running, the whole figure tipped over about its
+    /// feet and lifted a little, the glove arm stretched out past the head along the dive (to the ball when there
+    /// is one), the mitt and the cap clear of the table.
+    func testALaidOutFielderStretchesOutTheMitt() {
+        for side in [Fig.Side.left, .right] {
+            for yaw in [Float(0), 1, -2.5] {
+                let feet = SIMD3<Float>(5, F.boardTop, -30)
+                let place = Fig.Placement(feet: feet, yaw: yaw, tip: 1.2, lift: Fig.layoutLift)
+                for ball in [nil, feet + place.forward * 7 + [0, 1, 0]] {
+                    let drive = Fig.layingOut(ball: ball.map(place.local), down: 1, side: side)
+                    XCTAssertEqual(drive.run, 0)
+                    XCTAssertEqual(drive.gloveSide, side)
+                    let pose = Fig.pose(drive)
+                    let along = { (p: SIMD3<Float>) in simd_dot(place.world(p) - feet, place.forward) }
+                    // The mitt leads: past the head and the cap, about a whole figure out along the dive.
+                    XCTAssertGreaterThan(along(pose.mitt), along(pose.headCentre) + 1, "\(side) \(yaw)")
+                    XCTAssertGreaterThan(along(pose.mitt), along(pose.capTop))
+                    XCTAssertGreaterThan(along(pose.mitt), Fig.height * 0.9)
+                    // Off the table, every part of it above the board.
+                    XCTAssertGreaterThan(place.world(pose.mitt).y - Fig.mittHalf.x, feet.y - 0.05)
+                    XCTAssertGreaterThan(place.world(pose.headCentre).y - Fig.headRadius, feet.y)
+                    XCTAssertGreaterThan(place.world([0, 0, 0]).y, feet.y, "lifted")
+                    // The arm is stretched, not bent.
+                    let shoulder = side == .left ? pose.upperLeft.position : pose.upperRight.position
+                    XCTAssertGreaterThan(simd_distance(shoulder, pose.gloveHand), Fig.armReach * 0.97)
+                }
+            }
+        }
+        // Not yet going down, the glove is still at the ready spot.
+        let ready = Fig.gloveTarget(ball: .zero, weight: 0, side: .left)
+        XCTAssertEqual(Fig.layingOut(ball: nil, down: 0, side: .left).glove, ready)
     }
 
     /// The pitcher, a step to the side of the cookie's middle, has the tomato in its throwing hand from the set

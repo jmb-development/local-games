@@ -88,6 +88,7 @@ public enum SpoonBallFigure {
     public static let cuffHeight: Float = 0.3
 
     /// The figure's reach round its feet standing (shoes, arms at its sides, the mitt): what `footRadius` means.
+    /// Only the cap's brim, up at head height, reaches a little further (still well inside the contact shadow).
     public static let standingRadius: Float = 1.7
 
     /// A figure's head, cap included, is this tall from the neck (for the crouch sums).
@@ -675,6 +676,30 @@ public enum SpoonBallFigure {
         return d
     }
 
+    /// A fielder laid out for a ball (`down` of the way over; the scene tips the whole figure forward by its
+    /// placement's `tip` and lifts it `layoutLift` of `down` off the table, so it reads as a dive, not a topple):
+    /// not running, the glove arm stretched out past the head the way the body lies, toward the ball (`ball`, in
+    /// the body's frame) if there is one, the head along the arm.
+    public static func layingOut(ball: SIMD3<Float>?, down: Float, side: Side) -> Drive {
+        var d = Drive()
+        d.gloveSide = side
+        let shoulder = SIMD3<Float>(0, hipY + shoulderUp, side.sign * shoulderHalf)
+        // Out past the head along the body, a little ahead of it.
+        var aim = simd_normalize(SIMD3<Float>(0.35, 1, 0))
+        if let ball, simd_length(ball - shoulder) > 0.01 {
+            aim = simd_normalize(aim + simd_normalize(ball - shoulder))
+        }
+        let w = min(max(down, 0), 1)
+        let stretched = shoulder + aim * armReach * 1.1
+        let ready = gloveTarget(ball: .zero, weight: 0, side: side)
+        d.glove = ready + (stretched - ready) * w
+        return d
+    }
+
+    /// How far a laid-out fielder is lifted off the table at full length (world units).
+    public static let layoutLift: Float = 0.4
+
+    // MARK: The pitcher
     // MARK: The pitcher
 
     /// The pitcher stands this far to the side of the cookie's middle (toward the world's +X, the first-base

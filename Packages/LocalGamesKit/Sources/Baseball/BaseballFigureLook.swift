@@ -215,21 +215,14 @@ struct SpoonBallFigureState {
         return now
     }
 
-    /// Sets the figure's entity (feet, turn, scale) and its "body" (tip, lift) to `place`. `laid` of the tip (a
-    /// lay-out) goes on `tilt`, the node between the entity and the body that the whole figure hangs from; the
-    /// rest of it (a dive's stretch, the pitcher's rock) on the body. Both turn about the same axis through the
-    /// feet, so together they tip the figure by `place.tip`.
-    func place(_ place: Fig.Placement, entity: Entity, body: Entity, tilt: Entity? = nil, laid: Float = 0) {
+    /// Sets the figure's entity (feet, turn, scale) and its "body" (tip and lift, about the feet) to `place`,
+    /// writing only what changed.
+    func place(_ place: Fig.Placement, entity: Entity, body: Entity) {
         if simd_distance(entity.position, place.feet) > 0.0001 { entity.position = place.feet }
         entity.orientation = simd_quatf(angle: place.yaw, axis: [0, 1, 0])
         if abs(entity.scale.x - place.scale) > 0.0001 { entity.scale = SIMD3(repeating: place.scale) }
-        var bodyTip = place.tip
-        if let tilt {
-            tilt.orientation = simd_quatf(angle: -laid, axis: [0, 0, 1])
-            bodyTip -= laid
-        }
         body.position = [0, place.lift, 0]
-        body.orientation = simd_quatf(angle: -bodyTip, axis: [0, 0, 1])
+        body.orientation = simd_quatf(angle: -place.tip, axis: [0, 0, 1])
     }
 
     /// Poses the joints for `drive` (only when it changed).

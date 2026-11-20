@@ -140,6 +140,34 @@ final class BaseballFigureMeshTests: XCTestCase {
         }
     }
 
+    /// Standing, the figure's body, arms and mitt are inside its foot radius (the mitt's edge at most 0.1 past,
+    /// as `BaseballFigureTests` allows), and only the cap's brim reaches further, still well inside the contact
+    /// shadow (the kit's 1.3 to 1.5 times the foot radius); the shadow and the team ring are inside the footprint
+    /// the wall clearance is built from, so nothing of a fielder standing at the wall pokes through it.
+    func testTheFigureAndItsShadowAreInsideTheFootprint() {
+        let standing = Fig.standing
+        var body: Float = 0, head: Float = 0
+        for look in looks {
+            for model in Fig.models(band: look.band, glove: look.glove) where model.showing != .bare {
+                let j = joint(model.joint, in: standing)
+                for p in Fig.mesh(model).positions {
+                    let w = j.point(p)
+                    let r = simd_length(SIMD2(w.x, w.z))
+                    if model.joint == "head" { head = max(head, r) } else { body = max(body, r) }
+                }
+            }
+        }
+        for kind in P.Kind.allCases {
+            XCTAssertLessThanOrEqual(body, P.footRadius(kind) + 0.1, "the body, arms and mitt round the feet")
+            let shadow = P.contactShadowScale * P.footRadius(kind)
+            XCTAssertGreaterThan(shadow, max(body, head) + 0.5, "the shadow shows round the whole figure")
+            XCTAssertLessThanOrEqual(shadow, P.footprint)
+        }
+        XCTAssertGreaterThanOrEqual(P.contactShadowScale, 1.3)
+        XCTAssertLessThanOrEqual(P.contactShadowScale, 1.5)
+        XCTAssertLessThanOrEqual(P.teamRingRadius + P.teamRingEdge / 2, P.footprint + 1e-4)
+    }
+
     // MARK: The team ring
 
     /// The team ring is one mesh in two colours: the deep band between two strips of the chalk edge, where the two
