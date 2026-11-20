@@ -435,7 +435,22 @@ extension Baseball {
                     if caught, onBag, runners[i].spot.target == start { runners[i].tagFrom = t }
                 }
             }
-            if !caught { force(at: t) }
+            if caught { separate(at: t) } else { force(at: t) }
+        }
+
+        /// After a catch nobody is forced, so nobody moves up: a runner going for the base of the runner ahead
+        /// (or past it) stops one short, tagging up on their own bag if that is where it leaves them.
+        mutating func separate(at t: Double) {
+            for i in runners.indices.reversed() where !runners[i].spot.out {
+                guard let front = lead(i) else { continue }
+                let ahead = runners[front].spot.target
+                guard ahead < 4, runners[i].spot.target >= ahead else { continue }
+                let start = runners[i].spot.start
+                runners[i].spot.target = max(start, ahead - 1)
+                if runners[i].spot.target == start, abs(runners[i].spot.s - Double(start)) < 1e-6 {
+                    runners[i].tagFrom = t
+                }
+            }
         }
 
         /// Nobody shares a base (home aside): a runner with someone coming up behind to their base moves up.
@@ -443,8 +458,9 @@ extension Baseball {
             for i in runners.indices where !runners[i].spot.out {
                 guard let back = trail(i) else { continue }
                 let behind = runners[back].spot.target
-                if behind < 4, runners[i].spot.target <= behind {
-                    runners[i].spot.target = behind + 1
+                // Someone behind coming home (or to this base) can't pass: this runner goes on ahead of them.
+                if runners[i].spot.target < 4, runners[i].spot.target <= behind {
+                    runners[i].spot.target = min(behind + 1, 4)
                     runners[i].departAt = min(runners[i].departAt, t)
                 }
             }
@@ -474,7 +490,17 @@ extension Baseball {
             if go {
                 let to = ahead ? r.spot.target + 1 : r.spot.lastBase + 1
                 guard to <= (r.spot.start == 0 ? Baseball.topBatterBase : 4) else { return false }
-                if to < 4, let front = lead(i), runners[front].spot.target <= to { return false }
+                // Nobody passes the runner ahead or shares their base (home holds everyone). While the fly is up a
+                // runner waiting on their bag is there until the catch, whatever they've been sent for: someone
+                // already running (the batter) can come up to that bag, never past it.
+                if let front = lead(i) {
+                    let ahead = runners[front].spot
+                    if unresolvedHold, ahead.holding, !r.spot.holding {
+                        if to > ahead.start { return false }
+                    } else if ahead.target < to || (to < 4 && ahead.target == to) {
+                        return false
+                    }
+                }
                 if r.spot.holding, let catchAt = run.hold, unresolvedHold {
                     // A Go while the fly is up: they stay on the bag and go the moment it comes down (a perfect
                     // tag-up if it's caught, a head start if it drops). Nobody is ever caught off the bag by it.
@@ -498,7 +524,10 @@ extension Baseball {
                 // The batter never heads back home: first base is as short as they can stop.
                 let to = max(r.spot.lastBase, r.spot.target - 1, r.spot.start == 0 ? 1 : 0)
                 guard to != r.spot.target else { return false }
-                if !unresolvedHold, let back = trail(i), runners[back].spot.target >= to { return false }
+                // Nobody backs into the base the runner behind is going for. While the fly is up the batter alone
+                // may still be headed there: a catch puts them out, a drop forces the runner ahead back up.
+                if let back = trail(i), runners[back].spot.target >= to,
+                   !(unresolvedHold && runners[back].spot.start == 0) { return false }
                 r.spot.target = to
                 if Double(to) < s { r.breakSpeed = nil }
                 if r.spot.left, to == r.spot.start { r.spot.left = false }
