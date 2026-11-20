@@ -1104,12 +1104,18 @@ public enum SpoonBallFraming {
     /// home run's tomato clears the back of the chocolate as the rules' ball does, and eases out again beyond it.
     /// The move is along the line from home plate, sized so the reach along the panel's normal (`wallReach`) moves
     /// by exactly the difference: continuous across the panels' seams, and never more than the difference over
-    /// the cosine of half a panel. At today's size the two balls are the same and every spot is drawn as it is.
-    /// Drawing only: it never changes a ruling.
+    /// the cosine of half a panel. The wall stands only between the foul lines, so a ball in foul ground is drawn
+    /// where it is: the move is whole in fair ground and fades out over the rules' ball's radius past a line (as
+    /// far as that ball could still touch the wall's end), so a ball by the foul pole never jumps. Being radial,
+    /// the move never takes a ball across a line. At today's size the two balls are the same and every spot is
+    /// drawn as it is. Drawing only: it never changes a ruling.
     public static func drawnSpot(_ p: Vec2) -> Vec2 {
         let gap = Baseball.flightBallRadius - Double(ballRadius)
         let distance = p.length
-        guard gap != 0, distance > 0 else { return p }
+        // How far into foul ground (0 in fair ground), and so how much of the move: none once clear of the wall.
+        let foulBy = max(0, (abs(p.x) - p.y) / 2.0.squareRoot())
+        let against = 1 - foulBy / Baseball.flightBallRadius
+        guard gap != 0, distance > 0, against > 0 else { return p }
         let q = SIMD3<Double>(p.x, p.y, 0)
         let reach = Baseball.wallReach(q)
         let face = Baseball.fenceDistance - Baseball.flightBallRadius
@@ -1128,7 +1134,7 @@ public enum SpoonBallFraming {
         }
         let out = p * (1 / distance)
         let normal = Baseball.wallNormal(q)
-        return p + out * (gap * share / (out.x * normal.x + out.y * normal.y))
+        return p + out * (gap * share * against / (out.x * normal.x + out.y * normal.y))
     }
 
     /// How far before the wall's inner face the drawn ball starts moving onto it (`drawnSpot`): short, so a catch

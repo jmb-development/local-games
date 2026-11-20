@@ -294,7 +294,8 @@ final class BaseballFlightTests: XCTestCase {
 
     /// At the proportions in force, the drawn tomato (`F.ballRadius`, drawn at `F.drawnSpot`) meets the wall's inner
     /// face exactly when the rules' ball caroms off it, never short of it and never through it, and is never
-    /// pulled along faster than three times the ball itself.
+    /// pulled along faster than three times the ball itself; in foul ground, where there is no wall, it is drawn
+    /// where it is, and along the wall past the poles it never jumps.
     func drawnBallMeetsTheWall(_ label: String) {
         let radius = Double(F.ballRadius)
         func edge(_ q: SIMD3<Double>) -> Double {
@@ -325,6 +326,38 @@ final class BaseballFlightTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(caroms, 100, label)
+        // Foul ground has no wall: a ball clear of the lines by the rules' ball's radius is drawn where it is.
+        var foul = 0
+        for launch in Self.launches where abs(launch.spray) > B.foulAngle {
+            let flight = B.ballFlight(launch)
+            var t = 0.0
+            while t < flight.end.time {
+                let q = flight.position(at: t)
+                let p = Vec2(q.x, q.y)
+                if (abs(p.x) - p.y) / 2.0.squareRoot() >= B.flightBallRadius {
+                    XCTAssertEqual(F.drawnSpot(p), p, "\(label): \(launch) at \(t), no wall in foul ground")
+                    if B.wallReach(q) > B.fenceDistance - B.flightBallRadius - F.wallNudgeRamp { foul += 1 }
+                }
+                t += 0.05
+            }
+        }
+        XCTAssertGreaterThan(foul, 20, "\(label): foul balls out by the wall's line")
+        // Along the wall across the foul lines, by the poles: the drawn ball never jumps.
+        for side in [-1.0, 1] {
+            for depth in [B.fenceDistance - B.flightBallRadius - 0.5, B.fenceDistance - B.flightBallRadius,
+                          B.fenceDistance + 1] {
+                var last = F.drawnSpot(B.polar(depth, side * 40)), raw = B.polar(depth, side * 40)
+                var degrees = 40.0
+                while degrees < 52 {
+                    degrees += 0.01
+                    let p = B.polar(depth, side * degrees), drawn = F.drawnSpot(p)
+                    XCTAssertLessThanOrEqual((drawn - last).length, 3 * (p - raw).length + 1e-9,
+                                             "\(label): at the pole, \(depth) at \(degrees)")
+                    last = drawn
+                    raw = p
+                }
+            }
+        }
     }
 
     /// A ball still over the wall's top as it reaches the inner face is a home run; lower, it comes back off the
