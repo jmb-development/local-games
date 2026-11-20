@@ -41,9 +41,9 @@ final class BaseballStealingTests: XCTestCase {
 
     // MARK: The gate
 
-    func testTheGateIsOffInAppStoreBuildsAndOnInTestBuilds() {
-        XCTAssertFalse(B.baseStealingInAppStoreBuilds, "the owner decides after the playtest")
-        XCTAssertFalse(B.baseStealingOn(testBuild: false), "an App Store build plays as before")
+    func testTheGateIsOnInEveryBuild() {
+        XCTAssertTrue(B.baseStealingInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
+        XCTAssertTrue(B.baseStealingOn(testBuild: false), "App Store builds steal too")
         XCTAssertTrue(B.baseStealingOn(testBuild: true), "Xcode and Labs builds steal")
         XCTAssertTrue(B.rules(chase: true, running: true, stealing: true).contains("Steal"))
         XCTAssertFalse(B.rules(chase: true, running: true, stealing: false).contains("Steal"))
@@ -52,6 +52,78 @@ final class BaseballStealingTests: XCTestCase {
         var sim = Table(playerCount: 4, seed: 4)
         sim.overrideState(B.initialState(players: sim.players, seed: 4, chase: true, running: false, stealing: true))
         XCTAssertFalse(sim.state.stealOn)
+    }
+
+    // MARK: The camera
+
+    /// At the toy scale the low strike-zone camera stands in the catcher's place (the catcher put away, the ball
+    /// not drawn past the plate), so a steal's throw cuts every phone to the diamond (`SpoonBallFraming.infield`):
+    /// not before the latest swing could still be timed, as the catcher pops up and before the release, and held
+    /// through the call. There the catcher is drawn, and so are the ball in the hands, the throw and the bag, on
+    /// screen on every phone; the rig cuts rather than easing. A steal of home's tag at the plate is in the picture
+    /// too. Today's shots show the catcher and the ball, and keep them.
+    func testAtTheToyScaleAStealsThrowCutsToTheDiamond() throws {
+        typealias F = SpoonBallFraming
+        defer { SpoonBallToday.tearDown() }
+        for toy in [true, false] {
+            if toy { SpoonBallToyScale.setUp() } else { SpoonBallToday.setUp() }
+            for (bases, runners) in [(0b001, 1 << 1), (0b100, 1 << 3)] {
+                var sim = try pitched(bases: bases)
+                let pitcher = try XCTUnwrap(sim.state.pitcher), batter = try XCTUnwrap(sim.state.batter)
+                let watcher = try XCTUnwrap(sim.players.map(\.id).first { $0 != batter && $0 != pitcher })
+                let phones = [batter, pitcher, watcher].map { BaseballClient(me: $0) }
+                for phone in phones { phone.receive(sim.publicView(), at: 0) }
+                try steal(&sim, runners: runners, at: 0.3)
+                for phone in phones { phone.receive(sim.publicView(), at: 0.3) }
+                let view = sim.publicView()
+                let pitch = try XCTUnwrap(view.pitch)
+                let t = try XCTUnwrap(B.stealThrow(try XCTUnwrap(view.steal), pitch: pitch))
+                let cut = t.caught + F.stealCutDelay
+                XCTAssertGreaterThan(F.stealCutDelay, B.timingWindow * 1.08 * 1.15, "past the latest swing")
+                XCTAssertLessThan(cut, t.release, "before the throw")
+                XCTAssertLessThanOrEqual(t.popUp, cut, "as the catcher is up")
+                for phone in phones {
+                    let close = F.shotKind(for: phone, at: t.caught)
+                    XCTAssertNotEqual(close, .infield, "the pitch is watched as ever")
+                    XCTAssertEqual(F.shotKind(for: phone, at: cut - 0.01), close)
+                    XCTAssertEqual(F.shotKind(for: phone, at: cut) == .infield, toy, "the throw at toy \(toy)")
+                }
+                guard toy else { continue }
+                // The call arrives (taken): still the diamond until the next pitch is aimed.
+                try take(&sim)
+                while sim.state.phase == .pitch { try sim.tick(B.dt) }
+                for phone in phones {
+                    phone.receive(sim.publicView(), at: t.arrive)
+                    XCTAssertEqual(F.shotKind(for: phone, at: t.arrive + 0.2), .infield, "held through the call")
+                }
+                // The rig cuts there from the low camera (and round from the pitcher's view).
+                for from in [F.ShotKind.batting, .plateSide, .moundSide] {
+                    var rig = SpoonBallCamera(F.CameraAim(from))
+                    rig.follow(F.CameraAim(.infield), dt: 1.0 / 60)
+                    XCTAssertEqual(rig.eye, F.infield.eye, "cut from \(from)")
+                }
+                // Everything is drawn there, and on screen on every phone: the catcher, the ball in the hands, its
+                // flight and the bag (home, for a steal of home).
+                let eye = F.infield.eye
+                XCTAssertFalse(F.hidesCatcher(eye: eye))
+                var points = [F.catcherSpot, F.catcherSpot + [0, F.catcherHeight, 0], F.world(t.bag, height: F.boardTop)]
+                var k = t.popUp
+                while k <= t.arrive + 0.2 {
+                    if let ball = B.stealBall(t, at: k) {
+                        points.append(F.world(ball.position, height: F.boardTop + F.ballRadius
+                                              + Float(ball.height) * F.flightHeightScale))
+                    }
+                    k += 0.05
+                }
+                for p in points {
+                    XCTAssertTrue(F.drawsBall(at: p, eye: eye))
+                    for (w, h) in [(Float(667), Float(375)), (852, 393), (844, 390)] {
+                        let s = try XCTUnwrap(F.infield.project(p, width: w, height: h))
+                        XCTAssertTrue(s.x > 0 && s.x < w && s.y > 0 && s.y < h, "\(p) on screen on \(w): \(s)")
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Outcomes

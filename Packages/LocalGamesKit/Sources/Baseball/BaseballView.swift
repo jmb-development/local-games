@@ -24,7 +24,8 @@ import SwiftUI
 /// one-row strip beside the scoreboard (the pitcher's half of it says how the pitch came out) and the call slot
 /// sits on the right above the Swing disc.
 /// Every slot is reserved in both layouts, so nothing moves between pitches, and nothing sits over the strike
-/// zone. My controls: the aim pad bottom-left moves the spoon ring, and pressing and holding the Swing disc
+/// zone. My controls: the aim stick under my left thumb moves the spoon ring (it rests bottom-left, and floats to
+/// wherever the thumb lands on the left half), and pressing and holding the Swing disc
 /// bottom-right loads the swing (let go to swing), when I bat; the pitch chips and zone pad when I pitch; tap
 /// anywhere to catch (bottom-right disc) when a ball comes to my side's glove (test builds, `Baseball.chaseFielding`:
 /// when I run the fielder, the left thumb is a stick that runs them and the right has Catch and Dive,
@@ -32,7 +33,7 @@ import SwiftUI
 /// someone out, a four-button throw pad comes up under my right thumb, laid out like the diamond (second top,
 /// first right, third left, home bottom), with the best throw lit, and I tap a base on it (`ThrowPad`); the live
 /// bases are marked on the field for everyone (`ThrowMarkers`, never touchable). The batting layout's rectangles
-/// come from `SpoonBallLayout`. Before my first pitch of a match a ghost fingertip slides over the aim pad
+/// come from `SpoonBallLayout`. Before my first pitch of a match a ghost fingertip pushes the resting aim stick
 /// (moving the real ring) and the Swing disc shows a ghost hold; any touch ends it.
 ///
 /// DEBUG builds: the launch argument `-LGDebugSpoonBallDemo` makes this phone play its own side with no touches
@@ -108,6 +109,8 @@ struct SpoonBallView: View {
                 } else {
                     client.stepGhost(at: clock.now())
                 }
+                // The left thumb's aim stick moves the spoon ring on.
+                client.stepAimStick(at: clock.now())
                 #if DEBUG
                 if SpoonBallDemoDriver.isOn {
                     demo.step(client: client, view: context.publicView, now: clock.now(), release: releaseSwing,

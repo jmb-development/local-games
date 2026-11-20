@@ -10,7 +10,7 @@ import RealtimeKit
 /// update event, so the figurines and the ball move at the display rate, not the 30 Hz step rate). Everything is
 /// built once from the shared kitchen kit (`AppUI/Kitchen`) and `FootballLook`: warm key light with soft
 /// shadows, a glazed-tile court in a wooden frame on a butcher-block counter in a kitchen (`KitchenRoom`: tiled
-/// backsplash, wall cabinets, a window, a soft haze), kitchen sieves for goals, salt shakers (Mint) and pepper
+/// backsplash, wall cabinets, a window, a soft haze), wire fry baskets for goals, salt shakers (Mint) and pepper
 /// mills (Mustard) for the players (`FootballPieces`, built by `FootballLook.piece`) and a cherry tomato; jars, a
 /// utensil crock and crockery stand along the backsplash behind the far touchline, out of the way of the play. The
 /// pieces' body language (facing, lean, stride, kick) comes from `FigureAnimator`, and they tip on the edge of
@@ -59,10 +59,12 @@ struct FootballWorld3DView: View {
 /// Owns the RealityKit entities and moves them every rendered frame.
 @MainActor
 final class Football3DScene {
-    // Camera: on the +y sideline, looking across the board at about 35 degrees (the tabletop minimum); glides
-    // along x after the ball on a critically damped spring (no jerks when the ball is kicked or a kickoff resets it).
+    // Camera: on the +y side, looking across the board at about 35 degrees (the tabletop minimum); glides after my
+    // own figurine on a critically damped spring (no jerks when the ball is kicked or a kickoff resets it).
     static let cameraHeight = Float(FootballFraming.cameraHeight)
-    static let cameraBack = Float(FootballFraming.cameraBack)
+    static let eyeOut = Float(FootballFraming.eyeOut)
+    /// How far (scene units) the camera kicks on the hardest impact (`punch` = 1).
+    static let punchSize: Float = 5
     /// Vertical field of view (degrees). Vertical, so the whole depth of the board (near frame to far frame,
     /// with the backsplash band above it for the scoreboard) fits on every phone shape: a wider screen shows more
     /// of the board's length rather than cutting off the near touchline. About 57 degrees across at 667x375.
@@ -77,8 +79,9 @@ final class Football3DScene {
     static let goalSwingSide: Float = 150
     // How far it slides after the ball (and keeps the ball clear of the buttons) and how far the look-at point
     // drifts toward the ball's side: `FootballFraming`.
-    /// The follow spring's natural frequency (rad/s): settles in about half a second.
-    static let cameraSpring: Double = 4.2
+    /// The follow spring's natural frequency (rad/s): settles in a bit under a second, so following my figurine
+    /// stays gentle.
+    static let cameraSpring: Double = 3.4
 
     /// Kit scales (1 cm of the kit = this many scene units). The pieces are built in scene units
     /// (`FootballPieces`: a 36-tall salt on a 14.4 foot, a 47-tall mill on 14; the rules' figureRadius is 15).
@@ -87,19 +90,22 @@ final class Football3DScene {
     static let tableY: Float = -12
     /// The wooden frame's width round the court.
     static let rim: Float = 12
-    /// How far behind the goal line the sieve's rim stands (just behind the frame).
-    static let sieveBehind: Float = 14
+    /// How far behind the goal line the fry basket's posts stand (on the frame's end, either side of the mouth).
+    static let goalBehind: Float = 4
     /// The kitchen round the board (`KitchenRoom`): 1 cm of its furniture is this many scene units (a kettle
     /// stands a little taller than a figurine), and its back wall stands this far behind the board's far frame,
     /// so the wall sits where the old backsplash did (z = -350) with the jars and crockery in front of it.
     static let roomUnit: Float = 3
     static let roomGap: Float = 168
-    /// Half the board's footprint (x, z) including the frame and the goal sieves with their handles.
-    static let boardHalfExtent = SIMD2<Float>(Float(Football.halfLength) + 100, Float(Football.halfWidth) + 12)
+    /// Half the board's footprint (x, z) including the frame and the goal baskets with their handles.
+    static let boardHalfExtent = SIMD2<Float>(Float(Football.halfLength) + 130, Float(Football.halfWidth) + 12)
 
     /// Goal sprinkles: pool size and how long a burst lasts (seconds).
     static let sprinkleCount = 36
     static let sprinkleLife: Double = 2.4
+    /// Impact crumbs: pool size and how long one lasts (seconds).
+    static let crumbCount = 40
+    static let crumbLife: Double = 0.5
 
     /// Name signs: larger than the first build's 14 (they were hard to read at phone size), centred high enough
     /// that the card's bottom edge (badgeY - badgeHeight / 2 = 61.5) clears the tallest piece (the mill, 47.4,
@@ -158,7 +164,11 @@ final class Football3DScene {
     private lazy var aimMarker = ModelEntity()
     /// A butter ring on the board round whoever has the ball.
     private lazy var carrierRing = Entity()
-    /// The two goal sieves' baskets, indexed by the team defending them; the one scored in billows.
+    /// A pulsing chalk ring under whoever a pass in flight is meant for, and a chalk cross where a lofted ball
+    /// will come down, so a pass never arrives out of nowhere.
+    private lazy var receiverRing = Entity()
+    private lazy var landingMark = Entity()
+    /// The two goal baskets, indexed by the team defending them; the one scored in billows.
     private var baskets: [Entity] = []
     private var billow: (goal: Int, started: Double)?
     private var celebratedGoals = 0
@@ -166,6 +176,9 @@ final class Football3DScene {
     private var cameraX: Double = 0
     private var cameraVX: Double = 0
     private var focusZ: Double = 0
+    private var focusVZ: Double = 0
+    /// 0…1: how hard the camera is kicking from the last impact (a shot, a tackle, a goal); dies away fast.
+    private var punch: Double = 0
     private var fov: Float = Football3DScene.baseFOV
     /// The view's width / height (0 until measured). Below 16:9 (an iPad) the drawn field of view opens up so the
     /// board's length shows as on a phone (`FootballFraming.fittedFOV`).
@@ -181,6 +194,13 @@ final class Football3DScene {
     private var sprinkles: [Sprinkle] = []
     private var sprinkleMaterials: [any RealityKit.Material] = []
     private var burstStarted: Double?
+    /// Impact puffs (kicks, tackles, steals, slides): a fixed pool of crumbs handed out round-robin.
+    private var crumbs: [Crumb] = []
+    private var nextCrumb = 0
+    /// Which figurines were dizzy and sliding last frame (a change is a tackle landing or a slide starting).
+    private var lastStunned: [Bool] = []
+    private var lastSliding: [Bool] = []
+    private var lastLunging: [Bool] = []
 
     /// One sprinkle of the goal burst.
     private struct Sprinkle {
@@ -191,6 +211,16 @@ final class Football3DScene {
         var spinRate: Float = 0
         var angle: Float = 0
         var landed = false
+    }
+
+    /// One crumb of an impact puff.
+    private struct Crumb {
+        let entity: ModelEntity
+        var position: SIMD3<Float> = .zero
+        var velocity: SIMD3<Float> = .zero
+        var age: Double = 0
+        var life: Double = 0
+        var size: Float = 1
     }
 
     /// One piece and its decorations.
@@ -234,7 +264,7 @@ final class Football3DScene {
 
         // Lights first: the rig tunes ceramic roughness for materials built after it. The key comes from the
         // camera's left at 45 degrees, so the soft shadows fall right and away from the viewer.
-        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 640, cameraYaw: 0)
+        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 900, cameraYaw: 0)
 
         root.addChild(KitchenProps.skyDome(radius: 3000))
         root.addChild(Self.makeRoom())
@@ -246,6 +276,7 @@ final class Football3DScene {
         }
         root.addChild(Self.makeProps())
         makeSprinkles()
+        makeCrumbs()
 
         for f in 0..<4 {
             let rig = makeFigure(team: Football.team(ofFigure: f))
@@ -278,6 +309,28 @@ final class Football3DScene {
         carrierRing.isEnabled = false
         root.addChild(carrierRing)
 
+        let chalk = KitchenMaterial.unlit(KitchenPalette.chalk)
+        if let ring = KitchenMeshes.ring(radius: 26, width: 2.5, segments: 40) {
+            let e = ModelEntity(mesh: ring, materials: [chalk])
+            e.components.set(DynamicLightShadowComponent(castsShadow: false))
+            receiverRing.addChild(e)
+        }
+        receiverRing.isEnabled = false
+        root.addChild(receiverRing)
+        for turn in [Float.pi / 4, -Float.pi / 4] {
+            let bar = ModelEntity(mesh: .generateBox(width: 18, height: 0.2, depth: 3), materials: [chalk])
+            bar.orientation = simd_quatf(angle: turn, axis: [0, 1, 0])
+            bar.components.set(DynamicLightShadowComponent(castsShadow: false))
+            landingMark.addChild(bar)
+        }
+        if let ring = KitchenMeshes.ring(radius: 12, width: 2, segments: 24) {
+            let e = ModelEntity(mesh: ring, materials: [chalk])
+            e.components.set(DynamicLightShadowComponent(castsShadow: false))
+            landingMark.addChild(e)
+        }
+        landingMark.isEnabled = false
+        root.addChild(landingMark)
+
         // Where a charging shot is aimed, drawn in chalk on the goal's mouth.
         aimMarker = ModelEntity(mesh: .generateCylinder(height: 1, radius: 7), materials: [KitchenMaterial.chalk()])
         aimMarker.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])   // facing along x
@@ -295,13 +348,36 @@ final class Football3DScene {
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
         let owner = view.ball.owner
 
+        if lastStunned.count != view.figures.count {
+            lastStunned = view.figures.map(\.isStunned)
+            lastSliding = view.figures.map(\.isSliding)
+            lastLunging = view.figures.map(\.isLunging)
+        }
         for f in figures.indices where f < view.figures.count {
             let fig = view.figures[f]
+            let mineInvolved = f == frame.mine
             // The ball just left this figurine's feet, and not because it was tackled (the victim goes dizzy):
-            // a pass or a shot.
+            // a pass or a shot. A puff at its foot, and a kick of the camera that grows with the strike.
             if let last = lastOwner, last == f, owner != f, !fig.isStunned {
                 figures[f].animator.kick(reduceMotion: reduceMotion)
+                let speed = view.ball.velocity.length + abs(view.ball.vz)
+                let hard = min(max((speed - 300) / 500, 0), 1)
+                puff(at: Self.world(view.ball.position, y: 2), count: 4 + Int(hard * 6), strength: 0.6 + Float(hard) * 0.6)
+                bump(0.15 + 0.45 * hard, reduceMotion: reduceMotion)
             }
+            // Knocked dizzy this frame by someone else's tackle (not the dizziness after my own miss or slide): a
+            // big puff where it hit and a firm kick of the camera (firmest when it was me).
+            if fig.isStunned && !lastStunned[f] && !lastLunging[f] && !fig.isSliding {
+                puff(at: Self.world(fig.position, y: 6), count: 12, strength: 1.3)
+                bump(mineInvolved ? 1 : 0.6, reduceMotion: reduceMotion)
+            }
+            // Down into a slide: a spray of crumbs off the board along it.
+            if fig.isSliding && !lastSliding[f] {
+                puff(at: Self.world(fig.position, y: 2), count: 8, strength: 0.9, along: Float(fig.facing))
+            }
+            lastStunned[f] = fig.isStunned
+            lastSliding[f] = fig.isSliding
+            lastLunging[f] = fig.isLunging
             let pose = figures[f].animator.update(FigureAnimator.Input(fig), dt: delta, scale: view.scale,
                                                   reduceMotion: reduceMotion)
             let rig = figures[f]
@@ -325,6 +401,12 @@ final class Football3DScene {
             // The ring and mark stay square to the world (undoing the piece's turn), the mark on the camera side.
             if rig.marker.isEnabled { rig.marker.orientation = simd_quatf(angle: Float(pose.yaw), axis: [0, 1, 0]) }
         }
+        // A steal: the ball went straight from one team's feet to the other's.
+        if let last = lastOwner, let now = owner, last != now, Football.team(ofFigure: last) != Football.team(ofFigure: now),
+           now < view.figures.count {
+            puff(at: Self.world(view.ball.position, y: 4), count: 8, strength: 1)
+            bump(now == frame.mine || last == frame.mine ? 0.8 : 0.4, reduceMotion: reduceMotion)
+        }
         lastOwner = owner
 
         // Who has the ball.
@@ -334,6 +416,24 @@ final class Football3DScene {
             Self.setEnabled(carrierRing, true)
         } else {
             Self.setEnabled(carrierRing, false)
+        }
+
+        // A pass on its way: who it's for, and where a lofted one lands.
+        if view.ball.owner == nil, let target = view.ball.target, target < view.figures.count {
+            let pulse = 1 + 0.12 * Float(sin(time * 12))
+            receiverRing.position = Self.world(view.figures[target].position, y: 0.5)
+            receiverRing.scale = [pulse, 1, pulse]
+            Self.setEnabled(receiverRing, true)
+        } else {
+            Self.setEnabled(receiverRing, false)
+        }
+        if view.ball.owner == nil, view.ball.z > 6 || view.ball.vz > 60 {
+            let landing = FootballPhysics.landing(position: view.ball.position, z: view.ball.z,
+                                                  velocity: view.ball.velocity, vz: view.ball.vz)
+            landingMark.position = Self.world(landing.point, y: 0.45)
+            Self.setEnabled(landingMark, landing.time > 0.12)
+        } else {
+            Self.setEnabled(landingMark, false)
         }
 
         // Ball: height, roll and shadow.
@@ -368,20 +468,23 @@ final class Football3DScene {
         }
 
         updateGoal(frame.latest, delta: delta)
-        updateCamera(view, latest: frame.latest, ball: p, delta: delta)
+        updateCamera(view, latest: frame.latest, ball: p, mine: frame.mine, delta: delta)
     }
 
-    /// Follows the ball along the board on a critically damped spring (smooth through kicks, kickoffs and slow
-    /// motion), drifts a little toward the ball's side of the board, and leans in during slow motion and while
-    /// the goal card is up.
-    private func updateCamera(_ view: Football.PublicView, latest: Football.PublicView, ball p: Vec2, delta: Double) {
+    /// Follows my own figurine (leaning toward the ball, `FootballFraming.focus`) along and across the board on a
+    /// critically damped spring, so it glides rather than jerks through kicks, kickoffs and slow motion. Spectators
+    /// follow the ball. Leans in during slow motion and while the goal card is up, and gives a small kick on
+    /// impacts (`punch`).
+    private func updateCamera(_ view: Football.PublicView, latest: Football.PublicView, ball p: Vec2, mine: Int?,
+                              delta: Double) {
         let dt = min(max(delta, 0), 0.05)
-        let wanted = FootballFraming.cameraX(ballX: p.x)
+        let me = mine.flatMap { $0 < view.figures.count ? view.figures[$0].position : nil }
+        let wanted = FootballFraming.focus(me: me, ball: p)
         let w = Self.cameraSpring
-        cameraVX += ((wanted - cameraX) * w * w - 2 * w * cameraVX) * dt
+        cameraVX += ((wanted.x - cameraX) * w * w - 2 * w * cameraVX) * dt
         cameraX += cameraVX * dt
-        let wantedZ = FootballFraming.focusZ(ballY: p.y)
-        focusZ += (wantedZ - focusZ) * (1 - exp(-3 * dt))
+        focusVZ += ((wanted.z - focusZ) * w * w - 2 * w * focusVZ) * dt
+        focusZ += focusVZ * dt
         let targetFOV: Float
         if view.scale < 0.9 {
             targetFOV = Self.slowFOV
@@ -394,8 +497,15 @@ final class Football3DScene {
         // The same angle on a phone; wider on a squarer iPad screen, so the sides of the board are not cut off.
         let drawnFOV = Float(FootballFraming.fittedFOV(Double(fov), aspect: viewAspect))
         if abs(camera.camera.fieldOfViewInDegrees - drawnFOV) > 0.001 { camera.camera.fieldOfViewInDegrees = drawnFOV }
-        var eye = SIMD3<Float>(Float(cameraX), Self.cameraHeight, Float(Football.halfWidth) + Self.cameraBack)
+        var eye = SIMD3<Float>(Float(cameraX), Self.cameraHeight, Float(focusZ) + Self.eyeOut)
         var target = SIMD3<Float>(Float(cameraX), 0, Float(focusZ))
+        // The impact kick: a short, damped dip toward the board (never under Reduce Motion).
+        punch = max(0, punch - dt * 3.5)
+        if punch > 0 {
+            let k = Float(punch * punch) * Float(sin(time * 55)) * Self.punchSize
+            eye += SIMD3<Float>(0, -abs(k) * 0.6, 0)
+            target += SIMD3<Float>(k * 0.5, 0, 0)
+        }
         // A goal: the camera swings down and along toward the net the ball went into, looking into its mouth
         // from the board side, then glides back for the kickoff. Not under Reduce Motion (the lean-in stays).
         var swingTo = 0.0
@@ -410,14 +520,14 @@ final class Football3DScene {
             let swingEye = SIMD3<Float>(end * (L - Self.goalSwingBack), Self.goalSwingHeight,
                                         Float(Football.halfWidth) + Self.goalSwingSide)
             // Looking a little above the mouth, so the net sits below the goal card in the middle of the screen.
-            let swingTarget = SIMD3<Float>(end * (L + 10), 85, 0)
+            let swingTarget = SIMD3<Float>(end * (L + 10), 70, 0)
             eye += (swingEye - eye) * k
             target += (swingTarget - target) * k
         }
         camera.look(at: target, from: eye, relativeTo: nil)
     }
 
-    /// A goal: the sieve that was scored in billows out and settles with one small overshoot, and a burst of
+    /// A goal: the basket that was scored in billows out and settles with one small overshoot, and a burst of
     /// sprinkles in the scoring team's colour pops out of its mouth. The burst is skipped under Reduce Motion
     /// (the billow is small and stays).
     private func updateGoal(_ latest: Football.PublicView, delta: Double) {
@@ -425,6 +535,7 @@ final class Football3DScene {
         if latest.phase == .goal, let goal = latest.lastGoal, goals != celebratedGoals {
             celebratedGoals = goals
             billow = (goal: 1 - goal.team, started: time)
+            bump(1, reduceMotion: UIAccessibility.isReduceMotionEnabled)
             if !UIAccessibility.isReduceMotionEnabled {
                 startBurst(team: goal.team, atEnd: Football.attackSign(team: goal.team))
             }
@@ -448,6 +559,90 @@ final class Football3DScene {
             baskets[active.goal].scale = [1 + 0.22 * k, 1 + 0.06 * k, 1 + 0.06 * k]
         }
         updateBurst(delta: delta)
+        updateCrumbs(delta: delta)
+    }
+
+    /// Kicks the camera (never under Reduce Motion): `strength` 0…1, the strongest live kick wins.
+    private func bump(_ strength: Double, reduceMotion: Bool) {
+        guard !reduceMotion else { return }
+        punch = max(punch, min(max(strength, 0), 1))
+    }
+
+    // MARK: Impact crumbs
+
+    /// The pool: small rounded crumbs in flour, crust and chalk.
+    private func makeCrumbs() {
+        let mesh = MeshResource.generateBox(width: 3, height: 2.4, depth: 2.6, cornerRadius: 1)
+        let materials = [KitchenMaterial.toyPaint(KitchenPalette.linen), KitchenMaterial.toyPaint(KitchenPalette.crust),
+                         KitchenMaterial.toyPaint(KitchenPalette.chalk)]
+        for i in 0..<GraphicsSettings.profile.particles(Self.crumbCount) {
+            let e = ModelEntity(mesh: mesh, materials: [materials[i % materials.count]])
+            e.components.set(DynamicLightShadowComponent(castsShadow: false))
+            e.isEnabled = false
+            root.addChild(e)
+            crumbs.append(Crumb(entity: e))
+        }
+    }
+
+    /// Throws `count` crumbs out from `at`: all round, or fanned forward along heading `along` (radians) for a
+    /// slide. `strength` scales how far they fly.
+    private func puff(at: SIMD3<Float>, count: Int, strength: Float, along: Float? = nil) {
+        guard !crumbs.isEmpty else { return }
+        var seed: UInt32 = 0x9E37_79B9 &* UInt32(truncatingIfNeeded: nextCrumb &+ Int(time * 1000))
+        func rand() -> Float {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            return Float(seed >> 8) / Float(1 << 24)
+        }
+        for _ in 0..<min(count, crumbs.count) {
+            let index = nextCrumb
+            nextCrumb = (nextCrumb + 1) % crumbs.count
+            var c = crumbs[index]
+            let angle: Float
+            if let along {
+                // World heading h points along (cos h, sin h) on the board, which is (x, z) in the scene.
+                angle = along + (rand() - 0.5) * 1.6
+            } else {
+                angle = rand() * 2 * .pi
+            }
+            let out = (60 + 90 * rand()) * strength
+            c.position = at + SIMD3<Float>(cos(angle) * 4, rand() * 3, sin(angle) * 4)
+            c.velocity = SIMD3<Float>(cos(angle) * out, (90 + 120 * rand()) * strength, sin(angle) * out)
+            c.age = 0
+            c.life = Self.crumbLife * Double(0.7 + 0.6 * rand())
+            c.size = 0.7 + 0.6 * rand()
+            c.entity.position = c.position
+            c.entity.scale = SIMD3<Float>(repeating: c.size)
+            c.entity.orientation = simd_quatf(angle: rand() * 6, axis: simd_normalize(SIMD3<Float>(rand(), 1, rand())))
+            Self.setEnabled(c.entity, true)
+            crumbs[index] = c
+        }
+    }
+
+    /// Moves the live crumbs: a short hop under gravity, then they shrink away.
+    private func updateCrumbs(delta: Double) {
+        let dt = Float(min(max(delta, 0), 0.05))
+        for i in crumbs.indices where crumbs[i].entity.isEnabled {
+            var c = crumbs[i]
+            c.age += Double(dt)
+            if c.age >= c.life {
+                Self.setEnabled(c.entity, false)
+                crumbs[i] = c
+                continue
+            }
+            c.velocity.y -= 700 * dt
+            c.velocity *= exp(-2.5 * dt)
+            c.position += c.velocity * dt
+            if c.position.y < 1 {
+                c.position.y = 1
+                c.velocity.y = abs(c.velocity.y) * 0.25
+                c.velocity.x *= 0.6
+                c.velocity.z *= 0.6
+            }
+            c.entity.position = c.position
+            let left = Float(1 - c.age / c.life)
+            c.entity.scale = SIMD3<Float>(repeating: c.size * max(min(left * 2.5, 1), 0.01))
+            crumbs[i] = c
+        }
     }
 
     // MARK: Sprinkles
@@ -469,7 +664,7 @@ final class Football3DScene {
         }
     }
 
-    /// Launches every sprinkle from the mouth of the sieve at the `end` (+1 / -1) of the board, back toward the
+    /// Launches every sprinkle from the mouth of the basket at the `end` (+1 / -1) of the board, back toward the
     /// middle and up, in a fan.
     private func startBurst(team: Int, atEnd end: Double) {
         let teamPaint = KitchenMaterial.toyPaint(TeamColor.kickabout[min(max(team, 0), 1)].bright)
@@ -478,11 +673,11 @@ final class Football3DScene {
             seed = seed &* 1_664_525 &+ 1_013_904_223
             return Float(seed >> 8) / Float(1 << 24)
         }
-        let mouth = SIMD3<Float>(Float(end) * Float(Football.halfLength), Float(Football.goalCenterHeight), 0)
+        let mouth = SIMD3<Float>(Float(end) * Float(Football.halfLength), Float(Football.goalHeight) / 2, 0)
         for i in sprinkles.indices {
             var s = sprinkles[i]
             if i % sprinkleMaterials.count == 0 { s.entity.model?.materials = [teamPaint] }
-            s.position = mouth + SIMD3<Float>(0, (rand() - 0.5) * 30, (rand() - 0.5) * 50)
+            s.position = mouth + SIMD3<Float>(0, (rand() - 0.5) * 30, (rand() - 0.5) * 80)
             s.velocity = SIMD3<Float>(-Float(end) * (120 + 220 * rand()), 260 + 260 * rand(), (rand() - 0.5) * 260)
             s.spin = simd_normalize(SIMD3<Float>(rand() - 0.5, rand() - 0.5, rand() - 0.5) + SIMD3<Float>(0, 0, 0.01))
             s.spinRate = 6 + 10 * rand()
@@ -727,7 +922,9 @@ final class Football3DScene {
         let frameWood = KitchenMaterial.wood(.dark, grain: true, grainRepeats: 4)
 
         // The frame's base slab (its sides show as the board's edge) and the tiles on top.
-        let slab = KitchenProps.model(.generateBox(width: 2 * L + 2 * rim, height: -tableY, depth: 2 * W + 2 * rim,
+        // It runs on under the goals, so a scored tomato rests on it inside the basket rather than over the counter.
+        let slab = KitchenProps.model(.generateBox(width: 2 * (L + Float(Football.netDepth) + 2), height: -tableY,
+                                                   depth: 2 * W + 2 * rim,
                                                    cornerRadius: 3), frameWood, name: "slab")
         slab.position = [0, tableY / 2 - 0.05, 0]
         court.addChild(slab)
@@ -759,23 +956,23 @@ final class Football3DScene {
         bar(from: [-gx, -gz], to: [-gx, gz])      // goal lines
         bar(from: [gx, -gz], to: [gx, gz])
         bar(from: [0, -gz], to: [0, gz])          // halfway line
-        add(KitchenMeshes.ring(radius: 52, width: line, segments: 64), at: [0, y, 0])
+        add(KitchenMeshes.ring(radius: 66, width: line, segments: 72), at: [0, y, 0])
         add(.generateCylinder(height: 0.2, radius: 4.5), at: [0, y, 0])
         for end in [-1, 1] as [Float] {
             // The box in front of each goal, and its spot.
-            let depth: Float = 78, half: Float = 96
+            let depth: Float = 100, half: Float = 120
             bar(from: [end * gx, -half], to: [end * (gx - depth), -half])
             bar(from: [end * gx, half], to: [end * (gx - depth), half])
             bar(from: [end * (gx - depth), -half], to: [end * (gx - depth), half])
-            let small: Float = 30, smallHalf: Float = 50
+            let small: Float = 34, smallHalf: Float = Float(Football.goalHalfWidth) + 16
             bar(from: [end * gx, -smallHalf], to: [end * (gx - small), -smallHalf])
             bar(from: [end * gx, smallHalf], to: [end * (gx - small), smallHalf])
             bar(from: [end * (gx - small), -smallHalf], to: [end * (gx - small), smallHalf])
-            add(.generateCylinder(height: 0.2, radius: 3.5), at: [end * (gx - 58), y, 0])
+            add(.generateCylinder(height: 0.2, radius: 3.5), at: [end * (gx - 74), y, 0])
             // The arc at the top of the box.
             let arcFrom: Float = end > 0 ? .pi - 0.75 : -0.75
-            add(KitchenMeshes.ring(radius: 34, width: line, from: arcFrom, to: arcFrom + 1.5, segments: 20),
-                at: [end * (gx - 58), y, 0])
+            add(KitchenMeshes.ring(radius: 40, width: line, from: arcFrom, to: arcFrom + 1.5, segments: 20),
+                at: [end * (gx - 74), y, 0])
             // Corner arcs.
             for side in [-1, 1] as [Float] {
                 let start: Float = end > 0 ? (side > 0 ? .pi : .pi / 2) : (side > 0 ? 1.5 * .pi : 0)
@@ -792,7 +989,7 @@ final class Football3DScene {
             wall.position = [0, height / 2, side * (W + rim / 2)]
             court.addChild(wall)
         }
-        let mouth = Float(Football.goalRadius) - 2
+        let mouth = Float(Football.goalHalfWidth)
         let piece = W + rim - mouth
         for end in [-1, 1] as [Float] {
             for side in [-1, 1] as [Float] {
@@ -806,15 +1003,16 @@ final class Football3DScene {
         return court
     }
 
-    /// The goal at the end `team` defends: a kitchen sieve on its side (rim in that team's enamel, steel mesh
-    /// net) standing just behind the goal line, its mouth on the board's mouth. Returns the goal and its basket.
+    /// The goal at the end `team` defends: a wire fry basket on its side (frame and handle in that team's enamel,
+    /// steel mesh) standing just behind the goal line, its mouth on the board's mouth. Returns the goal and its
+    /// basket.
     static func makeGoal(defendedBy team: Int) -> (goal: Entity, basket: Entity) {
         let end: Float = Football.attackSign(team: team) > 0 ? -1 : 1   // the end this team defends
-        let built = FootballLook.sieve(team: team, mouthBehind: sieveBehind)
+        let built = FootballLook.fryBasket(team: team, mouthBehind: goalBehind)
         let holder = Entity()
         holder.name = "goal"
         holder.position = [end * Float(Football.halfLength), 0, 0]
-        // Built for the +x end; the -x end is the same sieve turned half a turn.
+        // Built for the +x end; the -x end is the same basket turned half a turn.
         if end < 0 { holder.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0]) }
         holder.addChild(built.goal)
         return (holder, built.basket)
@@ -831,11 +1029,13 @@ final class Football3DScene {
         props.name = "props"
         let profile = GraphicsSettings.profile
         var index = 0
+        let propShift = Float(Football.halfWidth) - 170
         func add(_ make: @autoclosure () -> Entity, _ x: Float, _ z: Float, yaw: Float = 0, y: Float = 0) {
             defer { index += 1 }
             guard profile.includesProp(at: index) else { return }
             let e = make()
-            e.position = [x, tableY + y, z]
+            // Laid out for the first, narrower board; moved back with its far frame so they still stand by the wall.
+            e.position = [x, tableY + y, z - propShift]
             if yaw != 0 { e.orientation = simd_quatf(angle: yaw, axis: [0, 1, 0]) }
             props.addChild(e)
         }

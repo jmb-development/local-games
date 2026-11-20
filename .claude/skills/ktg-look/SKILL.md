@@ -17,7 +17,7 @@ restyling another game. What it gets right:
 1. A toy on a real table: a tray or board sitting on a counter, framed by kitchen props at the edges.
 2. Toy-piece characters: peg figures and simple lathe shapes, nothing detailed enough to look wrong.
 3. Few colours: two team or player colours on warm neutrals, and the HUD uses the same colours.
-4. Props that are part of the game (sieves for goals), not decoration alone.
+4. Props that are part of the game (fry baskets for goals), not decoration alone.
 5. A fixed, high, angled camera that shows the whole play area. No horizon to fill.
 6. A solid, warm, rounded HUD. Glass only for chrome floating over content, and never over a light scene.
 

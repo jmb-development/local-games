@@ -75,9 +75,9 @@ final class BaseballFlightTests: XCTestCase {
 
     // MARK: The gate
 
-    func testTheGateIsOffInAppStoreBuildsAndOnInTestBuilds() {
-        XCTAssertFalse(B.realFlightInAppStoreBuilds, "real flight ships only when this line says so")
-        XCTAssertFalse(B.realFlightOn(testBuild: false))
+    func testTheGateIsOnInEveryBuild() {
+        XCTAssertTrue(B.realFlightInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
+        XCTAssertTrue(B.realFlightOn(testBuild: false))
         XCTAssertTrue(B.realFlightOn(testBuild: true))
         let players = [PlayerInfo].sample(2)
         XCTAssertFalse(B.initialState(players: players, seed: 1, chase: true, flight: false).realFlightOn)

@@ -107,7 +107,7 @@ Replaces `SpoonBallScene.Palette`, `FootballWorld3D.Palette`, `Race3DScene.Palet
 | `chalk` | #FBF8F2 | `contact` | #3A2618 |
 
 No #FFFFFF or #000000 in any world: white is `chalk`, black is `rubber`. Props never use a player hex at full
-saturation; glazes are pastel so a mug never reads as a piece (Kickabout goals are sieves).
+saturation; glazes are pastel so a mug never reads as a piece (Kickabout goals are fry baskets).
 
 ## 3. Typography
 
@@ -306,6 +306,11 @@ normal maps. Tile with `textureCoordinateTransform.scale`. One textured cloth pl
     rather than holding the whole field, because the owner asked for it so catches and fielding feel real
     (`SpoonBallFraming.aim`). Limits: elevation at least 35° and FOV 38-45° throughout, only short eased moves (no
     mid-play cuts or jolts), and Reduce Motion falls back to the fixed shots, cut to.
+  - Owner exemption: Spoon Ball's views along the pitch (`SpoonBallFraming.batting`, `plateSide`, `moundSide`)
+    look along the pitch rather than down on the table, because the owner asked for a broadcast's strike-zone
+    camera: today 22 to 25° down; with the toy people the batting shot is the low strike-zone camera from the
+    catcher's place (about level, the catcher put away, FOV 42) and the pitcher's own view a long lens from well
+    behind the mound (11.5° down). Limits: only while a pitch is aimed and thrown; the play keeps the grammar.
 - **Chase** grammar (Racing): existing wide FOV, never below 18° elevation.
 - Every scene: unlit gradient sky dome `wall` (horizon) -> `wallZenith`, and a matching SwiftUI `.background(wall)` so
   letterboxing never flashes. Racing outdoor themes keep their sky, warmed 10% toward #FFE0B8.
@@ -334,7 +339,7 @@ sphere, cone and the existing `ring()`.
 
 Rules: one hero colour per prop at most; everything else cream, wood or steel. Silhouette rule: recognisable as a
 solid 32 pt silhouette, at most 3 primitives per readable part, no detail under 6% of object height. Optional outline
-(inverted hull, scale 1.03-1.04, `rubber` unlit, `faceCulling = .front`) for figures, karts, ball and goal sieves only,
+(inverted hull, scale 1.03-1.04, `rubber` unlit, `faceCulling = .front`) for figures, karts, ball and goal baskets only,
 off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
 
 ## 9. Per-game notes
@@ -391,8 +396,8 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   raised over every flour and chalk line (`SpoonBallLayers`). The team deeps keep a clear lightness step (1.6:1); Basils
   controls use a darker green (`TeamStyle.controlFill`) so their white labels reach 4.5:1.
 - **Table Kickabout.** Chopping-board pitch (`wood`, chalk lines) on gingham cloth (replaces cool #D6E3F7 table and
-  #E6EDFA backdrop). Goals are kitchen sieves on their side: team-coloured rim and handle, see-through steel mesh net. Mint / Mustard figurines, mark-shaped
-  ground markers. Goal: the sieve net billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
+  #E6EDFA backdrop). Goals are wire fry baskets on their side, wide and low: team-coloured frame and handle, see-through steel mesh. Mint / Mustard figurines, mark-shaped
+  ground markers. Goal: the basket billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
   `setDown`, clears after 1.4 s; `heavy` for the conceding side's own player only, `medium` for scorers.
 - **Splat Pack** (2D `DuelCanvas`). Tablecloth arena in `KitchenPalette` (linen + 10% gingham). Pellets and players
   drawn with `toyFill`. Splats use player bright colour at 0.85 with soft edges; never cover marks or names. Perk

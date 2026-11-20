@@ -288,17 +288,55 @@ public final class BaseballClient {
         batAim = Self.clampAim(point)
     }
 
-    /// The spoon ring's spot for a touch at (`x`, `y`) points from the top-left of the aim pad, `side` across
-    /// (`SpoonBallLayout.aimPoint`): absolute, the pad spanning the ring's whole range.
+    /// The left thumb's aim stick while it is down (x right, y up, at most 1 long, `SpoonBallAimStick`); nil when
+    /// no thumb is on it.
+    public private(set) var aimStick: Vec2?
+    /// How fast the spoon ring is moving under the stick (zone units a second), and when it was last moved on.
+    @ObservationIgnored private var aimVelocity: Vec2 = .zero
+    @ObservationIgnored private var aimStepAt: Double?
+
+    /// The aim stick moved (or the thumb landed on it): the ring moves on to now at the old push, then takes the
+    /// new one. The first touch ends the teaching ghost and counts as using the aim (`aimTouching`).
+    public func aimStickMoved(_ stick: Vec2, at now: Double) {
+        if aimStick == nil {
+            cancelGhost()
+            aimTouching = true
+        }
+        stepAimStick(at: now)
+        aimStick = stick.isFinite ? stick.clamped(length: 1) : .zero
+    }
+
+    /// The thumb left the aim stick: the ring stops where it is (it stays there for the next pitch).
+    public func aimStickReleased(at now: Double) {
+        stepAimStick(at: now)
+        aimStick = nil
+        aimTouching = false
+    }
+
+    /// Moves the spoon ring on under the aim stick to `now` (`SpoonBallAimStick.step`). Call often (the view's
+    /// 20 ms loop, and each time the thumb moves); with no thumb on the stick and the ring at rest it changes
+    /// nothing.
+    public func stepAimStick(at now: Double) {
+        defer { aimStepAt = now }
+        guard let last = aimStepAt, aimStick != nil || aimVelocity != .zero else { return }
+        let next = SpoonBallAimStick.step(aim: batAim, velocity: aimVelocity, stick: aimStick ?? .zero,
+                                          dt: now - last)
+        aimVelocity = next.velocity
+        if next.aim != batAim { batAim = next.aim }
+    }
+
+    /// The spoon ring's spot for a touch at (`x`, `y`) points from the top-left of a square `side` across spanning
+    /// the ring's whole range (`SpoonBallLayout.aimPoint`): absolute. (The old aim pad's mapping; the batting
+    /// controls now use the aim stick, `aimStickMoved`.)
     public static func aimPoint(x: Double, y: Double, side: Double) -> Vec2 {
         SpoonBallLayout.aimPoint(x: x, y: y, side: side)
     }
 
-    /// Whether a thumb is on the aim pad now (the pad draws pressed; the debug demo sets it too).
+    /// Whether a thumb is on the aim stick now (`aimStickMoved`; the debug demo sets it too).
     public var aimTouching = false {
         didSet {
             guard aimTouching, !oldValue else { return }
-            // Count the pitches the pad was used on: the one being waited for, or the one on its way.
+            // Count the pitches the stick was used on: the one being waited for, or the one on its way.
             let index = pitchesFaced - (view?.phase == .pitch ? 1 : 0)
             if padUsedOn != index {
                 padUsedOn = index
@@ -307,13 +345,14 @@ public final class BaseballClient {
         }
     }
 
-    /// Pitches I have faced this match, and on how many of them I used the aim pad.
+    /// Pitches I have faced this match, and on how many of them I used the aim stick (`padPitches`, named for
+    /// the aim pad it replaced).
     public private(set) var pitchesFaced = 0
     public private(set) var padPitches = 0
     private var padUsedOn: Int?
 
-    /// Whether the "Drag to aim" label is up: for my first three pitches of a match, or until I have used the pad
-    /// on two of them.
+    /// Whether the "Push to aim" label is up: for my first three pitches of a match, or until I have used the
+    /// stick on two of them.
     public var showsAimHint: Bool {
         guard isBatting, let view else { return false }
         let done = pitchesFaced - (view.phase == .pitch ? 1 : 0)
@@ -1110,6 +1149,10 @@ extension BaseballClient {
     public func releaseHeldInputs(at now: Double) {
         chargeStart = nil
         windStart = nil
+        // The aim stick lets go where it is, at once (nothing moves while paused).
+        aimStick = nil
+        aimVelocity = .zero
+        aimTouching = false
         if chaseHeld, steersChance, view?.chance != nil, !chaseBandIsOpen(at: now) {
             queuedMark = (target: nil, stick: nil, time: playTime(at: now))
         }
