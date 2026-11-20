@@ -131,6 +131,7 @@ public final class BaseballClient {
             // The host threw somewhere else (my pick reached it too late, or was turned away): it isn't my throw.
             if let mine = myThrow, let hit = view.hit, hit.throwTo != mine.base { myThrow = nil }
         }
+        refreshDrawnRoute()
         // Last, so a home run's card is timed on the play clock just set.
         moments.receive(view, at: now, playStart: playArrival)
     }
@@ -495,13 +496,22 @@ public final class BaseballClient {
         return by
     }
 
-    /// The route the fielder is drawn on here: the host's, plus my marks it hasn't shown back yet.
-    public var drawnRoute: [Baseball.ChaseMark] {
-        guard let view else { return [] }
-        if let hit = view.hit { return hit.route ?? [] }
+    /// The route the fielder is drawn on here: the host's, plus my marks it hasn't shown back yet. Kept up to date
+    /// as views arrive and marks go out (`refreshDrawnRoute`), so drawing nine fielders a frame builds nothing.
+    @ObservationIgnored public private(set) var drawnRoute: [Baseball.ChaseMark] = []
+
+    private func refreshDrawnRoute() {
+        guard let view else {
+            drawnRoute = []
+            return
+        }
+        if let hit = view.hit {
+            drawnRoute = hit.route ?? []
+            return
+        }
         let host = view.route ?? []
         let acked = host.last?.seq ?? 0
-        return host + pendingMarks.filter { $0.seq > acked }
+        drawnRoute = pendingMarks.contains { $0.seq > acked } ? host + pendingMarks.filter { $0.seq > acked } : host
     }
 
     /// A thumb went down on the field over ground point `point` (field units; nil: not over the table). Before the
@@ -636,6 +646,7 @@ public final class BaseballClient {
         let mark = Baseball.ChaseMark(pitch: view.pitchNumber, seq: chaseSeq, time: max(time, route.last?.time ?? 0),
                                       target: target)
         pendingMarks.append(mark)
+        refreshDrawnRoute()
         lastSentAt = now
         lastSentTarget = target
         return .chase(mark)
