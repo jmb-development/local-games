@@ -7,7 +7,7 @@ import simd
 @testable import Baseball
 
 /// Spoon Ball's one proportion knob (`SpoonBallProportions`): at 1.0 every size is exactly today's, and with the
-/// people shrunk (0.4, about where the knob is headed: a base path about eleven figures long) everything sized to
+/// people shrunk (0.4, the default: a base path about eleven figures long) everything sized to
 /// them still fits together: both hands on the spoon, the spoon through the ring at contact and clear of the zone
 /// while waiting, the mitt on the hand, the catcher's hand in the big mitt, the tomato in the pitcher's hand to the
 /// release, the zone where it is on the batter today, and the footprint round the ring and the shadow. All of it
