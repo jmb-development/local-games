@@ -521,7 +521,8 @@ extension PerkDuel {
     }
 
     /// `[x*10, y*10, vx, vy, bits, airJumpsLeft, coyoteSteps, bufferSteps, rollSteps, rollCooldownSteps,
-    /// rollCharges, stunSteps, dropSteps, jumpsSeen, dodgesSeen, warp]` (spec 8.3).
+    /// rollCharges, stunSteps, dropSteps, jumpsSeen, dodgesSeen, warp, hoverSteps]` (spec 8.3). `hoverSteps` (the
+    /// air-aim hover used, whole steps) came later: a list without it reads as none used.
     static func wire(_ b: DuelBody) -> [Int] {
         func steps(_ seconds: Double) -> Int { seconds > 1e-9 ? max(1, wholeInt(seconds * Tuning.stepRate)) : 0 }
         var bits = 0
@@ -539,7 +540,7 @@ extension PerkDuel {
         }
         return [wholeInt(b.pos.x * 10), wholeInt(b.pos.y * 10), wholeInt(b.vel.x), wholeInt(b.vel.y), bits, b.airJumpsLeft,
                 steps(b.coyote), steps(b.jumpBuffer), steps(b.rollTime), steps(b.rollCooldown), b.rollCharges,
-                steps(b.stun), steps(b.dropTimer), b.jumpsSeen, b.dodgesSeen, b.warp]
+                steps(b.stun), steps(b.dropTimer), b.jumpsSeen, b.dodgesSeen, b.warp, steps(b.hoverTime)]
     }
 
     /// The body `wire` describes (nil when the list is too short). `support` is left nil: `Movement.step` works it
@@ -568,6 +569,7 @@ extension PerkDuel {
         b.jumpsSeen = w[13]
         b.dodgesSeen = w[14]
         b.warp = w[15]
+        if w.count > 16 { b.hoverTime = Double(max(0, w[16])) * Tuning.dt }
         b.peakFeetY = b.pos.y + Tuning.bodyHalf.y
         return b
     }

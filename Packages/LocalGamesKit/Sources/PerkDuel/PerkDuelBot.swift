@@ -266,6 +266,9 @@ public struct PerkDuelBot: GameBot {
         }
         dodge(&input, body: body, late: late, seat: seat, view: view)
         shoot(&input, body: body, world: world, graph: graph, target: target, meView: meView)
+        // Aiming in the air slows the fall (the air-aim hover), which the jump graph's scripts were not made with:
+        // hold fire while one plays in the air, so the jump lands where the graph says.
+        if edge != nil, !body.grounded { input.fire = false }
 
         if body.rollCharges > 0, !body.isRolling, body.grounded || !body.airRollUsed,
            PerkDuel.perkPackages.contains(where: { $0.botWantsRoll(scene) }) {
