@@ -853,7 +853,11 @@ extension Baseball {
         run.seen = call.seq
         state.run = run
         guard !state.runDone, (run.calls?.count ?? 0) < runCallCap else { return [] }
-        if let closes = run.closes, call.time > closes + 1e-9 { return [] }
+        // Closed at `closes` (0: closed from the start, so even a call stamped at the first instant is late).
+        if let closes = run.closes, call.time >= closes - 1e-9 { return [] }
+        // A first call needs something it can still change: a chance not yet settled, a throw being picked, or a
+        // play on the board to take back. Anything else is over (and counted).
+        if run.calls == nil, state.chance == nil, state.throwChoice == nil, state.runBoard == nil { return [] }
         var kept = call
         kept.time = round(min(max(call.time, run.calls?.last?.time ?? 0), phaseElapsed(state)), 3)
         guard runCallTakes(run, kept, clock: runClock(state)) else { return [] }
