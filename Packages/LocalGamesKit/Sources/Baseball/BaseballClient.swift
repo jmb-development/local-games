@@ -404,6 +404,9 @@ public final class BaseballClient {
         chaseHeld = false
         chaseTouch = nil
         waitingTry = nil
+        // A mark still waiting for its slot never reaches the host now (the try settles the play there at once),
+        // so it doesn't count here either.
+        queuedMark = nil
         let attempt = Baseball.CatchAttempt(pitch: view.pitchNumber, time: time ?? playTime(at: now))
         let route = drawnRoute
         myCatch = attempt
@@ -434,6 +437,8 @@ public final class BaseballClient {
     @ObservationIgnored private var chaseSeq = 0
     @ObservationIgnored private var lastSentAt: Double?
     @ObservationIgnored private var lastSentTarget: Vec2?
+    /// A mark that came too soon after the last one (`sendMark`): its target (nil: a lift) and moment.
+    @ObservationIgnored private var queuedMark: (target: Vec2?, time: Double)?
     /// Whether my last try had the fielder at the ball (nil before a try).
     public private(set) var myCatchReached: Bool?
     /// The drawn correction on the steered fielder (blended out when the route changes under it).
@@ -544,6 +549,14 @@ public final class BaseballClient {
     /// Every frame: a try waiting for the window is made once it opens; a still thumb under a gliding camera (or a
     /// fielder running up to the leash) aims again.
     public func chaseTick(now: Double) -> Baseball.Action? {
+        if let queued = queuedMark {
+            guard steersChance else {
+                queuedMark = nil
+                return nil
+            }
+            guard slotIsFree(at: now) else { return nil }
+            return emitMark(target: queued.target, time: queued.time, now: now)
+        }
         if let at = waitingTry {
             guard steersChance else {
                 waitingTry = nil
@@ -590,14 +603,38 @@ public final class BaseballClient {
         return d.length > Baseball.chaseLeash ? at + d * (Baseball.chaseLeash / d.length) : target
     }
 
+    /// A steering mark for `target` (nil: a lift) as of now. Every mark, a touch-down or a lift included, keeps to
+    /// `Baseball.chaseSendRate`: one that comes too soon waits (`queuedMark`, the latest replacing any waiting one)
+    /// and `chaseTick` sends it, with its own moment, once the slot frees. A slide (`force` false) also has to
+    /// move `Baseball.chaseSendDistance`.
     private func sendMark(target: Vec2?, now: Double, force: Bool) -> Baseball.Action? {
         guard let view, view.chance != nil else { return nil }
-        if !force {
-            if let at = lastSentAt, now - at < 1 / Baseball.chaseSendRate - 1e-9 { return nil }
-            if let last = lastSentTarget, let target, (target - last).length < Baseball.chaseSendDistance { return nil }
+        if !force, let target, let last = queuedMark.map({ $0.target }) ?? lastSentTarget,
+           (target - last).length < Baseball.chaseSendDistance {
+            return nil
         }
+        let time = playTime(at: now)
+        guard slotIsFree(at: now) else {
+            queuedMark = (target, time)
+            return nil
+        }
+        return emitMark(target: target, time: time, now: now)
+    }
+
+    private func slotIsFree(at now: Double) -> Bool {
+        lastSentAt.map { now - $0 >= 1 / Baseball.chaseSendRate - 1e-9 } ?? true
+    }
+
+    /// Sends a mark, unless the host's route is full (`Baseball.routeCap`): it would drop it, so it isn't drawn
+    /// or sent here either, and this phone's run stays the host's.
+    private func emitMark(target: Vec2?, time: Double, now: Double) -> Baseball.Action? {
+        queuedMark = nil
+        let route = drawnRoute
+        guard let view, route.count < Baseball.routeCap else { return nil }
         chaseSeq += 1
-        let mark = Baseball.ChaseMark(pitch: view.pitchNumber, seq: chaseSeq, time: playTime(at: now), target: target)
+        // Never before the last mark, as the host keeps it.
+        let mark = Baseball.ChaseMark(pitch: view.pitchNumber, seq: chaseSeq, time: max(time, route.last?.time ?? 0),
+                                      target: target)
         pendingMarks.append(mark)
         lastSentAt = now
         lastSentTarget = target
@@ -606,17 +643,19 @@ public final class BaseballClient {
 
     /// The host showed my marks back: they are in its route now (or the play is settled and carries its own).
     private func acknowledgeMarks(_ view: Baseball.PublicView) {
-        guard !pendingMarks.isEmpty else { return }
         if view.hit != nil || view.chance == nil {
-            pendingMarks = []
+            if !pendingMarks.isEmpty { pendingMarks = [] }
             return
         }
+        // My next mark always comes after the host's last (it drops an older one).
         let acked = view.route?.last?.seq ?? 0
-        pendingMarks.removeAll { $0.seq <= acked }
+        chaseSeq = max(chaseSeq, acked)
+        if pendingMarks.contains(where: { $0.seq <= acked }) { pendingMarks.removeAll { $0.seq <= acked } }
     }
 
     private func resetChase() {
         waitingTry = nil
+        queuedMark = nil
         chaseHeld = false
         chaseTouch = nil
         pendingMarks = []

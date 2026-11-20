@@ -416,7 +416,7 @@ final class BaseballChaseTests: XCTestCase {
             let band = B.chaseBandOpens(chance)
             if fresh {
                 _ = phone.chaseDown(at: chance.point, now: 0.1)
-                _ = phone.chaseUp(now: 0.2)
+                _ = phone.chaseUp(now: 0.3)
                 XCTAssertNil(phone.chaseDown(at: chance.point, now: band + 0.05), "a touch in the grace waits")
             } else {
                 _ = phone.chaseDown(at: chance.point, now: 0.1)
@@ -443,6 +443,74 @@ final class BaseballChaseTests: XCTestCase {
             try tick(&sim, to: chance.time + chance.window + 1)
             XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil, "fresh \(fresh)")
         }
+    }
+
+    /// A thumb drumming on the screen at 60 touches a second still sends at most 8 marks a second, and the last
+    /// thing it did (here a lift) still gets there once the slot frees; every mark reaches the host and the
+    /// phone's run is the host's.
+    func testTouchDownsAndLiftsKeepToTheSendRate() throws {
+        var (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 1.2 }
+        let me = try XCTUnwrap(chance.by)
+        let phone = client(sim, me: me, at: 0)
+        var sent: [B.ChaseMark] = []
+        func keep(_ action: B.Action?) {
+            if case let .chase(m)? = action { sent.append(m) }
+        }
+        var t = 0.1
+        var flip = false
+        while t < 1.0 {
+            keep(flip ? phone.chaseUp(now: t) : phone.chaseDown(at: chance.point + Vec2(t * 5, 0), now: t))
+            keep(phone.chaseTick(now: t))
+            flip.toggle()
+            t += 1.0 / 60
+        }
+        // The thumb ends lifted (an odd count of flips leaves it down: lift it).
+        if phone.chaseHeld { keep(phone.chaseUp(now: t)) }
+        for k in 0..<20 { keep(phone.chaseTick(now: t + Double(k) * 0.02)) }
+        XCTAssertLessThanOrEqual(sent.count, Int(0.9 * B.chaseSendRate) + 2)
+        for (a, b) in zip(sent, sent.dropFirst()) {
+            XCTAssertGreaterThan(b.seq, a.seq)
+            XCTAssertGreaterThanOrEqual(b.time, a.time)
+        }
+        XCTAssertNil(try XCTUnwrap(sent.last).target, "the lift got there in the end")
+        for m in sent {
+            try tick(&sim, to: m.time + 0.05)
+            try sim.send(.chase(m), as: me)
+        }
+        XCTAssertEqual(sim.state.route.map(\.seq), sent.map(\.seq))
+        phone.receive(sim.publicView(), at: t + 0.5)
+        XCTAssertEqual(phone.drawnRoute, sim.state.route)
+    }
+
+    /// The phone stops at the host's route cap too, so it never draws (or catches with) a mark the host dropped.
+    func testThePhoneKeepsToTheRouteCap() throws {
+        var (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 1.2 }
+        let me = try XCTUnwrap(chance.by)
+        let phone = client(sim, me: me, at: 0)
+        // Earlier marks of this play the host already has (from this player).
+        for seq in 1..<B.routeCap {
+            let time = 0.3 * Double(seq) / Double(B.routeCap)
+            try tick(&sim, to: time)
+            try sim.send(mark(sim, seq, time, chance.point + Vec2(Double(seq % 2) * 3, 0)), as: me)
+        }
+        XCTAssertEqual(sim.state.route.count, B.routeCap - 1)
+        phone.receive(sim.publicView(), at: B.phaseElapsed(sim.state))
+        var sent: [B.ChaseMark] = []
+        var t = 0.35
+        while t < 1.1 {
+            if case let .chase(m)? = phone.chaseDown(at: chance.point + Vec2(t * 10, 0), now: t) { sent.append(m) }
+            if case let .chase(m)? = phone.chaseUp(now: t + 0.06) { sent.append(m) }
+            if case let .chase(m)? = phone.chaseTick(now: t + 0.1) { sent.append(m) }
+            t += 0.2
+        }
+        XCTAssertEqual(sent.count, 1, "one more fills the route; then nothing")
+        XCTAssertEqual(sent.first?.seq, B.routeCap, "after the host's own last mark")
+        XCTAssertEqual(phone.drawnRoute.count, B.routeCap)
+        for m in sent {
+            try tick(&sim, to: m.time)
+            try sim.send(.chase(m), as: me)
+        }
+        XCTAssertEqual(phone.drawnRoute, sim.state.route, "the phone's run is the host's")
     }
 
     func testLettingGoBeforeTheBandHandsBackToTheAutoRun() throws {
