@@ -97,6 +97,14 @@ final class Board3DScene {
     // Lazy, so a throwaway instance (SwiftUI re-evaluates `@State` defaults) allocates no entities.
     private(set) lazy var root = Entity()
     var subscription: EventSubscription?
+    /// The `Board3DView` showing the board now, and the anchor that view hangs `root` from. The board is built
+    /// once a match and moves to a new view each time it comes back after a minigame or bake-off, and SwiftUI can
+    /// tear the old view down (its `onDisappear`, and RealityKit emptying its content) after the new one has
+    /// appeared. Hanging `root` from a per-view anchor, rather than adding it to the content itself, keeps that
+    /// late clean-up from pulling the board off the new screen (the blank board after a minigame), and only the
+    /// owner may detach.
+    private(set) var owner: UUID?
+    private(set) var anchor: Entity?
     /// A tap on a fork option tile (its space id).
     var onTapSpace: ((Int) -> Void)?
 
@@ -486,9 +494,27 @@ final class Board3DScene {
         }
     }
 
+    /// A new board view appeared: `root` moves onto its `anchor` (already in that view's content) and `id` owns
+    /// the board from now on.
+    func mount(on anchor: Entity, owner id: UUID) {
+        owner = id
+        self.anchor = anchor
+        remount()
+    }
+
+    /// Puts `root` back on the owner's anchor if anything took it off. Cheap; run every frame.
+    func remount() {
+        guard let anchor, root.parent !== anchor else { return }
+        anchor.addChild(root)
+    }
+
     /// The board screen went away (a minigame, a bake-off): the next input is treated as a fresh look, so moves
-    /// made meanwhile are not replayed when the board comes back.
-    func detach() {
+    /// made meanwhile are not replayed when the board comes back. Only the view that owns the board detaches it:
+    /// an old view that SwiftUI clears away late, after the board has already come back on a new one, does nothing.
+    func detach(owner id: UUID) {
+        guard owner == id else { return }
+        owner = nil
+        anchor = nil
         subscription?.cancel()
         subscription = nil
         input = nil
@@ -503,6 +529,7 @@ final class Board3DScene {
 
     func update(delta: Double) {
         guard isSetUp else { return }
+        remount()
         let dt = min(max(delta, 0), 0.1)
         time += dt
         guard let input else { return }
@@ -1224,14 +1251,20 @@ struct Board3DView: View {
     var onTapSpace: (Int) -> Void
     @State private var pinchStart: Double?
     @State private var dragStart: SIMD2<Double>?
+    /// This view's claim on the shared board (`Board3DScene.owner`).
+    @State private var owner = UUID()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let scene = self.scene
+        let scene = self.scene, owner = self.owner
         RealityView { [scene] content in
             content.camera = .virtual
             scene.setUp()
-            content.add(scene.root)
+            // The board hangs from this view's own anchor, so tearing down an earlier view never takes it along.
+            let anchor = Entity()
+            anchor.name = "board-anchor"
+            content.add(anchor)
+            scene.mount(on: anchor, owner: owner)
             scene.subscription?.cancel()
             scene.subscription = content.subscribe(to: SceneEvents.Update.self) { [weak scene] event in
                 let delta = event.deltaTime
@@ -1267,7 +1300,7 @@ struct Board3DView: View {
         .onChange(of: viewport, initial: true) { _, new in scene.setViewport(new) }
         .onChange(of: reduceMotion, initial: true) { _, new in scene.reduceMotion = new }
         .onAppear { scene.onTapSpace = onTapSpace }
-        .onDisappear { scene.detach() }
+        .onDisappear { scene.detach(owner: owner) }
         .background(KitchenPalette.wall.color)
         .accessibilityElement()
         .accessibilityLabel(Text("The board"))
