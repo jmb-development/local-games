@@ -547,7 +547,7 @@ final class SpoonBallScene {
     /// sits inside `cutterBand` from the zone's edge, so everything kept clear of `zoneOuter` is clear of it. Then
     /// the pitcher's target, the crossing mark, the batter's spoon ring, the closing ring and the miss line.
     private func makeZone() {
-        let half = F.zoneScale, k = SpoonBallProportions.figure
+        let half = F.zoneScale, k = F.zoneUnit   // drawn in the zone's own terms
         let band = 0.15 * k            // the drawn band's face, inside `F.cutterBand`
         let mid = half + band / 2      // the band's centre line
         let deep = 0.12 * k            // how deep the band is behind its face
@@ -619,9 +619,9 @@ final class SpoonBallScene {
         aimDot.isEnabled = false
         root.addChild(aimDot)
 
-        crossMark.addChild(Self.flatRing(radius: F.ballRadius, width: 0.3, colour: KitchenPalette.rubber, opacity: 0.9,
+        crossMark.addChild(Self.flatRing(radius: F.ballRadius, width: 0.3 * F.zoneUnit, colour: KitchenPalette.rubber, opacity: 0.9,
                                          upright: true, lift: 0.04))
-        crossMark.addChild(Self.flatRing(radius: F.ballRadius, width: 0.14, colour: KitchenPalette.tomato, opacity: 1,
+        crossMark.addChild(Self.flatRing(radius: F.ballRadius, width: 0.14 * F.zoneUnit, colour: KitchenPalette.tomato, opacity: 1,
                                          upright: true, lift: 0.05))
         crossMark.isEnabled = false
         root.addChild(crossMark)
@@ -1246,7 +1246,8 @@ final class SpoonBallScene {
         var moving = false
         if let position {
             ball.position = position
-            let boost = F.ballScale(distance: simd_distance(position, rig.eye), behindPlate: rig.behindPlate)
+            let boost = F.ballScale(distance: simd_distance(position, rig.eye), behindPlate: rig.behindPlate,
+                                    minimum: rig.ballMinimum)
             // A quick squash the moment the spoon meets it.
             var squash = SIMD3<Float>(1, 1, 1)
             if let age = contactAge(view: view, client: client, now: now, playTime: playTime), age < 0.1 {
@@ -1294,7 +1295,8 @@ final class SpoonBallScene {
             }
             Self.setEnabled(bead, true)
             bead.position = p
-            let size = F.ballScale(distance: simd_distance(p, rig.eye), behindPlate: rig.behindPlate) * (1 - 0.09 * Float(k + 1))
+            let size = F.ballScale(distance: simd_distance(p, rig.eye), behindPlate: rig.behindPlate,
+                                   minimum: rig.ballMinimum) * (1 - 0.09 * Float(k + 1))
             bead.scale = [size, size, size]
             lastBead = p
         }
@@ -1305,7 +1307,8 @@ final class SpoonBallScene {
             Self.setEnabled(burst, true)
             let quality = Float(view.contact ?? Int((client.myContact?.quality ?? 0.5) * 100)) / 100
             // Smaller in the batting shot, like the ball: a full burst would fill the zone.
-            let r = Float(age / 0.35) * (1.4 + 2.6 * quality) * F.ballScale(distance: 0, behindPlate: rig.behindPlate)
+            let r = Float(age / 0.35) * (1.4 + 2.6 * quality) * F.zoneUnit
+                * F.ballScale(distance: 0, behindPlate: rig.behindPlate)
             burst.scale = [r, r, r]
             burst.position = contactPoint(pitch)
             burst.components.set(OpacityComponent(opacity: 0.7 * (1 - Float(age / 0.35))))

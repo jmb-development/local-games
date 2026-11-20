@@ -10,8 +10,9 @@ import simd
 /// people shrunk (0.4, about where the knob is headed: a base path about eleven figures long) everything sized to
 /// them still fits together: both hands on the spoon, the spoon through the ring at contact and clear of the zone
 /// while waiting, the mitt on the hand, the catcher's hand in the big mitt, the tomato in the pitcher's hand to the
-/// release, the zone where it is on the batter today, and the footprint round the ring and the shadow.
-final class BaseballProportionsTests: XCTestCase {
+/// release, the zone where it is on the batter today, and the footprint round the ring and the shadow. All of it
+/// runs again with the zone fitted to the batter (`BaseballFittedZoneTests`).
+class BaseballProportionsTests: XCTestCase {
     typealias B = Baseball
     typealias F = SpoonBallFraming
     typealias S = SpoonBallSwing
@@ -19,7 +20,7 @@ final class BaseballProportionsTests: XCTestCase {
     typealias Fig = SpoonBallFigure
 
     /// The scale tried: about where the knob is going.
-    private let small: Float = 0.4
+    let small: Float = 0.4
 
     override func tearDown() {
         SpoonBallProportions.trying = nil
@@ -27,7 +28,7 @@ final class BaseballProportionsTests: XCTestCase {
     }
 
     /// Runs `body` with the people at `scale`.
-    private func at(_ scale: Float?, _ body: () throws -> Void) rethrows {
+    func at(_ scale: Float?, _ body: () throws -> Void) rethrows {
         SpoonBallProportions.trying = scale
         defer { SpoonBallProportions.trying = nil }
         try body()
@@ -56,9 +57,14 @@ final class BaseballProportionsTests: XCTestCase {
     // MARK: Today's look
 
     /// The knob stands at 1.0, and there every size it drives is exactly the number it was written as.
-    func testAtOneEverySizeIsTodays() {
+    func testAtOneEverySizeIsTodays() throws {
         XCTAssertEqual(SpoonBallProportions.figureScale, 1)
+        XCTAssertEqual(SpoonBallProportions.zoneFit, 0)
+        try XCTSkipIf(SpoonBallProportions.fit != 0, "today's sizes are for today's zone")
         at(nil) {
+            XCTAssertEqual(F.tomatoUnit, 0.85)
+            XCTAssertEqual(F.ballRadius, 1.3 * 0.85)
+            XCTAssertEqual(F.zoneUnit, 1)
             XCTAssertEqual(SpoonBallProportions.figure, 1)
             XCTAssertEqual(P.pieceHeight, 6)
             XCTAssertEqual(P.baseRadius, 3)
@@ -406,5 +412,107 @@ final class BaseballProportionsTests: XCTestCase {
                 }
             }
         }
+    }
+}
+
+// MARK: The tomato
+
+extension BaseballProportionsTests {
+    /// The tomato is drawn in the zone's terms: at any size of people (and with the zone fitted to the batter),
+    /// against the zone and the cutter's band it is the size it is today; with only the people shrunk, against a
+    /// person too. The rules' ball never changes.
+    func testTheTomatoKeepsItsSizeAgainstTheZone() {
+        let designed = (ball: Float(1.3 * 0.85), zone: Float(3.0), piece: Float(6))
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                XCTAssertEqual(F.ballRadius / F.zoneScale, designed.ball / designed.zone, accuracy: 1e-5)
+                XCTAssertEqual(F.cutterBand / F.zoneScale, 0.33 / designed.zone, accuracy: 1e-5)
+                XCTAssertEqual(F.contactRingRadius / F.zoneScale, 2.4 / designed.zone, accuracy: 1e-5)
+                if SpoonBallProportions.fit == 0 {
+                    XCTAssertEqual(F.ballRadius / P.pieceHeight, designed.ball / designed.piece, accuracy: 1e-5)
+                }
+                XCTAssertEqual(B.ballRadius, 0.12)
+            }
+        }
+    }
+
+    /// With no minimum the drawn ball is exactly as today; a camera's minimum (a share of the screen's height)
+    /// keeps it at least that big however far away it is, and never shrinks a ball already bigger.
+    func testTheCameraCanKeepTheTomatoReadable() {
+        XCTAssertEqual(F.ballMinimumScreen, 0)
+        XCTAssertEqual(SpoonBallCamera(.field).ballMinimum, 0)
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                for distance in [Float(0), 20, 102, 180] {
+                    for behind in [Float(0), 0.5, 1] {
+                        let today = F.ballBoost(distance: distance) * (1 + (F.plateBallScale - 1) * behind)
+                        XCTAssertEqual(F.ballScale(distance: distance, behindPlate: behind), today)
+                        let minimum = F.ballMinimum(screen: 0.012, fieldOfView: 42)
+                        let held = F.ballScale(distance: distance, behindPlate: behind, minimum: minimum)
+                        XCTAssertGreaterThanOrEqual(held, today)
+                        XCTAssertGreaterThanOrEqual(F.ballRadius * held, minimum * distance * (1 - 1e-5))
+                        // On screen: the radius over the screen's height at that field of view.
+                        if distance > 0 {
+                            let share = F.ballRadius * held / distance / (2 * tan(42 * .pi / 360))
+                            XCTAssertGreaterThanOrEqual(share, 0.012 * (1 - 1e-5))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Everything in `BaseballProportionsTests` again with the drawn zone fitted to the batter, knees to chest
+/// (`SpoonBallProportions.zoneFit` 1), at today's size and at 0.4, plus where that zone is.
+final class BaseballFittedZoneTests: BaseballProportionsTests {
+    override func setUp() {
+        super.setUp()
+        SpoonBallProportions.tryingZoneFit = 1
+    }
+
+    override func tearDown() {
+        SpoonBallProportions.tryingZoneFit = nil
+        super.tearDown()
+    }
+
+    /// The zone runs from the batter's knee to its chest (above the feet the batter stands on), at any size, and
+    /// is about the size of a real one against the batter: roughly a third of the batter's height tall.
+    func testTheZoneRunsKneesToChest() {
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                let feet = F.batterSpot.y
+                let knee = SpoonBallProportions.person(Fig.ankleY + Fig.shin)
+                let chest = SpoonBallProportions.person(Fig.hipY + 0.75 * Fig.shoulderUp)
+                XCTAssertEqual(F.zoneY - F.zoneScale - feet, knee, accuracy: 1e-5)
+                XCTAssertEqual(F.zoneY + F.zoneScale - feet, chest, accuracy: 1e-5)
+                XCTAssertGreaterThan(knee, SpoonBallProportions.person(Fig.ankleY))
+                XCTAssertLessThan(chest, SpoonBallProportions.person(Fig.hipY + Fig.shoulderUp))
+                let tall = 2 * F.zoneScale / P.pieceHeight
+                XCTAssertGreaterThan(tall, 0.3)
+                XCTAssertLessThan(tall, 0.4)
+                // The batter stands as far from the cutter's edge as today, in a person's terms, and the plate is
+                // as wide as the zone with its well under the spoon's lowest line.
+                XCTAssertEqual(-F.zoneOuter - F.batterSpot.x, SpoonBallProportions.person(8 - 3.33), accuracy: 1e-5)
+                XCTAssertEqual(F.plateRadius / F.zoneScale, 3.06 / 3, accuracy: 1e-5)
+                XCTAssertLessThan(F.pitchFloor(), S.lineFloor)
+            }
+        }
+    }
+
+    /// The fit is drawing only: the zone stays normalised, so the rules' ball, the aim limit, the reach oval
+    /// and a pitch's spot in zone units are the same numbers; a pitch's drop and break keep their shape in zone
+    /// units (its pull goes with the zone's size).
+    func testTheFitMovesNoRule() {
+        let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: 0.4, y: -0.3, aimX: 0.4, aimY: -0.3, grade: nil)
+        SpoonBallProportions.tryingZoneFit = 0
+        let designed = B.PitchFlight(pitch).acceleration
+        SpoonBallProportions.tryingZoneFit = 1
+        let fitted = B.PitchFlight(pitch).acceleration
+        XCTAssertEqual(simd_length(fitted - designed * Double(F.zoneScale / 3)), 0, accuracy: 1e-9)
+        XCTAssertEqual(B.ballRadius, 0.12)
+        let crossing = Baseball.pitchPoint(pitch, at: pitch.plateTime)
+        XCTAssertEqual(crossing.x, 0.4, accuracy: 1e-9)
+        XCTAssertEqual(crossing.y, -0.3, accuracy: 1e-9)
     }
 }

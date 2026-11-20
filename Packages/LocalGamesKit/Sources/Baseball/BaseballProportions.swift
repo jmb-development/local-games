@@ -28,6 +28,19 @@ public enum SpoonBallProportions {
     /// The scale in force.
     public static var figure: Float { trying ?? figureScale }
 
+    /// The second knob: how far the drawn strike zone is fitted to the batter's own body, from the zone it was
+    /// designed with (0: 4.6 above the feet, 3 each way, so hip to well over the cap on a 6-tall batter) to knees to
+    /// chest (1, `SpoonBallFraming.fittedZone`). Aims, rings and pitches stay in zone units and everything drawn in
+    /// the zone's own terms (the tomato, the cutter's band, the rings, a pitch's drop and break) goes with it, so it
+    /// changes drawing only, never a rule. Off until the camera is redesigned to frame the smaller zone.
+    public static let zoneFit: Float = 0
+
+    /// Tests only: try another fit (nil: `zoneFit`). Not safe for parallel tests either (see `trying`).
+    nonisolated(unsafe) static var tryingZoneFit: Float?
+
+    /// The fit in force.
+    public static var fit: Float { tryingZoneFit ?? zoneFit }
+
     /// A length sized to a person, written at today's size.
     public static func person(_ length: Float) -> Float { length * figure }
     public static func person(_ v: SIMD2<Float>) -> SIMD2<Float> { v * figure }

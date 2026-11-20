@@ -60,7 +60,7 @@ extension Baseball {
             let t = pitch.flight
             plate = Baseball.plateCrossing(pitch)
             acceleration = (SIMD3(0, -Self.gravity, 0) + pitch.kind.spinAcceleration * pitch.breakScale)
-                * Double(SpoonBallProportions.figure)
+                * Double(SpoonBallFraming.zoneUnit)
             duration = t
             // From release + v0 t + a t^2 / 2 = plate, written from the plate end.
             plateVelocity = (plate - Baseball.releaseWorld + acceleration * (0.5 * t * t)) / t
