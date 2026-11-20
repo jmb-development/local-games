@@ -306,10 +306,11 @@ final class BaseballFigureTests: XCTestCase {
                 let cocked = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 1, progress: nil)
                 let contact = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: Double(S.contact))
                 let through = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: 1)
-                XCTAssertGreaterThan(cocked.bowl.z, cocked.hands.z + 2, "cocked back toward the catcher at \(aim)")
-                XCTAssertGreaterThan(contact.bowl.x, contact.hands.x + 5, "across the plate at \(aim)")
+                // On the spoon's own scale (`SpoonBallSwing.spoonUnit`: today's, unless the zone is fitted).
+                XCTAssertGreaterThan(cocked.bowl.z, cocked.hands.z + 2 * S.spoonUnit, "cocked back toward the catcher at \(aim)")
+                XCTAssertGreaterThan(contact.bowl.x, contact.hands.x + 5 * S.spoonUnit, "across the plate at \(aim)")
                 XCTAssertGreaterThan(contact.bowl.x, -F.zoneScale, "over the plate")
-                XCTAssertLessThan(through.bowl.z, contact.bowl.z - 2, "on round toward the pitcher at \(aim)")
+                XCTAssertLessThan(through.bowl.z, contact.bowl.z - 2 * S.spoonUnit, "on round toward the pitcher at \(aim)")
                 // Mid-swing the bowl crosses the zone's plane, in the zone's width.
                 var crossed = false
                 var last = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: S.atTap)

@@ -202,11 +202,12 @@ class BaseballProportionsTests: XCTestCase {
                         let what = "\(kind) at \(aim), load \(load)"
                         let body = Fig.pose(Fig.batting(pose))
                         let rear = pose.feet + Fig.batterBody(pose).act(body.upperRight.position * small)
-                        XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + small, "over the shoulder: \(what)")
-                        XCTAssertGreaterThan(pose.bowl.z, rear.z + small, "back toward the catcher: \(what)")
+                        // The spoon's margins on its own scale (the people's, unless the zone is fitted).
+                        XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + S.spoonUnit, "over the shoulder: \(what)")
+                        XCTAssertGreaterThan(pose.bowl.z, rear.z + S.spoonUnit, "back toward the catcher: \(what)")
                         for j in 0...8 {
                             let p = pose.point(along: S.butt + (S.tip - S.butt) * Float(j) / 8)
-                            XCTAssertLessThan(p.x, -F.zoneOuter - 0.25 * small, "clear of the zone: \(what)")
+                            XCTAssertLessThan(p.x, -F.zoneOuter - 0.25 * F.zoneUnit, "clear of the zone: \(what)")
                         }
                     }
                 }
@@ -491,9 +492,11 @@ final class BaseballFittedZoneTests: BaseballProportionsTests {
                 let tall = 2 * F.zoneScale / P.pieceHeight
                 XCTAssertGreaterThan(tall, 0.3)
                 XCTAssertLessThan(tall, 0.4)
-                // The batter stands as far from the cutter's edge as today, in a person's terms, and the plate is
-                // as wide as the zone with its well under the spoon's lowest line.
-                XCTAssertEqual(-F.zoneOuter - F.batterSpot.x, SpoonBallProportions.person(8 - 3.33), accuracy: 1e-5)
+                // The batter stands in close, a short step from the cutter's edge, and the plate is as wide as the
+                // zone with its well under the spoon's lowest line.
+                for kind in P.Kind.allCases {
+                    XCTAssertEqual(S.maxStep(kind), SpoonBallProportions.person(0.3), accuracy: 1e-5)
+                }
                 XCTAssertEqual(F.plateRadius / F.zoneScale, 3.06 / 3, accuracy: 1e-5)
                 XCTAssertLessThan(F.pitchFloor(), S.lineFloor)
             }

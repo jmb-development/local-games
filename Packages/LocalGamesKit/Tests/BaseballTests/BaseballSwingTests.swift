@@ -89,8 +89,14 @@ final class BaseballSwingTests: XCTestCase {
         XCTAssertGreaterThan(S.bowlHalf.y, 3 * S.handleRadius, "the bowl clearly wider than the handle")
         XCTAssertGreaterThan(S.bowlHalf.x, S.bowlHalf.y, "an oval, longer than wide")
         XCTAssertEqual(S.length, S.tip - S.butt + S.knobRadius, accuracy: 1e-6)
-        XCTAssertGreaterThan(S.length, 1.2 * SpoonBallPieces.pieceHeight, "a spoon a piece can swing")
-        XCTAssertLessThan(S.length, 1.7 * SpoonBallPieces.pieceHeight, "never a pole")
+        if SpoonBallProportions.fit == 0 {
+            XCTAssertGreaterThan(S.length, 1.2 * SpoonBallPieces.pieceHeight, "a spoon a piece can swing")
+            XCTAssertLessThan(S.length, 1.7 * SpoonBallPieces.pieceHeight, "never a pole")
+        } else {
+            // With the zone fitted to the batter, the spoon is sized to that zone: a bat's length.
+            XCTAssertGreaterThan(S.length, 0.5 * SpoonBallPieces.pieceHeight, "a bat's length")
+            XCTAssertLessThan(S.length, 0.75 * SpoonBallPieces.pieceHeight, "a bat's length")
+        }
     }
 
     /// The owner's "the spoon extends weirdly": the spoon the scene draws is its built parts (`SpoonBallLook.spoon`,
@@ -282,10 +288,12 @@ final class BaseballSwingTests: XCTestCase {
                     let pose = S.pose(aim: aim, kind: kind, difficulty: difficulty, load: load, progress: nil)
                     let what = "\(kind) at \(aim), load \(load)"
                     let body = Fig.pose(Fig.batting(pose))
-                    let rear = pose.feet + Fig.batterBody(pose).act(body.upperRight.position)
-                    XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + 1, "the bowl up over the shoulder: \(what)")
-                    XCTAssertGreaterThan(pose.bowl.z, rear.z + 1, "and back toward the catcher: \(what)")
-                    XCTAssertGreaterThan(pose.hands.y - pose.feet.y, Fig.hipY + Fig.shoulderUp * 0.5, "hands up: \(what)")
+                    // Measured on the spoon's own scale (its margins go with its size), the body on the people's.
+                    let k = SpoonBallProportions.figure, unit = S.spoonUnit
+                    let rear = pose.feet + Fig.batterBody(pose).act(body.upperRight.position * k)
+                    XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + unit, "the bowl up over the shoulder: \(what)")
+                    XCTAssertGreaterThan(pose.bowl.z, rear.z + unit, "and back toward the catcher: \(what)")
+                    XCTAssertGreaterThan(pose.hands.y - pose.feet.y, (Fig.hipY + Fig.shoulderUp * 0.5) * k, "hands up: \(what)")
                     var points = [pose.buttPoint, pose.hands, pose.tipPoint]
                     for j in 1...8 { points.append(pose.point(along: S.tip * Float(j) / 8)) }
                     for sign in [Float(-1), 1] {
@@ -293,10 +301,10 @@ final class BaseballSwingTests: XCTestCase {
                         points.append(pose.drawn([S.bowlCentre, 0, sign * S.bowlHalf.z]))
                     }
                     for p in points {
-                        XCTAssertLessThan(p.x, -F.zoneOuter - 0.25, "clear of the zone's face: \(what)")
+                        XCTAssertLessThan(p.x, -F.zoneOuter - 0.25 * F.zoneUnit, "clear of the zone's face: \(what)")
                     }
                     if let last {
-                        XCTAssertLessThan(simd_distance(pose.tipPoint, last.tipPoint), 0.3, "loading smoothly: \(what)")
+                        XCTAssertLessThan(simd_distance(pose.tipPoint, last.tipPoint), 0.3 * unit, "loading smoothly: \(what)")
                         XCTAssertLessThanOrEqual(pose.yaw, last.yaw + 1e-5, "only ever further back: \(what)")
                     }
                     last = pose

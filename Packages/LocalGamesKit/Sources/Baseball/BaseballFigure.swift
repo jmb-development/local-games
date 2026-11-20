@@ -593,7 +593,12 @@ public enum SpoonBallFigure {
         return u * u * (3 - 2 * u)
     }
     public static var reachFrom: Float { SpoonBallProportions.person(8) }
-    public static var reachFull: Float { SpoonBallProportions.person(3) }
+    public static var reachFull: Float {
+        // With the zone fitted the tomato is drawn smaller, so one on the table lies lower: in full reach still.
+        let today = SpoonBallProportions.person(3)
+        let lower = SpoonBallProportions.person(1.3 * 0.85) - SpoonBallFraming.ballRadius
+        return today + max(lower, 0) * SpoonBallProportions.fit
+    }
 
     // MARK: In the scene (where the scene puts a figure, and what it drives it with)
 
