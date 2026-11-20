@@ -185,6 +185,28 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertFalse(B.stealForced(3, bases: 0b101))
     }
 
+    /// The race is decided on the time that goes on the wire (`Steal.outAt`, rounded to the millisecond), so a
+    /// phone working it out again from the board always agrees with the host, right at the edge too.
+    func testTheRaceIsDecidedOnTheTimeOnTheWire() {
+        var checked = 0
+        for kind in B.PitchKind.allCases {
+            for grade in [B.PitchGrade.perfect, .good, .hanging, .wild] {
+                let pitch = B.PitchRecord(number: 1, kind: kind, x: 0, y: 1.6, aimX: 0, aimY: 0, grade: grade)
+                for step in 0...4000 {
+                    var steal = B.Steal(pitch: 1, runners: 1 << 1, time: B.windup + Double(step) * 0.0001)
+                    steal.release = B.stealThrowRelease + Double(step % 7 - 3) * 0.0137
+                    let race = B.stealRace(steal, pitch: pitch, bases: 0b001, outs: 0, strikeout: false)
+                    guard let outAt = race.outAt else { continue }
+                    XCTAssertEqual(outAt, (outAt * 1000).rounded() / 1000)
+                    let again = B.stealArrive(steal, base: 1) > outAt + B.runnerTie
+                    XCTAssertEqual(race.ends[1] == 0, again, "\(kind) \(grade) go \(steal.time)")
+                    checked += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(checked, 40_000)
+    }
+
     /// A runner can only steal a base that is empty or whose runner is going too: the runner on first alone, with
     /// second taken, is refused by the host and the phone's button is off; All sends both.
     func testAStealIntoATakenBaseIsRefused() throws {

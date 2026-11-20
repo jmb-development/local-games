@@ -215,9 +215,10 @@ extension Baseball {
         // (If the lead stealer is forced, so is everyone behind them: then nobody is thrown at.)
         if walk, stealForced(lead, bases: bases) { return (ends, nil) }
         let target = lead + 1
-        let ballAt = pitch.plateTime + stealRelease(steal) + stealThrowFlight(to: target)
+        // Decided on the time as it goes on the wire (`Steal.outAt`), so a phone working it out again agrees.
+        let ballAt = round(pitch.plateTime + stealRelease(steal) + stealThrowFlight(to: target), 3)
         if stealArrive(steal, base: lead) > ballAt + runnerTie { ends[lead] = 0 }
-        return (ends, round(ballAt, 3))
+        return (ends, ballAt)
     }
 
     /// Whether a walk forces the runner on `base`: every base behind them is taken (`bases`).
