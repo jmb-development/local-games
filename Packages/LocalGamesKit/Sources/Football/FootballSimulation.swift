@@ -361,7 +361,7 @@ enum FootballSimulation {
     /// The ball rolls to a stop inside the goal during the goal card.
     static func settleBallInNet(_ s: inout State) {
         let sign: Double = s.ball.position.x > 0 ? 1 : -1
-        let back = F.halfLength + 50
+        let back = F.halfLength + F.netDepth - F.ballRadius - 2
         s.ball.velocity *= 0.85
         s.ball.vz = 0
         s.ball.z = max(0, s.ball.z - 3)
@@ -566,6 +566,11 @@ enum FootballSimulation {
             return
         }
         pickUp(&s, effects: &effects)
+        // A pass that has died on the board without being taken is nobody's any more.
+        if s.ball.owner == nil, s.ball.passTarget != nil, s.ball.z <= 0, s.ball.vz <= 0,
+           s.ball.velocity.length < F.passExpirySpeed {
+            s.ball.passTarget = nil
+        }
     }
 
     /// The nearest free figurine within reach of a low loose ball takes it. A struck shot is stopped instead:

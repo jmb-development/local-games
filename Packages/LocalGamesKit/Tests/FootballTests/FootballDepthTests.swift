@@ -160,6 +160,27 @@ final class FootballDepthTests: XCTestCase {
         XCTAssertEqual(s.ball.passTarget, 1)
     }
 
+    func testAPassThatDiesOnTheBoardIsNoLongerMeantForAnyone() {
+        var s = playing()
+        s.ball.owner = nil
+        s.ball.position = Vec2(0, 100)
+        s.ball.velocity = Vec2(F.passExpirySpeed + 40, 0)
+        s.ball.passTarget = 1
+        var effects: [GameEffect] = []
+        FootballSimulation.moveBall(&s, h: F.dt, effects: &effects)
+        XCTAssertEqual(s.ball.passTarget, 1, "still rolling briskly")
+        for _ in 0..<60 { FootballSimulation.moveBall(&s, h: F.dt, effects: &effects) }
+        XCTAssertNil(s.ball.passTarget, "slowed to a crawl: the pass is over")
+    }
+
+    func testAScoredBallSettlesInsideTheBasket() {
+        var s = playing()
+        s.ball.position = Vec2(F.halfLength + 20, 0)
+        s.ball.velocity = Vec2(900, 0)
+        for _ in 0..<90 { FootballSimulation.settleBallInNet(&s) }
+        XCTAssertLessThanOrEqual(s.ball.position.x + F.ballRadius, F.halfLength + F.netDepth)
+    }
+
     func testPassIsStruckFirmlyEnoughToArriveRolling() {
         for d in [80.0, 200, 350] {
             let v0 = FootballPhysics.passSpeed(distance: d)

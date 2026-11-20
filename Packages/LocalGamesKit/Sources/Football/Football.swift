@@ -57,6 +57,11 @@ public enum Football: GameDefinition {
     public static let goalHalfWidth: Double = 50
     /// Height of the mouth: the board up to the underside of the crossbar.
     public static let goalHeight: Double = 54
+    /// How far behind the goal line the basket's back stands (a scored ball settles just in front of it).
+    public static let netDepth: Double = 50
+    /// A pass stops being meant for anyone once it is on the board and slower than this (it missed, or nobody
+    /// went for it).
+    public static let passExpirySpeed: Double = 120
 
     // MARK: Figurines
 

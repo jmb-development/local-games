@@ -206,8 +206,6 @@ enum FootballLook {
 
     // MARK: The goal
 
-    /// Depth of the fry basket behind its mouth.
-    static let basketDepth: Float = 46
 
     /// A wire fry basket lying on its side for the goal at the +x end, in its holder's frame: a square frame in the
     /// defending team's enamel (two posts and a bar) standing just behind the goal line, wide and low, the wire
@@ -239,7 +237,8 @@ enum FootballLook {
         let basket = Entity()
         basket.name = "basket"
         basket.position = [mouthBehind, 0, 0]
-        let mesh = net(), d = basketDepth, h = top
+        // The back stands `Football.netDepth` behind the goal line.
+        let mesh = net(), d = Float(Football.netDepth) - mouthBehind, h = top
         // The back, facing the board (turned so its +Z face looks along -x).
         if let back = wall(width: 2 * half, bottom: 0, top: h, uvRepeat: netRepeat) {
             let e = KitchenProps.model(back, mesh, name: "back")
@@ -256,9 +255,12 @@ enum FootballLook {
                 basket.addChild(e)
             }
         }
-        // The roof.
+        // The roof, and the wire floor the tomato rests on.
         if let roof = floor(min: [0, -half], max: [d, half], y: h, uvRepeat: netRepeat) {
             basket.addChild(KitchenProps.model(roof, mesh, name: "roof"))
+        }
+        if let base = floor(min: [0, -half], max: [d, half], y: 0.3, uvRepeat: netRepeat) {
+            basket.addChild(KitchenProps.model(base, mesh, name: "floor"))
         }
         // Steel rails round the back edge and along the roof, like a real basket's wire frame.
         let rail: Float = 1.4
