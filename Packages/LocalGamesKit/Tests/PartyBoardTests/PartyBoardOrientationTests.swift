@@ -55,4 +55,22 @@ final class PartyBoardOrientationTests: XCTestCase {
         XCTAssertEqual(tiny.side, 0)
         XCTAssertGreaterThanOrEqual(tiny.rail, 0)
     }
+
+    /// iPad frames for a landscape game (held sideways, and letterboxed 4:3 in an upright window): still the
+    /// wide layout, the arena square and nearly as tall as the frame, and rails wide enough that the stick and
+    /// the Dash button sit in from the edges (`ThumbReach`). A phone's rails are unchanged.
+    func testLandscapeArenaOnAnIPadMovesTheControlsInFromTheEdges() {
+        for (w, h) in [(1376.0, 1032.0), (1180.0, 820.0), (1210.0, 834.0), (1133.0, 744.0), (1032.0, 774.0), (744.0, 558.0)] {
+            let layout = ArenaLandscapeLayout(width: w, height: h)
+            XCTAssertTrue(ArenaLandscapeLayout.isWide(width: w, height: h), "\(w)x\(h)")
+            let inset = ThumbReach.sideInset(width: w, height: h)
+            XCTAssertGreaterThanOrEqual(layout.rail, ArenaLandscapeLayout.minRail + inset - 1e-9, "\(w)x\(h)")
+            XCTAssertLessThanOrEqual(layout.side, h)
+            XCTAssertGreaterThan(layout.side, h * 0.7, "\(w)x\(h): the arena stays big")
+            XCTAssertEqual(layout.side + 2 * layout.rail, w, accuracy: 1e-9)
+        }
+        for (w, h) in [(734.0, 372.0), (667.0, 375.0), (956.0, 440.0)] {
+            XCTAssertEqual(ArenaLandscapeLayout.railMinimum(width: w, height: h), ArenaLandscapeLayout.minRail, "\(w)x\(h)")
+        }
+    }
 }

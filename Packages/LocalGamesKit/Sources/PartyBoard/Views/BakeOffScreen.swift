@@ -33,6 +33,9 @@ struct BakeOffScreen: View {
             }
             .padding(.horizontal, AppTheme.Spacing.gutter)
             .padding(.vertical, AppTheme.Spacing.s)
+            // On an iPad the cards keep to a sheet's width instead of stretching across the screen (no change on
+            // a phone).
+            .readableColumn(maxWidth: ScreenLayout.sheetWidth)
         }
         .scrollIndicators(.hidden)
         .sensoryFeedback(.impact(weight: .light), trigger: sealed)
@@ -389,6 +392,8 @@ struct AwardsScreen: View {
             }
             .padding(.horizontal, AppTheme.Spacing.gutter)
             .padding(.vertical, AppTheme.Spacing.s)
+            // On an iPad the award cards and final table keep to a sheet's width (no change on a phone).
+            .readableColumn(maxWidth: ScreenLayout.sheetWidth)
         }
         .scrollIndicators(.hidden)
         .overlay {
