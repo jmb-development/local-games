@@ -53,7 +53,12 @@ final class BaseballSwingTests: XCTestCase {
         return all
     }
 
-    private let kinds: [SpoonBallPieces.Kind] = [.saltShaker, .pepperMill]
+    private let kinds = SpoonBallPieces.Kind.allCases
+
+    /// Both kinds of figure at both levels (the level shapes the spoon's line through the ring).
+    private var kindsAndLevels: [(SpoonBallPieces.Kind, SpoonBallDifficulty)] {
+        SpoonBallPieces.Kind.allCases.flatMap { kind in SpoonBallDifficulty.allCases.map { (kind, $0) } }
+    }
 
     /// A rotation of `angle` about the unit `axis` (Rodrigues), as three columns, and two of them multiplied.
     struct Matrix {
@@ -263,6 +268,43 @@ final class BaseballSwingTests: XCTestCase {
         }
     }
 
+    /// Before the swing the batter stands ready: the spoon up and back over the rear shoulder (its bowl above the
+    /// shoulder and further back toward the catcher), every part of it left of the zone's frame, never lying
+    /// across the zone, for every aim and however far it is loaded. Loading only draws it further back, a little
+    /// at a time, from the ready stance to fully cocked.
+    func testTheBatterWaitsInAReadyStance() {
+        typealias Fig = SpoonBallFigure
+        for (kind, difficulty) in kindsAndLevels {
+            for aim in aims {
+                var last: S.Pose?
+                for k in 0...50 {
+                    let load = Float(k) / 50
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: difficulty, load: load, progress: nil)
+                    let what = "\(kind) at \(aim), load \(load)"
+                    let body = Fig.pose(Fig.batting(pose))
+                    let rear = pose.feet + Fig.batterBody(pose).act(body.upperRight.position)
+                    XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + 1, "the bowl up over the shoulder: \(what)")
+                    XCTAssertGreaterThan(pose.bowl.z, rear.z + 1, "and back toward the catcher: \(what)")
+                    XCTAssertGreaterThan(pose.hands.y - pose.feet.y, Fig.hipY + Fig.shoulderUp * 0.5, "hands up: \(what)")
+                    var points = [pose.buttPoint, pose.hands, pose.tipPoint]
+                    for j in 1...8 { points.append(pose.point(along: S.tip * Float(j) / 8)) }
+                    for sign in [Float(-1), 1] {
+                        points.append(pose.drawn([S.bowlCentre, sign * S.bowlHalf.y, 0]))
+                        points.append(pose.drawn([S.bowlCentre, 0, sign * S.bowlHalf.z]))
+                    }
+                    for p in points {
+                        XCTAssertLessThan(p.x, -F.zoneOuter - 0.25, "clear of the zone's face: \(what)")
+                    }
+                    if let last {
+                        XCTAssertLessThan(simd_distance(pose.tipPoint, last.tipPoint), 0.3, "loading smoothly: \(what)")
+                        XCTAssertLessThanOrEqual(pose.yaw, last.yaw + 1e-5, "only ever further back: \(what)")
+                    }
+                    last = pose
+                }
+            }
+        }
+    }
+
     /// Smooth: the swing from the release on moves the tip a little each 60th of a second, and dragging the ring
     /// moves the batter and the spoon a little at a time (no jump, nothing shooting out).
     func testTheSpoonMovesSmoothly() {
@@ -305,7 +347,7 @@ final class BaseballSwingTests: XCTestCase {
     // MARK: Team rings
 
     /// The team ring round a fielder's or runner's foot shows outside both pieces' feet, and the rings of two
-    /// fielders at their spots never touch (nor does a corner infielder's touch its base's toast).
+    /// fielders at their spots never touch (nor does a corner infielder's touch its base's plate).
     func testTeamRingsSitOutsideTheFootAndApart() {
         let P = SpoonBallPieces.self
         for kind in kinds {
@@ -318,9 +360,9 @@ final class BaseballSwingTests: XCTestCase {
             for (j, b) in ringed where j > i {
                 XCTAssertGreaterThan((a - b).length, Double(2 * outer + 1), "fielders \(i) and \(j)")
             }
-            // A toast base is 4.4 across: its corner reaches 3.1 from its middle.
+            // A base is a small plate `baseRadius` (3.0) round.
             for base in 1...3 {
-                XCTAssertGreaterThan((a - B.basePosition(base)).length, Double(outer + 3.2), "fielder \(i), base \(base)")
+                XCTAssertGreaterThan((a - B.basePosition(base)).length, Double(outer + P.baseRadius + 0.1), "fielder \(i), base \(base)")
             }
         }
     }
@@ -388,10 +430,9 @@ final class BaseballSwingTests: XCTestCase {
         }
     }
 
-    /// The top of a piece's foot (world units over its feet).
+    /// The top of the figure's shoes (world units over its feet): the hands never go lower, even in a crouch.
     private func footTop(_ kind: SpoonBallPieces.Kind) -> Float {
-        let foot = kind == .saltShaker ? SpoonBallPieces.saltFoot : SpoonBallPieces.millFoot
-        return foot.map(\.y).max()! * SpoonBallPieces.scale(kind)
+        SpoonBallFigure.ankleY + SpoonBallFigure.shoe.y / 2
     }
 
     /// The batter's piece on screen in the batting shot (its foot ring, shoulder and cap).
