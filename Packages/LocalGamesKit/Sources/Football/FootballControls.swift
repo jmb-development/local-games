@@ -654,6 +654,32 @@ enum FootballFraming {
         return (x, z)
     }
 
+    /// Where to show the "you're over here" arrow when my figurine at `me` is off screen (or within `margin` of
+    /// the edge, as a share of the screen's height) with the camera looking at (`cameraX`, `focusZ`) on a screen
+    /// `aspect` wide: the furthest point on the board from the look-at point toward me that is still inside that
+    /// margin. Nil while I'm comfortably on screen, or for nonsense input.
+    static func edgeMarker(me: Vec2, cameraX: Double, focusZ: Double, fov: Double = baseFOV, aspect: Double,
+                           margin: Double = 0.09) -> Vec2? {
+        guard me.isFinite, cameraX.isFinite, focusZ.isFinite, aspect.isFinite, aspect > 0.5, fov > 1, fov < 170 else {
+            return nil
+        }
+        let h = 1000.0, w = aspect * h, m = margin * h
+        func inside(_ p: Vec2) -> Bool {
+            guard let q = project(x: p.x, height: 0, y: p.y, cameraX: cameraX, focusZ: focusZ, fov: fov,
+                                  width: w, screenHeight: h) else { return false }
+            return q.x > m && q.x < w - m && q.y > m && q.y < h - m
+        }
+        if inside(me) { return nil }
+        let from = Vec2(cameraX, focusZ)
+        guard inside(from) else { return nil }
+        var lo = 0.0, hi = 1.0
+        for _ in 0..<24 {
+            let mid = (lo + hi) / 2
+            if inside(from + (me - from) * mid) { lo = mid } else { hi = mid }
+        }
+        return from + (me - from) * lo
+    }
+
     /// Where board point (`x` along, `height` up, `y` across, +y toward the camera) lands on a `width` x
     /// `screenHeight` screen with the camera looking at (`cameraX`, `focusZ`), or nil behind the camera.
     static func project(x: Double, height: Double, y: Double, cameraX: Double, focusZ: Double, fov: Double = baseFOV,
