@@ -196,7 +196,8 @@ struct BattingControls: View {
             .accessibilityElement()
             .accessibilityLabel(Text("Spoon ring"))
             .accessibilityValue(Text(aimDescription))
-            .accessibilityHint(Text("Push the stick under your left thumb to move where you swing"))
+            // VoiceOver: swipe up or down adjusts the height; the actions rotor moves it sideways or back.
+            .accessibilityHint(Text("Swipe up or down to swing higher or lower. Use the actions to move left, move right, or go back to the middle."))
             .accessibilityAdjustableAction { direction in
                 let step = direction == .increment ? 0.25 : -0.25
                 client.setAim(Vec2(client.batAim.x, client.batAim.y + step))

@@ -12,10 +12,12 @@ import RealtimeKit
 ///   whenever the thumb landed or let go.
 /// - A floating stick has no fixed middle, so a position stick would have to start each touch from the old aim,
 ///   wasting half its throw when the ring is near an edge. A speed stick always has the whole range either way.
-/// - Small pushes nudge finely (`curve`) and a full push crosses the whole range in about 0.8 s (the Sizzler's
-///   flight), so a kid can set the ring before the pitch and still chase a pitch that drifts.
+/// - Small pushes nudge finely (`curve`) and a full push crosses the whole range in about 1.1 s: slow enough
+///   that a 6-year-old's full push doesn't fly past the spot they wanted, quick enough to set the ring while the
+///   pitcher winds up and still follow a pitch that drifts a little.
 /// - It is how a broadcast-style batting cursor plays, and how the fielding stick runs a fielder (as fast as it is
-///   pushed), so both thumbs learn one feel.
+///   pushed), so both thumbs learn one feel. The stick itself (its dead zone, the push from the thumb, the knob)
+///   is the fielding stick's maths (`SpoonBallStick`), at the size of the aim spot it rests in.
 ///
 /// The ring eases up to speed and stops almost at once when the stick is let go, so it never jerks or drifts on.
 /// Pure (no SwiftUI): the view only measures the thumb and draws.
@@ -25,10 +27,11 @@ public enum SpoonBallAimStick {
     public static let radius = Double(SpoonBallLayout.padSide) / 2
     /// The knob's size across (points), as the fielding stick's.
     public static let knobSize: CGFloat = 46
-    /// The middle share of the stick that does nothing (a resting thumb never creeps the ring).
-    public static let deadZone = 0.12
-    /// Zone units a second at full push: the whole range (2 x `Baseball.batLimit`, 3.2) in 0.8 s.
-    public static let topSpeed = 4.0
+    /// The middle share of the stick that does nothing (a resting thumb never creeps the ring): the fielding
+    /// stick's (`SpoonBallStick.deadZone`).
+    public static var deadZone: Double { SpoonBallStick.deadZone }
+    /// Zone units a second at full push: the whole range (2 x `Baseball.batLimit`, 3.2) in about 1.1 s.
+    public static let topSpeed = 2.9
     /// How a push becomes speed: speed = push ^ curve, so a half push is about a third of the speed.
     public static let curve = 1.6
     /// Seconds for the ring to catch up with a new push (to about two thirds of the way).
@@ -39,22 +42,16 @@ public enum SpoonBallAimStick {
     public static let longestStep = 0.05
 
     /// The stick for a thumb that landed at `origin` and is now at `point` (screen points, y down): x right, y up,
-    /// at most 1 long, nothing inside `deadZone` and the rest stretched to fill 0...1.
-    public static func vector(from origin: Vec2, to point: Vec2, radius: Double = radius) -> Vec2 {
-        guard radius > 0 else { return .zero }
-        let raw = Vec2((point.x - origin.x) / radius, (origin.y - point.y) / radius)
-        guard raw.isFinite else { return .zero }
-        let length = raw.length
-        guard length > deadZone else { return .zero }
-        let push = min(1, (length - deadZone) / (1 - deadZone))
-        return raw * (push / length)
+    /// at most 1 long, nothing inside `deadZone` and the rest stretched to fill 0...1. The fielding stick's maths
+    /// (`SpoonBallStick.vector`) at this stick's `radius`.
+    public static func vector(from origin: Vec2, to point: Vec2) -> Vec2 {
+        SpoonBallStick.vector(from: origin, to: point, radius: radius)
     }
 
-    /// Where the knob is drawn for a thumb at `point` (never further than `radius` from `origin`).
-    public static func knob(from origin: Vec2, to point: Vec2, radius: Double = radius) -> Vec2 {
-        let d = point - origin
-        guard d.isFinite else { return origin }
-        return d.length > radius ? origin + d * (radius / d.length) : point
+    /// Where the knob is drawn for a thumb at `point` (never further than `radius` from `origin`):
+    /// `SpoonBallStick.knob` at this stick's `radius`.
+    public static func knob(from origin: Vec2, to point: Vec2) -> Vec2 {
+        SpoonBallStick.knob(from: origin, to: point, radius: radius)
     }
 
     /// The ring's speed (zone units a second, +y up) for `stick`.

@@ -25,6 +25,9 @@ final class BaseballAimStickTests: XCTestCase {
     func testTheStickFromTheThumb() {
         let origin = Vec2(200, 250)
         XCTAssertEqual(S.radius, Double(SpoonBallLayout.padSide) / 2, "the resting stick fills the aim spot")
+        XCTAssertEqual(S.deadZone, SpoonBallStick.deadZone, "the fielding stick's dead zone")
+        XCTAssertEqual(S.vector(from: Vec2(0, 0), to: Vec2(30, -20)),
+                       SpoonBallStick.vector(from: Vec2(0, 0), to: Vec2(30, -20), radius: S.radius), "its maths")
         XCTAssertEqual(S.vector(from: origin, to: origin), .zero)
         XCTAssertEqual(S.vector(from: origin, to: origin + Vec2(S.radius * S.deadZone * 0.9, 0)), .zero,
                        "a resting thumb never creeps the ring")
@@ -43,7 +46,8 @@ final class BaseballAimStickTests: XCTestCase {
         XCTAssertEqual(S.knob(from: origin, to: origin + Vec2(3 * S.radius, 0)).x, origin.x + S.radius, accuracy: 1e-9)
     }
 
-    /// Velocity, not position: a full push crosses the ring's whole range in about 0.8 s (the Sizzler's flight),
+    /// Velocity, not position: a full push crosses the ring's whole range in about 1.1 s (slow enough not to
+    /// overshoot for a young child),
     /// gliding up to speed rather than jumping; a small push nudges finely; let go, the ring stops almost at once
     /// and stays there; pushed past the edge it stops at the edge.
     func testTheRingMovesAsFastAsTheStickIsPushed() {
@@ -52,10 +56,11 @@ final class BaseballAimStickTests: XCTestCase {
         let firstStep = S.step(aim: start, velocity: .zero, stick: Vec2(1, 0), dt: 1.0 / 60)
         XCTAssertGreaterThan(firstStep.velocity.x, 0)
         XCTAssertLessThan(firstStep.velocity.x, S.topSpeed / 2, "it glides up to speed, never jumps")
-        let crossed = run(0.9, stick: Vec2(1, 0), from: start)
-        XCTAssertEqual(crossed.aim.x, B.batLimit, accuracy: 1e-9, "across the whole range in 0.9 s")
-        let short = run(0.7, stick: Vec2(1, 0), from: start)
-        XCTAssertLessThan(short.aim.x, B.batLimit, "not instantly: about 0.8 s edge to edge")
+        XCTAssertEqual(2 * B.batLimit / S.topSpeed, 1.1, accuracy: 0.02, "about 1.1 s edge to edge")
+        let crossed = run(1.2, stick: Vec2(1, 0), from: start)
+        XCTAssertEqual(crossed.aim.x, B.batLimit, accuracy: 1e-9, "across the whole range in 1.2 s")
+        let short = run(1.0, stick: Vec2(1, 0), from: start)
+        XCTAssertLessThan(short.aim.x, B.batLimit, "not quicker: about 1.1 s edge to edge")
         XCTAssertEqual(crossed.velocity.x, 0, "stopped at the edge, not pressing on")
         // A small push is slow: well under a quarter of full speed.
         let nudge = run(0.5, stick: Vec2(0, 0.3))
