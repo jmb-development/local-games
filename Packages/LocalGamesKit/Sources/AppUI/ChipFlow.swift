@@ -49,7 +49,8 @@ public struct ChipFlow: Layout {
     }
 
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let frames = arrange(width: bounds.width, subviews: subviews).frames
+        // The width the rows were measured for (the bounds can be a rounding step narrower than the widest row).
+        let frames = arrange(width: proposal.width ?? bounds.width, subviews: subviews).frames
         for (subview, frame) in zip(subviews, frames) {
             subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                           anchor: .topLeading, proposal: ProposedViewSize(frame.size))

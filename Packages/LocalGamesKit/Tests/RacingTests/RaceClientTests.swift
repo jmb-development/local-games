@@ -178,7 +178,7 @@ final class RaceClientTests: XCTestCase {
         client.receive(view(tick: 11, cars: [mine, car(other, 10, -520)]), at: 1.0 + Racing.dt)
         XCTAssertNotNil(client.track)
         client.recordInput(CarInput(steer: 0, throttle: 1), at: 1.0)
-        let frame = client.frame(at: 1.0 + Racing.dt + 0.1 - Racing.dt / 2)!
+        let frame = client.frame(at: 1.0 + Racing.dt + client.buffer.delay - Racing.dt / 2)!
         let otherX = frame.view.car(other)!.x
         XCTAssertGreaterThan(otherX, 0)
         XCTAssertLessThan(otherX, 10, "the other car is interpolated between snapshots")
