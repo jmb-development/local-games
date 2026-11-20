@@ -478,6 +478,41 @@ extension BaseballProportionsTests {
             }
         }
     }
+
+    /// Fully loaded (as the count-in leaves it when the ball arrives), the hands are already at the swing's depth,
+    /// so the swing starts from them at the tap with no jump toward the plate, at every size and fit.
+    func testTheHandsDoNotJumpInDepthAtTheTap() {
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                for kind in P.Kind.allCases {
+                    for aim in [Vec2(0, 0), Vec2(-1, -1), Vec2(1, 1), Vec2(-1, 1), Vec2(1, -1)] {
+                        let ready = S.pose(aim: aim, kind: kind, difficulty: .easy, load: 1, progress: nil)
+                        let swing = S.pose(aim: aim, kind: kind, difficulty: .easy, load: 0, progress: S.atTap)
+                        XCTAssertEqual(ready.hands.z, swing.hands.z, accuracy: 1e-5, "\(kind) at \(aim)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A fielder's full reach takes in the fitted, smaller tomato evenly with the fit: today's at 0, the whole
+    /// difference at 1, half of it halfway.
+    func testTheFullReachGrowsEvenlyWithTheFit() {
+        let fit = SpoonBallProportions.tryingZoneFit
+        defer { SpoonBallProportions.tryingZoneFit = fit }
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                func reach(_ f: Float) -> Float {
+                    SpoonBallProportions.tryingZoneFit = f
+                    return Fig.reachFull
+                }
+                let none = reach(0), half = reach(0.5), full = reach(1)
+                XCTAssertEqual(none, SpoonBallProportions.person(3))
+                XCTAssertEqual(full, SpoonBallProportions.person(3 + 1.3 * 0.85) - F.ballRadius, accuracy: 1e-5)
+                XCTAssertEqual(half, (none + full) / 2, accuracy: 1e-6)
+            }
+        }
+    }
 }
 
 /// Everything in `BaseballProportionsTests` again with the drawn zone fitted to the batter, knees to chest
@@ -519,15 +554,15 @@ final class BaseballFittedZoneTests: BaseballProportionsTests {
     }
 
     /// The fit is drawing only: the zone stays normalised, so the rules' ball, the aim limit, the reach oval
-    /// and a pitch's spot in zone units are the same numbers; a pitch's drop and break keep their shape in zone
-    /// units (its pull goes with the zone's size).
+    /// and a pitch's spot in zone units are the same numbers; a pitch's drop and break are the pitcher's throw,
+    /// the same whatever zone it is thrown to.
     func testTheFitMovesNoRule() {
         let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: 0.4, y: -0.3, aimX: 0.4, aimY: -0.3, grade: nil)
         SpoonBallProportions.tryingZoneFit = 0
         let designed = B.PitchFlight(pitch).acceleration
         SpoonBallProportions.tryingZoneFit = 1
         let fitted = B.PitchFlight(pitch).acceleration
-        XCTAssertEqual(simd_length(fitted - designed * Double(F.zoneScale / 3)), 0, accuracy: 1e-9)
+        XCTAssertEqual(fitted, designed)
         XCTAssertEqual(B.ballRadius, 0.12)
         let crossing = Baseball.pitchPoint(pitch, at: pitch.plateTime)
         XCTAssertEqual(crossing.x, 0.4, accuracy: 1e-9)

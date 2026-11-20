@@ -595,8 +595,11 @@ public enum SpoonBallFigure {
     public static var reachFrom: Float { SpoonBallProportions.person(8) }
     public static var reachFull: Float {
         // With the zone fitted the tomato is drawn smaller, so one on the table lies lower: in full reach still.
+        // Eased in with the fit by how much lower the fully fitted tomato lies (its radius against today's goes as
+        // the fitted zone's half against the designed one's), so the extra reach is linear in the fit.
         let today = SpoonBallProportions.person(3)
-        let lower = SpoonBallProportions.person(1.3 * 0.85) - SpoonBallFraming.ballRadius
+        let shrink = 1 - SpoonBallFraming.fittedZone.half / SpoonBallFraming.designedZone.half
+        let lower = SpoonBallProportions.person(1.3 * 0.85) * shrink
         return today + max(lower, 0) * SpoonBallProportions.fit
     }
 
