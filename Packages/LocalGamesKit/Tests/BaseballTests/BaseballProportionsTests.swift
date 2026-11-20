@@ -527,6 +527,58 @@ final class BaseballFittedZoneTests: BaseballProportionsTests {
         super.tearDown()
     }
 
+    /// A take (the count-in loads the spoon as the pitch comes, the pitch goes by unswung and the next aim begins
+    /// with no load) and my hold starting (the load at once at 0.45, then growing), stepped a 60th of a second at a
+    /// time as the scene does, with the load eased (`SpoonBallSwing.easedLoad`): the hands and the spoon move a
+    /// little each frame, by the same bounds as the swing's smoothness (`BaseballSwingTests
+    /// .testTheSpoonMovesSmoothly`, the hands' at the people's size), never snapping back, and settle on the
+    /// unloaded stance. As designed (fit 0) the load is never eased: exactly today's poses.
+    func testATakeEasesTheSpoonBack() {
+        let frame = 1.0 / 60
+        let pitch = B.PitchRecord(number: 1, kind: .simmer, x: 0, y: 0, aimX: 0, aimY: 0, grade: .good)
+        // The take: the count-in's load (as the scene works it out) until a little past the plate, then none.
+        var take: [Float] = []
+        var t = 0.0
+        while t < pitch.plateTime + 0.1 {
+            take.append(Float(min(max((B.ringClosure(pitch, at: t) - 0.2) / 0.5, 0), 1)))
+            t += frame
+        }
+        take += Array(repeating: 0, count: Int(0.6 / frame))
+        // My hold starting while I aim: at once to 0.45, then up over a second.
+        let hold: [Float] = [0, 0, 0] + (0..<60).map { 0.45 + 0.55 * Float($0) / 60 }
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                let k = SpoonBallProportions.figure
+                for kind in P.Kind.allCases {
+                    for aim in [Vec2(0, 0), Vec2(-1, -1), Vec2(1, 1), Vec2(-1, 1), Vec2(1, -1)] {
+                        for (name, targets) in [("a take", take), ("my hold", hold)] {
+                            var load: Float?
+                            var last: S.Pose?
+                            for (i, target) in targets.enumerated() {
+                                let eased = S.easedLoad(load, toward: target, delta: frame)
+                                load = eased
+                                let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: eased, progress: nil)
+                                let what = "\(name), \(kind) at \(aim), frame \(i), people at \(k)"
+                                if let last {
+                                    XCTAssertLessThan(simd_distance(pose.hands, last.hands), 0.15 * k, "the hands: \(what)")
+                                    XCTAssertLessThan(simd_distance(pose.tipPoint, last.tipPoint), 0.4 * S.tip, "the tip: \(what)")
+                                    XCTAssertLessThan(abs(pose.tilt - last.tilt), 0.25, "the tilt: \(what)")
+                                }
+                                last = pose
+                            }
+                            XCTAssertEqual(load, targets.last, "settled: \(name)")
+                        }
+                    }
+                }
+            }
+        }
+        // As designed, the load is the target at once, frame by frame.
+        SpoonBallProportions.tryingZoneFit = 0
+        defer { SpoonBallProportions.tryingZoneFit = 1 }
+        XCTAssertEqual(S.easedLoad(1, toward: 0, delta: frame), 0)
+        XCTAssertEqual(S.easedLoad(0, toward: 0.45, delta: frame), 0.45)
+    }
+
     /// The zone runs from the batter's knee to its chest (above the feet the batter stands on), at any size, and
     /// is about the size of a real one against the batter: roughly a third of the batter's height tall.
     func testTheZoneRunsKneesToChest() {
