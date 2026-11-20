@@ -85,15 +85,14 @@ struct GameOverView: View {
         .navigationTitle("Results")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ChromeLeaveToolbarItem { confirmingLeave = true }
+            ChromeLeaveToolbarItem(title: leaveTitle, isPresented: $confirmingLeave) {
+                Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { model.leaveSession() }
+                Button("Stay", role: .cancel) {}
+            } message: {
+                Text(leaveMessage)
+            }
         }
         .safeAreaBar(edge: .bottom) { actionBar }
-        .confirmationDialog(leaveTitle, isPresented: $confirmingLeave, titleVisibility: .visible) {
-            Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { model.leaveSession() }
-            Button("Stay", role: .cancel) {}
-        } message: {
-            Text(leaveMessage)
-        }
         .sensoryFeedback(iWon ? SensoryFeedback.success : SensoryFeedback.impact(weight: .medium), trigger: appeared)
         .onAppear { appeared = true }
         // Standings land last place first, the winner last, 150 ms apart (all at once under Reduce Motion).
