@@ -36,6 +36,7 @@ struct RunnerPad: View {
                 }
                 HStack(alignment: .bottom, spacing: AppTheme.Spacing.s) {
                     DiamondPicker(picks: picks, allSelected: client.runSelection == nil, tint: tint) { start in
+                        guard !clock.isPaused else { return }   // paused: touches don't count
                         client.selectRunner(start)
                     }
                     VStack(spacing: AppTheme.Spacing.xs) {
@@ -54,6 +55,7 @@ struct RunnerPad: View {
     }
 
     private func send(go: Bool) {
+        guard !clock.isPaused else { return }   // paused: touches don't count
         if let action = client.sendRun(go: go, at: clock.now()) { onAction(action) }
     }
 }

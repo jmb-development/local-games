@@ -908,8 +908,9 @@ extension Baseball {
         guard state.runOn, let run = state.run, run.raced, !state.runDone, state.runBoard == nil,
               state.chance == nil, state.throwChoice == nil, let hit = state.hit, let closes = run.closes,
               phaseElapsed(state) >= closes - 1e-9 else { return nil }
-        let spot = FieldChance(fielder: hit.fielder, x: hit.fieldX, y: hit.fieldY, time: hit.fieldTime, window: 0,
+        var spot = FieldChance(fielder: hit.fielder, x: hit.fieldX, y: hit.fieldY, time: hit.fieldTime, window: 0,
                                hang: 0, dive: false, by: state.fieldBy)
+        spot.difficulty = state.difficulty
         state.ifFielded = hit
         state.chance = spot
         state.hit = nil

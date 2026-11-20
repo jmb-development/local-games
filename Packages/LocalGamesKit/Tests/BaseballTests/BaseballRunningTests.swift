@@ -590,6 +590,32 @@ final class BaseballRunningTests: XCTestCase {
         XCTAssertNil(B.stealBy(four.state))
     }
 
+    /// The runner panel (left thumb) and the throw pad (right thumb) never come up on the same phone at once: one
+    /// is the batting side's, the other the fielding side's. Every phone, every view of whole games.
+    @MainActor
+    func testTheRunnerPanelAndTheThrowPadNeverShowTogether() async throws {
+        guard B.baseRunning else { throw XCTSkip("base running is off in this run") }
+        var runner = 0, thrower = 0
+        for seed in 1...3 as ClosedRange<UInt64> {
+            let arena = BotArena<Baseball>(skills: [BotSkill(level: 0), .easy, .medium, .hard], seed: seed)
+            let phones = arena.ids.map { BaseballClient(me: $0) }
+            var last = arena.publicView()
+            while arena.result == nil, arena.step(until: arena.now + B.dt) {
+                let view = arena.publicView()
+                guard view != last else { continue }
+                last = view
+                for phone in phones {
+                    phone.receive(view, at: arena.now)
+                    XCTAssertFalse(phone.runsRunners && phone.showsThrowPad, "seed \(seed), pitch \(view.pitchNumber)")
+                    if phone.runsRunners { runner += 1 }
+                    if phone.showsThrowPad { thrower += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(runner, 0)
+        XCTAssertGreaterThan(thrower, 0)
+    }
+
     // MARK: Stealing (its own gate, off)
 
     func testStealingIsOffAndOnlyForTheOneNotBatting() throws {
