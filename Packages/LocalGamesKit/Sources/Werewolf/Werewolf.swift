@@ -256,11 +256,11 @@ public enum Werewolf: GameDefinition {
         title: "Werewolf",
         tagline: "Find the werewolves before they find you.",
         rules: """
-        Werewolves are hiding among the villagers. The app is the narrator, so nobody has to sit out and nobody has to close their eyes — everyone just looks at their own phone. Keep your role secret!
+        Werewolves are hiding among the villagers. The app is the narrator, so nobody has to sit out and nobody has to close their eyes — everyone just looks at their own screen. Keep your role secret!
 
         Roles: with 4–5 players there is 1 Werewolf and with 6–8 there are 2. There is always a Seer, a Doctor joins from 5 players, and everyone else is a Villager. Tap your card to see your role, then tap Got it.
 
-        Night: every living player makes a choice on their phone, so nobody can tell who is who by watching. The Werewolves choose a victim together — they can see each other and each other's votes. The most-voted player is attacked; ties are settled by chance. The Seer checks one player and learns whether they are a werewolf. The Doctor protects one player (themselves too), but never the same person two nights in a row. Villagers answer "Who do you suspect?" just to blend in. Night ends when everyone has chosen, or after 45 seconds.
+        Night: every living player makes a choice on their screen, so nobody can tell who is who by watching. The Werewolves choose a victim together — they can see each other and each other's votes. The most-voted player is attacked; ties are settled by chance. The Seer checks one player and learns whether they are a werewolf. The Doctor protects one player (themselves too), but never the same person two nights in a row. Villagers answer "Who do you suspect?" just to blend in. Night ends when everyone has chosen, or after 45 seconds.
 
         Dawn: the app announces who was killed and reveals their role. If the Doctor protected the victim, nobody dies.
 

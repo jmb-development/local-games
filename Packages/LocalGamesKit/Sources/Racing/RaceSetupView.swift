@@ -64,7 +64,15 @@ struct RaceSetupView: View {
 
     /// The garage column's width beside the vote column, from the width inside the side margins.
     static func garageWidth(inside width: CGFloat) -> CGFloat {
-        min(340, max(290, (width - AppTheme.Spacing.l) * 0.47))
+        CGFloat(RaceSetupLayout.garageWidth(inside: Double(width)))
+    }
+
+    /// The header row's leading inset that clears the Leave and menu circles (measured from the safe area's edge,
+    /// and the column already starts `m` in from it), less however far a centred iPad column sits in from that edge.
+    /// On a phone the offset is 0, so this is always 92 - 16 + 12 = 88.
+    static func headerLeading(offset: Double) -> CGFloat {
+        let clearance = GameChrome.landscapeCorner.width - AppTheme.Spacing.m + AppTheme.Spacing.s
+        return CGFloat(RaceSetupLayout.headerLeading(clearance: Double(clearance), offset: offset))
     }
 
     var body: some View {
@@ -74,12 +82,17 @@ struct RaceSetupView: View {
         let pins = !dynamicTypeSize.isAccessibilitySize
         GeometryReader { geo in
             let bottomInset = geo.safeAreaInsets.bottom
+            let inside = geo.size.width - 2 * AppTheme.Spacing.m
             Group {
                 if Self.stacks(geo.size) {
-                    stacked(view, myVote: myVote, pins: pins, bottomInset: bottomInset)
+                    stacked(view, myVote: myVote, pins: pins, bottomInset: bottomInset,
+                            headerLeading: Self.headerLeading(offset: RaceSetupLayout.stackedOffset(
+                                inside: Double(inside))))
                 } else {
                     sideBySide(view, myVote: myVote, pins: pins, bottomInset: bottomInset,
-                               garageWidth: Self.garageWidth(inside: geo.size.width - 2 * AppTheme.Spacing.m))
+                               garageWidth: Self.garageWidth(inside: inside),
+                               headerLeading: Self.headerLeading(offset: RaceSetupLayout.sideBySideOffset(
+                                   inside: Double(inside))))
                 }
             }
             .padding(.horizontal, AppTheme.Spacing.m)
@@ -98,18 +111,20 @@ struct RaceSetupView: View {
 
     // MARK: Layouts
 
-    /// Held sideways: the vote column on the left, the garage panel on the right.
+    /// Held sideways: the vote column on the left, the garage panel on the right. On an iPad the vote column stops
+    /// at a readable width and the pair sits centred (the frame below it centres it; see `RaceSetupLayout`); a
+    /// phone's vote column is always narrower than that cap, so it still takes all the width the garage leaves.
     private func sideBySide(_ view: Racing.PublicView, myVote: RaceChoice?, pins: Bool, bottomInset: CGFloat,
-                            garageWidth: CGFloat) -> some View {
+                            garageWidth: CGFloat, headerLeading: CGFloat) -> some View {
         HStack(alignment: .top, spacing: AppTheme.Spacing.l) {
             VStack(spacing: AppTheme.Spacing.xs) {
-                if pins { header(view, myVote: myVote) }
+                if pins { header(view, myVote: myVote, leading: headerLeading) }
                 voteList(bottomInset: bottomInset) {
-                    if !pins { header(view, myVote: myVote) }
+                    if !pins { header(view, myVote: myVote, leading: headerLeading) }
                     choices(view, myVote: myVote)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: CGFloat(RaceSetupLayout.maxVoteWidth), maxHeight: .infinity, alignment: .top)
 
             garagePanel(pinsSummary: pins, bottomInset: bottomInset)
                 .frame(width: garageWidth)
@@ -119,17 +134,19 @@ struct RaceSetupView: View {
 
     /// Upright (the moment before the phone turns, or a phone that will not rotate): the header pinned, then one
     /// scroll with the vote list and the whole garage under it.
-    private func stacked(_ view: Racing.PublicView, myVote: RaceChoice?, pins: Bool, bottomInset: CGFloat) -> some View {
+    /// Kept to the same readable width as the vote column (wider than any phone, so phones are unchanged).
+    private func stacked(_ view: Racing.PublicView, myVote: RaceChoice?, pins: Bool, bottomInset: CGFloat,
+                         headerLeading: CGFloat) -> some View {
         VStack(spacing: AppTheme.Spacing.xs) {
-            if pins { header(view, myVote: myVote) }
+            if pins { header(view, myVote: myVote, leading: headerLeading) }
             voteList(bottomInset: bottomInset) {
-                if !pins { header(view, myVote: myVote) }
+                if !pins { header(view, myVote: myVote, leading: headerLeading) }
                 choices(view, myVote: myVote)
                 garageCard
                     .padding(.top, AppTheme.Spacing.s)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: CGFloat(RaceSetupLayout.maxVoteWidth), maxHeight: .infinity, alignment: .top)
     }
 
     /// The vote column's scroll: it reaches 8 pt past the column on each side, so the cards' shadows and my pick's
@@ -163,7 +180,8 @@ struct RaceSetupView: View {
     // MARK: Vote column
 
     /// Title, status line and countdown ring in one row beside the Leave and menu circles, the mode switch under it.
-    private func header(_ view: Racing.PublicView, myVote: RaceChoice?) -> some View {
+    /// `leading` is the row's inset that keeps it clear of those circles (`headerLeading(offset:)`).
+    private func header(_ view: Racing.PublicView, myVote: RaceChoice?, leading: CGFloat) -> some View {
         VStack(spacing: AppTheme.Spacing.xs) {
             HStack(alignment: .center, spacing: AppTheme.Spacing.xs) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -180,8 +198,8 @@ struct RaceSetupView: View {
                     .padding(.trailing, AppTheme.Spacing.xxs)
             }
             // 12 clear of the Leave and menu circles in the top-leading corner (measured from the safe area's edge,
-            // and this column already starts `m` in from it).
-            .padding(.leading, GameChrome.landscapeCorner.width - AppTheme.Spacing.m + AppTheme.Spacing.s)
+            // and this column already starts `m` in from it; less when a centred iPad column already clears them).
+            .padding(.leading, leading)
             .frame(minHeight: max(GameChrome.landscapeCorner.height, Self.ringFrame))
             .padding(.top, Self.headerTop)
             Picker("Race type", selection: $showCups) {

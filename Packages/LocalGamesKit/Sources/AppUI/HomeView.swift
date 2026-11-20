@@ -391,7 +391,7 @@ private struct SimulatedLagPicker: View {
                 Text("Fake FaceTime lag")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(AppTheme.Ink.primary)
-                Text("Nearby games only. Turn it on for every phone.")
+                Text("Nearby games only. Turn it on for every device.")
                     .font(.footnote)
                     .foregroundStyle(AppTheme.Ink.secondary)
             }

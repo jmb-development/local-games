@@ -29,6 +29,9 @@ struct WhoSaidItView: View {
     /// The player tapped "Change answer" (or "Answer after all") after sending.
     @State private var reopened = false
     @FocusState private var composerFocused: Bool
+    /// The game's whole space, measured as if the keyboard were down: iPad-sized, the prompt keeps its normal size
+    /// while typing (`compactsWhileTyping`).
+    @State private var space: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -50,6 +53,15 @@ struct WhoSaidItView: View {
         } hand: {
             actionBar(view: view, me: me)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        }
+        // The whole game's size without the keyboard (the reader reaches down under it), so a keyboard coming up
+        // never changes whether the space counts as an iPad's.
+        .background {
+            GeometryReader { geo in
+                Color.clear
+                    .onChange(of: geo.size, initial: true) { _, size in space = size }
+            }
+            .ignoresSafeArea(.keyboard)
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: view.phase)
         .animation(AppTheme.Motion.state, value: composerFocused)
@@ -106,7 +118,9 @@ struct WhoSaidItView: View {
             PackVoteStage(context: context, isSending: isSending) { send(.votePack($0)) }
                 .transition(.opacity)
         case .writing:
-            WritingStage(context: context, compact: composerFocused)
+            WritingStage(context: context,
+                         compact: WhoSaidIt.compactsWhileTyping(typing: composerFocused, width: Double(space.width),
+                                                                height: Double(space.height)))
                 .transition(.opacity.combined(with: .offset(y: AppTheme.Motion.entranceRise)))
         case .guessing:
             GuessingStage(context: context, pendingGuess: pendingGuess) { target in

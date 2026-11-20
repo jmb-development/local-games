@@ -438,7 +438,7 @@ final class PerkDuelRulesTests: XCTestCase {
         XCTAssertFalse(sim.state.fighters[0].hasLeft)
         XCTAssertFalse(sim.state.fighters[1].hasLeft)
         let name = sim.state.names[sim[2]]!
-        XCTAssertTrue(effects.contains(.announce("\(name)'s phone needs the latest KTG to play Splat Pack")))
+        XCTAssertTrue(effects.contains(.announce("\(name) needs the latest KTG to play Splat Pack")))
         XCTAssertNil(sim.result)
     }
 

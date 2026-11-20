@@ -79,7 +79,7 @@ struct HostSetupView: View {
                         .creamListRow()
                 }
                 if !isInCall {
-                    Label("Keep phones close with Wi-Fi or Bluetooth on. No internet needed.", systemImage: "wave.3.right")
+                    Label("Keep your devices close, with Wi-Fi or Bluetooth on. No internet needed.", systemImage: "wave.3.right")
                         .creamListRow()
                     Label("Playing with someone far away? Start a FaceTime call first, then come back here.",
                           systemImage: "video.fill")
@@ -110,7 +110,7 @@ struct HostSetupView: View {
                         }
                         .buttonStyle(.bigPrimary(tint: AppTheme.Accent.sage))
                         .disabled(sharePlay.isStarting)
-                        hostButton("Host for phones nearby")
+                        hostButton("Host for players nearby")
                             .buttonStyle(.bigSecondary)
                     } else {
                         hostButton("Start hosting")

@@ -56,17 +56,25 @@ enum MemoryLook {
 /// view (the wood shows around it).
 struct MemoryTableTop: View {
     var inset: CGFloat = 6
+    /// Draw the wood (an iPad draws it across the whole space and the towel separately, round the grid).
+    var wood = true
+    /// Draw the towel.
+    var towel = true
 
     var body: some View {
         let towelShape = RoundedRectangle(cornerRadius: AppTheme.Radius.small, style: .continuous)
         ZStack {
-            MemoryWood()
-                .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-            MemoryTowel()
-                .clipShape(towelShape)
-                .compositingGroup()
-                .shadow(color: AppTheme.Shadow.warm.opacity(0.35), radius: 3, y: 2)
-                .padding(inset)
+            if wood {
+                MemoryWood()
+                    .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+            }
+            if towel {
+                MemoryTowel()
+                    .clipShape(towelShape)
+                    .compositingGroup()
+                    .shadow(color: AppTheme.Shadow.warm.opacity(0.35), radius: 3, y: 2)
+                    .padding(inset)
+            }
         }
         .accessibilityHidden(true)
     }
