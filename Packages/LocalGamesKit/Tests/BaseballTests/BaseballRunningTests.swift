@@ -616,10 +616,9 @@ final class BaseballRunningTests: XCTestCase {
         XCTAssertGreaterThan(thrower, 0)
     }
 
-    // MARK: Stealing (its own gate, off)
+    // MARK: Stealing (its own gate: `BaseballStealingTests`)
 
-    func testStealingIsOffAndOnlyForTheOneNotBatting() throws {
-        XCTAssertFalse(B.baseStealing, "stealing waits for the catcher's throw to be drawn")
+    func testStealingIsOnlyForTheOneNotBattingAndOnlyWhenTheMatchHasIt() throws {
         func table(players: Int, stealing: Bool) throws -> Table {
             var sim = Table(playerCount: players, seed: 4)
             sim.overrideState(B.initialState(players: sim.players, seed: 4, chase: true, running: true, stealing: stealing))

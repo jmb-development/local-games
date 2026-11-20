@@ -76,6 +76,12 @@ public struct BaseballBot: GameBot {
     private var runSeq = 0
     private var runError: [Int: Double] = [:]
 
+    /// The pitch it is running the runners on while it is on its way (stealing): when its view arrived, and the
+    /// steal it means to make (when, pitch clock, and who), if any.
+    private var stealFor: Int?
+    private var stealArrived: TimeInterval = 0
+    private var stealPlan: (at: Double, runners: Int)?
+
     public init(me: PlayerID, skill: BotSkill, seed: UInt64) {
         self.me = me
         self.skill = skill
@@ -118,6 +124,14 @@ public struct BaseballBot: GameBot {
     var layoutWill: Double { skill.scaled(weakest: 0.1, strongest: 0.8) }
     /// Marks a second while it steers.
     static let botChaseRate = 4.0
+    /// Stealing: seconds into the pitch before it can send its runners, how far off (seconds) its read of the race
+    /// with the catcher's throw is, the margin it wants, and the chance it goes when it reads the steal as on. The
+    /// weakest rarely go and read it badly; the strongest go on most pitches they would make it on, and seldom on
+    /// one they wouldn't.
+    var stealReaction: Double { skill.scaled(weakest: 0.45, strongest: 0.12) }
+    var stealJudgement: Double { skill.scaled(weakest: 0.5, strongest: 0.04) }
+    var stealMargin: Double { skill.scaled(weakest: 0, strongest: 0.12) }
+    var stealWill: Double { skill.scaled(weakest: 0.08, strongest: 0.6) }
 
     public mutating func act(_ ctx: BotContext<Baseball>) -> BotDecision<Baseball.Action> {
         let view = ctx.publicView
@@ -151,6 +165,18 @@ public struct BaseballBot: GameBot {
             guard t >= pitch.plateTime + 0.25 else { return .wait }
             done = true
             return .play(.take(pitch.number))
+        case .pitch where view.stealBy == me:
+            guard let pitch = view.pitch, view.steal == nil else { return .wait }
+            if stealFor != pitch.number {
+                stealFor = pitch.number
+                stealArrived = ctx.now
+                stealPlan = planSteal(view, pitch: pitch)
+            }
+            let t = ctx.now - stealArrived
+            guard let plan = stealPlan, t >= plan.at else { return .wait }
+            stealPlan = nil
+            guard t < pitch.plateTime - 0.05 else { return .wait }
+            return .play(.run(Baseball.RunCall(pitch: pitch.number, seq: 1, runners: plan.runners, go: true, time: t)))
         case .play:
             if playFor != view.pitchNumber {
                 playFor = view.pitchNumber
@@ -329,6 +355,26 @@ public struct BaseballBot: GameBot {
             return Baseball.racedAutoThrow(run, chance: chance, choice: choice, outs: view.outs)
         }
         return Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
+    }
+
+    /// Whether to steal on this pitch, and with whom: everyone who can go (`Baseball.stealable`), as soon as it
+    /// has read the pitch (`stealReaction`), if its read of the race to the lead runner's base (the same race the
+    /// host runs, `Baseball.stealRace`, off by its `stealJudgement`) leaves its `stealMargin`, and it has the will.
+    /// Draws only from its running stream.
+    private mutating func planSteal(_ view: Baseball.PublicView, pitch: Baseball.PitchRecord) -> (at: Double, runners: Int)? {
+        let runners = Baseball.stealable(0b1110, bases: view.bases)
+        guard runners != 0, let lead = (1...3).last(where: { runners & (1 << $0) != 0 }) else { return nil }
+        let at = stealReaction + Double.random(in: 0...0.1, using: &runRng)
+        let read = Self.gaussian(&runRng) * stealJudgement
+        let will = Double.random(in: 0..<1, using: &runRng)
+        guard at < pitch.plateTime - 0.1 else { return nil }
+        let steal = Baseball.Steal(pitch: pitch.number, runners: runners, time: at)
+        guard let ballAt = Baseball.stealRace(steal, pitch: pitch, bases: view.bases, outs: view.outs,
+                                              strikeout: false).outAt else { return nil }
+        let from = Double(lead) + Baseball.leadOff(base: lead)
+        let arrive = at + (Double(lead + 1) - from) / Baseball.runnerSpeed
+        guard ballAt - arrive + read > stealMargin, will < stealWill else { return nil }
+        return (at, runners)
     }
 
     private mutating func chooseAim(_ view: Baseball.PublicView) -> Baseball.Aim {
