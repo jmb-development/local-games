@@ -1,0 +1,324 @@
+import XCTest
+import GameCore
+import RealtimeKit
+@testable import Baseball
+
+/// The running rules held to their promises: nobody shares a base or passes a runner, nobody is lost, a base the
+/// old play gave is only kept where no throw was still to come, an early Go is no better than a good tag-up,
+/// closed plays stay closed, phones forget calls the host will never take, and the timeout throw goes where
+/// someone is running.
+final class BaseballRunningRulesTests: XCTestCase {
+    typealias B = Baseball
+
+    private func record(_ kind: B.HitKind, hang: Double = 0, runners: [Int], fieldTime: Double = 2) -> B.HitRecord {
+        B.HitRecord(kind: kind, speed: 30, launch: hang > 0 ? 40 : 5, spray: 0, hang: hang, distance: 60, fielder: 7,
+                    fieldX: 0, fieldY: 60, fieldTime: fieldTime, runners: runners, runs: runners.filter { $0 == 4 }.count)
+    }
+
+    private func call(_ seq: Int, _ runners: Int, go: Bool, at time: Double) -> B.RunCall {
+        B.RunCall(pitch: 1, seq: seq, runners: runners, go: go, time: time)
+    }
+
+    // MARK: 1. Never two runners on a base
+
+    /// Runners on first and second, a fly: All go while it is up, then the runner on second held back, and the
+    /// ball is caught. The runner from first can't be left on second with them.
+    func testHoldingTheLeadRunnerOnAFlyNeverPutsTwoOnABase() {
+        var run = B.RunPlay(by: nil, bases: 0b011, outs: 0, hold: 2.0, plan: B.contactPlan(bases: 0b011, hold: true),
+                            planAt: nil)
+        run.calls = [call(1, B.RunCall.all, go: true, at: 0.5), call(2, 1 << 2, go: false, at: 0.8)]
+        run.plan = [0, 1, 2, -1]
+        run.planAt = 2.0
+        let end = B.runTrace(run, at: 9)
+        let onBase = end.filter { !$0.out && $0.target < 4 }.map(\.target)
+        XCTAssertEqual(Set(onBase).count, onBase.count, "\(end.map(\.target))")
+        let ends = B.race(run, clock: B.RunClock(), from: nil, to: nil, outs: 0, at: 9).ends
+        XCTAssertEqual(ends.filter { (1...3).contains($0) }.count, Set(ends.filter { (1...3).contains($0) }).count,
+                       "\(ends)")
+    }
+
+    /// Many random plays and random taps: at every moment no runner passes the one ahead, the play ends with
+    /// nobody sharing a base and nobody lost (outs, runs and runners on base add up to the runners in the play),
+    /// whatever the throw.
+    func testRandomRunningNeverBreaksTheBasePaths() {
+        var rng = GameRNG(seed: 2024)
+        var checked = 0
+        for _ in 0..<3000 {
+            let bases = Int.random(in: 0...7, using: &rng)
+            let fly = Bool.random(using: &rng)
+            let hold: Double? = fly ? Double.random(in: 0.8...3.5, using: &rng) : nil
+            var run = B.RunPlay(by: nil, bases: bases, outs: Int.random(in: 0...2, using: &rng), hold: hold,
+                                plan: B.contactPlan(bases: bases, hold: fly), planAt: nil)
+            let caught = fly && Bool.random(using: &rng)
+            // A plan like the old play's: everyone up the same number of bases (a caught fly: the batter out and
+            // the runners staying, or the one on third tagging home).
+            let up = caught ? 0 : Int.random(in: 1...3, using: &rng)
+            var plan = [-1, -1, -1, -1]
+            for start in 0...3 where run.has(start) { plan[start] = min(start + up, 4) }
+            if caught {
+                plan[0] = 0
+                if run.has(3), Bool.random(using: &rng) { plan[3] = 4 }
+            }
+            run.plan = plan
+            run.planAt = fly ? hold : 0
+            if Bool.random(using: &rng) { run.safe = Int.random(in: 0...15, using: &rng) }
+            var t = 0.0
+            var calls: [B.RunCall] = []
+            for seq in 1...Int.random(in: 1...6, using: &rng) {
+                t += Double.random(in: 0.05...1.2, using: &rng)
+                calls.append(call(seq, Int.random(in: 1...B.RunCall.all, using: &rng), go: Bool.random(using: &rng),
+                                  at: t))
+            }
+            run.calls = calls
+            let starts = (0...3).filter { run.has($0) }
+            var time = 0.0
+            while time <= 12 {
+                let spots = B.runTrace(run, at: time)
+                let live = spots.filter { !$0.out }.sorted { $0.start < $1.start }
+                for (a, b) in zip(live, live.dropFirst()) where a.s < 4 {
+                    XCTAssertLessThanOrEqual(a.s, b.s + 1e-9, "a runner passed another at \(time): \(spots) \(run)")
+                }
+                time += 0.25
+            }
+            let end = B.runTrace(run, at: 30)
+            let onBase = end.filter { !$0.out && $0.target < 4 }.map(\.target)
+            XCTAssertEqual(Set(onBase).count, onBase.count, "two runners on a base: \(end) \(run)")
+            let release = (hold ?? 1.5) + B.throwRelease
+            let targets = B.racedTargets(run, clock: B.RunClock(release: release))
+            for base in [nil] + targets.map(Optional.some) {
+                let ends = B.race(run, clock: B.RunClock(release: release), from: Vec2(0, 40), to: base,
+                                  outs: run.outs).ends
+                let placed = starts.map { ends[$0] }
+                XCTAssertTrue(placed.allSatisfy { (0...4).contains($0) }, "a runner lost: \(ends) \(run)")
+                let stand = placed.filter { (1...3).contains($0) }
+                XCTAssertEqual(Set(stand).count, stand.count, "two runners on a base: \(ends) \(run)")
+                for start in starts where ends[start] != 0 {
+                    XCTAssertGreaterThanOrEqual(ends[start], max(start, 1), "a runner ended behind their start: \(ends)")
+                }
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 3000)
+    }
+
+    // MARK: 2. Safe only where no throw is still to come
+
+    /// The old play's runner ends assumed the throw nobody has made yet: a runner whose base a throw can still go
+    /// to is not safe there. A deep fly with a runner on third (home can be thrown to), a grounder with runners on
+    /// first and third (second can), the bases loaded (home can). A base no throw can reach still is.
+    func testABaseAThrowCanStillReachIsNotGivenAway() {
+        // Deep fly, runner on third tagging home in the old play.
+        var fly = B.RunPlay(by: nil, bases: 0b100, outs: 0, hold: 2.0, plan: B.contactPlan(bases: 0b100, hold: true),
+                            planAt: nil)
+        fly.setPlan(record(.flyOut, hang: 2.0, runners: [0, -1, -1, 4]), caught: true)
+        fly.planAt = 2.0
+        XCTAssertEqual(fly.plan, [0, -1, -1, 4])
+        XCTAssertEqual((fly.safe ?? 0) & (1 << 3), 0, "home can still be thrown to")
+        fly.calls = [call(1, 1 << 3, go: true, at: 1.0)]
+        XCTAssertTrue(B.racedTargets(fly, clock: B.RunClock(release: 2.0 + B.throwRelease)).contains(4))
+        let shallow = B.race(fly, clock: B.RunClock(release: 2.0 + B.throwRelease), from: Vec2(0, 25), to: 4, outs: 0)
+        XCTAssertEqual(shallow.ends[3], 0, "a quick throw home beats the tag")
+
+        // Grounder, runners on first and third: the old play threw to first (the runner from first safe at
+        // second), but second can still be thrown to.
+        var grounder = B.RunPlay(by: nil, bases: 0b101, outs: 0, hold: nil, plan: B.contactPlan(bases: 0b101, hold: false),
+                                 planAt: nil)
+        grounder.setPlan(record(.groundOut, runners: [0, 2, -1, 3]), caught: false)
+        XCTAssertEqual((grounder.safe ?? 0) & (1 << 1), 0, "second can still be thrown to")
+        XCTAssertNotEqual((grounder.safe ?? 0) & (1 << 3), 0, "third can't: the runner there keeps it")
+
+        // Bases loaded: the force at home stays.
+        var loaded = B.RunPlay(by: nil, bases: 0b111, outs: 0, hold: nil, plan: B.contactPlan(bases: 0b111, hold: false),
+                               planAt: nil)
+        loaded.setPlan(record(.groundOut, runners: [0, 2, 3, 4]), caught: false)
+        XCTAssertEqual(loaded.safe ?? 0, 0, "every base can still be thrown to")
+
+        // A clean single: nothing was ever to be thrown, and the old play's bases stand.
+        var single = B.RunPlay(by: nil, bases: 0b010, outs: 0, hold: nil, plan: [], planAt: 0)
+        single.setPlan(record(.single, runners: [1, -1, 4, -1]), caught: false)
+        XCTAssertEqual(single.safe, 0b101)
+    }
+
+    // MARK: 3. An early Go is no better than a good tag-up
+
+    /// A Go the moment the fly goes up, a Go once the runner is back on the bag, and a Go just after the catch
+    /// all leave the bag at the catch: the same runner arrives at the same moment.
+    func testAnEarlyGoTagsUpLikeAGoodOne() {
+        func run(goAt: Double) -> B.RunPlay {
+            var run = B.RunPlay(by: nil, bases: 0b001, outs: 0, hold: 2.0, plan: B.contactPlan(bases: 0b001, hold: true),
+                                planAt: nil)
+            run.calls = [call(1, 1 << 1, go: true, at: goAt)]
+            run.plan = [0, 1, -1, -1]
+            run.planAt = 2.0
+            return run
+        }
+        let early = run(goAt: 0.1), onBag = run(goAt: 1.5), after = run(goAt: 2.1)
+        for t in [2.3, 3.0, 3.6, 5.0] {
+            let a = B.runTrace(early, at: t)[1].s, b = B.runTrace(onBag, at: t)[1].s, c = B.runTrace(after, at: t)[1].s
+            XCTAssertEqual(a, b, accuracy: 1e-9, "at \(t)")
+            XCTAssertEqual(a, c, accuracy: 1e-9, "at \(t)")
+        }
+        XCTAssertEqual(B.runTrace(early, at: 2.0)[1].s, 1, accuracy: 1e-9, "on the bag at the catch")
+        XCTAssertEqual(B.runTrace(early, at: 1.0)[1].target, 2, "the base they'll go for lights up at once")
+    }
+
+    // MARK: Host helpers
+
+    private func tick(_ sim: inout Table, to time: Double) throws {
+        while B.phaseElapsed(sim.state) < time - 1e-9, sim.state.phase == .play { try sim.tick(B.dt) }
+    }
+
+    /// A table (base running on) with `bases`, and a ball in play that `accept` likes, from random swings.
+    private func ballInPlay(bases: Int, seeds: Int = 4000, _ accept: (Table) -> Bool) throws -> Table {
+        var rng = GameRNG(seed: 9)
+        for seed in 1...UInt64(seeds) {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: true))
+            sim.state.bases = bases
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            let late = Double.random(in: -0.1...0.1, using: &rng)
+            let over = Double.random(in: -0.35...0.35, using: &rng)
+            let power = Double.random(in: 0.2...1, using: &rng)
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            while B.phaseElapsed(sim.state) < p.plateTime + max(late, 0) + 0.02 { try sim.tick(B.dt) }
+            try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late, height: p.y + over, power: power)),
+                         as: try XCTUnwrap(sim.state.batter))
+            if sim.state.phase == .play, sim.state.chance != nil || sim.state.hit != nil, accept(sim) { return sim }
+        }
+        throw XCTSkip("no such play found")
+    }
+
+    /// Fields the open chance on time; returns the throw being picked, if there is one.
+    private func fieldIt(_ sim: inout Table) throws -> B.ThrowChoice? {
+        let chance = try XCTUnwrap(sim.state.chance)
+        try tick(&sim, to: chance.time)
+        let by = chance.by ?? sim.state.teams[1 - sim.state.half][0]
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: by)
+        return sim.state.throwChoice
+    }
+
+    // MARK: 4. A closed play stays closed
+
+    /// Once the throw is made on a play nobody changed, calls are closed (`closes` 0): a call stamped at the very
+    /// start of the play is dropped, the play is never reopened and nothing is counted twice.
+    func testAClosedPlayTakesNoCallEvenOneStampedAtTheStart() throws {
+        var sim = try ballInPlay(bases: 0b001) { sim in
+            sim.state.chance.map { $0.hang == 0 } == true && sim.state.ifFielded?.kind == .groundOut
+        }
+        let by = try XCTUnwrap(sim.state.run?.by)
+        let choice = try XCTUnwrap(try fieldIt(&sim))
+        try tick(&sim, to: choice.opens + 0.05)
+        try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: choice.auto, time: choice.opens + 0.05)),
+                     as: choice.thrower)
+        XCTAssertEqual(sim.state.run?.closes, 0)
+        XCTAssertNil(sim.state.runBoard)
+        let (outs, runs, bases) = (sim.state.outs, sim.state.runs, sim.state.bases)
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 1, go: true, time: 0)), as: by)
+        XCTAssertNil(sim.state.run?.calls, "a closed play isn't reopened")
+        for _ in 0..<90 where sim.state.phase == .play { try sim.tick(B.dt) }
+        if sim.state.phase == .play {
+            XCTAssertEqual(sim.state.outs, outs)
+            XCTAssertEqual(sim.state.runs, runs)
+            XCTAssertEqual(sim.state.bases, bases)
+        }
+    }
+
+    /// The same for a call on a play with nothing left open to change: no chance, no throw, nothing on the board
+    /// to take back.
+    func testAFirstCallNeedsSomethingOpen() throws {
+        var sim = try ballInPlay(bases: 0b001) { sim in
+            sim.state.chance.map { $0.hang == 0 } == true && sim.state.ifFielded?.kind == .groundOut
+        }
+        let by = try XCTUnwrap(sim.state.run?.by)
+        let choice = try XCTUnwrap(try fieldIt(&sim))
+        try tick(&sim, to: choice.opens + 0.05)
+        try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: choice.auto, time: choice.opens + 0.05)),
+                     as: choice.thrower)
+        // Even with the window forced open again, nothing is left to reopen.
+        sim.state.run?.closes = nil
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 1, go: true,
+                                    time: B.phaseElapsed(sim.state))), as: by)
+        XCTAssertNil(sim.state.run?.calls)
+    }
+
+    // MARK: 6. The timeout throw goes where someone is running
+
+    /// A double-play ball with a runner on first: while the throw is picked the runner is sent on to third, so
+    /// nobody runs to second any more. The throw made if nobody picks goes to a base a runner is heading for.
+    func testTheThrowNobodyPicksFollowsTheRunners() throws {
+        var sim = try ballInPlay(bases: 0b001) { sim in
+            sim.state.chance.map { $0.hang == 0 } == true && sim.state.ifFielded?.kind == .doublePlay
+        }
+        let by = try XCTUnwrap(sim.state.run?.by)
+        let choice = try XCTUnwrap(try fieldIt(&sim))
+        XCTAssertEqual(choice.auto, 2)
+        let now = B.phaseElapsed(sim.state)
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 1, go: true, time: now)), as: by)
+        let run = try XCTUnwrap(sim.state.run)
+        XCTAssertTrue(run.raced)
+        let picked = try XCTUnwrap(sim.state.throwChoice)
+        let heading = B.racedTargets(run, clock: B.runClock(sim.state))
+        XCTAssertTrue(heading.contains(picked.auto), "auto \(picked.auto), runners heading for \(heading)")
+        XCTAssertTrue(picked.targets.contains(picked.auto))
+    }
+
+    // MARK: 5. Phones forget calls the host will never take
+
+    private func phoneOnAGrounder() throws -> (Table, BaseballClient) {
+        let sim = try ballInPlay(bases: 0b001) { $0.state.chance.map { $0.hang == 0 } == true }
+        let phone = BaseballClient(me: try XCTUnwrap(sim.state.run?.by))
+        phone.receive(sim.publicView(), at: 10)
+        return (sim, phone)
+    }
+
+    /// A call the host never shows back (it was turned away as too late) stops being drawn once it is older than
+    /// the host would ever take.
+    func testAPhoneStopsDrawingACallTheHostWillNeverTake() throws {
+        let (_, phone) = try phoneOnAGrounder()
+        phone.selectRunner(1)
+        XCTAssertNotNil(phone.sendRun(go: true, at: 10.2))
+        XCTAssertEqual(phone.runnerSpots(at: 10.3)?.first { $0.start == 1 }?.target, 3)
+        _ = phone.runTick(now: 10.2 + B.maxSwingLag + 0.5)
+        XCTAssertTrue(phone.runDesk.pending.isEmpty)
+        XCTAssertNotEqual(phone.modelRunners(at: phone.playTime(at: 10.2 + B.maxSwingLag + 0.6))?
+            .first { $0.start == 1 }?.target, 3, "drawn as the host has it")
+    }
+
+    /// Taps faster than calls may go out never pile up: a tap while a call waits for its slot joins it when it
+    /// goes the same way (one call for both), and a tap the other way waits until it has gone.
+    func testTapsWaitingForASlotBecomeOneCall() throws {
+        let (_, phone) = try phoneOnAGrounder()
+        XCTAssertNotNil(phone.sendRun(go: true, at: 10.2), "All go: the runner to third, the batter to second")
+        phone.selectRunner(1)
+        XCTAssertNil(phone.sendRun(go: true, at: 10.22), "the runner home: waits for its slot")
+        XCTAssertFalse(phone.runButton(go: false, at: 10.23).enabled, "the other way waits until it has gone")
+        phone.selectRunner(0)
+        XCTAssertNil(phone.sendRun(go: true, at: 10.24), "the batter to third: joins the waiting call")
+        XCTAssertEqual(phone.runDesk.pending.count, 2)
+        let queued = try XCTUnwrap(phone.runTick(now: 10.2 + 1 / B.runSendRate))
+        guard case let .run(next) = queued else { return XCTFail("\(queued)") }
+        XCTAssertEqual(next.seq, 2)
+        XCTAssertEqual(next.runners, 1 << 1 | 1 << 0, "one call for both")
+        XCTAssertNil(phone.runTick(now: 12), "nothing else waiting")
+        let spots = try XCTUnwrap(phone.modelRunners(at: phone.playTime(at: 10.5)))
+        XCTAssertEqual(spots.first { $0.start == 1 }?.target, 4)
+        XCTAssertEqual(spots.first { $0.start == 0 }?.target, 3)
+    }
+
+    /// At the most calls a play keeps (`runCallCap`), the buttons are off.
+    func testTheButtonsAreOffAtTheCallCap() throws {
+        let (sim, phone) = try phoneOnAGrounder()
+        var view = sim.publicView()
+        var run = try XCTUnwrap(view.run)
+        run.calls = (1...B.runCallCap).map {
+            B.RunCall(pitch: view.pitchNumber, seq: $0, runners: 1 << 1, go: $0 % 2 == 1, time: 0.1 + 0.01 * Double($0))
+        }
+        run.seen = B.runCallCap
+        view.run = run
+        phone.receive(view, at: 10)
+        XCTAssertFalse(phone.runButton(go: true, at: 10.3).enabled)
+        XCTAssertFalse(phone.runButton(go: false, at: 10.3).enabled)
+        XCTAssertNil(phone.sendRun(go: true, at: 10.3))
+    }
+}
