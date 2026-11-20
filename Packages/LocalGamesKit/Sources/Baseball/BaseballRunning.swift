@@ -162,10 +162,16 @@ extension Baseball {
             return spot.target <= plan[spot.start]
         }
 
-        /// Sets the plan from a settled old play: where everyone goes, and who it had safe.
+        /// Sets the plan from a settled old play: where everyone goes, and who it had safe. The old play's ends
+        /// assumed the throw nobody has made yet, so a runner whose base a throw can still go to isn't safe there.
         mutating func setPlan(_ record: HitRecord, caught: Bool) {
             plan = Baseball.runPlan(record, caught: caught, bases: bases)
-            let mask = Baseball.runSafe(record, caught: caught, bases: bases)
+            var mask = Baseball.runSafe(record, caught: caught, bases: bases)
+            if let open = Baseball.throwTargets(for: record, bases: bases)?.targets {
+                for start in 0...3 where mask & (1 << start) != 0 && open.contains(plan[start]) {
+                    mask &= ~(1 << start)
+                }
+            }
             safe = mask == 0 ? nil : mask
         }
     }
