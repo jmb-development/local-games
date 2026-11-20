@@ -370,9 +370,18 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     face by over 4 pt, the eyes are about 2.4 pt dots, the mitt about 8 by 6 pt. The eyes sit low on the face and
     the brim high at the crown's widest, so from the game's 26 to 35 degree cameras most of each eye shows under
     the brim, facing the camera or turned 30 degrees from it (a ray-cast test, `BaseballFigureTests`).
-  The spoon is rigid, one size (about 1.6 figures long), and never scaled: at contact it crosses the aim ring
+  The spoon is rigid, one size (about 1.6 figures long), and never stretched: at contact it crosses the aim ring
   wherever the rules allow it, by the batter's hands moving to the ring's height, a short step and a lean, and the
   bowl turning flat for a low ring, never by stretching (`SpoonBallSwing`). A remote swing snaps to its ring.
+  Before the swing the batter waits in a ready stance, the spoon up and back over the rear shoulder, clear of the
+  zone; the count-in draws it on back and the swing brings it round from there.
+  - Proportions: one knob, `SpoonBallProportions.figureScale` (1.0 today). Everything sized to a person follows
+    it: the figures, the spoon, the mitts and the catcher's big one, the plates, team rings, contact shadows and
+    mark tokens, the footprint and wall clearance, the zone (size and height over the batter's feet), the box and
+    where the batter and catcher stand, and the pitcher's hand and release (the pitch's pull scales with it, so its
+    shape in zone units holds). The field, the tomato, the cameras, timings and the host's judging do not. Lowering
+    it (about 0.4 puts a base path at about 11 figure-heights) is a one-line change; `BaseballProportionsTests`
+    checks the geometry there.
   Fielders (not pitcher or catcher) and runners stand in a thin team ring, team deep on a chalk edge (one mesh),
   raised over every flour and chalk line (`SpoonBallLayers`). The team deeps keep a clear lightness step (1.6:1); Basils
   controls use a darker green (`TeamStyle.controlFill`) so their white labels reach 4.5:1.

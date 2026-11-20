@@ -31,6 +31,8 @@ extension SpoonBallLook {
         root.name = "figure"
         let body = Entity()
         body.name = "body"
+        // The figure is built in its own units (6 to the cap) and drawn at the people's scale.
+        body.scale = SIMD3(repeating: SpoonBallProportions.figure)
         root.addChild(body)
         var joints: [String: Entity] = [:]
         for name in jointNames {
@@ -196,7 +198,8 @@ struct SpoonBallFigureState {
             let d = (feet - stood) * SIMD3(1, 0, 1)
             let moved = simd_length(d)
             if moved < 6 {
-                speed = moved / delta
+                // In the figure's own units a second (its legs are drawn at the people's scale).
+                speed = moved / delta / SpoonBallProportions.figure
                 heading = Fig.yaw(facing: d)
             } else {
                 yaw = nil
@@ -217,13 +220,17 @@ struct SpoonBallFigureState {
     }
 
     /// Sets the figure's entity (feet, turn, scale) and its "body" (tip and lift, about the feet) to `place`,
-    /// writing only what changed.
+    /// writing only what changed. The body already carries the people's scale (`SpoonBallProportions`), so the
+    /// entity takes only what is left of `place.scale` (the catcher's crouch), and the ring, contact shadow and
+    /// token on it stay their own world size.
     func place(_ place: Fig.Placement, entity: Entity, body: Entity) {
+        let k = SpoonBallProportions.figure
         if simd_distance(entity.position, place.feet) > 0.0001 { entity.position = place.feet }
         let turn = simd_quatf(angle: place.yaw, axis: [0, 1, 0])
         if !Self.same(entity.orientation, turn) { entity.orientation = turn }
-        if abs(entity.scale.x - place.scale) > 0.0001 { entity.scale = SIMD3(repeating: place.scale) }
-        let lift = SIMD3<Float>(0, place.lift, 0)
+        let rest = place.scale / k
+        if abs(entity.scale.x - rest) > 0.0001 { entity.scale = SIMD3(repeating: rest) }
+        let lift = SIMD3<Float>(0, place.lift * k, 0)
         if simd_distance(body.position, lift) > 0.0001 { body.position = lift }
         let tip = simd_quatf(angle: -place.tip, axis: [0, 0, 1])
         if !Self.same(body.orientation, tip) { body.orientation = tip }

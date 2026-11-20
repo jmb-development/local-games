@@ -79,7 +79,7 @@ final class SpoonBallScene {
     static let cookieUnit: Float = 1.2
     static let boardTop = F.boardTop
     static let placematTop = F.placematTop
-    static let moundTop: Float = boardTop + 0.9 * cookieUnit
+    static let moundTop: Float = F.moundTop   // boardTop + 0.9 * cookieUnit
     static let moundRadius: Float = 3.5 * cookieUnit
     /// Seconds a swing takes, and where in it the spoon is when the thumb lets go (just before level).
     static let swingSeconds = SpoonBallSwing.seconds
@@ -416,7 +416,8 @@ final class SpoonBallScene {
         if ringed { e.addChild(SpoonBallLook.teamRing(team: team)) }
         var token: Entity?
         if let mark {
-            let t = SpoonBallLook.markToken(colorIndex: mark, distance: foot + 1.3, radius: 1.0)
+            let t = SpoonBallLook.markToken(colorIndex: mark, distance: foot + SpoonBallProportions.person(1.3),
+                                            radius: SpoonBallProportions.person(1.0))
             t.name = "markToken"
             e.addChild(t)
             token = t
@@ -446,7 +447,7 @@ final class SpoonBallScene {
             // side, where the tomato is held; the big mitt rests on that side of the plate), the rest on the left.
             let f = Self.piece(team: 1, mark: nil, ringed: i >= 2, glove: i <= 1 ? Fig.pitcherGlove : .left)
             f.entity.position = Self.ground(home)
-            if i == 1 { f.entity.scale = SIMD3(repeating: Fig.catcherScale) }
+            if i == 1 { f.entity.scale = SIMD3(repeating: Fig.catcherScale / SpoonBallProportions.figure) }
             root.addChild(f.entity)
             fielders.append(f)
         }
@@ -471,6 +472,7 @@ final class SpoonBallScene {
         // The catcher's oven mitt, resting beside the plate.
         mitt = SpoonBallLook.ovenMitt()
         mitt.position = F.mittRest
+        mitt.scale = SIMD3(repeating: SpoonBallProportions.figure)
         root.addChild(mitt)
 
         pointer = ModelEntity(mesh: .generateCone(height: 1.8, radius: 0.95), materials: [KitchenMaterial.unlit(KitchenPalette.chalk)])
@@ -820,7 +822,7 @@ final class SpoonBallScene {
             if i == 0, view.phase == .pitch { tip = Fig.pitcherRock(time: pitchTime) }
             // The catcher out fielding grows to full size as it leaves the plate.
             let place = Fig.Placement(feet: feet, yaw: yaw, tip: tip, lift: lift,
-                                      scale: i == 1 ? Fig.catcherScale(away: catcherAway) : 1)
+                                      scale: i == 1 ? Fig.catcherScale(away: catcherAway) : SpoonBallProportions.figure)
             figure.place(place, entity: piece.entity, body: piece.body)
             if let layout {
                 figure.pose(Fig.layingOut(ball: ball.map(place.local), down: Float(layout.down),
@@ -873,7 +875,9 @@ final class SpoonBallScene {
             }
         }
         if simd_distance(mitt.position, target) > 0.0005 { mitt.position = target }
-        if abs(mitt.scale.x - pop) > 0.0005 { mitt.scale = SIMD3(repeating: pop) }
+        // Sized to the catcher (`SpoonBallProportions`).
+        let size = pop * SpoonBallProportions.figure
+        if abs(mitt.scale.x - size) > 0.0005 { mitt.scale = SIMD3(repeating: size) }
 
         // The catcher crouched behind the plate, its hand in the big mitt wherever it goes (shuffling across and
         // leaning in, `SpoonBallFigure.catcher`); out fielding a ball, it wears its own and the big one is put by.
@@ -917,8 +921,8 @@ final class SpoonBallScene {
             let (run, _) = figure.gait(feet: feet, delta: Float(delta))
             let along = Baseball.basePath(min(s + 0.05, 4)) - Baseball.basePath(s)
             let yaw = figure.turn(toward: along.length > 0.01 ? Float(along.angle) : nil, delta: Float(delta))
-            figure.place(Fig.Placement(feet: feet, yaw: yaw, lift: Float(bob)), entity: runners[k].entity,
-                         body: runners[k].body)
+            figure.place(Fig.Placement(feet: feet, yaw: yaw, lift: Float(bob), scale: SpoonBallProportions.figure),
+                         entity: runners[k].entity, body: runners[k].body)
             figure.pose(Fig.fielding(ball: nil, weight: 0, side: .left, throwing: nil, run: run, stride: figure.stride,
                                      look: 0))
             runners[k].figure = figure

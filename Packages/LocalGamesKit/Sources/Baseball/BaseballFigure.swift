@@ -347,9 +347,9 @@ public enum SpoonBallFigure {
     /// Where along the spoon the batter's hands are (from the spoon's pivot; toward the knob is negative). The
     /// batter bats right-handed (on the third-base side), so the lead hand, the left, is the bottom one, just
     /// behind the pivot toward the knob, and the rear hand, the right, is above it toward the bowl: both on the
-    /// handle, ahead of the knob.
-    public static let leadGrip: Float = -0.19
-    public static let rearGrip: Float = 0.27
+    /// handle, ahead of the knob. World units along the spoon, sized with it (`SpoonBallProportions`).
+    public static var leadGrip: Float { SpoonBallProportions.person(-0.19) }
+    public static var rearGrip: Float { SpoonBallProportions.person(0.27) }
 
     /// The batter's body frame (the figure's "body": its feet at `pose.feet`, turned `batterTurn` and leaned by
     /// the swing's lean): a point in the world, in that frame.
