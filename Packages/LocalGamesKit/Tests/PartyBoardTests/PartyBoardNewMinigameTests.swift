@@ -134,6 +134,30 @@ final class PartyBoardNewMinigameTests: XCTestCase {
         }
     }
 
+    /// A trace that hugs the line scores near 100, one that runs alongside it an icing-width off (John's 100% in
+    /// the Nov 20 playtest) scores about half, and the score falls as the stroke strays.
+    func testIcingTraceNeatnessIsGraded() throws {
+        var rng = GameRNG(seed: 9)
+        let path = IcingTrace.makePath(shape: 2, rng: &rng)   // a loop
+        let centre = Vec2(0.5, 0.5)
+        let radius = path[0].distance(to: centre)
+        func inside(by d: Double) -> [Vec2] { path.map { centre + ($0 - centre) * ((radius - d) / radius) } }
+        let snug = IcingTrace.score(stroke: inside(by: 0.01), path: path)
+        let near = IcingTrace.score(stroke: inside(by: 0.025), path: path)
+        let off = IcingTrace.score(stroke: inside(by: 0.04), path: path)
+        let far = IcingTrace.score(stroke: inside(by: 0.065), path: path)
+        XCTAssertGreaterThan(snug, 97, "hugging the line")
+        XCTAssertGreaterThan(near, off)
+        XCTAssertLessThan(near, 90)
+        XCTAssertGreaterThan(off, 35, "near the line still earns something")
+        XCTAssertLessThan(off, 65, "an icing-width off the line is no longer 100%")
+        XCTAssertLessThan(far, 5)
+        XCTAssertEqual(IcingTrace.neatness(atDistance: 0), 1)
+        XCTAssertEqual(IcingTrace.neatness(atDistance: IcingTrace.snugTolerance), 1)
+        XCTAssertEqual(IcingTrace.neatness(atDistance: IcingTrace.bandHalfWidth), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(IcingTrace.neatness(atDistance: 0.2), 0)
+    }
+
     func testIcingTraceBestOfTwo() throws {
         var t = Table(players: 3)
         t.forceMinigame(.icingTrace)

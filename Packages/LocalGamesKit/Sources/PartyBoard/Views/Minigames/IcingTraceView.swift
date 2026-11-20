@@ -78,9 +78,10 @@ struct IcingTraceView: View {
                          with: .color(MiniPalette.icing.color))
                 ctx.fill(Path(ellipseIn: CGRect(x: side * 0.2, y: side * 0.08, width: side * 0.45, height: side * 0.16)),
                          with: .color(KitchenPalette.chalk.color.opacity(0.25)))
-                // The line to follow: a soft band (how neat counts) and the dotted guide.
+                // The line to follow: a soft band (inside it a stroke still earns at least half credit) and the
+                // dotted guide.
                 ctx.stroke(path(line), with: .color(AppTheme.Shadow.warm.opacity(0.08)),
-                           style: StrokeStyle(lineWidth: side * IcingTrace.neatTolerance * 2, lineCap: .round, lineJoin: .round))
+                           style: StrokeStyle(lineWidth: side * IcingTrace.bandHalfWidth * 2, lineCap: .round, lineJoin: .round))
                 ctx.stroke(path(line), with: .color(KitchenPalette.chocolate.color.opacity(0.6)),
                            style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round, dash: [3, 9]))
                 if let first = line.first {

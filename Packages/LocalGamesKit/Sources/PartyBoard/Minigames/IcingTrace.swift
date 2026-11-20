@@ -6,6 +6,11 @@ import RealtimeKit
 /// to pipe the icing. When you lift your finger the phone sends the stroke (up to `maxPoints` points in a 0…100
 /// square) and the host scores it: how much of the line you covered, times how neatly you stayed on it. Two
 /// tries, the better one counts.
+///
+/// Neatness is graded, not pass or fail: each bit of the stroke earns full credit while it hugs the line (within
+/// `snugTolerance`, about half the width of the piped icing), then less and less the further it strays, and
+/// nothing past `neatTolerance`. So a careful trace scores in the 90s, a wobbly one that keeps near the line
+/// about 70, and one that wanders off scores low.
 public struct IcingTrace: Minigame {
     static let kind = MinigameKind.icingTrace
     public static let tries = 2
@@ -14,8 +19,13 @@ public struct IcingTrace: Minigame {
     public static let maxPoints = 80
     /// A line sample counts as covered when the stroke passes this close (unit square).
     public static let coverTolerance = 0.07
-    /// A stroke point counts as neat when it is this close to the line.
-    public static let neatTolerance = 0.06
+    /// A stroke point this close to the line is perfectly neat (full credit).
+    public static let snugTolerance = 0.015
+    /// A stroke point this far from the line or further earns no neatness credit; in between, credit falls off
+    /// evenly.
+    public static let neatTolerance = 0.065
+    /// The soft band drawn round the line: its edge is where a stroke earns half credit.
+    public static var bandHalfWidth: Double { (snugTolerance + neatTolerance) / 2 }
     public static let shapes = ["wave", "zigzag", "loop", "swirl"]
 
     /// The line, in the unit square (y down), as hundredths.
@@ -107,14 +117,21 @@ public struct IcingTrace: Minigame {
         return best
     }
 
-    /// 0…100: coverage of the line times neatness (half credit for a messy stroke that covers it all).
+    /// Neatness credit (0…1) for a stroke point `d` from the line.
+    static func neatness(atDistance d: Double) -> Double {
+        if d <= snugTolerance { return 1 }
+        if d >= neatTolerance { return 0 }
+        return 1 - (d - snugTolerance) / (neatTolerance - snugTolerance)
+    }
+
+    /// 0…100: coverage of the line times the stroke's average neatness.
     public static func score(stroke: [Vec2], path: [Vec2]) -> Double {
         guard stroke.count > 1 else { return 0 }
         let samples = resample(path, count: 60)
         let trace = resample(stroke, count: 60)
         let covered = Double(samples.filter { distance($0, to: stroke) <= coverTolerance }.count) / Double(samples.count)
-        let neat = Double(trace.filter { distance($0, to: path) <= neatTolerance }.count) / Double(trace.count)
-        return MiniMath.hundredths(100 * covered * (0.5 + 0.5 * neat))
+        let neat = trace.reduce(0) { $0 + neatness(atDistance: distance($1, to: path)) } / Double(trace.count)
+        return MiniMath.hundredths(100 * covered * neat)
     }
 
     mutating func apply(_ input: MiniInput, from player: PlayerID, elapsed: TimeInterval) throws {
