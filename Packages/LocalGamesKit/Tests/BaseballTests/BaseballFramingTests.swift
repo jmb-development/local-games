@@ -1302,7 +1302,7 @@ final class BaseballFramingTests: XCTestCase {
     /// 16 to 24, back 36 to 48, the look point and the field of view 38 to 42) found no shot meeting the pitcher's
     /// own requirements that clears them:
     /// - the runner leading off first is low in the corner under the pitch chips and the bottom-left column, cut
-    ///   by the bottom edge (and on the SE right at the left edge);
+    ///   by the bottom edge (and on the SE reaching to 0.4 pt from the left edge);
     /// - the runner leading off third is part under the pad, their top showing above it;
     /// - the runner leading off second is below the bottom of the picture, under the camera;
     /// - the catcher is seen through the cookie cutter, wholly inside the zone box (they crouch behind the plate);
@@ -1320,7 +1320,10 @@ final class BaseballFramingTests: XCTestCase {
             XCTAssertTrue(first.intersects(phone.chips) && first.intersects(phone.callSlot), "first: \(first) on \(size)")
             XCTAssertGreaterThan(first.minY, phone.chips.minY, "first wholly down beside the chips on \(size)")
             XCTAssertGreaterThan(first.maxY, screen.maxY, "first cut by the bottom edge on \(size)")
-            if phone.inset == 0 { XCTAssertLessThan(first.minX, 4, "first right at the SE's left edge") }
+            if phone.inset == 0 {
+                XCTAssertEqual(Float(first.minX), 0.40, accuracy: 0.05,
+                               "on the SE, first's runner reaches to 0.4 pt in from the left edge (measured)")
+            }
             XCTAssertTrue(third.intersects(phone.pad), "third: \(third) on \(size)")
             XCTAssertLessThan(third.minY, phone.pad.minY, "third's top above the pad on \(size)")
             XCTAssertLessThan(third.maxX, screen.maxX, "third wholly in from the right edge on \(size)")
