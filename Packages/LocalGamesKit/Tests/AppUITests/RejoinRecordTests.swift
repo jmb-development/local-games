@@ -92,6 +92,36 @@ final class RejoinRecordTests: XCTestCase {
         XCTAssertEqual(ben.rejoinOffer?.question, "Rejoin Game night?")
     }
 
+    func testGoingToTheBackgroundRestampsTheRecordSoLongMatchesStillOfferRejoin() async throws {
+        let (host, _, ben, store) = await joinedTable()
+        XCTAssertTrue(host.startGame(seed: 4))
+        await network.settle()
+        let started = try XCTUnwrap(store.record?.savedAt)
+        clock += 11 * 60                       // a long match: nothing re-saved the record meanwhile
+        XCTAssertFalse(try XCTUnwrap(store.record).isFresh(at: clock), "without the stamp it would be stale")
+        ben.sceneDidEnterBackground()          // the kid leaves the app; iOS may kill it from here
+        let stamped = try XCTUnwrap(store.record)
+        XCTAssertEqual(stamped.savedAt, clock)
+        XCTAssertGreaterThan(stamped.savedAt, started)
+        XCTAssertEqual(stamped.matchID, ClientSession.matchID(gameID: "bump", seed: 4), "still the same match")
+
+        // Killed; opened again a minute later: Home offers to rejoin.
+        clock += 60
+        let relaunched = makeModel(name: "Ben", store: store)
+        XCTAssertEqual(relaunched.rejoinOffer, stamped)
+    }
+
+    func testBackgroundWithoutAJoinedGameSavesNothing() async {
+        let store = InMemoryRejoinStore()
+        let ben = makeModel(name: "Ben", store: store)
+        ben.sceneDidEnterBackground()
+        XCTAssertNil(store.record)
+        let ava = makeModel(name: "Ava", store: store)
+        _ = ava.host(sessionName: "Mine", gameID: "bump")
+        ava.sceneDidEnterBackground()
+        XCTAssertNil(store.record, "a host has nothing to rejoin")
+    }
+
     func testOfferExpiresAfterAboutTenMinutes() async {
         let store = InMemoryRejoinStore(record: RejoinRecord(hostPlayerID: PlayerID("player-ava"), sessionName: "Ava's game",
                                                              matchID: "bump#1", savedAt: clock))

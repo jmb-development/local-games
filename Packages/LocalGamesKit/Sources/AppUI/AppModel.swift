@@ -407,6 +407,14 @@ public final class AppModel {
         rejoinOffer = nil
     }
 
+    /// The app is going to the background, which is where every kill comes from: re-save the rejoin record with
+    /// the time now, so a phone closed deep into a long match (Chess can take half an hour) still gets "Rejoin" for
+    /// the next ten minutes.
+    public func sceneDidEnterBackground() {
+        guard let client = activeSession?.client else { return }
+        recordProgress(of: client)
+    }
+
     /// Keeps the rejoin record in step with a joined session: saved (with the current match) while the session
     /// lives, kept after a lost connection (that is when it is wanted), cleared by any other ending.
     private func recordProgress(of client: ClientSession) {
