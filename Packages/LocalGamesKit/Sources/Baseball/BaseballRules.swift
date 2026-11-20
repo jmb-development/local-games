@@ -392,10 +392,14 @@ extension Baseball {
         public var throwAt: Double?
         /// How the chance's fielder was steered (`ChaseMark`s; nil: nobody steered), so every phone draws the run.
         public var route: [ChaseMark]? = nil
+        /// The throw went wide (the throw meter, `Baseball.throwMeter`): nobody was out at the base and the ball is
+        /// drawn landing off the bag, so everyone sees why the runner went on. nil (left out of the message) for
+        /// every other throw, and always without the meter.
+        public var wide: Bool? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
-            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt"
+            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd"
         }
 
         /// Outs made on the play.
@@ -763,12 +767,20 @@ extension Baseball {
         public var pitch: Int
         public var base: Int
         public var time: Double
-        enum CodingKeys: String, CodingKey { case pitch = "n", base = "b", time = "t" }
+        /// Where the throw meter's needle was when the thumb let go (0...1; `Baseball.throwMeter`), judged by the
+        /// host (`judgeThrow`). nil (and left out of the message) without the meter: the throw is as it always was.
+        public var release: Double?
+        /// The hold began too late for the needle to reach the green (`SpoonBallThrowMeter.reachesGreen`): judged
+        /// slow, never wide (`isLateHold`). nil (left out) otherwise, and always without the meter.
+        public var late: Bool?
+        enum CodingKeys: String, CodingKey { case pitch = "n", base = "b", time = "t", release = "r", late = "lt" }
 
-        public init(pitch: Int, base: Int, time: Double) {
+        public init(pitch: Int, base: Int, time: Double, release: Double? = nil, late: Bool? = nil) {
             self.pitch = pitch
             self.base = base
             self.time = Baseball.round(time, 3)
+            self.release = release.map { Baseball.round($0, 3) }
+            self.late = late
         }
     }
 
@@ -815,15 +827,16 @@ extension Baseball {
     /// The race at a forced base on a ground ball: seconds the throw has to spare over the runner (positive: out).
     /// Every runner forced to run (the batter, and anyone a base ahead of them) reaches the next base
     /// `runnerToFirst` seconds after contact; the ball gets there `throwRelease` plus the flight after the
-    /// fielder had it (`fieldTime`). `fieldBall` decides a ground out at first with exactly this sum.
-    public static func forceMargin(fieldTime: Double, from point: Vec2, to base: Int) -> Double {
-        runnerToFirst - (fieldTime + ((basePosition(base) - point).length / throwSpeed + throwRelease))
+    /// fielder had it (`fieldTime`). `fieldBall` decides a ground out at first with exactly this sum. `late`: a
+    /// slow throw off the meter leaves the hand this much later (`slowThrowSeconds`; 0, exactly as before, without).
+    public static func forceMargin(fieldTime: Double, from point: Vec2, to base: Int, late: Double = 0) -> Double {
+        runnerToFirst - (fieldTime + late + ((basePosition(base) - point).length / throwSpeed + throwRelease))
     }
 
     /// The race at home on a tag-up: seconds the throw from the catch spot has to spare over the runner from third
     /// (positive: out). Both start at the catch.
-    public static func tagUpMargin(from point: Vec2) -> Double {
-        tagUpSeconds - ((basePosition(4) - point).length / throwSpeed + throwRelease)
+    public static func tagUpMargin(from point: Vec2, late: Double = 0) -> Double {
+        tagUpSeconds - (late + ((basePosition(4) - point).length / throwSpeed + throwRelease))
     }
 
     /// The bases a throw could matter at after the fielded play `record`, and the one the ball goes to if nobody
@@ -868,24 +881,25 @@ extension Baseball {
     ///   batter reaching first; throwing to first gets the batter and lets the forced runners move up.
     /// - A tag-up: home races the runner from third (`tagUpMargin`), but the runners on first and second move up a
     ///   base on the throw; the cut-off at second gives up the run and holds everyone else.
-    public static func throwPlay(chance: FieldChance, choice: ThrowChoice, to base: Int, bases: Int, outs: Int)
-        -> (kind: HitKind, runners: [Int]) {
+    /// `late`: a slow throw off the meter, counted in every race (`forceMargin`, `tagUpMargin`).
+    public static func throwPlay(chance: FieldChance, choice: ThrowChoice, to base: Int, bases: Int, outs: Int,
+                                 late: Double = 0) -> (kind: HitKind, runners: [Int]) {
         let onFirst = bases & 1 != 0, onThird = bases & 4 != 0
         if choice.isTagUp {
             guard base == 4 else { return (.flyOut, [0, 1, 2, 4]) }
-            let out = tagUpMargin(from: chance.point) > 0
+            let out = tagUpMargin(from: chance.point, late: late) > 0
             return (out ? .doublePlay : .flyOut, [0, 2, 3, out ? 0 : 4])
         }
         let forced = forcedBases(bases)
         // Everyone forced moves up a base; the rest hold.
         var ends = [1, 1, 2, 3]
         for b in 1...3 where forced.contains(b + 1) { ends[b] = b + 1 }
-        guard forced.contains(base), forceMargin(fieldTime: chance.time, from: chance.point, to: base) > 0 else {
+        guard forced.contains(base), forceMargin(fieldTime: chance.time, from: chance.point, to: base, late: late) > 0 else {
             return (.fieldersChoice, ends)
         }
         ends[base - 1] = 0
         if base == 1 { return (.groundOut, ends) }
-        let quick = forceMargin(fieldTime: chance.time, from: chance.point, to: 1) > doublePlayMargin
+        let quick = forceMargin(fieldTime: chance.time, from: chance.point, to: 1, late: late) > doublePlayMargin
         if base == 2, onFirst, outs < 2, quick {
             ends[0] = 0
             if onThird { ends[3] = outs == 0 ? 4 : 3 }
@@ -897,11 +911,19 @@ extension Baseball {
     /// The settled play for a throw to `base`: the fielded record `record` (which `fieldBall` decided with the
     /// default throw) when it is the default, otherwise `throwPlay`'s race. Fills in `choice`, `throwTo` and
     /// `throwAt` (never before the ball is in the throwing hand: the pick opening plus `pickupSeconds`).
+    /// `strength`: how the throw meter judged the release (`judgeThrow`; strong without the meter, exactly as
+    /// before). A slow throw leaves `slowThrowSeconds` later and races with that; a wide one gets nobody
+    /// (`wideThrowPlay`).
     static func throwResult(_ record: HitRecord, chance: FieldChance, choice: ThrowChoice, to base: Int,
-                            at time: Double, bases: Int, outs: Int) -> HitRecord {
+                            at time: Double, bases: Int, outs: Int, strength: ThrowStrength = .strong) -> HitRecord {
         var hit = record
-        if base != choice.auto {
-            let play = throwPlay(chance: chance, choice: choice, to: base, bases: bases, outs: outs)
+        let late = strength == .strong ? 0 : slowThrowSeconds
+        if strength == .wide {
+            let play = wideThrowPlay(chance: chance, choice: choice, to: base, bases: bases, outs: outs)
+            hit.kind = play.kind
+            settle(&hit, runners: play.runners, bases: bases)
+        } else if base != choice.auto || strength != .strong {
+            let play = throwPlay(chance: chance, choice: choice, to: base, bases: bases, outs: outs, late: late)
             hit.kind = play.kind
             settle(&hit, runners: play.runners, bases: bases)
         }
@@ -909,7 +931,8 @@ extension Baseball {
         hit.fielded = true
         hit.choice = choice
         hit.throwTo = base
-        hit.throwAt = round(max(time, choice.opens + pickupSeconds), 2)
+        hit.throwAt = round(max(time, choice.opens + pickupSeconds) + late, 2)
+        hit.wide = strength == .wide ? true : nil
         return hit
     }
 

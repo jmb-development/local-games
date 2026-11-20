@@ -523,8 +523,9 @@ final class BaseballFollowCameraTests: XCTestCase {
     // MARK: The throw
 
     /// The bases a throw can go to are on screen for the whole window, from the moment the pick opens until it
-    /// closes, projected through the camera where it is each frame (the targets are drawn there): each 76 pt ring
-    /// wholly on screen on every phone, at every lag, and on the thrower's phone clear of the HUD as well.
+    /// closes, projected through the camera where it is each frame (the watchers' markers, `ThrowMarkers`, are
+    /// drawn there; the base is picked on the throw pad): each 76 pt ring wholly on screen on every phone, at
+    /// every lag, and on the thrower's phone clear of the HUD as well.
     func testTheBasesAreOnScreenThroughEveryThrowWindow() throws {
         var checked = 0
         var lowest: Float = 0

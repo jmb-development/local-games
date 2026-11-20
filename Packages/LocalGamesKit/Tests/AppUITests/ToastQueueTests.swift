@@ -52,6 +52,50 @@ final class ToastQueueTests: XCTestCase {
         XCTAssertLessThanOrEqual(q.nextDeadline!, t0)
     }
 
+    /// A game's one top slot (`ToastOverlay` with a slot): one toast at a time, and a new one replaces the one
+    /// showing at once, never stacking under or over it.
+    func testOneSlotTheNewestReplacesTheOneShowing() {
+        var q = ToastQueue()
+        q.maxVisible = 1
+        let a = Toast(id: 1, message: "Ava left"), b = Toast(id: 2, message: "The pitch hasn't reached you yet", style: .error)
+        q.sync([a], now: t0)
+        XCTAssertEqual(q.visible, [a])
+        XCTAssertEqual(q.expired(now: t0.addingTimeInterval(1)), [])
+        q.sync([a, b], now: t0.addingTimeInterval(1))
+        XCTAssertEqual(q.visible, [b])
+        XCTAssertEqual(q.expired(now: t0.addingTimeInterval(1)), [1], "the older one goes at once")
+        q.sync([b], now: t0.addingTimeInterval(1))
+        XCTAssertEqual(q.deadline(for: b), t0.addingTimeInterval(1 + q.duration(for: b)), "its own full time")
+    }
+
+    /// While the game holds its slot (a home run banner in Spoon Ball), a toast that comes waits: not shown, not
+    /// expiring, however long the banner stays; the banner keeps the slot. Once the hold ends it shows, with its
+    /// full time from then. A newer toast during the hold still replaces an older one at once.
+    func testAToastDuringAHeldSlotWaitsAndKeepsItsFullTime() {
+        var q = ToastQueue()
+        q.maxVisible = 1
+        let a = Toast(id: 1, message: "Ava left"), b = Toast(id: 2, message: "The pitch hasn't reached you yet", style: .error)
+        q.sync([a], now: t0, held: true)
+        XCTAssertTrue(q.held)
+        XCTAssertEqual(q.visible, [], "the banner keeps the slot")
+        XCTAssertEqual(q.expired(now: t0.addingTimeInterval(30)), [], "it waits, not expiring")
+        XCTAssertNil(q.nextDeadline)
+        q.sync([a, b], now: t0.addingTimeInterval(2), held: true)
+        XCTAssertEqual(q.visible, [])
+        XCTAssertEqual(q.expired(now: t0.addingTimeInterval(2)), [1], "a newer one still replaces it")
+        q.sync([b], now: t0.addingTimeInterval(5), held: true)
+        XCTAssertEqual(q.expired(now: t0.addingTimeInterval(20)), [])
+        // The banner ends.
+        let end = t0.addingTimeInterval(6)
+        q.sync([b], now: end)
+        XCTAssertFalse(q.held)
+        XCTAssertEqual(q.visible, [b])
+        XCTAssertEqual(q.deadline(for: b), end.addingTimeInterval(q.duration(for: b)), "its full time from the end")
+        XCTAssertEqual(q.expired(now: end.addingTimeInterval(q.duration(for: b) - 0.1)), [])
+        XCTAssertEqual(q.expired(now: end.addingTimeInterval(q.duration(for: b))), [2])
+        XCTAssertEqual(ToastQueue.slotToastHeight, 44, "a full touch target in the slot")
+    }
+
     func testDismissedThenReaddedIDGetsAFreshClock() {
         var q = ToastQueue()
         let a = Toast(id: 7, message: "A")
