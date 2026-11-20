@@ -547,13 +547,17 @@ public enum Baseball: GameDefinition {
         /// The steal on this pitch (`Steal`; nil: none), and who may steal while it is on its way (nil: nobody).
         public var steal: Steal? = nil
         public var stealBy: PlayerID? = nil
+        /// Game seconds a real second on the host (`Baseball.pace`; nil: 1, a host from before the pace): every
+        /// phone runs its match clock at this rate (`Baseball.clockRate`), so the pitch, the play and the windows
+        /// to swing, catch and throw in reach every phone at the host's pace, whatever its own build has.
+        public var pace: Double? = nil
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
             case finished = "f", throwChoice = "tc", batterHits = "bh", route = "rt", difficulty = "df"
             case fielder = "fb", realFlight = "rf", foul = "fl"
-            case run = "rp", steal = "sl", stealBy = "sb"
+            case run = "rp", steal = "sl", stealBy = "sb", pace = "pc"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -587,7 +591,7 @@ public enum Baseball: GameDefinition {
         symbol: "baseball.fill",
         categories: [.realtime, .party, .kids],
         minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 10,
-        tickRate: Baseball.stepRate, wireVersion: 3)
+        tickRate: Baseball.stepRate, wireVersion: 3, timeScale: Baseball.pace)
 
     /// The how-to-play text. With run-to-the-ball fielding on (`chaseFielding`) the fielding part says how to run
     /// the fielder, and with defense roles on too (`defenseRoles`) that two on a side split pitching and fielding
@@ -1381,7 +1385,8 @@ public enum Baseball: GameDefinition {
                    foul: state.phase == .play ? state.foulMiss : nil,
                    run: state.phase == .play ? state.run : nil,
                    steal: state.phase == .pitch || state.phase == .play ? state.steal : nil,
-                   stealBy: state.phase == .pitch ? stealBy(state) : nil)
+                   stealBy: state.phase == .pitch ? stealBy(state) : nil,
+                   pace: pace == 1 ? nil : pace)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }

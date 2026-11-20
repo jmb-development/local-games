@@ -125,6 +125,7 @@ public.p.k:str
 public.p.n:num
 public.p.x:num
 public.p.y:num
+public.pc:num
 public.ph:str
 public.ps:num
 public.pt:str

@@ -9,6 +9,9 @@ import Dispatch
 ///
 /// The pause is measured on the same clock the games use, so it is right whether the phone slept, was locked or
 /// just showed a "Waiting for …" card. `GameViewContext.matchPaused()` / `matchResumed()` drive it.
+///
+/// A game played slower than real time (`GameInfo.timeScale`) sets `rate` to the rate its host runs at: game time
+/// then runs `rate` seconds a second, carrying on from where it was when the rate changed (it never jumps).
 public final class MatchTimeline: @unchecked Sendable {
     /// Monotonic seconds, the same source as `SystemClock` (`DispatchTime` uptime). Tests replace it.
     nonisolated(unsafe) public static var uptime: @Sendable () -> Double = {
@@ -19,6 +22,10 @@ public final class MatchTimeline: @unchecked Sendable {
     private let rawNow: @Sendable () -> Double
     private var pausedAt: Double?
     private var paused: Double = 0
+    /// Game seconds a running second, and where the current rate took over: the running time (raw less paused)
+    /// and the game time then.
+    private var speed: Double = 1
+    private var since: (running: Double, game: Double) = (0, 0)
 
     /// A timeline over `rawNow` (`MatchTimeline.uptime` by default).
     public init(rawNow: (@Sendable () -> Double)? = nil) {
@@ -31,9 +38,36 @@ public final class MatchTimeline: @unchecked Sendable {
     /// Seconds spent paused so far (the current pause not included).
     public var pausedTotal: Double { lock.withLock { paused } }
 
-    /// Game time at raw reading `raw`: `raw` less the paused time, held at the pause's start while paused.
+    /// Game time at raw reading `raw`: `raw` less the paused time, held at the pause's start while paused, at
+    /// `rate` since the rate was set.
     public func time(at raw: Double) -> Double {
-        lock.withLock { (pausedAt.map { min($0, raw) } ?? raw) - paused }
+        lock.withLock { game(running: running(raw)) }
+    }
+
+    /// Game seconds a second while running (1 unless a game sets it; kept within `GameInfo.clockRates`). Setting it
+    /// leaves game time where it is and runs it on at the new rate from now.
+    public var rate: Double {
+        get { lock.withLock { speed } }
+        set {
+            let raw = rawNow()
+            let rate = GameInfo.clockRate(newValue)
+            lock.withLock {
+                guard rate != speed else { return }
+                let now = running(raw)
+                since = (now, game(running: now))
+                speed = rate
+            }
+        }
+    }
+
+    /// Raw time less the paused time, held at the pause's start while paused (call with the lock held).
+    private func running(_ raw: Double) -> Double {
+        (pausedAt.map { min($0, raw) } ?? raw) - paused
+    }
+
+    /// Game time at running time `running` (call with the lock held).
+    private func game(running: Double) -> Double {
+        since.game + (running - since.running) * speed
     }
 
     /// Game time now.

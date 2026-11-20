@@ -71,6 +71,12 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     /// For real-time games: how many times per second the host delivers `.tick`. `nil` means event-driven
     /// (the host only ticks when the game returns `.scheduleTick`).
     public var tickRate: Double?
+    /// For real-time games: game seconds a real second (nil: 1). Below 1 the whole game plays out slower without
+    /// a single rule changing: the host delivers `.tick` this much less often with `elapsed` scaled to game seconds
+    /// (`clockRate`), its computer players think on a clock running at this rate (`PausableBotClock(rate:)`), and
+    /// each phone reads its match clock at the rate the host's view says (`MatchTimeline.rate`). The game's own
+    /// times (in its views, actions and rules) are all game seconds.
+    public var timeScale: Double?
     /// When true the host may broadcast public/private views over the unreliable channel (lower latency,
     /// may drop). Only set this for real-time games whose views are full snapshots.
     public var sendsViewsUnreliably: Bool
@@ -92,7 +98,7 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     public init(id: String, title: String, tagline: String, rules: String, quickStart: [QuickStep] = [],
                 symbol: String, categories: [GameCategory], minPlayers: Int, maxPlayers: Int, minimumAge: Int = 7,
                 estimatedMinutes: Int = 10, tickRate: Double? = nil, sendsViewsUnreliably: Bool = false,
-                sendsActionsUnreliably: Bool = false, wireVersion: Int = 1) {
+                sendsActionsUnreliably: Bool = false, wireVersion: Int = 1, timeScale: Double? = nil) {
         precondition(minPlayers >= 1 && maxPlayers >= minPlayers)
         precondition(wireVersion >= 1)
         self.id = id
@@ -110,10 +116,21 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
         self.sendsViewsUnreliably = sendsViewsUnreliably
         self.sendsActionsUnreliably = sendsActionsUnreliably
         self.wireVersion = wireVersion
+        self.timeScale = timeScale
     }
 
     public var isSolo: Bool { maxPlayers == 1 }
     public var isRealtime: Bool { tickRate != nil }
+    /// `timeScale` as the host and the phones run it: 1 when unset, and kept within `clockRates` (a typo can neither
+    /// stop a game nor spin it).
+    public var clockRate: Double { Self.clockRate(timeScale) }
+    /// The game-time rates a game may run at.
+    public static let clockRates: ClosedRange<Double> = 0.25...4
+    /// `scale` kept within `clockRates`; 1 when it is nil or not a number.
+    public static func clockRate(_ scale: Double?) -> Double {
+        guard let scale, scale.isFinite else { return 1 }
+        return min(max(scale, clockRates.lowerBound), clockRates.upperBound)
+    }
     /// True when computer players can take seats in this game (see `BotPlayable`).
     public var supportsBots: Bool { botSupport != nil }
 }

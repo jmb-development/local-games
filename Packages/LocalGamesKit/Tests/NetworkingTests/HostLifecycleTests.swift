@@ -182,6 +182,17 @@ final class HostLifecycleTests: XCTestCase {
         }
     }
 
+    /// A game played at a `GameInfo.timeScale` ticks once a game step: less often in real time when it is slower,
+    /// each tick worth one game step (`elapsed` times the rate), so the game steps exactly as in real time.
+    @MainActor
+    func testASlowerGameTicksOnceAGameStep() async {
+        XCTAssertEqual(HostSession.tickInterval(rate: 30, clockRate: 1), 1.0 / 30, accuracy: 1e-15)
+        let slow = HostSession.tickInterval(rate: 30, clockRate: 0.75)
+        XCTAssertEqual(slow, 1.0 / 22.5, accuracy: 1e-15)
+        XCTAssertEqual(slow * 0.75, 1.0 / 30, accuracy: 1e-15)
+        XCTAssertEqual(HostSession.tickInterval(rate: 1e6, clockRate: 4), 1.0 / 120, "never faster than the cap")
+    }
+
     func testElapsedIsClampedAfterASuspension() async {
         let interval = 1.0 / 30
         XCTAssertEqual(HostSession.clampedTickElapsed(interval, interval: interval), interval)

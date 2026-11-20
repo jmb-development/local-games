@@ -85,6 +85,12 @@ extension HostSession {
         return measured > max(maxTickGap, interval * 2) ? interval : measured
     }
 
+    /// The real seconds between real-time ticks for a game ticking `rate` times a game second at `clockRate` game
+    /// seconds a real second (`GameInfo.clockRate`): one tick a game step, so a game played slower ticks less often.
+    static func tickInterval(rate: Double, clockRate: Double) -> TimeInterval {
+        min(max(1.0 / (rate * clockRate), tickIntervalRange.lowerBound), tickIntervalRange.upperBound)
+    }
+
     /// What a scheduled tick reports as `elapsed` after `measured` seconds when `delay` was asked for: the measured
     /// time, unless it overshot by more than `maxTickGap` (app suspended); then exactly the delay.
     nonisolated static func clampedScheduledElapsed(_ measured: TimeInterval, delay: TimeInterval) -> TimeInterval {
@@ -278,7 +284,7 @@ extension HostSession {
     private func seatBots(_ m: HostMatch, seed: UInt64) {
         guard let pub = m.lastPublic else { return }
         // Paused with the match (`pauseClocks`): a bot times its plays on `now`, which must skip a pause.
-        let clock = PausableBotClock(base: makeBotClock())
+        let clock = PausableBotClock(base: makeBotClock(), rate: m.game.info.clockRate)
         m.botClock = clock
         if m.clockPaused { clock.pause() }
         if m.game.habitLearner != nil, let knownHabits, m.players.contains(where: \.isBot) {
@@ -556,11 +562,13 @@ extension HostSession {
     }
 
     /// Real-time games: deliver `.tick` at `tickRate`, with the actually measured elapsed time (a gap long enough
-    /// to mean the app was suspended reports one ordinary interval instead: `clampedTickElapsed`).
+    /// to mean the app was suspended reports one ordinary interval instead: `clampedTickElapsed`). A game played at
+    /// a `GameInfo.timeScale` hears game seconds: the measured time at that rate, a tick every game step.
     private func startTickLoop(_ m: HostMatch) {
         guard let rate = m.game.info.tickRate, rate > 0 else { return }   // also rejects NaN
         guard m.tickLoop == nil, !m.clockPaused else { return }
-        let interval = min(max(1.0 / rate, Self.tickIntervalRange.lowerBound), Self.tickIntervalRange.upperBound)
+        let clockRate = m.game.info.clockRate
+        let interval = Self.tickInterval(rate: rate, clockRate: clockRate)
         m.tickLoop = Task { [weak self, weak m] in
             let clock = ContinuousClock()
             var last = clock.now
@@ -570,7 +578,7 @@ extension HostSession {
                 try? await Task.sleep(until: next, clock: .continuous)
                 guard !Task.isCancelled, let self, let m, self.match === m, !m.isFinished else { return }
                 let now = clock.now
-                let elapsed = Self.clampedTickElapsed((now - last).timeInterval, interval: interval)
+                let elapsed = Self.clampedTickElapsed((now - last).timeInterval, interval: interval) * clockRate
                 last = now
                 // After a long suspension (app backgrounded) don't fire a burst of catch-up ticks.
                 if (now - next).timeInterval > interval * 3 { next = now }
