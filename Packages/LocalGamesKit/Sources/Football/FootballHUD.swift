@@ -82,7 +82,13 @@ struct FootballHUD: View, Equatable {
             Spacer()
         }
         .frame(maxWidth: .infinity)
-        .overlay(alignment: .bottomTrailing) { dizzy }
+        // Over the Tackle button, which on an iPad sits in and up from the corner (`ThumbReach`, as in
+        // `FootballControls`), so the label's full-size layer takes the same insets. No change on a phone.
+        .overlay {
+            Color.clear
+                .overlay(alignment: .bottomTrailing) { dizzy }
+                .thumbReach()
+        }
         .overlay { center }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: state.phase)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: state.isDizzy)
