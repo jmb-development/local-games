@@ -369,7 +369,7 @@ public enum SpoonBallSwing {
     /// depth) and the spoon's tilt (flatter over the shoulder), so it is never let jump: at most a whole load in
     /// `loadEaseSeconds`, so a take (the pitch goes by unswung and the next aim begins with no load) eases the
     /// spoon back off instead of snapping it, and my hold starting brings it on over a few frames. The count-in
-    /// itself loads more slowly than that (a whole load over half a Sizzler's flight, 0.4 s), so it is never
+    /// itself loads more slowly than that (a whole load over half the fastest pitch's flight, 0.36 s for a Perfect Sizzler), so it is never
     /// held back.
     public static func easedLoad(_ previous: Float?, toward target: Float, delta: Double) -> Float {
         guard let previous, SpoonBallProportions.fit != 0 else { return target }
