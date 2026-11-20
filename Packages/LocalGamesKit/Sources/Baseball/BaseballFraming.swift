@@ -1813,8 +1813,8 @@ public struct SpoonBallCamera: Sendable {
 ///     app chrome         x 0 to 92, y 0 to 48          x 59 to 151
 ///     turn strip         x 141 to 471, y 4 to 34       x 267 to 597
 ///     scoreboard         x 479 to 655, y 4 to 46       x 605 to 781
-///     aim pad            x 12 to 116, y 261 to 365     x 71 to 175, y 258 to 362
-///     "Drag to aim"      x 12 to 104, y 233 to 255     x 71 to 163, y 230 to 252
+///     aim stick at rest  x 12 to 116, y 261 to 365     x 71 to 175, y 258 to 362
+///     "Push to aim"      x 12 to 104, y 233 to 255     x 71 to 163, y 230 to 252
 ///     call slot          x 475 to 655, y 197 to 257    x 601 to 781, y 194 to 254
 ///     Swing disc         x 551 to 659, y 259 to 367    x 677 to 785, y 256 to 364
 public struct SpoonBallLayout: Sendable, Hashable {
@@ -1842,10 +1842,12 @@ public struct SpoonBallLayout: Sendable, Hashable {
     /// note: 56 + 8 + 66 + 8 + 34), its width and height and how far its bottom is above the safe area's.
     public static let columnSize = CGSize(width: 200, height: 172)
     public static let columnBottom: CGFloat = 10
-    /// The batter's aim pad: a square this big, `sideMargin` in and `padBottom` up.
+    /// Where the batter's aim stick rests (`aimPad`, named for the aim pad it replaced): a square this big,
+    /// `sideMargin` in and `padBottom` up, that its resting ring fills (`SpoonBallAimStick.radius`). Under a
+    /// thumb the stick is drawn where the thumb lands, anywhere on the left half.
     public static let padSide: CGFloat = 104
     public static let padBottom: CGFloat = 10
-    /// The "Drag to aim" label above the pad.
+    /// The "Push to aim" label above the resting stick.
     public static let padLabelSize = CGSize(width: 92, height: 22)
     public static let padLabelGap: CGFloat = 6
     /// The Swing disc and its margin from the corner of the safe area.

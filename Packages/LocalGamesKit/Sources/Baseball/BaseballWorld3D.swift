@@ -759,6 +759,8 @@ final class SpoonBallScene {
     func update(client: BaseballClient, now: Double, delta: Double) {
         guard let view = client.view else { return }
         time += delta
+        // The aim stick moves the spoon ring on every frame, so it glides (the view's loop steps it too).
+        client.stepAimStick(at: now)
         updateCamera(client: client, now: now, delta: delta)
         let battingSide = view.battingTeam, fieldingSide = view.pitchingTeam
         let pitcherMark = colorIndex(of: view.pitcher), batterMark = colorIndex(of: view.batter)
@@ -1186,7 +1188,7 @@ final class SpoonBallScene {
     private func updatePointer(client: BaseballClient, view: Baseball.PublicView) {
         var over: Entity?
         // Not in the behind-the-plate shot: the pointer would be a cone hanging over the third baseman, and the
-        // aim pad already says whose swing it is.
+        // aim stick already says whose swing it is.
         if view.batter == client.me, batter.entity.isEnabled, rig.behindPlate < 0.5 { over = batter.entity }
         if view.pitcher == client.me, view.phase == .aim || view.phase == .pitch { over = fielders.first?.entity }
         Self.setEnabled(pointer, over != nil && !view.finished)
