@@ -19,6 +19,9 @@ struct RunnerDesk {
     var blend: [Int: (offset: Double, at: Double)] = [:]
     var drawn: [Int: Double] = [:]
     var drawnAt: Double?
+    /// The steal made on this pitch, kept once the ball is hit (the host then clears it), so the fielder who was
+    /// covering it carries on from where it was (`BaseballClient.stealCoverOffset`).
+    var steal: Baseball.Steal?
 
     /// The host's view arrived: a new pitch starts afresh (All picked); calls the host has seen are no longer this
     /// phone's to draw (taken or dropped).
@@ -27,6 +30,7 @@ struct RunnerDesk {
             self = RunnerDesk()
             pitch = view.pitchNumber
         }
+        if let made = view.steal, made.pitch == view.pitchNumber, made.ends == nil { steal = made }
         guard let run = view.run else {
             pending = []
             if view.phase != .pitch { queued = nil }
@@ -178,6 +182,17 @@ extension BaseballClient {
         if go, waiting { title = "Go at the catch" }
         if go, tagging { title = "Go!" }
         return RunnerButton(enabled: true, title: title, urgent: go && tagging)
+    }
+
+    /// How far fielder `index` is drawn from where the play has it at `now`, when the ball was hit with stealers
+    /// going (nil: not at all): the fielder covering the steal carries on from where it was as the spoon met the
+    /// ball and eases onto the play (`Baseball.stealCoverOffset`). Every phone, runner or not.
+    public func stealCoverOffset(_ index: Int, at now: Double) -> Vec2? {
+        guard let view, view.phase == .play, view.steal == nil, view.run?.steal != nil, let steal = runDesk.steal,
+              steal.pitch == view.pitchNumber, let pitch = view.pitch, let swing = view.swing,
+              swing.pitch == pitch.number else { return nil }
+        return Baseball.stealCoverOffset(index, steal: steal, pitch: pitch, swingTime: swing.time,
+                                         playTime: motionTime(at: now))
     }
 
     /// One line on what is happening to my runners ("Tag up: wait for the catch", "Caught! Tap Go!", ...).

@@ -314,11 +314,12 @@ extension Baseball {
 
 extension Baseball {
     /// The catcher's throw on a steal, the same on every phone, from the pitch and the steal alone: the pitch into
-    /// the mitt at the plate (`caught`), the catcher popping up out of the crouch (`popUp`) with the ball into the
-    /// throwing hand (`release`, `stealThrowRelease` after the catch), the throw on an arc from the catcher's spot
-    /// into the glove of the fielder covering the bag (`coverer`), and the tag there as the ball arrives
-    /// (`arrive`: when the race says it gets there, `Steal.outAt` once it is decided). The lead stealer (`runner`,
-    /// by the base they left) is the one it is thrown at; `out` once decided (nil before).
+    /// the mitt at the plate (`caught`), the catcher popping up out of the crouch (`popUp`) with the ball into its
+    /// hands, the throw (`release`, `stealThrowRelease` after the catch) on an arc from where the catcher is drawn
+    /// (`stealHand`) into the glove of the fielder covering the bag (`coverer`), and the tag there as the ball
+    /// arrives (`arrive`: when the race says it gets there, `Steal.outAt` once it is decided). The lead stealer
+    /// (`runner`, by the base they left) is the one it is thrown at; `out` once decided (nil before). A steal of
+    /// home is the catcher's own tag: it takes the pitch crouched, pops up and reaches to the plate.
     public struct StealThrow: Sendable, Hashable {
         public var runner: Int
         public var base: Int
@@ -328,13 +329,27 @@ extension Baseball {
         public var arrive: Double
         public var coverer: Int
         public var out: Bool?
-        /// Where the catcher throws from, and the bag it goes to.
+        /// Where the catcher throws from in the race (its spot, `fielderHomes[1]`), and the bag it goes to. The
+        /// throw is drawn from where the catcher is drawn instead (`stealHand`).
         public var from: Vec2 { Baseball.fielderHomes[1] }
         public var bag: Vec2 { Baseball.basePosition(base % 4) }
     }
 
     /// The beat after the ball reaches the plate before the catcher is up out of the crouch with it.
     public static let stealPopUp = 0.2
+    /// How long the ball takes from the mitt into the popped-up catcher's hands (it is held there until the
+    /// release, which is always a while later, `stealThrowRelease`).
+    public static let stealToHand = 0.15
+
+    /// Where the steal's throw is drawn from: the popped-up catcher's hands (`SpoonBallFigure.catcherThrowSpot`),
+    /// as a field point and a height the way a ball in play is drawn (`SpoonBallFraming.drawnHeight`, the tomato's
+    /// middle in the hands). Near the plate at every size of the people, since the crouch is drawn there
+    /// (`SpoonBallFraming.catcherSpot`), not at the rules' spot 5.5 behind it.
+    public static var stealHand: (position: Vec2, height: Double) {
+        let w = SpoonBallFigure.catcherThrowSpot
+        let up = (w.y - SpoonBallFraming.boardTop - SpoonBallFraming.ballRadius) / SpoonBallFraming.flightHeightScale
+        return (Vec2(Double(w.x), -Double(w.z)), Double(up))
+    }
 
     /// The throw on a steal (nil: nobody is stealing, or it was settled with no throw: strike three for the third
     /// out). It is known as soon as the runners go, so the fielder covering can set off then.
@@ -358,12 +373,13 @@ extension Baseball {
     /// held in the glove there.
     public static func stealBall(_ t: StealThrow, at time: Double) -> (position: Vec2, height: Double, mitt: Double)? {
         guard time >= t.popUp else { return nil }
+        let hand = stealHand
         if time < t.release {
-            let k = Easing.easeOut(Easing.clamp01((time - t.popUp) / max(t.release - t.popUp, 0.01)))
-            return (t.from, throwHeight, 1 - k)
+            let k = Easing.easeOut(Easing.clamp01((time - t.popUp) / max(min(stealToHand, t.release - t.popUp), 0.01)))
+            return (hand.position, hand.height, 1 - k)
         }
         if time < t.arrive {
-            let (p, h) = arc(from: t.from, throwHeight, to: t.bag, flight: t.arrive - t.release,
+            let (p, h) = arc(from: hand.position, hand.height, to: t.bag, flight: t.arrive - t.release,
                              elapsed: time - t.release)
             return (p, h, 0)
         }
@@ -375,15 +391,54 @@ extension Baseball {
 
     /// Where fielder `index` stands at pitch-clock `time` on a steal (nil: as ever): the fielder covering the bag
     /// sets off from their spot as the runner goes (`Steal.time`) and is on the bag, glove out, a beat before the
-    /// ball gets there.
+    /// ball gets there. The catcher covering home stays put: it takes the pitch in the crouch and tags from there.
     public static func stealFielderSpot(_ index: Int, steal: Steal, throw t: StealThrow, at time: Double) -> Vec2? {
-        guard index == t.coverer else { return nil }
+        guard index == t.coverer, index != 1 else { return nil }
         let start = fielderHomes[index]
         let end = coverSpot(t.base)
         let leave = min(stealStart(steal), t.arrive - 0.6)
         let u = Easing.clamp01((time - leave) / max(t.arrive - 0.15 - leave, 0.1))
         return Vec2.lerp(start, end, u * u * (3 - 2 * u))
     }
+
+    /// Where fielder `index` stands at pitch-clock `time` on `steal` (nil: as ever), however it was settled: on its
+    /// way to cover and on the bag for the catcher's throw (`stealFielderSpot`); and if it was settled with no throw
+    /// (strike three for the third out, or ball four forcing every stealer) the cover walks back to its spot from
+    /// wherever it had got to as the pitch reached the plate, instead of jumping back.
+    public static func stealCoverSpot(_ index: Int, steal: Steal, pitch: PitchRecord, at time: Double) -> Vec2? {
+        if steal.ends == nil || steal.outAt != nil {
+            guard let thrown = stealThrow(steal, pitch: pitch) else { return nil }
+            return stealFielderSpot(index, steal: steal, throw: thrown, at: time)
+        }
+        var plan = steal
+        plan.ends = nil
+        guard let planned = stealThrow(plan, pitch: pitch),
+              let from = stealFielderSpot(index, steal: plan, throw: planned, at: min(time, planned.caught)) else {
+            return nil
+        }
+        let u = Easing.clamp01((time - planned.caught - stealPopUp) / stealCoverBack)
+        return Vec2.lerp(from, fielderHomes[index], u * u * (3 - 2 * u))
+    }
+
+    /// How long a cover takes to walk back to its spot when there was no throw (seconds).
+    public static let stealCoverBack = 0.8
+
+    /// When the ball is hit with stealers going, how far fielder `index` is from where the play has it at play
+    /// clock `playTime` (field units; nil: nowhere): the fielder covering the steal was on its way to the bag as the
+    /// spoon met the ball (`swingTime`, pitch clock), so it carries on from there and eases onto the play's path over
+    /// `stealCoverCarry`, instead of snapping back to its spot.
+    public static func stealCoverOffset(_ index: Int, steal: Steal, pitch: PitchRecord, swingTime: Double,
+                                        playTime: Double) -> Vec2? {
+        guard steal.ends == nil, let thrown = stealThrow(steal, pitch: pitch),
+              let there = stealFielderSpot(index, steal: steal, throw: thrown, at: swingTime) else { return nil }
+        let u = Easing.clamp01(playTime / stealCoverCarry)
+        let left = 1 - u * u * (3 - 2 * u)
+        guard left > 0 else { return nil }
+        return (there - fielderHomes[index]) * left
+    }
+
+    /// How long a fielder who was covering a steal takes to ease onto the play when the ball is hit (seconds).
+    public static let stealCoverCarry = 0.6
 
     /// How far into a slide a stealer from `base` is at pitch-clock `time` (0 running ... 1 down on the bag), and
     /// back up once they've been on it a moment. A runner the ball beat is tagged standing up: no slide.

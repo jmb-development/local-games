@@ -810,8 +810,8 @@ final class SpoonBallScene {
             }
         }
         catcherHome = true
-        // A steal (`Baseball.StealThrow`): the fielder covering the bag runs over to it, and the catcher pops up
-        // out of the crouch to throw.
+        // A steal (`Baseball.StealThrow`): the fielder covering the bag runs over to it (and back if nothing is
+        // thrown; on from where it was if the ball is hit), and the catcher pops up out of the crouch to throw.
         let stealing = view.phase == .pitch || view.phase == .play ? view.steal : nil
         let stealThrow = stealing.flatMap { steal in view.pitch.flatMap { Baseball.stealThrow(steal, pitch: $0) } }
         let catcherUp = stealThrow.map { Baseball.stealCatcherUp($0, at: pitchTime) } ?? false
@@ -820,9 +820,11 @@ final class SpoonBallScene {
             guard var figure = piece.figure else { continue }
             var p = playing ? client.fielderSpot(i, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
                                                  held: held, now: now) : Baseball.fielderHomes[i]
-            if let steal = stealing, let thrown = stealThrow, hit == nil, chance == nil,
-               let cover = Baseball.stealFielderSpot(i, steal: steal, throw: thrown, at: pitchTime) {
+            if let steal = stealing, let pitch = view.pitch, hit == nil, chance == nil,
+               let cover = Baseball.stealCoverSpot(i, steal: steal, pitch: pitch, at: pitchTime) {
                 p = cover
+            } else if hit != nil || chance != nil, let carry = client.stealCoverOffset(i, at: now) {
+                p = p + carry
             }
             // How far the catcher is from its spot behind the plate (used for the catcher only).
             let catcherAway = Float((p - Baseball.fielderHomes[1]).length)

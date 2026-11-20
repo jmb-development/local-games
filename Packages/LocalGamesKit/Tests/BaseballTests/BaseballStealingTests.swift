@@ -1,6 +1,9 @@
 import XCTest
 import GameCore
 import RealtimeKit
+#if canImport(simd)
+import simd
+#endif
 @testable import Baseball
 
 /// Stealing (`Baseball.baseStealing`): the one running the runners sends them while the pitch is on its way; on a
@@ -583,18 +586,20 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertEqual(t.base, 2)
         XCTAssertEqual(t.coverer, 4, "the short-stop covers second")
         XCTAssertEqual(t.out, race.ends[1] == 0)
-        // The ball: the pitch until the pop-up, in the hand at the catcher's spot at the release, at the bag as it
-        // arrives, held there.
+        // The ball: the pitch until the pop-up, in the catcher's hands (where it is drawn, `stealHand`) a while
+        // before the release, at the bag as it arrives, held there.
         XCTAssertNil(B.stealBall(t, at: t.popUp - 0.01))
         let popped = try XCTUnwrap(B.stealBall(t, at: t.popUp))
         XCTAssertEqual(popped.mitt, 1, accuracy: 1e-9)
+        let held = try XCTUnwrap(B.stealBall(t, at: t.release - 0.2))
+        XCTAssertEqual(held.mitt, 0, accuracy: 1e-9, "in the hands well before the throw")
         let hand = try XCTUnwrap(B.stealBall(t, at: t.release))
         XCTAssertEqual(hand.mitt, 0, accuracy: 1e-9)
-        XCTAssertEqual((hand.position - B.fielderHomes[1]).length, 0, accuracy: 1e-6)
-        XCTAssertEqual(hand.height, B.throwHeight, accuracy: 1e-6)
+        XCTAssertEqual((hand.position - B.stealHand.position).length, 0, accuracy: 1e-6)
+        XCTAssertEqual(hand.height, B.stealHand.height, accuracy: 1e-6)
         let mid = try XCTUnwrap(B.stealBall(t, at: (t.release + t.arrive) / 2))
-        XCTAssertGreaterThan(mid.height, B.throwHeight, "an arc")
-        XCTAssertGreaterThan(mid.position.y, B.fielderHomes[1].y)
+        XCTAssertGreaterThan(mid.height, B.stealHand.height, "an arc")
+        XCTAssertGreaterThan(mid.position.y, B.stealHand.position.y)
         let there = try XCTUnwrap(B.stealBall(t, at: t.arrive))
         XCTAssertEqual((there.position - B.basePosition(2)).length, 0, accuracy: 1e-6)
         XCTAssertEqual((try XCTUnwrap(B.stealBall(t, at: t.arrive + 1)).position - B.basePosition(2)).length, 0,
@@ -633,6 +638,149 @@ final class BaseballStealingTests: XCTestCase {
         out.ends = [-1, 0, -1, -1]
         out.outAt = reach - 0.3
         XCTAssertEqual(B.stealSlide(out, base: 1, at: reach), 0, "tagged standing")
+    }
+
+    /// The throw is drawn from where the catcher is drawn, at every size of the people: the popped-up catcher
+    /// stands at its crouch spot (`SpoonBallFraming.catcherSpot`, nearer the plate than the rules' spot when the
+    /// people are small), the ball comes out of the mitt into its hands (within `BallWatch.holdDistance` of the
+    /// glove, whichever side it wears it) and is held there a while, and it leaves them on the throw, so the
+    /// catcher's arm comes through (`BallWatch` sees a throw) right as the ball goes, and not before.
+    func testTheCatchersThrowStartsInItsHands() throws {
+        let pitch = B.PitchRecord(number: 1, kind: .simmer, x: 0, y: 3, aimX: 0, aimY: 0)
+        defer { SpoonBallProportions.trying = nil }
+        for scale: Float in [1, 0.7, 0.4] {
+            SpoonBallProportions.trying = scale
+            for runners in [1 << 1, 1 << 2, 1 << 3] {
+                for release in [B.stealThrowRelease - B.stealThrowSpread, B.stealThrowRelease,
+                                B.stealThrowRelease + B.stealThrowSpread] {
+                    var steal = B.Steal(pitch: 1, runners: runners, time: 0)
+                    steal.release = release
+                    let t = try XCTUnwrap(B.stealThrow(steal, pitch: pitch))
+                    // The popped-up catcher as the scene places it: its spot (`catcherDrawn` at home), its crouch's
+                    // size, facing the pitcher.
+                    let home = SpoonBallFraming.world(B.fielderHomes[1], height: SpoonBallFraming.boardTop)
+                    let feet = SpoonBallFigure.catcherDrawn(home, away: 0)
+                    XCTAssertEqual(simd_distance(feet, SpoonBallFraming.catcherSpot), 0, accuracy: 1e-4)
+                    let place = SpoonBallFigure.Placement(feet: feet, yaw: SpoonBallFigure.catcherYaw,
+                                                          scale: SpoonBallFigure.catcherScale(away: 0))
+                    /// The drawn ball (as `BaseballWorld3D` draws a ball in play), and how far from the glove.
+                    func ball(at time: Double) -> SIMD3<Float>? {
+                        guard let b = B.stealBall(t, at: time) else { return nil }
+                        let w = SpoonBallFraming.world(SpoonBallFraming.drawnSpot(b.position), height: 0)
+                        return SIMD3(w.x, SpoonBallFraming.boardTop + SpoonBallFraming.ballRadius
+                                     + SpoonBallFraming.drawnHeight(b.height), w.z)
+                    }
+                    for side in [SpoonBallFigure.Side.left, .right] {
+                        let glove = place.world(SpoonBallFigure.gloveTarget(ball: .zero, weight: 0, side: side))
+                        let inHand = try XCTUnwrap(ball(at: t.release))
+                        XCTAssertLessThan(simd_distance(inHand, glove), SpoonBallFigure.BallWatch.holdDistance * 0.5,
+                                          "scale \(scale): the ball is in the catcher's hands")
+                        // The catcher's arm, frame by frame: no throw while it holds the ball, a throw as it goes.
+                        var watch = SpoonBallFigure.BallWatch()
+                        var time = t.popUp
+                        var thrownAt: Double?
+                        let frame = 1.0 / 60
+                        while time < t.arrive {
+                            let distance = ball(at: time).map { simd_distance($0, glove) }
+                            if watch.update(distance: distance, delta: Float(frame)) != nil, thrownAt == nil {
+                                thrownAt = time
+                            }
+                            time += frame
+                        }
+                        let fired = try XCTUnwrap(thrownAt, "scale \(scale), to \(t.base): the arm comes through")
+                        XCTAssertGreaterThanOrEqual(fired, t.release - 1e-9, "not before the ball goes")
+                        XCTAssertLessThan(fired, t.release + 0.2, "as it goes")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The fielder covering a steal never jumps: on its way to the bag while the pitch is on its way; walking back
+    /// from wherever it got to when nothing is thrown (ball four forcing everyone, or strike three for the third
+    /// out); and when the ball is hit it carries on from where it was and eases onto the play. On a steal of home
+    /// the catcher doesn't leave: it takes the pitch in the crouch (so the pitch goes into the big mitt) and only
+    /// then pops up.
+    func testTheCoverNeverJumps() throws {
+        let pitch = B.PitchRecord(number: 1, kind: .simmer, x: 0, y: 3, aimX: 0, aimY: 0)
+        var steal = B.Steal(pitch: 1, runners: 1 << 1, time: 0.3)
+        let planned = try XCTUnwrap(B.stealThrow(steal, pitch: pitch))
+        // No throw (settled with nobody thrown at): back from where it was, no jump.
+        steal.ends = [-1, 2, -1, -1]
+        steal.outAt = nil
+        XCTAssertNil(B.stealThrow(steal, pitch: pitch))
+        var last = try XCTUnwrap(B.stealCoverSpot(4, steal: steal, pitch: pitch, at: 0))
+        var time = 0.0
+        while time < planned.caught + 3 {
+            time += 1.0 / 60
+            let p = try XCTUnwrap(B.stealCoverSpot(4, steal: steal, pitch: pitch, at: time))
+            XCTAssertLessThan((p - last).length, 0.5, "at \(time)")
+            last = p
+        }
+        XCTAssertEqual((last - B.fielderHomes[4]).length, 0, accuracy: 1e-9, "back on its spot")
+        XCTAssertGreaterThan((try XCTUnwrap(B.stealCoverSpot(4, steal: steal, pitch: pitch, at: planned.caught))
+                              - B.fielderHomes[4]).length, 1, "it had set off")
+        XCTAssertNil(B.stealCoverSpot(3, steal: steal, pitch: pitch, at: 2), "nobody else moves")
+        // Hit while it runs over: on from where it was, onto the play over `stealCoverCarry`.
+        let going = B.Steal(pitch: 1, runners: 1 << 1, time: 0.3)
+        let swing = pitch.plateTime
+        let there = try XCTUnwrap(B.stealFielderSpot(4, steal: going, throw: planned, at: swing))
+        let carry = try XCTUnwrap(B.stealCoverOffset(4, steal: going, pitch: pitch, swingTime: swing, playTime: 0))
+        XCTAssertEqual((B.fielderHomes[4] + carry - there).length, 0, accuracy: 1e-9, "where it was")
+        var previous = carry
+        var t = 0.0
+        while t < B.stealCoverCarry {
+            t += 1.0 / 60
+            let now = B.stealCoverOffset(4, steal: going, pitch: pitch, swingTime: swing, playTime: t) ?? Vec2(0, 0)
+            XCTAssertLessThan((now - previous).length, 0.5)
+            previous = now
+        }
+        XCTAssertNil(B.stealCoverOffset(4, steal: going, pitch: pitch, swingTime: swing, playTime: B.stealCoverCarry))
+        XCTAssertNil(B.stealCoverOffset(3, steal: going, pitch: pitch, swingTime: swing, playTime: 0))
+        // A steal of home: the catcher covers, and stays crouched behind the plate for the pitch.
+        let home = B.Steal(pitch: 1, runners: 1 << 3, time: 0.3)
+        let tag = try XCTUnwrap(B.stealThrow(home, pitch: pitch))
+        XCTAssertEqual(tag.coverer, 1)
+        for at in stride(from: 0.0, through: tag.arrive + 1, by: 0.05) {
+            XCTAssertNil(B.stealCoverSpot(1, steal: home, pitch: pitch, at: at), "the catcher stays at \(at)")
+        }
+        XCTAssertFalse(B.stealCatcherUp(tag, at: tag.caught), "crouched, the mitt out, as the pitch arrives")
+        XCTAssertNil(B.stealBall(tag, at: tag.caught), "the pitch goes into the mitt")
+        XCTAssertEqual(tag.arrive - tag.release, B.stealHomeTag, accuracy: 0.002, "then the tag")
+    }
+
+    /// The fielder covering a steal on the phones once the ball is hit: the host has cleared the steal, but every
+    /// phone kept it for that pitch, so the cover is drawn on from where it was (`stealCoverOffset`).
+    func testThePhonesCarryTheCoverIntoThePlay() throws {
+        var rng = GameRNG(seed: 77)
+        for seed in 1...600 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: true, running: true, stealing: true,
+                                             flight: true))
+            sim.state.bases = 0b001
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: 0, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            let phone = BaseballClient(me: sim.players[0].id)
+            phone.receive(sim.publicView(), at: 0)
+            try steal(&sim, runners: 1 << 1, at: 0.1)
+            let going = try XCTUnwrap(sim.state.steal)
+            while B.phaseElapsed(sim.state) < p.plateTime + 0.02 { try sim.tick(B.dt) }
+            phone.receive(sim.publicView(), at: B.phaseElapsed(sim.state))
+            let swing = B.Swing(pitch: p.number, time: p.plateTime + Double.random(in: -0.05...0.05, using: &rng),
+                                height: p.y + Double.random(in: -0.2...0.2, using: &rng),
+                                power: Double.random(in: 0.3...1, using: &rng))
+            try sim.send(.swing(swing), as: try XCTUnwrap(sim.state.batter))
+            guard sim.state.phase == .play, sim.state.run?.steal != nil else { continue }
+            XCTAssertNil(sim.publicView().steal, "the host has cleared it")
+            phone.receive(sim.publicView(), at: 5)
+            let thrown = try XCTUnwrap(B.stealThrow(going, pitch: p))
+            let there = try XCTUnwrap(B.stealFielderSpot(thrown.coverer, steal: going, throw: thrown, at: swing.time))
+            let carry = try XCTUnwrap(phone.stealCoverOffset(thrown.coverer, at: 5))
+            XCTAssertEqual((B.fielderHomes[thrown.coverer] + carry - there).length, 0, accuracy: 1e-6)
+            XCTAssertNil(phone.stealCoverOffset(thrown.coverer, at: 5 + B.stealCoverCarry + 0.1))
+            return
+        }
+        XCTFail("no ball in play found")
     }
 
     // MARK: Computers
