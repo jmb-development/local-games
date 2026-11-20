@@ -25,11 +25,17 @@ final class DroppedPhoneAcrossGamesTests: XCTestCase {
             paths[id] = try await runDropScenario(game)
         }
         // Every game ran the whole scenario. Chess (two phones) and Who Said It (needs three) end when the host
-        // keeps playing without the dropped phone; the rest play 600 more ticks.
+        // keeps playing without the dropped phone; a game whose own rules end it then (Spoon Ball, when the phone
+        // that left was a whole team) does too; the rest play 600 more ticks.
         for id in Self.launchGames {
-            let expected: Path = ["chess", "who-said-it"].contains(id) ? .endedWhenKeptPlaying : .played600Ticks
-            XCTAssertEqual(paths[id], expected, id)
+            if ["chess", "who-said-it"].contains(id) {
+                XCTAssertEqual(paths[id], .endedWhenKeptPlaying, id)
+            } else {
+                XCTAssertTrue([.endedWhenKeptPlaying, .played600Ticks].contains(paths[id]), "\(id): \(String(describing: paths[id]))")
+            }
         }
+        let played = Self.launchGames.filter { paths[$0] == .played600Ticks }
+        XCTAssertGreaterThanOrEqual(played.count, 6, "most games play on: \(played)")
     }
 
     // MARK: - The scenario
@@ -115,7 +121,10 @@ final class DroppedPhoneAcrossGamesTests: XCTestCase {
         net.disconnect(net[1])
         XCTAssertEqual(host.awayPlayers, [people[1].id], "\(id)")
         let outcome = try XCTUnwrap(host.continueWithoutAwayOutcome, id)
-        XCTAssertEqual(outcome.endsGame, phones - 1 < max(game.info.minPlayers, 2), "\(id)")
+        // Chess (two phones) is left with one player; Who Said It? ends itself below three. Others decide by their
+        // own rules (Spoon Ball ends when a whole team has gone).
+        if ["chess", "who-said-it"].contains(id) { XCTAssertTrue(outcome.endsGame, "\(id)") }
+        XCTAssertEqual(outcome.endsGame, outcome.result != nil, "\(id)")
         host.continueWithoutAwayPlayers()
         await net.settle()
         XCTAssertTrue(host.awayPlayers.isEmpty, "\(id)")
@@ -123,8 +132,8 @@ final class DroppedPhoneAcrossGamesTests: XCTestCase {
         if outcome.endsGame {
             XCTAssertEqual(host.phase.kind, .gameOver, "\(id): too few left, so it ended")
             if case let .gameOver(_, result) = host.phase {
-                XCTAssertEqual(Set(result.winners), Set(outcome.winners), "\(id): the players still in win")
-                XCTAssertFalse(result.winners.contains(people[1].id), "\(id): not the one who left")
+                XCTAssertEqual(result, outcome.result, "\(id): exactly the ending the confirmation showed")
+                XCTAssertEqual(Set(result.winners), Set(outcome.winners), "\(id)")
             }
             let told = await waitFor { stayed.allSatisfy { $0.phase.kind == .gameOver } }
             XCTAssertTrue(told, "\(id): the others see it end")

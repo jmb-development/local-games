@@ -292,31 +292,54 @@ final class SeatHoldTests: XCTestCase {
         t.host.leave()
     }
 
-    func testContinueOutcomeFollowsTheGamesMinimum() async {
+    /// Keep playing does what the hold running out does (`playerLeftMatch`): the game's own ending when it has
+    /// one, else the host ends a game left with too few to play at all, else play goes on.
+    func testContinueOutcomeMatchesWhatTheHoldRunningOutWouldDo() async {
         let a = PlayerID("a"), b = PlayerID("b"), c = PlayerID("c")
-        XCTAssertEqual(ContinueWithoutAwayOutcome(remaining: [a], minPlayers: 2),
-                       ContinueWithoutAwayOutcome(remaining: [a], minPlayers: 2))
-        XCTAssertTrue(ContinueWithoutAwayOutcome(remaining: [a], minPlayers: 2).endsGame)
-        XCTAssertEqual(ContinueWithoutAwayOutcome(remaining: [a], minPlayers: 2).winners, [a])
-        XCTAssertFalse(ContinueWithoutAwayOutcome(remaining: [a, b], minPlayers: 2).endsGame)
-        XCTAssertTrue(ContinueWithoutAwayOutcome(remaining: [a, b], minPlayers: 3).endsGame, "below the minimum")
-        XCTAssertEqual(ContinueWithoutAwayOutcome(remaining: [a, b], minPlayers: 3).winners, [a, b])
-        XCTAssertFalse(ContinueWithoutAwayOutcome(remaining: [a, b, c], minPlayers: 3).endsGame)
-        XCTAssertFalse(ContinueWithoutAwayOutcome(remaining: [a], minPlayers: 1).endsGame, "solo-able games go on")
-        XCTAssertTrue(ContinueWithoutAwayOutcome(remaining: [], minPlayers: 1).endsGame)
+        func outcome(_ remaining: [PlayerID], min: Int, game: GameResult? = nil) -> ContinueWithoutAwayOutcome {
+            ContinueWithoutAwayOutcome(seats: [a, b, c], remaining: remaining, minPlayers: min, gameResult: game)
+        }
+        XCTAssertTrue(outcome([a], min: 2).endsGame)
+        XCTAssertEqual(outcome([a], min: 2).winners, [a])
+        XCTAssertEqual(outcome([a], min: 2).result?.headline, "Everyone else left")
+        XCTAssertEqual(outcome([a], min: 2).result?.standings.map(\.rank), [1, 2, 2])
+        XCTAssertFalse(outcome([a, b], min: 2).endsGame)
+        XCTAssertFalse(outcome([a, b], min: 3).endsGame, "below the game's minimum it is the game's call, as on a hold")
+        XCTAssertNil(outcome([a, b], min: 3).result)
+        XCTAssertFalse(outcome([a], min: 1).endsGame, "solo-able games go on")
+        XCTAssertTrue(outcome([], min: 1).endsGame)
+
+        let own = GameResult(standings: [PlayerStanding(playerID: a, rank: 1), PlayerStanding(playerID: b, rank: 1),
+                                         PlayerStanding(playerID: c, rank: 1)], headline: "It's a tie!")
+        XCTAssertEqual(outcome([a, b], min: 3, game: own).result, own, "the game's own ending, headline and all")
+        XCTAssertEqual(outcome([a, b], min: 3, game: own).winners, [a, b, c])
     }
 
-    func testKeepPlayingInAThreeMinimumGameLeftWithTwoEndsIt() async throws {
-        let t = LocalPlayTable(clients: 2, lag: .off, games: allTestGames + [AnyGame(TrioTally.self)])
+    /// A game that plays on below its own minimum when someone leaves (as it would when the hold runs out) plays
+    /// on when the host keeps playing without them; one that ends itself ends with exactly its own result.
+    func testKeepPlayingFollowsTheGamesOwnEnding() async throws {
+        let games = allTestGames + [AnyGame(TrioTally.self), AnyGame(TrioQuit.self)]
+        let t = LocalPlayTable(clients: 2, lag: .off, games: games)
         let started = await t.start("trio-tally")
         XCTAssertTrue(started)
         t.drop(client: 0)
-        let outcome = try XCTUnwrap(t.host.continueWithoutAwayOutcome)
-        XCTAssertTrue(outcome.endsGame)
-        XCTAssertEqual(Set(outcome.winners), [t.players[0].id, t.players[2].id])
+        let goesOn = try XCTUnwrap(t.host.continueWithoutAwayOutcome)
+        XCTAssertFalse(goesOn.endsGame, "Trio Tally doesn't end itself, and two can still play")
         t.host.continueWithoutAwayPlayers()
-        XCTAssertEqual(t.host.phase.kind, .gameOver, "the session ends it even though the game itself wouldn't")
+        XCTAssertEqual(t.host.phase.kind, .playing)
         t.host.leave()
+
+        let q = LocalPlayTable(clients: 2, lag: .off, games: games)
+        let quitStarted = await q.start("trio-quit")
+        XCTAssertTrue(quitStarted)
+        q.drop(client: 0)
+        let ends = try XCTUnwrap(q.host.continueWithoutAwayOutcome)
+        XCTAssertTrue(ends.endsGame)
+        XCTAssertEqual(ends.result?.headline, "Trio Quit: someone left")
+        q.host.continueWithoutAwayPlayers()
+        guard case let .gameOver(_, result) = q.host.phase else { return XCTFail("ended") }
+        XCTAssertEqual(result, ends.result, "exactly what the confirmation showed")
+        q.host.leave()
     }
 
     func testPauseFlagSurvivesTheWireAndOlderLobbiesDecode() async throws {
@@ -326,6 +349,36 @@ final class SeatHoldTests: XCTestCase {
         XCTAssertTrue(try GameCoding.decode(LobbyState.self, from: data).isMatchPaused)
         let old = Data(#"{"sessionName":"T","hostID":"h","players":[],"maxPlayers":8,"isGameInProgress":true}"#.utf8)
         XCTAssertFalse(try GameCoding.decode(LobbyState.self, from: old).isMatchPaused)
+    }
+}
+
+/// `TallyGame` that needs three players and ends on its own, with its own headline, when one leaves.
+enum TrioQuit: GameDefinition {
+    struct State: Codable, Sendable {
+        var tally: TallyGame.State
+        var leaver: PlayerID?
+    }
+    typealias Action = TallyGame.Action
+    typealias PublicView = TallyGame.PublicView
+    typealias PrivateView = TallyGame.PrivateView
+
+    static let info = GameInfo(id: "trio-quit", title: "Trio Quit", tagline: "Three or nothing", rules: "Bump.",
+                               symbol: "star.fill", categories: [.party], minPlayers: 3, maxPlayers: 4)
+    static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
+        State(tally: TallyGame.initialState(players: players, seed: seed))
+    }
+    static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect] {
+        if case let .playerLeft(p) = input, state.leaver == nil { state.leaver = p }
+        return try TallyGame.reduce(&state.tally, input)
+    }
+    static func publicView(_ state: State) -> PublicView { TallyGame.publicView(state.tally) }
+    static func privateView(_ state: State, for player: PlayerID) -> PrivateView {
+        TallyGame.privateView(state.tally, for: player)
+    }
+    static func result(_ state: State) -> GameResult? {
+        guard let leaver = state.leaver else { return nil }
+        let standings = state.tally.players.map { PlayerStanding(playerID: $0, rank: $0 == leaver ? 2 : 1) }
+        return GameResult(standings: standings, headline: "Trio Quit: someone left")
     }
 }
 
@@ -356,6 +409,10 @@ import SwiftUI
 extension TrioTally: GameUI {
     @MainActor static func makeView(_ context: GameViewContext<TrioTally>) -> some View { Text("Trio Tally") }
 }
+extension TrioQuit: GameUI {
+    @MainActor static func makeView(_ context: GameViewContext<TrioQuit>) -> some View { Text("Trio Quit") }
+}
 #else
 extension TrioTally: GameUI {}
+extension TrioQuit: GameUI {}
 #endif

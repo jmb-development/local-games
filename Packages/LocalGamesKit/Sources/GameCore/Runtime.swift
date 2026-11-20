@@ -22,6 +22,9 @@ public protocol HostGameRuntime: AnyObject {
     func stateData() throws -> Data
     /// Effects the game wants run immediately after creation (see `GameDefinition.initialEffects`).
     func initialEffects() -> [GameEffect]
+    /// The result the game would reach if `players` left now, one after another, or nil if it would go on. Works
+    /// on a copy; the match itself is untouched. (What "Keep playing without them" would do, said before it.)
+    func resultIfPlayersLeave(_ players: [PlayerID]) -> GameResult?
 }
 
 /// Client-side game instance.
@@ -85,6 +88,15 @@ public final class HostRuntime<G: GameDefinition>: HostGameRuntime {
     public var result: GameResult? { G.result(state) }
     public func stateData() throws -> Data { try GameCoding.encode(state) }
     public func initialEffects() -> [GameEffect] { G.initialEffects(state) }
+
+    public func resultIfPlayersLeave(_ players: [PlayerID]) -> GameResult? {
+        var copy = state
+        for p in players {
+            _ = try? G.reduce(&copy, .playerLeft(p))
+            if let result = G.result(copy) { return result }
+        }
+        return nil
+    }
 }
 
 /// The client runtime *is* the observable context handed to the game's SwiftUI view. Views read `publicView`,

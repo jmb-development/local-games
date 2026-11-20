@@ -331,19 +331,20 @@ extension HostSession {
         let away = awayPlayers.intersection(m.active)
         guard !away.isEmpty else { return nil }
         let remaining = m.players.map(\.id).filter { m.active.contains($0) && !away.contains($0) }
-        return ContinueWithoutAwayOutcome(remaining: remaining, minPlayers: m.game.info.minPlayers)
+        // What the game itself does on hearing them leave, in the order `continueWithoutAwayPlayers` tells it.
+        let leaving = away.sorted { $0.rawValue < $1.rawValue }
+        return ContinueWithoutAwayOutcome(seats: m.players.map(\.id), remaining: remaining,
+                                          minPlayers: m.game.info.minPlayers,
+                                          gameResult: m.runtime.resultIfPlayersLeave(leaving))
     }
 
-    /// "End the game" (the host kept playing without the away players, and too few would be left): ends the match
-    /// now with exactly the result `continueWithoutAwayOutcome` promised, the players still in it sharing the win.
-    /// Runs before the game hears `.playerLeft`, so a game's own ending for too few players (Who Said It ranks
-    /// everyone by points, the leaver too) can't contradict what the host was told. Returns true if it ended it.
+    /// "End the game" (the host kept playing without the away players, and the match ends): ends it now with
+    /// exactly the result `continueWithoutAwayOutcome` showed, which is the game's own ending when it has one.
+    /// Returns true if it ended it.
     @discardableResult
     func finishBeforeContinuingIfTooFew() -> Bool {
-        guard let m = match, let outcome = continueWithoutAwayOutcome, outcome.endsGame else { return false }
-        let winners = Set(outcome.winners)
-        let standings = m.players.map { PlayerStanding(playerID: $0.id, rank: winners.contains($0.id) ? 1 : 2) }
-        finish(m, result: GameResult(standings: standings, headline: "Everyone else left"))
+        guard let m = match, let result = continueWithoutAwayOutcome?.result else { return false }
+        finish(m, result: result)
         return true
     }
 
@@ -354,10 +355,10 @@ extension HostSession {
         apply(.playerLeft(pid), source: .system)
         guard match === m, !m.isFinished else { return }
         // Nobody left to play with: end it rather than leave the host stuck.
-        let needed = m.game.info.minPlayers > 1 ? 2 : 1
-        if m.active.count < needed {
-            let standings = m.players.map { PlayerStanding(playerID: $0.id, rank: m.active.contains($0.id) ? 1 : 2) }
-            finish(m, result: GameResult(standings: standings, headline: "Everyone else left"))
+        if m.active.count < ContinueWithoutAwayOutcome.fewestToPlayOn(minPlayers: m.game.info.minPlayers) {
+            let remaining = m.players.map(\.id).filter { m.active.contains($0) }
+            finish(m, result: ContinueWithoutAwayOutcome.everyoneElseLeft(seats: m.players.map(\.id),
+                                                                         remaining: remaining))
         }
     }
 
