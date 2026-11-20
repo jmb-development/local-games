@@ -78,6 +78,9 @@ public.h.ch.h:num
 public.h.ch.lo:num
 public.h.ch.lx:num
 public.h.ch.ly:num
+public.h.ch.mt:num
+public.h.ch.mx:num
+public.h.ch.my:num
 public.h.ch.t:num
 public.h.ch.w:num
 public.h.ch.x:num

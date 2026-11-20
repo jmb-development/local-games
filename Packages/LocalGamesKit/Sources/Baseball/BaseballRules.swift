@@ -346,9 +346,17 @@ extension Baseball {
         /// `layout` its moment. nil for every other try, and for a lay-out made the old way (toward the ball).
         public var layoutX: Double?
         public var layoutY: Double?
+        /// A steered fielder's try that got a glove on the ball and didn't hold it (`Baseball.misplay`, set by the
+        /// host with the try): where the ball met the glove (`misplayX`, `misplayY`) and how firm the touch was
+        /// (`misplayTouch`, 0 a brush to 1 all but held), so the host's pick-up and every phone's drawn ball come
+        /// off the glove the same way (`Baseball.misplayFlight`). nil for every other try.
+        public var misplayX: Double?
+        public var misplayY: Double?
+        public var misplayTouch: Double?
         enum CodingKeys: String, CodingKey {
             case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
             case difficulty = "df", flight = "bl", foul = "fo", layoutX = "lx", layoutY = "ly"
+            case misplayX = "mx", misplayY = "my", misplayTouch = "mt"
         }
 
         public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,
@@ -369,6 +377,12 @@ extension Baseball {
 
         /// The sizes this chance is judged by (`difficulty`'s).
         public var tuning: SpoonBallDifficulty.Tuning { (difficulty ?? .easy).tuning }
+
+        /// The steered fielder's misplay on this chance (`misplayX`, `misplayY`, `misplayTouch`; nil: none).
+        public var steeredMisplay: Misplay? {
+            guard let misplayX, let misplayY, let misplayTouch else { return nil }
+            return Misplay(fielder: fielder, time: time, spot: Vec2(misplayX, misplayY), touch: misplayTouch)
+        }
 
         /// The way a stick dive went (`layoutX`, `layoutY`; nil: none).
         public var layoutToward: Vec2? {

@@ -716,6 +716,7 @@ public enum Baseball: GameDefinition {
                 return resolveTake(&state, pitch: pitch)
             case let .field(attempt):
                 let chance = try validateCatch(state, attempt, from: player)
+                noteSteeredMisplay(&state, attempt, chance: chance, by: player)
                 if let toward = attempt.diveToward, !isTargetRoute(state.route) {
                     // A dive on the stick: from its moment the fielder flies out that way (every phone draws it
                     // from here); it takes the ball if it was in time and it covers the ball (`diveCatches`).
@@ -1118,6 +1119,28 @@ public enum Baseball: GameDefinition {
         }
         if fielded { effects.append(.haptic(.medium, players: state.teams[1 - state.half])) }
         return effects
+    }
+
+    /// A steered fielder's try that got a glove on the ball and didn't hold it (`misplay`, real flight, steering on
+    /// and the try from the player running the fielder): where and how firmly go on the chance
+    /// (`FieldChance.misplayX`, `misplayY`, `misplayTouch`), so every phone draws the ball off the glove the way it
+    /// went, and the missed ending is played off that ball (`flightMissed`). With steering off a miss keeps the tap
+    /// model's ball, as before.
+    static func noteSteeredMisplay(_ state: inout State, _ attempt: CatchAttempt, chance: FieldChance,
+                                   by player: PlayerID) {
+        guard state.chaseOn, chance.flight != nil, chance.by == player else { return }
+        var plain = chance
+        plain.layout = nil
+        plain.layoutX = nil
+        plain.layoutY = nil
+        guard let m = misplay(attempt, chance: plain, route: state.route) else { return }
+        state.chance?.misplayX = round(m.spot.x, 2)
+        state.chance?.misplayY = round(m.spot.y, 2)
+        state.chance?.misplayTouch = round(m.touch, 3)
+        guard let missed = state.ifMissed, let marked = state.chance, chance.foul != true else { return }
+        // The bases at the pitch, as the missed ending had them (a runner's end is -1 only on an empty base).
+        let bases = (1...3).reduce(0) { missed.runners[$1] >= 0 ? $0 | 1 << ($1 - 1) : $0 }
+        state.ifMissed = flightMissed(marked, from: missed, bases: bases, rng: &state.rng)
     }
 
     /// A foul pop-up that wasn't caught: a foul ball (a strike, never the third), on the play's own clock, which

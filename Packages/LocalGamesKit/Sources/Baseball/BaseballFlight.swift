@@ -683,6 +683,34 @@ extension Baseball {
         return airKind == .lineOut && point.length > tagUpDepth ? .flyOut : airKind
     }
 
+    /// The record of a missed try at `chance` (real flight) after `base` (the batted ball's record, with `bases` the
+    /// bases full at the pitch): the ball glances off the glove or body (`misplayFlight`, a steered fielder's own
+    /// misplay when the chance carries one), and the first to get to it (that fielder once they have recovered,
+    /// the others from where they stood, who start as the try is made) fields it for a hit.
+    static func flightMissed(_ chance: FieldChance, from base: HitRecord, bases: Int, rng: inout GameRNG) -> HitRecord {
+        let recover = chance.time + (chance.dive ? diveRecover : missRecover)
+        let starts = fielderHomes.enumerated().map {
+            $0.offset == chance.fielder ? FieldStart(fielder: $0.offset, from: chance.point, at: recover)
+                : FieldStart(fielder: $0.offset, from: $0.element, at: chance.time)
+        }
+        let loose = misplayFlight(chance) ?? chance.flight.map { ballFlight($0) }
+        guard let loose else { return base }
+        // A fair ball once a fielder has touched it: in play wherever it goes, foul ground short of the bases too.
+        let pick = firstReach(loose, starts: starts, from: chance.time + 0.01, until: .infinity, ground: true,
+                              stillAfter: true, foulGround: true)
+            ?? Reach(fielder: chance.fielder, time: max(chance.time + 1, round(loose.end.time, 2)),
+                     point: loose.end.ground, height: 0)
+        let kind = hitKind(bases: flightBases(fieldTime: pick.time, at: pick.point))
+        var r = base
+        r.kind = kind
+        r.fielder = pick.fielder
+        r.fieldX = round(pick.point.x, 1)
+        r.fieldY = round(pick.point.y, 1)
+        r.fieldTime = round(pick.time, 2)
+        settle(&r, runners: advance(kind, onFirst: bases & 1 != 0, rng: &rng), bases: bases)
+        return r
+    }
+
     /// The play real flight makes of `ball` (a `flightBattedBall`, fair): the record if nobody touches anything
     /// but the fielders' legs (`auto`), and, when it hangs on the fielding side's tap, the chance and how it ends
     /// either way (as `fieldingChance` gives them for the rules table).
@@ -726,20 +754,7 @@ extension Baseball {
         /// to get to it (that fielder once they have recovered, the others from where they stood, who start as the
         /// try is made) fields it for a hit.
         func missed(_ chance: FieldChance, from base: HitRecord) -> HitRecord {
-            let recover = chance.time + (chance.dive ? diveRecover : missRecover)
-            let starts = fielderHomes.enumerated().map {
-                $0.offset == chance.fielder ? FieldStart(fielder: $0.offset, from: chance.point, at: recover)
-                    : FieldStart(fielder: $0.offset, from: $0.element, at: chance.time)
-            }
-            let loose = misplayFlight(chance) ?? flight
-            // A fair ball once a fielder has touched it: in play wherever it goes, foul ground short of the bases too.
-            let pick = firstReach(loose, starts: starts, from: chance.time + 0.01, until: .infinity, ground: true,
-                                  stillAfter: true, foulGround: true)
-                ?? Reach(fielder: chance.fielder, time: max(chance.time + 1, round(loose.end.time, 2)),
-                         point: loose.end.ground, height: 0)
-            let kind = hitKind(bases: flightBases(fieldTime: pick.time, at: pick.point))
-            return finish(base, kind, fielder: pick.fielder, at: pick.point, time: pick.time,
-                          runners: advance(kind, onFirst: onFirst, rng: &rng))
+            flightMissed(chance, from: base, bases: bases, rng: &rng)
         }
 
         if flight.homeRun {

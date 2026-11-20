@@ -14,7 +14,7 @@ import RealtimeKit
 ///
 /// It is one function, `misplay`, of the ball's velocity at the contact, where it struck (the point and the side of
 /// the glove or body), what it struck (`MisplayContact`) and which way the fielder faced, so whatever decides that a
-/// try failed (a tap out of time today, a steered fielder's glove tomorrow) gets the same ball. Real flight's rules
+/// try failed (a tap out of time, or a steered fielder's bobble on the stick) gets the same ball. Real flight's rules
 /// follow that ball (`flightPlay`'s missed try): whoever gets to it first, while it is low enough to glove, picks it
 /// up, and the batter's bases come from when and where.
 ///
@@ -131,17 +131,25 @@ extension Baseball {
         chance.dive ? .dive : chance.hang > 0 ? .glove : .body
     }
 
-    /// The ball off the glove after a missed try at `chance` (real flight; nil for the rules table's chance): from
-    /// the glove spot at the ball's height there, at the flight's velocity then, the fielder squared up to it.
+    /// The ball off the glove after a missed try at `chance` (real flight; nil for the rules table's chance): a
+    /// steered fielder's own misplay when the host put one on the chance (`FieldChance.steeredMisplay`), otherwise
+    /// the tap model's, from the glove spot at the ball's height there, at the flight's velocity then, the fielder
+    /// squared up to it, with a touch of 0.5.
     public static func misplayFlight(_ chance: FieldChance) -> BallFlight? {
-        misplayFlight(chance, glove: nil, time: chance.time, touch: 0.5)
+        if let m = chance.steeredMisplay { return misplayFlight(chance, misplay: m) }
+        return misplayFlight(chance, glove: nil, time: chance.time, touch: 0.5)
     }
 
-    /// The ball off the glove after a try at `chance` that got a glove on it at `glove` (field units, where the
-    /// fielder's glove was) at `time` (play clock) with `touch` (0 a brush ... 1 all but held): the steered
-    /// fielder's misplay (`Baseball.Misplay`'s `spot`, `time` and `touch`). The ball strikes the glove where it
-    /// passes it: the side of the glove is how far the ball went by the glove spot, across the fielder's front,
-    /// over their reach. `glove` nil: the plain tap model's (`misplayFlight(_:)`), the side from `misplaySide`.
+    /// The ball off a steered fielder's glove (`Baseball.misplay`'s `Misplay` for the try on `chance`).
+    public static func misplayFlight(_ chance: FieldChance, misplay m: Misplay) -> BallFlight? {
+        misplayFlight(chance, glove: m.spot, time: m.time, touch: m.touch)
+    }
+
+    /// The ball off the glove after a try at `chance` that got a glove on it at `glove` (field units: where the
+    /// ball met the glove, `Baseball.Misplay`'s `spot`) at `time` (play clock, `Misplay.time`) with `touch` (0 a
+    /// brush ... 1 all but held): the steered fielder's misplay. The loose ball starts from that spot; which edge
+    /// of the glove it struck is the chance's own (`misplaySide`, as for a tap), turned more the firmer the touch.
+    /// `glove` nil: the tap model's (`misplayFlight(_:)`), from the chance's glove spot.
     public static func misplayFlight(_ chance: FieldChance, glove: Vec2?, time: Double,
                                      touch: Double) -> BallFlight? {
         guard let launch = chance.flight else { return nil }
@@ -154,19 +162,13 @@ extension Baseball {
             let at = glove == nil ? chance.time : time
             let v = flight.velocity(at: at)
             let q = flight.position(at: at)
-            // The ball where the chance has it at the chance's own moment (its glove spot), else where it is.
-            let ball = at == chance.time ? chance.point : Vec2(q.x, q.y)
+            // Where the ball met the glove: the steered try's spot, else the chance's glove spot (or, at another
+            // moment, wherever the ball is then).
+            let ball = glove ?? (at == chance.time ? chance.point : Vec2(q.x, q.y))
             let toward = Vec2(-v.x, -v.y)
             let facing = toward.length > 1 ? toward : ball.length > 1e-9 ? ball * -1 : Vec2(0, -1)
-            var side = misplaySide(chance)
-            if let glove {
-                let f = facing * (1 / facing.length)
-                let right = Vec2(f.y, -f.x)
-                let by = ball - glove
-                side = min(max((by.x * right.x + by.y * right.y) / fielderReach, -1), 1)
-            }
             return misplay(velocity: v, at: SIMD3(ball.x, ball.y, q.z), time: at, contact: misplayContact(chance),
-                           facing: facing, side: side, touch: touch, launch: launch)
+                           facing: facing, side: misplaySide(chance), touch: touch, launch: launch)
         }
     }
 
