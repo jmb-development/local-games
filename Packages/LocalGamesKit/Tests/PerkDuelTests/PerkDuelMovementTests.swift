@@ -213,15 +213,17 @@ final class PerkDuelMovementTests: XCTestCase {
 
     // MARK: Running
 
-    func testRunReachesOneFiftyQuicklyAndStopsShort() throws {
+    func testRunReachesOneSixtyFiveQuicklyAndStopsShort() throws {
+        // 165 u/s since the playtest retune (it was 150), still full speed in four steps.
+        XCTAssertEqual(T.runSpeed, 165)
         let world = flatRoom()
         var body = standing(world, x: 200)
         drive(&body, in: world, steps: 3) { _ in DuelInput(mx: 1) }
-        XCTAssertLessThan(body.vel.x, 150)
-        drive(&body, in: world, steps: 2) { _ in DuelInput(mx: 1) }
-        XCTAssertEqual(body.vel.x, 150, accuracy: 1e-9)       // full speed within 0.17 s
+        XCTAssertLessThan(body.vel.x, 165)
+        drive(&body, in: world, steps: 1) { _ in DuelInput(mx: 1) }
+        XCTAssertEqual(body.vel.x, 165, accuracy: 1e-9)       // full speed within 0.14 s
         drive(&body, in: world, steps: 20) { _ in DuelInput(mx: 1) }
-        XCTAssertEqual(body.vel.x, 150, accuracy: 1e-9)
+        XCTAssertEqual(body.vel.x, 165, accuracy: 1e-9)
         XCTAssertEqual(body.facing, 1)
         XCTAssertTrue(body.grounded)
         let from = body.pos.x
@@ -230,7 +232,7 @@ final class PerkDuelMovementTests: XCTestCase {
         XCTAssertLessThanOrEqual(body.pos.x - from, 8)
         XCTAssertGreaterThan(body.pos.x - from, 0)
         drive(&body, in: world, steps: 8) { _ in DuelInput(mx: -1) }
-        XCTAssertEqual(body.vel.x, -150, accuracy: 1e-9)
+        XCTAssertEqual(body.vel.x, -165, accuracy: 1e-9)
         XCTAssertEqual(body.facing, -1)
     }
 
@@ -460,8 +462,9 @@ final class PerkDuelMovementTests: XCTestCase {
         var body = standing(world, x: 380, y: 290)
         XCTAssertEqual(body.support, .box(try XCTUnwrap(map.boxKinds.firstIndex(of: .mug))))
         var crossed = false
-        for _ in 0..<24 {
-            _ = world.advance(riders: [Rider(seat: 0, pos: body.pos, support: body.support, drive: 150)], dt: dt)
+        // 21 steps: at 165 u/s (it was 150, and 24 steps) the jar's far end is 22 steps away.
+        for _ in 0..<21 {
+            _ = world.advance(riders: [Rider(seat: 0, pos: body.pos, support: body.support, drive: T.runSpeed)], dt: dt)
             _ = Movement.step(&body, input: DuelInput(mx: 1), params: MoveParams(), world: world, dt: dt)
             if body.support == .dynamic(1) { crossed = true }
             XCTAssertTrue(body.grounded)
@@ -647,13 +650,14 @@ final class PerkDuelMovementTests: XCTestCase {
 
     // MARK: The roll
 
-    func testARollCoversSeventySevenAndKeepsPartOfItsSpeed() throws {
+    func testARollCoversAHundredAndFourAndKeepsPartOfItsSpeed() throws {
+        // 520 u/s for 0.2 s since the playtest retune (it was 430 for 0.18 s, 77 u).
         let world = flatRoom()
         var body = standing(world, x: 300)
         let results = drive(&body, in: world, steps: 6) { _ in DuelInput(mx: 1, dodges: 1) }
         XCTAssertEqual(results.first(.rollStarted), 0)
         XCTAssertEqual(results.first(.rollEnded), 5)
-        XCTAssertEqual(body.pos.x - 300, 77, accuracy: 3)
+        XCTAssertEqual(body.pos.x - 300, 104, accuracy: 1e-6)
         XCTAssertEqual(body.pos.x - 300, T.rollSpeed * T.rollTime, accuracy: 1e-6)
         XCTAssertEqual(body.vel.x, T.rollSpeed * T.rollExitFactor, accuracy: 1e-9)
         XCTAssertFalse(body.isRolling)
@@ -878,6 +882,173 @@ final class PerkDuelMovementTests: XCTestCase {
             // The script really moved it about.
             XCTAssertGreaterThan(Set(a.map { Int($0.pos.x / 20) }).count, 5)
         }
+    }
+
+    // MARK: Air-aim hover
+
+    func testAimingOnTheWayDownHoversForAMoment() throws {
+        let world = room([.slab(0, 3000, 1200, 3060)], size: Vec2(1200, 3100))
+        func fall(_ input: DuelInput, steps: Int, params: MoveParams = MoveParams()) -> Body {
+            var body = Body(feet: Vec2(300, 100))
+            body.vel.y = 1      // just past the top of a jump
+            drive(&body, in: world, steps: steps, params: params) { _ in input }
+            return body
+        }
+        let plain = fall(DuelInput(), steps: 12)
+        let aiming = fall(DuelInput(aim: Vec2(1, 0), fire: true), steps: 12)
+        // Half gravity for 12 steps: about half as far and half as fast.
+        XCTAssertEqual(aiming.vel.y - 1, (plain.vel.y - 1) * T.airAimHoverGravity, accuracy: 1e-6)
+        XCTAssertEqual(aiming.feetY - 100, (plain.feetY - 100) * T.airAimHoverGravity, accuracy: 1)
+        XCTAssertEqual(aiming.hoverTime, 12 * dt, accuracy: 1e-9)
+        // The budget runs out at 0.45 s (14 steps), then gravity is full again.
+        var long = fall(DuelInput(aim: Vec2(1, 0), fire: true), steps: 14)
+        XCTAssertEqual(long.hoverTime, 14 * dt, accuracy: 1e-9)
+        let before = long.vel.y
+        drive(&long, in: world, steps: 1) { _ in DuelInput(aim: Vec2(1, 0), fire: true) }
+        XCTAssertEqual(long.vel.y - before, T.gravity * dt, accuracy: 1e-9)
+
+        // Not while rising, holding the stick down, gliding, frozen or in the countdown.
+        var rising = Body(feet: Vec2(300, 2000))
+        rising.vel.y = -300
+        drive(&rising, in: world, steps: 5) { _ in DuelInput(aim: Vec2(1, 0), fire: true) }
+        XCTAssertEqual(rising.hoverTime, 0)
+        XCTAssertEqual(fall(DuelInput(my: 1, aim: Vec2(1, 0), fire: true), steps: 10).hoverTime, 0, "fast fall")
+        var glide = MoveParams()
+        glide.glide = true
+        XCTAssertEqual(fall(DuelInput(jumpHeld: true, aim: Vec2(1, 0), fire: true), steps: 10, params: glide).hoverTime, 0)
+        var still = MoveParams()
+        still.canMove = false
+        XCTAssertEqual(fall(DuelInput(aim: Vec2(1, 0), fire: true), steps: 10, params: still).hoverTime, 0)
+        // Not while knocked back: a hit figure falls as hit.
+        var hit = Body(feet: Vec2(300, 100))
+        hit.vel.y = 1
+        hit.stun = 1
+        drive(&hit, in: world, steps: 10) { _ in DuelInput(aim: Vec2(1, 0), fire: true) }
+        XCTAssertEqual(hit.hoverTime, 0, "in hitstun")
+    }
+
+    func testTheHoverComesBackOnLandingAndRidesOnTheWire() throws {
+        let world = flatRoom()
+        var body = standing(world, x: 400)
+        var jump = 1
+        // Jump, aim on the way down, land: the budget is spent and then back.
+        drive(&body, in: world, steps: 12) { _ in DuelInput(jumpHeld: true, jumps: jump) }
+        drive(&body, in: world, steps: 6) { _ in DuelInput(jumps: jump, aim: Vec2(1, 0), fire: true) }
+        XCTAssertGreaterThan(body.hoverTime, 0)
+        let wire = PerkDuel.wire(body)
+        XCTAssertEqual(wire.count, 17)
+        XCTAssertEqual(try XCTUnwrap(PerkDuel.body(wire: wire)).hoverTime, body.hoverTime, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(PerkDuel.body(wire: Array(wire.prefix(16)))).hoverTime, 0, "an older list reads as none used")
+        let results = drive(&body, in: world, steps: 40) { _ in DuelInput(jumps: jump, aim: Vec2(1, 0), fire: true) }
+        XCTAssertNotNil(results.first(.landed))
+        XCTAssertEqual(body.hoverTime, 0)
+        jump = 2
+        drive(&body, in: world, steps: 1) { _ in DuelInput(jumpHeld: true, jumps: jump) }
+        XCTAssertFalse(body.grounded)
+    }
+
+    func testAHoveringJumpStaysUpLonger() throws {
+        // A full jump with the aim thumb down from the start lands later than a plain one, and peaks the same.
+        let world = flatRoom()
+        func airTime(fire: Bool) -> (steps: Int, peak: Double) {
+            var body = standing(world, x: 400)
+            var peak = body.feetY
+            for step in 0..<60 {
+                let r = Movement.step(&body, input: DuelInput(jumpHeld: true, jumps: 1, aim: Vec2(1, -1), fire: fire),
+                                      params: MoveParams(), world: world, dt: dt)
+                peak = min(peak, body.feetY)
+                if r.events.contains(.landed) { return (step + 1, floorY - peak) }
+            }
+            return (99, floorY - peak)
+        }
+        let plain = airTime(fire: false), hover = airTime(fire: true)
+        XCTAssertEqual(hover.peak, plain.peak, accuracy: 1e-9)
+        XCTAssertGreaterThanOrEqual(hover.steps - plain.steps, 3, "\(plain) \(hover)")
+    }
+
+    // MARK: Ledge assist
+
+    func testARunningJumpJustShortOfABoxTopIsPoppedUpOntoIt() throws {
+        // A box 80 u tall: 8 u over the top of a full jump.
+        for (height, lands) in [(80.0, true), (82.0, true), (86.0, false)] {
+            let world = flatRoom([.slab(500, floorY - height, 640, floorY)])
+            var body = standing(world, x: 380)
+            var jumps = 0
+            var assisted = false, onTop = false
+            for _ in 0..<40 {
+                if body.grounded, body.feetY == floorY, body.pos.x >= 436 { jumps = 1 }
+                let r = Movement.step(&body, input: DuelInput(mx: 1, jumpHeld: true, jumps: jumps), params: MoveParams(),
+                                      world: world, dt: dt)
+                if r.events.contains(.ledgeAssisted) { assisted = true }
+                if body.grounded, abs(body.feetY - (floorY - height)) < 1e-6 { onTop = true }
+            }
+            XCTAssertEqual(onTop, lands, "height \(height)")
+            XCTAssertEqual(assisted, lands, "height \(height)")
+            XCTAssertNil(world.solidTouch(center: body.pos, half: T.bodyHalf).flatMap { $0.depth > 0.5 ? $0 : nil })
+        }
+    }
+
+    func testTheBoxAssistNeedsASlowFall() throws {
+        let world = flatRoom([.slab(500, floorY - 80, 640, floorY)])
+        for (fall, pops) in [(100.0, true), (-200.0, true), (500.0, false)] {
+            var body = Body(feet: Vec2(487, floorY - 80 + 8))
+            body.vel = Vec2(165, fall)
+            let r = drive(&body, in: world, steps: 1) { _ in DuelInput(mx: 1) }
+            XCTAssertEqual(r[0].events.contains(.ledgeAssisted), pops, "vy \(fall)")
+        }
+    }
+
+    func testFallingJustShortOfAPlankEndLandsOnIt() throws {
+        let world = flatRoom([.span(.shelf, 500, 600, floorY - 60)])
+        let line = floorY - 60
+        // Arriving from the left with the feet 7 u under the line, falling slowly: up onto it.
+        var body = Body(feet: Vec2(484, line + 7))
+        body.vel = Vec2(165, 60)
+        let r = drive(&body, in: world, steps: 3) { _ in DuelInput(mx: 1) }
+        XCTAssertNotNil(r.first(.ledgeAssisted))
+        XCTAssertTrue(body.grounded)
+        XCTAssertEqual(body.feetY, line, accuracy: 1e-6)
+        XCTAssertEqual(body.support, .plank(0))
+        // Too far under, holding down, or already under the plank (not arriving from its end): falls past.
+        for (feet, input, x) in [(line + 14, DuelInput(mx: 1), 484.0), (line + 7, DuelInput(mx: 1, my: 1), 484),
+                                 (line + 7, DuelInput(mx: 1), 520)] {
+            var b = Body(feet: Vec2(x, feet))
+            b.vel = Vec2(165, 60)
+            let rr = drive(&b, in: world, steps: 3) { _ in input }
+            XCTAssertNil(rr.first(.ledgeAssisted), "\(feet) \(input.my) \(x)")
+            XCTAssertFalse(b.grounded)
+        }
+        // Rising under it passes up through, as before.
+        var riser = Body(feet: Vec2(484, line + 7))
+        riser.vel = Vec2(165, -200)
+        let up = drive(&riser, in: world, steps: 2) { _ in DuelInput(mx: 1) }
+        XCTAssertNil(up.first(.ledgeAssisted))
+        XCTAssertLessThan(riser.feetY, line)
+    }
+
+    func testDroppingThroughAPlankIsNotCaughtByTheAssist() throws {
+        let world = flatRoom([.span(.shelf, 350, 450, floorY - 60)])
+        var body = standing(world, x: 445, y: floorY - 60)
+        // Down to drop, then run right off the end while falling: no pop back up.
+        let results = drive(&body, in: world, steps: 30) { k in DuelInput(mx: k < 2 ? 0 : 1, my: k < 2 ? 1 : 0) }
+        XCTAssertNotNil(results.first(.dropped))
+        XCTAssertNil(results.first(.ledgeAssisted))
+        XCTAssertEqual(body.feetY, floorY, accuracy: 1e-9)
+    }
+
+    // MARK: The dash in the air
+
+    func testAnAirRollKeepsLessSpeedThanAGroundRoll() throws {
+        let world = room([.slab(0, 2000, 1200, 2060)], size: Vec2(1200, 2100))
+        var air = Body(feet: Vec2(300, 100))
+        air.rollCharges = 1
+        drive(&air, in: world, steps: 6) { _ in DuelInput(mx: 1, dodges: 1) }
+        XCTAssertEqual(air.vel.x, T.rollSpeed * T.airRollExitFactor, accuracy: 1e-9)
+        XCTAssertLessThan(air.vel.x, T.runSpeed * 1.3, "an air dash does not fling the figure away")
+        let floor = flatRoom()
+        var ground = standing(floor, x: 300)
+        drive(&ground, in: floor, steps: 6) { _ in DuelInput(mx: 1, dodges: 1) }
+        XCTAssertEqual(ground.vel.x, T.rollSpeed * T.rollExitFactor, accuracy: 1e-9)
     }
 
     func testABodyNeverEndsAStepInsideABoxOnTableEdge() throws {

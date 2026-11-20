@@ -2,13 +2,28 @@ import Foundation
 import GameCore
 import RealtimeKit
 @testable import Baseball
+@testable import PerkDuel
 
 /// Messages a run of computer players doesn't send, played out by hand so the recorded shape has them too.
 enum WireShapeScripts {
     /// By game id: the views and actions of the scripted plays, each with its root ("public", "action").
     static let plays: [String: () throws -> [(Data, String)]] = [
         "baseball": { try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() + spoonBallRunning() },
+        "splat-pack": { try splatPackFourAtTheTable() },
     ]
+
+    /// Splat Pack with four at the table: a round on a map's wider cut (`wd`), with a splat on the floor (`k`). The
+    /// recorded run is one phone and one computer player, which never plays a wider cut.
+    static func splatPackFourAtTheTable() throws -> [(Data, String)] {
+        var state = PerkDuel.initialState(players: [PlayerInfo].sample(4), seed: 7)
+        state.mapOrder = [.tableEdge]
+        state.round = 0
+        PerkDuel.startRound(&state)
+        guard state.wide, let floor = state.mapBuild.standables.first else { return [] }
+        state.patches = [Patch(surface: floor.surface, x: (floor.a.x + floor.b.x) / 2, owner: 0, traits: [])]
+        state.phase = .combat
+        return [(try GameCoding.encoder.encode(PerkDuel.publicView(state)), "public")]
+    }
 
     /// Spoon Ball's lay-out (`FieldChance.layout`): a player runs the fielder just short of the ball and dives for
     /// it, which computer players hardly ever end up doing. A made dive with a throw to pick (`fc.lo` while it is

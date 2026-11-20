@@ -322,6 +322,8 @@ extension PerkDuel {
         public var roundSteps: Int
         public var map: MapID
         public var mirror: Bool
+        /// The map's wider cut (`DuelMaps.widenings`); absent on the wire means the two-player map.
+        public var wide: Bool
         public var winsToTake: Int
         /// Fighters still at the table, in seat order.
         public var fighters: [FighterView]
@@ -343,16 +345,17 @@ extension PerkDuel {
 
         enum CodingKeys: String, CodingKey {
             case tick = "t", phase = "ph", phaseTime = "pt", round = "rd", roundSteps = "rt", map = "mp", mirror = "mr",
-                 winsToTake = "wt", fighters = "f", shots = "s", dyn = "d", patches = "k", objects = "o", crumbs = "c",
+                 wide = "wd", winsToTake = "wt", fighters = "f", shots = "s", dyn = "d", patches = "k", objects = "o", crumbs = "c",
                  pops = "e", roundWinner = "lw", matchWinner = "mw"
         }
 
         public init(tick: Int, phase: Phase, phaseTime: Double = 0, round: Int, roundSteps: Int = 0, map: MapID,
-                    mirror: Bool = false, winsToTake: Int, fighters: [FighterView], seatList: [Int], shots: [ShotView] = [],
+                    mirror: Bool = false, wide: Bool = false, winsToTake: Int, fighters: [FighterView], seatList: [Int], shots: [ShotView] = [],
                     dyn: [Int] = [], patches: [PatchView]? = [], objects: [ObjectView] = [], crumbs: [Vec2] = [],
                     pops: [PopView] = [], roundWinner: PlayerID? = nil, matchWinner: PlayerID? = nil) {
             self.tick = tick; self.phase = phase; self.phaseTime = phaseTime; self.round = round
-            self.roundSteps = roundSteps; self.map = map; self.mirror = mirror; self.winsToTake = winsToTake
+            self.roundSteps = roundSteps; self.map = map; self.mirror = mirror; self.wide = wide
+            self.winsToTake = winsToTake
             self.fighters = fighters; self.seatList = seatList; self.shots = shots; self.dyn = dyn
             self.patches = patches; self.objects = objects; self.crumbs = crumbs; self.pops = pops
             self.roundWinner = roundWinner; self.matchWinner = matchWinner
@@ -368,6 +371,7 @@ extension PerkDuel {
             // Required: a snapshot without a map id is from an older build and must not be shown.
             map = try c.decode(MapID.self, forKey: .map)
             mirror = try c.decodeIfPresent(Bool.self, forKey: .mirror) ?? false
+            wide = try c.decodeIfPresent(Bool.self, forKey: .wide) ?? false
             winsToTake = try c.decode(Int.self, forKey: .winsToTake)
             var list = try c.nestedUnkeyedContainer(forKey: .fighters)
             fighters = []
@@ -397,6 +401,7 @@ extension PerkDuel {
             if roundSteps != 0 { try c.encode(roundSteps, forKey: .roundSteps) }
             try c.encode(map, forKey: .map)
             if mirror { try c.encode(true, forKey: .mirror) }
+            if wide { try c.encode(true, forKey: .wide) }
             try c.encode(winsToTake, forKey: .winsToTake)
             let withIDs = phase != .combat
             try c.encode(zip(fighters, seatList).enumerated().map { k, pair in
@@ -424,8 +429,8 @@ extension PerkDuel {
         }
         /// True during the pick before round 1.
         public var isStarterPick: Bool { phase == .picking && round == 0 }
-        /// This round's map, built (cached per id and mirror).
-        public var mapBuild: MapBuild { MapBuild.cached(map, mirror: mirror) }
+        /// This round's map, built (cached per id, mirror and cut).
+        public var mapBuild: MapBuild { MapBuild.cached(map, mirror: mirror, wide: wide) }
         public var mapName: String { DuelMaps.def(map).name }
         /// Seconds since the round's combat began.
         public var roundTime: Double { Double(roundSteps) * Tuning.dt }
@@ -521,7 +526,8 @@ extension PerkDuel {
     }
 
     /// `[x*10, y*10, vx, vy, bits, airJumpsLeft, coyoteSteps, bufferSteps, rollSteps, rollCooldownSteps,
-    /// rollCharges, stunSteps, dropSteps, jumpsSeen, dodgesSeen, warp]` (spec 8.3).
+    /// rollCharges, stunSteps, dropSteps, jumpsSeen, dodgesSeen, warp, hoverSteps]` (spec 8.3). `hoverSteps` (the
+    /// air-aim hover used, whole steps) came later: a list without it reads as none used.
     static func wire(_ b: DuelBody) -> [Int] {
         func steps(_ seconds: Double) -> Int { seconds > 1e-9 ? max(1, wholeInt(seconds * Tuning.stepRate)) : 0 }
         var bits = 0
@@ -539,7 +545,7 @@ extension PerkDuel {
         }
         return [wholeInt(b.pos.x * 10), wholeInt(b.pos.y * 10), wholeInt(b.vel.x), wholeInt(b.vel.y), bits, b.airJumpsLeft,
                 steps(b.coyote), steps(b.jumpBuffer), steps(b.rollTime), steps(b.rollCooldown), b.rollCharges,
-                steps(b.stun), steps(b.dropTimer), b.jumpsSeen, b.dodgesSeen, b.warp]
+                steps(b.stun), steps(b.dropTimer), b.jumpsSeen, b.dodgesSeen, b.warp, steps(b.hoverTime)]
     }
 
     /// The body `wire` describes (nil when the list is too short). `support` is left nil: `Movement.step` works it
@@ -568,6 +574,7 @@ extension PerkDuel {
         b.jumpsSeen = w[13]
         b.dodgesSeen = w[14]
         b.warp = w[15]
+        if w.count > 16 { b.hoverTime = Double(max(0, w[16])) * Tuning.dt }
         b.peakFeetY = b.pos.y + Tuning.bodyHalf.y
         return b
     }
@@ -679,7 +686,7 @@ extension PerkDuel {
         return PublicView(
             tick: tick, phase: state.phase,
             phaseTime: timed ? round1(Double(max(0, state.phaseSteps)) * Tuning.dt) : 0,
-            round: state.round, roundSteps: state.roundSteps, map: state.map, mirror: state.mirror,
+            round: state.round, roundSteps: state.roundSteps, map: state.map, mirror: state.mirror, wide: state.wide,
             winsToTake: state.winsToTake, fighters: fighters, seatList: present.map { state.fighters[$0].seat },
             shots: sentShots(state).map {
                 ShotView(id: $0.id, x: whole($0.pos.x), y: whole($0.pos.y),
@@ -768,7 +775,7 @@ extension PerkDuel {
     /// else is taken from the newer one. Things that jumped (a new round, a set-back, a swap) are not blended.
     public static func interpolate(_ a: PublicView, _ b: PublicView, _ t: Double) -> PublicView {
         var out = b
-        guard a.round == b.round, a.map == b.map, a.mirror == b.mirror else { return b }
+        guard a.round == b.round, a.map == b.map, a.mirror == b.mirror, a.wide == b.wide else { return b }
         out.fighters = b.fighters.enumerated().map { k, fb in
             // Combat snapshots carry no ids, so fighters are matched by seat.
             let seat = b.seatList.indices.contains(k) ? b.seatList[k] : k

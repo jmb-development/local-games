@@ -33,7 +33,7 @@ struct DuelMoveTouch: Equatable {
 
 /// The move zone: a floating stick wherever the left thumb lands. At rest only a small faint hint low in the
 /// corner (`ThumbHint`); under the thumb the kit's full joystick ring, solid in my deep colour, with a small arrow
-/// above it that says pushing up jumps. Reports every change.
+/// above it that says up jumps (a quick flick up, or a steep push). Reports every change.
 struct DuelMoveStick: View {
     /// The hint's centre, in this zone's own points.
     let rest: CGPoint
@@ -81,7 +81,7 @@ struct DuelMoveStick: View {
         .onChange(of: touch) { old, new in onChange(old, new) }
         .accessibilityElement()
         .accessibilityLabel(Text("Move stick"))
-        .accessibilityHint(Text("Drag left or right to run, push up to jump, push down to drop through a ledge. Tap twice to roll."))
+        .accessibilityHint(Text("Drag left or right to run, flick up to jump, push down to drop through a ledge. Flick sideways or tap twice to dash."))
     }
 }
 
@@ -131,7 +131,7 @@ struct DuelAimPad: View {
         .onChange(of: touch) { old, new in onChange(old, new) }
         .accessibilityElement()
         .accessibilityLabel(Text("Aim and flick"))
-        .accessibilityHint(Text("Drag toward where the pea should go and hold to keep flicking. Activate to flick at the nearest rival."))
+        .accessibilityHint(Text("Drag toward where the pea should go and hold to keep flicking. Holding while falling slows your fall for a moment. Activate to flick at the nearest rival."))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onTap() }
     }

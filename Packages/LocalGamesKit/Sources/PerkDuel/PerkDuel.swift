@@ -192,6 +192,11 @@ public enum PerkDuel: GameDefinition {
         public var mapOrder: [MapID]
         public var map: MapID
         public var mirror = false
+        /// This round is on the map's wider cut (three or more players at its start, `Tuning.widerMapsForMore`).
+        public var wide = false
+        /// This match uses the wider cuts at all (`Tuning.widerMapsForMore`; the crowding soak turns it off to
+        /// compare).
+        public var widerMaps = Tuning.widerMapsForMore
         public var fighters: [Fighter]
         public var shots: [Shot] = []
         /// Peas made this step, merged into `shots` by `flushSpawned`.
@@ -232,7 +237,7 @@ public enum PerkDuel: GameDefinition {
         }
 
         /// This round's map, built.
-        public var mapBuild: MapBuild { MapBuild.cached(map, mirror: mirror) }
+        public var mapBuild: MapBuild { MapBuild.cached(map, mirror: mirror, wide: wide) }
         /// The room as it is now. Building it lists every collider, so fetch it once per phase of a step, not per
         /// query; after changing `dyn`, `patches` or `objects` fetch it again.
         public var world: World { World(map: mapBuild, dyn: dyn, patches: patches, objects: objects, roundSteps: roundSteps) }
@@ -251,9 +256,9 @@ public enum PerkDuel: GameDefinition {
         title: "Splat Pack",
         tagline: "Flick peas, grab perks, knock them off the table.",
         rules: """
-        Everyone is a small toy figure in the kitchen with a pea flicker. Be the last one standing to win the round. The first player to win 5 rounds takes the match (4 rounds with three or four players).
+        Everyone is a small toy figure in the kitchen with a pea flicker. Be the last one standing to win the round. The first player to win 5 rounds takes the match (4 rounds with three or four players). With three or four players the kitchen is wider, so there is room to spread out.
 
-        The left thumb moves. Slide to run, push up to jump and again in the air for a second jump, push down to drop through a ledge. Tap twice quickly to roll and slip through peas. The right thumb aims. Push toward where the pea should go and hold to keep flicking. The Jump and Roll buttons on the right do the same as the left thumb.
+        The left thumb moves. Slide to run, flick up to jump (even while running) and again in the air for a second jump, push down to drop through a ledge. Flick sideways, or tap twice quickly, to dash and slip through peas. The right thumb aims. Push toward where the pea should go and hold to keep flicking. Holding aim while falling slows your fall for a moment, so you can line up a shot in the air. The Jump and Roll buttons on the right do the same as the left thumb.
 
         Every hit shoves, and shoves harder the lower your health. Peas leave splats that change the footing. Plates tip, crackers break and loose things roll when they are hit or landed on.
 
@@ -265,13 +270,16 @@ public enum PerkDuel: GameDefinition {
         """,
         quickStart: [
             QuickStep(symbol: "target", text: "Flick peas to splat the others off the table"),
-            QuickStep(symbol: "hand.draw.fill", text: "Left thumb runs, push up to jump. Right thumb aims and flicks"),
+            QuickStep(symbol: "hand.draw.fill", text: "Left thumb runs, flick up to jump. Right thumb aims and flicks"),
             QuickStep(symbol: "trophy.fill", text: "Last one standing, or most health at the end, wins"),
         ],
         symbol: "circle.hexagongrid.fill",
         categories: [.realtime, .party],
         minPlayers: 2, maxPlayers: 4, minimumAge: 7, estimatedMinutes: 6,
-        tickRate: Tuning.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: false)
+        tickRate: Tuning.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: false,
+        // 2: wider maps for three or four players (`PublicView.wide`), which version 1 would draw and predict on
+        // the two-player map; and the movement retune (run, roll, hover, ledge assist) its prediction lacks.
+        wireVersion: 2)
 
     // MARK: Setup
 

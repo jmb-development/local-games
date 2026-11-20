@@ -33,6 +33,8 @@ public struct Body: Codable, Sendable, Equatable {
     public var dropTimer = 0.0
     /// Highest point (smallest feet y) since leaving the ground, for fall height.
     public var peakFeetY = 0.0
+    /// Seconds of air-aim hover used since leaving the ground (`Tuning.airAimHoverTime`).
+    public var hoverTime = 0.0
     /// Suction Cups: hanging under a ledge; `hangTime` counts up while hanging and is negative while resting.
     public var hanging = false
     public var hangTime = 0.0
@@ -85,6 +87,8 @@ public struct MoveEvents: OptionSet, Hashable, Sendable {
     public static let rollStarted = MoveEvents(rawValue: 8), rollEnded = MoveEvents(rawValue: 16), dropped = MoveEvents(rawValue: 32)
     public static let launched = MoveEvents(rawValue: 64), wallJumped = MoveEvents(rawValue: 128), poppedUp = MoveEvents(rawValue: 256)
     public static let pogoed = MoveEvents(rawValue: 512), hung = MoveEvents(rawValue: 1024)
+    /// Ledge assist popped the body up onto a Box top or a plank it was falling just short of.
+    public static let ledgeAssisted = MoveEvents(rawValue: 2048)
 }
 
 public struct MoveResult: Hashable, Sendable {
@@ -135,6 +139,7 @@ public enum Movement {
         body.stun = 0
         body.dropTimer = 0
         body.peakFeetY = feet.y
+        body.hoverTime = 0
         body.hanging = false
         body.hangTime = 0
         body.onWall = 0
@@ -383,8 +388,15 @@ public enum Movement {
                 var cap = params.maxFall
                 if gliding { cap = min(cap, T.glideFallSpeed) }
                 if pressingWall { cap = min(cap, T.wallSlideSpeed) }
+                // Air-aim hover: aiming on the way down falls slower for a moment.
+                var gravityMul = fast ? T.fastFallMul : 1
+                if control, input.fire, body.stun <= 0, !body.grounded, body.vel.y > 0, !fast, !gliding, !pressingWall,
+                   body.hoverTime < T.airAimHoverTime - 1e-9 {
+                    gravityMul = T.airAimHoverGravity
+                    body.hoverTime += dt
+                }
                 let before = min(body.vel.y, cap)
-                let after = min(body.vel.y + (params.gravity * (fast ? T.fastFallMul : 1) - lift) * dt, cap)
+                let after = min(body.vel.y + (params.gravity * gravityMul - lift) * dt, cap)
                 moveY = (before + after) / 2
                 body.vel.y = after
             } else {
@@ -424,6 +436,13 @@ public enum Movement {
                         body.support = touch.surface
                         continue
                     }
+                    if !body.grounded, !body.hanging, rise > 0, rise <= T.ledgeAssist, body.vel.y <= T.ledgeAssistFall,
+                       world.solidTouch(center: Vec2(body.pos.x, box.min.y - half.y - 0.01), half: half) == nil {
+                        // Ledge assist: just short of the top in the air; up onto it (it lands on the way down).
+                        body.pos.y = box.min.y - half.y
+                        result.events.insert(.ledgeAssisted)
+                        continue
+                    }
                     body.pos.x = piece > 0 ? box.min.x - half.x : box.max.x + half.x
                     if !rolling { body.vel.x = 0 }
                     break sweep
@@ -431,6 +450,17 @@ public enum Movement {
             }
         }
         settleOnBalls()
+
+        // Ledge assist on planks: falling slowly, arriving sideways over a plank's end with the feet just under its
+        // line. Not while dropping through or holding down, and never from below (the body must reach it from
+        // beside it, not from under it).
+        if !body.grounded, !body.hanging, body.vel.y >= 0, body.vel.y <= T.ledgeAssistFall, body.dropTimer <= 0,
+           my <= T.stickDown, abs(body.pos.x - startPos.x) > 1e-9,
+           let ledge = world.plankLedge(feet: body.feet(half: half), fromX: startPos.x, halfWidth: half.x, reach: T.ledgeAssist),
+           world.solidTouch(center: Vec2(body.pos.x, ledge - half.y - 0.01), half: half) == nil {
+            body.pos.y = ledge - half.y - 0.01
+            result.events.insert(.ledgeAssisted)
+        }
 
         var landing: Touch?
         var landingSpeed = 0.0
@@ -553,7 +583,7 @@ public enum Movement {
         if rolling {
             result.rollPath = [startPos, body.pos]
             if rollEnds {
-                body.vel = body.rollDir * (params.rollSpeed * T.rollExitFactor)
+                body.vel = body.rollDir * (params.rollSpeed * (body.grounded ? T.rollExitFactor : T.airRollExitFactor))
                 if body.grounded { body.vel.y = 0 }
                 result.events.insert(.rollEnded)
             }
@@ -576,6 +606,7 @@ public enum Movement {
             body.coyote = T.coyoteTime + dt / 2
             body.peakFeetY = feetY
             body.dropTimer = 0
+            body.hoverTime = 0
         } else {
             body.peakFeetY = min(body.peakFeetY, feetY)
         }
@@ -589,6 +620,21 @@ public enum Movement {
 }
 
 extension World {
+    /// The line y of a plank that a body whose feet are at `feet` has just moved over the end of (from `fromX`,
+    /// where it did not overlap the plank) with its feet at most `reach` below the line, for the ledge assist.
+    /// The highest such line, or nil.
+    func plankLedge(feet: Vec2, fromX: Double, halfWidth: Double, reach: Double) -> Double? {
+        var best: Double?
+        for p in livePlanks {
+            let lo = p.plank.a.x - halfWidth, hi = p.plank.b.x + halfWidth
+            guard feet.x >= lo, feet.x <= hi, fromX < lo || fromX > hi else { continue }
+            let lineY = p.plank.y(at: min(max(feet.x, p.plank.a.x), p.plank.b.x))
+            guard feet.y > lineY, feet.y - lineY <= reach else { continue }
+            if best == nil || lineY < best! { best = lineY }
+        }
+        return best
+    }
+
     /// The underside of a Box or a plank within `reach` above a body's head, for hanging under it.
     func ceilingOver(head: Vec2, halfWidth: Double, reach: Double) -> Touch? {
         var best: Touch?

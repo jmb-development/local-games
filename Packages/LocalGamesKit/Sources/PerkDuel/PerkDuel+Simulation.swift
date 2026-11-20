@@ -22,6 +22,8 @@ extension PerkDuel {
         let order = state.mapOrder.isEmpty ? [MapID.tableEdge] : state.mapOrder
         state.map = order[(state.round - 1) % order.count]
         state.mirror = state.rng.int(in: 0...1) == 1
+        state.wide = state.widerMaps && DuelMaps.widenings[state.map] != nil
+            && state.fighters.filter(\.isPresent).count >= Tuning.widerMapsFrom
         state.shots = []
         state.spawned = []
         state.patches = []

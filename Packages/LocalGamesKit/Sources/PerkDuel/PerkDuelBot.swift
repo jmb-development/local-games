@@ -77,8 +77,11 @@ public struct PerkDuelBot: GameBot {
     public mutating func prepare(local: inout PerkDuel.LocalState, wake: (@Sendable () -> Void)?) {
         guard wake != nil else { return }
         Task.detached(priority: .utility) {
-            for id in MapID.allCases {
-                for mirror in [false, true] { _ = NavGraph.cached(id, mirror: mirror) }
+            // The wider cuts after the two-player maps: a bot only plays them with three or more at the table.
+            for wide in PerkDuel.Tuning.widerMapsForMore ? [false, true] : [false] {
+                for id in MapID.allCases {
+                    for mirror in [false, true] { _ = NavGraph.cached(id, mirror: mirror, wide: wide) }
+                }
             }
         }
     }
@@ -249,7 +252,7 @@ public struct PerkDuelBot: GameBot {
         input.dodges = dodges
 
         refreshStats(seat: seat)
-        let graph = NavGraph.cached(view.map, mirror: view.mirror)
+        let graph = NavGraph.cached(view.map, mirror: view.mirror, wide: view.wide)
         let world = view.world(patches: patches)
         let target = chooseTarget(late, seat: seat, from: body.pos)
         let scene = PerkDuel.BotScene(view: view, me: meView, mySeat: seat, myBody: body, stats: stats,
@@ -266,6 +269,9 @@ public struct PerkDuelBot: GameBot {
         }
         dodge(&input, body: body, late: late, seat: seat, view: view)
         shoot(&input, body: body, world: world, graph: graph, target: target, meView: meView)
+        // Aiming in the air slows the fall (the air-aim hover), which the jump graph's scripts were not made with:
+        // hold fire while one plays in the air, so the jump lands where the graph says.
+        if edge != nil, !body.grounded { input.fire = false }
 
         if body.rollCharges > 0, !body.isRolling, body.grounded || !body.airRollUsed,
            PerkDuel.perkPackages.contains(where: { $0.botWantsRoll(scene) }) {
