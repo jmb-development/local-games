@@ -31,6 +31,12 @@ restyling another game. What it gets right:
 - Cameras follow `AppTheme.TabletopCamera`: 38 to 45 degrees field of view, 35 to 55 degrees elevation, never below
   25 (18 for the Racing chase camera). One exemption: Spoon Ball's batting shot is a behind-the-plate strike-zone
   view about 22 degrees down (`SpoonBallFraming.batting`), because the owner asked for it by name.
+- Owner exemption from item 5 (a fixed camera showing the whole play area): Spoon Ball's ball-in-play camera
+  follows the ball and the fielder going for it, close in, so catches and pick-ups feel real; the owner asked for
+  it (the whole field need not be on screen when the camera readjusts well). Its limits: it keeps
+  the tabletop grammar (elevation at least 35 degrees, field of view 38 to 45), every move is a short eased one
+  (no cuts mid-play, no jolts), and under Reduce Motion it falls back to the fixed shots, cut to
+  (`SpoonBallFraming.aim`, checked by `BaseballFollowCameraTests`).
 - Characters and the things a player must track stay fully inside the frame on the smallest supported iPhone in
   landscape, clear of the HUD, the joystick area and the Dynamic Island.
 - Players own the saturated colour. Set dressing is cream, wood, steel and muted glaze.

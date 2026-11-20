@@ -1,6 +1,9 @@
 import XCTest
 import GameCore
 import RealtimeKit
+#if canImport(simd)
+import simd
+#endif
 @testable import Baseball
 
 /// Choosing where to throw: which bases light up, the race that decides out or safe, the host checking every pick,
@@ -918,10 +921,19 @@ final class BaseballThrowTests: XCTestCase {
     }
 
     /// A deep tag-up picked quickly on a laggy table (the settled throw arrives half a second after it left the
-    /// hand): the camera shows the catch close, leaves it as the pick opens and never goes back, and the targets,
-    /// projected through the camera where it is each frame, are on the bases and on screen while the pick is open.
+    /// hand), watched on another phone with the shipping camera (`SpoonBallFraming.aim`, stepped like the scene)
+    /// and under Reduce Motion (the fixed shots, cut to): the camera shows the catch close, leaves it before the
+    /// pick opens and never goes back, and the targets, projected through the camera where it is each frame, are
+    /// on the bases and wholly on screen from the moment the pick opens until it closes.
     func testTheCameraNeverGoesBackToTheCatchAndTheTargetsFollowIt() throws {
+        for still in [false, true] {
+            try checkTheCameraLeavesTheCatchForTheTargets(still: still)
+        }
+    }
+
+    func checkTheCameraLeavesTheCatchForTheTargets(still: Bool) throws {
         let size = (width: Float(667), height: Float(375))
+        let r = F.throwTargetSize / 2
         var checked = 0
         for play in Self.plays where play.choice.isTagUp && F.chases(play.chance) {
             let trip = 0.5
@@ -937,7 +949,10 @@ final class BaseballThrowTests: XCTestCase {
             let fan = BaseballClient(me: view.teams[0][0])
             fan.receive(view, at: 0)
             var rig = SpoonBallCamera(.batting)
-            var chased = false, left = false, shown = false, settled = false
+            let glove = F.world(play.chance.point, height: 0)
+            var close: F.Shot?
+            var nearest = Float.infinity, gap: Float = 0, wentBack = false
+            var shown = false, settled = false
             let dt = 1.0 / 60
             var t = 0.0
             while t < hit.duration + trip {
@@ -945,8 +960,6 @@ final class BaseballThrowTests: XCTestCase {
                     view.throwChoice = choice
                     fan.receive(view, at: t)
                     shown = true
-                    XCTAssertNotEqual(F.shotKind(for: fan, at: t), .chase(x: play.chance.x, y: play.chance.y),
-                                      "the pick opens as the camera leaves the catch")
                 }
                 if !settled, t >= arrival {
                     view.throwChoice = nil
@@ -955,24 +968,30 @@ final class BaseballThrowTests: XCTestCase {
                     fan.receive(view, at: t)
                     settled = true
                 }
-                let kind = F.shotKind(for: fan, at: t)
-                if case .chase = kind {
-                    XCTAssertFalse(left, "back to the catch at \(t)")
-                    chased = true
-                } else if chased {
-                    left = true
+                let aim = F.aim(for: fan, at: t, still: still)
+                rig.follow(aim, dt: dt, cut: still)
+                if t >= play.chance.time - 0.25, t <= play.chance.time {
+                    nearest = min(nearest, simd_distance(rig.shot.eye, glove))
                 }
-                rig.follow(kind, dt: dt)
-                if shown, !settled, t >= choice.opens + 0.45, t <= choice.closes {
+                if t >= play.chance.time {
+                    // How far the wanted shot is from where it was as the ball reached the glove: it never shrinks.
+                    let d = simd_distance(aim.shot.eye, (close ?? aim.shot).eye)
+                    if close == nil { close = aim.shot }
+                    if d < gap - 1e-3 { wentBack = true }
+                    gap = d
+                }
+                if shown, !settled, t >= choice.opens, t <= choice.closes {
+                    XCTAssertGreaterThan(gap, 1, "still: \(still): left the catch before the pick opens")
                     for base in choice.targets {
                         let p = try XCTUnwrap(F.throwTargetPoint(base, in: rig.shot, width: size.width, height: size.height))
-                        XCTAssertTrue((0...size.width).contains(p.x) && (0...size.height).contains(p.y),
-                                      "\(B.baseName(base)) off screen at \(t): \(p)")
+                        XCTAssertTrue((r...size.width - r).contains(p.x) && (r...size.height - r).contains(p.y),
+                                      "still: \(still): \(B.baseName(base)) off screen at \(t): \(p)")
                     }
                 }
                 t += dt
             }
-            XCTAssertTrue(chased && left)
+            XCTAssertFalse(wentBack, "still: \(still): back toward the catch")
+            XCTAssertLessThan(nearest, 0.6 * simd_distance(F.field.eye, glove), "still: \(still): the catch was shown close")
             checked += 1
             if checked >= 40 { break }
         }

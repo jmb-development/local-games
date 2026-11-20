@@ -67,13 +67,20 @@ import simd
 /// **Following the play** (`aim`): those are the fixed shots, and under Reduce Motion the camera cuts between
 /// them. Otherwise, once the ball is in play the camera follows it: 35 degrees down, field of view 42, looking out
 /// from behind home toward the ball and the fielder going for it, as close as keeps both (now and `followLead`
-/// ahead) inside a box on the SE's screen (`followFraming`), and no closer than `followNearest` once they meet at
-/// the glove, so a deep catch reads more than twice as big as in the chase shot (a fielder about 69 pt tall on the
-/// SE, was 30). It leaves a deep catch just in time for a tag-up throw's bases to be on screen as the pick opens
-/// (`pullTime`); on a quick play where a throw choice could open, it goes straight to the shot the throw is picked
-/// in; it follows a ball nobody could reach until a fielder has it, then shows the runners; it follows a home run
-/// out over the wall, then settles on the diamond for the trot (`trotShot`). Timed on the drawn play, so a late
-/// call holds it on the catch and it carries on from there. `BaseballFollowCameraTests` checks it on real plays.
+/// ahead) inside a box on the SE's screen (`Framer`), and no closer than `followNearest` once they meet at the
+/// glove, so a deep catch reads about twice as big as in the chase shot (a fielder about 65 pt tall on the SE,
+/// was 30). It eases out of the batting shot (`leaveSeconds`), and every move away from a catch or a pick-up is
+/// an eased one (`pullSeconds`), only as far as it needs: on a deep fly with a tag-up to come, out to the catch
+/// and the bases the throw can go to (`throwFraming`), starting before the ball arrives and done before the pick
+/// can open, on every phone (predicted from the bases until the call comes); on a quick play where a throw choice
+/// could open, the bases are in the picture all along (the glove ring kept clear of the HUD, `gloveBox`); a
+/// catch with no throw stays on the catch, easing out only to take in bases runners are on; after a hit, to the
+/// fielder and the bases the runners end on; on a home run, the ball and the whole diamond (the trot is in the
+/// picture throughout), then the diamond itself (`trotShot`). On the batter's own phone it follows the preview
+/// line from the swing, part of the way (`predictionShare`), so it moves out once. Timed on the drawn play, so a
+/// late call holds it on the catch. The rig (`SpoonBallCamera`) keeps the moving camera's picture within a slide,
+/// zoom and change of pace an eye follows easily. `BaseballFollowCameraTests` checks it on real plays at round
+/// trips up to 0.8 s, against those limits from first principles.
 ///
 /// `BaseballFramingTests` checks these, on both phones.
 public enum SpoonBallFraming {
@@ -266,72 +273,113 @@ public enum SpoonBallFraming {
     public struct CameraAim: Sendable, Hashable {
         public var kind: ShotKind
         public var shot: Shot
+        /// Whether this is the moving camera following play (`aim`), which the rig keeps within
+        /// `SpoonBallCamera.maxSlide` and `maxZoom` a frame, rather than one of the kinds' fixed shots.
+        public var follows: Bool
 
-        public init(kind: ShotKind, shot: Shot) {
+        public init(kind: ShotKind, shot: Shot, follows: Bool = true) {
             self.kind = kind
             self.shot = shot
+            self.follows = follows
         }
 
         public init(_ kind: ShotKind) {
-            self.init(kind: kind, shot: kind.shot)
+            self.init(kind: kind, shot: kind.shot, follows: false)
         }
     }
 
     /// The camera this phone wants now. Before contact it is the shot kind's own fixed shot (the batting view, the
     /// pitcher's view). Once the ball is in play the camera follows it: low and close behind the ball and the
-    /// fielder going for it (`followFraming`), arriving close on the glove for the catch or the pick-up, then
-    /// easing back out for what comes next: the diamond for a ground ball's throw (in the picture from the moment
-    /// the pick can open), the whole field for a deep catch's tag-up and for the runners, and the diamond again
-    /// for a home run's trot once the ball is gone. `still` (Reduce Motion): the fixed shots only, as the scene
-    /// cuts between them rather than moving.
+    /// fielder going for it (`Framer`), arriving close on the glove for the catch or the pick-up, then easing back
+    /// out for what comes next, over `pullSeconds` or so and only as far as it needs: the bases a quick play's
+    /// throw can go to (in the picture all along, `throwFraming`), the catch and the bases a tag-up throw can
+    /// go to (`throwFraming`, out of the catch before the pick can open), the fielder and the bases the runners use
+    /// on a hit (`runnersFraming`), and for a home run the ball and the whole diamond, so the trot is in the
+    /// picture throughout, settling on the diamond (`trotShot`) once the ball is gone. `still` (Reduce Motion): the
+    /// fixed shots only, as the scene cuts between them rather than moving.
     ///
-    /// Timed on the drawn play (`BaseballClient.motionTime`), so while a late call holds the ball at the glove
-    /// the camera holds on the catch too, and it carries on from there. Pure and deterministic.
+    /// On the batter's own phone the ball leaves the spoon before the host's play arrives: the camera follows my
+    /// contact's preview line, fielded as the host would field it (`Play(predicting:)`), so it moves out once and
+    /// carries on when the play arrives (a foul holds the batting shot). Timed on the drawn play
+    /// (`BaseballClient.motionTime`), so while a late call holds the ball at the glove the camera holds on the
+    /// catch too; every move away from a catch is timed on the play clock, which only runs forward, so it never
+    /// goes back in. Pure and deterministic.
     public static func aim(for client: BaseballClient, at now: Double, still: Bool = false) -> CameraAim {
-        let kind = shotKind(for: client, at: now)
-        guard !still, let view = client.view, !view.finished, view.phase == .play else { return CameraAim(kind) }
-        switch kind {
-        case .batting, .pitching: return CameraAim(kind)
-        case .field, .infield, .chase: break
+        var kind = shotKind(for: client, at: now)
+        guard let view = client.view, !view.finished else { return CameraAim(kind) }
+        // My own contact, before the host's play arrives (`myPreview` is there only after my swing met the ball).
+        let preview = view.phase == .pitch ? client.myPreview : nil
+        if let preview, preview.isFoul { kind = .batting }
+        guard !still else { return CameraAim(kind) }
+        let play: Play
+        var share = 1.0
+        if view.phase == .play, view.hit != nil || view.chance != nil {
+            play = Play(client: client, view: view, at: now)
+        } else if let preview, !preview.isFoul, let at = client.mySwingAt {
+            play = Play(predicting: preview, bases: view.bases, outs: view.outs, at: now - at)
+            share = predictionShare
+        } else {
+            return CameraAim(kind)
         }
-        guard let shot = playShot(client: client, view: view, at: now) else { return CameraAim(kind) }
-        return CameraAim(kind: kind, shot: shot)
+        guard let shot = playShot(play) else { return CameraAim(kind) }
+        // Out of the shot the pitch was watched in, from the moment the ball is in play: eased, so the camera sets
+        // off without a jolt (slowly at first, so the burst at the plate still reads).
+        let close: ShotKind = view.pitcher == client.me ? .pitching : .batting
+        return CameraAim(kind: kind, shot: mix(close.shot, shot, share * ease(play.playTime / leaveSeconds)))
+    }
+
+    /// Seconds over which the camera's aim eases from the batting (or pitching) shot onto the play.
+    public static let leaveSeconds: Double = 0.45
+    /// How far the batter's own camera goes toward its guess of the play (`myPreview`, before the host's spread)
+    /// before the play itself arrives: short of all the way, so a guess that was too far out never has to come
+    /// back in; the rest of the way it goes on in the same direction once the play is there.
+    public static let predictionShare: Double = 0.75
+
+    /// What the moving camera goes by: the play (settled, or a fielding chance and any throw choice still open),
+    /// the bases occupied when the ball was hit, the play clock (`BaseballClient.playTime`, which only runs
+    /// forward), the drawn play's clock (`motionTime`) and whether my own catch tap was good (nil: none).
+    struct Play {
+        var hit: Baseball.HitRecord?
+        var chance: Baseball.FieldChance?
+        var choice: Baseball.ThrowChoice?
+        var bases: Int
+        var playTime: Double
+        var time: Double
+        var myCatch: Bool?
+
+        init(client: BaseballClient, view: Baseball.PublicView, at now: Double) {
+            hit = view.hit
+            chance = view.chance ?? view.hit?.chance
+            choice = view.throwChoice ?? view.hit?.choice
+            bases = SpoonBallFraming.basesBefore(view)
+            playTime = client.playTime(at: now)
+            time = client.motionTime(at: now)
+            myCatch = client.myCatchMade
+        }
+
+        /// My own hit, `time` seconds after the swing, before the host's play arrives: the preview line (the
+        /// middle of what the host decides, without its small spread) and the fielder who gets to it
+        /// (`Baseball.fieldBall`; the runners' coin flips there don't move the camera), simply followed. Whether
+        /// it becomes a fielding chance or a throw choice can turn on the host's spread, so the camera doesn't
+        /// head for a fixed shot it might have to come back from: it follows the ball, which the play's own
+        /// camera, when it arrives, carries on doing or rises from (a quick play's diamond).
+        init(predicting preview: Baseball.BattedBall, bases: Int, outs: Int, at time: Double) {
+            var rng = GameRNG(seed: 1)
+            self.hit = Baseball.fieldBall(preview, bases: bases, outs: outs, rng: &rng)
+            self.chance = nil
+            self.choice = nil
+            self.bases = bases
+            self.playTime = time
+            self.time = time
+            self.myCatch = nil
+        }
     }
 
     /// The moving camera once the ball is in play (nil: nothing to follow, so the kind's fixed shot).
-    static func playShot(client: BaseballClient, view: Baseball.PublicView, at now: Double) -> Shot? {
-        let hit = view.hit
-        let playTime = client.playTime(at: now)
-        // The drawn play's clock: held at the glove while a late call is coming, then catching up.
-        let time = client.motionTime(at: now)
-        let bases = basesBefore(view)
-        if let choice = view.throwChoice ?? hit?.choice, let chance = view.chance ?? hit?.chance {
-            // A throw being picked, and the throw: on the play clock, which only runs forward, so once the camera
-            // has left the catch it never goes back to it (the settled throw's drawn clock goes back to the throw).
-            if playTime < pullTime(chance) {
-                return chanceFraming(chance, hit: nil, bases: bases, at: playTime)
-            }
-            return throwShot(for: choice).shot
-        }
-        if let chance = view.chance, hit == nil {
-            // Waiting for the call: follow the ball into the glove, and hold there until the call comes. My own
-            // catch is known here at once, so my camera leaves on time for my throw.
-            if client.myCatchMade == true, playTime >= pullTime(chance) { return afterCatch(chance, bases: bases).shot }
-            return chanceFraming(chance, hit: nil, bases: bases, at: time)
-        }
-        guard let hit else { return nil }
-        if let chance = hit.chance {
-            if hit.fielded == true {
-                // On my phone the catch was mine and the camera may have left already: never back to it.
-                let clock = client.myCatchMade == true ? max(time, playTime) : time
-                if clock >= pullTime(chance) { return afterCatch(chance, bases: bases).shot }
-                return chanceFraming(chance, hit: hit, bases: bases, at: time)
-            }
-            if time < chance.time + chanceHoldOnMiss {
-                return chanceFraming(chance, hit: hit, bases: bases, at: time)
-            }
-        }
-        return hitFraming(hit, at: time)
+    static func playShot(_ play: Play) -> Shot? {
+        if let chance = play.chance, let shot = chanceShot(play, chance) { return shot }
+        guard let hit = play.hit else { return nil }
+        return hitFraming(hit, at: play.time)
     }
 
     /// The bases occupied when the ball was hit: a settled play's view already shows where the runners ended
@@ -343,102 +391,265 @@ public enum SpoonBallFraming {
         return bases
     }
 
-    /// When the camera leaves a catch it has followed in: a deep catch (`chases`) holds close until `pullLead`
-    /// before `chaseHold` is up, so the bases for a tag-up throw are on screen when the pick opens
-    /// (`Baseball.throwOpens`); a play in the infield already has the diamond in the picture and leaves soon
-    /// after the glove.
-    public static func pullTime(_ chance: Baseball.FieldChance) -> Double {
-        chases(chance) ? chance.time + chaseHold - pullLead : chance.time + infieldHold
+    /// The bases (bit `base - 1`, 1 first ... 4 home) a throw could be picked to from a catch at `chance` with
+    /// `bases` occupied: the choice's own targets once it has come; before that, on every phone, what the host
+    /// would offer if the ball is caught (`Baseball.throwTargets`): the forced bases on a ground ball, second and
+    /// home on a fly deep enough to tag up on with a runner on third. It never misses one the host offers (it
+    /// may see one the host then doesn't, a line drive or a third out, and only shows the bases a little early).
+    static func throwBases(_ play: Play, _ chance: Baseball.FieldChance) -> Int {
+        func mask(_ bases: [Int]) -> Int { bases.reduce(0) { $0 | 1 << ($1 - 1) } }
+        if let choice = play.choice { return mask(choice.targets) }
+        if chance.hang == 0 {
+            let forced = Baseball.forcedBases(play.bases)
+            return forced.count > 1 ? mask(forced) : 0
+        }
+        return play.bases & 4 != 0 && chance.point.length > tagUpReach ? mask([2, 4]) : 0
     }
 
-    /// The fixed shot after a catch with `bases` occupied, before any throw choice has arrived: the diamond for a
-    /// ball fielded on the ground (the throw to a base) or caught in the infield, the whole field for a catch in
-    /// the outfield or with a runner on third (a tag-up; the runners). Whenever a throw choice opens from that
-    /// catch it is picked in this same shot (`throwShot`), so nothing moves when one arrives.
+    /// The shortest fly a runner on third tags up on (`Baseball.fieldBall`: deeper than 62, rounded to a tenth).
+    static let tagUpReach: Double = 61.8
+
+    /// The camera on a fielding chance (nil: the ball got away, follow the settled play on).
+    static func chanceShot(_ play: Play, _ chance: Baseball.FieldChance) -> Shot? {
+        let targets = throwBases(play, chance)
+        let chased = chases(chance)
+        let missed = play.hit.map { $0.fielded == false } ?? (play.myCatch == false)
+        // A catch that can open a throw choice. A quick play's force: followed with the bases the throw can go to
+        // in the picture all along, so the targets are on screen, clear of the HUD, the moment the pick opens,
+        // and nothing has to sweep out to them. A deep fly's tag-up: followed close, then eased out to the catch
+        // and those bases over `tagUpPullSeconds` from just before the glove (on the play clock, which only runs
+        // forward, so a late call never brings it back in), done before the earliest the pick opens. Off the
+        // glove, the camera eases on to follow the ball (`hitFraming`).
+        if targets != 0 {
+            var shot = throwFraming(chance, targets: targets, bases: play.bases, at: play.time, chased: chased)
+            if chased {
+                let atGlove = chanceFraming(chance, hit: nil, at: min(play.time, chance.time))
+                shot = mix(atGlove, shot, ease((play.playTime - chance.time - tagUpPullFrom) / tagUpPullSeconds))
+            }
+            guard missed, let hit = play.hit else { return shot }
+            return mix(shot, hitFraming(hit, at: play.time), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
+        }
+        if missed {
+            // Off the glove: the catch's framing a moment longer, then eased on to follow the ball (`hitFraming`).
+            guard let hit = play.hit else { return chanceFraming(chance, hit: nil, at: play.time) }
+            let held = chanceFraming(chance, hit: hit, at: min(play.time, chance.time + chanceHoldOnMiss))
+            return mix(held, hitFraming(hit, at: play.time), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
+        }
+        // In to the glove, then held there (the ball sits in it while the call comes): a catch with no throw to
+        // pick stays on the catch, or, with runners on, eases out just far enough to take in the bases they
+        // are on (`basesFraming`) once it is known to be caught: at once on my own phone after my own catch, on
+        // the drawn play elsewhere.
+        let atGlove = chanceFraming(chance, hit: nil, at: min(play.time, chance.time))
+        guard play.bases != 0, play.hit?.fielded == true || play.myCatch == true else { return atGlove }
+        let clock = play.myCatch == true ? max(play.time, play.playTime) : play.time
+        let out = basesFraming(spot: chance.point, live: play.bases)
+        return mix(atGlove, out, ease((clock - chance.time - infieldHold) / pullSeconds))
+    }
+
+    /// The fixed shot after a quick catch with `bases` occupied: the diamond for a ball fielded on the ground or
+    /// caught in the infield, the whole field for a catch further out or with a runner on third (a tag-up; the
+    /// runners). Whenever a throw choice opens from such a catch it is picked in this same shot (`throwShot`).
     public static func afterCatch(_ chance: Baseball.FieldChance, bases: Int) -> ShotKind {
         if chance.hang == 0 { return .infield }
         return bases & 4 == 0 && chance.point.length < chaseFrom ? .infield : .field
     }
 
-    /// Whether a catch at `chance` with `bases` occupied could open a throw choice (`Baseball.throwTargets`): a
-    /// ground ball with a runner forced beyond first, or a fly with a runner on third who could tag up.
-    public static func throwCanOpen(_ chance: Baseball.FieldChance, bases: Int) -> Bool {
-        chance.hang == 0 ? Baseball.forcedBases(bases).count > 1 : bases & 4 != 0
-    }
-
-    /// How long before `chaseHold` is up the camera starts to leave a deep catch.
-    public static let pullLead: Double = 0.45
-    /// How long after the glove the camera stays on a play in the infield.
+    /// How long after the glove the camera stays on a quick play in the infield before easing out.
     public static let infieldHold: Double = 0.2
     /// How long after the glove a dropped or missed ball keeps the catch's framing before following the ball on.
     public static let chanceHoldOnMiss: Double = 0.3
+    /// Seconds over which the camera eases out of a catch, a pick-up or a home run to what comes next.
+    public static let pullSeconds: Double = 1.0
+    /// A deep catch with a tag-up throw to come: the ease out starts this long after the ball reaches the glove
+    /// (before it: it keeps the glove, the ball and the fielder in the picture throughout, and starts slowly) and
+    /// takes `tagUpPullSeconds` (slowly enough for `SpoonBallCamera.maxZoom`), so it is done, and the camera has
+    /// nearly caught up with it, before the earliest the pick opens (`Baseball.throwOpens`: `chaseHold` after the
+    /// glove).
+    public static let tagUpPullFrom: Double = -0.9
+    public static let tagUpPullSeconds: Double = 1.2
+
+    /// Smootherstep of `x` clamped to 0 ... 1: no jolt as an ease starts or ends.
+    static func ease(_ x: Double) -> Double {
+        let u = min(max(x, 0), 1)
+        return u * u * u * (u * (u * 6 - 15) + 10)
+    }
+
+    /// Part way (`s`) from shot `a` to shot `b`: the eye along the straight line, the view turning evenly in
+    /// bearing and elevation (so it never looks flatter or steeper than either end), the reach and the field of
+    /// view in step. Exactly `a` at 0 and `b` at 1.
+    static func mix(_ a: Shot, _ b: Shot, _ s: Double) -> Shot {
+        if s <= 0 { return a }
+        if s >= 1 { return b }
+        let w = Float(s)
+        let da = a.look - a.eye, db = b.look - b.eye
+        let la = simd_length(da), lb = simd_length(db)
+        let ea = asin(-da.y / la), eb = asin(-db.y / lb)
+        let ba = atan2(da.x, -da.z), bb = atan2(db.x, -db.z)
+        let e = ea + (eb - ea) * w, bearing = ba + (bb - ba) * w
+        let dir = SIMD3<Float>(sin(bearing) * cos(e), -sin(e), -cos(bearing) * cos(e))
+        let eye = a.eye + (b.eye - a.eye) * w
+        return Shot(eye: eye, look: eye + dir * (la + (lb - la) * w),
+                    fieldOfView: a.fieldOfView + (b.fieldOfView - a.fieldOfView) * w)
+    }
 
     /// The moving shot for a fielding chance at drawn time `time`: the ball and the fielder going for it, closing
-    /// in on the glove spot. A ball to the deep outfield (`chases`) is followed low and close (the camera leaves
-    /// before a throw choice can open, `pullTime`). A quick play anywhere else is followed a little less close,
-    /// with first base in the picture for a ball on the ground (the usual throw). But when a throw choice could
-    /// open the moment the ball is in the glove (`throwCanOpen`), the camera goes straight to the shot it is
-    /// picked in (`afterCatch`), so the targets are on screen, clear of the HUD, from the moment it opens.
-    static func chanceFraming(_ chance: Baseball.FieldChance, hit: Baseball.HitRecord?, bases: Int, at time: Double) -> Shot {
+    /// in on the glove ring. A ball to the deep outfield (`chases`) is followed low and close; a quick play
+    /// anywhere else a little less close, with first base in the picture for a ball on the ground (the throw).
+    static func chanceFraming(_ chance: Baseball.FieldChance, hit: Baseball.HitRecord?, at time: Double) -> Shot {
         let chased = chases(chance)
-        if !chased, throwCanOpen(chance, bases: bases) { return afterCatch(chance, bases: bases).shot }
-        let subject = followed(ball: { trackedBall(hit: hit, chance: chance, at: $0) },
+        let subject = Followed(ball: { trackedBall(hit: hit, chance: chance, at: $0) },
                                fielder: { Baseball.fielderPosition(chance.fielder, hit: hit, chance: hit == nil ? chance : nil, at: $0) },
                                at: time)
-        var points = subject.points + ringPoints(chance.point)
-        if chased {
-            return followFraming(points, focus: subject.focus, elevation: followElevation, nearest: followNearest)
+        var framer = Framer(focus: subject.focus, elevation: chased ? followElevation : infieldFollowElevation)
+        subject.add(to: &framer)
+        framer.addRing(chance.point)
+        if !chased, chance.hang == 0 { framer.addRing(Baseball.basePosition(1), radius: baseMargin) }
+        return framer.shot(focus: subject.focus, nearest: chased ? followNearest : infieldFollowNearest)
+    }
+
+    /// A catch with a throw choice to come: the ball and the fielder going for it (at drawn time `time`, held at
+    /// the glove from the moment it gets there), the glove ring, the bases the runners are on, and the bases the
+    /// throw can go to, those in `targetBox` (so their 76 pt targets are wholly on screen and clear of the app
+    /// chrome, the scoreboard and the bottom-left column, also while the camera is still settling). For a deep
+    /// catch's tag-up (`chased`, 35 degrees down) this is where the camera eases out to from the catch; lower and
+    /// nearer than the field shot, so the move is a shorter one. A quick play is followed in this framing from
+    /// the start (40 degrees down): the bases are in the picture all along, so nothing has to move as the pick
+    /// opens.
+    static func throwFraming(_ chance: Baseball.FieldChance, targets: Int, bases: Int, at time: Double,
+                             chased: Bool) -> Shot {
+        var middle = Vec2(0, 0), count = 0.0
+        for base in 1...4 where targets & 1 << (base - 1) != 0 {
+            middle = middle + Baseball.basePosition(base)
+            count += 1
         }
-        if chance.hang == 0 { points += ringPoints(Baseball.basePosition(1), radius: baseMargin) }
-        return followFraming(points, focus: subject.focus, elevation: infieldFollowElevation,
-                             nearest: infieldFollowNearest)
+        let subject = Followed(ball: { trackedBall(hit: nil, chance: chance, at: $0) },
+                               fielder: { Baseball.fielderPosition(chance.fielder, hit: nil, chance: chance, at: $0) },
+                               at: min(time, chance.time))
+        let focus = Vec2.lerp(subject.focus, middle * (1 / max(count, 1)), 0.5)
+        var framer = Framer(focus: focus, elevation: chased ? followElevation : infieldFollowElevation)
+        subject.add(to: &framer)
+        framer.addGloveRing(chance.point)
+        for base in 1...3 where bases & 1 << (base - 1) != 0 {
+            framer.addRing(Baseball.basePosition(base), radius: baseMargin)
+            framer.addFigure(Baseball.basePosition(base))
+        }
+        for base in 1...4 where targets & 1 << (base - 1) != 0 {
+            framer.add(world(Baseball.basePosition(base), height: boardTop), target: true)
+        }
+        return framer.shot(focus: focus, nearest: 0)
     }
 
     /// The moving shot for a settled play at drawn time `time`, once any catch is over: the ball and the fielder
-    /// running it down until they have it, then the whole field for the runners (the diamond for a ground out's
-    /// throw). A home run is followed out over the wall, then the camera settles on the diamond for the trot.
+    /// running it down until they have it, then easing out to them and the bases the runners use
+    /// (`runnersFraming`). A home run: the ball, the fielder going back and the whole diamond (the batter's trot)
+    /// until it has landed beyond the wall, then the diamond (`trotShot`).
     static func hitFraming(_ hit: Baseball.HitRecord, at time: Double) -> Shot {
-        let homeRun = hit.kind == .homeRun
-        if homeRun, time >= hit.hang + homeRunLinger { return trotShot }
-        let ground = hit.kind == .groundOut || hit.kind == .doublePlay
-        if !homeRun, time >= hit.fieldTime + infieldHold { return ground ? infield : field }
-        let subject = followed(ball: { trackedBall(hit: hit, chance: nil, at: $0) },
-                               fielder: { Baseball.fielderPosition(hit.fielder, hit: hit, at: $0) },
-                               at: time, weight: homeRun ? 0.3 : 0.5)
-        if homeRun {
-            return followFraming(subject.points, focus: subject.focus, elevation: followElevation, nearest: homeRunNearest)
+        if hit.kind == .homeRun {
+            let settle = hit.hang + homeRunLinger
+            return mix(homeRunFraming(hit, at: min(time, settle)), trotShot, ease((time - settle) / pullSeconds))
         }
+        let start = hit.fieldTime
+        return mix(runFraming(hit, at: min(time, start)), runnersFraming(hit), ease((time - start) / pullSeconds))
+    }
+
+    /// A settled play's ball and the fielder running it down, at drawn time `time`: low and close for a ball in
+    /// the outfield, a little less close in the infield (with first base for a ball on the ground).
+    static func runFraming(_ hit: Baseball.HitRecord, at time: Double) -> Shot {
+        let subject = Followed(ball: { trackedBall(hit: hit, chance: nil, at: $0) },
+                               fielder: { Baseball.fielderPosition(hit.fielder, hit: hit, at: $0) }, at: time)
         let spot = Vec2(hit.fieldX, hit.fieldY)
-        var points = subject.points + ringPoints(spot)
-        if spot.length >= chaseFrom {
-            return followFraming(points, focus: subject.focus, elevation: followElevation, nearest: followNearest)
+        let deep = spot.length >= chaseFrom
+        var framer = Framer(focus: subject.focus, elevation: deep ? followElevation : infieldFollowElevation)
+        subject.add(to: &framer)
+        framer.addRing(spot)
+        if !deep, hit.kind == .groundOut || hit.kind == .doublePlay {
+            framer.addRing(Baseball.basePosition(1), radius: baseMargin)
         }
-        if ground { points += ringPoints(Baseball.basePosition(1), radius: baseMargin) }
-        return followFraming(points, focus: subject.focus, elevation: infieldFollowElevation,
-                             nearest: infieldFollowNearest)
+        return framer.shot(focus: subject.focus, nearest: deep ? followNearest : infieldFollowNearest)
     }
 
-    /// The ball and a fielder going for it, now and `followLead` ahead: the points to keep in the picture, and the
-    /// focus (where they are heading, `weight` of the way from the ball to the fielder).
-    static func followed(ball: (Double) -> (ground: Vec2, points: [SIMD3<Float>]), fielder: (Double) -> Vec2,
-                         at time: Double, weight: Double = 0.5) -> (points: [SIMD3<Float>], focus: Vec2) {
-        let now = ball(time), ahead = ball(time + followLead)
-        let runner = fielder(time), runnerAhead = fielder(time + followLead)
-        let points = now.points + ahead.points + figurePoints(runner) + figurePoints(runnerAhead)
-        return (points, Vec2.lerp(ahead.ground, runnerAhead, weight))
+    /// Once a fielder has the ball on a settled play: them and every base a runner ends on (home for one who
+    /// scores), so the runners are in the picture as they arrive, and no more of the field than that.
+    static func runnersFraming(_ hit: Baseball.HitRecord) -> Shot {
+        var live = 0
+        if hit.runners.count == 4 {
+            for end in hit.runners where (1...4).contains(end) { live |= 1 << (end - 1) }
+        } else {
+            live = 1 << 3
+        }
+        return basesFraming(spot: Vec2(hit.fieldX, hit.fieldY), live: live)
     }
 
-    /// After a home run has gone, the batter's trot round the bases: the diamond.
+    /// The fielder at `spot` and the bases in `live` (bit `base - 1`, 1 first ... 4 home), 40 degrees down.
+    static func basesFraming(spot: Vec2, live: Int) -> Shot {
+        var middle = Vec2(0, 0), count = 0.0
+        for base in 1...4 where live & 1 << (base - 1) != 0 {
+            middle = middle + Baseball.basePosition(base)
+            count += 1
+        }
+        let focus = count == 0 ? spot : Vec2.lerp(spot, middle * (1 / count), 0.5)
+        var framer = Framer(focus: focus, elevation: infieldFollowElevation)
+        framer.addRing(spot)
+        framer.addFigure(spot)
+        for base in 1...4 where live & 1 << (base - 1) != 0 {
+            framer.addRing(Baseball.basePosition(base), radius: baseMargin)
+            framer.addFigure(Baseball.basePosition(base))
+        }
+        return framer.shot(focus: focus, nearest: infieldFollowNearest)
+    }
+
+    /// A home run in the air at drawn time `time`: the ball, the fielder going back for it and the whole diamond.
+    static func homeRunFraming(_ hit: Baseball.HitRecord, at time: Double) -> Shot {
+        let subject = Followed(ball: { trackedBall(hit: hit, chance: nil, at: $0) },
+                               fielder: { Baseball.fielderPosition(hit.fielder, hit: hit, at: $0) }, at: time, weight: 0.3)
+        let focus = Vec2.lerp(Baseball.basePosition(2) * 0.5, subject.focus, 0.5)
+        var framer = Framer(focus: focus, elevation: followElevation)
+        subject.add(to: &framer)
+        for base in 1...4 {
+            framer.addRing(Baseball.basePosition(base), radius: baseMargin)
+            framer.addFigure(Baseball.basePosition(base))
+        }
+        return framer.shot(focus: focus, nearest: homeRunNearest)
+    }
+
+    /// After a home run has gone, the batter's trot round the bases: the diamond (`infield`; on the 667 x 375
+    /// phone the bases' middles are at y 84 (second) to 239 (home), first and third at y 151).
     public static var trotShot: Shot { infield }
-    /// How long after a home run lands beyond the wall the camera stays with it before it settles on the trot.
-    public static let homeRunLinger: Double = 0.5
+    /// How long after a home run lands beyond the wall the camera stays with it before it eases to the trot.
+    public static let homeRunLinger: Double = 0.3
+
+    /// The ball and a fielder going for it, now and `followLead` ahead, and the focus (where they are heading,
+    /// `weight` of the way from the ball to the fielder).
+    struct Followed {
+        var ball: (ground: Vec2, top: Float)
+        var ballAhead: (ground: Vec2, top: Float)
+        var fielder: Vec2
+        var fielderAhead: Vec2
+        var focus: Vec2
+
+        init(ball: (Double) -> (ground: Vec2, top: Float), fielder: (Double) -> Vec2, at time: Double,
+             weight: Double = 0.5) {
+            self.ball = ball(time)
+            ballAhead = ball(time + followLead)
+            self.fielder = fielder(time)
+            fielderAhead = fielder(time + followLead)
+            focus = Vec2.lerp(ballAhead.ground, fielderAhead, weight)
+        }
+
+        func add(to framer: inout Framer) {
+            framer.addBall(ball)
+            framer.addBall(ballAhead)
+            framer.addFigure(fielder)
+            framer.addFigure(fielderAhead)
+        }
+    }
 
     /// The ball as the moving camera keeps it in the picture at play time `time`: where it is over the table
-    /// (`ground`, where its shadow is) and the points to frame (its shadow, and the ball with room round it at the
+    /// (`ground`, where its shadow is) and how high to keep room above it (the ball with room round it at the
     /// height it is drawn at while it flies; a rolling or bouncing ball just above the table, so the camera
     /// doesn't bob with every hop).
     static func trackedBall(hit: Baseball.HitRecord?, chance: Baseball.FieldChance?, at time: Double)
-        -> (ground: Vec2, points: [SIMD3<Float>]) {
+        -> (ground: Vec2, top: Float) {
         let t = max(0, time)
         var position: Vec2, height: Double
         if let chance = chance ?? hit?.chance, t <= chance.time || hit == nil {
@@ -458,8 +669,7 @@ public enum SpoonBallFraming {
             position = Vec2(0, 0)
             height = 1
         }
-        let top = Float(max(height, 0)) * flightHeightScale + ballRadius + ballMargin
-        return (position, [world(position, height: 0), world(position, height: top)])
+        return (position, Float(max(height, 0)) * flightHeightScale + ballRadius + ballMargin)
     }
 
     /// A piece at field point `p`: its foot and its head, with a little room.
@@ -475,7 +685,7 @@ public enum SpoonBallFraming {
 
     /// The glove ring round a fielding chance's spot (`SpoonBallScene` draws it this size).
     public static let gloveRingRadius: Float = 2.6
-    /// Room kept round the ball, and round each base a throw could go to while a play in the infield is followed.
+    /// Room kept round the ball, and round each base the moving camera keeps in the picture.
     static let ballMargin: Float = 1.2
     static let baseMargin: Float = 3.5
 
@@ -509,6 +719,15 @@ public enum SpoonBallFraming {
     public static let followBottom: Float = 0.62
     public static let followFocus: Float = -0.1
     public static let followAspect: Float = 667.0 / 375.0
+    /// Where a throw target's middle may sit (the same fractions; left and down are measured the other way): its
+    /// 76 pt ring then stays on screen and clear of the app chrome and the scoreboard above it and the bottom-left
+    /// column beside it, on the SE (x 267 to 614, y 94 to 311) and on the wide phone, with room for the camera to
+    /// be still settling as the pick opens.
+    public static let targetBox = Framer.Box(left: 0.2, right: 0.84, top: 0.5, bottom: 0.66)
+    /// Where the glove ring may sit while the camera also holds the bases a throw can go to (`throwFraming`, whose
+    /// focus leans toward those bases): clear of the bottom-left column on its left and of the catch disc on its
+    /// right (SE x 213 to 534; on the wide phone x 306 to 627), and below the app chrome and the scoreboard.
+    public static let gloveBox = Framer.Box(left: 0.36, right: 0.6, top: 0.7, bottom: 0.62)
     /// The moving camera never comes nearer than this to anything it frames (depth along its view).
     public static let followClosest: Float = 12
 
@@ -519,42 +738,153 @@ public enum SpoonBallFraming {
     }
 
     /// The closest shot looking out along `followBearing(focus)`, `elevation` degrees down, that keeps every point
-    /// in `points` inside the follow box, and is no nearer than `nearest` to `focus` (on the table), with the focus
-    /// at the box's focus spot wherever the points leave room for that.
-    ///
-    /// Exact and closed form. In the camera's own axes (x right, y up, z forward) a point p is inside the box for an
-    /// eye at e when px - ex <= A (pz - ez) and ex - px <= A (pz - ez) across, py - ey <= T (pz - ez) and
-    /// ey - py <= B (pz - ez) up and down (A, T, B: the box's edges times the half-angle's tangent): linear in the
-    /// eye. Adding each pair gives the furthest forward the eye can be: ez <= (m1 + m2) / 2A across and
-    /// (n1 + n2) / (T + B) up and down, the m and n being the smallest A pz - px, A pz + px, T pz - py and
-    /// B pz + py over the points. The eye takes the nearest of those, `nearest` short of the focus and
-    /// `followClosest` short of every point, then the across and up positions that put the focus where it should
-    /// be, clamped to what keeps every point inside. Continuous in every point, so a moving ball and fielder move
-    /// the camera smoothly.
+    /// in `points` inside the follow box (`Framer`).
     public static func followFraming(_ points: [SIMD3<Float>], focus: Vec2, elevation: Float, nearest: Float,
                                      fieldOfView: Float = followFieldOfView) -> Shot {
-        let b = Float(followBearing(focus) * .pi / 180), e = elevation * .pi / 180
-        let forward = SIMD3<Float>(sin(b) * cos(e), -sin(e), -cos(b) * cos(e))
-        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
-        let up = simd_cross(right, forward)
-        let t = tan(fieldOfView / 2 * .pi / 180)
-        let a = followAcross * t * followAspect, top = followTop * t, bottom = followBottom * t
-        var m1 = Float.greatestFiniteMagnitude, m2 = m1, n1 = m1, n2 = m1, near = m1
-        for p in points {
+        var framer = Framer(focus: focus, elevation: elevation, fieldOfView: fieldOfView)
+        for p in points { framer.add(p) }
+        return framer.shot(focus: focus, nearest: nearest)
+    }
+
+    /// The closest shot looking out along `followBearing(focus)`, `elevation` degrees down, that keeps every point
+    /// added inside its box (the follow box, or `targetBox` for a throw target), is no nearer than `nearest` to
+    /// `focus` (on the table) and no nearer than `followClosest` to any point, with the focus at the follow box's
+    /// focus spot wherever the points leave room for that. Points are added one at a time (nothing is allocated
+    /// per frame).
+    ///
+    /// Exact and closed form. In the camera's own axes (x right, y up, z forward) a point p is inside a box for an
+    /// eye at e when px - ex <= R (pz - ez) and ex - px <= L (pz - ez) across, py - ey <= T (pz - ez) and
+    /// ey - py <= B (pz - ez) up and down (R, L, T, B: the box's edges times the half-angle's tangent): linear in
+    /// the eye. Adding a right edge of one point to a left edge of another gives the furthest forward the eye can
+    /// be: ez <= (r + l') / (R + L') over every pair of boxes, r being the smallest R pz - px over a box's points
+    /// and l' the smallest L' pz + px over the other's (and the same up and down). The eye takes the nearest of
+    /// those, `nearest` short of the focus and `followClosest` short of every point, then the across and up
+    /// positions that put the focus where it should be, clamped to what keeps every point inside. Continuous in
+    /// every point, so a moving ball and fielder move the camera smoothly.
+    public struct Framer {
+        /// A box on the SE's screen: how far the middle of the screen out each way, as fractions of the half-width
+        /// and half-height (left and down measured leftward and downward).
+        public struct Box: Sendable {
+            public var left, right, top, bottom: Float
+        }
+
+        struct Extent {
+            let left, right, top, bottom: Float
+            var r = Float.greatestFiniteMagnitude, l = Float.greatestFiniteMagnitude
+            var t = Float.greatestFiniteMagnitude, b = Float.greatestFiniteMagnitude
+            var used = false
+
+            init(_ box: Box, tangent: Float) {
+                left = box.left * tangent * followAspect
+                right = box.right * tangent * followAspect
+                top = box.top * tangent
+                bottom = box.bottom * tangent
+            }
+
+            mutating func add(_ px: Float, _ py: Float, _ pz: Float) {
+                r = min(r, right * pz - px)
+                l = min(l, left * pz + px)
+                t = min(t, top * pz - py)
+                b = min(b, bottom * pz + py)
+                used = true
+            }
+        }
+
+        let forward: SIMD3<Float>, right: SIMD3<Float>, up: SIMD3<Float>
+        let tangent: Float, fieldOfView: Float
+        var subject: Extent, targets: Extent, glove: Extent
+        var near = Float.greatestFiniteMagnitude
+
+        init(focus: Vec2, elevation: Float, fieldOfView: Float = followFieldOfView) {
+            let b = Float(followBearing(focus) * .pi / 180), e = elevation * .pi / 180
+            forward = SIMD3<Float>(sin(b) * cos(e), -sin(e), -cos(b) * cos(e))
+            right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+            up = simd_cross(right, forward)
+            tangent = tan(fieldOfView / 2 * .pi / 180)
+            self.fieldOfView = fieldOfView
+            subject = Extent(Box(left: followAcross, right: followAcross, top: followTop, bottom: followBottom),
+                             tangent: tangent)
+            targets = Extent(targetBox, tangent: tangent)
+            glove = Extent(gloveBox, tangent: tangent)
+        }
+
+        mutating func add(_ p: SIMD3<Float>, target: Bool = false) {
             let px = simd_dot(p, right), py = simd_dot(p, up), pz = simd_dot(p, forward)
-            m1 = min(m1, a * pz - px)
-            m2 = min(m2, a * pz + px)
-            n1 = min(n1, top * pz - py)
-            n2 = min(n2, bottom * pz + py)
+            if target { targets.add(px, py, pz) } else { subject.add(px, py, pz) }
             near = min(near, pz)
         }
-        let centre = world(focus, height: 0)
-        let fx = simd_dot(centre, right), fy = simd_dot(centre, up), fz = simd_dot(centre, forward)
-        let ez = min((m1 + m2) / (2 * a), (n1 + n2) / (top + bottom), fz - nearest, near - followClosest)
-        let ex = min(max(fx, a * ez - m1), m2 - a * ez)
-        let ey = min(max(fy - followFocus * t * (fz - ez), top * ez - n1), n2 - bottom * ez)
-        let eye = right * ex + up * ey + forward * ez
-        return Shot(eye: eye, look: eye + forward * max(fz - ez, 1), fieldOfView: fieldOfView)
+
+        /// A point kept inside `gloveBox`.
+        mutating func addToGlove(_ p: SIMD3<Float>) {
+            let pz = simd_dot(p, forward)
+            glove.add(simd_dot(p, right), simd_dot(p, up), pz)
+            near = min(near, pz)
+        }
+
+        /// The glove ring at `p`, inside `gloveBox`.
+        mutating func addGloveRing(_ p: Vec2) {
+            let c = world(p, height: 0), r = gloveRingRadius
+            addToGlove(c + [r, 0, 0])
+            addToGlove(c - [r, 0, 0])
+            addToGlove(c + [0, 0, r])
+            addToGlove(c - [0, 0, r])
+        }
+
+        /// Four points round a ring of `radius` on the table at `p`.
+        mutating func addRing(_ p: Vec2, radius: Float = gloveRingRadius) {
+            let c = world(p, height: 0)
+            add(c + [radius, 0, 0])
+            add(c - [radius, 0, 0])
+            add(c + [0, 0, radius])
+            add(c - [0, 0, radius])
+        }
+
+        /// A piece at `p`: its foot and its head, with a little room.
+        mutating func addFigure(_ p: Vec2) {
+            add(world(p, height: 0))
+            add(world(p, height: figureHeight + 0.5))
+        }
+
+        /// The ball (`trackedBall`): its shadow and the room above it.
+        mutating func addBall(_ ball: (ground: Vec2, top: Float)) {
+            add(world(ball.ground, height: 0))
+            add(world(ball.ground, height: ball.top))
+        }
+
+        func shot(focus: Vec2, nearest: Float) -> Shot {
+            let centre = world(focus, height: 0)
+            let fx = simd_dot(centre, right), fy = simd_dot(centre, up), fz = simd_dot(centre, forward)
+            var ez = min(fz - nearest, near - followClosest)
+            func pair(_ g: Extent, _ h: Extent) {
+                guard g.used, h.used else { return }
+                ez = min(ez, (g.r + h.l) / (g.right + h.left), (g.t + h.b) / (g.top + h.bottom))
+            }
+            pair(subject, subject)
+            pair(subject, targets)
+            pair(subject, glove)
+            pair(targets, subject)
+            pair(targets, targets)
+            pair(targets, glove)
+            pair(glove, subject)
+            pair(glove, targets)
+            pair(glove, glove)
+            var xLow = -Float.greatestFiniteMagnitude, xHigh = Float.greatestFiniteMagnitude
+            var yLow = xLow, yHigh = xHigh
+            func bound(_ g: Extent) {
+                guard g.used else { return }
+                xLow = max(xLow, g.right * ez - g.r)
+                xHigh = min(xHigh, g.l - g.left * ez)
+                yLow = max(yLow, g.top * ez - g.t)
+                yHigh = min(yHigh, g.b - g.bottom * ez)
+            }
+            bound(subject)
+            bound(targets)
+            bound(glove)
+            let ex = min(max(fx, xLow), xHigh)
+            let ey = min(max(fy - followFocus * tangent * (fz - ez), yLow), yHigh)
+            let eye = right * ex + up * ey + forward * ez
+            return Shot(eye: eye, look: eye + forward * max(fz - ez, 1), fieldOfView: fieldOfView)
+        }
     }
 
     /// Whether this phone's HUD is laid out for the batting shot (the turn strip top-centre, the call slot on the
@@ -862,6 +1192,7 @@ public struct SpoonBallCamera: Sendable {
             return
         }
         let h = Float(min(max(dt, 0), 0.1))
+        let before = (eye: eye, look: look, fieldOfView: fieldOfView)
         Self.spring(&eye, &eyeVelocity, toward: shot.eye, dt: h)
         Self.spring(&look, &lookVelocity, toward: shot.look, dt: h)
         var fov = SIMD3<Float>(fieldOfView, behindPlate, 0)
@@ -871,6 +1202,72 @@ public struct SpoonBallCamera: Sendable {
         behindPlate = min(max(fov.y, 0), 1)
         fovVelocity = fovV.x
         behindPlateVelocity = fovV.y
+        if aim.follows, h > 0 { keepPace(from: before, dt: h) }
+        if h > 0 {
+            stepRate = Step(eye: (eye - before.eye) / h, look: (look - before.look) / h,
+                            fieldOfView: (fieldOfView - before.fieldOfView) / h)
+        }
+    }
+
+    /// The most the moving camera slides the picture in a sixtieth of a second: how far on screen the point it
+    /// looked at moves, in points on the 667 x 375 SE (a pan an eye follows easily on a phone at arm's length:
+    /// under a screen width a second).
+    public static let maxSlide: Float = 8
+    /// The most it zooms in a sixtieth of a second (log of the change in size of what it looks at: under double
+    /// or half over half a second).
+    public static let maxZoom: Float = 0.85 * log(2) / 30
+    /// The most the slide and the zoom change from one sixtieth of a second to the next (a move takes at least 6
+    /// frames to get going or to stop: no jolt).
+    public static let maxSlideChange: Float = maxSlide / 6
+    public static let maxZoomChange: Float = maxZoom / 6
+
+    /// How fast the camera moved on its last step (per second).
+    struct Step {
+        var eye: SIMD3<Float>, look: SIMD3<Float>, fieldOfView: Float
+        static let zero = Step(eye: .zero, look: .zero, fieldOfView: 0)
+    }
+    private var stepRate = Step.zero
+
+    /// How the picture moves (`slide` in SE points, `zoom` in log size) when the camera at `from` steps by `step`.
+    private static func motion(from: (eye: SIMD3<Float>, look: SIMD3<Float>, fieldOfView: Float),
+                               by step: Step) -> (slide: SIMD2<Float>, zoom: Float)? {
+        let eye = from.eye + step.eye, look = from.look + step.look, fov = from.fieldOfView + step.fieldOfView
+        let forward = simd_normalize(look - eye)
+        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+        let up = simd_cross(right, forward)
+        let d = from.look - eye
+        let z = simd_dot(d, forward)
+        guard z > 0.1 else { return nil }
+        let tangent = tan(fov / 2 * .pi / 180), wasTangent = tan(from.fieldOfView / 2 * .pi / 180)
+        let slide = SIMD2<Float>(simd_dot(d, right), simd_dot(d, up)) / (z * tangent) * 187.5
+        return (slide, log(simd_distance(from.look, from.eye) * wasTangent / (z * tangent)))
+    }
+
+    /// Holds this step of the spring to `maxSlide` and `maxZoom` and to changing by at most `maxSlideChange` and
+    /// `maxZoomChange` from the last step (all per sixtieth of a second), by taking part of the way from the
+    /// last step to this one and then part of that, and the velocities with it: a moving camera that falls
+    /// behind a fast play catches up at a pace the eye can follow, and starts, stops and turns smoothly.
+    private mutating func keepPace(from before: (eye: SIMD3<Float>, look: SIMD3<Float>, fieldOfView: Float), dt: Float) {
+        let wanted = Step(eye: eye - before.eye, look: look - before.look, fieldOfView: fieldOfView - before.fieldOfView)
+        let last = Step(eye: stepRate.eye * dt, look: stepRate.look * dt, fieldOfView: stepRate.fieldOfView * dt)
+        guard let w = Self.motion(from: before, by: wanted), let l = Self.motion(from: before, by: last) else { return }
+        let frames = dt * 60
+        let j = min(1, Self.maxSlideChange * frames * frames / max(simd_length(w.slide - l.slide), 1e-6),
+                    Self.maxZoomChange * frames * frames / max(abs(w.zoom - l.zoom), 1e-9))
+        var step = Step(eye: last.eye + (wanted.eye - last.eye) * j, look: last.look + (wanted.look - last.look) * j,
+                        fieldOfView: last.fieldOfView + (wanted.fieldOfView - last.fieldOfView) * j)
+        var k: Float = 1
+        if let m = Self.motion(from: before, by: step) {
+            k = min(1, Self.maxSlide * frames / max(simd_length(m.slide), 1e-6), Self.maxZoom * frames / max(abs(m.zoom), 1e-9))
+        }
+        guard j < 1 || k < 1 else { return }
+        step = Step(eye: step.eye * k, look: step.look * k, fieldOfView: step.fieldOfView * k)
+        eye = before.eye + step.eye
+        look = before.look + step.look
+        fieldOfView = before.fieldOfView + step.fieldOfView
+        eyeVelocity = step.eye / dt
+        lookVelocity = step.look / dt
+        fovVelocity = step.fieldOfView / dt
     }
 
     /// The exact critically damped step for a fixed target: x(t) = (x0 + (v0 + w x0) t) e^(-w t).
