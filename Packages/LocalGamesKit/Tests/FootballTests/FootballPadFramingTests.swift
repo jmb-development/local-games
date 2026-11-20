@@ -21,7 +21,7 @@ final class FootballPadFramingTests: XCTestCase {
     }
 
     func testPhonesKeepTheTunedFieldOfView() {
-        for (w, h) in [(667.0, 375.0), (852.0, 393.0), (874.0, 402.0), (956.0, 440.0), (932.0, 430.0)] {
+        for (w, h) in [(568.0, 320.0), (667.0, 375.0), (852.0, 393.0), (874.0, 402.0), (956.0, 440.0), (932.0, 430.0)] {
             for fov in [FootballFraming.baseFOV, 29, 30.5] {
                 XCTAssertEqual(FootballFraming.fittedFOV(fov, aspect: w / h), fov, "\(w) x \(h)")
             }
@@ -32,7 +32,7 @@ final class FootballPadFramingTests: XCTestCase {
     }
 
     func testAnIPadSeesTheBoardAsWideAsA16By9Phone() {
-        let phone = horizontalHalfTan(fov: FootballFraming.baseFOV, aspect: 16.0 / 9.0)
+        let phone = horizontalHalfTan(fov: FootballFraming.baseFOV, aspect: FootballFraming.narrowestAspect)
         for p in pads {
             let aspect = p.w / p.h
             let fitted = FootballFraming.fittedFOV(FootballFraming.baseFOV, aspect: aspect)
@@ -40,14 +40,14 @@ final class FootballPadFramingTests: XCTestCase {
             XCTAssertLessThan(fitted, 50, "\(p.w) x \(p.h)")
             XCTAssertEqual(horizontalHalfTan(fov: fitted, aspect: aspect), phone, accuracy: 1e-9)
             // A point on the near touchline lands as far across the screen (as a share of its half-width) as on
-            // the 667 x 375 phone, which is 16:9: the iPad sees the same stretch of the board, not less.
+            // a 1.75:1 screen (about a 16:9 phone): the iPad sees the same stretch of the board, not less.
             for x in [-200.0, 120, 240] {
                 let q = FootballFraming.project(x: x, height: 0, y: Football.halfWidth, cameraX: 0, focusZ: 0,
                                                 fov: fitted, width: p.w, screenHeight: p.h)
                 let r = FootballFraming.project(x: x, height: 0, y: Football.halfWidth, cameraX: 0, focusZ: 0,
-                                                width: 667, screenHeight: 375)
+                                                width: 375 * FootballFraming.narrowestAspect, screenHeight: 375)
                 guard let q, let r else { return XCTFail("behind the camera") }
-                XCTAssertEqual((q.x - p.w / 2) / (p.w / 2), (r.x - 333.5) / 333.5, accuracy: 0.002, "\(p.w) x \(p.h)")
+                XCTAssertEqual((q.x - p.w / 2) / (p.w / 2), (r.x - 375 * FootballFraming.narrowestAspect / 2) / (375 * FootballFraming.narrowestAspect / 2), accuracy: 0.002, "\(p.w) x \(p.h)")
                 XCTAssertLessThan(q.y, p.h)
             }
         }

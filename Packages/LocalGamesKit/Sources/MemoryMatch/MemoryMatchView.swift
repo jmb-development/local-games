@@ -8,7 +8,9 @@ import SwiftUI
 extension MemoryMatch: GameUI {
     #if os(iOS)
     @MainActor public static func makeView(_ context: GameViewContext<MemoryMatch>) -> some View {
+        // Portrait (the default) said out loud so that on an iPad the game gets its column (`gameOrientation`).
         MemoryMatchView(context: context)
+            .gameOrientation(.portrait)
     }
     #endif
 }

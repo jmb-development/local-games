@@ -577,15 +577,15 @@ enum FootballFraming {
     static let focusTravel: Double = 22
 
     /// The narrowest screen shape (width / height) the vertical field of view was tuned for: a phone held sideways
-    /// is 16:9 (667 x 375) or wider. An iPad's game frame is squarer (4:3 to about 1.52:1), and with a vertical
+    /// is 1.775:1 (an SE in Display Zoom, 568 x 320) or wider; 1.75 leaves every phone untouched. An iPad's game frame is squarer (4:3 to about 1.52:1), and with a vertical
     /// field of view a squarer screen sees less of the board's length, so there `fittedFOV` opens the vertical
-    /// angle until the screen shows as much of the board across as a 16:9 phone does. Phones are never narrower,
+    /// angle until the screen shows as much of the board across as a 1.75:1 screen does (about a 16:9 phone). Phones are never narrower,
     /// so they keep the tuned angles exactly.
-    static let narrowestAspect: Double = 16.0 / 9.0
+    static let narrowestAspect: Double = 1.75
 
     /// The vertical field of view (degrees) to draw `fov` with on a screen `aspect` wide (width / height): `fov`
-    /// itself at 16:9 or wider (every phone); on a narrower screen (an iPad) the wider vertical angle whose
-    /// horizontal angle equals what `fov` gives at 16:9, so the board is never cut off at the sides. The camera
+    /// itself at 1.75:1 or wider (every phone); on a narrower screen (an iPad) the wider vertical angle whose
+    /// horizontal angle equals what `fov` gives at 1.75:1, so the board is never cut off at the sides. The camera
     /// only ever pulls back (more of the wall above and the worktop below show), never in.
     static func fittedFOV(_ fov: Double, aspect: Double) -> Double {
         guard aspect.isFinite, aspect > 0, aspect < narrowestAspect, fov > 0, fov < 180 else { return fov }

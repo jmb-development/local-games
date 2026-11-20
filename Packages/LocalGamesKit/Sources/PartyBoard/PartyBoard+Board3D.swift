@@ -399,8 +399,9 @@ public struct BoardViewport: Hashable, Sendable {
     public static let tunedHeight: Double = 852
 
     /// How much the camera's limits in points (`BoardCamera.readableHeight`, `BoardCameraDirector.movingHeight`)
-    /// grow on this screen: 1 on every phone (so phones frame exactly as before), and on a big screen (an iPad,
-    /// `ScreenLayout.isBig`) the height over `tunedHeight`. The field of view is vertical, so a figure takes the
+    /// scale on this screen: 1 on every phone (so phones frame exactly as before), and on a big screen (an iPad,
+    /// `ScreenLayout.isBig`) the height over `tunedHeight`, so a figure keeps a phone's share of the height (on a
+    /// big but short space, such as a 726 pt Stage Manager window, that is a little under 1). The field of view is vertical, so a figure takes the
     /// same share of the screen's height at the same distance on any screen; on a 1376 pt tall iPad a fixed
     /// 62 pt cap would push the follow about 1.6 times further back than on the phone (the pieces drawn small,
     /// the eye nearer the kitchen walls), while scaled it keeps the phone's shots.

@@ -127,4 +127,34 @@ final class ScreenLayoutTests: XCTestCase {
         XCTAssertEqual(ScreenLayout.homeColumns(contentWidth: ScreenLayout.readableWidth, accessibilityText: false), 3)
         XCTAssertEqual(ScreenLayout.homeColumns(contentWidth: ScreenLayout.readableWidth, accessibilityText: true), 1)
     }
+
+    func testTurnHintOnlyWhenUprightWithRoomForThePill() {
+        // An upright 13-inch: a 602 pt band (1376 - 774), the iPad is upright: show it.
+        XCTAssertTrue(ScreenLayout.showsTurnHint(for: .landscape, width: 1032, height: 1376, device: .pad,
+                                                 interfaceIsPortrait: true))
+        // The same window shape in a sideways iPad (multitasking): turning would not help.
+        XCTAssertFalse(ScreenLayout.showsTurnHint(for: .landscape, width: 1032, height: 1376, device: .pad,
+                                                  interfaceIsPortrait: false))
+        // A Stage Manager window 900 x 700: a 25 pt band, too thin for the pill.
+        XCTAssertFalse(ScreenLayout.showsTurnHint(for: .landscape, width: 900, height: 700, device: .pad,
+                                                  interfaceIsPortrait: true))
+        // Portrait games and phones never.
+        XCTAssertFalse(ScreenLayout.showsTurnHint(for: .portrait, width: 1032, height: 1376, device: .pad,
+                                                  interfaceIsPortrait: true))
+        XCTAssertFalse(ScreenLayout.showsTurnHint(for: .landscape, width: 402, height: 874, device: .phone,
+                                                  interfaceIsPortrait: true))
+    }
+
+    func testTooSmallToPlay() {
+        // A landscape game in a 320 pt Split View column: 320 x 240.
+        XCTAssertTrue(ScreenLayout.isTooSmallToPlay(for: .landscape, width: 320, height: 1032, device: .pad))
+        // A portrait game there is fine (320 wide, phone-like).
+        XCTAssertFalse(ScreenLayout.isTooSmallToPlay(for: .portrait, width: 320, height: 1032, device: .pad))
+        XCTAssertFalse(ScreenLayout.isTooSmallToPlay(for: .landscape, width: 1376, height: 1032, device: .pad))
+        XCTAssertFalse(ScreenLayout.isTooSmallToPlay(for: .landscape, width: 1032, height: 1376, device: .pad))
+        // Never on a phone, even the smallest (an SE in Display Zoom held sideways).
+        XCTAssertFalse(ScreenLayout.isTooSmallToPlay(for: .landscape, width: 568, height: 320, device: .phone))
+        // Not measured yet.
+        XCTAssertFalse(ScreenLayout.isTooSmallToPlay(for: .landscape, width: 0, height: 0, device: .pad))
+    }
 }

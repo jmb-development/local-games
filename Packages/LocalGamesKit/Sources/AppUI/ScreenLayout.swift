@@ -8,7 +8,8 @@ import Foundation
 // app can be any window shape. So:
 // - A landscape game (`.gameOrientation(.landscape)`) shown in a window taller than 4:3 wide is letterboxed to a 4:3
 //   frame (iPad landscape is 4:3 to 1.43:1, an iPhone on its side about 2.2:1, so every landscape game already copes
-//   with 4:3), and a "Turn your iPad sideways" pill sits in the spare band.
+//   with 4:3), sitting at the bottom where the thumbs are, and a "Turn your iPad sideways" pill sits in the spare
+//   band above. A frame too small to play in (a narrow Split View column) asks for a bigger window instead.
 // - A portrait game shown in a window wider than it is tall gets a centred square-at-most column, so phone-shaped
 //   layouts never stretch across a landscape iPad.
 // - Shell screens (home, lobby, join, results, sheets) keep their content in a readable column on a wide screen.
@@ -66,6 +67,35 @@ public enum ScreenLayout {
                                                device: DeviceKind) -> Bool {
         guard device == .pad, orientation == .landscape else { return false }
         return gameFrame(for: orientation, width: width, height: height, device: device).height < height - 1
+    }
+
+    /// The smallest spare band (in points) under or over a letterboxed game that the "Turn your iPad sideways"
+    /// pill is shown in: room for the Leave capsule row, the 44 pt pill and margins, never over the game itself.
+    public static let minHintBand: Double = 120
+
+    /// The shortest side (in points) a game's frame needs to be playable; below it (a landscape game in a narrow
+    /// Split View column or a small Stage Manager window) the player is asked to make the window bigger.
+    public static let minPlayableSide: Double = 300
+
+    /// True when an iPad held upright shows a landscape game letterboxed with a band big enough for the "Turn your
+    /// iPad sideways" pill. Not when the iPad is already sideways (a narrow multitasking window letterboxes too, and
+    /// turning would not help) and not when the band is too thin for the pill.
+    public static func showsTurnHint(for orientation: GameOrientation, width: Double, height: Double,
+                                     device: DeviceKind, interfaceIsPortrait: Bool) -> Bool {
+        guard interfaceIsPortrait,
+              suggestsTurningSideways(for: orientation, width: width, height: height, device: device) else {
+            return false
+        }
+        let frame = gameFrame(for: orientation, width: width, height: height, device: device)
+        return height - frame.height >= minHintBand
+    }
+
+    /// True when, on an iPad, the game's frame would be too small to play in (`minPlayableSide`).
+    public static func isTooSmallToPlay(for orientation: GameOrientation, width: Double, height: Double,
+                                        device: DeviceKind) -> Bool {
+        guard device == .pad, width > 0, height > 0 else { return false }
+        let frame = gameFrame(for: orientation, width: width, height: height, device: device)
+        return min(frame.width, frame.height) < minPlayableSide
     }
 
     // MARK: Shell screens

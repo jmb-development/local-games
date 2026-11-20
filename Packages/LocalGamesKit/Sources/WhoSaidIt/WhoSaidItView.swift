@@ -7,7 +7,9 @@ import SwiftUI
 extension WhoSaidIt: GameUI {
     #if os(iOS)
     @MainActor public static func makeView(_ context: GameViewContext<WhoSaidIt>) -> some View {
+        // Portrait (the default) said out loud so that on an iPad the game gets its column (`gameOrientation`).
         WhoSaidItView(context: context)
+            .gameOrientation(.portrait)
     }
     #endif
 }

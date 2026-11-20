@@ -24,8 +24,6 @@ struct GameContainerView: View {
     @State private var isWide = false
     /// Shown when iOS has not rotated to the requested orientation after a moment (iPhone).
     @State private var showingRotateHint = false
-    /// The space the game container has (inside the safe area and the away pill).
-    @State private var areaSize: CGSize = .zero
     private let device = DeviceKind.current
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -39,87 +37,17 @@ struct GameContainerView: View {
     /// player, so it letterboxes instead (`gameFrame`).
     private var orientationMismatch: Bool { device == .phone && isLandscape != isWide }
 
-    /// The size the game is laid out in on an iPad (`ScreenLayout.gameFrame`); `nil` = the whole space (iPhone, or
-    /// before the space has been measured).
-    private var gameFrame: CGSize? {
-        guard device == .pad, areaSize.width > 0, areaSize.height > 0 else { return nil }
-        let frame = ScreenLayout.gameFrame(for: orientation, width: areaSize.width, height: areaSize.height,
-                                           device: device)
-        return CGSize(width: frame.width, height: frame.height)
-    }
-
-    /// iPad: a landscape game letterboxed in an upright window; the spare band below says the iPad can be turned.
-    private var suggestsTurningIPad: Bool {
-        ScreenLayout.suggestsTurningSideways(for: orientation, width: areaSize.width, height: areaSize.height,
-                                             device: device)
-    }
-
     var body: some View {
-        game.makeView(for: runtime)
-            .environment(\.gameOrientation, orientation)
-            // iPad: a landscape game in an upright window is letterboxed to 4:3, a portrait game in a wide window
-            // gets a centred column (`ScreenLayout.gameFrame`). iPhone: the whole window, which rotates to match.
-            .frame(width: gameFrame?.width, height: gameFrame?.height)
-            .frame(maxWidth: gameFrame == nil ? .infinity : nil, maxHeight: gameFrame == nil ? .infinity : nil)
-            // A real-time match waiting for someone: a card over the game (the chrome stays usable on top).
-            .overlay {
-                if let names = pausedNames {
-                    PausedForAwayCard(names: names, keepPlaying: keepPlaying)
-                        .transition(.opacity)
-                }
+        Group {
+            if device == .pad {
+                // iPad: the game sizes itself to this space in the same pass (`.gameOrientation` reads
+                // `gameArea`), measured outside the away pill so a portrait column never changes width when
+                // someone drops or comes back.
+                GeometryReader { proxy in gameLayer(area: proxy.size) }
+            } else {
+                gameLayer(area: nil)
             }
-            // Landscape: no navigation bar; Leave and the menu float in a glass capsule in the top-leading corner
-            // (`GameChrome.landscapeCorner`) and the away pill floats top-centre, so the game gets the full screen.
-            // Both sit on the game's own frame, so on an iPad they stay in the corner the game keeps clear.
-            .overlay(alignment: .topLeading) {
-                if isLandscape {
-                    LandscapeControls(onRules: { showingRules = true },
-                                      onEndRound: host != nil && !isSolo ? { confirmingEndRound = true } : nil) {
-                        ChromeLeaveButton(title: leaveTitle, isPresented: leaveBinding(landscape: true)) {
-                            leaveActions
-                        } message: {
-                            Text(leaveMessage)
-                        }
-                    }
-                        .padding(.leading, GameChrome.cornerInset)
-                        .padding(.top, GameChrome.cornerInset)
-                        .transition(.opacity)
-                }
-            }
-            .overlay(alignment: .top) {
-                if isLandscape, let text = awayText {
-                    AwayPill(text: text, keepPlaying: keepPlaying)
-                        .frame(maxWidth: 420)
-                        .padding(.horizontal, AppTheme.Spacing.gutter)
-                        .padding(.top, AppTheme.Spacing.xs)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onGeometryChange(for: CGSize.self) { proxy in
-                proxy.size
-            } action: { size in
-                areaSize = size
-            }
-            .onPreferenceChange(GameOrientationPreferenceKey.self) { value in declaredOrientation = value }
-            .background { AppBackground(subtle: true) }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !isLandscape, let text = awayText {
-                    AwayPill(text: text, keepPlaying: keepPlaying)
-                        .padding(.horizontal, AppTheme.Spacing.gutter)
-                        .padding(.vertical, AppTheme.Spacing.xs)
-                        .readableColumn(maxWidth: ScreenLayout.sheetWidth)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if showingRotateHint || suggestsTurningIPad {
-                    RotateHint(orientation: orientation, device: device)
-                        .padding(.bottom, AppTheme.Spacing.xl)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .allowsHitTesting(false)
-                }
-            }
+        }
             .onGeometryChange(for: Bool.self) { proxy in
                 proxy.size.width > proxy.size.height
             } action: { wide in
@@ -196,6 +124,87 @@ struct GameContainerView: View {
                 Button("Keep waiting", role: .cancel) {}
             } message: {
                 Text(endForAwayMessage)
+            }
+    }
+
+    /// The game with its overlays. `area` is the iPad's game space (`nil` on a phone, where the window rotates to
+    /// the game and the game gets all of it).
+    @ViewBuilder private func gameLayer(area: CGSize?) -> some View {
+        let width = Double(area?.width ?? 0)
+        let height = Double(area?.height ?? 0)
+        game.makeView(for: runtime)
+            .environment(\.gameOrientation, orientation)
+            .environment(\.gameArea, area)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onPreferenceChange(GameOrientationPreferenceKey.self) { value in declaredOrientation = value }
+            .background { AppBackground(subtle: true) }
+            // A real-time match waiting for someone: a card over the game (the chrome stays usable on top).
+            .overlay {
+                if let names = pausedNames {
+                    PausedForAwayCard(names: names, keepPlaying: keepPlaying)
+                        .transition(.opacity)
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if !isLandscape, let text = awayText {
+                    AwayPill(text: text, keepPlaying: keepPlaying)
+                        .padding(.horizontal, AppTheme.Spacing.gutter)
+                        .padding(.vertical, AppTheme.Spacing.xs)
+                        .readableColumn(maxWidth: ScreenLayout.sheetWidth)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            // Landscape: no navigation bar; Leave and the menu float in a glass capsule in the top-leading corner
+            // (`GameChrome.landscapeCorner`) and the away pill floats top-centre, so the game gets the full screen.
+            // (A game letterboxed at the bottom of an upright iPad leaves them in the band above it.)
+            .overlay(alignment: .topLeading) {
+                if isLandscape {
+                    LandscapeControls(onRules: { showingRules = true },
+                                      onEndRound: host != nil && !isSolo ? { confirmingEndRound = true } : nil) {
+                        ChromeLeaveButton(title: leaveTitle, isPresented: leaveBinding(landscape: true)) {
+                            leaveActions
+                        } message: {
+                            Text(leaveMessage)
+                        }
+                    }
+                        .padding(.leading, GameChrome.cornerInset)
+                        .padding(.top, GameChrome.cornerInset)
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .top) {
+                if isLandscape, let text = awayText {
+                    AwayPill(text: text, keepPlaying: keepPlaying)
+                        .frame(maxWidth: 420)
+                        .padding(.horizontal, AppTheme.Spacing.gutter)
+                        .padding(.top, AppTheme.Spacing.xs)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            // iPhone: iOS has not rotated after a moment.
+            .overlay(alignment: .bottom) {
+                if showingRotateHint {
+                    RotateHint(orientation: orientation, device: device)
+                        .padding(.bottom, AppTheme.Spacing.xl)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .allowsHitTesting(false)
+                }
+            }
+            // iPad held upright with a landscape game letterboxed at the bottom: the pill in the band above it.
+            .overlay(alignment: .top) {
+                if area != nil, ScreenLayout.showsTurnHint(for: orientation, width: width, height: height,
+                                                           device: device,
+                                                           interfaceIsPortrait: DeviceKind.interfaceIsPortrait) {
+                    RotateHint(orientation: orientation, device: device)
+                        .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.m)
+                        .allowsHitTesting(false)
+                }
+            }
+            // iPad: a frame too small to play in (a landscape game in a narrow Split View column).
+            .overlay {
+                if ScreenLayout.isTooSmallToPlay(for: orientation, width: width, height: height, device: device) {
+                    WindowTooSmallCard()
+                }
             }
     }
 
@@ -404,6 +413,28 @@ private struct PausedForAwayCard: View {
         .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
         .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity)
+    }
+}
+/// iPad: the game's window is too small to play in (`ScreenLayout.isTooSmallToPlay`), e.g. a landscape game in a
+/// narrow Split View column. Covers the game; Leave stays usable on top.
+private struct WindowTooSmallCard: View {
+    var body: some View {
+        VStack(spacing: AppTheme.Spacing.s) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(AppTheme.Accent.terracotta)
+                .accessibilityHidden(true)
+            Text("Make this window bigger to play")
+                .font(.headline)
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(AppTheme.Spacing.m)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppTheme.Surface.base)
+        .accessibilityElement(children: .combine)
     }
 }
 #endif

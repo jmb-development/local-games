@@ -7,7 +7,9 @@ import SwiftUI
 extension Sketch: GameUI {
     #if os(iOS)
     @MainActor public static func makeView(_ context: GameViewContext<Sketch>) -> some View {
+        // Portrait (the default) said out loud so that on an iPad the game gets its column (`gameOrientation`).
         SketchView(context: context)
+            .gameOrientation(.portrait)
     }
     #endif
 }
