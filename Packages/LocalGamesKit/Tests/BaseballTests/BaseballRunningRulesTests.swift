@@ -211,6 +211,36 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertFalse(greedy.isSafe(on))
     }
 
+    /// A stealer from first held at the bag (Back) while a fly is up lost time an untouched runner didn't: when it
+    /// drops for a single and the batter forces them on to second, the race decides it, and a quick throw there
+    /// beats them. The stealer nobody touched is raced too, and makes it.
+    func testAStealerHeldUpOnAFlyIsRacedWhenForcedOn() {
+        func play(_ calls: [B.RunCall]) -> B.RunPlay {
+            var run = B.RunPlay(by: nil, bases: 0b001, outs: 0, hold: 2.0, plan: B.contactPlan(bases: 0b001, hold: true),
+                                planAt: nil)
+            run.steal = 1 << 1
+            run.jump = 0.4
+            run.setPlan(record(.single, hang: 2.0, runners: [1, 2, -1, -1]), caught: false)
+            run.planAt = 2.0
+            run.calls = calls
+            return run
+        }
+        let release = 2.0 + B.throwRelease
+        let clock = B.RunClock(release: release)
+        let near = Vec2(0, 50)
+        let held = play([call(1, 1 << 1, go: false, at: 0.3)])
+        let spot = B.runTrace(held, clock: clock, at: release).first { $0.start == 1 }!
+        XCTAssertEqual(spot.target, 2, "forced on by the batter")
+        XCTAssertFalse(held.isSafe(spot), "held up, they lost time")
+        XCTAssertTrue(B.racedTargets(held, clock: clock).contains(2))
+        XCTAssertEqual(B.race(held, clock: clock, from: near, to: 2, outs: 0).ends[1], 0, "the throw beats them")
+
+        let untouched = play([])
+        let on = B.runTrace(untouched, clock: clock, at: release).first { $0.start == 1 }!
+        XCTAssertEqual(on.target, 2)
+        XCTAssertEqual(B.race(untouched, clock: clock, from: near, to: 2, outs: 0).ends[1], 2, "already there")
+    }
+
     // MARK: 3. An early Go is no better than a good tag-up
 
     /// A Go the moment the fly goes up, a Go once the runner is back on the bag, and a Go just after the catch
@@ -600,6 +630,59 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertGreaterThan(one, 50, "some don't")
     }
 
+    /// Real flight: a raced double play is drawn on the rule's timing. The relay is held at second for the turn and
+    /// reaches first exactly when the batter is drawn out there, which is when the race put them out; the play
+    /// is shown until then. The rules table's quick pivot is drawn as before.
+    func testTheDrawnRelayReachesFirstAsTheBatterIsOut() throws {
+        let fieldTime = 0.7, point = B.polar(30, -12)
+        XCTAssertTrue(B.turnsTwo(fieldTime: fieldTime, from: point, realFlight: true))
+        var run = B.RunPlay(by: nil, bases: 0b001, outs: 0, hold: nil, plan: B.contactPlan(bases: 0b001, hold: false),
+                            planAt: nil)
+        var hit = record(.doublePlay, runners: [0, 0, -1, -1], fieldTime: fieldTime)
+        hit.fieldX = point.x
+        hit.fieldY = point.y
+        run.setPlan(hit, caught: false)
+        run.planAt = fieldTime
+        run.calls = []
+        let thrown = 1.4
+        let clock = B.RunClock(release: fieldTime + B.throwRelease, thrown: thrown)
+        let chance = B.FieldChance(fielder: 4, x: point.x, y: point.y, time: fieldTime, window: 0.4, hang: 0, dive: false,
+                                   flight: B.BallLaunch(speed: 20, launch: -5, spray: -12))
+        let race = B.race(run, clock: clock, from: chance.point, to: 2, outs: 0, realFlight: true)
+        XCTAssertEqual(race.ends[0], 0)
+        XCTAssertTrue(race.relay)
+        hit.chance = chance
+        hit.throwTo = 2
+        hit.throwAt = thrown
+        hit.relay = true
+        let plan = try XCTUnwrap(B.throwTimeline(hit))
+        let relayArrive = try XCTUnwrap(plan.relayArrive)
+        // The relay reaches first as the race has the batter out (race clock: the pick stood still).
+        let release = fieldTime + B.throwRelease
+        let outOnRaceClock = try XCTUnwrap(race.outAt[0])
+        XCTAssertEqual(relayArrive - (thrown - release), outOnRaceClock, accuracy: 1e-9)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(plan.relayStart), plan.arrive + B.doublePlayTurn - 0.3,
+                                    "held at second for the turn")
+        let choice = B.ThrowChoice(targets: [1, 2], auto: 2, opens: fieldTime, window: B.throwWindow, thrower: PlayerID("p1"))
+        let ball = B.thrownBall(plan, chance: chance, choice: choice, at: relayArrive)
+        XCTAssertEqual((ball.position - B.basePosition(1)).length, 0, accuracy: 1e-6)
+        let before = B.thrownBall(plan, chance: chance, choice: choice, at: relayArrive - 0.05)
+        XCTAssertGreaterThan((before.position - B.basePosition(1)).length, 0.5, "still on its way")
+        let batter = { (t: Double) in B.settledRunners(run, hit: hit, at: t).first { $0.start == 0 }! }
+        XCTAssertFalse(batter(relayArrive - 0.02).out)
+        XCTAssertTrue(batter(relayArrive).out)
+        XCTAssertGreaterThanOrEqual(hit.duration, relayArrive + B.throwSettle - 1e-9)
+
+        // The rules table: the quick pivot, as ever.
+        var table = hit
+        table.chance = B.FieldChance(fielder: 4, x: point.x, y: point.y, time: fieldTime, window: 0.4, hang: 0,
+                                     dive: false)
+        let old = try XCTUnwrap(B.throwTimeline(table))
+        XCTAssertEqual(try XCTUnwrap(old.relayStart), old.arrive + B.relayPivot, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(old.relayArrive),
+                       old.arrive + B.relayPivot + B.throwFlight(from: B.basePosition(2), to: 1), accuracy: 1e-9)
+    }
+
     // MARK: An early-tapped catch is the catch
 
     /// Taps the catch `early` seconds before the ball reaches the glove (inside the window): the host takes it there
@@ -732,6 +815,59 @@ final class BaseballRunningRulesTests: XCTestCase {
         print("RACED plays \(plays) caught in the air \(caughtInAir)")
         XCTAssertGreaterThan(plays, 200)
         XCTAssertGreaterThan(caughtInAir, 30)
+    }
+
+    // MARK: One auto throw
+
+    /// Over many raced plays (random runners, outs and Go/Back calls, some made while the throw is picked), the
+    /// throw the host makes if nobody picks is always the one the throw pad stars and a computer fielder picks.
+    func testTheHostThePadAndTheComputerAgreeOnTheThrow() throws {
+        var rng = GameRNG(seed: 91)
+        var compared = 0
+        for seed in 1...4000 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: true))
+            sim.state.bases = Int.random(in: 1...7, using: &rng)
+            sim.state.outs = Int.random(in: 0...1, using: &rng)
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            let late = Double.random(in: -0.1...0.1, using: &rng)
+            while B.phaseElapsed(sim.state) < p.plateTime + max(late, 0) + 0.02 { try sim.tick(B.dt) }
+            try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late,
+                                        height: p.y + Double.random(in: -0.35...0.35, using: &rng),
+                                        power: Double.random(in: 0.2...1, using: &rng))),
+                         as: try XCTUnwrap(sim.state.batter))
+            guard sim.state.phase == .play, let by = sim.state.run?.by else { continue }
+            let phone = BaseballClient(me: by)
+            var seq = 0
+            var steps = 0
+            while !sim.state.runDone, sim.state.phase == .play, steps < 900 {
+                try sim.tick(B.dt)
+                steps += 1
+                let now = B.phaseElapsed(sim.state)
+                if let chance = sim.state.chance, sim.state.throwChoice == nil, abs(now - chance.time) < B.dt / 2 {
+                    try? sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: now)),
+                                  as: chance.by ?? sim.state.teams[1 - sim.state.half][0])
+                }
+                if seq < 4, Double.random(in: 0..<1, using: &rng) < 0.04 {
+                    seq += 1
+                    try? sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: seq,
+                                                 runners: Int.random(in: 1...15, using: &rng),
+                                                 go: Double.random(in: 0..<1, using: &rng) < 0.7, time: now)), as: by)
+                }
+                guard steps % 3 == 0, let choice = sim.state.throwChoice, let chance = sim.state.chance,
+                      let run = sim.state.run, run.raced else { continue }
+                let view = sim.publicView()
+                phone.receive(view, at: 100 + now)
+                compared += 1
+                XCTAssertEqual(phone.recommendedThrow, choice.auto, "seed \(seed): the pad's star, \(choice.targets)")
+                XCTAssertEqual(B.racedAutoThrow(try XCTUnwrap(view.run), chance: chance, choice: choice, outs: view.outs),
+                               choice.auto, "seed \(seed): the computer's pick")
+            }
+        }
+        print("AUTO THROW compared \(compared)")
+        XCTAssertGreaterThan(compared, 500)
     }
 
     // MARK: Foul pop-ups (real flight)
