@@ -48,6 +48,11 @@ final class BaseballProportionsTests: XCTestCase {
         return all
     }
 
+    /// Both kinds of figure at both levels (the level shapes the spoon's line through the ring).
+    private var kindsAndLevels: [(SpoonBallPieces.Kind, SpoonBallDifficulty)] {
+        SpoonBallPieces.Kind.allCases.flatMap { kind in SpoonBallDifficulty.allCases.map { (kind, $0) } }
+    }
+
     // MARK: Today's look
 
     /// The knob stands at 1.0, and there every size it drives is exactly the number it was written as.
@@ -112,10 +117,10 @@ final class BaseballProportionsTests: XCTestCase {
     /// Both hands stay on the handle through every moment of every swing, where the spoon is in the world.
     func testTheHandsAreOnTheSpoon() {
         at(small) {
-            for kind in P.Kind.allCases {
+            for (kind, difficulty) in kindsAndLevels {
                 for aim in aims {
                     for (load, progress) in moments {
-                        let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
+                        let pose = S.pose(aim: aim, kind: kind, difficulty: difficulty, load: load, progress: progress)
                         let drive = Fig.batting(pose)
                         let what = "\(kind) at \(aim), load \(load), swing \(String(describing: progress))"
                         XCTAssertLessThan(Fig.gripGap(drive), Fig.gripTolerance, what)
@@ -139,12 +144,12 @@ final class BaseballProportionsTests: XCTestCase {
         for scale in [nil, small] as [Float?] {
             at(scale) {
                 var worst: Float = 0
-                for kind in P.Kind.allCases {
+                for (kind, difficulty) in kindsAndLevels {
                     for aim in aims {
                         var all = moments
                         for l in 1...9 { all.append((Float(l) / 10, nil)) }
                         for (load, progress) in all {
-                            worst = max(worst, Fig.gripGap(Fig.batting(S.pose(aim: aim, kind: kind, load: load,
+                            worst = max(worst, Fig.gripGap(Fig.batting(S.pose(aim: aim, kind: kind, difficulty: difficulty, load: load,
                                                                                progress: progress))))
                         }
                     }
@@ -157,9 +162,9 @@ final class BaseballProportionsTests: XCTestCase {
     /// At contact the spoon lies square across the plate, through the ring, on the bowl.
     func testAtContactTheSpoonLiesThroughTheRing() {
         at(small) {
-            for kind in P.Kind.allCases {
+            for (kind, difficulty) in kindsAndLevels {
                 for aim in aims {
-                    let pose = S.pose(aim: aim, kind: kind, load: 0, progress: Double(S.contact))
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: difficulty, load: 0, progress: Double(S.contact))
                     let what = "\(kind) at \(aim)"
                     XCTAssertEqual(pose.yaw, 0, accuracy: 1e-6, what)
                     let ring = F.aimWorld(aim)
@@ -167,7 +172,7 @@ final class BaseballProportionsTests: XCTestCase {
                     let target = SIMD2(ring.x, max(ring.y, S.lineFloor))
                     let hands = SIMD2(pose.hands.x, pose.hands.y)
                     for power in [0, 0.5, 1.0] {
-                        let half = F.aimRadii(power: power)
+                        let half = F.aimRadii(power: power, difficulty: difficulty)
                         let p = SIMD2((hands.x - target.x) / half.x, (hands.y - target.y) / half.y)
                         let v = simd_normalize(SIMD2(d.x / half.x, d.y / half.y))
                         let nearest = p - v * simd_dot(p, v)
@@ -184,10 +189,10 @@ final class BaseballProportionsTests: XCTestCase {
     /// Waiting, the spoon is up and back over the rear shoulder, clear of the zone's face.
     func testTheReadyStanceKeepsItsShape() {
         at(small) {
-            for kind in P.Kind.allCases {
+            for (kind, difficulty) in kindsAndLevels {
                 for aim in aims {
                     for load in [Float(0), 0.5, 1] {
-                        let pose = S.pose(aim: aim, kind: kind, load: load, progress: nil)
+                        let pose = S.pose(aim: aim, kind: kind, difficulty: difficulty, load: load, progress: nil)
                         let what = "\(kind) at \(aim), load \(load)"
                         let body = Fig.pose(Fig.batting(pose))
                         let rear = pose.feet + Fig.batterBody(pose).act(body.upperRight.position * small)

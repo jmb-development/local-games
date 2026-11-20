@@ -57,6 +57,11 @@ final class BaseballFigureTests: XCTestCase {
         return all
     }
 
+    /// Both kinds of figure at both levels (the level shapes the spoon's line through the ring).
+    private var kindsAndLevels: [(SpoonBallPieces.Kind, SpoonBallDifficulty)] {
+        SpoonBallPieces.Kind.allCases.flatMap { kind in SpoonBallDifficulty.allCases.map { (kind, $0) } }
+    }
+
     // MARK: Size
 
     /// The figure stands exactly the pieces' height (6) to the top of its cap, its soles on the table, and its
@@ -227,7 +232,7 @@ final class BaseballFigureTests: XCTestCase {
         var all = drives
         for aim in [Vec2(-1.6, -1.6), Vec2(0, 0), Vec2(1.6, 1.6), Vec2(1.6, -1.6)] {
             for (load, progress) in moments {
-                all.append(Fig.batting(S.pose(aim: aim, kind: .tomatoes, load: load, progress: progress)))
+                all.append(Fig.batting(S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: load, progress: progress)))
             }
         }
         all.append(Fig.catcher(mitt: F.mittRest, spot: F.catcherSpot).drive)
@@ -266,10 +271,10 @@ final class BaseballFigureTests: XCTestCase {
     /// The batter holds the spoon in both hands, on the handle at its grip, for every aim the rules allow and every
     /// moment of the swing: aiming, loading, the release, contact and the follow-through.
     func testTheBatterHoldsTheSpoonInBothHands() {
-        for kind in SpoonBallPieces.Kind.allCases {
+        for (kind, difficulty) in kindsAndLevels {
             for aim in aims {
                 for (load, progress) in moments {
-                    let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: difficulty, load: load, progress: progress)
                     let drive = Fig.batting(pose)
                     let what = "\(aim), load \(load), swing \(String(describing: progress))"
                     XCTAssertLessThan(Fig.gripGap(drive), Fig.gripTolerance, what)
@@ -298,20 +303,20 @@ final class BaseballFigureTests: XCTestCase {
         for x in [-edge, 0, edge] {
             for y in [-edge, 0, edge] {
                 let aim = Vec2(x, y)
-                let cocked = S.pose(aim: aim, kind: .tomatoes, load: 1, progress: nil)
-                let contact = S.pose(aim: aim, kind: .tomatoes, load: 0, progress: Double(S.contact))
-                let through = S.pose(aim: aim, kind: .tomatoes, load: 0, progress: 1)
+                let cocked = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 1, progress: nil)
+                let contact = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: Double(S.contact))
+                let through = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: 1)
                 XCTAssertGreaterThan(cocked.bowl.z, cocked.hands.z + 2, "cocked back toward the catcher at \(aim)")
                 XCTAssertGreaterThan(contact.bowl.x, contact.hands.x + 5, "across the plate at \(aim)")
                 XCTAssertGreaterThan(contact.bowl.x, -F.zoneScale, "over the plate")
                 XCTAssertLessThan(through.bowl.z, contact.bowl.z - 2, "on round toward the pitcher at \(aim)")
                 // Mid-swing the bowl crosses the zone's plane, in the zone's width.
                 var crossed = false
-                var last = S.pose(aim: aim, kind: .tomatoes, load: 0, progress: S.atTap)
+                var last = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: S.atTap)
                 var t = S.atTap
                 while t < 1 {
                     t += 0.01
-                    let pose = S.pose(aim: aim, kind: .tomatoes, load: 0, progress: t)
+                    let pose = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: t)
                     if (last.bowl.z - F.spoonHandsZ) * (pose.bowl.z - F.spoonHandsZ) <= 0,
                        abs(pose.bowl.x) < F.zoneOuter + S.bowlHalf.x + 1 {
                         crossed = true

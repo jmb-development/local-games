@@ -55,6 +55,11 @@ final class BaseballSwingTests: XCTestCase {
 
     private let kinds = SpoonBallPieces.Kind.allCases
 
+    /// Both kinds of figure at both levels (the level shapes the spoon's line through the ring).
+    private var kindsAndLevels: [(SpoonBallPieces.Kind, SpoonBallDifficulty)] {
+        SpoonBallPieces.Kind.allCases.flatMap { kind in SpoonBallDifficulty.allCases.map { (kind, $0) } }
+    }
+
     /// A rotation of `angle` about the unit `axis` (Rodrigues), as three columns, and two of them multiplied.
     struct Matrix {
         var c0, c1, c2: SIMD3<Float>
@@ -269,12 +274,12 @@ final class BaseballSwingTests: XCTestCase {
     /// at a time, from the ready stance to fully cocked.
     func testTheBatterWaitsInAReadyStance() {
         typealias Fig = SpoonBallFigure
-        for kind in kinds {
+        for (kind, difficulty) in kindsAndLevels {
             for aim in aims {
                 var last: S.Pose?
                 for k in 0...50 {
                     let load = Float(k) / 50
-                    let pose = S.pose(aim: aim, kind: kind, load: load, progress: nil)
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: difficulty, load: load, progress: nil)
                     let what = "\(kind) at \(aim), load \(load)"
                     let body = Fig.pose(Fig.batting(pose))
                     let rear = pose.feet + Fig.batterBody(pose).act(body.upperRight.position)
