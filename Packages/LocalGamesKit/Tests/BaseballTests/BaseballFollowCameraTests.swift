@@ -658,7 +658,7 @@ final class BaseballFollowCameraTests: XCTestCase {
         var camera = BattersCamera(heights: [], wanted: [], arrival: 0, foul: foul,
                                    kind: sim.state.hit?.kind ?? sim.state.chance.map { _ in .flyOut })
         now = swingAt
-        while now <= swingAt + trip + 0.8 {
+        while now <= swingAt + 1.3 {
             while let next = views.first, next.at <= now + 1e-9 {
                 if client.view?.phase != .play { camera.arrival = camera.heights.count }
                 client.receive(next.view, at: next.at)
@@ -678,14 +678,29 @@ final class BaseballFollowCameraTests: XCTestCase {
     /// play arrives the eye is no higher than the play's camera wants (by more than 4 units: it never has to come
     /// back down, as it did when it headed for the whole field first); and from the swing until half a second
     /// after the play has arrived the eye never comes down and then goes back up by a visible amount (3 units
-    /// either way). A foul (timing well off) holds the batting shot throughout.
+    /// either way); nor, over the 1.3 s from the swing, does it come down from the highest it has been by more than
+    /// it does with no lag at all (the play's own camera; 1 unit to spare): however late the play arrives, my
+    /// own guess at it never rises past where the camera then settles. A foul (timing well off) holds the batting
+    /// shot throughout.
     func testTheBattersCameraMovesOneWayThroughContact() throws {
         var checked = 0, fouls = 0
-        var over: Float = -.infinity
+        var over: Float = -.infinity, worstSettle: Float = -.infinity
         for seed in 1...300 as ClosedRange<UInt64> {
+            var noLag: Float?
             for (trip, edge) in [(0.0, nil), (0.15, nil), (0.3, nil), (0.5, nil), (0.3, -0.96), (0.3, 0.96)] as [(Double, Double?)] {
                 guard let camera = try Self.battersCamera(seed: seed, trip: trip, edge: edge) else { continue }
                 let at = "seed \(seed) trip \(trip) \(String(describing: camera.kind))"
+                // The furthest the eye comes down from the highest it has been, from the swing on.
+                var peak = -Float.infinity, settle: Float = 0
+                for y in camera.heights {
+                    peak = max(peak, y)
+                    settle = max(settle, peak - y)
+                }
+                if trip == 0, edge == nil { noLag = settle }
+                if let noLag, !camera.foul {
+                    worstSettle = max(worstSettle, settle - noLag)
+                    XCTAssertLessThanOrEqual(settle, noLag + 1, "\(at): comes down \(settle) from its highest (\(noLag) with no lag)")
+                }
                 let h = Array(camera.heights.prefix(camera.arrival + Int(0.5 / Self.dt)))
                 if camera.foul {
                     fouls += 1
@@ -719,7 +734,7 @@ final class BaseballFollowCameraTests: XCTestCase {
         }
         XCTAssertGreaterThan(checked, 400)
         XCTAssertGreaterThan(fouls, 10)
-        print("Batter's camera through contact: \(checked) hits, \(fouls) fouls; as the play arrives the eye is at most \(over) above where it wants to be")
+        print("Batter's camera through contact: \(checked) hits, \(fouls) fouls; as the play arrives the eye is at most \(over) above where it wants to be; it comes down from its highest at most \(worstSettle) more than with no lag")
     }
 
 

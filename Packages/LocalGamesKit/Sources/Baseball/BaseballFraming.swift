@@ -317,8 +317,8 @@ public enum SpoonBallFraming {
         var share = 1.0
         if view.phase == .play, view.hit != nil || view.chance != nil {
             play = Play(client: client, view: view, at: now)
-        } else if let preview, !preview.isFoul, let at = client.mySwingAt {
-            play = Play(predicting: preview, bases: view.bases, outs: view.outs, at: now - at)
+        } else if let preview, !preview.isFoul, let guess = client.myGuess, let at = client.mySwingAt {
+            play = Play(predicting: guess, bases: view.bases, at: now - at)
             share = predictionShare
         } else {
             return CameraAim(kind)
@@ -363,16 +363,13 @@ public enum SpoonBallFraming {
             myCatch = client.myCatchMade
         }
 
-        /// My own hit, `time` seconds after the swing, before the host's play arrives: the preview line (the
-        /// middle of what the host decides, without its small spread) and the fielder who gets to it
-        /// (`Baseball.fieldBall`; the runners' coin flips there don't move the camera), simply followed. Whether
-        /// it becomes a fielding chance or a throw choice can turn on the host's spread, so the camera doesn't
-        /// head for a fixed shot it might have to come back from: it follows the ball, which the play's own
-        /// camera, when it arrives, carries on doing or rises from (a quick play's diamond).
-        init(predicting preview: Baseball.BattedBall, bases: Int, outs: Int, at time: Double) {
-            var rng = GameRNG(seed: 1)
-            self.hit = Baseball.fieldBall(preview, bases: bases, outs: outs, rng: &rng)
-            self.chance = nil
+        /// My own hit, `time` seconds after the swing with `bases` occupied, before the host's play arrives: my
+        /// guess at the play (`BaseballClient.myGuess`: the preview line, the middle of what the host decides
+        /// without its small spread, fielded as the host fields it, worked out once at the swing), framed just
+        /// as the play itself will be, so when it arrives the camera carries on rather than turning round.
+        init(predicting guess: BaseballClient.Guess, bases: Int, at time: Double) {
+            self.hit = guess.hit
+            self.chance = guess.chance
             self.choice = nil
             self.bases = bases
             self.playTime = time
