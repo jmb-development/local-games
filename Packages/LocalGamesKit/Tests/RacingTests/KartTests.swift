@@ -375,9 +375,12 @@ final class KartTests: XCTestCase {
         // Marble Drop: lands behind; the kart behind rolls over it and spins; the dropper is safe from it.
         s = lineUp(straight, straight - 120)
         try use(.marbleDrop, by: 0, in: &s)
-        XCTAssertEqual(s.traps.count, 1)
-        let trap = s.traps[0].position
-        XCTAssertLessThan((trap - s.racers[0].car.position).dot(s.racers[0].car.forward), 0, "behind the dropper")
+        XCTAssertEqual(s.traps.count, RaceItems.marblesPerDrop, "three marbles in a fan")
+        for t in s.traps {
+            XCTAssertLessThan((t.position - s.racers[0].car.position).dot(s.racers[0].car.forward), 0, "behind the dropper")
+        }
+        let across = s.traps.map { ($0.position - s.racers[0].car.position).dot(s.racers[0].car.forward.perpendicular) }
+        XCTAssertEqual((across.max() ?? 0) - (across.min() ?? 0), 2 * RaceItems.marbleSpread, accuracy: 1e-6)
         spun = false
         for _ in 0..<40 where !spun {
             try tick(&s)
@@ -385,7 +388,26 @@ final class KartTests: XCTestCase {
         }
         XCTAssertTrue(spun)
         XCTAssertEqual(s.racers[0].kart.spin, 0)
-        XCTAssertTrue(s.traps.isEmpty)
+        XCTAssertTrue(s.traps.isEmpty, "one hit scatters the whole fan")
+        XCTAssertEqual(s.hits.filter { $0.kind == .marble }.count, 1, "one fan, one hit")
+
+        // A shielded kart driving through a fan loses the shield and is not then spun by the next marble.
+        s = lineUp(straight, straight - 120)
+        try use(.jellyShield, by: 1, in: &s)
+        try use(.marbleDrop, by: 0, in: &s)
+        try tick(&s, 40)
+        XCTAssertEqual(s.racers[1].shield, 0, "the shield popped")
+        XCTAssertEqual(s.racers[1].kart.spin, 0, "and nothing spun the kart after it")
+
+        // Dropped while hugging the edge, the whole fan still lands on the road.
+        s = lineUp(straight, straight - 400)
+        let edgePose = track.pose(atDistance: straight, lateralOffset: track.halfWidth - 6)
+        s.racers[0].car = CarState(position: edgePose.position, heading: edgePose.heading, speed: 200)
+        try use(.marbleDrop, by: 0, in: &s)
+        XCTAssertEqual(s.traps.count, RaceItems.marblesPerDrop)
+        for t in s.traps {
+            XCTAssertLessThanOrEqual(track.closestPoint(to: t.position).distance, track.halfWidth - 7.9, "on the road")
+        }
 
         // Syrup Storm: falls on the leader after a short warning, slowing them; the second kart is spared.
         s = lineUp(straight - 300, straight)
@@ -402,6 +424,24 @@ final class KartTests: XCTestCase {
         try use(.syrupStorm, by: 1, in: &s)
         try tick(&s, RaceItems.syrupFallSteps + 1)
         XCTAssertGreaterThan(s.racers[0].kart.sticky, 0)
+
+        // A kart right beside the leader gets splashed too; the thrower never does.
+        s = makeState(players: 3, trackID: 6)
+        s.boxes = Array(repeating: 1000, count: course.boxes.count)
+        for (i, offset) in [(0, -300.0), (1, 0.0), (2, -10.0)] {
+            let pose = track.pose(atDistance: straight + offset, lateralOffset: i == 2 ? 30 : 0)
+            s.racers[i].car = CarState(position: pose.position, heading: pose.heading, speed: 200)
+            let proj = track.closestPoint(to: pose.position)
+            s.racers[i].segment = proj.segmentIndex
+            s.racers[i].progress = track.progress(atDistance: proj.distanceAlong)
+            s.racers[i].nextCheckpoint = min(Racing.checkpoints, Int(s.racers[i].progress * 4) + 1)
+            s.racers[i].input = CarInput(steer: 0, throttle: 1)
+        }
+        try use(.syrupStorm, by: 0, in: &s)
+        try tick(&s, RaceItems.syrupFallSteps + 1)
+        XCTAssertGreaterThan(s.racers[1].kart.sticky, 0, "the leader")
+        XCTAssertGreaterThan(s.racers[2].kart.sticky, 0, "the kart beside the leader is splashed")
+        XCTAssertEqual(s.racers[0].kart.sticky, 0)
 
         // Pepper Puff and Toaster Rocket: boosts; the rocket also shrugs off hits.
         s = lineUp(straight - 300, straight)
