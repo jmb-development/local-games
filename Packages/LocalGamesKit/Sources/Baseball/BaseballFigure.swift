@@ -61,7 +61,7 @@ public enum SpoonBallFigure {
     public static let headUp: Float = 0.93
     public static let headRadius: Float = 0.95
     /// The eyes: their middles from the head's middle (ahead, up, apart) and their radius.
-    public static let eye = SIMD3<Float>(0.84, 0.06, 0.36)
+    public static let eye = SIMD3<Float>(0.84, -0.1, 0.36)
     public static let eyeRadius: Float = 0.19
     /// The cap's crown (a squashed ball over the top of the head): its middle above the head's middle and its
     /// half-sizes, so its top is the figure's `height`.

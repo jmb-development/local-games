@@ -58,12 +58,12 @@ public enum SpoonBallPieces {
 
     // MARK: The bases
 
-    /// First, second and third are small dinner plates lying on the board (home is the big plate the zone
-    /// stands on): the rim's radius, the plate's height at the rim and the radius of its flat well. As wide as
-    /// the slices of toast they replace were across their corners, so the fielders' team rings stay clear.
+    /// First, second and third are small dinner plates lying on the board (`KitchenProps.plate`, 26 cm across
+    /// and 2.3 cm tall at its rim, drawn at `baseRadius`; home is the big plate the zone stands on): the rim's
+    /// radius and its top. No wider than the slices of toast they replace reached at their corners, so the
+    /// fielders' team rings stay as clear of them as before.
     public static let baseRadius: Float = 3.0
-    public static let baseRimTop: Float = 0.45
-    public static let baseWellRadius: Float = 2.0
+    public static var baseRimTop: Float { baseRadius * 2.3 / 13 }
 }
 
 /// The flat layers drawn on the board and the cloth, as heights over the surface they lie on (the bread board's

@@ -305,7 +305,7 @@ final class BaseballSwingTests: XCTestCase {
     // MARK: Team rings
 
     /// The team ring round a fielder's or runner's foot shows outside both pieces' feet, and the rings of two
-    /// fielders at their spots never touch (nor does a corner infielder's touch its base's toast).
+    /// fielders at their spots never touch (nor does a corner infielder's touch its base's plate).
     func testTeamRingsSitOutsideTheFootAndApart() {
         let P = SpoonBallPieces.self
         for kind in kinds {
@@ -318,9 +318,9 @@ final class BaseballSwingTests: XCTestCase {
             for (j, b) in ringed where j > i {
                 XCTAssertGreaterThan((a - b).length, Double(2 * outer + 1), "fielders \(i) and \(j)")
             }
-            // A toast base is 4.4 across: its corner reaches 3.1 from its middle.
+            // A base is a small plate `baseRadius` (3.0) round.
             for base in 1...3 {
-                XCTAssertGreaterThan((a - B.basePosition(base)).length, Double(outer + 3.2), "fielder \(i), base \(base)")
+                XCTAssertGreaterThan((a - B.basePosition(base)).length, Double(outer + P.baseRadius + 0.1), "fielder \(i), base \(base)")
             }
         }
     }

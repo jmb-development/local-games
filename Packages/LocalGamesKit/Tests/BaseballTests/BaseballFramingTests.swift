@@ -664,9 +664,10 @@ final class BaseballFramingTests: XCTestCase {
                 for (rect, what) in phone.battingHUD {
                     XCTAssertFalse(box.intersects(rect), "runner on \(base) under the \(what) on \(size): \(box)")
                 }
-                // The toast itself (4.4 across, turned square to the baselines).
-                let centre = fieldPoint(B.basePosition(base), F.boardTop + 0.58)
-                for (dx, dz) in [(Float(3.1), Float(0)), (-3.1, 0), (0, 3.1), (0, -3.1)] {
+                // The base's plate itself, round its rim.
+                let centre = fieldPoint(B.basePosition(base), F.boardTop + SpoonBallPieces.baseRimTop)
+                let r = SpoonBallPieces.baseRadius
+                for (dx, dz) in [(r, Float(0)), (-r, 0), (0, r), (0, -r)] {
                     let s = try XCTUnwrap(F.batting.project(centre + [dx, 0, dz], width: size.x, height: size.y))
                     let point = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
                     for (rect, what) in phone.layout.battingHUD {
