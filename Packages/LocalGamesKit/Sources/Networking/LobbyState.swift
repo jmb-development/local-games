@@ -64,6 +64,22 @@ public struct LobbyState: Codable, Hashable, Sendable {
         gameSettings = try c.decodeIfPresent([String: [String: String]].self, forKey: .gameSettings) ?? [:]
     }
 
+    /// Encodes a snapshot as it always was; `gameSettings` only once the host has picked something, so a lobby
+    /// with no picks sends what it did before settings existed.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(sessionName, forKey: .sessionName)
+        try c.encode(hostID, forKey: .hostID)
+        try c.encode(players, forKey: .players)
+        try c.encodeIfPresent(selectedGameID, forKey: .selectedGameID)
+        try c.encode(maxPlayers, forKey: .maxPlayers)
+        try c.encode(isGameInProgress, forKey: .isGameInProgress)
+        try c.encode(awayPlayerIDs, forKey: .awayPlayerIDs)
+        try c.encode(botSkills, forKey: .botSkills)
+        try c.encode(gameVersions, forKey: .gameVersions)
+        if !gameSettings.isEmpty { try c.encode(gameSettings, forKey: .gameSettings) }
+    }
+
     /// The picks for `game`'s settings: the host's where valid, the defaults otherwise (every setting present).
     public func settings(for game: AnyGame) -> GameSettingValues {
         GameSetting.resolve(gameSettings[game.id] ?? [:], for: game.settings)

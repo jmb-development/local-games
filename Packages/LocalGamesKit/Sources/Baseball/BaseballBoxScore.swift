@@ -33,10 +33,8 @@ extension Baseball {
         for team in 0..<2 where state.teams.indices.contains(team) {
             let hits = state.teams[team].reduce(0) { $0 + (state.stats[$1]?.hits ?? 0) }
             let cells = lines[team].map { $0.map(String.init) ?? "X" } + ["\(state.runs[team])", "\(hits)"]
-            let byInning = lines[team].map { $0.map(String.init) ?? "not played" }.joined(separator: ", ")
-            let spoken = "\(teamNames[team]), \(plural(state.runs[team], "run")), \(plural(hits, "hit")). "
-                + "By inning: \(byInning)"
-            teamRows.append(ResultTable.Row(label: teamNames[team], cells: cells, spoken: spoken))
+            // VoiceOver reads it from the cells and the spoken headers ("Inning 1 2, ..., Runs 3, Hits 5").
+            teamRows.append(ResultTable.Row(label: teamNames[team], cells: cells))
         }
         tables.append(ResultTable(title: "Runs by inning",
                                   columns: (1...max(innings, 1)).map(String.init) + ["R", "H"],

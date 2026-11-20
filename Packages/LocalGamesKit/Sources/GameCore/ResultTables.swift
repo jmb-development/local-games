@@ -26,13 +26,28 @@ public struct ResultTable: Hashable, Codable, Sendable {
 
         enum CodingKeys: String, CodingKey { case label, playerID, cells, isTotal, spoken }
 
+        /// Decodes a row; a player row's label may be left out (it is the player's id), and `isTotal` when false.
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            label = try c.decode(String.self, forKey: .label)
             playerID = try c.decodeIfPresent(PlayerID.self, forKey: .playerID)
+            guard let label = try c.decodeIfPresent(String.self, forKey: .label) ?? playerID?.rawValue else {
+                throw DecodingError.keyNotFound(CodingKeys.label, .init(codingPath: c.codingPath,
+                                                                        debugDescription: "A row needs a label"))
+            }
+            self.label = label
             cells = try c.decode([String].self, forKey: .cells)
             isTotal = try c.decodeIfPresent(Bool.self, forKey: .isTotal) ?? false
             spoken = try c.decodeIfPresent(String.self, forKey: .spoken)
+        }
+
+        /// Encodes only what a row needs: no label when it is the player's id, no `isTotal` when false.
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            if label != playerID?.rawValue { try c.encode(label, forKey: .label) }
+            try c.encodeIfPresent(playerID, forKey: .playerID)
+            try c.encode(cells, forKey: .cells)
+            if isTotal { try c.encode(isTotal, forKey: .isTotal) }
+            try c.encodeIfPresent(spoken, forKey: .spoken)
         }
     }
 

@@ -78,6 +78,15 @@ final class GameSettingsTests: XCTestCase {
         XCTAssertEqual(back.settings(for: AnyGame(TallyGame.self)), [:])
 
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: GameCoding.encode(lobby)) as? [String: Any])
+        XCTAssertNotNil(json["gameSettings"])
+        // A lobby with no picks sends what it did before settings existed.
+        var plain = lobby
+        plain.gameSettings = [:]
+        let plainJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: GameCoding.encode(plain)) as? [String: Any])
+        XCTAssertNil(plainJSON["gameSettings"])
+        XCTAssertEqual(Set(plainJSON.keys), ["sessionName", "hostID", "players", "maxPlayers", "isGameInProgress",
+                                            "awayPlayerIDs", "botSkills", "gameVersions"])
+        XCTAssertEqual(try GameCoding.decode(LobbyState.self, from: GameCoding.encode(plain)), plain)
         json["gameSettings"] = nil
         let older = try GameCoding.decode(LobbyState.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertEqual(older.gameSettings, [:])
@@ -127,6 +136,17 @@ final class GameSettingsTests: XCTestCase {
         let back = try GameCoding.decode(WireMessage.self, from: GameCoding.encode(WireMessage.gameOver(result)))
         XCTAssertEqual(back, .gameOver(result))
         XCTAssertEqual(result.tables[0].spoken(result.tables[0].rows[0], label: "Ava"), "Ava, Inning 1 2, Runs 2")
+        // Only what a row needs goes on the wire: no label that is the player's id, no `isTotal` when false.
+        let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: GameCoding.encode(result)) as? [String: Any])
+        let rows = try XCTUnwrap(((wire["tables"] as? [[String: Any]])?.first?["rows"]) as? [[String: Any]])
+        XCTAssertEqual(Set(rows[0].keys), ["playerID", "cells"])
+        XCTAssertEqual(Set(rows[1].keys), ["label", "cells", "isTotal"])
+        var named = result
+        named.tables[0].rows[0].label = "Someone else"
+        let namedBack = try GameCoding.decode(GameResult.self, from: GameCoding.encode(named))
+        XCTAssertEqual(namedBack.tables[0].rows[0].label, "Someone else", "a label of its own is kept")
+        let bare = Data("{\"cells\":[\"1\"]}".utf8)
+        XCTAssertThrowsError(try GameCoding.decode(ResultTable.Row.self, from: bare), "a row with neither a label nor a player")
         // An older phone's result (no extras) still decodes.
         let older = try GameCoding.decode(GameResult.self, from: JSONSerialization.data(withJSONObject: plain))
         XCTAssertEqual(older.tables, [])
