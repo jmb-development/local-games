@@ -478,6 +478,41 @@ extension BaseballProportionsTests {
             }
         }
     }
+
+    /// Fully loaded (as the count-in leaves it when the ball arrives), the hands are already at the swing's depth,
+    /// so the swing starts from them at the tap with no jump toward the plate, at every size and fit.
+    func testTheHandsDoNotJumpInDepthAtTheTap() {
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                for kind in P.Kind.allCases {
+                    for aim in [Vec2(0, 0), Vec2(-1, -1), Vec2(1, 1), Vec2(-1, 1), Vec2(1, -1)] {
+                        let ready = S.pose(aim: aim, kind: kind, difficulty: .easy, load: 1, progress: nil)
+                        let swing = S.pose(aim: aim, kind: kind, difficulty: .easy, load: 0, progress: S.atTap)
+                        XCTAssertEqual(ready.hands.z, swing.hands.z, accuracy: 1e-5, "\(kind) at \(aim)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// A fielder's full reach takes in the fitted, smaller tomato evenly with the fit: today's at 0, the whole
+    /// difference at 1, half of it halfway.
+    func testTheFullReachGrowsEvenlyWithTheFit() {
+        let fit = SpoonBallProportions.tryingZoneFit
+        defer { SpoonBallProportions.tryingZoneFit = fit }
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                func reach(_ f: Float) -> Float {
+                    SpoonBallProportions.tryingZoneFit = f
+                    return Fig.reachFull
+                }
+                let none = reach(0), half = reach(0.5), full = reach(1)
+                XCTAssertEqual(none, SpoonBallProportions.person(3))
+                XCTAssertEqual(full, SpoonBallProportions.person(3 + 1.3 * 0.85) - F.ballRadius, accuracy: 1e-5)
+                XCTAssertEqual(half, (none + full) / 2, accuracy: 1e-6)
+            }
+        }
+    }
 }
 
 /// Everything in `BaseballProportionsTests` again with the drawn zone fitted to the batter, knees to chest
