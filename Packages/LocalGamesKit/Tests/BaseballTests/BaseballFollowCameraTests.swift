@@ -633,7 +633,7 @@ final class BaseballFollowCameraTests: XCTestCase {
         let d = trip / 2
         try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: bat.y, accuracy: 1)), as: pitcher)
         guard let p = sim.state.pitch else { return nil }
-        if let edge { bat.early = edge * B.timingWindow(flight: p.flight, power: bat.power) }
+        if let edge { bat.early = edge * B.timingWindow(flight: p.flight, power: bat.power, difficulty: .easy) }
         client.receive(sim.publicView(), at: d)
         client.setAim(Vec2(p.x, p.y + bat.over))
         let swingAt = d + p.plateTime + bat.early

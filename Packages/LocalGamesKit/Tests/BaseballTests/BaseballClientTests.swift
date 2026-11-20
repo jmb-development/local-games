@@ -535,7 +535,7 @@ final class BaseballClientTests: XCTestCase {
                 XCTAssertEqual(sent.time, pitch.plateTime + step.releaseOffset, accuracy: 0.021)
                 XCTAssertEqual(aim, D.finalAim(step: step, crossing: Vec2(pitch.x, pitch.y)))
                 XCTAssertTrue(abs(aim.x) <= B.batLimit && abs(aim.y) <= B.batLimit)
-                let contact = B.contact(pitch: pitch, swing: sent)
+                let contact = B.contact(pitch: pitch, swing: sent, difficulty: .easy)
                 switch index {
                 case 0:
                     XCTAssertEqual(sent.power, 0.6, accuracy: 1e-9)

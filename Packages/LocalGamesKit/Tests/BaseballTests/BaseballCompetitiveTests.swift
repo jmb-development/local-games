@@ -51,7 +51,8 @@ final class BaseballCompetitiveTests: XCTestCase {
         let pitch = Baseball.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0, grade: .good)
         // Dead on: Perfect timing, middle of the ring, the hardest a half swing goes at a Swirl.
         let flush = try XCTUnwrap(Baseball.contactReadout(
-            pitch: pitch, swing: Baseball.Swing(pitch: 1, time: pitch.plateTime, height: 0, power: 0.5, x: 0)))
+            pitch: pitch, swing: Baseball.Swing(pitch: 1, time: pitch.plateTime, height: 0, power: 0.5, x: 0),
+            difficulty: .easy))
         XCTAssertEqual(flush.timing, .perfect)
         XCTAssertEqual(flush.quality, .sweetSpot)
         XCTAssertEqual(flush.exitSpeed, Baseball.milesPerHour(Baseball.maxExitSpeed))
@@ -59,12 +60,53 @@ final class BaseballCompetitiveTests: XCTestCase {
         XCTAssertEqual(flush.spokenDetail, "Sweet spot, 90 miles an hour")
         // The spoon well over the ball: beaten into the table.
         let over = try XCTUnwrap(Baseball.contactReadout(
-            pitch: pitch, swing: Baseball.Swing(pitch: 1, time: pitch.plateTime, height: 0.4, power: 0.5, x: 0)))
+            pitch: pitch, swing: Baseball.Swing(pitch: 1, time: pitch.plateTime, height: 0.4, power: 0.5, x: 0),
+            difficulty: .easy))
         XCTAssertEqual(over.quality, .topped)
         XCTAssertLessThan(over.exitSpeed, flush.exitSpeed)
         // A miss has no readout.
         XCTAssertNil(Baseball.contactReadout(
-            pitch: pitch, swing: Baseball.Swing(pitch: 1, time: pitch.plateTime + 1, height: 0, power: 0.5, x: 0)))
+            pitch: pitch, swing: Baseball.Swing(pitch: 1, time: pitch.plateTime + 1, height: 0, power: 0.5, x: 0),
+            difficulty: .easy))
+    }
+
+    /// The speed shown stays believable: every swing that meets the ball, at every power, pitch, timing and spot
+    /// on the spoon, reads between a soft tap and a big hit; a Weak one never reads as a hard hit, and a dribbler
+    /// (barely met: quality under 0.3) stays under 70 even off a full swing at a Sizzler. (A well-met ball hit
+    /// down is Topped and can be hard: a hard grounder.)
+    func testExitSpeedsStayBelievable() {
+        var all: [Int] = [], weak: [Int] = [], dribblers: [Int] = [], sweet: [Int] = []
+        for kind in Baseball.PitchKind.allCases {
+            for grade in [Baseball.PitchGrade.perfect, .good, .hanging, .wild] as [Baseball.PitchGrade?] + [nil] {
+                let pitch = Baseball.PitchRecord(number: 1, kind: kind, x: 0.1, y: -0.2, aimX: 0, aimY: 0, grade: grade)
+                for power in stride(from: Baseball.minimumSwingPower, through: 1, by: 0.05) {
+                    for late in stride(from: -0.3, through: 0.3, by: 0.01) {
+                        for high in stride(from: -0.7, through: 0.7, by: 0.05) {
+                            for side in [-0.4, 0, 0.3] {
+                                let swing = Baseball.Swing(pitch: 1, time: pitch.plateTime + late, height: -0.2 + high,
+                                                           power: power, x: 0.1 + side)
+                                guard let c = Baseball.contact(pitch: pitch, swing: swing, difficulty: .easy)
+                                else { continue }
+                                let r = Baseball.contactReadout(c, pitch: pitch, difficulty: .easy)
+                                all.append(r.exitSpeed)
+                                if r.quality == .weak { weak.append(r.exitSpeed) }
+                                if c.quality < 0.3 { dribblers.append(r.exitSpeed) }
+                                if r.quality == .sweetSpot { sweet.append(r.exitSpeed) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(weak.count, 100)
+        XCTAssertGreaterThan(dribblers.count, 100)
+        XCTAssertGreaterThan(sweet.count, 100)
+        XCTAssertGreaterThanOrEqual(all.min()!, 25)
+        XCTAssertLessThanOrEqual(all.max()!, 115)
+        XCTAssertLessThanOrEqual(weak.max()!, 85, "a Weak hit never reads as a hard one")
+        XCTAssertLessThan(dribblers.max()!, 70, "a dribbler stays slow")
+        XCTAssertLessThan(dribblers.max()!, sweet.min()! + 5)
+        XCTAssertLessThan(weak.max()!, sweet.max()! - 25)
     }
 
     /// The batter's phone and everyone else's say the same thing, and the speed is the one the host used.
@@ -278,7 +320,6 @@ final class BaseballCompetitiveTests: XCTestCase {
             for power in [0, 0.15, 0.5, 0.731, 1] {
                 let old = 0.17 * (0.6 + 0.4 * flight) * (1.15 - 0.3 * min(max(power, 0), 1))
                 XCTAssertEqual(Baseball.timingWindow(flight: flight, power: power, difficulty: .easy), old)
-                XCTAssertEqual(Baseball.timingWindow(flight: flight, power: power), old)
             }
         }
         // A match with no pick, or with Easy picked, starts exactly as one from before the setting existed.
@@ -326,7 +367,7 @@ final class BaseballCompetitiveTests: XCTestCase {
             Baseball.Swing(pitch: 1, time: pitch.plateTime + late, height: high, power: 0.5, x: 0)
         }
         // A swing 90 % of the way to the edge of Easy's window connects on Easy and misses on Pro.
-        let edge = 0.9 * Baseball.timingWindow(flight: pitch.flight, power: 0.5)
+        let edge = 0.9 * Baseball.timingWindow(flight: pitch.flight, power: 0.5, difficulty: .easy)
         XCTAssertNotNil(Baseball.contact(pitch: pitch, swing: swing(late: edge), difficulty: .easy))
         XCTAssertNil(Baseball.contact(pitch: pitch, swing: swing(late: edge), difficulty: .pro))
         // So does a ring 90 % of the way to the edge of Easy's reach.
@@ -390,6 +431,57 @@ final class BaseballCompetitiveTests: XCTestCase {
             misses[level] = total
         }
         XCTAssertGreaterThan(misses[.pro]!, misses[.easy]!, "Pro pitches stray further")
+    }
+
+    /// What the batting shot draws is what the host judges, on both levels: the zone glows in full exactly while
+    /// a half-power swing would be Perfect (`SpoonBallFraming.zoneGlow`, `perfectBand`), and the chalk oval inside
+    /// the spoon ring is the Perfect part of a ring the rules' size (`aimRadii`, `Tuning.perfectSpot`).
+    func testTheDrawnPerfectBandIsTheJudgedOne() {
+        let F = SpoonBallFraming.self
+        let power = Baseball.mediumSwingPower
+        var bands: [SpoonBallDifficulty: Double] = [:]
+        for difficulty in SpoonBallDifficulty.allCases {
+            for kind in Baseball.PitchKind.allCases {
+                for grade in [Baseball.PitchGrade.perfect, .good, .hanging] {
+                    let pitch = Baseball.PitchRecord(number: 1, kind: kind, x: 0, y: 0, aimX: 0, aimY: 0, grade: grade)
+                    let band = F.perfectBand(flight: pitch.flight, difficulty: difficulty)
+                    if kind == .swirl, grade == .good { bands[difficulty] = band }
+                    for edge in [-1.0, 1.0] {
+                        for (k, inside) in [(0.5, true), (0.98, true), (1.02, false), (1.3, false)] {
+                            let late = edge * k * band
+                            let swing = Baseball.Swing(pitch: 1, time: pitch.plateTime + late, height: 0, power: power, x: 0)
+                            let judged = Baseball.contact(pitch: pitch, swing: swing, difficulty: difficulty)?.grade
+                            let glow = F.zoneGlow(closure: 1 + late / pitch.flight, flight: pitch.flight,
+                                                  difficulty: difficulty)
+                            let what = "\(difficulty) \(kind) \(grade) at \(k) of the band"
+                            XCTAssertEqual(judged == .perfect, inside, what)
+                            XCTAssertEqual(glow == 1, inside, what)
+                        }
+                    }
+                }
+            }
+            // The ring drawn is the ring judged: a ball at its rim (just inside) is met, just outside it is missed,
+            // and the chalk oval's edge is where Perfect turns to Good.
+            let pitch = Baseball.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0, grade: .good)
+            let drawn = F.aimRadii(power: power, difficulty: difficulty)
+            let rim = Double(drawn.y / F.zoneScale)
+            let spot = difficulty.tuning.perfectSpot * rim
+            for (height, met, perfect) in [(0.98 * spot, true, true), (1.02 * spot, true, false),
+                                           (0.99 * rim, true, false), (1.01 * rim, false, false)] {
+                let swing = Baseball.Swing(pitch: 1, time: pitch.plateTime, height: height, power: power, x: 0)
+                let c = Baseball.contact(pitch: pitch, swing: swing, difficulty: difficulty)
+                XCTAssertEqual(c != nil, met, "\(difficulty) at \(height)")
+                XCTAssertEqual(c?.grade == .perfect, perfect, "\(difficulty) at \(height)")
+            }
+            let across = Double(drawn.x / F.zoneScale)
+            XCTAssertNotNil(Baseball.contact(pitch: pitch, swing: Baseball.Swing(
+                pitch: 1, time: pitch.plateTime, height: 0, power: power, x: 0.99 * across), difficulty: difficulty))
+            XCTAssertNil(Baseball.contact(pitch: pitch, swing: Baseball.Swing(
+                pitch: 1, time: pitch.plateTime, height: 0, power: power, x: 1.01 * across), difficulty: difficulty))
+        }
+        XCTAssertLessThan(bands[.pro]!, bands[.easy]!, "Pro's band is narrower")
+        XCTAssertLessThan(SpoonBallSwing.targetHalf(difficulty: .pro).x, SpoonBallSwing.targetHalf(difficulty: .easy).x)
+        XCTAssertLessThan(SpoonBallSwing.targetHalf(difficulty: .pro).y, SpoonBallSwing.targetHalf(difficulty: .easy).y)
     }
 
     @MainActor

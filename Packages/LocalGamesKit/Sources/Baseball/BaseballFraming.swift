@@ -1111,9 +1111,10 @@ public enum SpoonBallFraming {
         SIMD3(Float(aim.x) * zoneScale, zoneY + Float(aim.y) * zoneScale, 0.12)
     }
 
-    /// The spoon ring's half-width and half-height in the world for a swing of `power` (the rules' reach oval).
-    public static func aimRadii(power: Double) -> SIMD2<Float> {
-        let s = Float(Baseball.reachScale(power: power)) * zoneScale
+    /// The spoon ring's half-width and half-height in the world for a swing of `power` at the match's `difficulty` (the
+    /// rules' reach oval, `SpoonBallDifficulty.Tuning.reach`).
+    public static func aimRadii(power: Double, difficulty: SpoonBallDifficulty) -> SIMD2<Float> {
+        let s = Float(Baseball.reachScale(power: power) * difficulty.tuning.reach) * zoneScale
         return SIMD2(Float(Baseball.reachWidth) * s, Float(Baseball.reachHeight) * s)
     }
 
@@ -1123,14 +1124,20 @@ public enum SpoonBallFraming {
     }
 
     /// How strongly the zone lights up (the "now" mark, 0 ... 1) at closure `c` for a pitch of `flight` seconds:
-    /// a faint warm-up over the last quarter-second, full inside the Perfect timing band of a half-power swing,
-    /// gone a fifth of a second after.
-    public static func zoneGlow(closure c: Double, flight: Double) -> Float {
+    /// a faint warm-up over the last quarter-second, full inside the Perfect timing band of a half-power swing at
+    /// the match's `difficulty` (`perfectBand`, the one the host judges), gone a fifth of a second after.
+    public static func zoneGlow(closure c: Double, flight: Double, difficulty: SpoonBallDifficulty) -> Float {
         let late = (c - 1) * flight   // seconds from the moment
-        let perfect = Baseball.timingWindow(flight: flight) * Baseball.perfectFraction
+        let perfect = perfectBand(flight: flight, difficulty: difficulty)
         if abs(late) <= perfect { return 1 }
         if late < 0 { return Float(max(0, 1 - (-late - perfect) / 0.25)) * 0.55 }
         return Float(max(0, 1 - (late - perfect) / 0.2))
+    }
+
+    /// Half-width (seconds either side of the moment) of the Perfect timing band that `zoneGlow` lights in full:
+    /// the rules' Perfect band (`Baseball.perfectFraction` of `Baseball.timingWindow`) for a half-power swing.
+    public static func perfectBand(flight: Double, difficulty: SpoonBallDifficulty) -> Double {
+        Baseball.timingWindow(flight: flight, difficulty: difficulty) * Baseball.perfectFraction
     }
 
     // MARK: Projection (for tests and the framing comment)

@@ -82,7 +82,7 @@ extension Baseball {
     /// Timing window half-width for a swing of `power` at a pitch taking `flight` seconds from hand to plate, at
     /// the match's `difficulty` (`SpoonBallDifficulty.Tuning.timing`; Easy's is exactly today's window).
     public static func timingWindow(flight: Double = 1, power: Double = mediumSwingPower,
-                                    difficulty: SpoonBallDifficulty = .easy) -> Double {
+                                    difficulty: SpoonBallDifficulty) -> Double {
         timingWindow * difficulty.tuning.timing * (0.6 + 0.4 * flight) * (1.15 - 0.3 * min(max(power, 0), 1))
     }
 
@@ -100,7 +100,7 @@ extension Baseball {
     /// distance from the ring's middle in ring radii). A swing without an aim (an older phone that only tapped)
     /// counts as aimed right at the ball.
     static func spoonOffset(pitch: PitchRecord, swing: Swing,
-                            difficulty: SpoonBallDifficulty = .easy) -> (under: Double, side: Double, spot: Double) {
+                            difficulty: SpoonBallDifficulty) -> (under: Double, side: Double, spot: Double) {
         guard let x = swing.x else { return (0, 0, 0) }
         let scale = reachScale(power: swing.power) * difficulty.tuning.reach
         let under = (swing.height - pitch.y) / (reachHeight * scale)
@@ -114,7 +114,7 @@ extension Baseball {
     /// inside the spoon ring (aimed with the left thumb, sized by the loaded power) and the swing has to be in time.
     /// `difficulty`: the match's level (`PublicView.level`, `State.difficulty`); every phone and the host must pass
     /// the same one.
-    public static func contact(pitch: PitchRecord, swing: Swing, difficulty: SpoonBallDifficulty = .easy) -> Contact? {
+    public static func contact(pitch: PitchRecord, swing: Swing, difficulty: SpoonBallDifficulty) -> Contact? {
         let power = min(max(swing.power, 0), 1)
         let window = timingWindow(flight: pitch.flight, power: power, difficulty: difficulty)
         let late = swing.time - pitch.plateTime
@@ -206,7 +206,7 @@ extension Baseball {
     }
 
     public static func swingReport(pitch: PitchRecord, swing: Swing,
-                                   difficulty: SpoonBallDifficulty = .easy) -> SwingReport {
+                                   difficulty: SpoonBallDifficulty) -> SwingReport {
         let window = timingWindow(flight: pitch.flight, power: swing.power, difficulty: difficulty)
         let late = (swing.time - pitch.plateTime) / window
         let timing: SwingReport.Timing
@@ -255,7 +255,7 @@ extension Baseball {
     /// pulls to left field, late pushes to right); where the spoon met it lifts it (spoon under the ball: in the
     /// air; over it: on the ground), and so does the pitch's height; quality and power drive it (a big swing goes
     /// further, weak contact tops it into the ground or pops it up).
-    public static func ballPreview(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty = .easy) -> BattedBall {
+    public static func ballPreview(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty) -> BattedBall {
         let window = timingWindow(flight: pitch.flight, power: c.power, difficulty: difficulty)
         let speed = maxExitSpeed * (0.42 + 0.58 * c.quality) * powerBoost(c.power) * pitch.kind.exitScale
         let spray = c.timing / window * 50
@@ -269,7 +269,7 @@ extension Baseball {
                           isFoul: abs(spray) > foulAngle || c.quality < 0.12)
     }
 
-    static func battedBall(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty = .easy,
+    static func battedBall(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty,
                            rng: inout GameRNG) -> BattedBall {
         let centre = ballPreview(c, pitch: pitch, difficulty: difficulty)
         let spray = centre.spray + Double.random(in: -4...4, using: &rng)
@@ -572,7 +572,7 @@ extension Baseball {
     /// `difficulty` scales every window (`SpoonBallDifficulty.Tuning.catchWindow`); the chance carries the
     /// scaled window, so every phone times the tap by it.
     static func fieldingChance(_ ball: BattedBall, auto: HitRecord, bases: Int, outs: Int,
-                               difficulty: SpoonBallDifficulty = .easy, rng: inout GameRNG)
+                               difficulty: SpoonBallDifficulty, rng: inout GameRNG)
         -> (chance: FieldChance, fielded: HitRecord, missed: HitRecord)? {
         let onFirst = bases & 1 != 0
         let catchScale = difficulty.tuning.catchWindow
@@ -652,7 +652,7 @@ extension Baseball {
     /// Whether a fielding tap `time` seconds into the play is too early to count as a try (see `earlyTapGrace`;
     /// the match's `difficulty` sets its size, `SpoonBallDifficulty.Tuning.earlyTapGrace`).
     public static func isTooEarlyToField(_ time: Double, chance: FieldChance,
-                                         difficulty: SpoonBallDifficulty = .easy) -> Bool {
+                                         difficulty: SpoonBallDifficulty) -> Bool {
         time < chance.time - chance.window - difficulty.tuning.earlyTapGrace
     }
 

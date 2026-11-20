@@ -70,7 +70,7 @@ extension Baseball {
 
     /// The readout for contact `c` with `pitch` at the match's `difficulty`.
     public static func contactReadout(_ c: Contact, pitch: PitchRecord,
-                                      difficulty: SpoonBallDifficulty = .easy) -> ContactReadout {
+                                      difficulty: SpoonBallDifficulty) -> ContactReadout {
         let ball = ballPreview(c, pitch: pitch, difficulty: difficulty)
         return ContactReadout(timing: c.grade, quality: contactQuality(c, ball: ball), exitSpeed: milesPerHour(ball.speed))
     }
@@ -78,7 +78,7 @@ extension Baseball {
     /// The readout for `swing` at `pitch`, or nil for a miss: from the pitch and swing every view carries, so no
     /// phone needs anything more from the host.
     public static func contactReadout(pitch: PitchRecord, swing: Swing,
-                                      difficulty: SpoonBallDifficulty = .easy) -> ContactReadout? {
+                                      difficulty: SpoonBallDifficulty) -> ContactReadout? {
         contact(pitch: pitch, swing: swing, difficulty: difficulty)
             .map { contactReadout($0, pitch: pitch, difficulty: difficulty) }
     }

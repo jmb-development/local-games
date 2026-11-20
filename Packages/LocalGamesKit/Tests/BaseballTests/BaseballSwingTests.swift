@@ -103,7 +103,7 @@ final class BaseballSwingTests: XCTestCase {
         for kind in kinds {
             for aim in aims + fineAims {
                 for (load, progress) in moments {
-                    let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: load, progress: progress)
                     let what = "\(kind) at \(aim), load \(load), swing \(String(describing: progress))"
                     // The scene's quaternion product, as a matrix: turn about +y, then +z, then the spoon's own x.
                     let expected = Self.rotate(axis: [0, 1, 0], pose.yaw) * Self.rotate(axis: [0, 0, 1], pose.tilt)
@@ -134,23 +134,26 @@ final class BaseballSwingTests: XCTestCase {
     /// +-`batLimit`), both pieces and every swing power (the ring shrinks as the power grows). Where the ring's
     /// middle is above the plate's rim and the line can lie there at a modest slope, through its very middle; a
     /// higher ring beside the batter, through the inner part of even the smallest ring. A ring whose middle is
-    /// lower than the plate's rim: just above the rim, through where the ball is drawn for any pitch there.
+    /// lower than the plate's rim: just above the rim, through where the ball is drawn for any pitch there. On
+    /// either level (Pro's ring is smaller).
     func testAtContactTheSpoonLiesThroughTheRing() {
-        for kind in kinds {
-            for aim in aims + fineAims {
-                let pose = S.pose(aim: aim, kind: kind, load: 0, progress: Double(S.contact))
-                let ring = F.aimWorld(aim)
-                XCTAssertEqual(pose.yaw, 0, accuracy: 1e-6, "square across the plate")
-                XCTAssertLessThan(pose.hands.z, ring.z, "behind the ring and its dot")
-                assertCrosses(pose, ring: ring, what: "\(kind) at \(aim)")
+        for difficulty in SpoonBallDifficulty.allCases {
+            for kind in kinds {
+                for aim in aims + fineAims {
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: difficulty, load: 0, progress: Double(S.contact))
+                    let ring = F.aimWorld(aim)
+                    XCTAssertEqual(pose.yaw, 0, accuracy: 1e-6, "square across the plate")
+                    XCTAssertLessThan(pose.hands.z, ring.z, "behind the ring and its dot")
+                    assertCrosses(pose, ring: ring, difficulty: difficulty, what: "\(difficulty) \(kind) at \(aim)")
+                }
             }
         }
     }
 
     /// The spoon's line crosses the ring at `ring` (or, for a ring below the plate's rim, the drawn ball there) on
-    /// the spoon, for every power.
-    private func assertCrosses(_ pose: S.Pose, ring: SIMD3<Float>, what: String, file: StaticString = #filePath,
-                               line: UInt = #line) {
+    /// the spoon, for every power, at `difficulty`'s ring size.
+    private func assertCrosses(_ pose: S.Pose, ring: SIMD3<Float>, difficulty: SpoonBallDifficulty, what: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
         let d = simd_normalize(SIMD2(pose.direction.x, pose.direction.y))
         let target = SIMD2(ring.x, max(ring.y, S.lineFloor))
         let hands = SIMD2(pose.hands.x, pose.hands.y)
@@ -167,7 +170,7 @@ final class BaseballSwingTests: XCTestCase {
         }
         for power in [0, 0.5, 1.0] {
             // The nearest the line comes to the ring's middle, measured in the ring's own oval (1: its edge).
-            let half = F.aimRadii(power: power)
+            let half = F.aimRadii(power: power, difficulty: difficulty)
             let p = SIMD2((hands.x - target.x) / half.x, (hands.y - target.y) / half.y)
             let v = simd_normalize(SIMD2(d.x / half.x, d.y / half.y))
             let nearestPoint = p - v * simd_dot(p, v)
@@ -201,8 +204,9 @@ final class BaseballSwingTests: XCTestCase {
                         let next = S.atTap + (playTime + frame) / S.seconds
                         if progress <= Double(S.contact), next > Double(S.contact), let shown {
                             // Contact falls in this frame: the pose then, for the ring this phone has.
-                            let pose = S.pose(aim: shown, kind: kind, load: 0, progress: Double(S.contact))
-                            assertCrosses(pose, ring: F.aimWorld(aim), what: "\(kind) remote swing at \(aim)")
+                            let pose = S.pose(aim: shown, kind: kind, difficulty: .easy, load: 0, progress: Double(S.contact))
+                            assertCrosses(pose, ring: F.aimWorld(aim), difficulty: .easy,
+                                          what: "\(kind) remote swing at \(aim)")
                             met = true
                         }
                         playTime += frame
@@ -223,14 +227,14 @@ final class BaseballSwingTests: XCTestCase {
     /// the board, off the plate and clear of the zone.
     func testTheBatterStepsInOnlyALittle() {
         for kind in kinds {
-            XCTAssertEqual(S.step(aim: Vec2(-1, 0), kind: kind), 0, "no step for a ring on the near side")
+            XCTAssertEqual(S.step(aim: Vec2(-1, 0), kind: kind, difficulty: .easy), 0, "no step for a ring on the near side")
             for aim in aims {
-                let step = S.step(aim: aim, kind: kind)
+                let step = S.step(aim: aim, kind: kind, difficulty: .easy)
                 XCTAssertGreaterThanOrEqual(step, 0)
                 XCTAssertLessThanOrEqual(step, S.maxStep(kind))
                 XCTAssertLessThan(S.maxStep(kind), 2, "a short step")
                 for (load, progress) in moments {
-                    let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: load, progress: progress)
                     let foot = SpoonBallPieces.footRadius(kind)
                     XCTAssertLessThan(pose.feet.x + foot, -F.zoneOuter - 0.3, "clear of the cutter")
                     XCTAssertLessThan(pose.feet.x + foot, -F.plateRadius - 0.3, "off the plate")
@@ -247,7 +251,7 @@ final class BaseballSwingTests: XCTestCase {
         for kind in kinds {
             for aim in aims {
                 for (load, progress) in moments {
-                    let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: load, progress: progress)
                     XCTAssertGreaterThan(pose.tipPoint.y, F.boardTop + 0.3, "\(kind) at \(aim)")
                     XCTAssertGreaterThan(pose.bowl.y - pose.bowlHalfHeight, F.plateRimTop + 0.03,
                                          "\(kind) at \(aim), \(load), \(String(describing: progress))")
@@ -265,10 +269,10 @@ final class BaseballSwingTests: XCTestCase {
         let frame = 1.0 / 60
         for kind in kinds {
             for aim in zoneAims {
-                var last = S.pose(aim: aim, kind: kind, load: 0, progress: S.atTap)
+                var last = S.pose(aim: aim, kind: kind, difficulty: .easy, load: 0, progress: S.atTap)
                 var t = frame
                 while t <= S.seconds * 1.2 {
-                    let pose = S.pose(aim: aim, kind: kind, load: 0, progress: S.atTap + t / S.seconds)
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: 0, progress: S.atTap + t / S.seconds)
                     // A fast swing, but no more than about a quarter-radian of the spoon's turn in a frame.
                     XCTAssertLessThan(simd_distance(pose.tipPoint, last.tipPoint), 0.4 * S.tip, "\(kind) at \(aim), \(t)")
                     XCTAssertLessThan(simd_distance(pose.hands, last.hands), 0.15)
@@ -278,18 +282,18 @@ final class BaseballSwingTests: XCTestCase {
             }
             for load in [Float(0), 1] {
                 for row in stride(from: -B.batLimit, through: B.batLimit, by: 0.4) {
-                    var last = S.pose(aim: Vec2(-B.batLimit, row), kind: kind, load: load, progress: nil)
+                    var last = S.pose(aim: Vec2(-B.batLimit, row), kind: kind, difficulty: .easy, load: load, progress: nil)
                     for x in stride(from: -B.batLimit + 0.02, through: B.batLimit, by: 0.02) {
-                        let pose = S.pose(aim: Vec2(x, row), kind: kind, load: load, progress: nil)
+                        let pose = S.pose(aim: Vec2(x, row), kind: kind, difficulty: .easy, load: load, progress: nil)
                         XCTAssertLessThan(simd_distance(pose.tipPoint, last.tipPoint), 0.25, "\(kind) across at \(x), \(row)")
                         XCTAssertLessThan(simd_distance(pose.feet, last.feet), 0.07, "the step follows the ring, no faster")
                         last = pose
                     }
                 }
                 for column in stride(from: -B.batLimit, through: B.batLimit, by: 0.4) {
-                    var last = S.pose(aim: Vec2(column, -B.batLimit), kind: kind, load: load, progress: nil)
+                    var last = S.pose(aim: Vec2(column, -B.batLimit), kind: kind, difficulty: .easy, load: load, progress: nil)
                     for y in stride(from: -B.batLimit + 0.02, through: B.batLimit, by: 0.02) {
-                        let pose = S.pose(aim: Vec2(column, y), kind: kind, load: load, progress: nil)
+                        let pose = S.pose(aim: Vec2(column, y), kind: kind, difficulty: .easy, load: load, progress: nil)
                         XCTAssertLessThan(simd_distance(pose.tipPoint, last.tipPoint), 0.25, "\(kind) up at \(column), \(y)")
                         last = pose
                     }
@@ -347,7 +351,7 @@ final class BaseballSwingTests: XCTestCase {
             for kind in kinds {
                 for aim in aims {
                     for (load, progress) in moments {
-                        let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
+                        let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: load, progress: progress)
                         var points: [(String, SIMD3<Float>)] = [("knob", pose.buttPoint), ("hands", pose.hands),
                                                                 ("tip", pose.tipPoint)]
                         for k in 1...4 { points.append(("handle \(k)", pose.point(along: S.handleEnd * Float(k) / 4))) }
@@ -371,7 +375,7 @@ final class BaseballSwingTests: XCTestCase {
                         }
                     }
                     // The piece itself, stepped and shuffled for this aim.
-                    let pose = S.pose(aim: aim, kind: kind, load: 0, progress: nil)
+                    let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: 0, progress: nil)
                     let piece = try silhouette(feet: pose.feet, kind: kind, width: w, height: h)
                     let zone = try zoneBox(width: w, height: h)
                     XCTAssertLessThan(piece.maxX, zone.minX - 12, "the batter clear of the zone at \(aim) on \(w)")

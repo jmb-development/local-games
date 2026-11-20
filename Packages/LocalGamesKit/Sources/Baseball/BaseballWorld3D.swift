@@ -463,8 +463,10 @@ final class SpoonBallScene {
         batter.entity.position = F.batterSpot
         root.addChild(batter.entity)
 
-        // The wooden spoon, held at the hands (posed every frame by `SpoonBallSwing.pose`).
-        let rest = SpoonBallSwing.pose(aim: .zero, kind: SpoonBallPieces.kind(team: 0), load: 0, progress: nil)
+        // The wooden spoon, held at the hands (posed every frame by `SpoonBallSwing.pose`; the level only shapes the
+        // line through a ring at contact, so any does for the rest pose).
+        let rest = SpoonBallSwing.pose(aim: .zero, kind: SpoonBallPieces.kind(team: 0), difficulty: .easy, load: 0,
+                                       progress: nil)
         spoonPivot.position = rest.hands
         spoonPivot.addChild(SpoonBallLook.spoon())
         root.addChild(spoonPivot)
@@ -948,8 +950,8 @@ final class SpoonBallScene {
         let target = spoonAim(client: client, view: view, now: now)?.aim ?? .zero
         let aim = SpoonBallSwing.easedAim(poseAim, toward: target, delta: delta, swung: progress != nil)
         poseAim = aim
-        let pose = SpoonBallSwing.pose(aim: aim, kind: SpoonBallPieces.kind(team: view.battingTeam), load: load,
-                                       progress: progress)
+        let pose = SpoonBallSwing.pose(aim: aim, kind: SpoonBallPieces.kind(team: view.battingTeam), difficulty: view.level,
+                                       load: load, progress: progress)
         if simd_distance(batter.entity.position, pose.feet) > 0.0005 { batter.entity.position = pose.feet }
         batter.entity.orientation = simd_quatf(angle: F.batterTurn, axis: [0, 1, 0])
         // Leaning about the world's z (in the piece's turned frame), so the body and the hands go straight in.
@@ -1283,10 +1285,14 @@ final class SpoonBallScene {
         if let ring {
             let p = F.aimWorld(ring.aim)
             if simd_distance(spoonRing.position, p) > 0.0001 { spoonRing.position = p }
-            // The rules' ring at the match's level (`SpoonBallDifficulty.Tuning.reach`; 1 on Easy).
-            let r = F.aimRadii(power: ring.power) * Float(view.level.tuning.reach)
+            // The rules' ring at the match's level (`SpoonBallDifficulty.Tuning.reach`), and inside it the part
+            // that makes a Perfect (`Tuning.perfectSpot` of it; the oval is built at Easy's `Baseball.perfectSpot`).
+            let r = F.aimRadii(power: ring.power, difficulty: view.level)
             let scale = SIMD3<Float>(r.x, r.y, 1)
             if simd_distance(spoonRingOval.scale, scale) > 0.0001 { spoonRingOval.scale = scale }
+            let spot = Float(view.level.tuning.perfectSpot / Baseball.perfectSpot)
+            let spotScale = SIMD3<Float>(spot, spot, 1)
+            if simd_distance(perfectOval.scale, spotScale) > 0.0001 { perfectOval.scale = spotScale }
         }
 
         // Where I was against where it was: a chalk line from the ring's middle to the crossing mark, on a miss,
@@ -1312,7 +1318,7 @@ final class SpoonBallScene {
         if view.phase == .pitch, let pitch = view.pitch, client.mySwing == nil {
             let c = Baseball.ringClosure(pitch, at: pitchTime)
             if c >= F.closingRingFrom, c < 1.12 { closing = (Baseball.pitchPoint(pitch, at: pitchTime), c) }
-            if c >= 0 { glow = F.zoneGlow(closure: c, flight: pitch.flight) }
+            if c >= 0 { glow = F.zoneGlow(closure: c, flight: pitch.flight, difficulty: view.level) }
         }
         Self.setEnabled(closingRing, closing != nil)
         if let closing {

@@ -777,9 +777,9 @@ public enum Baseball: GameDefinition {
     // MARK: Pitch and swing
 
     /// Releases the pitch: the host grades the wind-up and scatters the pitch from its aim by the miss
-    /// (`SpoonBallPitchAccuracy`, from its own seeded RNG). `accuracy` holds the scatter table (Easy by default).
+    /// (`SpoonBallPitchAccuracy`, from its own seeded RNG). `accuracy` holds the scatter table (the match's level's).
     static func throwPitch(_ state: inout State, _ aim: Aim,
-                           accuracy table: SpoonBallPitchAccuracy = .easy) -> [GameEffect] {
+                           accuracy table: SpoonBallPitchAccuracy) -> [GameEffect] {
         var grade: PitchGrade?
         var centre = Vec2(aim.x, aim.y)
         let landed: Vec2
@@ -988,7 +988,8 @@ public enum Baseball: GameDefinition {
         case .aim:
             guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
             // The pitcher ran out of time: a gentle pitch down the middle-ish.
-            return throwPitch(&state, Aim(kind: .simmer, x: 0, y: 0, accuracy: 0.4))
+            return throwPitch(&state, Aim(kind: .simmer, x: 0, y: 0, accuracy: 0.4),
+                              accuracy: state.difficulty.tuning.pitchAccuracy)
         case .pitch:
             guard let pitch = state.pitch, elapsed >= pitch.plateTime + takeGrace else { return [] }
             return resolveTake(&state, pitch: pitch)
