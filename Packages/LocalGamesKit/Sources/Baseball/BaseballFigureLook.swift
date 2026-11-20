@@ -60,7 +60,7 @@ extension SpoonBallLook {
              "torso", in: chest, at: [0, (Fig.torsoTop + Fig.torsoBottom) / 2, 0])
         if style.hasCreamBand {
             part(.generateBox(width: Fig.torsoDepth + 0.08, height: Fig.bandHeight, depth: Fig.torsoWidth + 0.08,
-                              cornerRadius: 0.4),
+                              cornerRadius: Fig.bandCorner),
                  KitchenMaterial.toyPaint(KitchenPalette.ceramic), "band", in: chest, at: [0, Fig.bandMiddle, 0])
         }
 

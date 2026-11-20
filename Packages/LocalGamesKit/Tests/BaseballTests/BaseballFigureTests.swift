@@ -82,6 +82,9 @@ final class BaseballFigureTests: XCTestCase {
         }
         // A toy: a big head (about a third of its height with the cap) on a short body.
         XCTAssertGreaterThan(Fig.headTop + Fig.headRadius - Fig.headUp, Fig.height * 0.3)
+        // The Basils' band is a rounded box whose corners fit inside it.
+        XCTAssertGreaterThan(Fig.bandCorner, 0)
+        XCTAssertLessThanOrEqual(Fig.bandCorner, Fig.bandHeight / 2)
     }
 
     // MARK: Facing

@@ -45,6 +45,8 @@ public enum SpoonBallFigure {
     /// The cream band round the Basils' torso: its middle above the hips and its height.
     public static let bandMiddle: Float = 0.95
     public static let bandHeight: Float = 0.38
+    /// The band's rounded edges: no more than half its height (a rounder box would not fit its own corners).
+    public static var bandCorner: Float { bandHeight / 2 }
     /// The shoulder joints above the hips and out to each side.
     public static let shoulderUp: Float = 1.55
     public static let shoulderHalf: Float = 0.95
