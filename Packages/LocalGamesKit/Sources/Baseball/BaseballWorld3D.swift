@@ -224,13 +224,20 @@ final class SpoonBallScene {
         makeRings()
     }
 
+    /// A copy of a one-sided plane turned to face the other way, at the same place.
+    private static func backFace(of plane: ModelEntity) -> ModelEntity {
+        let back = plane.clone(recursive: false)
+        back.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0]) * plane.orientation
+        return back
+    }
+
     /// The counter: walnut boards (`SpoonBallLook.table`) from far behind the camera to the back wall, far wider
     /// than any shot sees, with a soft pool of window light across the infield and the sky dome behind it all.
     private static func makeTable() -> Entity {
         let counter = Entity()
         counter.name = "table"
         counter.addChild(KitchenProps.skyDome(radius: 2400))
-        counter.addChild(SpoonBallLook.table(min: [-400, F.backWallZ], max: [400, 300], y: 0))
+        counter.addChild(SpoonBallLook.table(min: [-F.counterHalfWidth, F.backWallZ], max: [F.counterHalfWidth, F.counterNearZ], y: 0))
         // The pool lifts its plane 0.002 x its size (0.3 here) above its origin: put it just over the board, under
         // the flour lines and the timing rings, so it warms the infield without washing them out.
         let pool = KitchenAtmosphere.lightPool(width: 150, depth: 110)
@@ -575,6 +582,8 @@ final class SpoonBallScene {
                                materials: [KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.04)])
         pane.position = [0, 0, -0.05]
         zoneFrame.addChild(pane)
+        // A plane has one face: turn a copy round so the pane shows from behind the mound too (`moundSide`).
+        zoneFrame.addChild(Self.backFace(of: pane))
         zoneFrame.position = [0, F.zoneY, 0]
         KitchenProps.castsShadows(zoneFrame, false)
         root.addChild(zoneFrame)
@@ -584,6 +593,7 @@ final class SpoonBallScene {
                                materials: [KitchenMaterial.unlit(KitchenPalette.butter, opacity: 0.30)])
         glow.components.set(DynamicLightShadowComponent(castsShadow: false))
         zoneGlow.addChild(glow)
+        zoneGlow.addChild(Self.backFace(of: glow))
         zoneGlow.position = [0, F.zoneY, -0.04]
         zoneGlow.isEnabled = false
         root.addChild(zoneGlow)
