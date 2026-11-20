@@ -1,0 +1,69 @@
+import Foundation
+import GameCore
+import RealtimeKit
+@testable import Baseball
+
+/// Messages a run of computer players doesn't send, played out by hand so the recorded shape has them too.
+enum WireShapeScripts {
+    /// By game id: the views and actions of the scripted plays, each with its root ("public", "action").
+    static let plays: [String: () throws -> [(Data, String)]] = ["baseball": spoonBallLayOut]
+
+    /// Spoon Ball's lay-out (`FieldChance.layout`): a player runs the fielder just short of the ball and dives for
+    /// it, which computer players hardly ever end up doing. A made dive with a throw to pick (`fc.lo` while it is
+    /// picked), then a missed one (`h.ch.lo` on the settled play), on the first swings that give them.
+    static func spoonBallLayOut() throws -> [(Data, String)] {
+        typealias B = Baseball
+        var out: [(Data, String)] = []
+        var made = false, missed = false
+        let players = [PlayerInfo].sample(4)
+        for seed in 1...4000 as ClosedRange<UInt64> where !(made && missed) {
+            var rng = GameRNG(seed: seed &* 31 &+ 7)
+            var state = B.initialState(players: players, seed: seed, chase: true)
+            // First a made dive with runners on (a throw to pick), then a missed one.
+            let late = made
+            state.bases = late ? 0 : Int.random(in: 1...7, using: &rng)
+            func send(_ action: B.Action, _ player: PlayerID) throws {
+                _ = try B.reduce(&state, .action(action, from: player))
+            }
+            func tick(to time: Double) throws {
+                while B.phaseElapsed(state) < time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+            }
+            guard let pitcher = state.pitcher, let batter = state.batter else { continue }
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), pitcher)
+            guard let pitch = state.pitch else { continue }
+            let early = Double.random(in: -0.12...0.12, using: &rng)
+            try tick(to: pitch.plateTime + max(early, 0) + 0.02)
+            try send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime + early,
+                                    height: pitch.y + Double.random(in: -0.4...0.4, using: &rng),
+                                    power: Double.random(in: 0.2...1, using: &rng))), batter)
+            guard let chance = state.chance, let by = chance.by, B.chaseBandOpens(chance) > 0.8 else { continue }
+            // Held 9 short of the glove spot on the fielder's side until the band opens.
+            var back = B.fielderHomes[chance.fielder] - chance.point
+            if back.length < 1e-6 { back = Vec2(0, -1) }
+            let target = chance.point + back * (9 / back.length)
+            let route = stride(from: 0.1, to: B.chaseBandOpens(chance) - 0.01, by: 1 / B.chaseSendRate)
+                .enumerated().map { B.ChaseMark(pitch: state.pitchNumber, seq: $0.offset + 1, time: $0.element,
+                                                target: target) }
+            guard B.laysOut(route: route, chance: chance) else { continue }
+            for mark in route {
+                try tick(to: mark.time + 0.01)
+                try send(.chase(mark), by)
+            }
+            let at = late ? chance.time + B.layoutWindow + 0.03 : chance.time - 0.03
+            try tick(to: at + 0.02)
+            let attempt = B.CatchAttempt(pitch: state.pitchNumber, time: at)
+            try send(.field(attempt), by)
+            if late {
+                guard state.hit?.chance?.layout != nil, state.hit?.fielded == false else { continue }
+                missed = true
+            } else {
+                guard state.throwChoice != nil, state.chance?.layout != nil else { continue }
+                made = true
+            }
+            out.append((try GameCoding.encoder.encode(B.Action.field(attempt)), "action"))
+            out.append((try GameCoding.encoder.encode(B.publicView(state)), "public"))
+        }
+        return out
+    }
+}

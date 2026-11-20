@@ -54,6 +54,14 @@ public enum SpoonBallPieces {
     public static let teamRingEdgeLift: Float = 0.10
     public static let teamRingBandLift: Float = 0.12
 
+    /// How far the soft contact shadow under a piece reaches, in foot radii.
+    public static let contactShadowScale: Float = 1.45
+    /// The widest a fielder's piece spreads on the table round its middle: the team ring's outer edge (the chalk
+    /// edge is centred on `teamRingRadius`) or the contact shadow under the widest foot, whichever is further.
+    public static var footprint: Float {
+        max(teamRingRadius + max(teamRingEdge, teamRingWidth) / 2, contactShadowScale * widestFoot)
+    }
+
     /// The tallest piece and the widest foot (what the cameras are framed against).
     public static var tallest: Float { max(height(.saltShaker), height(.pepperMill)) }
     public static var widestFoot: Float { max(footRadius(.saltShaker), footRadius(.pepperMill)) }

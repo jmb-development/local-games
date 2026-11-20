@@ -340,6 +340,8 @@ public enum SpoonBallFraming {
     /// What the moving camera goes by: the play (settled, or a fielding chance and any throw choice still open),
     /// the bases occupied when the ball was hit, the play clock (`BaseballClient.playTime`, which only runs
     /// forward), the drawn play's clock (`motionTime`) and whether my own catch tap was good (nil: none).
+    /// `route`: how the chance's fielder is steered, as this phone draws it (`BaseballClient.drawnRoute`), so the
+    /// camera follows the fielder where the player runs them (and lays them out), not the auto-run.
     struct Play {
         var hit: Baseball.HitRecord?
         var chance: Baseball.FieldChance?
@@ -348,10 +350,12 @@ public enum SpoonBallFraming {
         var playTime: Double
         var time: Double
         var myCatch: Bool?
+        var route: [Baseball.ChaseMark] = []
 
         init(client: BaseballClient, view: Baseball.PublicView, at now: Double) {
             hit = view.hit
-            chance = view.chance ?? view.hit?.chance
+            chance = client.drawnChance(view.chance) ?? view.hit?.chance
+            route = client.drawnRoute
             choice = view.throwChoice ?? view.hit?.choice
             bases = SpoonBallFraming.basesBefore(view)
             playTime = client.playTime(at: now)
@@ -423,9 +427,10 @@ public enum SpoonBallFraming {
         // forward, so a late call never brings it back in), done before the earliest the pick opens. Off the
         // glove, the camera eases on to follow the ball (`hitFraming`).
         if targets != 0 {
-            var shot = throwFraming(chance, targets: targets, bases: play.bases, at: play.time, chased: chased)
+            var shot = throwFraming(chance, targets: targets, bases: play.bases, route: play.route, at: play.time,
+                                    chased: chased)
             if chased {
-                let atGlove = chanceFraming(chance, hit: nil, at: min(play.time, chance.time))
+                let atGlove = chanceFraming(chance, hit: nil, route: play.route, at: min(play.time, chance.time))
                 shot = mix(atGlove, shot, ease((play.playTime - chance.time - tagUpPullFrom) / tagUpPullSeconds))
             }
             guard missed, let hit = play.hit else { return shot }
@@ -433,15 +438,16 @@ public enum SpoonBallFraming {
         }
         if missed {
             // Off the glove: the catch's framing a moment longer, then eased on to follow the ball (`hitFraming`).
-            guard let hit = play.hit else { return chanceFraming(chance, hit: nil, at: play.time) }
-            let held = chanceFraming(chance, hit: hit, at: min(play.time, chance.time + chanceHoldOnMiss))
+            guard let hit = play.hit else { return chanceFraming(chance, hit: nil, route: play.route, at: play.time) }
+            let held = chanceFraming(chance, hit: hit, route: play.route,
+                                     at: min(play.time, chance.time + chanceHoldOnMiss))
             return mix(held, hitFraming(hit, at: play.time), ease((play.time - chance.time - chanceHoldOnMiss) / pullSeconds))
         }
         // In to the glove, then held there (the ball sits in it while the call comes): a catch with no throw to
         // pick stays on the catch, or, with runners on, eases out just far enough to take in the bases they
         // are on (`basesFraming`) once it is known to be caught: at once on my own phone after my own catch, on
         // the drawn play elsewhere.
-        let atGlove = chanceFraming(chance, hit: nil, at: min(play.time, chance.time))
+        let atGlove = chanceFraming(chance, hit: nil, route: play.route, at: min(play.time, chance.time))
         guard play.bases != 0, play.hit?.fielded == true || play.myCatch == true else { return atGlove }
         let clock = play.myCatch == true ? max(play.time, play.playTime) : play.time
         let out = basesFraming(spot: chance.point, live: play.bases)
@@ -497,10 +503,13 @@ public enum SpoonBallFraming {
     /// The moving shot for a fielding chance at drawn time `time`: the ball and the fielder going for it, closing
     /// in on the glove ring. A ball to the deep outfield (`chases`) is followed low; a quick play
     /// anywhere else a little less close, with first base in the picture for a ball on the ground (the throw).
-    static func chanceFraming(_ chance: Baseball.FieldChance, hit: Baseball.HitRecord?, at time: Double) -> Shot {
+    /// `route`: the steered fielder's run (empty: the auto-run, as ever), so a fielder the player runs is followed.
+    static func chanceFraming(_ chance: Baseball.FieldChance, hit: Baseball.HitRecord?,
+                              route: [Baseball.ChaseMark] = [], at time: Double) -> Shot {
         let chased = chases(chance)
         let subject = Followed(ball: { trackedBall(hit: hit, chance: chance, at: $0) },
-                               fielder: { Baseball.fielderPosition(chance.fielder, hit: hit, chance: hit == nil ? chance : nil, at: $0) },
+                               fielder: { Baseball.fielderPosition(chance.fielder, hit: hit, chance: hit == nil ? chance : nil,
+                                                                   route: route, at: $0) },
                                at: time)
         var framer = Framer(focus: subject.focus, elevation: chased ? followElevation : infieldFollowElevation)
         subject.add(to: &framer)
@@ -517,15 +526,16 @@ public enum SpoonBallFraming {
     /// nearer than the field shot, so the move is a shorter one. A quick play is followed in this framing from
     /// the start (40 degrees down): the bases are in the picture all along, so nothing has to move as the pick
     /// opens.
-    static func throwFraming(_ chance: Baseball.FieldChance, targets: Int, bases: Int, at time: Double,
-                             chased: Bool) -> Shot {
+    static func throwFraming(_ chance: Baseball.FieldChance, targets: Int, bases: Int,
+                             route: [Baseball.ChaseMark] = [], at time: Double, chased: Bool) -> Shot {
         var middle = Vec2(0, 0), count = 0.0
         for base in 1...4 where targets & 1 << (base - 1) != 0 {
             middle = middle + Baseball.basePosition(base)
             count += 1
         }
         let subject = Followed(ball: { trackedBall(hit: nil, chance: chance, at: $0) },
-                               fielder: { Baseball.fielderPosition(chance.fielder, hit: nil, chance: chance, at: $0) },
+                               fielder: { Baseball.fielderPosition(chance.fielder, hit: nil, chance: chance, route: route,
+                                                                   at: $0) },
                                at: min(time, chance.time))
         let focus = Vec2.lerp(subject.focus, middle * (1 / max(count, 1)), 0.5)
         var framer = Framer(focus: focus, elevation: chased ? followElevation : infieldFollowElevation)

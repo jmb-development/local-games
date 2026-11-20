@@ -2,6 +2,9 @@ import Foundation
 import GameCore
 import RealtimeKit
 import Observation
+#if canImport(simd)
+import simd
+#endif
 
 /// The phone side of Spoon Ball, platform-free so it is tested: remembers when each pitch and play view arrived
 /// (every animation is timed from that, on this phone's own clock), holds my spoon ring's spot on the zone, loads
@@ -111,8 +114,10 @@ public final class BaseballClient {
                 myCatch = nil
                 myCatchAt = nil
                 myCatchMade = nil
+                myCatchReached = nil
                 earlyTapAt = nil
                 myThrow = nil
+                resetChase()
                 playOpenedWithChance = view.chance != nil
                 settleDelay = 0
             } else if playOpenedWithChance, let hit = view.hit, let anchor = Self.settleAnchor(hit) {
@@ -122,9 +127,11 @@ public final class BaseballClient {
                 playOpenedWithChance = false
                 settleDelay = max(0, playTime(at: now) - anchor)
             }
+            acknowledgeMarks(view)
             // The host threw somewhere else (my pick reached it too late, or was turned away): it isn't my throw.
             if let mine = myThrow, let hit = view.hit, hit.throwTo != mine.base { myThrow = nil }
         }
+        refreshDrawnRoute()
         // Last, so a home run's card is timed on the play clock just set.
         moments.receive(view, at: now, playStart: playArrival)
     }
@@ -365,28 +372,363 @@ public final class BaseballClient {
 
     // MARK: Fielding
 
-    /// Whether a catch tap now would count: a chance is open, I am fielding and haven't tried on this play.
+    /// Whether a catch tap now would count: a chance is open, I am fielding, it is mine to take (nobody runs it,
+    /// or I do) and I haven't tried on this play.
     public var canField: Bool {
-        guard isFielding, let view, view.phase == .play, view.chance != nil, view.throwChoice == nil else { return false }
+        guard isFielding, let view, view.phase == .play, let chance = view.chance, view.throwChoice == nil else {
+            return false
+        }
+        if let by = chance.by, by != me { return false }
         return myCatch == nil
     }
 
     /// Tries for the open fielding chance now (the tap), judged here at once. Returns the action to send, or nil
-    /// when there is nothing to try for, or it is the first tap and came so early (`Baseball.earlyTapGrace`
-    /// before the window opens) that it is ignored: the try is kept for a tap in time.
+    /// when there is nothing to try for, or it came so early (`Baseball.earlyTapGrace` before the window opens)
+    /// that it is ignored: the try is kept for a tap in time. Only the first early tap is forgiven (tapping over
+    /// and over still spends the try early), except for the player running the fielder, whose early touches only
+    /// ever steer, and whose try in the last moment before the window waits for it (`tryOrWait`).
     public func field(at now: Double) -> Baseball.Action? {
         guard canField, let view, let chance = view.chance else { return nil }
-        let time = playTime(at: now)
-        if earlyTapAt == nil, Baseball.isTooEarlyToField(time, chance: chance) {
-            // Only the first: tapping over and over still spends the try early.
-            earlyTapAt = now
-            return nil
+        if Baseball.isTooEarlyToField(playTime(at: now), chance: chance) {
+            if chaseIsMine { return nil }
+            if earlyTapAt == nil {
+                earlyTapAt = now
+                return nil
+            }
         }
-        let attempt = Baseball.CatchAttempt(pitch: view.pitchNumber, time: time)
+        return chaseIsMine ? tryOrWait(at: now) : tryCatch(at: now)
+    }
+
+    /// The try itself, judged here with the run as this phone has it, at play-clock `time` (default: now).
+    private func tryCatch(at now: Double, time: Double? = nil) -> Baseball.Action? {
+        guard canField, let view, let chance = view.chance else { return nil }
+        chaseHeld = false
+        chaseTouch = nil
+        waitingTry = nil
+        // A mark still waiting for its slot never reaches the host now (the try settles the play there at once),
+        // so it doesn't count here either.
+        queuedMark = nil
+        let attempt = Baseball.CatchAttempt(pitch: view.pitchNumber, time: time ?? playTime(at: now))
+        let route = drawnRoute
         myCatch = attempt
         myCatchAt = now
-        myCatchMade = abs(attempt.time - chance.time) <= chance.window
+        let laysOut = Baseball.laysOut(route: route, chance: chance)
+        myCatchReached = laysOut || Baseball.chaseReaches(route: route, chance: chance)
+        myCatchMade = Baseball.catches(at: attempt.time, chance: chance, route: route)
+        // The dive is drawn here at once, as the host will record it.
+        myLayout = laysOut ? (view.pitchNumber, Baseball.layoutMoment(attempt.time, chance: chance)) : nil
         return .field(attempt)
+    }
+
+    /// My try laid out (`Baseball.laysOut`): the pitch and the moment, drawn here until the host's view carries it.
+    @ObservationIgnored private var myLayout: (pitch: Int, time: Double)?
+
+    /// `chance` as this phone draws it: with my own lay-out filled in before the host's view shows it.
+    public func drawnChance(_ chance: Baseball.FieldChance?) -> Baseball.FieldChance? {
+        guard var chance, chance.layout == nil, let mine = myLayout, mine.pitch == view?.pitchNumber else {
+            return chance
+        }
+        chance.layout = mine.time
+        return chance
+    }
+
+    /// "Dive!" shows instead of "Let go!" (or the tap's prompt): the window is open and my fielder is just out of
+    /// reach, so the try now lays out for the ball (`Baseball.laysOut`).
+    public func showsDive(at now: Double) -> Bool {
+        guard steersChance, chaseWindowIsOpen(at: now), let chance = view?.chance else { return false }
+        return Baseball.laysOut(route: drawnRoute, chance: chance)
+    }
+
+    /// The lay-out pose of fielder `index` at `now` (nil: not laid out), for the 3D view (`Baseball.layoutPose`).
+    public func layoutPose(_ index: Int, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
+                           now: Double) -> (down: Double, toward: Vec2)? {
+        guard let steered = drawnChance(chance) ?? hit?.chance, steered.fielder == index else { return nil }
+        return Baseball.layoutPose(route: drawnRoute, chance: steered, at: motionTime(at: now))
+    }
+
+    /// Whether my last try was in time but the fielder wasn't there (the hint says to run to the shadow).
+    public var missedTheSpot: Bool {
+        guard myCatchMade == false, myCatchReached == false, let chance = view?.chance ?? view?.hit?.chance,
+              let attempt = myCatch else { return false }
+        return abs(attempt.time - chance.time) <= Baseball.catchWindow(chance, route: drawnRoute)
+    }
+
+    // MARK: Running to the ball
+
+    /// Whether this phone lets its player steer (`Baseball.chaseFielding`; tests switch it).
+    public var steeringEnabled = Baseball.chaseFielding
+    /// My thumb is down on the field steering the fielder.
+    public private(set) var chaseHeld = false
+    /// My steering marks the host hasn't shown back yet (drawn at once here, `drawnRoute`).
+    public private(set) var pendingMarks: [Baseball.ChaseMark] = []
+    /// Where my thumb is on the screen (points from the top-left of a `size` screen), aimed through the camera
+    /// again every frame (`chaseTick`) so the fielder runs to the spot under it even while the shot glides.
+    @ObservationIgnored public private(set) var chaseTouch: (point: SIMD2<Float>, size: SIMD2<Float>)?
+    @ObservationIgnored private var chaseSeq = 0
+    @ObservationIgnored private var lastSentAt: Double?
+    @ObservationIgnored private var lastSentTarget: Vec2?
+    /// A mark that came too soon after the last one (`sendMark`): its target (nil: a lift) and moment.
+    @ObservationIgnored private var queuedMark: (target: Vec2?, time: Double)?
+    /// Whether my last try had the fielder at the ball (nil before a try).
+    public private(set) var myCatchReached: Bool?
+    /// The drawn correction on the steered fielder (blended out when the route changes under it).
+    @ObservationIgnored private var chaseBlend = ChaseBlend()
+
+    /// The open chance is mine to run (it may already be tried for).
+    public var chaseIsMine: Bool {
+        guard steeringEnabled, isFielding, let view, view.phase == .play, let chance = view.chance,
+              view.throwChoice == nil else { return false }
+        return chance.by == me
+    }
+
+    /// The steering layer is up: the chance is mine and not yet tried for.
+    public var steersChance: Bool { chaseIsMine && myCatch == nil }
+
+    /// Whether the catch band is open (from here a touch is the try, and steering is locked). It opens
+    /// `Baseball.earlyTapGrace` before the window itself, and a try in that grace waits for the window
+    /// (`tryOrWait`), so a lift a beat early still catches.
+    public func chaseBandIsOpen(at now: Double) -> Bool {
+        guard let chance = view?.chance else { return false }
+        return playTime(at: now) >= Baseball.chaseBandOpens(chance)
+    }
+
+    /// Whether the catch window itself is open (play-clock `Baseball.chaseWindowOpens`): "Let go!" and the Catch
+    /// disc wait for this, so doing what they say always catches (with the fielder there).
+    public func chaseWindowIsOpen(at now: Double) -> Bool {
+        guard let chance = view?.chance else { return false }
+        return playTime(at: now) >= Baseball.chaseWindowOpens(chance, route: drawnRoute)
+    }
+
+    /// "Let go!" shows: my thumb is down and the window is open, so lifting it now is the catch.
+    public func showsLetGo(at now: Double) -> Bool { steersChance && chaseHeld && chaseWindowIsOpen(at: now) }
+
+    /// A try made in the grace just before the window (a lift or a touch a beat early), waiting to be made as the
+    /// window opens (`Baseball.heldTryTime`, just inside it; play-clock seconds; `chaseTick` makes it).
+    public private(set) var waitingTry: Double?
+
+    /// The try for the ball once the band is open: now if the window is well open, otherwise it waits for it
+    /// and is made just inside it (`Baseball.heldTryTime`), as if the thumb had lifted then (the host sees an
+    /// ordinary try in time, never one on the window's edge).
+    private func tryOrWait(at now: Double) -> Baseball.Action? {
+        guard canField, let chance = view?.chance else { return nil }
+        let held = Baseball.heldTryTime(chance, route: drawnRoute)
+        guard playTime(at: now) < held else { return tryCatch(at: now) }
+        chaseHeld = false
+        chaseTouch = nil
+        waitingTry = held
+        return nil
+    }
+
+    /// The teammate running the open chance's fielder, when it isn't me (this phone just watches).
+    public var chaser: PlayerID? {
+        guard isFielding, let view, view.phase == .play, let by = view.chance?.by ?? view.hit?.chance?.by,
+              by != me else { return nil }
+        return by
+    }
+
+    /// The route the fielder is drawn on here: the host's, plus my marks it hasn't shown back yet. Kept up to date
+    /// as views arrive and marks go out (`refreshDrawnRoute`), so drawing nine fielders a frame builds nothing.
+    @ObservationIgnored public private(set) var drawnRoute: [Baseball.ChaseMark] = []
+
+    private func refreshDrawnRoute() {
+        guard let view else {
+            drawnRoute = []
+            return
+        }
+        if let hit = view.hit {
+            drawnRoute = hit.route ?? []
+            return
+        }
+        let host = view.route ?? []
+        let acked = host.last?.seq ?? 0
+        drawnRoute = pendingMarks.contains { $0.seq > acked } ? host + pendingMarks.filter { $0.seq > acked } : host
+    }
+
+    /// A thumb went down on the field over ground point `point` (field units; nil: not over the table). Before the
+    /// band it starts steering (never spending the catch); inside it, a fresh touch is the catch.
+    public func chaseDown(at point: Vec2?, now: Double) -> Baseball.Action? {
+        guard steersChance, !chaseHeld, waitingTry == nil else { return nil }
+        if chaseBandIsOpen(at: now) { return tryOrWait(at: now) }
+        chaseHeld = true
+        guard let point else { return nil }
+        return sendMark(target: leashed(point, now: now), now: now, force: true)
+    }
+
+    /// The thumb moved (or the camera moved under it) to ground point `point`. Steers until the band opens, at
+    /// most `chaseSendRate` times a second and only for a real move.
+    public func chaseMove(to point: Vec2?, now: Double) -> Baseball.Action? {
+        guard steersChance, chaseHeld, !chaseBandIsOpen(at: now), let point else { return nil }
+        return sendMark(target: leashed(point, now: now), now: now, force: false)
+    }
+
+    /// The thumb lifted: inside the band that is the catch; before it, the fielder runs on by itself.
+    public func chaseUp(now: Double) -> Baseball.Action? {
+        guard chaseHeld else { return nil }
+        chaseHeld = false
+        chaseTouch = nil
+        guard steersChance else { return nil }
+        if chaseBandIsOpen(at: now) { return tryOrWait(at: now) }
+        return sendMark(target: nil, now: now, force: true)
+    }
+
+    /// `chaseDown` for a screen touch at `point` on a `size` screen, aimed through the camera where it is now.
+    public func chaseTouchDown(_ point: SIMD2<Float>, size: SIMD2<Float>, now: Double) -> Baseball.Action? {
+        guard steersChance, !chaseHeld else { return nil }
+        let action = chaseDown(at: groundPoint(point, size: size), now: now)
+        if chaseHeld { chaseTouch = (point, size) }
+        return action
+    }
+
+    /// `chaseMove` for the thumb sliding to screen point `point`.
+    public func chaseTouchMoved(_ point: SIMD2<Float>, size: SIMD2<Float>, now: Double) -> Baseball.Action? {
+        guard chaseHeld else { return nil }
+        chaseTouch = (point, size)
+        return chaseMove(to: groundPoint(point, size: size), now: now)
+    }
+
+    /// Every frame: a try waiting for the window is made once it opens; a still thumb under a gliding camera (or a
+    /// fielder running up to the leash) aims again.
+    public func chaseTick(now: Double) -> Baseball.Action? {
+        if let queued = queuedMark {
+            guard steersChance else {
+                queuedMark = nil
+                return nil
+            }
+            guard slotIsFree(at: now) else { return nil }
+            return emitMark(target: queued.target, time: queued.time, now: now)
+        }
+        if let at = waitingTry {
+            guard steersChance else {
+                waitingTry = nil
+                return nil
+            }
+            return playTime(at: now) >= at ? tryCatch(at: now, time: at) : nil
+        }
+        guard chaseHeld, let touch = chaseTouch else { return nil }
+        return chaseMove(to: groundPoint(touch.point, size: touch.size), now: now)
+    }
+
+    /// The ground point under screen point `point` through this frame's camera (nil: none yet, or above the
+    /// horizon).
+    public func groundPoint(_ point: SIMD2<Float>, size: SIMD2<Float>) -> Vec2? {
+        guard let shot = cameraShot else { return nil }
+        return Self.groundPoint(point, size: size, shot: shot)
+    }
+
+    /// Where a ray through screen point `point` (points from the top-left of a `size` landscape screen) meets the
+    /// cloth, in field units: the inverse of `SpoonBallFraming.Shot.project`.
+    public static func groundPoint(_ point: SIMD2<Float>, size: SIMD2<Float>, shot: SpoonBallFraming.Shot) -> Vec2? {
+        guard size.x > 0, size.y > 0 else { return nil }
+        let forward = simd_normalize(shot.look - shot.eye)
+        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
+        let up = simd_cross(right, forward)
+        let t = tan(shot.fieldOfView / 2 * .pi / 180)
+        let u = point.x / size.x * 2 - 1
+        let v = 1 - point.y / size.y * 2
+        let ray = forward + right * (u * t * size.x / size.y) + up * (v * t)
+        guard ray.y < -1e-4 else { return nil }
+        let k = (SpoonBallFraming.placematTop - shot.eye.y) / ray.y
+        let hit = shot.eye + ray * k
+        return Vec2(Double(hit.x), Double(-hit.z))
+    }
+
+    /// The target kept on the table and within `Baseball.chaseLeash` of where my fielder is drawn now.
+    private func leashed(_ point: Vec2, now: Double) -> Vec2 {
+        let limit = Baseball.chaseFieldLimit
+        let target = Vec2(min(max(point.x, -limit), limit), min(max(point.y, -limit), limit))
+        guard let chance = view?.chance else { return target }
+        let at = Baseball.steeredPosition(route: drawnRoute, fielder: chance.fielder, chance: chance,
+                                          at: playTime(at: now))
+        let d = target - at
+        return d.length > Baseball.chaseLeash ? at + d * (Baseball.chaseLeash / d.length) : target
+    }
+
+    /// A steering mark for `target` (nil: a lift) as of now. Every mark, a touch-down or a lift included, keeps to
+    /// `Baseball.chaseSendRate`: one that comes too soon waits (`queuedMark`, the latest replacing any waiting one)
+    /// and `chaseTick` sends it, with its own moment, once the slot frees. A slide (`force` false) also has to
+    /// move `Baseball.chaseSendDistance`.
+    private func sendMark(target: Vec2?, now: Double, force: Bool) -> Baseball.Action? {
+        guard let view, view.chance != nil else { return nil }
+        if !force, let target, let last = queuedMark.map({ $0.target }) ?? lastSentTarget,
+           (target - last).length < Baseball.chaseSendDistance {
+            return nil
+        }
+        let time = playTime(at: now)
+        guard slotIsFree(at: now) else {
+            queuedMark = (target, time)
+            return nil
+        }
+        return emitMark(target: target, time: time, now: now)
+    }
+
+    private func slotIsFree(at now: Double) -> Bool {
+        lastSentAt.map { now - $0 >= 1 / Baseball.chaseSendRate - 1e-9 } ?? true
+    }
+
+    /// Sends a mark, unless the host's route is full (`Baseball.routeCap`): it would drop it, so it isn't drawn
+    /// or sent here either, and this phone's run stays the host's.
+    private func emitMark(target: Vec2?, time: Double, now: Double) -> Baseball.Action? {
+        queuedMark = nil
+        let route = drawnRoute
+        guard let view, route.count < Baseball.routeCap else { return nil }
+        chaseSeq += 1
+        // Never before the last mark, as the host keeps it.
+        let mark = Baseball.ChaseMark(pitch: view.pitchNumber, seq: chaseSeq, time: max(time, route.last?.time ?? 0),
+                                      target: target)
+        pendingMarks.append(mark)
+        refreshDrawnRoute()
+        lastSentAt = now
+        lastSentTarget = target
+        return .chase(mark)
+    }
+
+    /// The host showed my marks back: they are in its route now (or the play is settled and carries its own).
+    private func acknowledgeMarks(_ view: Baseball.PublicView) {
+        if view.hit != nil || view.chance == nil {
+            if !pendingMarks.isEmpty { pendingMarks = [] }
+            return
+        }
+        // My next mark always comes after the host's last (it drops an older one).
+        let acked = view.route?.last?.seq ?? 0
+        chaseSeq = max(chaseSeq, acked)
+        if pendingMarks.contains(where: { $0.seq <= acked }) { pendingMarks.removeAll { $0.seq <= acked } }
+    }
+
+    private func resetChase() {
+        myLayout = nil
+        waitingTry = nil
+        queuedMark = nil
+        chaseHeld = false
+        chaseTouch = nil
+        pendingMarks = []
+        chaseSeq = 0
+        lastSentAt = nil
+        lastSentTarget = nil
+        chaseBlend = ChaseBlend()
+    }
+
+    /// Seconds a correction to my own steered fielder blends out over (my marks are drawn at once, so it is only
+    /// the host's small adjustments), and to anyone else's (their marks reach this phone a little late).
+    public static let ownCorrectionTime = 0.2
+    public static let remoteCorrectionTime = 0.15
+
+    /// Fielder `index` as this phone draws it during a play: `Baseball.fielderPosition` on the drawn route and the
+    /// motion clock (`settleDelay`, `heldUntil` and the throw choice as ever), and for the chance's fielder any jump
+    /// from a route that just changed under it blended out with a spring (`ownCorrectionTime` /
+    /// `remoteCorrectionTime`). Call once per frame for each fielder.
+    public func fielderSpot(_ index: Int, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
+                            choice: Baseball.ThrowChoice?, held: Double, now: Double) -> Vec2 {
+        let time = motionTime(at: now)
+        let route = drawnRoute
+        let chance = drawnChance(chance)
+        let raw = Baseball.fielderPosition(index, hit: hit, chance: chance, choice: choice, held: held, route: route,
+                                           at: time)
+        guard let steered = chance ?? hit?.chance, steered.fielder == index else { return raw }
+        let smooth = steered.by == me ? Self.ownCorrectionTime : Self.remoteCorrectionTime
+        return raw + chaseBlend.offset(route: route, now: now, smoothTime: smooth) { old in
+            Baseball.fielderPosition(index, hit: hit, chance: chance, choice: choice, held: held, route: old, at: time)
+                - raw
+        }
     }
 
     // MARK: Throwing
@@ -398,11 +740,17 @@ public final class BaseballClient {
         guard isFielding, let view, view.phase == .play, let choice = view.throwChoice, choice.thrower == me else {
             return false
         }
+        // With steering (a catch can be a lift, and the bases throw on touch-down), a base takes only a fresh
+        // touch: never the thumb that made the catch, held or sliding on. Without it, as ever.
+        if steeringEnabled, let at = myCatchAt, now - at < Self.throwAfterCatch { return false }
         let time = playTime(at: now)
         // On a chased catch the choice reaches phones before it opens (`Baseball.throwOpens`): no pick while the
         // camera is still on the chase, so the bases are on screen before anyone can tap one.
         return myThrow == nil && time >= choice.opens && time <= choice.lastPick
     }
+
+    /// Seconds after my catch before a base takes a touch (steering builds only, `steeringEnabled`).
+    public static let throwAfterCatch = Baseball.steeredThrowDelay
 
     /// Throws to `base` now: the action to send (once per play), or nil when it isn't mine to throw, the window
     /// has closed or there is no play at that base.
@@ -497,5 +845,37 @@ public final class BaseballClient {
         let r = Baseball.round(min(max(release, 0), 1), 3)
         return Baseball.Aim(kind: kind, x: Baseball.round(target.x, 2), y: Baseball.round(target.y, 2),
                             accuracy: Baseball.round(Baseball.pitchExecution(release: r, kind: kind), 3), release: r)
+    }
+}
+
+/// The jump a steered fielder makes when its route changes under it (my unacknowledged marks replaced by the
+/// host's, or someone else's mark arriving late), kept as an offset that a critically damped spring blends out, as
+/// `CarPredictor` does with its corrections.
+struct ChaseBlend {
+    private var route: [Baseball.ChaseMark]?
+    private var offset: Vec2 = .zero
+    private var velocity: Vec2 = .zero
+    private var last: Double?
+
+    /// The offset to draw now. `jump(old)` is the fielder drawn on the old route minus the new drawing.
+    mutating func offset(route new: [Baseball.ChaseMark], now: Double, smoothTime: Double,
+                         jump: ([Baseball.ChaseMark]) -> Vec2) -> Vec2 {
+        if let old = route, old != new {
+            let d = jump(old)
+            // A jump this big is not a correction worth drawing (a new play): start clean.
+            if d.length < 30 {
+                offset = offset + d
+            } else {
+                offset = .zero
+                velocity = .zero
+            }
+        }
+        route = new
+        if let last, now > last {
+            offset = SmoothFollow.smoothDamp(current: offset, target: .zero, velocity: &velocity,
+                                             smoothTime: smoothTime, dt: now - last)
+        }
+        last = now
+        return offset
     }
 }

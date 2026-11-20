@@ -1,6 +1,11 @@
 # Wire shape of Spoon Ball, recorded by WireShapeTests. Do not edit by hand: bump the game's wireVersion if older builds would misread it, then re-record with
 #   RECORD_WIRE_SHAPES=1 scripts/test.sh --filter WireShapeTests
 version 3
+action.chase._0.n:num
+action.chase._0.s:num
+action.chase._0.t:num
+action.chase._0.x:num
+action.chase._0.y:num
 action.field._0.n:num
 action.field._0.t:num
 action.pitch._0.a:num
@@ -23,16 +28,20 @@ public.bs:num
 public.bt:str
 public.c:str
 public.f:num
+public.fc.by:str
 public.fc.d:num
 public.fc.f:num
 public.fc.h:num
+public.fc.lo:num
 public.fc.t:num
 public.fc.w:num
 public.fc.x:num
 public.fc.y:num
+public.h.ch.by:str
 public.h.ch.d:num
 public.h.ch.f:num
 public.h.ch.h:num
+public.h.ch.lo:num
 public.h.ch.t:num
 public.h.ch.w:num
 public.h.ch.x:num
@@ -49,6 +58,11 @@ public.h.k:str
 public.h.la:num
 public.h.rn[]:num
 public.h.rs:num
+public.h.rt[].n:num
+public.h.rt[].s:num
+public.h.rt[].t:num
+public.h.rt[].x:num
+public.h.rt[].y:num
 public.h.sp:num
 public.h.ta:num
 public.h.tc.a:num
@@ -76,6 +90,11 @@ public.ps:num
 public.pt:str
 public.q:num
 public.r[]:num
+public.rt[].n:num
+public.rt[].s:num
+public.rt[].t:num
+public.rt[].x:num
+public.rt[].y:num
 public.s:num
 public.sw.h:num
 public.sw.n:num

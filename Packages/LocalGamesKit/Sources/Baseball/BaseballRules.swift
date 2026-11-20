@@ -309,7 +309,10 @@ extension Baseball {
     /// A ball a fielder can get to: where and when it reaches the glove (field units, seconds after the play
     /// began), how long either side of that moment a tap still counts, and how it travels there (`hang` > 0: in
     /// the air, landing at the glove after `hang` seconds; 0: along the ground). `dive`: the ball would drop in for
-    /// a hit and the fielder dives for it (a short window).
+    /// a hit and the fielder dives for it (a short window). `by`: the player who runs this fielder and takes the
+    /// catch (`State.fieldBy`; nil: steering is off, and anyone on the fielding side may tap). `layout`: the
+    /// play-clock moment the steered fielder laid out for it (`Baseball.laysOut`; set by the host with the try, nil
+    /// otherwise and always with steering off), so every phone draws the dive and its get-up.
     public struct FieldChance: Codable, Sendable, Hashable {
         public var fielder: Int
         public var x: Double
@@ -318,9 +321,15 @@ extension Baseball {
         public var window: Double
         public var hang: Double
         public var dive: Bool
-        enum CodingKeys: String, CodingKey { case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d" }
+        public var by: PlayerID?
+        public var layout: Double?
+        enum CodingKeys: String, CodingKey {
+            case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
+        }
 
-        public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool) {
+        public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,
+                    by: PlayerID? = nil) {
+            self.by = by
             self.fielder = fielder
             self.x = Baseball.round(x, 1)
             self.y = Baseball.round(y, 1)
@@ -365,10 +374,12 @@ extension Baseball {
         public var choice: ThrowChoice?
         public var throwTo: Int?
         public var throwAt: Double?
+        /// How the chance's fielder was steered (`ChaseMark`s; nil: nobody steered), so every phone draws the run.
+        public var route: [ChaseMark]? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
-            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr"
+            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt"
         }
 
         /// Outs made on the play.
@@ -752,10 +763,20 @@ extension Baseball {
 
     /// When a throw choice opens for a catch that reached the host `elapsed` seconds into the play: once the ball
     /// is in the glove, and on a catch the camera chases (`SpoonBallFraming.chases`) once the chase shot has
-    /// shown it, as the camera pulls back to the bases, so the targets are on screen for the whole window.
+    /// shown it, as the camera pulls back to the bases, so the targets are on screen for the whole window. With a
+    /// player running the fielder (`FieldChance.by`, steering on), not before `steeredThrowDelay` after the ball
+    /// (their phone takes only a fresh touch on a base), and after a lay-out once they are up (`diveGetUp`). With
+    /// steering off, as before.
     public static func throwOpens(_ chance: FieldChance, caughtAt elapsed: Double) -> Double {
-        max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0))
+        let fresh = chance.by == nil ? 0 : chance.time + steeredThrowDelay
+        let up = chance.layout == nil ? 0 : chance.time + diveGetUp
+        return max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0), fresh, up)
     }
+
+    /// With steering, the throw choice opens no sooner than this after the ball reaches the glove: the beat the
+    /// catcher's phone waits for a fresh touch on a base (`BaseballClient.throwAfterCatch`), so the bases light up
+    /// when they can be touched, with the camera settled on them.
+    public static let steeredThrowDelay = 0.25
 
     /// The name of a base, for the targets and the call ("first" ... "home").
     public static func baseName(_ base: Int) -> String {

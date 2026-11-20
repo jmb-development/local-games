@@ -26,7 +26,9 @@ import SwiftUI
 /// Every slot is reserved in both layouts, so nothing moves between pitches, and nothing sits over the strike
 /// zone. My controls: the aim pad bottom-left moves the spoon ring, and pressing and holding the Swing disc
 /// bottom-right loads the swing (let go to swing), when I bat; the pitch chips and zone pad when I pitch; tap
-/// anywhere to catch (bottom-right disc) when a ball comes to my side's glove; after my catch, when a throw can get
+/// anywhere to catch (bottom-right disc) when a ball comes to my side's glove (test builds, `Baseball.chaseFielding`:
+/// when I run the fielder, hold anywhere to run them to the spot under my thumb and let go in the circle to catch,
+/// `ChaseControls`; a teammate's phone cheers them on); after my catch, when a throw can get
 /// someone out, the live bases light up as rings over the field and I tap one to throw there (`ThrowTargets`;
 /// everyone else sees the same rings, unlit for tapping). The batting layout's rectangles
 /// come from `SpoonBallLayout`. Before my first pitch of a match a ghost fingertip slides over the aim pad
@@ -92,6 +94,8 @@ struct SpoonBallView: View {
                 }
                 #endif
                 if let take = client.takeIfPassed(at: clock.now()) { context.send(take) }
+                // A still thumb steering the fielder aims again as the camera glides under it.
+                if let mark = client.chaseTick(now: clock.now()) { context.send(mark) }
                 if let wild = client.throwIfBoiledOver(at: clock.now()) {
                     context.send(wild)
                     thrown += 1
@@ -124,6 +128,10 @@ struct SpoonBallView: View {
         } else if view.phase == .play, let choice = view.throwChoice {
             // A throw being picked: the live bases light up on every phone; only the thrower's can be tapped.
             ThrowTargets(client: client, clock: clock, choice: choice, tint: tint, onThrow: throwBall)
+                .transition(.opacity)
+        } else if client.steersChance {
+            // The chance is mine to run (test builds, `Baseball.chaseFielding`): hold to steer, let go to catch.
+            ChaseControls(client: client, clock: clock, tint: tint, onAction: sendChase, onAccessibleCatch: field)
                 .transition(.opacity)
         } else if client.isFielding && view.phase == .play && view.chance != nil {
             FieldingControls(client: client, tint: tint, onCatch: field)
@@ -160,6 +168,13 @@ struct SpoonBallView: View {
     private func field() {
         guard let action = client.field(at: clock.now()) else { return }
         context.send(action)
+        if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
+    }
+
+    /// What a touch on the steering layer came to: a steering mark, or the catch (with its haptic).
+    private func sendChase(_ action: Baseball.Action) {
+        context.send(action)
+        guard case .field = action else { return }
         if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
     }
 
@@ -353,8 +368,8 @@ struct SpoonBallHUD: View {
                     HStack {
                         Spacer(minLength: 0)
                         Self.slot(height: Self.battingSlotSize.height, alignment: .bottomTrailing) {
-                            CallSlot(view: view, client: client, clock: clock, me: me, alignment: .bottomTrailing,
-                                     compact: true)
+                            CallSlot(view: view, client: client, clock: clock, me: me, players: players,
+                                     alignment: .bottomTrailing, compact: true)
                         }
                         .frame(width: Self.battingSlotSize.width)
                     }
@@ -374,7 +389,8 @@ struct SpoonBallHUD: View {
                                 TurnPill(view: view, me: me, players: players, singleRow: false)
                             }
                             Self.slot(height: Self.callSlotHeight, alignment: .bottomLeading) {
-                                CallSlot(view: view, client: client, clock: clock, me: me, alignment: .bottomLeading)
+                                CallSlot(view: view, client: client, clock: clock, me: me, players: players,
+                                         alignment: .bottomLeading)
                             }
                             Self.slot(height: Self.pitchNoteHeight, alignment: .bottomLeading) {
                                 PitchNote(view: view)
@@ -612,6 +628,8 @@ private struct CallSlot: View {
     let client: BaseballClient
     let clock: SystemClock
     let me: PlayerID
+    /// For naming the teammate running the fielder ("Go, Sam!").
+    let players: [PlayerInfo]
     /// Which corner of the slot the card sits in and pops from (leading in the column, trailing on the right).
     let alignment: Alignment
     /// The batting shot's smaller slot (180 x 60): a size down, and a long note may take two lines.
@@ -729,11 +747,18 @@ private struct CallSlot: View {
                             fill: DesignTokens.Accent.butter.light, isCall: false, big: true)
             }
         }
-        // My catch, at once.
+        // My catch, at once. In time but the fielder wasn't there: where to run next time.
         if view.phase == .play, let made = client.myCatchMade {
-            return made ? Item(title: "Got it", symbol: "checkmark.circle.fill", fill: DesignTokens.Accent.sage.light,
-                               isCall: false, big: true)
-                : Item(title: "Missed it", symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
+            if made {
+                return Item(title: "Got it", symbol: "checkmark.circle.fill", fill: DesignTokens.Accent.sage.light,
+                            isCall: false, big: true)
+            }
+            if client.missedTheSpot {
+                let fly = (view.chance ?? view.hit?.chance).map { $0.hang > 0 } ?? true
+                return Item(title: fly ? "Run to the shadow!" : "Run to the glove!", symbol: "figure.run", fill: nil,
+                            isCall: false, big: true)
+            }
+            return Item(title: "Missed it", symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
         }
         // A swing: mine at once, anyone's once the call is in.
         if let report = swingReport {
@@ -751,7 +776,34 @@ private struct CallSlot: View {
             return Item(title: "Hold Swing, let go as the ball arrives", symbol: "hand.tap.fill", fill: nil, isCall: false,
                         big: false)
         }
-        if view.phase == .play, view.chance != nil, view.isFielding(me) {
+        if view.phase == .play, let chance = view.chance, view.isFielding(me) {
+            // A teammate runs this one: my phone watches and cheers.
+            if let chaser = client.chaser {
+                let name = players.first(where: { $0.id == chaser })?.name ?? "team"
+                return Item(title: "Go, \(name)!", symbol: "figure.run", fill: nil, isCall: false, big: true)
+            }
+            // Mine to run: hold to steer, then let go (or tap) in the circle.
+            if client.steersChance {
+                let now = clock.now()
+                // Just out of reach: the try is a dive (a lift, or a tap with the thumb already up).
+                if client.showsDive(at: now) {
+                    return Item(title: "Dive!", symbol: "figure.fall", fill: DesignTokens.Accent.butter.light,
+                                isCall: false, big: true)
+                }
+                if client.showsLetGo(at: now) {
+                    return Item(title: "Let go!", symbol: "hand.raised.fill", fill: DesignTokens.Accent.butter.light,
+                                isCall: false, big: true)
+                }
+                if !client.chaseBandIsOpen(at: now) {
+                    return Item(title: chance.hang > 0 ? "Hold to run to the shadow" : "Hold to run to the glove",
+                                symbol: "figure.run", fill: nil, isCall: false, big: false)
+                }
+                if !client.chaseWindowIsOpen(at: now) {
+                    // The beat before the window: a lift or a touch now waits for it.
+                    return Item(title: "Get ready", symbol: "hourglass", fill: DesignTokens.Accent.butter.light,
+                                isCall: false, big: true)
+                }
+            }
             if client.showsWaitForIt(at: clock.now()) {
                 return Item(title: "Wait for it", symbol: "hourglass", fill: DesignTokens.Accent.butter.light,
                             isCall: false, big: true)
