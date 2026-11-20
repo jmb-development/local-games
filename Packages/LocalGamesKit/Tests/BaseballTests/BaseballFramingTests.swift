@@ -1164,8 +1164,10 @@ final class BaseballFramingTests: XCTestCase {
 
     /// The plate-side shot keeps every requirement the batting shot has on the pieces round the zone
     /// (`battingSideProblems`, which the batting shot itself still meets), and the batting shot's own requirements
-    /// on the zone and the ball: 120 pt or more wide inside at the top and 110 tall, and the pitched ball 18 to 26 pt
-    /// at the plate (big enough to time, small enough that its crossing point reads).
+    /// on the zone and the ball (as `testThePitchComesAtTheCameraAndGrows` has them): 120 pt or more wide inside at
+    /// the top and 110 tall; the pitched ball 18 to 26 pt at the plate (big enough to time, small enough that its
+    /// crossing point reads) and at least 11 pt in the hand, the release at least half as far again as the plate so
+    /// it grows at least 1.5 times on the way in, and only ever coming nearer.
     func testThePlateSideShotKeepsTheBattingShotsRequirements() throws {
         for phone in phones {
             let size = phone.size
@@ -1177,9 +1179,25 @@ final class BaseballFramingTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(try zoneBox(F.plateSide, on: size).height, 110, "tall on \(size)")
             let (depth, _) = try XCTUnwrap(F.plateSide.depthAndPoint([0, F.zoneY, 0], width: size.x, height: size.y))
             let focal = size.y / 2 / tan(F.plateSide.fieldOfView / 2 * .pi / 180)
-            let ball = 2 * F.ballRadius * F.ballScale(distance: depth, behindPlate: 1) * focal / depth
+            let scale = F.ballScale(distance: depth, behindPlate: 1)
+            let ball = 2 * F.ballRadius * scale * focal / depth
             XCTAssertGreaterThan(ball, 18, "on \(size)")
             XCTAssertLessThan(ball, 26, "on \(size)")
+            // At the plate's scale all the way in, as the batting shot's requirement has it.
+            for pitch in drawnPitches {
+                let name = "\(pitch.kind) \(pitch.x),\(pitch.y) \(pitch.grade?.title ?? "-") on \(size)"
+                let release = SpoonBallPitchPath.drawn(pitch, at: B.windup)
+                let (hand, _) = try XCTUnwrap(F.plateSide.depthAndPoint(release, width: size.x, height: size.y))
+                XCTAssertGreaterThanOrEqual(2 * F.ballRadius * scale * focal / hand, 11, "in the hand: \(name)")
+                XCTAssertGreaterThan(hand / depth, 1.5, "grows half as big again on the way in: \(name)")
+                var last = Float.infinity
+                for k in 0...20 {
+                    let p = SpoonBallPitchPath.drawn(pitch, at: B.windup + pitch.flight * Double(k) / 20)
+                    let (d, _) = try XCTUnwrap(F.plateSide.depthAndPoint(p, width: size.x, height: size.y))
+                    XCTAssertLessThan(d, last, "only ever nearer: \(name)")
+                    last = d
+                }
+            }
         }
     }
 
@@ -1278,13 +1296,57 @@ final class BaseballFramingTests: XCTestCase {
         }
     }
 
+    /// The pitching shot's rules on the other pieces (`testTheCatcherStaysBehindThePlateInEveryShot`,
+    /// `testFarFieldersAreClearOfTheTopStripInThePitchingShot`) don't hold from behind the mound, and are accepted
+    /// as they are, pinned here so a change to the shot shows up. A sweep of the mound shot (eye x -1 to 5, height
+    /// 16 to 24, back 36 to 48, the look point and the field of view 38 to 42) found no shot meeting the pitcher's
+    /// own requirements that clears them:
+    /// - the runner leading off first is low in the corner under the pitch chips and the bottom-left column, cut
+    ///   by the bottom edge (and on the SE by the left edge too);
+    /// - the runner leading off third is part under the pad, their top showing above it;
+    /// - the runner leading off second is below the bottom of the picture, under the camera;
+    /// - the catcher is seen through the cookie cutter, wholly inside the zone box (they crouch behind the plate);
+    /// - the other infielders are wholly out of the picture, and the outfielders behind the camera.
+    /// The pitcher and the batter keep their own requirements (`pitcherViewProblems`).
+    func testThePitchersViewShowsTheOtherPiecesAsAccepted() throws {
+        let shot = F.moundSide
+        for phone in phones {
+            let size = phone.size
+            let screen = CGRect(x: 0, y: 0, width: CGFloat(size.x), height: CGFloat(size.y))
+            func runner(_ base: Int) throws -> CGRect {
+                try silhouette(shot, feet: F.world(B.basePath(Double(base) + B.leadOff(base: base)), height: F.boardTop), on: size)
+            }
+            let first = try runner(1), second = try runner(2), third = try runner(3)
+            XCTAssertTrue(first.intersects(phone.chips) && first.intersects(phone.callSlot), "first: \(first) on \(size)")
+            XCTAssertGreaterThan(first.minY, phone.chips.minY, "first wholly down beside the chips on \(size)")
+            XCTAssertGreaterThan(first.maxY, screen.maxY, "first cut by the bottom edge on \(size)")
+            if phone.inset == 0 { XCTAssertLessThan(first.minX, 0, "first cut by the SE's left edge") }
+            XCTAssertTrue(third.intersects(phone.pad), "third: \(third) on \(size)")
+            XCTAssertLessThan(third.minY, phone.pad.minY, "third's top above the pad on \(size)")
+            XCTAssertLessThan(third.maxX, screen.maxX, "third wholly in from the right edge on \(size)")
+            XCTAssertGreaterThan(second.minY, screen.maxY, "second below the picture on \(size)")
+            let zone = try zoneBox(shot, on: size)
+            let catcher = try silhouette(shot, feet: F.catcherSpot, height: F.catcherHeight, on: size)
+            XCTAssertTrue(zone.contains(catcher), "the catcher \(catcher) inside the zone box \(zone) on \(size)")
+            for i in 2...5 {
+                let box = try silhouette(shot, feet: F.world(B.fielderHomes[i], height: F.boardTop), on: size)
+                XCTAssertFalse(box.intersects(screen), "fielder \(i) \(box) out of the picture on \(size)")
+            }
+            for i in 6...8 {
+                let feet = F.world(B.fielderHomes[i], height: F.placematTop)
+                XCTAssertNil(shot.project(feet, width: size.x, height: size.y), "outfielder \(i) behind the camera")
+            }
+        }
+    }
+
     /// The wind-up is the batting side's camera's way in: it glides from the batting shot into the plate-side
     /// shot and is all but there when the ball leaves the hand (within 12 pt on the SE for the hand and the
     /// plate, within 3 pt a fifth of a second later), with every pitch on screen in the moving camera from the
     /// wind-up into the mitt. The pitcher's camera is already in its view from aiming. That view looks the other
-    /// way across the table from every other shot, so the camera cuts out of it (at contact) and into it (when the
-    /// next batter comes up after a ball in play) rather than swinging over the plate; between every other pair
-    /// of shots it glides, as before.
+    /// way across the table from every other shot, so the camera cuts out of it (at contact, round to the pitching
+    /// shot; to the field shot at the half-inning switch and at the end of the game) and into it (whenever a
+    /// pitcher's next pitch comes up to aim from another shot) rather than swinging over the plate; between every
+    /// other pair of shots it glides, as before.
     func testTheCameraIsInThePitchShotByTheRelease() throws {
         let size: SIMD2<Float> = [667, 375]
         let pitches = B.PitchKind.allCases.flatMap { kind in
@@ -1315,6 +1377,8 @@ final class BaseballFramingTests: XCTestCase {
         XCTAssertEqual(pitcher.shot, F.pitching, "cut out at contact")
         pitcher.follow(.moundSide, dt: 1.0 / 60)
         XCTAssertEqual(pitcher.shot, F.moundSide, "and cut back in")
+        pitcher.follow(.field, dt: 1.0 / 60)
+        XCTAssertEqual(pitcher.shot, F.field, "cut out at the switch or the end of the game")
         let others: [F.Shot] = [F.field, F.batting, F.pitching, F.plateSide, F.infield,
                                 F.chase(at: B.fielderHomes[6]), F.chase(at: B.fielderHomes[8])]
         for a in others {
