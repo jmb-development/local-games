@@ -9,7 +9,10 @@ import simd
 /// (`BaseballFigureTests`). `SpoonBallFigureLook` builds it in RealityKit from these sizes and poses it from `pose`.
 ///
 /// The figure stands on y = 0 in its own frame and faces +X (its right is +Z, its left -Z), `height` (6) tall to
-/// the top of its cap, like the salt shakers and pepper mills it replaces. Parts, from the ground up: two rubber
+/// the top of its cap, like the salt shakers and pepper mills it replaces. Every size here is in the figure's own
+/// units; the scene draws it at the people's scale (`SpoonBallProportions.figure`, through `Placement.scale`), and
+/// the few sizes below that meet the world (how far a fielder stands back from the ball, the catcher's shuffle
+/// and its mitt's cuff, the pitcher's step) are world units at that scale. Parts, from the ground up: two rubber
 /// shoes pointing forward, legs (thigh and shin) in the team's deep colour, a rounded torso in the team colour
 /// (the Basils with a cream band round it, their non-colour cue), arms (a team-colour sleeve and a bare forearm
 /// ending in a round hand), a round head with two dot eyes, and a team cap whose deep-coloured brim points the way
@@ -22,8 +25,8 @@ import simd
 public enum SpoonBallFigure {
     // MARK: Proportions (world units)
 
-    /// The top of the cap.
-    public static var height: Float { SpoonBallPieces.pieceHeight }
+    /// The top of the cap (in the world, `SpoonBallPieces.pieceHeight`).
+    public static let height: Float = 6
     /// The hips (the middle of the pelvis) standing, and how far apart the two hip joints are from the middle.
     public static let hipY: Float = 2.1
     public static let hipHalf: Float = 0.42
@@ -351,7 +354,7 @@ public enum SpoonBallFigure {
     /// The batter's body frame (the figure's "body": its feet at `pose.feet`, turned `batterTurn` and leaned by
     /// the swing's lean): a point in the world, in that frame.
     public static func batterLocal(_ world: SIMD3<Float>, pose: SpoonBallSwing.Pose) -> SIMD3<Float> {
-        batterBody(pose).conjugate.act(world - pose.feet)
+        batterBody(pose).conjugate.act(world - pose.feet) / SpoonBallProportions.figure
     }
 
     /// The batter's body turn in the world: `batterTurn` about +Y, then the lean about `SpoonBallSwing.leanAxis`.
@@ -462,13 +465,15 @@ public enum SpoonBallFigure {
     /// batting shot). Only the catcher is smaller: a full-size person cannot crouch that low.
     public static let catcherSink: Float = 1.4
     public static let catcherLean: Float = 0.6
-    public static let catcherScale: Float = SpoonBallFraming.catcherHeight / crouchedHeight
+    public static var catcherScale: Float { SpoonBallProportions.person(catcherShrink) }
+    /// The catcher's crouch drawn smaller than the other people by this much.
+    static let catcherShrink: Float = height * SpoonBallFraming.catcherCrouch / crouchedHeight
     /// The catcher's size when it is `away` from its spot behind the plate (field units): `catcherScale` there,
-    /// growing smoothly to full size by `catcherGrows` away, so a catcher out fielding a ball is as big as every
-    /// other fielder (only the crouch behind the plate needs it smaller).
+    /// growing smoothly to full size (the people's scale) by `catcherGrows` away, so a catcher out fielding a ball
+    /// is as big as every other fielder (only the crouch behind the plate needs it smaller).
     public static func catcherScale(away: Float) -> Float {
         let u = min(max((away - catcherHome) / catcherGrows, 0), 1)
-        return catcherScale + (1 - catcherScale) * u * u * (3 - 2 * u)
+        return catcherScale + (SpoonBallProportions.figure - catcherScale) * u * u * (3 - 2 * u)
     }
     /// How near its spot the catcher still counts as at home (the scene poses it crouched there), and how much
     /// further away it is at full size.
@@ -487,11 +492,13 @@ public enum SpoonBallFigure {
     public static let catcherYaw: Float = .pi / 2
     /// Where the catcher's glove hand goes into the big oven mitt (`SpoonBallLook.ovenMitt`, upright, its face
     /// to the pitcher): the cuff, below the mitt's middle and a little toward the catcher.
-    public static let catcherCuff = SIMD3<Float>(0, -0.95, 0.15)
+    public static var catcherCuff: SIMD3<Float> { SpoonBallProportions.person(SIMD3<Float>(0, -0.95, 0.15)) }
     /// How far the catcher shuffles across behind the mitt (world x; the mitt sits off the right hand), and lunges
     /// forward at most, to keep it in reach.
-    public static let catcherAcross = (left: Float(-0.3), right: Float(1.5))
-    public static let catcherLunge: Float = 0.8
+    public static var catcherAcross: (left: Float, right: Float) {
+        (SpoonBallProportions.person(-0.3), SpoonBallProportions.person(1.5))
+    }
+    public static var catcherLunge: Float { SpoonBallProportions.person(0.8) }
     public static let catcherMaxLean: Float = 1.0
 
     /// A world point in the catcher's own (scaled) frame, its feet at `feet`.
@@ -544,9 +551,9 @@ public enum SpoonBallFigure {
         public init() {}
 
         /// Held within `holdDistance` for at least `holdSeconds`, then gone past `releaseDistance`: a throw.
-        public static let holdDistance: Float = 1.8
+        public static var holdDistance: Float { SpoonBallProportions.person(1.8) }
         public static let holdSeconds: Float = 0.12
-        public static let releaseDistance: Float = 2.4
+        public static var releaseDistance: Float { SpoonBallProportions.person(2.4) }
 
         /// Updates with the ball `distance` from the figure's hands (nil: no ball) after `delta` seconds, and
         /// returns how far through a throw the figure is (nil: none).
@@ -570,8 +577,8 @@ public enum SpoonBallFigure {
         let u = min(max((reachFrom - distance) / (reachFrom - reachFull), 0), 1)
         return u * u * (3 - 2 * u)
     }
-    public static let reachFrom: Float = 8
-    public static let reachFull: Float = 3
+    public static var reachFrom: Float { SpoonBallProportions.person(8) }
+    public static var reachFull: Float { SpoonBallProportions.person(3) }
 
     // MARK: In the scene (where the scene puts a figure, and what it drives it with)
 
@@ -641,9 +648,9 @@ public enum SpoonBallFigure {
 
     /// How far in front of a fielder the ball is when it has it: the scene draws a ball at the glove at the
     /// fielder's own spot, so the figure stands this far back from it (`steppedBack`), the ball in the mitt.
-    public static let fieldAhead: Float = 1.25
+    public static var fieldAhead: Float { SpoonBallProportions.person(1.25) }
     /// How near the ball (flat) a fielder starts to step back from it.
-    public static let stepBackFrom: Float = 2.5
+    public static var stepBackFrom: Float { SpoonBallProportions.person(2.5) }
 
     /// Where a fielder whose spot is `feet`, facing `yaw`, stands for the ball at `ball`: the same spot until the
     /// ball comes within `stepBackFrom`, then eased back so the ball ends up `fieldAhead` in front of it, in reach
@@ -654,7 +661,7 @@ public enum SpoonBallFigure {
         guard distance < stepBackFrom else { return feet }
         let forward = SIMD2<Float>(cos(yaw), -sin(yaw))
         let ahead = (d * forward).sum()
-        let w = min(stepBackFrom - distance, 1)
+        let w = min((stepBackFrom - distance) / SpoonBallProportions.person(1), 1)
         let back = w * min(0, ahead - fieldAhead)
         return feet + SIMD3(forward.x * back, 0, forward.y * back)
     }
@@ -717,7 +724,7 @@ public enum SpoonBallFigure {
     /// The pitcher stands this far to the side of the cookie's middle (toward the world's +X, the first-base
     /// side, where the tomato is held: `SpoonBallFraming.handSpot`), so its throwing hand has the ball through the
     /// whole wind-up and out to the release without stretching.
-    public static let pitcherStep: Float = 1.7
+    public static var pitcherStep: Float { SpoonBallProportions.person(1.7) }
     /// Facing home (the world's +Z); the mitt on the right hand, so the throwing hand (the left) is on the +X side.
     public static let pitcherYaw: Float = -.pi / 2
     public static let pitcherGlove: Side = .right

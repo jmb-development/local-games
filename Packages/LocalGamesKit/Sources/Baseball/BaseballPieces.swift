@@ -22,11 +22,12 @@ public enum SpoonBallPieces {
     /// Tomatoes (team 0) and Basils (team 1).
     public static func kind(team: Int) -> Kind { team == 1 ? .basils : .tomatoes }
 
-    /// Every figure's height in world units, to the top of its cap.
-    public static let pieceHeight: Float = 6.0
+    /// Every figure's height in world units, to the top of its cap: `SpoonBallFigure.height` (6) at the
+    /// people's scale (`SpoonBallProportions`).
+    public static var pieceHeight: Float { SpoonBallProportions.person(SpoonBallFigure.height) }
 
     /// The figure's reach round its feet standing (both kits): its shoes, its arms at its sides and the mitt.
-    public static func footRadius(_ kind: Kind) -> Float { SpoonBallFigure.standingRadius }
+    public static func footRadius(_ kind: Kind) -> Float { SpoonBallProportions.person(SpoonBallFigure.standingRadius) }
 
     /// The top of the figure (its cap), in world units.
     public static func height(_ kind: Kind) -> Float { pieceHeight }
@@ -35,9 +36,9 @@ public enum SpoonBallPieces {
     /// batter): a band in the team's deep colour on a chalk edge, so from the high field shot a crowd at a base
     /// still splits into teams at a glance. Outside the figure's reach and inside half the distance between any
     /// two fielders' spots.
-    public static let teamRingRadius: Float = 3.0
-    public static let teamRingWidth: Float = 0.4
-    public static let teamRingEdge: Float = 0.75
+    public static var teamRingRadius: Float { SpoonBallProportions.person(3.0) }
+    public static var teamRingWidth: Float { SpoonBallProportions.person(0.4) }
+    public static var teamRingEdge: Float { SpoonBallProportions.person(0.75) }
 
     /// How high over the surface the team ring's chalk edge and its band stand: clear of every flat layer drawn on
     /// the board and the cloth (`SpoonBallLayers`), so no line shows through a ring. The ring is one mesh
@@ -63,7 +64,7 @@ public enum SpoonBallPieces {
     /// and 2.3 cm tall at its rim, drawn at `baseRadius`; home is the big plate the zone stands on): the rim's
     /// radius and its top. No wider than the slices of toast they replace reached at their corners, so the
     /// fielders' team rings stay as clear of them as before.
-    public static let baseRadius: Float = 3.0
+    public static var baseRadius: Float { SpoonBallProportions.person(3.0) }
     public static var baseRimTop: Float { baseRadius * 2.3 / 13 }
 }
 

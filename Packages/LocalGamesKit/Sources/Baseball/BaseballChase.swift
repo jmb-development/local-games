@@ -63,7 +63,7 @@ extension Baseball {
     /// How far inside the outfield wall's inner face (`fenceDistance`) a fielder's middle always stays: all a
     /// piece spreads on the table (`SpoonBallPieces.footprint`: its team ring and its contact shadow, both wider
     /// than its foot) and a little air, so neither the piece nor its ring ever touches the chocolate.
-    public static let wallClearance = Double(SpoonBallPieces.footprint) + 0.4
+    public static var wallClearance: Double { Double(SpoonBallPieces.footprint) + 0.4 * Double(SpoonBallProportions.figure) }
     /// The furthest a fielder stands from home plate (`insideWall`).
     public static var fielderLimit: Double { fenceDistance - wallClearance }
 
