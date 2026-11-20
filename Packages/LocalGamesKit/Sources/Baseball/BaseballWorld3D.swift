@@ -79,12 +79,11 @@ final class SpoonBallScene {
     // MARK: Sizes
 
     static let figureUnit = F.figureUnit
-    /// A 7 cm cookie for the mound.
-    static let cookieUnit: Float = 1.2
     static let boardTop = F.boardTop
     static let placematTop = F.placematTop
-    static let moundTop: Float = F.moundTop   // boardTop + 0.9 * cookieUnit
-    static let moundRadius: Float = 3.5 * cookieUnit
+    /// The cookie mound (`SpoonBallMound`): its top, where the pitcher stands, and its radius.
+    static let moundTop: Float = F.moundTop
+    static let moundRadius: Float = SpoonBallMound.radius
     /// Seconds a swing takes, and where in it the spoon is when the thumb lets go (just before level).
     static let swingSeconds = SpoonBallSwing.seconds
     static let swingAtTap = SpoonBallSwing.atTap
@@ -163,6 +162,8 @@ final class SpoonBallScene {
     private lazy var zoneFrame = Entity()
     /// The pitcher's target on the zone (a butter dot in a dark ring) and where the pitch actually crossed.
     private lazy var aimDot = Entity()
+    /// The pitcher's dotted preview of the pitch being aimed (`SpoonBallPitchPreview`).
+    private var previewDots: [ModelEntity] = []
     private lazy var crossMark = Entity()
     /// The batter's spoon ring on the zone (an oval of unit radius, scaled each frame to the swing's reach) and
     /// the dot in its middle (the sweet spot).
@@ -260,9 +261,11 @@ final class SpoonBallScene {
     }
 
     /// The room: the kit's back wall only (tile over a wooden upstand), where the counter ends at
-    /// `SpoonBallFraming.backWallZ`. No cabinets, window or wall props: the highest ray of any shot meets the wall
-    /// 12 units up, so only the upstand and the first courses of tile are ever seen. Its haze sheet softens the
-    /// far edge (off on the low tier by itself).
+    /// `SpoonBallFraming.backWallZ`. No cabinets, window or wall props: today the highest ray of any shot meets
+    /// the wall 12 units up, so only the upstand and the first courses of tile are ever seen. At the toy scale the
+    /// low batting shot looks level out, so the top of its picture meets the wall about 66 up: more tile, still
+    /// well under the wall's top (165), so nothing past the wall is ever seen. Its haze sheet softens the far
+    /// edge (off on the low tier by itself).
     private static func makeRoom() -> Entity {
         // The play area's half-extent (86, 62) centred 62 out, plus a 46 gap: the wall stands 170 out, 764 long.
         let centreZ: Float = -62
@@ -347,7 +350,7 @@ final class SpoonBallScene {
         add(KitchenProps.plate(unit: F.plateRadius / 13, tint: KitchenPalette.ceramic), at: [0, boardTop, 0])
 
         // The cookie mound.
-        add(KitchenProps.cookie(unit: cookieUnit), at: F.world(Baseball.fielderHomes[0], height: boardTop), yaw: 0.4)
+        add(makeMound(), at: F.world(Baseball.fielderHomes[0], height: boardTop), yaw: 0.4)
 
         // Foul poles: a cream utensil crock at each foul corner, its wooden spoons standing over the wall.
         for degrees in [-45.0, 45.0] {
@@ -356,6 +359,29 @@ final class SpoonBallScene {
         }
         KitchenProps.castsShadows(field, false)
         return field
+    }
+
+    /// The cookie mound, from `SpoonBallMound`'s sizes (today exactly the kit's cookie at unit 1.2; at the toy
+    /// scale smaller, flatter and with small chips): a cookie-coloured disc on the board and its chocolate chips,
+    /// in the board's frame (origin on the board's top under the cookie's middle).
+    private static func makeMound() -> Entity {
+        let mound = Entity()
+        mound.name = "mound"
+        let r = SpoonBallMound.radius, thick = SpoonBallMound.thickness
+        let cookie = KitchenProps.model(.generateCylinder(height: thick, radius: r),
+                                        KitchenMaterial.matteFood(KitchenPalette.cookie), name: "cookie")
+        cookie.position = [0, thick / 2, 0]
+        mound.addChild(cookie)
+        let chocolate = KitchenMaterial.matteFood(KitchenPalette.chocolate)
+        for chip in SpoonBallMound.chips {
+            let s = chip.size
+            let e = KitchenProps.model(.generateBox(width: s.x, height: s.y, depth: s.z,
+                                                    cornerRadius: SpoonBallMound.chipCorner * s.y),
+                                       chocolate, name: "chip")
+            e.position = [chip.spot.x, SpoonBallMound.chipCentre(chip), chip.spot.y]
+            mound.addChild(e)
+        }
+        return mound
     }
 
     /// The outfield wall: a bar of milk chocolate on edge. Sixteen identical panels from foul line to foul line,
@@ -647,6 +673,17 @@ final class SpoonBallScene {
         aimDot.isEnabled = false
         root.addChild(aimDot)
 
+        // The pitcher's preview: a row of tomato-red dots (unit radius, scaled each frame) along the aimed pitch.
+        let previewMesh = MeshResource.generateSphere(radius: 1)
+        for k in 0..<SpoonBallPitchPreview.dots {
+            let e = ModelEntity(mesh: previewMesh, materials: [KitchenMaterial.unlit(KitchenPalette.tomato)])
+            e.components.set(OpacityComponent(opacity: SpoonBallPitchPreview.dotOpacity(k)))
+            e.components.set(DynamicLightShadowComponent(castsShadow: false))
+            e.isEnabled = false
+            root.addChild(e)
+            previewDots.append(e)
+        }
+
         crossMark.addChild(Self.flatRing(radius: F.ballRadius, width: 0.3 * F.zoneUnit, colour: KitchenPalette.rubber, opacity: 0.9,
                                          upright: true, lift: 0.04))
         crossMark.addChild(Self.flatRing(radius: F.ballRadius, width: 0.14 * F.zoneUnit, colour: KitchenPalette.tomato, opacity: 1,
@@ -722,6 +759,8 @@ final class SpoonBallScene {
     func update(client: BaseballClient, now: Double, delta: Double) {
         guard let view = client.view else { return }
         time += delta
+        // The aim stick moves the spoon ring on every frame, so it glides (the view's loop steps it too).
+        client.stepAimStick(at: now)
         updateCamera(client: client, now: now, delta: delta)
         let battingSide = view.battingTeam, fieldingSide = view.pitchingTeam
         let pitcherMark = colorIndex(of: view.pitcher), batterMark = colorIndex(of: view.batter)
@@ -934,7 +973,11 @@ final class SpoonBallScene {
 
         // The catcher crouched behind the plate, its hand in the big mitt wherever it goes (shuffling across and
         // leaning in, `SpoonBallFigure.catcher`); out fielding a ball, it wears its own and the big one is put by.
-        Self.setEnabled(mitt, catcherHome)
+        // From the toy-scale batting shot the camera is the catcher's own eyes: neither is drawn there
+        // (`SpoonBallFraming.hidesCatcher`).
+        let hidden = F.hidesCatcher(eye: rig.eye)
+        Self.setEnabled(mitt, catcherHome && !hidden)
+        if fielders.count > 1 { Self.setEnabled(fielders[1].entity, !hidden) }
         guard fielders.count > 1, var catcher = fielders[1].figure else { return }
         catcher.rig.showMitt(!catcherHome)
         if catcherHome {
@@ -1145,7 +1188,7 @@ final class SpoonBallScene {
     private func updatePointer(client: BaseballClient, view: Baseball.PublicView) {
         var over: Entity?
         // Not in the behind-the-plate shot: the pointer would be a cone hanging over the third baseman, and the
-        // aim pad already says whose swing it is.
+        // aim stick already says whose swing it is.
         if view.batter == client.me, batter.entity.isEnabled, rig.behindPlate < 0.5 { over = batter.entity }
         if view.pitcher == client.me, view.phase == .aim || view.phase == .pitch { over = fielders.first?.entity }
         Self.setEnabled(pointer, over != nil && !view.finished)
@@ -1349,7 +1392,10 @@ final class SpoonBallScene {
                             playTime: Double, delta: Double) -> SIMD3<Float>? {
         var visible = true
         if case let .pitch(pitch, t) = mode, t - pitch.plateTime >= F.mittSeconds { visible = false }
-        let position = visible ? ballAt(mode, ago: 0) : nil
+        var position = visible ? ballAt(mode, ago: 0) : nil
+        // Not on top of the camera where the catcher isn't drawn (`SpoonBallFraming.drawsBall`): a pitch let go by
+        // flies on under the picture.
+        if let p = position, !F.drawsBall(at: p, eye: rig.eye) { position = nil }
         // A released pitch casts the firm pitch shadow; everything else the soft contact one.
         var pitched = false
         if case let .pitch(pitch, t) = mode { pitched = Baseball.pitchPoint(pitch, at: t).released }
@@ -1465,7 +1511,27 @@ final class SpoonBallScene {
         }
         if callShowing, let pitch = view.pitch { aim = Vec2(pitch.aimX, pitch.aimY) }
         Self.setEnabled(aimDot, aim != nil)
-        if let aim { aimDot.position = onPlane(aim, lift: 0.13) }
+        if let aim {
+            aimDot.position = onPlane(aim, lift: 0.13)
+            // Sized for this camera (`SpoonBallFraming.aimMarkRadius`; exactly as built today).
+            let size = F.aimMarkRadius(distance: simd_distance(aimDot.position, rig.eye), fieldOfView: rig.fieldOfView)
+                / F.aimMarkDrawn
+            if abs(aimDot.scale.x - size) > 0.0005 { aimDot.scale = SIMD3<Float>(repeating: size) }
+        }
+        // The pitcher's preview of the pitch being aimed (`SpoonBallPitchPreview`): their own phone, while aiming.
+        let preview = SpoonBallPitchPreview.shown(view: view, me: client.me, kind: client.pitchKind,
+                                                  target: client.aimTarget)
+        for (k, dot) in previewDots.enumerated() {
+            guard k < preview.count else {
+                Self.setEnabled(dot, false)
+                continue
+            }
+            Self.setEnabled(dot, true)
+            let p = preview[k]
+            if simd_distance(dot.position, p) > 0.0001 { dot.position = p }
+            let r = SpoonBallPitchPreview.dotRadius(distance: simd_distance(p, rig.eye), fieldOfView: rig.fieldOfView)
+            if abs(dot.scale.x - r) > 0.0001 { dot.scale = SIMD3<Float>(repeating: r) }
+        }
 
         // Where the pitch crossed: through any ball, strike, miss or foul call, and from the moment it passes me.
         var crossed: Vec2?

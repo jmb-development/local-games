@@ -633,7 +633,7 @@ final class BaseballMomentsTests: XCTestCase {
     /// screen (the pitcher, the ball, the zone, the batter, the catcher, the infielders and runners on every base).
     static func aimingProblems(place: L.Place, shot: F.ShotKind) -> [String] {
         var problems: [String] = []
-        let moundTop = F.boardTop + 1.08
+        let moundTop = F.moundTop
         let pitcher = F.world(B.fielderHomes[0], height: moundTop)
         for screen in screens {
             let layout = screen.layout
@@ -698,14 +698,11 @@ final class BaseballMomentsTests: XCTestCase {
     /// clear of their chips and pad and of every piece on the infield. (A
     /// high Simmer floats up into the band in flight, but the card is long gone by then: it ends when the pitch
     /// view arrives, at the start of the 0.8 s wind-up.) The band would cover the infield in the pitching shot,
-    /// which is why the pitcher's card goes in the corner. At the toy scale every phone has the corner card
-    /// (`battingPlace`): the batting shot there puts the pitcher and the ball in the hand up in the band.
+    /// which is why the pitcher's card goes in the corner. At the toy scale the batting shot is the low
+    /// strike-zone camera, with the pitcher in the zone's opening, so the band is clear there too (`battingPlace`).
     func testNowBattingCardIsClearOfThePitchAndTheControls() throws {
+        XCTAssertEqual(L.battingPlace, .band)
         XCTAssertEqual(Self.aimingProblems(place: L.battingPlace, shot: .batting), [])
-        if F.toyShare > 0.5 {
-            XCTAssertEqual(L.battingPlace, .pitcherCorner)
-            XCTAssertFalse(Self.aimingProblems(place: .band, shot: .batting).isEmpty, "the band over the pitcher")
-        }
         // Today's look (people 1.0, zone as designed), which the knobs can still be set back to: the band.
         SpoonBallProportions.trying = 1
         SpoonBallProportions.tryingZoneFit = 0
@@ -740,7 +737,7 @@ final class BaseballMomentsTests: XCTestCase {
     /// it covers none of the diamond: no base, no runner anywhere on the base path, no infielder and not the
     /// pitcher, on the smallest phone and on one with a Dynamic Island.
     func testHomeRunBannerIsClearOfTheDiamond() throws {
-        let moundTop = F.boardTop + 1.08
+        let moundTop = F.moundTop
         for screen in Self.screens {
             let layout = screen.layout
             let size = SIMD2<Float>(Float(layout.size.width), Float(layout.size.height))
