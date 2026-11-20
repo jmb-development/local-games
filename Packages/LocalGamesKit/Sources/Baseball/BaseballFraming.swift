@@ -108,7 +108,7 @@ import simd
 ///
 /// **At the toy scale** (the people at 0.4 with the zone fitted: `toyShare`, "Two sizes of people" below) the
 /// close shots have their own designs, written in the figure's and the fitted zone's terms, and the moving camera
-/// comes nearer (`followScale`, `chaseScale`). Every phone, the pitcher's included, cuts at contact out of the
+/// comes nearer (`followScale`, `chaseFollowScale`). Every phone, the pitcher's included, cuts at contact out of the
 /// shot the pitch was watched in straight onto the moving camera's own framing of the play (`cutsAtContact`), since
 /// the close shots are too near the plate to ease out of in time (so the raised `pitching` view, today's
 /// pitcher's way out, isn't used there); on the batter's own phone it cuts when the play arrives, onto the play
@@ -276,13 +276,13 @@ public enum SpoonBallFraming {
     ///
     /// At the toy scale the plate is 19 units off, 50 times the fitted zone's half-width, so the view is a long
     /// lens from far behind (field of view 3.5, eye 81 behind the mound and 13.5 up, 6 out past the throwing
-    /// shoulder, looking at (0, 0.75, 0)): the zone about 51 pt wide on the SE rather than 10, the pitcher whole
+    /// shoulder, looking at (-0.04, 0.75, 0)): the zone about 51 pt wide on the SE rather than 10, the pitcher whole
     /// and beside it, every pitch on screen. 7.3 degrees down: high enough that the runner leading off second,
     /// between the camera and the plate, passes under the bottom of the picture even on the wide phone; the
     /// narrow picture's top still meets the counter.
     public static var moundSide: Shot {
         designed(Shot(eye: [2.5, 19, -42], look: [1, 0.5, -2], fieldOfView: 40),
-                 toy: Shot(eye: [6, 13.5, -100], look: [0, 0.75, 0], fieldOfView: 3.5))
+                 toy: Shot(eye: [6, 13.5, -100], look: [-0.04, 0.75, 0], fieldOfView: 3.5))
     }
     /// The diamond from behind home, closer and steeper than the field shot, while a throw is picked on a ground
     /// ball (the bases big enough to be the tap targets).
@@ -316,10 +316,12 @@ public enum SpoonBallFraming {
     /// them read at about twice the size they do in the field shot, so a child can see when to tap. 35 degrees
     /// down (the tabletop grammar's minimum).
     ///
-    /// At the toy scale the whole shot comes in toward the glove spot to `chaseScale` of its size (the eye about
-    /// 37 back and 33 up from a target 10 percent short of the glove), so the fielder, 0.4 of today's height, reads
-    /// about 60 percent of today's size on screen (about 18 pt on the SE) with the same picture round them. The
-    /// moving camera that replaced it comes in further (`followScale`).
+    /// The moving camera replaced it in play (`followScale`); it is still the Reduce Motion shot, which can't
+    /// follow the ball down. At the toy scale the whole shot comes in toward the glove spot to `chaseScale` of its
+    /// size (the eye about 52 back and 46 up from a target 14 percent short of the glove): only a little, because
+    /// from nearer the ball's fall leaves the bottom of the picture before it is six tenths of the way (the
+    /// field's flight does not shrink with the people); the fielder there reads about 1.5 times as tall as in the
+    /// field shot.
     public static func chase(at glove: Vec2, scale: Float = chaseScale) -> Shot {
         let reach = glove.length
         let dir = reach > 0.01 ? glove * (1 / reach) : Vec2(0, 1)
@@ -338,16 +340,20 @@ public enum SpoonBallFraming {
     }
 
     /// How far behind its target, and how high, the chase shot's camera sits, and how high it looks (at today's
-    /// size; `chaseScale` of these at the toy scale).
+    /// size; `chaseScale` of these at the toy scale, or the `scale` asked for).
     public static let chaseBack: Double = 55
     public static let chaseHeight: Float = 49
     public static let chaseLookHeight: Float = 10
-    /// How much of its size the chase shot keeps: 1 today, 0.67 at the toy scale. No nearer: it is the size the
-    /// moving camera keeps the fielder at least at through the catch window, and the moving camera is held back
+    /// How much of its size the chase shot keeps (the Reduce Motion shot, `chase(at:)`): 1 today, 0.94 at the toy
+    /// scale, the nearest that keeps the ball on screen from six tenths of its way down on both phones (with about
+    /// 8 pt to spare; `BaseballFieldingFeelTests.testTheChaseShotFramesTheCatch`).
+    public static var chaseScale: Float { designed(1, toy: 0.94) }
+    /// The chase shot the moving camera keeps a deep catch's fielder at least as tall as through the catch window
+    /// (`chase(at:scale:)` at this): 1 today, 0.67 at the toy scale. No nearer: the moving camera is held back
     /// there, by the ball still coming down a fifth of a second before the glove, and on a liner to the wall (the
-    /// glove 86 out 1.2 s after contact) by how fast it may come in (`SpoonBallCamera.maxZoom`): it reads a
-    /// little over 18 pt a quarter of a second before the glove.
-    public static var chaseScale: Float { designed(1, toy: 0.67) }
+    /// glove 86 out 1.2 s after contact) by how fast it may come in (`SpoonBallCamera.maxZoom`): the fielder reads
+    /// a little over 18 pt on the SE a quarter of a second before the glove.
+    public static var chaseFollowScale: Float { designed(1, toy: 0.67) }
 
     /// A fielding chance is worth the chase shot when it is in the outfield (far from the camera in the field
     /// shot, so small there) and the ball is in the air long enough for the camera to get there and settle

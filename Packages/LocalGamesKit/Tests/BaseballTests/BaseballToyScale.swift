@@ -150,3 +150,29 @@ final class BaseballFollowCameraFlightOffTests: BaseballFollowCameraToyScaleTest
     override func testTheFollowFramingKeepsItsPointsInItsBox() throws { try super.testTheFollowFramingKeepsItsPointsInItsBox() }
     override func testAFoulPopUpIsFollowed() throws { try super.testAFoulPopUpIsFollowed() }
 }
+
+/// Every swing check at the toy scale: the spoon and the batter in the batting shot as it is designed there.
+final class BaseballSwingToyScaleTests: BaseballSwingTests {
+    override func setUp() {
+        super.setUp()
+        SpoonBallToyScale.setUp()
+    }
+
+    override func tearDown() {
+        SpoonBallToyScale.tearDown()
+        super.tearDown()
+    }
+
+    // Linux finds only the tests a class declares itself, so each inherited test is declared again here.
+    override func testTheSpoonIsAWoodenSpoonOfOneSize() { super.testTheSpoonIsAWoodenSpoonOfOneSize() }
+    override func testTheSpoonNeverStretches() { super.testTheSpoonNeverStretches() }
+    override func testAtContactTheSpoonLiesThroughTheRing() { super.testAtContactTheSpoonLiesThroughTheRing() }
+    override func testARemoteSwingMeetsItsRingAtContact() { super.testARemoteSwingMeetsItsRingAtContact() }
+    override func testTheBatterStepsInOnlyALittle() { super.testTheBatterStepsInOnlyALittle() }
+    override func testTheSpoonStaysAboveTheTable() { super.testTheSpoonStaysAboveTheTable() }
+    override func testTheBatterWaitsInAReadyStance() { super.testTheBatterWaitsInAReadyStance() }
+    override func testTheSpoonMovesSmoothly() { super.testTheSpoonMovesSmoothly() }
+    override func testTeamRingsSitOutsideTheFootAndApart() { super.testTeamRingsSitOutsideTheFootAndApart() }
+    override func testTeamRingsSitAboveEveryLine() { super.testTeamRingsSitAboveEveryLine() }
+    override func testTheSpoonAndTheBatterStayInTheBattingShot() throws { try super.testTheSpoonAndTheBatterStayInTheBattingShot() }
+}
