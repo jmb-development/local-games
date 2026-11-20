@@ -451,6 +451,18 @@ final class PerkDuelControlsTests: XCTestCase {
                 }
             }
         }
+        // Or shifted away from the flick: the flick counts from where the thumb sat.
+        for drift in [4.0, 5.5] {
+            for way in [1.0, -1.0] {
+                eachReporting { hz, phase in
+                    var thumb = Thumb(o)
+                    thumb.go(to: at(-drift * way, 1), over: 0.2)
+                    thumb.rest(0.3)
+                    thumb.ease(to: at((30 - drift) * way, 2), over: 0.06, hz: hz, phase: phase)
+                    XCTAssertEqual(thumb.dashes, [Int(way)], "drift back \(drift), way \(way), \(hz) Hz, \(phase)")
+                }
+            }
+        }
         // And from a walking or running thumb, a real flick on is a dash.
         for out in [20.0, 26.0, 38.0, 45.0] {
             eachReporting { hz, phase in
