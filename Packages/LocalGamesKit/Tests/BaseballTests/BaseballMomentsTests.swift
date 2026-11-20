@@ -74,7 +74,7 @@ final class BaseballMomentsTests: XCTestCase {
                 finishTrot(at: next.at, next: next.view)
                 client.receive(next.view, at: next.at)
                 if next.view.phase == .play, next.view.hit != nil,
-                   let runs = client.moments.runsCounted(on: next.view) {
+                   let runs = M.runsCounted(on: next.view) {
                     counted[next.view.pitchNumber] = runs
                 }
                 note(next.view, at: next.at)
@@ -352,14 +352,15 @@ final class BaseballMomentsTests: XCTestCase {
         XCTAssertEqual(inning.moment.duration, M.inningSeconds, accuracy: 1e-9)
         XCTAssertLessThanOrEqual(inning.moment.duration, B.switchSidesSeconds - M.endMargin)
 
-        // A home run with the bases loaded but the run limit two runs away: two runs count.
+        // A home run with the bases loaded but the run limit two runs away: the host counts two.
         var pitch = view
         pitch.phase = .pitch
         pitch.runs = [3, 1]
         moments.receive(pitch, at: 8, playStart: 0)
         XCTAssertNil(moments.shown(at: 8.1), "the inning card is gone once the side has switched")
-        let hit = B.HitRecord(kind: .homeRun, speed: 60, launch: 30, spray: 0, hang: 2.4, distance: 110, fielder: 7,
+        var hit = B.HitRecord(kind: .homeRun, speed: 60, launch: 30, spray: 0, hang: 2.4, distance: 110, fielder: 7,
                               fieldX: 0, fieldY: 96, fieldTime: 2.4, runners: [4, 4, 4, 4], runs: 4)
+        hit.counted = 2
         var play = pitch
         play.phase = .play
         play.hit = hit
@@ -377,6 +378,7 @@ final class BaseballMomentsTests: XCTestCase {
         var high = M()
         var tall = hit
         tall.hang = 4.2
+        tall.counted = 4
         play.hit = tall
         play.pitchNumber += 1
         high.receive(play, at: 0, playStart: 0)
@@ -669,55 +671,56 @@ final class BaseballMomentsTests: XCTestCase {
 
     // MARK: Runs that count
 
-    /// A grand slam with the team three runs into the half and the run limit at five: two runs count. The home run
-    /// card, the call slot (`runsCounted`) and the scoreboard all say two, and the card speaks for the call, so
-    /// the call slot leaves its own "Home run" out while it is up.
-    func testACappedGrandSlamCountsTwoRunsEverywhere() throws {
+    /// A grand slam with the team three runs into the half and the run limit at five: the host counts two and
+    /// sends that with the play (`HitRecord.counted`). A phone that joins mid-half, with no earlier view of it,
+    /// shows two on the home run card and in the call slot (`runsCounted`), what the scoreboard adds; the card
+    /// speaks for the call, so the call slot leaves its own "Home run" out while it is up. A play that makes the
+    /// third out counts none, and an old view without the field says every runner who crossed.
+    func testACappedGrandSlamShowsTheHostsCountOnAPhoneThatJoinsMidHalf() throws {
         XCTAssertEqual(B.runLimit, 5)
         let sim = GameSimulator<B>(playerCount: 4, seed: 2)
-        var moments = M()
-        var pitch = sim.publicView()
-        pitch.phase = .pitch
-        pitch.runs = [3, 0]
-        pitch.bases = 0b111
-        moments.receive(pitch, at: 1, playStart: 0)
-        XCTAssertEqual(M.halfRuns(pitch), 3)
+        var state = sim.state
+        state.phase = .pitch
+        state.runs = [3, 0]
+        state.halfRuns = 3
+        state.bases = 0b111
         let hit = B.HitRecord(kind: .homeRun, speed: 60, launch: 30, spray: 0, hang: 2.4, distance: 110, fielder: 7,
                               fieldX: 0, fieldY: 96, fieldTime: 2.4, runners: [4, 4, 4, 4], runs: 4)
-        var play = pitch
-        play.phase = .play
-        play.call = .inPlay
-        play.hit = hit
-        play.bases = 0
-        play.runs = [5, 0]
-        moments.receive(play, at: 2, playStart: 2)
-        XCTAssertEqual(moments.runsCounted(on: play), 2, "what the call slot says")
-        XCTAssertEqual(play.runs[0] - pitch.runs[0], 2, "what the scoreboard adds")
-        let card = try XCTUnwrap(moments.shown(at: 2 + hit.hang + M.homeRunDelay + 0.01))
-        XCTAssertEqual(card.card, .homeRun(batter: play.batter, team: 0, runs: 2))
-        XCTAssertEqual(M.text(for: card.card, me: nil, myTeam: nil) { _ in "Ava" }.detail, "2 runs")
-        XCTAssertTrue(moments.takesOverCall(for: play))
-        XCTAssertEqual(moments.runsCounted(on: play), 2, "the same again for a later view of the play")
+        _ = B.applyHit(&state, hit)
+        XCTAssertEqual(state.runs, [5, 0], "the scoreboard adds two")
+        XCTAssertEqual(state.hit?.counted, 2)
+        let play = B.publicView(state)
+        XCTAssertEqual(play.phase, .play)
+        XCTAssertEqual(play.hit?.counted, 2, "sent with the play")
 
-        // Under the limit every run counts; a play that makes the third out counts none.
-        var single = play
-        single.hit?.kind = .single
-        single.pitchNumber += 1
-        single.runs = [3, 0]
-        XCTAssertEqual(M.runsCounted(hit, in: single), 4)
-        single.outs = B.outsPerHalf
-        XCTAssertEqual(M.runsCounted(hit, in: single), 0)
-        XCTAssertFalse(moments.takesOverCall(for: single), "not another play's call")
-        // Closed halves on the line score don't count toward this half's limit.
-        var later = play
-        later.inning = 2
-        later.line = [3, 1]
-        later.runs = [7, 1]
-        XCTAssertEqual(M.halfRuns(later), 4)
-        XCTAssertEqual(M.runsCounted(hit, in: later), 4)
+        let joiner = BaseballClient(me: sim[3])
+        joiner.receive(play, at: 20)
+        XCTAssertEqual(M.runsCounted(on: play), 2, "what the call slot says")
+        let m = try XCTUnwrap(joiner.moments.current)
+        XCTAssertEqual(m.card, .homeRun(batter: play.batter, team: 0, runs: 2))
+        XCTAssertEqual(M.text(for: m.card, me: nil, myTeam: nil) { _ in "Ava" }.detail, "2 runs")
+        XCTAssertNotNil(joiner.moment(at: m.start + 0.1))
+        XCTAssertTrue(joiner.moments.takesOverCall(for: play))
+
+        // The third out: nothing counts.
+        var last = sim.state
+        last.phase = .pitch
+        last.outs = 2
+        last.bases = 0b100
+        let out = B.HitRecord(kind: .flyOut, speed: 40, launch: 40, spray: 0, hang: 2.0, distance: 80, fielder: 7,
+                              fieldX: 0, fieldY: 80, fieldTime: 2.0, runners: [0, -1, -1, 4], runs: 1)
+        _ = B.applyHit(&last, out)
+        XCTAssertEqual(last.hit?.counted, 0)
+        XCTAssertEqual(M.runsCounted(on: B.publicView(last)), 0)
+        XCTAssertFalse(joiner.moments.takesOverCall(for: B.publicView(last)), "not another play's call")
+
+        // A view from before the field: every runner who crossed.
+        var old = play
+        old.hit?.counted = nil
+        XCTAssertEqual(M.runsCounted(on: old), 4)
     }
 
-    /// In real games with computer players: on every phone that saw the views before a play, the runs it says
+    /// In real games with computer players: on every phone, the one that loses views included, the runs it says
     /// counted are exactly the runs the host added, the run limit and the third-out rule included, and the games
     /// include plays the limit cut short.
     @MainActor
@@ -739,7 +742,7 @@ final class BaseballMomentsTests: XCTestCase {
                     XCTAssertEqual(phone.counted[pitch], record.counted, "\(phone.name), pitch \(pitch), seed \(seed)")
                 }
                 if let lossy = phones[2].counted[pitch] {
-                    XCTAssertLessThanOrEqual(lossy, record.hit.runs, "pitch \(pitch), seed \(seed)")
+                    XCTAssertEqual(lossy, record.counted, "lossy, pitch \(pitch), seed \(seed)")
                 }
             }
         }

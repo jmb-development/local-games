@@ -124,53 +124,23 @@ public struct SpoonBallMoments: Sendable, Equatable {
     public private(set) var current: Moment?
     /// Every card already set up (each shows at most once).
     private var scheduled: Set<String> = []
-    /// The score in the last view this phone saw, and the score just before the play now showing (the last view
-    /// before its first view of that play), so a play's runs are the score's change across it: the runs that
-    /// counted, after the run limit and the third-out rule (`runsCounted`).
-    private var lastScore: Score?
-    private var playBaseline: (pitch: Int, score: Score)?
     /// The half-inning and batter the last inning card named ("2-0-p3"): that batter's first at-bat then needs no
     /// now-batting card of its own straight after.
     private var introduced: String?
 
-    private struct Score: Sendable, Equatable {
-        var inning: Int
-        var half: Int
-        var pitch: Int
-        var play: Bool
-        var runs: [Int]
-    }
-
     public init() {}
-
-    public static func == (a: SpoonBallMoments, b: SpoonBallMoments) -> Bool {
-        a.current == b.current && a.scheduled == b.scheduled && a.lastScore == b.lastScore
-            && a.playBaseline?.pitch == b.playBaseline?.pitch && a.playBaseline?.score == b.playBaseline?.score
-            && a.introduced == b.introduced
-    }
 
     /// A view arrived at `now` (local seconds). `playStart`: the current play's start on this phone's clock
     /// (`BaseballClient.playArrival`), used for the home run card.
     public mutating func receive(_ view: Baseball.PublicView, at now: Double, playStart: Double) {
         if let m = current, m.id != Self.identity(of: view) { current = nil }
-        let score = Score(inning: view.inning, half: view.half, pitch: view.pitchNumber, play: view.phase == .play,
-                          runs: view.runs)
-        if score.play, playBaseline?.pitch != score.pitch || playBaseline?.score.half != score.half
-            || playBaseline?.score.inning != score.inning {
-            if let last = lastScore, !(last.play && last.pitch == score.pitch) {
-                playBaseline = (pitch: score.pitch, score: last)
-            } else {
-                playBaseline = nil
-            }
-        }
-        lastScore = score
         guard var next = Self.moment(for: view, at: now, playStart: playStart), !scheduled.contains(next.id) else {
             return
         }
         scheduled.insert(next.id)
         switch next.card {
         case let .homeRun(batter, team, _):
-            next.card = .homeRun(batter: batter, team: team, runs: max(runsCounted(on: view) ?? 1, 1))
+            next.card = .homeRun(batter: batter, team: team, runs: max(Self.runsCounted(on: view) ?? 1, 1))
         case let .nowBatting(batter, _, _):
             // The inning card just named this batter as up first: one card, not the same name twice in a row.
             if Self.isFirstAtBatOfHalf(view), introduced == "\(view.inning)-\(view.half)-\(batter.rawValue)" {
@@ -220,27 +190,12 @@ public struct SpoonBallMoments: Sendable, Equatable {
 
     // MARK: Runs
 
-    /// The runs that counted on `view`'s play (nil: no settled play): the batting team's score change across it,
-    /// from the last view this phone saw before the play. It is what the scoreboard adds: the run limit cuts a
-    /// grand slam short (`Baseball.runLimit`), and runs on a play that makes the third out don't count. A phone
-    /// that saw nothing of this half-inning before the play works it out from the view alone
-    /// (`runsCounted(_:in:)`).
-    public func runsCounted(on view: Baseball.PublicView) -> Int? {
+    /// The runs that counted on `view`'s play (nil: no settled play), as the host scored them
+    /// (`HitRecord.counted`): what the scoreboard adds, with the run limit (`Baseball.runLimit`) and the third-out
+    /// rule applied. A view from before the host sent them says every runner who crossed.
+    public static func runsCounted(on view: Baseball.PublicView) -> Int? {
         guard view.phase == .play, let hit = view.hit else { return nil }
-        let team = view.battingTeam
-        if let base = playBaseline, base.pitch == view.pitchNumber, base.score.inning == view.inning,
-           base.score.half == view.half, base.score.runs.indices.contains(team), view.runs.indices.contains(team) {
-            return min(max(view.runs[team] - base.score.runs[team], 0), hit.runs)
-        }
-        return Self.runsCounted(hit, in: view)
-    }
-
-    /// The runs that counted on `hit` from `view` alone: none on the third out; all of them while the half's runs
-    /// are under the limit (the limit didn't cut any); otherwise no more than the half has.
-    public static func runsCounted(_ hit: Baseball.HitRecord, in view: Baseball.PublicView) -> Int {
-        guard view.outs < Baseball.outsPerHalf else { return 0 }
-        let half = halfRuns(view)
-        return half < Baseball.runLimit ? hit.runs : min(hit.runs, half)
+        return hit.counted ?? hit.runs
     }
 
     /// The batting team's runs this half-inning: its score less its closed halves on the line score.

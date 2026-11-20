@@ -883,9 +883,12 @@ public enum Baseball: GameDefinition {
             if hit.kind == .homeRun { state.stats[batter, default: .init()].homeRuns += 1 }
         }
         // Runs on a play that makes the third out don't count (keeps the rule simple and familiar).
+        let before = state.runs[state.half]
         if state.outs < outsPerHalf {
             effects += score(&state, hit.runs, battedIn: true)
         }
+        // What counted goes out with the play, so every phone says what the scoreboard adds.
+        state.hit?.counted = state.runs[state.half] - before
         if hit.kind == .homeRun {
             effects.append(.haptic(.success, players: state.teams[state.half]))
         }

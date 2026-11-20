@@ -352,7 +352,11 @@ extension Baseball {
         /// Where the batter and the runners on first, second and third end up: -1 nobody, 0 out, 1...3 a base,
         /// 4 scored.
         public var runners: [Int]
+        /// Runners who crossed the plate on the play, and how many of them counted (the host's score change: the
+        /// run limit can cut some, and none count on a play that makes the third out). nil in a view from before
+        /// the field existed.
         public var runs: Int
+        public var counted: Int? = nil
         /// The fielding chance this play came from (nil: nobody could get there) and whether it was taken.
         public var chance: FieldChance?
         public var fielded: Bool?
@@ -364,7 +368,7 @@ extension Baseball {
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
-            case choice = "tc", throwTo = "tt", throwAt = "ta"
+            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr"
         }
 
         /// Outs made on the play.

@@ -820,7 +820,7 @@ private struct CallSlot: View {
                 }
             }
             // The runs that counted (the run limit can cut some), as the scoreboard and the home run card say.
-            let runs = client.moments.runsCounted(on: view) ?? hit.runs
+            let runs = SpoonBallMoments.runsCounted(on: view) ?? hit.runs
             if runs > 0 { sub = runs == 1 ? "1 run scores" : "\(runs) runs score" }
             let good = hit.kind.isHit || hit.kind == .fieldersChoice
             return item(title, sub, good ? batting : pitching, big: hit.kind == .homeRun)

@@ -37,6 +37,7 @@ public.h.ch.t:num
 public.h.ch.w:num
 public.h.ch.x:num
 public.h.ch.y:num
+public.h.cr:num
 public.h.d:num
 public.h.fd:num
 public.h.fi:num
