@@ -141,6 +141,53 @@ final class BaseballFoulPopTests: XCTestCase {
         XCTAssertEqual(plain.strikes, 2)
     }
 
+    /// A caught foul makes the out a fair ball caught there would (`caughtKind`, shared with `flightPlay`): a
+    /// pop-up, a fly or a liner by its launch, a liner run down deep counting as a fly, so a runner on third tags up
+    /// and scores on a deep one with fewer than two outs (never with two, never on a shallow one). Its record is
+    /// rounded as a fair ball's is: where to a tenth, when to a hundredth. (On this field the only foul balls a
+    /// fielder gets under past `tagUpDepth` are towering ones, pop-ups by their launch, which nobody tags on, fair
+    /// or foul; liners and flies down the lines drop in front of the corner outfielders. So the tag-up is checked
+    /// on the rule itself above.)
+    func testACaughtFoulIsTheOutAFairCatchThereWouldBe() throws {
+        // The rule itself: a liner is a fly once it is run down past the tag-up depth, whatever side of the line.
+        XCTAssertEqual(B.caughtKind(launch: 12, at: B.polar(B.tagUpDepth - 1, 50)), .lineOut)
+        XCTAssertEqual(B.caughtKind(launch: 12, at: B.polar(B.tagUpDepth + 1, 50)), .flyOut)
+        XCTAssertEqual(B.caughtKind(launch: 12, at: B.polar(B.tagUpDepth + 1, 0)), .flyOut)
+        XCTAssertEqual(B.caughtKind(launch: 30, at: B.polar(20, -50)), .flyOut)
+        XCTAssertEqual(B.caughtKind(launch: 60, at: B.polar(80, -50)), .popOut)
+        var rng = GameRNG(seed: 4242)
+        var shallow = 0, caught = 0, deepest = 0.0
+        for _ in 0..<20000 {
+            let side: Double = Bool.random(using: &rng) ? 1 : -1
+            var ball = B.BattedBall(speed: Double.random(in: 25...115, using: &rng),
+                                    launch: Double.random(in: 7...70, using: &rng),
+                                    spray: side * Double.random(in: 45.2...60, using: &rng), isFoul: true)
+            ball.real = true
+            guard let play = B.flightFoulPlay(ball, quality: 1, bases: 0b100, outs: 0, difficulty: .easy) else {
+                continue
+            }
+            caught += 1
+            let record = play.fielded, chance = play.chance
+            let kind = B.caughtKind(launch: ball.launch, at: chance.point)
+            XCTAssertEqual(record.kind, kind, "\(ball)")
+            let window = kind == .popOut ? B.popUpWindow : kind == .flyOut ? B.flyWindow : B.lineDriveWindow
+            XCTAssertEqual(chance.window, window * SpoonBallDifficulty.easy.tuning.catchWindow, "\(ball)")
+            XCTAssertEqual(record.fieldX, B.round(chance.point.x, 1))
+            XCTAssertEqual(record.fieldY, B.round(chance.point.y, 1))
+            XCTAssertEqual(record.fieldTime, B.round(chance.time, 2))
+            let deep = kind == .flyOut && chance.point.length > B.tagUpDepth
+            XCTAssertEqual(record.runs, deep ? 1 : 0, "\(ball): a tag-up only on a deep fly")
+            XCTAssertEqual(record.outs, 1)
+            if !deep { shallow += 1 }
+            deepest = max(deepest, chance.point.length)
+            let two = try XCTUnwrap(B.flightFoulPlay(ball, quality: 1, bases: 0b100, outs: 2, difficulty: .easy))
+            XCTAssertEqual(two.fielded.runs, 0, "\(ball): never with two out")
+        }
+        print("Spoon Ball: deepest foul catch \(deepest) (tag-up depth \(B.tagUpDepth))")
+        XCTAssertGreaterThan(shallow, 5)
+        XCTAssertGreaterThan(caught, 100)
+    }
+
     /// Over thousands of swings, a foul ball is a chance exactly when some fielder can get to it in the air, as
     /// worked out here from the fielding rules (`BaseballFlightTests.room`; in foul ground anyone may run for it,
     /// the catcher still only near the plate): no chance nobody could reach, no ball someone could reach let drop

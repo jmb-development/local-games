@@ -610,10 +610,10 @@ extension Baseball {
     /// A foul ball in the air that a fielder can get under before it comes down (real flight): a chance to catch
     /// it, made as a fair fly's is (`flightPlay`: from `airReady`, the fielder with the most room, the same tap
     /// windows), except that it may be anywhere in foul ground and is marked `foul`. Caught, the batter is out
-    /// (a pop-up, a fly or a liner by its launch) and a runner on third tags up on a deep enough one with fewer
-    /// than two outs, as on a fair fly; nobody else moves. Missed, it is a foul ball. nil for a foul tip (contact
-    /// `quality` under `foulTipQuality`: the spoon only ticked it, wherever its flight would go), a ball on the
-    /// ground, a fair ball, or one nobody can get to. Draws nothing from the RNG.
+    /// (a pop-up, a fly or a liner by its launch, a deep liner as a fly) and a runner on third tags up on a deep
+    /// enough fly with fewer than two outs, as on a fair one; nobody else moves. Missed, it is a foul ball. nil for
+    /// a foul tip (contact `quality` under `foulTipQuality`: the spoon only ticked it, wherever its flight would
+    /// go), a ball on the ground, a fair ball, or one nobody can get to. Draws nothing from the RNG.
     static func flightFoulPlay(_ ball: BattedBall, quality: Double, bases: Int, outs: Int,
                                difficulty: SpoonBallDifficulty) -> (chance: FieldChance, fielded: HitRecord)? {
         let launch = BallLaunch(speed: ball.speed, launch: ball.launch, spray: ball.spray)
@@ -623,7 +623,8 @@ extension Baseball {
         else { return nil }
         guard let grab = firstReach(flight, starts: homeStarts, from: airReady, until: flight.firstContact - 1e-9,
                                     foulGround: true) else { return nil }
-        let kind: HitKind = launch.launch > 48 ? .popOut : launch.launch < 18 ? .lineOut : .flyOut
+        // As on a fair ball (`flightPlay`): a liner run down deep is caught like a fly.
+        let kind = caughtKind(launch: launch.launch, at: grab.point)
         let window = kind == .popOut ? popUpWindow : kind == .flyOut ? flyWindow : lineDriveWindow
         var chance = FieldChance(fielder: grab.fielder, x: grab.point.x, y: grab.point.y, time: grab.time,
                                  window: window * difficulty.tuning.catchWindow, hang: grab.time, dive: false,
@@ -631,13 +632,23 @@ extension Baseball {
         chance.difficulty = difficulty
         chance.foul = true
         let tag = kind == .flyOut && outs < 2 && chance.point.length > tagUpDepth
+        // Where and when it was fielded, rounded as a fair ball's record is (`flightPlay`'s `finish`).
         var caught = HitRecord(kind: kind, speed: launch.speed, launch: launch.launch, spray: launch.spray,
-                               hang: chance.hang, distance: 0, fielder: grab.fielder, fieldX: chance.x,
-                               fieldY: chance.y, fieldTime: chance.time, runners: [-1, -1, -1, -1], runs: 0)
+                               hang: chance.hang, distance: 0, fielder: grab.fielder, fieldX: round(chance.point.x, 1),
+                               fieldY: round(chance.point.y, 1), fieldTime: round(chance.time, 2),
+                               runners: [-1, -1, -1, -1], runs: 0)
         caught.realFlight = true
         if let landing = flight.landing { caught.distance = round(landing.ground.length, 1) }
         settle(&caught, runners: [0, 1, 2, tag ? 4 : 3], bases: bases)
         return (chance, caught)
+    }
+
+    /// The out a ball caught in the air before it comes down at `point` (a fair ball's chance in `flightPlay`, a
+    /// foul pop-up's in `flightFoulPlay`) makes, by its launch: a pop-up, a fly or a liner, except that a liner run
+    /// down deep in the outfield (past `tagUpDepth`) is caught like a fly, so a runner on third can tag on it.
+    static func caughtKind(launch: Double, at point: Vec2) -> HitKind {
+        let airKind: HitKind = launch > 48 ? .popOut : launch < 18 ? .lineOut : .flyOut
+        return airKind == .lineOut && point.length > tagUpDepth ? .flyOut : airKind
     }
 
     /// The play real flight makes of `ball` (a `flightBattedBall`, fair): the record if nobody touches anything
@@ -712,8 +723,7 @@ extension Baseball {
         let firstContact = flight.firstContact
         let airKind: HitKind = launch.launch > 48 ? .popOut : launch.launch < 18 ? .lineOut : .flyOut
         if let grab = firstReach(flight, starts: homeStarts, from: airReady, until: firstContact - 1e-9) {
-            // A liner run down deep in the outfield is caught like a fly (and a runner on third can tag on it).
-            let kind = airKind == .lineOut && grab.point.length > tagUpDepth ? .flyOut : airKind
+            let kind = caughtKind(launch: launch.launch, at: grab.point)
             let window = kind == .popOut ? popUpWindow : kind == .flyOut ? flyWindow : lineDriveWindow
             let chance = chanceAt(grab, window: window, hang: grab.time, dive: false)
             // A deep enough fly with fewer than two outs lets the runner on third tag and score.
