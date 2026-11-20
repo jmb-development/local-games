@@ -297,12 +297,17 @@ final class BaseballFollowCameraTests: XCTestCase {
         XCTAssertGreaterThan(frames, 80_000)
     }
 
-    /// At the moment the ball reaches the glove, the glove ring (what a child times the tap against) is wholly on
-    /// screen, clear of the HUD, and big enough to read, on the smallest phone and a wide one.
+    /// Through the whole catch window (from its opening before the ball reaches the glove to its closing after),
+    /// the glove ring (what a child times the tap against) is wholly on screen and big enough to read
+    /// (`ringAcross`), and at the moment the ball reaches the glove it is clear of the HUD too, on the smallest
+    /// phone and a wide one.
     func testTheGloveRingReadsAtTheCatch() throws {
         var smallest: Float = .infinity
         try Self.everyWatch { play, me, watched in
-            guard let chance = play.chance, let f = watched.first(where: { $0.motionTime >= chance.time }) else { return }
+            guard let chance = play.chance else { return }
+            let catchFrame = watched.firstIndex(where: { $0.motionTime >= chance.time })
+            for (i, f) in watched.enumerated()
+            where f.motionTime >= chance.time - chance.window && f.motionTime <= chance.time + chance.window || i == catchFrame {
             for size in Self.screens {
                 let ring = try F.ringPoints(chance.point).map { try XCTUnwrap(f.shot.project($0, width: size.x, height: size.y)) }
                 let xs = ring.map(\.x), ys = ring.map(\.y)
@@ -311,39 +316,60 @@ final class BaseballFollowCameraTests: XCTestCase {
                 XCTAssertTrue(Self.onScreen(SIMD2(Float(box.minX), Float(box.minY)), size)
                               && Self.onScreen(SIMD2(Float(box.maxX), Float(box.maxY)), size),
                               "\(play.name): ring \(box) off \(size)")
-                for (rect, name) in Self.hud(size) {
+                for (rect, name) in Self.hud(size) where i == catchFrame {
                     XCTAssertFalse(box.intersects(rect), "\(play.name) lag \(play.lag): the glove ring under the \(name) on \(size)")
                 }
                 if size == Self.screens[0] { smallest = min(smallest, Float(box.width)) }
             }
+            }
         }
-        XCTAssertGreaterThan(smallest, 18, "the ring is at least 18 pt across on the SE")
-        print("Glove ring at the catch on the SE: at least \(smallest) pt across")
+        XCTAssertGreaterThan(smallest, Self.ringAcross, "the ring is at least \(Self.ringAcross) pt across on the SE")
+        print("Glove ring through the catch window on the SE: at least \(smallest) pt across")
     }
 
-    /// The field reads big, not the pieces: at the catch, a fielder at the glove spot stands about as tall on
-    /// screen as in the old chase shot (`chase(at:)`, still the Reduce Motion shot), 1.0 to 1.3 times on a deep fly
-    /// (a fly a runner on third can tag up on, where the camera is already easing out to home, a little less) and
-    /// never smaller than in the old field shot on any other chance; the ball at the glove at least as big as in the
-    /// old field shot; and the picture takes in a good stretch of the field round the catch: the ground across the frame at the glove's depth spans at least `fieldAcross` (the
-    /// camera this replaced, with fielders twice the chase shot's size, showed about 49).
+    /// The least the glove ring spans on the SE through the catch window: a target a child can time a tap
+    /// against at arm's length (about the width of a fingertip).
+    static let ringAcross: Float = 18
+
+    /// The field reads big, not the pieces, and the fielder a child is timing the tap on never shrinks under them.
+    /// Requirements, on every phone at every lag, on the SE:
+    /// - through the whole catch window (from the window opening before the glove to its closing after), a deep
+    ///   catch's fielder (`chases`, a tag-up's too) stands at least as tall as in the chase shot (`chase(at:)`,
+    ///   still the Reduce Motion shot, about 30 pt), and any other chance's at least as tall as in the field
+    ///   shot: the camera may ease out of a catch only once its window has closed;
+    /// - at a deep catch the fielder is no more than `pieceGrowth` times as tall as in the chase shot: the field
+    ///   grows, not the pieces;
+    /// - the ball at the glove reads at least as big as in the field shot;
+    /// - on a deep catch with no throw to come, the ground across the frame at the glove's depth spans at least
+    ///   `fieldAcross`: half as much again as the camera this replaced (49, with fielders twice the chase shot's
+    ///   size).
     func testTheCatchShowsTheFieldAroundIt() throws {
         let size = Self.screens[0]
         var deep: [Float] = [], tagUps: [Float] = [], other: [Float] = [], across: [Float] = []
-        var balls: Float = .infinity
+        var balls: Float = .infinity, leastTall: Float = .infinity, leastShare: Float = .infinity
         func tall(_ shot: F.Shot, _ at: Vec2) throws -> Float {
             let feet = try XCTUnwrap(shot.project(F.world(at, height: 0), width: size.x, height: size.y))
             let head = try XCTUnwrap(shot.project(F.world(at, height: F.figureHeight), width: size.x, height: size.y))
             return feet.y - head.y
         }
-        try Self.everyWatch { play, _, watched in
+        try Self.everyWatch { play, me, watched in
             guard let chance = play.chance, let f = watched.first(where: { $0.motionTime >= chance.time }) else { return }
             let chased = F.chases(chance)
+            let reference = try tall(chased ? F.chase(at: chance.point) : F.field, chance.point)
+            let at = "\(play.name) lag \(play.lag) \(me == play.fielder ? "fielder" : "watcher")"
+            // Through the window: the fielder where they are drawn, against the reference shot at the glove spot.
+            for g in watched where g.playTime >= chance.time - chance.window && g.playTime <= chance.time + chance.window {
+                let now = try tall(g.shot, g.fielder ?? chance.point)
+                leastTall = min(leastTall, now)
+                leastShare = min(leastShare, now / reference)
+                XCTAssertGreaterThanOrEqual(now, reference, "\(at): the fielder at \(g.playTime - chance.time) s from the glove")
+            }
             let new = try tall(f.shot, chance.point)
+            let ratio = new / reference
+            if chased { XCTAssertLessThanOrEqual(ratio, Self.pieceGrowth, "\(at): the fielder at the catch") }
             let glove = F.world(chance.point, height: 0)
             let (depth, _) = try XCTUnwrap(f.shot.depthAndPoint(glove, width: size.x, height: size.y))
             let wide = 2 * depth * tan(f.shot.fieldOfView / 2 * .pi / 180) * size.x / size.y
-            across.append(wide)
             // The ball (drawn `ballRadius` round) at the glove reads at least as big as in the old field shot.
             func ball(_ shot: F.Shot) throws -> Float {
                 let (z, _) = try XCTUnwrap(shot.depthAndPoint(glove + [0, F.ballRadius, 0], width: size.x, height: size.y))
@@ -351,38 +377,31 @@ final class BaseballFollowCameraTests: XCTestCase {
             }
             let ballNow = try ball(f.shot), ballThen = try ball(F.field)
             balls = min(balls, ballNow)
-            XCTAssertGreaterThanOrEqual(ballNow, ballThen, "\(play.name): the ball at the glove")
+            XCTAssertGreaterThanOrEqual(ballNow, ballThen, "\(at): the ball at the glove")
             let tagUp = play.views[0].view.bases & 4 != 0 && chance.point.length > F.tagUpReach
-            if chased {
-                let ratio = new / (try tall(F.chase(at: chance.point), chance.point))
-                if tagUp {
-                    tagUps.append(ratio)
-                    XCTAssertGreaterThan(ratio, Self.tagUpScale.lowerBound, "\(play.name) lag \(play.lag): a tag-up catch \(ratio)")
-                    XCTAssertLessThan(ratio, Self.tagUpScale.upperBound, "\(play.name) lag \(play.lag): a tag-up catch \(ratio)")
-                } else {
-                    deep.append(ratio)
-                    XCTAssertGreaterThan(ratio, Self.deepScale.lowerBound, "\(play.name) lag \(play.lag): the deep catch \(ratio)")
-                    XCTAssertLessThan(ratio, Self.deepScale.upperBound, "\(play.name) lag \(play.lag): the deep catch \(ratio)")
-                    XCTAssertGreaterThan(wide, Self.fieldAcross, "\(play.name) lag \(play.lag): the field round the catch")
-                }
-            } else {
-                let ratio = new / (try tall(F.field, chance.point))
+            if !chased {
                 other.append(ratio)
-                XCTAssertGreaterThan(ratio, 0.99, "\(play.name): never smaller than the old field shot")
+            } else if tagUp {
+                tagUps.append(ratio)
+            } else {
+                deep.append(ratio)
+                across.append(wide)
+                XCTAssertGreaterThan(wide, Self.fieldAcross, "\(at): the field round the catch")
             }
         }
         func median(_ v: [Float]) -> Float { v.sorted()[v.count / 2] }
-        print(String(format: "Fielder at the catch on the SE: deep flies %.2f to %.2f (median %.2f) of the chase shot, tag-ups %.2f to %.2f, other chances %.2f to %.2f of the field shot (median %.2f); ground across %.0f to %.0f (median %.0f)",
+        print(String(format: "Fielder at the catch on the SE: deep flies %.2f to %.2f (median %.2f) of the chase shot, tag-ups %.2f to %.2f, other chances %.2f to %.2f of the field shot (median %.2f); through the window at least %.1f pt, %.3f of its reference shot; ground across a deep catch %.0f to %.0f (median %.0f)",
                      deep.min() ?? 0, deep.max() ?? 0, median(deep), tagUps.min() ?? 0, tagUps.max() ?? 0,
-                     other.min() ?? 0, other.max() ?? 0, median(other), across.min() ?? 0, across.max() ?? 0, median(across)))
+                     other.min() ?? 0, other.max() ?? 0, median(other), leastTall, leastShare,
+                     across.min() ?? 0, across.max() ?? 0, median(across)))
         print("Ball at the glove on the SE: at least \(balls) pt across")
     }
 
-    /// The fielder at a deep catch, as a share of their height in the old chase shot, and on a tag-up fly.
-    static let deepScale: ClosedRange<Float> = 1.0...1.3
-    static let tagUpScale: ClosedRange<Float> = 0.75...1.3
-    /// The least ground across the SE's frame at the glove's depth at a deep catch (field units; the base paths
-    /// are 27).
+    /// The most a fielder at a catch may grow over the shot it replaced (the chase shot for a deep catch, the
+    /// field shot otherwise): the field reads bigger, the pieces stay about the size the game was built for.
+    static let pieceGrowth: Float = 1.3
+    /// The least ground across the SE's frame at the glove's depth at a deep catch with no throw to come (field
+    /// units; the base paths are 27): half as much again as the 49 of the camera this replaced, and a little more.
     static let fieldAcross: Float = 75
 
     /// Every moving shot keeps the tabletop grammar: 35 to 55 degrees down, a field of view of 38 to 45 (once it
@@ -658,7 +677,7 @@ final class BaseballFollowCameraTests: XCTestCase {
         var camera = BattersCamera(heights: [], wanted: [], arrival: 0, foul: foul,
                                    kind: sim.state.hit?.kind ?? sim.state.chance.map { _ in .flyOut })
         now = swingAt
-        while now <= swingAt + trip + 0.8 {
+        while now <= swingAt + 1.3 {
             while let next = views.first, next.at <= now + 1e-9 {
                 if client.view?.phase != .play { camera.arrival = camera.heights.count }
                 client.receive(next.view, at: next.at)
@@ -678,14 +697,29 @@ final class BaseballFollowCameraTests: XCTestCase {
     /// play arrives the eye is no higher than the play's camera wants (by more than 4 units: it never has to come
     /// back down, as it did when it headed for the whole field first); and from the swing until half a second
     /// after the play has arrived the eye never comes down and then goes back up by a visible amount (3 units
-    /// either way). A foul (timing well off) holds the batting shot throughout.
+    /// either way); nor, over the 1.3 s from the swing, does it come down from the highest it has been by more than
+    /// it does with no lag at all (the play's own camera; 1 unit to spare): however late the play arrives, my
+    /// own guess at it never rises past where the camera then settles. A foul (timing well off) holds the batting
+    /// shot throughout.
     func testTheBattersCameraMovesOneWayThroughContact() throws {
         var checked = 0, fouls = 0
-        var over: Float = -.infinity
+        var over: Float = -.infinity, worstSettle: Float = -.infinity
         for seed in 1...300 as ClosedRange<UInt64> {
+            var noLag: Float?
             for (trip, edge) in [(0.0, nil), (0.15, nil), (0.3, nil), (0.5, nil), (0.3, -0.96), (0.3, 0.96)] as [(Double, Double?)] {
                 guard let camera = try Self.battersCamera(seed: seed, trip: trip, edge: edge) else { continue }
                 let at = "seed \(seed) trip \(trip) \(String(describing: camera.kind))"
+                // The furthest the eye comes down from the highest it has been, from the swing on.
+                var peak = -Float.infinity, settle: Float = 0
+                for y in camera.heights {
+                    peak = max(peak, y)
+                    settle = max(settle, peak - y)
+                }
+                if trip == 0, edge == nil { noLag = settle }
+                if let noLag, !camera.foul {
+                    worstSettle = max(worstSettle, settle - noLag)
+                    XCTAssertLessThanOrEqual(settle, noLag + 1, "\(at): comes down \(settle) from its highest (\(noLag) with no lag)")
+                }
                 let h = Array(camera.heights.prefix(camera.arrival + Int(0.5 / Self.dt)))
                 if camera.foul {
                     fouls += 1
@@ -719,7 +753,7 @@ final class BaseballFollowCameraTests: XCTestCase {
         }
         XCTAssertGreaterThan(checked, 400)
         XCTAssertGreaterThan(fouls, 10)
-        print("Batter's camera through contact: \(checked) hits, \(fouls) fouls; as the play arrives the eye is at most \(over) above where it wants to be")
+        print("Batter's camera through contact: \(checked) hits, \(fouls) fouls; as the play arrives the eye is at most \(over) above where it wants to be; it comes down from its highest at most \(worstSettle) more than with no lag")
     }
 
 
@@ -744,6 +778,15 @@ final class BaseballFollowCameraTests: XCTestCase {
                 let a = Self.watch(play, as: play.fielder), b = Self.watch(play, as: play.fielder)
                 XCTAssertEqual(a.map(\.shot), b.map(\.shot))
             }
+        }
+    }
+
+    /// The camera works out the forced bases as a mask, with no array every frame: the same bases as the rules'
+    /// own `Baseball.forcedBases`, for every set of runners.
+    func testTheForcedBasesMaskMatchesTheRules() {
+        for bases in 0..<8 {
+            let mask = B.forcedBases(bases).reduce(0) { $0 | 1 << ($1 - 1) }
+            XCTAssertEqual(F.forcedMask(bases), mask, "bases \(bases)")
         }
     }
 
