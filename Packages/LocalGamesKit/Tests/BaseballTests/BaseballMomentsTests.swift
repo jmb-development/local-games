@@ -726,9 +726,12 @@ final class BaseballMomentsTests: XCTestCase {
     @MainActor
     func testRunsCountedMatchTheHostInWholeGames() async throws {
         var capped = 0, plays = 0
+        // A cut-short play is rare (about one game in five), so the last two games are ones known to have one:
+        // seed 8 since computer fielders learned to run to the ball, seed 2 as a spare.
         for (skills, seed) in [([BotSkill.expert, .easy], UInt64(1)), ([.easy, .expert], 11),
                                ([.expert, .expert, .easy, .easy], 15), ([.expert, .medium], 5),
-                               ([.expert, .expert, .expert, .expert], 12)] {
+                               ([.expert, .expert, .expert, .expert], 12), ([.expert, .easy], 8),
+                               ([.expert, .expert, .easy, .easy], 2)] {
             let (_, phones, truth) = try playCounting(skills: skills, seed: seed) { arena in
                 [Phone(name: "on time", me: arena.ids[0], lag: { _ in 0 }),
                  Phone(name: "laggy", me: arena.ids[1], lag: { 0.15 + 0.25 * Self.spread($0, 7) }),
