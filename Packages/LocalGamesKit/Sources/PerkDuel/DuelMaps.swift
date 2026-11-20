@@ -8,8 +8,9 @@ public enum DuelMaps {
     /// `PerkDuelMapTests`), so a perk picked on one map still works on the next.
     public static let all: [MapDef] = [tableEdge, shelfStack, dishRack, hob]
 
-    /// The map for `id`.
-    public static func def(_ id: MapID) -> MapDef {
+    /// The map for `id`; `wide` gives its wider cut for three or four players (`widened`).
+    public static func def(_ id: MapID, wide: Bool = false) -> MapDef {
+        if wide { return wideDefs[id] ?? def(id) }
         switch id {
         case .tableEdge: return tableEdge
         case .shelfStack: return shelfStack
@@ -17,6 +18,58 @@ public enum DuelMaps {
         case .hob: return hob
         case .practice: return practice
         }
+    }
+
+    // MARK: Wider cuts for three or four players
+
+    /// Where each map is widened for three or four players, and the start spots there. A seam at `x` adds `add`
+    /// units at that x: everything right of it moves right, and a slab or span that crosses it gets longer, so the
+    /// seams sit where every surface at that x is solid (or there is none), and no gap anyone jumps gets wider.
+    /// Heights never change. Seats 0 and 1 keep the two-player spots' layout; seats 2 and 3 are spread out.
+    struct Widening {
+        var seams: [(x: Double, add: Double)]
+        var spawns: [Vec2]
+    }
+
+    static let widenings: [MapID: Widening] = [
+        // Seams in the open table between the butter and the salt, and between the jar and the spoon (the wall
+        // shelf above gets longer). 760 -> 980. Seat 3 starts on the chair rail off the left end.
+        .tableEdge: Widening(seams: [(178, 110), (502, 110)],
+                             spawns: [Vec2(300, 330), Vec2(580, 282), Vec2(856, 330), Vec2(56, 292)]),
+        // Seams where the floor and the side shelves are solid at every level (nothing crosses the middle gap
+        // differently). 640 -> 760.
+        .shelfStack: Widening(seams: [(100, 60), (500, 60)],
+                              spawns: [Vec2(170, 440), Vec2(480, 316), Vec2(650, 440), Vec2(330, 192)]),
+        // Seams in the open draining board: left of the tray and between the rack and the colander (the rack's
+        // slats keep their gaps). 780 -> 920.
+        .dishRack: Widening(seams: [(300, 80), (735, 60)],
+                            spawns: [Vec2(500, 360), Vec2(712, 300), Vec2(830, 360), Vec2(105, 250)]),
+        // Seams in the cooker top past the pan's handle and past the tomato; the rail and the hood's lip above
+        // get longer, the rings, steam and shelves keep their size. 800 -> 960.
+        .hob: Widening(seams: [(318, 60), (470, 100)],
+                       spawns: [Vec2(170, 238), Vec2(772, 226), Vec2(420, 222), Vec2(540, 350)]),
+    ]
+
+    private static let wideDefs: [MapID: MapDef] = {
+        var out: [MapID: MapDef] = [:]
+        for (id, w) in widenings { out[id] = widened(def(id), seams: w.seams, spawns: w.spawns) }
+        return out
+    }()
+
+    /// `def` with width added at each seam (see `Widening`).
+    static func widened(_ def: MapDef, seams: [(x: Double, add: Double)], spawns: [Vec2]) -> MapDef {
+        func shift(_ x: Double) -> Double { x + seams.reduce(0) { $1.x < x ? $0 + $1.add : $0 } }
+        var out = def
+        out.wide = true
+        out.size.x += seams.reduce(0) { $0 + $1.add }
+        out.pieces = def.pieces.map { p in
+            var q = p
+            q.x = shift(p.x)
+            if p.kind.spec.isSpan { q.x1 = shift(p.x1) }
+            return q
+        }
+        out.spawns = spawns
+        return out
     }
 
     /// A. One long surface with a drop at both ends: knockback and edges, a plate to hop, a spoon to catapult from.

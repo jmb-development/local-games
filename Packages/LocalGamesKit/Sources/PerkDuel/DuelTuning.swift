@@ -19,10 +19,12 @@ extension PerkDuel {
         public static let bodyHalf = Vec2(10, 14)
         /// Peas test against a circle of this radius at `pos` (smaller than the figure, so grazes miss).
         public static let hurtRadius: Double = 11
-        public static let runSpeed: Double = 150
-        public static let groundAccel: Double = 1400
+        /// 165 since the 1.0 playtest ("hard to move around the map smoothly"; it was 150), with the accelerations
+        /// raised to match, so full speed still comes in four steps.
+        public static let runSpeed: Double = 165
+        public static let groundAccel: Double = 1600
         public static let groundFriction: Double = 1800
-        public static let airAccel: Double = 1000
+        public static let airAccel: Double = 1100
         public static let gravity: Double = 1500
         public static let jumpSpeed: Double = 465
         /// Letting go of jump while rising faster than this clamps the rise to it.
@@ -35,11 +37,30 @@ extension PerkDuel {
         /// Gravity multiplier while the stick is held down in the air.
         public static let fastFallMul: Double = 1.5
         public static let dropThroughTime: Double = 0.20
-        public static let rollSpeed: Double = 430
-        public static let rollTime: Double = 0.18
-        public static let rollCooldown: Double = 1.8
-        /// Share of the roll's velocity kept when it ends.
-        public static let rollExitFactor: Double = 0.45
+        /// Air-aim hover: while airborne, falling and the aim thumb is down (`DuelInput.fire`), gravity is multiplied
+        /// by `airAimHoverGravity`, for at most `airAimHoverTime` seconds per time in the air (back on landing). It
+        /// gives a kid time to line up a flick at the top of a jump. Not while holding the stick down (fast fall) or
+        /// gliding (Napkin Glide is stronger and has no limit). Runs inside `Movement.step`, so the host and the
+        /// phone's prediction agree.
+        public static let airAimHoverGravity: Double = 0.5
+        public static let airAimHoverTime: Double = 0.45
+        /// Ledge assist: a body in the air moving into the side of a Box whose top is at most this far above its
+        /// feet, or arriving over the end of a plank whose line is at most this far above its feet, is popped up
+        /// onto it (kids constantly fall just short). Only while rising or falling slower than `ledgeAssistFall`;
+        /// never while dropping through a plank or holding the stick down.
+        public static let ledgeAssist: Double = 11
+        public static let ledgeAssistFall: Double = 300
+        /// The roll (the dash): 104 u in 0.2 s, then it carries. Punchier since the playtest (it was 430 for 0.18 s,
+        /// 0.45 kept, 1.8 s to recharge).
+        public static let rollSpeed: Double = 520
+        public static let rollTime: Double = 0.2
+        public static let rollCooldown: Double = 1.3
+        /// Share of the roll's velocity kept when it ends on the ground (friction and the stick then take it back to a
+        /// run within about 0.1 s).
+        public static let rollExitFactor: Double = 0.65
+        /// Share kept when it ends in the air, where nothing slows it: lower, so an air dash does not fling a
+        /// figure off the map (208 u/s, a little over a run).
+        public static let airRollExitFactor: Double = 0.4
         /// Steps after a roll during which peas still pass through.
         public static let rollGraceSteps = 2
         public static let hitstun: Double = 0.20
@@ -112,6 +133,13 @@ extension PerkDuel {
 
         /// Round wins needed to take the match.
         public static func winsToTake(players: Int) -> Int { players <= 2 ? 5 : 4 }
+
+        /// A round that starts with at least `widerMapsFrom` players in it is played on the map's wider cut
+        /// (`DuelMaps.widenings`: 120 to 220 u wider, same heights, spawns spread out), so four players have room
+        /// to spread out. The host decides per round and sends it (`PublicView.wide`); phones build the same map.
+        /// Off: every round is on the two-player maps.
+        public static let widerMapsForMore = true
+        public static let widerMapsFrom = 3
 
         // MARK: Peas (spec 4.1, 4.2)
 

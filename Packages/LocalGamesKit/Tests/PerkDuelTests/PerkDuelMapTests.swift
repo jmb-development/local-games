@@ -50,6 +50,65 @@ final class PerkDuelMapTests: XCTestCase {
         XCTAssertTrue(hob.hazards[0].surfaces.contains(.box(pan)))
     }
 
+    func testTheWiderCutsOnlyWidenAndSpreadTheStarts() {
+        func nearest(_ spots: [Vec2]) -> Double {
+            spots.indices.flatMap { a in spots.indices.filter { $0 > a }.map { spots[a].distance(to: spots[$0]) } }.min()!
+        }
+        for id in rotation {
+            let narrow = DuelMaps.def(id), wide = DuelMaps.def(id, wide: true)
+            XCTAssertFalse(narrow.wide)
+            XCTAssertTrue(wide.wide)
+            XCTAssertEqual(wide.id, id)
+            XCTAssertEqual(wide.name, narrow.name)
+            XCTAssertEqual(wide.size.y, narrow.size.y, "\(id): only wider, never taller")
+            XCTAssertGreaterThanOrEqual(wide.size.x - narrow.size.x, 100, "\(id)")
+            XCTAssertLessThanOrEqual(wide.size.x - narrow.size.x, 240, "\(id)")
+            XCTAssertEqual(wide.pieces.count, narrow.pieces.count)
+            for (a, b) in zip(narrow.pieces, wide.pieces) {
+                // Same piece, same height, same phase; moved right and, if a span, at least as long.
+                XCTAssertEqual(a.kind, b.kind)
+                XCTAssertEqual(a.y, b.y)
+                XCTAssertEqual(a.y1, b.y1)
+                XCTAssertEqual(a.phase, b.phase)
+                XCTAssertGreaterThanOrEqual(b.x, a.x)
+                if a.kind.spec.isSpan { XCTAssertGreaterThanOrEqual(b.x1 - b.x, a.x1 - a.x, "\(id) \(a.kind)") }
+            }
+            // Hazards keep their size (the rings and steam are not stretched).
+            let hazards = (MapBuild.cached(id, mirror: false).hazards, MapBuild.cached(id, mirror: false, wide: true).hazards)
+            XCTAssertEqual(hazards.0.map { $0.x1 - $0.x0 }, hazards.1.map { $0.x1 - $0.x0 }, "\(id)")
+            XCTAssertEqual(wide.spawns.count, 4)
+            XCTAssertGreaterThan(nearest(wide.spawns), nearest(narrow.spawns) + 20, "\(id): four starts spread further")
+            // The cache hands out the right cut, and the mirrored wide map is the wide map flipped.
+            XCTAssertTrue(MapBuild.cached(id, mirror: true, wide: true).wide)
+            XCTAssertEqual(MapBuild.cached(id, mirror: true, wide: true).size, wide.size)
+            XCTAssertFalse(MapBuild.cached(id, mirror: true).wide)
+        }
+    }
+
+    func testThreeOrFourPlayersPlayTheWiderCutAndThePhonesAreTold() throws {
+        XCTAssertTrue(T.widerMapsForMore)
+        for n in 2...4 {
+            let s = combatState(players: n, map: .dishRack)
+            XCTAssertEqual(s.wide, n >= 3, "\(n) players")
+            XCTAssertEqual(s.mapBuild.size.x, DuelMaps.def(.dishRack, wide: n >= 3).size.x)
+            // Everyone starts on a wide start spot, all of them different.
+            XCTAssertEqual(Set(s.fighters.map { Int($0.body.feet().x) }).count, n)
+            let view = PerkDuel.publicView(s)
+            XCTAssertEqual(view.wide, s.wide)
+            let data = try JSONEncoder().encode(view)
+            XCTAssertEqual(String(decoding: data, as: UTF8.self).contains("\"wd\""), n >= 3, "sent only when wide")
+            let back = try JSONDecoder().decode(PerkDuel.PublicView.self, from: data)
+            XCTAssertEqual(back.wide, s.wide)
+            XCTAssertEqual(back.mapBuild.size, s.mapBuild.size)
+        }
+        // A match that drops to two players goes back to the two-player map at the next round.
+        var s = combatState(players: 3, map: .hob)
+        XCTAssertTrue(s.wide)
+        _ = try PerkDuel.reduce(&s, .playerLeft(s.fighters[2].id))
+        PerkDuel.startRound(&s)
+        XCTAssertFalse(s.wide)
+    }
+
     // MARK: Spawns
 
     func testSpawnsStandOnASurfaceWithHeadroomAndOverlapNothing() {
@@ -393,8 +452,15 @@ final class PerkDuelMapTests: XCTestCase {
 
     // MARK: Helpers
 
+    /// Every map in the rotation, plain and mirrored, at both cuts (the wider one is for three or four players).
     private func builds() -> [(MapBuild, String)] {
-        rotation.flatMap { id in [false, true].map { (MapBuild.cached(id, mirror: $0), "\(id)\($0 ? " mirrored" : "")") } }
+        rotation.flatMap { id in
+            [false, true].flatMap { wide in
+                [false, true].map {
+                    (MapBuild.cached(id, mirror: $0, wide: wide), "\(id)\(wide ? " wide" : "")\($0 ? " mirrored" : "")")
+                }
+            }
+        }
     }
 }
 
@@ -411,7 +477,7 @@ private struct Reach {
     /// Built once per map and mirror for the whole test run (the build runs about 60 000 movement steps).
     nonisolated(unsafe) private static var built: [Int: Reach] = [:]
     static func cached(_ map: MapBuild) -> Reach {
-        let key = map.def.id.rawValue * 2 + (map.mirror ? 1 : 0)
+        let key = MapBuild.key(map.def.id, map.mirror, map.wide)
         if let r = built[key] { return r }
         let r = Reach(map: map)
         built[key] = r

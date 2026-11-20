@@ -8,20 +8,22 @@ final class PerkDuelBotTests: XCTestCase {
     // MARK: Jump graph
 
     func testNavGraphConnectsEverySurfaceBothWays() {
-        for id in MapID.allCases {
+        // Every map, plain and mirrored, at both cuts (the wider one is for three or four players).
+        for (id, wide) in MapID.allCases.flatMap({ id in [(id, false), (id, true)] }) {
             for mirror in [false, true] {
-                let graph = NavGraph.cached(id, mirror: mirror)
-                let build = MapBuild.cached(id, mirror: mirror)
+                let graph = NavGraph.cached(id, mirror: mirror, wide: wide)
+                let build = MapBuild.cached(id, mirror: mirror, wide: wide)
                 XCTAssertGreaterThan(graph.nodes.count, 3, "\(id)")
+                let label = "mirror \(mirror)\(wide ? " wide" : "")"
                 XCTAssertEqual(graph.nodes.count, graph.edges.count)
                 for spawn in build.spawns {
                     guard let s = graph.standing(at: spawn) else { return XCTFail("\(id): no node near spawn \(spawn)") }
-                    XCTAssertLessThan(graph.nodes[s].distance(to: spawn), 30, "\(id) mirror \(mirror) spawn \(spawn)")
+                    XCTAssertLessThan(graph.nodes[s].distance(to: spawn), 30, "\(id) \(label) spawn \(spawn)")
                     let reach = graph.reachable(from: s)
                     let missing = graph.nodes.indices.filter { !reach.contains($0) }.map { graph.nodes[$0] }
-                    XCTAssertTrue(missing.isEmpty, "\(id) mirror \(mirror) spawn \(spawn): cannot reach \(missing)")
+                    XCTAssertTrue(missing.isEmpty, "\(id) \(label) spawn \(spawn): cannot reach \(missing)")
                     for n in graph.nodes.indices where !graph.reachable(from: n).contains(s) {
-                        XCTFail("\(id) mirror \(mirror): \(graph.nodes[n]) cannot get back to spawn \(spawn)")
+                        XCTFail("\(id) \(label): \(graph.nodes[n]) cannot get back to spawn \(spawn)")
                     }
                 }
                 // Every standable surface that a body fits on has a node.
@@ -31,7 +33,7 @@ final class PerkDuelBotTests: XCTestCase {
                     let mid = Vec2((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2)
                     let covered = surfaces.contains(s.surface) || graph.nodes.contains { $0.distance(to: mid) < 45 }
                     XCTAssertTrue(covered || NavGraph.settle(feet: mid, params: MoveParams(), world: World(map: build), dt: T.dt) == nil,
-                                  "\(id) mirror \(mirror): no node on \(s.surface) at \(mid)")
+                                  "\(id) \(label): no node on \(s.surface) at \(mid)")
                 }
             }
         }
@@ -40,15 +42,16 @@ final class PerkDuelBotTests: XCTestCase {
     func testNavEdgesReplayToTheirTargets() {
         // Each edge's script, played from rest on its start node in the room at rest, ends within 20 u of the
         // node it claims (the bot re-plans past that). Mirrored graphs are checked against the mirrored room.
-        for id in MapID.allCases {
+        for (id, wide) in MapID.allCases.flatMap({ id in [(id, false), (id, true)] }) {
             for mirror in [false, true] {
-                let graph = NavGraph.cached(id, mirror: mirror)
-                let world = World(map: MapBuild.cached(id, mirror: mirror))
+                let graph = NavGraph.cached(id, mirror: mirror, wide: wide)
+                let world = World(map: MapBuild.cached(id, mirror: mirror, wide: wide))
+                let label = "mirror \(mirror)\(wide ? " wide" : "")"
                 var total = 0, good = 0
                 var bad: [String] = []
                 for (i, list) in graph.edges.enumerated() {
                     guard let start = NavGraph.settle(feet: graph.nodes[i], params: MoveParams(), world: world, dt: T.dt) else {
-                        XCTFail("\(id) mirror \(mirror): node \(graph.nodes[i]) does not hold a body")
+                        XCTFail("\(id) \(label): node \(graph.nodes[i]) does not hold a body")
                         continue
                     }
                     for e in list {
@@ -63,7 +66,7 @@ final class PerkDuelBotTests: XCTestCase {
                     }
                 }
                 XCTAssertGreaterThan(total, 0)
-                XCTAssertGreaterThanOrEqual(Double(good), Double(total) * 0.97, "\(id) mirror \(mirror): \(good)/\(total) \(bad)")
+                XCTAssertGreaterThanOrEqual(Double(good), Double(total) * 0.97, "\(id) \(label): \(good)/\(total) \(bad)")
             }
         }
     }

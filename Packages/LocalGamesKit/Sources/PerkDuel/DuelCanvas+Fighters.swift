@@ -128,6 +128,7 @@ extension DuelRenderer {
         let pose = DuelMotion.pose(velocity: velocity, grounded: grounded, stunned: f.isStunned, rollProgress: rollProgress,
                                    landAge: landAge, landSpeed: speed, time: t, phase: Double(seat) * 0.37,
                                    reduceMotion: s.reduceMotion)
+        if let rollProgress { drawDashTrail(&w, s, feet: f.feet, velocity: velocity, grounded: grounded, t: rollProgress) }
         var c = w
         // Untouchable after a set-back: a quick blink. Reduce Motion: a steady fade while rolling.
         if f.isUntouchable && !rolling { c.opacity *= 0.55 + 0.3 * (sin(s.now * 26) > 0 ? 1 : 0) }
@@ -252,6 +253,24 @@ extension DuelRenderer {
             fl.translateBy(x: spot.0, y: spot.1)
             fl.scaleBy(x: spot.2, y: spot.2 * flicker)
             fl.fill(DuelRenderer.flameShape, with: .linearGradient(DuelInk.flame, startPoint: CGPoint(x: 0, y: -7), endPoint: .zero))
+        }
+    }
+
+    /// A dash (roll) leaves a short chalk streak behind the figure, and a puff of dust where it pushed off the
+    /// ground. Both fade out over the roll (`t` 0...1). Reduce Motion keeps only a faint, still streak.
+    func drawDashTrail(_ w: inout GraphicsContext, _ s: DuelScene, feet: Vec2, velocity: Vec2, grounded: Bool, t: Double) {
+        guard abs(velocity.x) > 1 else { return }
+        let back = Vec2(velocity.x > 0 ? -1 : 1, 0)
+        let middle = feet - Vec2(0, PerkDuel.Tuning.bodyHalf.y) + back * 8
+        if s.reduceMotion {
+            var c = w
+            c.opacity *= 0.5
+            speedLines(&c, at: middle, dir: back, length: 14, count: 2, t: 0.5)
+            return
+        }
+        speedLines(&w, at: middle, dir: back, length: 22, count: 3, t: t)
+        if grounded, t < 0.8 {
+            dust(&w, at: feet + back * (6 + 10 * t), spread: 10, t: t / 0.8, count: s.detail.particles(4))
         }
     }
 
