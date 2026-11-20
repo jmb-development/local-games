@@ -1,0 +1,341 @@
+import XCTest
+import Foundation
+import GameCore
+@testable import Baseball
+
+/// Two on a side (`BaseballRoles`): who pitches and who runs the fielders each half (`Baseball.whoDefends`), how
+/// the host follows it in one on one, two on one and two on two, what happens when a player leaves (and comes back),
+/// what each phone is told, the inning card's swap line, and the release gate.
+final class BaseballRolesTests: XCTestCase {
+    typealias B = Baseball
+    typealias M = SpoonBallMoments
+
+    private let a = PlayerID("a"), b = PlayerID("b")
+
+    // MARK: The decision
+
+    func testNobodyLeftHasNoJobs() {
+        let roles = B.whoDefends(side: [], turn: 0, bots: [])
+        XCTAssertNil(roles.pitcher)
+        XCTAssertNil(roles.fielder)
+        XCTAssertFalse(roles.isSplit)
+    }
+
+    func testASideOfOneDoesBothJobsEveryInning() {
+        for turn in 0..<6 {
+            let roles = B.whoDefends(side: [a], turn: turn, bots: [])
+            XCTAssertEqual(roles, B.DefenseRoles(pitcher: a, fielder: a), "inning \(turn + 1)")
+            XCTAssertFalse(roles.isSplit)
+        }
+    }
+
+    func testTwoOnASideSplitTheJobsAndSwapEveryInning() {
+        let expected = [(a, b), (b, a), (a, b), (b, a), (a, b)]
+        for (turn, (pitcher, fielder)) in expected.enumerated() {
+            let roles = B.whoDefends(side: [a, b], turn: turn, bots: [])
+            XCTAssertEqual(roles.pitcher, pitcher, "inning \(turn + 1)")
+            XCTAssertEqual(roles.fielder, fielder, "inning \(turn + 1)")
+            XCTAssertTrue(roles.isSplit)
+        }
+        // A turn count that somehow went below zero still picks someone on the side.
+        XCTAssertEqual(B.whoDefends(side: [a, b], turn: -1, bots: []).pitcher, b)
+    }
+
+    func testAComputerTeammateNeverFieldsForAChild() {
+        // The child pitches: the child fields too (one player doing both, as in one on one).
+        XCTAssertEqual(B.whoDefends(side: [a, b], turn: 0, bots: [b]), B.DefenseRoles(pitcher: a, fielder: a))
+        // The computer pitches: the child fields.
+        XCTAssertEqual(B.whoDefends(side: [a, b], turn: 1, bots: [b]), B.DefenseRoles(pitcher: b, fielder: a))
+        // Two computers split the jobs like two children.
+        XCTAssertEqual(B.whoDefends(side: [a, b], turn: 0, bots: [a, b]), B.DefenseRoles(pitcher: a, fielder: b))
+    }
+
+    // MARK: Whole matches
+
+    /// The fielding side's jobs at the start of each half for the first `halves` halves, with every player's job
+    /// on their phone, ending each half straight away (`endHalf`).
+    private struct Half {
+        var inning: Int
+        var half: Int
+        var pitcher: PlayerID?
+        var fielder: PlayerID?
+        var phones: [PlayerID: B.DefenseRole]
+    }
+
+    private func halves(_ state: B.State, count: Int, before: (inout B.State) -> Void = { _ in }) -> [Half] {
+        var state = state
+        var out: [Half] = []
+        for _ in 0..<count {
+            before(&state)
+            let view = B.publicView(state)
+            var phones: [PlayerID: B.DefenseRole] = [:]
+            for id in state.players { phones[id] = view.defenseRole(of: id) }
+            out.append(Half(inning: state.inning, half: state.half, pitcher: state.pitcher, fielder: state.fieldBy,
+                            phones: phones))
+            state.runs = [1, 1] // a tie keeps the match going into extra innings
+            _ = B.endHalf(&state)
+            if state.finished { break }
+        }
+        return out
+    }
+
+    private func match(_ players: [PlayerInfo], roles: Bool, seed: UInt64 = 1) -> B.State {
+        B.initialState(players: players, seed: seed, chase: true, roles: roles)
+    }
+
+    func testOneOnOneIsUnchanged() {
+        let players = [PlayerInfo].sample(2)
+        let on = halves(match(players, roles: true), count: 8)
+        let off = halves(match(players, roles: false), count: 8)
+        XCTAssertEqual(on.count, 8)
+        XCTAssertEqual(on.map(\.pitcher), off.map(\.pitcher))
+        XCTAssertEqual(on.map(\.fielder), off.map(\.fielder))
+        for h in on {
+            let side = h.half == 0 ? players[1].id : players[0].id
+            XCTAssertEqual(h.pitcher, side, "top \(h.inning)")
+            XCTAssertEqual(h.fielder, side, "the pitcher fields, as before")
+            XCTAssertTrue(h.phones.isEmpty, "no job to say on either phone")
+        }
+    }
+
+    func testTwoOnTwoSwapEveryInningAndPlayTheOldRotation() {
+        let players = [PlayerInfo].sample(4)
+        let on = halves(match(players, roles: true), count: 10)
+        let off = halves(match(players, roles: false), count: 10)
+        // The same pitchers and fielders the match always had (nobody has left).
+        XCTAssertEqual(on.map(\.pitcher), off.map(\.pitcher))
+        XCTAssertEqual(on.map(\.fielder), off.map(\.fielder))
+        for h in on {
+            // Tomatoes are seats 1 and 3, Basils seats 2 and 4; the side fielding is the one not batting.
+            let side = h.half == 0 ? [players[1].id, players[3].id] : [players[0].id, players[2].id]
+            let pitcher = side[(h.inning - 1) % 2], fielder = side[h.inning % 2]
+            XCTAssertEqual(h.pitcher, pitcher, "inning \(h.inning) half \(h.half)")
+            XCTAssertEqual(h.fielder, fielder)
+            XCTAssertEqual(h.phones, [pitcher: .pitch, fielder: .field], "only the fielding side has jobs to say")
+        }
+        // Each side's jobs change hands every inning.
+        let basils = on.filter { $0.half == 0 }
+        for (one, next) in zip(basils, basils.dropFirst()) {
+            XCTAssertEqual(one.pitcher, next.fielder)
+            XCTAssertEqual(one.fielder, next.pitcher)
+        }
+    }
+
+    func testTwoOnOneSplitsThePairAndLeavesTheSoloPlayerAlone() {
+        // Three players: Tomatoes are seats 1 and 3, the Basils seat 2 alone.
+        let players = [PlayerInfo].sample(3)
+        let solo = players[1].id
+        let pair = [players[0].id, players[2].id]
+        let on = halves(match(players, roles: true), count: 8)
+        XCTAssertEqual(on.map(\.pitcher), halves(match(players, roles: false), count: 8).map(\.pitcher))
+        for h in on {
+            if h.half == 0 {
+                // The solo player fields: pitches and runs the fielders, with no job said, as in one on one.
+                XCTAssertEqual(h.pitcher, solo)
+                XCTAssertEqual(h.fielder, solo)
+                XCTAssertTrue(h.phones.isEmpty)
+            } else {
+                // The pair fields: one pitches, the other fields, swapping every inning.
+                let pitcher = pair[(h.inning - 1) % 2], fielder = pair[h.inning % 2]
+                XCTAssertEqual(h.pitcher, pitcher, "inning \(h.inning)")
+                XCTAssertEqual(h.fielder, fielder)
+                XCTAssertEqual(h.phones, [pitcher: .pitch, fielder: .field])
+                XCTAssertNil(h.phones[solo], "batting")
+            }
+        }
+    }
+
+    func testAChildWithAComputerTeammateIsToldOnlyWhenTheJobsSplit() {
+        var players = [PlayerInfo].sample(4)
+        players[3].isBot = true // the Basils: a child (seat 2) and a computer (seat 4)
+        let child = players[1].id, computer = players[3].id
+        let on = halves(match(players, roles: true), count: 6).filter { $0.half == 0 }
+        XCTAssertFalse(on.isEmpty)
+        for h in on {
+            if h.pitcher == child {
+                XCTAssertEqual(h.fielder, child, "the child does both")
+                XCTAssertNil(h.phones[child])
+            } else {
+                XCTAssertEqual(h.pitcher, computer)
+                XCTAssertEqual(h.fielder, child)
+                XCTAssertEqual(h.phones[child], .field)
+            }
+        }
+    }
+
+    // MARK: Someone leaves (and comes back)
+
+    /// Plays into the half the Basils field, two innings in, and returns it.
+    private func basilsFielding(inning: Int, players: [PlayerInfo]) -> B.State {
+        var state = match(players, roles: true)
+        while state.inning < inning || state.half != 0 {
+            state.runs = [1, 1]
+            _ = B.endHalf(&state)
+        }
+        // Past the switch of sides: the first pitch is being aimed.
+        if state.phase == .switchSides { B.beginPhase(&state, .aim, seconds: B.aimSeconds) }
+        return state
+    }
+
+    func testTheFielderLeavingMidHalfLeavesThePitcherDoingBoth() throws {
+        let players = [PlayerInfo].sample(4)
+        var sim = Table(playerCount: 4, seed: 1)
+        sim.overrideState(basilsFielding(inning: 2, players: players))
+        let pitcher = try XCTUnwrap(sim.state.pitcher), fielder = try XCTUnwrap(sim.state.fieldBy)
+        XCTAssertEqual(sim.publicView().defenseRole(of: fielder), .field)
+        try sim.playerLeft(fielder)
+        XCTAssertEqual(sim.state.pitcher, pitcher, "the pitch carries on")
+        XCTAssertEqual(sim.state.fieldBy, pitcher, "the pitcher fields from now on")
+        XCTAssertNil(sim.publicView().defenseRole(of: pitcher), "one player doing both: no job to say")
+        // Every half after, the side of one does both; the other side still splits.
+        let rest = halves(sim.state, count: 6)
+        for h in rest {
+            if h.half == 0 {
+                XCTAssertEqual(h.pitcher, pitcher)
+                XCTAssertEqual(h.fielder, pitcher)
+                XCTAssertTrue(h.phones.isEmpty)
+            } else {
+                XCTAssertEqual(h.phones.count, 2, "the Tomatoes still split their jobs")
+            }
+        }
+    }
+
+    func testThePitcherLeavingMidHalfHandsTheTeammateBothJobs() throws {
+        let players = [PlayerInfo].sample(4)
+        var sim = Table(playerCount: 4, seed: 1)
+        sim.overrideState(basilsFielding(inning: 3, players: players))
+        let pitcher = try XCTUnwrap(sim.state.pitcher), fielder = try XCTUnwrap(sim.state.fieldBy)
+        XCTAssertNotEqual(pitcher, fielder)
+        try sim.playerLeft(pitcher)
+        XCTAssertEqual(sim.state.pitcher, fielder)
+        XCTAssertEqual(sim.state.fieldBy, fielder)
+        XCTAssertEqual(sim.state.phase, .aim, "the pitch starts over with the new pitcher")
+        XCTAssertNil(sim.publicView().defenseRole(of: fielder))
+    }
+
+    func testAPlayerWhoComesBackRejoinsTheSwapOnTheRightInning() throws {
+        let players = [PlayerInfo].sample(4)
+        let side = [players[1].id, players[3].id]
+        var sim = Table(playerCount: 4, seed: 1)
+        sim.overrideState(basilsFielding(inning: 1, players: players))
+        // The first Basil pitches the first inning and leaves during it.
+        XCTAssertEqual(sim.state.pitcher, side[0])
+        try sim.playerLeft(side[0])
+        XCTAssertEqual(sim.state.pitcher, side[1])
+        // They come back between halves (what a rejoin does to the roster: no longer gone).
+        let back = halves(sim.state, count: 8) { state in
+            if state.inning == 2 && state.half == 1 { state.left.remove(side[0]) }
+        }
+        for h in back where h.half == 0 && h.inning >= 3 {
+            let pitcher = side[(h.inning - 1) % 2]
+            XCTAssertEqual(h.pitcher, pitcher, "inning \(h.inning): the swap goes by the inning")
+            XCTAssertEqual(h.fielder, side[h.inning % 2])
+        }
+        XCTAssertTrue(back.contains { $0.half == 0 && $0.inning >= 3 })
+    }
+
+    // MARK: What the phones are told
+
+    func testTheViewNamesTheFielderOnlyWithRolesOn() throws {
+        let players = [PlayerInfo].sample(4)
+        let on = B.publicView(match(players, roles: true))
+        XCTAssertNotNil(on.fielder)
+        XCTAssertNotEqual(on.fielder, on.pitcher)
+        let off = B.publicView(match(players, roles: false))
+        XCTAssertNil(off.fielder)
+        for p in players { XCTAssertNil(off.defenseRole(of: p.id)) }
+        // Roles without run-to-the-ball: nobody runs the fielders (anyone taps), so no job is said.
+        let noChase = B.publicView(B.initialState(players: players, seed: 1, chase: false, roles: true))
+        XCTAssertNil(noChase.fielder)
+        // A finished match says nothing.
+        var done = match(players, roles: true)
+        B.finish(&done)
+        XCTAssertNil(B.publicView(done).fielder)
+    }
+
+    func testAViewWithoutTheFielderStillDecodes() throws {
+        let players = [PlayerInfo].sample(4)
+        let off = B.publicView(match(players, roles: false))
+        let data = try GameCoding.encode(off)
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertFalse(json.contains("\"fb\""), "the wire is as before with roles off")
+        XCTAssertEqual(try GameCoding.decode(B.PublicView.self, from: data), off)
+        let on = B.publicView(match(players, roles: true))
+        let onData = try GameCoding.encode(on)
+        XCTAssertTrue(try XCTUnwrap(String(data: onData, encoding: .utf8)).contains("\"fb\""))
+        XCTAssertEqual(try GameCoding.decode(B.PublicView.self, from: onData), on)
+        XCTAssertEqual(try GameCoding.decode(B.State.self, from: GameCoding.encode(match(players, roles: true))).rolesOn,
+                       true)
+    }
+
+    func testThePhoneSaysMyJob() {
+        let players = [PlayerInfo].sample(4)
+        let view = B.publicView(match(players, roles: true))
+        let pitcher = BaseballClient(me: view.pitcher!)
+        pitcher.receive(view, at: 0)
+        XCTAssertEqual(pitcher.defenseRole, .pitch)
+        let fielder = BaseballClient(me: view.fielder!)
+        fielder.receive(view, at: 0)
+        XCTAssertEqual(fielder.defenseRole, .field)
+        let batter = BaseballClient(me: view.batter!)
+        batter.receive(view, at: 0)
+        XCTAssertNil(batter.defenseRole)
+        XCTAssertEqual(B.DefenseRole.pitch.label, "You pitch")
+        XCTAssertEqual(B.DefenseRole.field.label, "You field")
+    }
+
+    func testTheInningCardAnnouncesTheSwap() throws {
+        let card = M.Card.inningChange(inning: 2, half: 0, runs: [3, 1], batter: PlayerID("p1"))
+        let pitching = M.text(for: card, me: b, myTeam: 1, role: .pitch) { _ in "Ava" }
+        XCTAssertEqual(pitching.note, "Swap! Now you pitch")
+        XCTAssertTrue(pitching.voiceOver.hasSuffix("Swap! Now you pitch."))
+        XCTAssertEqual(M.text(for: card, me: b, myTeam: 1, role: .field) { _ in "Ava" }.note, "Swap! Now you field")
+        // No job (a side of one, or roles off): the old line.
+        XCTAssertEqual(M.text(for: card, me: b, myTeam: 1) { _ in "Ava" }.note, "Your team fields")
+        // The batting side's line never changes.
+        XCTAssertEqual(M.text(for: card, me: a, myTeam: 0, role: .pitch) { _ in "Ava" }.note, "Your team bats")
+        // The first inning's card (the Tomatoes' first time fielding) is no swap.
+        let first = M.Card.inningChange(inning: 1, half: 1, runs: [0, 0], batter: nil)
+        XCTAssertEqual(M.text(for: first, me: a, myTeam: 0, role: .field) { _ in "" }.note, "You field first")
+        XCTAssertEqual(M.text(for: first, me: a, myTeam: 0, role: .pitch) { _ in "" }.note, "You pitch first")
+    }
+
+    func testTheSwitchOfSidesViewCarriesTheNewJobs() throws {
+        let players = [PlayerInfo].sample(4)
+        var state = match(players, roles: true)
+        state.runs = [1, 0]
+        _ = B.endHalf(&state)
+        XCTAssertEqual(state.phase, .switchSides)
+        let view = B.publicView(state)
+        // Bottom 1: the Tomatoes field for the first time.
+        XCTAssertEqual(view.defenseRole(of: players[0].id), .pitch)
+        XCTAssertEqual(view.defenseRole(of: players[2].id), .field)
+        XCTAssertNil(view.defenseRole(of: players[1].id))
+        var moments = M()
+        moments.receive(view, at: 0, playStart: 0)
+        let shown = try XCTUnwrap(moments.shown(at: 0.1))
+        let text = M.text(for: shown.card, me: players[2].id, myTeam: view.team(of: players[2].id),
+                          role: view.defenseRole(of: players[2].id)) { _ in "" }
+        XCTAssertEqual(text.note, "You field first")
+    }
+
+    // MARK: Rules text and the gate
+
+    func testTheRulesSayWhoFieldsWithRolesOn() {
+        let on = B.rules(chase: true, roles: true)
+        XCTAssertTrue(on.contains("With two on the fielding side, one pitches and the other runs the fielders, and you swap every inning."))
+        let old = B.rules(chase: true, roles: false)
+        XCTAssertTrue(old.contains("One player on the fielding side runs the fielder for the whole half. Hold to run"))
+        XCTAssertEqual(B.rules(chase: false, roles: true), B.rules(chase: false, roles: false),
+                       "without run-to-the-ball nobody runs the fielders, so nothing to say")
+        XCTAssertEqual(B.info.rules, B.rules(chase: B.chaseFielding, roles: B.defenseRoles))
+    }
+
+    func testTheGateIsOffInAppStoreBuilds() {
+        XCTAssertFalse(B.defenseRolesInAppStoreBuilds, "the owner decides after the playtest")
+        XCTAssertFalse(B.defenseRolesOn(testBuild: false), "an App Store build plays as before")
+        XCTAssertTrue(B.defenseRolesOn(testBuild: true), "Xcode and Labs builds split the jobs")
+        XCTAssertTrue(B.defenseRoles, "this test build splits them")
+        XCTAssertTrue(B.initialState(players: .sample(4), seed: 1).rolesOn)
+    }
+}

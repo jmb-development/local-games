@@ -167,6 +167,8 @@ public final class BaseballClient {
     public var isBatting: Bool { view?.batter == me && view?.finished == false }
     public var isPitching: Bool { view?.pitcher == me && view?.finished == false }
     public var isFielding: Bool { view.map { !$0.finished && $0.isFielding(me) } ?? false }
+    /// My job on defense this half when my side splits them ("You pitch", "You field"; `Baseball.defenseRoles`).
+    public var defenseRole: Baseball.DefenseRole? { view?.defenseRole(of: me) }
 
     /// Seconds since the current pitch view arrived.
     public func pitchTime(at now: Double) -> Double { now - pitchArrival }

@@ -39,6 +39,10 @@ import RealtimeKit
 ///    (`ThrowChoice.auto`).
 /// 4. **Switch sides** after 3 outs or `runLimit` runs in a half-inning.
 ///
+/// **Two on a side** (`BaseballRoles`, `defenseRoles`, test builds only): on defense one teammate pitches and the
+/// other runs the fielders, swapping every inning (`whoDefends`), and each phone says which job is theirs; a side
+/// of one does both. At bat, teammates take turns (`nextBatter`).
+///
 /// Real-time host (30 Hz ticks for timers and bots), but the view changes only at events, so it is sent reliably
 /// and only when it changes (no per-tick counters in it).
 public enum Baseball: GameDefinition {
@@ -439,6 +443,9 @@ public enum Baseball: GameDefinition {
         public var bots: Set<PlayerID> = []
         /// Who runs the fielder on every fielding chance this half (`chooseFieldBy`); copied into `FieldChance.by`.
         public var fieldBy: PlayerID?
+        /// Defense roles are on in this match (`Baseball.defenseRoles` on the host that started it): the pitcher
+        /// goes by the inning (`whoDefends`) and the view names the half's fielder (`PublicView.fielder`).
+        public var rolesOn = false
         /// The steering marks on the open fielding chance, in order (`ChaseMark`, at most `routeCap`).
         public var route: [ChaseMark] = []
         /// The last at-bat ended (walk, strikeout or ball in play): the next batter steps up after the play.
@@ -488,11 +495,16 @@ public enum Baseball: GameDefinition {
         /// The match's level (`SpoonBallDifficulty`; read it through `level`). Optional, so a view without it
         /// still decodes (as Easy).
         public var difficulty: SpoonBallDifficulty? = nil
+        /// Who runs the fielding side's fielders this half (`State.fieldBy`), named only with defense roles on
+        /// (`Baseball.defenseRoles`), so each phone can say its job (`defenseRole(of:)`). Optional: a view without
+        /// it decodes, and its phones show no job.
+        public var fielder: PlayerID? = nil
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
             case finished = "f", throwChoice = "tc", batterHits = "bh", route = "rt", difficulty = "df"
+            case fielder = "fb"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -516,7 +528,7 @@ public enum Baseball: GameDefinition {
         id: "baseball",
         title: "Spoon Ball",
         tagline: "Swing a wooden spoon at cherry tomatoes on a tablecloth diamond.",
-        rules: rules(chase: chaseFielding),
+        rules: rules(chase: chaseFielding, roles: defenseRoles),
         quickStart: [
             QuickStep(symbol: "baseball.fill", text: "Hit the tomato with your spoon and score runs"),
             QuickStep(symbol: "hand.tap.fill", text: "Drag the ring to the ball, hold Swing, let go as it arrives"),
@@ -528,11 +540,15 @@ public enum Baseball: GameDefinition {
         tickRate: Baseball.stepRate, wireVersion: 3)
 
     /// The how-to-play text. With run-to-the-ball fielding on (`chaseFielding`) the fielding part says how to run
-    /// the fielder; with it off, it reads exactly as before.
-    static func rules(chase: Bool) -> String {
+    /// the fielder, and with defense roles on too (`defenseRoles`) that two on a side split pitching and fielding
+    /// and swap every inning; with it off, it reads exactly as before.
+    static func rules(chase: Bool, roles: Bool = defenseRoles) -> String {
+        let who = roles ? """
+        With two on the fielding side, one pitches and the other runs the fielders, and you swap every inning.
+        """ : "One player on the fielding side runs the fielder for the whole half."
         let fielding = chase ? """
-        Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. One player on \
-        the fielding side runs the fielder for the whole half. Hold to run your fielder to the ball, let go to \
+        Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. \(who) \
+        Hold to run your fielder to the ball, let go to \
         catch: let go when the rings meet. Just out of reach, it says Dive: let go to dive for it. Miss, and it \
         drops for a hit.
         """ : """
@@ -570,16 +586,18 @@ public enum Baseball: GameDefinition {
     // MARK: Setup
 
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
-        initialState(players: players, seed: seed, chase: chaseFielding)
+        initialState(players: players, seed: seed, chase: chaseFielding, roles: defenseRoles)
     }
 
-    /// The match with run-to-the-ball fielding on or off (`chaseFielding` in this build; tests pick).
-    static func initialState(players: [PlayerInfo], seed: UInt64, chase: Bool) -> State {
+    /// The match with run-to-the-ball fielding and defense roles on or off (`chaseFielding` and `defenseRoles` in
+    /// this build; tests pick, and roles are off unless asked for).
+    static func initialState(players: [PlayerInfo], seed: UInt64, chase: Bool, roles: Bool = false) -> State {
         let ids = players.map(\.id)
         let teams = [ids.enumerated().filter { $0.offset % 2 == 0 }.map(\.element),
                      ids.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)]
         var state = State(rng: GameRNG(seed: seed), players: ids, teams: teams)
         state.chaseOn = chase
+        state.rolesOn = roles
         state.bots = Set(players.filter(\.isBot).map(\.id))
         if teams.contains(where: \.isEmpty) {
             state.finished = true
@@ -1106,6 +1124,9 @@ public enum Baseball: GameDefinition {
         guard !team.isEmpty else { return nil }
         let id = team[state.pitchingOrder[side] % team.count]
         state.pitchingOrder[side] += 1
+        // Defense roles: the pitcher goes by the inning, so teammates swap every inning however anyone came and went
+        // (the same pitcher as the rotation above whenever nobody has left).
+        if state.rolesOn { return whoDefends(side: team, turn: state.inning - 1, bots: state.bots).pitcher }
         return id
     }
 
@@ -1126,7 +1147,8 @@ public enum Baseball: GameDefinition {
                    finished: state.finished,
                    batterHits: state.batter.map { state.stats[$0]?.hits ?? 0 },
                    route: state.phase == .play && state.chance != nil && !state.route.isEmpty ? state.route : nil,
-                   difficulty: state.difficulty)
+                   difficulty: state.difficulty,
+                   fielder: state.rolesOn && !state.finished ? state.fieldBy : nil)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }

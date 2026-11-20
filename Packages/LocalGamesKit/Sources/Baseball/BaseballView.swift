@@ -841,6 +841,10 @@ private struct CallSlot: View {
             return Item(title: "Catch! Tap when the rings meet", symbol: "hand.raised.fill", fill: nil, isCall: false,
                         big: false)
         }
+        // Two on my side: my job this half while there is nothing else to say ("You pitch", "You field").
+        if view.phase == .aim || view.phase == .pitch, let role = view.defenseRole(of: me) {
+            return Item(title: role.label, symbol: role.symbol, fill: nil, isCall: false, big: false)
+        }
         return nil
     }
 
@@ -961,7 +965,7 @@ private struct SpoonBallMomentsOverlay: View {
                 ZStack {
                     if let shown {
                         let text = SpoonBallMoments.text(for: shown.card, me: me, myTeam: view.team(of: me),
-                                                         name: name(of:))
+                                                         role: view.defenseRole(of: me), name: name(of:))
                         placed(card(shown, text: text), kind: shown.card.kind)
                             .opacity(shown.opacity)
                             .offset(y: reduceMotion ? 0 : shown.rise)
@@ -1052,7 +1056,8 @@ private struct SpoonBallMomentsOverlay: View {
         case let .homeRun(batter, team, _):
             HomeRunCard(text: text, player: batter.flatMap { player($0) }, team: team)
         case let .inningChange(_, half, runs, batter):
-            InningCard(text: text, player: batter.flatMap { player($0) }, battingTeam: half, runs: runs)
+            InningCard(text: text, player: batter.flatMap { player($0) }, battingTeam: half, runs: runs,
+                       role: view.defenseRole(of: me))
         }
     }
 }
@@ -1212,12 +1217,14 @@ private struct HomeRunCard: View {
 }
 
 /// Between half-innings, for a six year old: the half in big numbers ("Top 2"), the score as two tiles in the
-/// teams' colours (mark, name, runs), who bats now with their first batter, and whether my team bats or fields.
+/// teams' colours (mark, name, runs), who bats now with their first batter, and whether my team bats or fields;
+/// with two on my fielding side, my job instead ("Swap! Now you pitch") on a butter capsule, so the swap stands out.
 private struct InningCard: View {
     let text: SpoonBallMoments.CardText
     let player: PlayerInfo?
     let battingTeam: Int
     let runs: [Int]
+    var role: Baseball.DefenseRole? = nil
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.s) {
@@ -1245,8 +1252,19 @@ private struct InningCard: View {
             }
             .foregroundStyle(AppTheme.Ink.primary)
             if let note = text.note {
-                Text(note)
-                    .textRole(.secondary)
+                if let role {
+                    let fill = DesignTokens.Accent.butter.light
+                    Label(note, systemImage: role.symbol)
+                        .font(.headline.weight(.bold))
+                        .fontDesign(.rounded)
+                        .foregroundStyle(DesignTokens.label(on: fill).color)
+                        .padding(.horizontal, AppTheme.Spacing.s)
+                        .padding(.vertical, AppTheme.Spacing.xxs)
+                        .background(fill.color, in: Capsule())
+                } else {
+                    Text(note)
+                        .textRole(.secondary)
+                }
             }
         }
         .lineLimit(1)
