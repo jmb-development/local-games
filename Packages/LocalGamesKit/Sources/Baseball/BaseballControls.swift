@@ -508,10 +508,11 @@ struct ChaseControls: View {
 /// `BaseballFramingTests` keeps the pitching shot clear of:
 ///
 ///     pitch chips     3 chips on the left, as before (bottom-left, x 12 to 178)
-///     hint and timer  one row, 30 tall:      x 477 to 655, y 201 to 231   (x 603 to 781, y 198 to 228)
-///     board, gauge    130 + 8 + 40 across:   x 477 to 655, y 235 to 365   (x 603 to 781, y 232 to 362)
+///     hint and timer  one row, 30 to 33 tall: x 477 to 655, y 203 to 233  (x 603 to 781, y 200 to 230)
+///     board, gauge    130 + 8 + 40 across:    x 477 to 655, y 235 to 365  (x 603 to 781, y 232 to 362)
 ///
-/// The aim timer sits in the hint row, a little kitchen timer over the gauge.
+/// The aim timer sits in the hint row, a little kitchen timer over the gauge. At the largest row (33) its top is
+/// at y 200 (197), the edge of the rectangle.
 struct PitchingControls: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -526,9 +527,18 @@ struct PitchingControls: View {
     /// Board side: keeps the board, gauge and hint right of x = 470 pt and below y = 195 pt on a 667 x 375 phone,
     /// clear of the zone, the pitcher and the batter in the pitching shot (see `SpoonBallFraming.pitching`).
     static let pad: CGFloat = 130
-    /// The gauge's width and the timer's size (the hint row's height).
+    /// The gauge's width and the timer's size (the hint row's height) at the default text size. The row grows
+    /// with Dynamic Type up to `largestRow`: any taller and its top would cross into the pitching shot's zone and
+    /// pitcher on an 852 x 393 phone (`BaseballFramingTests`); past that the text shrinks to fit instead.
     static let gaugeWidth: CGFloat = 40
     static let timerSide: CGFloat = 30
+    static let largestRow: CGFloat = 33
+    /// The gap between the hint row and the board.
+    static let rowGap: CGFloat = 2
+    @ScaledMetric(relativeTo: .caption) private var scaledRow: CGFloat = PitchingControls.timerSide
+
+    /// The hint row's height (and the timer's side) now.
+    private var rowHeight: CGFloat { min(max(scaledRow, Self.timerSide), Self.largestRow) }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: AppTheme.Spacing.s) {
@@ -541,7 +551,7 @@ struct PitchingControls: View {
                 }
             }
             Spacer(minLength: 0)
-            VStack(alignment: .trailing, spacing: AppTheme.Spacing.xxs) {
+            VStack(alignment: .trailing, spacing: Self.rowGap) {
                 HStack(spacing: AppTheme.Spacing.xs) {
                     Text(client.windStart != nil ? "Let go in the green"
                          : client.aimTarget == nil ? "Press where to pitch" : "Hold to throw")
@@ -550,11 +560,11 @@ struct PitchingControls: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                         .padding(.horizontal, AppTheme.Spacing.s)
-                        .frame(height: Self.timerSide)
+                        .frame(height: rowHeight)
                         .hudSolid()
                         .animation(AppTheme.Motion.state, value: client.windStart == nil)
                     AimClock(client: client, clock: clock, total: aimSeconds)
-                        .frame(width: Self.timerSide, height: Self.timerSide)
+                        .frame(width: rowHeight, height: rowHeight)
                         .frame(width: Self.gaugeWidth)
                 }
                 .frame(width: Self.pad + AppTheme.Spacing.xs + Self.gaugeWidth, alignment: .trailing)
@@ -615,12 +625,12 @@ private struct PitchKindChip: View {
 }
 
 /// The aim clock as a little kitchen timer: a round dial with the seconds left and a sage ring running down
-/// with them (tomato for the last four; the ring is left out under Reduce Motion, where the number says it).
+/// with them (tomato for the last four). The ring stays under Reduce Motion: it steps down with the clock, it
+/// doesn't move about. The number follows Dynamic Type, shrinking to fit the dial.
 private struct AimClock: View {
     let client: BaseballClient
     let clock: SystemClock
     let total: Double
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
@@ -628,16 +638,18 @@ private struct AimClock: View {
             let left = Int(remaining.rounded(.up))
             let urgent = left <= 4
             ZStack {
-                if !reduceMotion {
-                    Circle()
-                        .trim(from: 0, to: CGFloat(min(1, remaining / max(total, 0.1))))
-                        .stroke(urgent ? AppTheme.Accent.tomato : AppTheme.Accent.sage,
-                                style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .padding(3)
-                }
+                Circle()
+                    .trim(from: 0, to: CGFloat(min(1, remaining / max(total, 0.1))))
+                    .stroke(urgent ? AppTheme.Accent.tomato : AppTheme.Accent.sage,
+                            style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(3)
                 Text("\(left)")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded).monospacedDigit())
+                    .font(.caption.weight(.heavy).monospacedDigit())
+                    .fontDesign(.rounded)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .padding(.horizontal, 6)
                     .foregroundStyle(urgent ? AppTheme.Accent.tomato : AppTheme.Ink.primary)
                     .contentTransition(.numericText())
             }
@@ -667,11 +679,20 @@ private struct AimPad: View {
     var mirrored: Bool = false
     @State private var pressed = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How far the board settles while held (drawn inside the canvas, not a view scale, so touches map as ever).
+    static let pressedScale: CGFloat = 0.97
 
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             Canvas { ctx, _ in
+                // While winding up the board settles a little under the thumb: drawn smaller inside its own frame,
+                // so the touch mapping (the frame) never moves.
+                if pressed && !reduceMotion {
+                    ctx.translateBy(x: side / 2, y: side / 2)
+                    ctx.scaleBy(x: Self.pressedScale, y: Self.pressedScale)
+                    ctx.translateBy(x: -side / 2, y: -side / 2)
+                }
                 draw(&ctx, side: side)
             }
             .frame(width: side, height: side)
@@ -694,8 +715,6 @@ private struct AimPad: View {
                     }
             )
         }
-        .scaleEffect(pressed && !reduceMotion ? 0.97 : 1)
-        .animation(AppTheme.Motion.press, value: pressed)
         .elevation(.resting)
         // The wind-up ended without the thumb's release reaching us (it boiled over): the next press starts anew.
         .onChange(of: client.windStart == nil) { _, idle in
