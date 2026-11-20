@@ -793,8 +793,24 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertFalse(phone.steersChance, "the steering layer goes once the try is made")
     }
 
+    /// Written for the rules table's plays: its first chance whose band opens after 0.8 s has its spot 9.1 from where
+    /// the fielder starts, so the leash (`Baseball.chaseLeash`, 12) keeps each slide below the move it says.
     func testAHeldThumbLiftedInTheBandCatches() throws {
-        let (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 }
+        try heldThumbLiftedInTheBand(flight: false)
+    }
+
+    /// The same with real flight, on its first such chance whose spot is as near where the fielder starts as the
+    /// rules table's (within 10): its first one is far out in the outfield, where the leash moves each slide's
+    /// target with the running fielder, so a slide there is no longer the move it says.
+    func testAHeldThumbLiftedInTheBandCatchesWithRealFlight() throws {
+        try heldThumbLiftedInTheBand(flight: true) {
+            ($0.point - B.fielderHomes[$0.fielder]).length < 10
+        }
+    }
+
+    private func heldThumbLiftedInTheBand(flight: Bool, _ premise: @escaping (B.FieldChance) -> Bool = { _ in true })
+        throws {
+        let (sim, chance) = try chanceTable(flight: flight, seeds: 1...3000) { B.chaseBandOpens($0) > 0.8 && premise($0) }
         let me = try XCTUnwrap(chance.by)
         let phone = client(sim, me: me, at: 0)
         guard case .chase(let first)? = phone.chaseDown(at: chance.point + Vec2(4, 0), now: 0.2) else {
@@ -1174,7 +1190,7 @@ final class BaseballChaseTests: XCTestCase {
     /// are left out: a bot mostly leaves those to the fielder (`BaseballBot.chaseDive`, checked below).
     func testBotsReachTheBallMoreOftenWithSkill() throws {
         // The rules table's plays, then real flight's (fewer long chances a swing: more swings).
-        for (flight, last) in [(false, 500), (true, 900)] as [(Bool, UInt64)] {
+        for (flight, last) in [(false, 500), (true, 1200)] as [(Bool, UInt64)] {
             var rates: [Double] = []
             var catches: [Double] = []
             for skill in [BotSkill.easy, .expert] {
