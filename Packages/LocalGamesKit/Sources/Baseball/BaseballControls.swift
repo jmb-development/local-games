@@ -522,7 +522,7 @@ struct ThrowTargets: View {
                     if let p = SpoonBallFraming.throwTargetPoint(base, in: shot, width: Float(geo.size.width),
                                                                  height: Float(geo.size.height)) {
                         ThrowRing(base: base, tint: tint, isLive: live, isPicked: client.myThrow?.base == base,
-                                  pulse: pulse) {
+                                  pulse: pulse, throwsOnTouchDown: client.steeringEnabled) {
                             onThrow(base)
                         }
                         .position(x: CGFloat(p.x), y: CGFloat(p.y))
@@ -537,21 +537,51 @@ struct ThrowTargets: View {
 }
 
 /// One throw target: a ring round the base (my team's colour when I can tap it, or the one I picked), with the
-/// base's name on a small solid label above it. It throws the moment a thumb goes down on it (a fresh touch: the
-/// thumb that made the catch, still held or sliding over, never counts, `BaseballClient.canThrow`).
+/// base's name on a small solid label above it. With steering (`Baseball.chaseFielding`, where a catch can be a
+/// lift) it throws the moment a thumb goes down on it, a fresh touch (the thumb that made the catch, still held or
+/// sliding over, never counts, `BaseballClient.canThrow`); without it, it is a plain button, as it always was.
 private struct ThrowRing: View {
     let base: Int
     let tint: HexColor
     let isLive: Bool
     let isPicked: Bool
     let pulse: CGFloat
+    /// Steering builds (`BaseballClient.steeringEnabled`): throw on touch-down.
+    let throwsOnTouchDown: Bool
     let action: () -> Void
     @State private var down = false
 
     var body: some View {
+        if throwsOnTouchDown {
+            ring
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { _ in
+                            guard !down else { return }
+                            down = true
+                            action()
+                        }
+                        .onEnded { _ in down = false }
+                )
+                .allowsHitTesting(isLive)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { action() }
+                .accessibilityHidden(!isLive)
+        } else {
+            Button(action: action) { ring }
+                .buttonStyle(.plain)
+                .allowsHitTesting(isLive)
+                .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
+                .accessibilityHidden(!isLive)
+        }
+    }
+
+    private var ring: some View {
         let size = CGFloat(SpoonBallFraming.throwTargetSize)
         let lit = isLive || isPicked
-        ZStack {
+        return ZStack {
             Circle()
                 .fill(KitchenPalette.chalk.color.opacity(lit ? 0.3 : 0.15))
             Circle()
@@ -569,21 +599,6 @@ private struct ThrowRing: View {
         .frame(width: size, height: size)
         .scaleEffect(pulse)
         .contentShape(Circle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    guard !down else { return }
-                    down = true
-                    action()
-                }
-                .onEnded { _ in down = false }
-        )
-        .allowsHitTesting(isLive)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { action() }
-        .accessibilityHidden(!isLive)
     }
 }
 

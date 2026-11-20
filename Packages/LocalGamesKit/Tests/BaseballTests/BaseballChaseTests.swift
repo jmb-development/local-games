@@ -814,6 +814,37 @@ final class BaseballChaseTests: XCTestCase {
 
     // MARK: The release gate
 
+    /// With the gate off the throw is as it always was: no wait after the catch before a base takes a tap.
+    func testWithTheGateOffABaseTakesATapStraightAfterTheCatch() throws {
+        var checked = 0
+        for seed in 1...3000 as ClosedRange<UInt64> {
+            guard var (sim, chance) = try? chanceTable(players: 2, chase: false, seeds: seed...seed, { $0.hang == 0 })
+            else { continue }
+            let side = sim.state.teams[1 - sim.state.half]
+            let phone = BaseballClient(me: side[0])
+            phone.steeringEnabled = false
+            phone.receive(sim.publicView(), at: 0)
+            // The same play on a test build's phone, for comparison.
+            let steering = BaseballClient(me: side[0])
+            steering.steeringEnabled = true
+            steering.receive(sim.publicView(), at: 0)
+            try tick(&sim, to: chance.time)
+            guard case let .field(attempt)? = phone.field(at: chance.time) else { continue }
+            XCTAssertNotNil(steering.field(at: chance.time))
+            try sim.send(.field(attempt), as: side[0])
+            guard let choice = sim.state.throwChoice, choice.opens < chance.time + BaseballClient.throwAfterCatch - 0.02
+            else { continue }
+            phone.receive(sim.publicView(), at: chance.time + 0.005)
+            steering.receive(sim.publicView(), at: chance.time + 0.005)
+            let at = max(choice.opens, chance.time) + 0.01
+            XCTAssertTrue(phone.canThrow(at: at), "seed \(seed)")
+            XCTAssertFalse(steering.canThrow(at: at), "a test build waits for a fresh touch")
+            checked += 1
+            if checked >= 5 { break }
+        }
+        if checked == 0 { throw XCTSkip("no throw that opens straight after the catch") }
+    }
+
     func testTheGateIsOffInAppStoreBuilds() throws {
         XCTAssertFalse(B.chaseInAppStoreBuilds, "the owner decides after the playtest")
         XCTAssertFalse(B.chaseFieldingOn(testBuild: false), "an App Store build plays as before")

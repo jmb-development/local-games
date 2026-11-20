@@ -697,15 +697,16 @@ public final class BaseballClient {
         guard isFielding, let view, view.phase == .play, let choice = view.throwChoice, choice.thrower == me else {
             return false
         }
-        // A base takes only a fresh touch: never the thumb that made the catch, held or sliding on.
-        if let at = myCatchAt, now - at < Self.throwAfterCatch { return false }
+        // With steering (a catch can be a lift, and the bases throw on touch-down), a base takes only a fresh
+        // touch: never the thumb that made the catch, held or sliding on. Without it, as ever.
+        if steeringEnabled, let at = myCatchAt, now - at < Self.throwAfterCatch { return false }
         let time = playTime(at: now)
         // On a chased catch the choice reaches phones before it opens (`Baseball.throwOpens`): no pick while the
         // camera is still on the chase, so the bases are on screen before anyone can tap one.
         return myThrow == nil && time >= choice.opens && time <= choice.lastPick
     }
 
-    /// Seconds after my catch before a base takes a touch.
+    /// Seconds after my catch before a base takes a touch (steering builds only, `steeringEnabled`).
     public static let throwAfterCatch = 0.25
 
     /// Throws to `base` now: the action to send (once per play), or nil when it isn't mine to throw, the window
