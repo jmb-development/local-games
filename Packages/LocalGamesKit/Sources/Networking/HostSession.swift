@@ -360,8 +360,8 @@ public final class HostSession: PlaySession {
         guard !hasLeft else { return }
         pump.perform { [weak self] in
             guard let self, !self.hasLeft else { return }
+            self.finishBeforeContinuingIfTooFew()   // first, so the game's own ending can't contradict it
             for pid in self.awayPlayers.sorted(by: { $0.rawValue < $1.rawValue }) { self.awayExpired(pid) }
-            self.finishIfTooFewAfterContinuing()
         }
     }
 
