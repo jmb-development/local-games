@@ -511,4 +511,30 @@ final class BaseballRunningRulesTests: XCTestCase {
         }
         XCTAssertEqual(ends[other], otherTarget, "not thrown at: they make the base they ran for (\(ends))")
     }
+
+    // MARK: A third-out catch ends the half
+
+    /// Two out, a runner on first sent on the moment a fly goes up, and it is caught: that is the third out, so
+    /// the play is settled there, with no throw to pick and no run counted.
+    func testAThirdOutCatchAfterAnEarlyGoEndsTheHalf() throws {
+        var sim = try ballInPlay(bases: 0b001, outs: 2) { sim in
+            sim.state.chance.map { $0.hang > 0.8 && $0.time > 1.0 } == true && sim.state.ifFielded?.kind == .flyOut
+        }
+        let by = try XCTUnwrap(sim.state.run?.by)
+        try tick(&sim, to: 0.2)
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 1, go: true, time: 0.2)), as: by)
+        XCTAssertEqual(sim.state.run?.raced, true)
+        let runs = sim.state.runs
+        XCTAssertNil(try fieldIt(&sim), "nothing to throw for")
+        XCTAssertTrue(sim.state.runDone)
+        XCTAssertEqual(sim.state.outs, B.outsPerHalf)
+        XCTAssertEqual(sim.state.hit?.runners.first, 0, "the batter is out on the catch")
+        XCTAssertEqual(sim.state.runs, runs)
+        let half = sim.state.half
+        for _ in 0..<Int(10 * B.stepRate) where sim.state.half == half && sim.state.phase != .over {
+            try sim.tick(B.dt)
+        }
+        XCTAssertTrue(sim.state.half != half || sim.state.phase == .switchSides || sim.state.phase == .over,
+                      "the sides switch")
+    }
 }

@@ -948,8 +948,9 @@ extension Baseball {
         return [.haptic(.medium, players: state.teams[1 - state.half])]
     }
 
-    /// A raced play's fielding chance is settled: a catch (or a grounder fielded) goes to the throw pick; a drop
-    /// leaves the ball loose until a fielder picks it up (`advanceRun`).
+    /// A raced play's fielding chance is settled: a catch (or a grounder fielded) goes to the throw pick, unless
+    /// a catch is the third out (then the half is over and it is settled there); a drop leaves the ball loose until
+    /// a fielder picks it up (`advanceRun`).
     static func resolveRacedCatch(_ state: inout State, fielded: Bool, by player: PlayerID?) -> [GameEffect] {
         guard let chance = state.chance, var record = fielded ? state.ifFielded : state.ifMissed,
               var run = state.run else { return [] }
@@ -959,6 +960,8 @@ extension Baseball {
         if fielded {
             state.runCatcher = player
             state.ifMissed = nil
+            // Caught for the third out: the half is over, so there is no throw to pick.
+            if chance.hang > 0, state.outs + 1 >= outsPerHalf { return settleRaced(&state) }
             return openRacedThrow(&state, chance: chance, thrower: player ?? chance.by ?? state.pitcher,
                                   lag: racedThrowLag)
         }
