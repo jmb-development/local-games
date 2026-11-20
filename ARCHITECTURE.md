@@ -14,7 +14,7 @@ Packages/LocalGamesKit/        Swift package — ALL logic, networking and Swift
                                computer players (Bots.swift, BotRuntime.swift, BotArena.swift)
     Cards/                     playing-card model, deck, hand evaluators, CardView
     MentalPoker/               BigUInt + SRA commutative encryption + verifiable shuffle/deal protocol
-    RealtimeKit/               fixed-step simulation helpers, interpolation, vector math for real-time games
+    RealtimeKit/               fixed-step simulation helpers, interpolation, vector math for real-time games; the shared toy figure (ToyFigure)
     Networking/                Transport protocol, InMemoryTransport (tests), MultipeerTransport (iOS), lobby + game sessions
     AppUI/                     app shell: home, lobby, join, game container, game-over; shared screen template components
     TicTacToe/                 reference game (copy its shape)
