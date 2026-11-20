@@ -212,7 +212,7 @@ private struct JoinBrowserContent: View {
             }
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                 StepRow(number: 1, text: "Ask a friend to open KTG and tap Host.", systemImage: "antenna.radiowaves.left.and.right")
-                StepRow(number: 2, text: "Keep everyone close, with Wi-Fi or Bluetooth on.", systemImage: "wave.3.right")
+                StepRow(number: 2, text: "Keep your devices close, with Wi-Fi or Bluetooth on.", systemImage: "wave.3.right")
                 StepRow(number: 3, text: "Tap their game when it appears.", systemImage: "hand.tap.fill")
             }
             .padding(AppTheme.Spacing.m)

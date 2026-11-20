@@ -40,7 +40,7 @@ public final class ClientSession: PlaySession {
             case .removed: return "You were removed from the game"
             case .lostConnection: return "Lost connection to the host"
             case .versionMismatch:
-                return "You and the host have different versions of KTG. Update both to play together."
+                return "You and the host have different versions of KTG. Update KTG on both devices to play together."
             case .full: return "This game is full"
             case let .other(text): return text
             }

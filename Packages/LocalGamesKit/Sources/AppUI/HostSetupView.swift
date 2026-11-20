@@ -79,7 +79,7 @@ struct HostSetupView: View {
                         .creamListRow()
                 }
                 if !isInCall {
-                    Label("Keep everyone close, with Wi-Fi or Bluetooth on. No internet needed.", systemImage: "wave.3.right")
+                    Label("Keep your devices close, with Wi-Fi or Bluetooth on. No internet needed.", systemImage: "wave.3.right")
                         .creamListRow()
                     Label("Playing with someone far away? Start a FaceTime call first, then come back here.",
                           systemImage: "video.fill")

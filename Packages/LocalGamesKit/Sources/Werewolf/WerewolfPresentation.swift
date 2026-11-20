@@ -276,7 +276,7 @@ public extension Werewolf {
     /// the table-side one otherwise.
     static func pokerFaceLine(quiet: Bool, onCall: Bool) -> String? {
         if quiet { return nil }
-        return onCall ? "Keep a straight face. Everyone on the call can see you." : "Keep your screen low and your face calm."
+        return onCall ? "Keep a straight face. Everyone on the call can see you." : "Hold your screen low and keep a calm face."
     }
 
     /// The player strip badge for a dead player: their revealed role, or "Left" for someone who left.

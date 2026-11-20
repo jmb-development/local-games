@@ -86,10 +86,12 @@ struct MemoryMatchView: View {
                         marginX: Double(2 * AppTheme.Spacing.s),
                         marginY: Double(AppTheme.Spacing.m + AppTheme.Spacing.s),
                         device: .pad)
-                    towelGrid(view)
+                    towelGrid(view, wood: false)
                         .frame(width: CGFloat(towel.width), height: CGFloat(towel.height))
                         .frame(width: geo.size.width, height: geo.size.height)
                 }
+                // The wooden table still fills the space; only the towel hugs the cards.
+                .background { MemoryTableTop(towel: false) }
             } else {
                 towelGrid(view)
             }
@@ -100,7 +102,7 @@ struct MemoryMatchView: View {
     }
 
     /// The tiles on the tea towel, with the towel's margin round them (the grid fills whatever space it is given).
-    private func towelGrid(_ view: MemoryMatch.PublicView) -> some View {
+    private func towelGrid(_ view: MemoryMatch.PublicView, wood: Bool = true) -> some View {
         MemoryGridView(view: view, players: context.players, me: context.me, inFlight: inFlight) { index in
             flip(index)
         }
@@ -112,7 +114,7 @@ struct MemoryMatchView: View {
         .padding(.horizontal, AppTheme.Spacing.s)
         .padding(.top, AppTheme.Spacing.m)
         .padding(.bottom, AppTheme.Spacing.s)
-        .background { MemoryTableTop() }
+        .background { MemoryTableTop(wood: wood) }
     }
 
     /// Paper-cut confetti over the cleared board while the last pair settles, before the results screen: the
