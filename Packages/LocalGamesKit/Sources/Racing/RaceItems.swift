@@ -89,10 +89,10 @@ enum RaceItems {
     static let shieldSteps = 240
     /// Cork: speed on top of the firing kart's, how fast it curves toward its target, how far it looks ahead for
     /// one, and how long it flies.
-    static let corkSpeed: Double = 300
-    static let corkHoming: Double = 170
-    static let corkSight: Double = 520
-    static let corkLife = 75
+    static let corkSpeed: Double = 380
+    static let corkHoming: Double = 240
+    static let corkSight: Double = 650
+    static let corkLife = 90
     /// The firing kart can't be hit by its own cork for this long (it is behind it anyway).
     static let corkOwnerGrace = 20
     /// Syrup takes this long to fall (the target sees it coming and can shield).
@@ -102,6 +102,11 @@ enum RaceItems {
     static let trapOwnerGrace = 30
     /// At most this many marbles on the road at once (the oldest rolls away).
     static let maxTraps = 8
+    /// A Marble Drop: this many marbles, fanned across the road this far apart.
+    static let marblesPerDrop = 3
+    static let marbleSpread: Double = 22
+    /// Syrup splashes every other kart this close to where it lands, too.
+    static let syrupSplash: Double = 60
     /// Hit reach of corks and marbles (from a kart's centre).
     static let hitReach: Double = RacePhysics.carRadius + 8
 
@@ -179,7 +184,14 @@ enum RaceItems {
                 r.kart.sticky = 0
             case .marbleDrop:
                 let spot = r.car.position - r.car.forward * (RacePhysics.carRadius + 16)
-                s.traps.append(RaceTrap(position: spot, owner: r.seat))
+                let side = r.car.forward.perpendicular
+                for k in 0..<marblesPerDrop {
+                    let across = Double(k) - Double(marblesPerDrop - 1) / 2
+                    // The outer ones sit a little further back, so the three read as a fan.
+                    let back = abs(across) * 6
+                    s.traps.append(RaceTrap(position: spot + side * (across * marbleSpread) - r.car.forward * back,
+                                            owner: r.seat))
+                }
                 if s.traps.count > maxTraps { s.traps.removeFirst(s.traps.count - maxTraps) }
             case .corkShot:
                 let track = course.track
@@ -232,7 +244,13 @@ enum RaceItems {
                 }
                 shot.position = s.racers[t].car.position
                 if shot.age >= syrupFallSteps {
+                    let centre = s.racers[t].car.position
                     hit(t, in: &s, sticky: true, by: shot.owner, kind: .syrup, effects: &effects)
+                    for j in s.racers.indices where j != t && s.racers[j].seat != shot.owner && s.racers[j].collides
+                        && !s.racers[j].isAirborne
+                        && s.racers[j].car.position.distanceSquared(to: centre) < syrupSplash * syrupSplash {
+                        hit(j, in: &s, sticky: true, by: shot.owner, kind: .syrup, effects: &effects)
+                    }
                     continue shots
                 }
             case .cork:
