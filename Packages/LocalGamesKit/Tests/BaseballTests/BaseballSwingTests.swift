@@ -243,12 +243,14 @@ final class BaseballSwingTests: XCTestCase {
                 let step = S.step(aim: aim, kind: kind, difficulty: .easy)
                 XCTAssertGreaterThanOrEqual(step, 0)
                 XCTAssertLessThanOrEqual(step, S.maxStep(kind))
-                XCTAssertLessThan(S.maxStep(kind), 2, "a short step")
+                // A person's sizes (exactly today's at `figureScale` 1).
+                XCTAssertLessThan(S.maxStep(kind), SpoonBallProportions.person(2), "a short step")
                 for (load, progress) in moments {
                     let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: load, progress: progress)
                     let foot = SpoonBallPieces.footRadius(kind)
-                    XCTAssertLessThan(pose.feet.x + foot, -F.zoneOuter - 0.3, "clear of the cutter")
-                    XCTAssertLessThan(pose.feet.x + foot, -F.plateRadius - 0.3, "off the plate")
+                    let clear = SpoonBallProportions.person(0.3)
+                    XCTAssertLessThan(pose.feet.x + foot, -F.zoneOuter - clear, "clear of the cutter")
+                    XCTAssertLessThan(pose.feet.x + foot, -F.plateRadius - clear, "off the plate")
                     XCTAssertTrue(F.isOnBoard(x: pose.feet.x, z: pose.feet.z, side: F.grooveSide))
                     XCTAssertLessThan(abs(pose.lean), S.maxLean + 0.13, "a lean, never a fall")
                 }
@@ -263,11 +265,15 @@ final class BaseballSwingTests: XCTestCase {
             for aim in aims {
                 for (load, progress) in moments {
                     let pose = S.pose(aim: aim, kind: kind, difficulty: .easy, load: load, progress: progress)
-                    XCTAssertGreaterThan(pose.tipPoint.y, F.boardTop + 0.3, "\(kind) at \(aim)")
-                    XCTAssertGreaterThan(pose.bowl.y - pose.bowlHalfHeight, F.plateRimTop + 0.03,
+                    // Clearances over the board at the people's size, over the plate at the zone's (the plate and
+                    // the bowl are both sized with the zone), and the foot in the figure's own units drawn at the
+                    // people's size: each exactly today's number at today's knobs.
+                    let k = SpoonBallProportions.figure
+                    XCTAssertGreaterThan(pose.tipPoint.y, F.boardTop + k * 0.3, "\(kind) at \(aim)")
+                    XCTAssertGreaterThan(pose.bowl.y - pose.bowlHalfHeight, F.plateRimTop + 0.03 * F.zoneUnit,
                                          "\(kind) at \(aim), \(load), \(String(describing: progress))")
-                    XCTAssertGreaterThan(pose.buttPoint.y, F.boardTop + 0.15, "the knob over the board")
-                    XCTAssertGreaterThan(pose.hands.y - pose.feet.y, footTop(kind) + 0.05, "above the foot (a crouch at the lowest)")
+                    XCTAssertGreaterThan(pose.buttPoint.y, F.boardTop + k * 0.15, "the knob over the board")
+                    XCTAssertGreaterThan(pose.hands.y - pose.feet.y, (footTop(kind) + 0.05) * k, "above the foot (a crouch at the lowest)")
                     XCTAssertLessThan(pose.hands.y - pose.feet.y, SpoonBallPieces.pieceHeight, "below the cap's top")
                 }
             }

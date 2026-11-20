@@ -22,15 +22,24 @@ class BaseballProportionsTests: XCTestCase {
     /// The scale tried: about where the knob is going.
     let small: Float = 0.4
 
+    /// Whatever the knobs stand at, these tests start from today's size with the zone as designed (the fitted
+    /// subclass fits it), so "today" always means the same thing.
+    override func setUp() {
+        super.setUp()
+        SpoonBallProportions.trying = 1
+        SpoonBallProportions.tryingZoneFit = 0
+    }
+
     override func tearDown() {
         SpoonBallProportions.trying = nil
+        SpoonBallProportions.tryingZoneFit = nil
         super.tearDown()
     }
 
-    /// Runs `body` with the people at `scale`.
+    /// Runs `body` with the people at `scale` (nil: today's size), then back to today's.
     func at(_ scale: Float?, _ body: () throws -> Void) rethrows {
-        SpoonBallProportions.trying = scale
-        defer { SpoonBallProportions.trying = nil }
+        SpoonBallProportions.trying = scale ?? 1
+        defer { SpoonBallProportions.trying = 1 }
         try body()
     }
 
@@ -87,6 +96,13 @@ class BaseballProportionsTests: XCTestCase {
             XCTAssertEqual(SpoonBallPitchPath.cock, SIMD3(4.4, 6.6, -20))
             XCTAssertEqual(SpoonBallPitchPath.catcherReach, 6.2)
             XCTAssertEqual(S.bowlCentre, 7.8)
+            XCTAssertEqual(S.spoonUnit, 1)
+            XCTAssertEqual(S.knobRadius, 0.24)
+            XCTAssertEqual(S.bowlHalf, SIMD3(1.3, 0.9, 0.3))
+            XCTAssertEqual(S.handsLow, S.lineFloor)
+            XCTAssertEqual(S.footClear, 1.05)
+            XCTAssertEqual(S.scoopFrom, 2.8)
+            XCTAssertEqual(Fig.reachFull, 3)
             XCTAssertEqual(S.handsHigh, 5)
             XCTAssertEqual(S.followCeiling, 12)
             XCTAssertEqual(Fig.pitcherStep, 1.7)
@@ -232,7 +248,7 @@ class BaseballProportionsTests: XCTestCase {
             // The release point in zone units stays on the same side of the zone, beside the pitcher. Its height
             // in zone units does move (about 0.53 to 1.07 at 0.4): the mound's top is a rules surface and doesn't
             // scale, so the shrunk pitcher's hand is higher above the shrunk zone. Only the side is held.
-            SpoonBallProportions.trying = nil
+            SpoonBallProportions.trying = 1
             let release = B.releasePoint
             SpoonBallProportions.trying = small
             XCTAssertEqual(B.releasePoint.x, release.x, accuracy: 1e-5)
@@ -473,7 +489,6 @@ final class BaseballFittedZoneTests: BaseballProportionsTests {
     }
 
     override func tearDown() {
-        SpoonBallProportions.tryingZoneFit = nil
         super.tearDown()
     }
 
