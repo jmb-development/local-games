@@ -47,7 +47,9 @@ extension Baseball {
 
     /// The ball on its way to a fielding chance's glove spot, `time` seconds after the play began: an arc for a
     /// ball in the air (landing in the glove, about 1.2 up, at `chance.time`), a roll that slows for a grounder.
+    /// With real flight (`chance.flight`), the ball flies its own flight (`flightToGlove`).
     public static func ballToGlove(_ chance: FieldChance, at time: Double) -> (position: Vec2, height: Double) {
+        if let launch = chance.flight { return flightToGlove(chance, ballFlight(launch), at: time) }
         let u = Easing.clamp01(time / max(chance.time, 0.01))
         if chance.hang > 0 {
             let peak = gravity * chance.hang * chance.hang / 8
@@ -78,8 +80,10 @@ extension Baseball {
     /// is still on its way: a ball in the air juggles in the glove; a grounder stays at the glove on the table,
     /// where it arrived (no hop up into the air).
     public static func waitingAtGlove(_ chance: FieldChance, after: Double) -> Double {
-        guard chance.hang > 0 else { return grounderHeight(1) }
-        return gloveHeight + 0.2 * abs(sin(max(0, after) * 9))
+        // Real flight: held at the height the glove met it (where the flight was at the moment), so nothing jumps.
+        let met = chance.flight.map { ballFlight($0).height(at: chance.time) }
+        guard chance.hang > 0 else { return met ?? grounderHeight(1) }
+        return (met ?? gloveHeight) + 0.2 * abs(sin(max(0, after) * 9))
     }
 
     /// Height of a fielder's glove (field units) where a fielding chance meets the ball.
@@ -93,6 +97,7 @@ extension Baseball {
         if let plan = throwTimeline(hit), let chance = hit.chance, let choice = hit.choice {
             return thrownBall(plan, chance: chance, choice: choice, at: time)
         }
+        if let launch = hit.flightLaunch { return flightInPlay(hit, ballFlight(launch), at: time) }
         let dir = polar(1, hit.spray)
         let field = Vec2(hit.fieldX, hit.fieldY)
         let caught = !hit.kind.isHit && hit.hang > 0
@@ -165,6 +170,10 @@ extension Baseball {
     /// the preview's line (`ballPreview`, without the host's small random spread), so contact never freezes.
     public static func previewFlight(_ ball: BattedBall, at time: Double) -> (position: Vec2, height: Double) {
         let t = max(0, time)
+        if ball.real {
+            let q = ballFlight(BallLaunch(speed: ball.speed, launch: ball.launch, spray: ball.spray)).position(at: t)
+            return (Vec2(q.x, q.y), q.z)
+        }
         let a = ball.launch * .pi / 180
         let along = ball.speed * cos(a) * t
         let height = max(0, 1 + ball.speed * sin(a) * t - gravity * t * t / 2)

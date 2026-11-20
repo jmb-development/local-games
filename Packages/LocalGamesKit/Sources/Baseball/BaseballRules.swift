@@ -242,6 +242,8 @@ extension Baseball {
         public var launch: Double
         public var spray: Double
         public var isFoul: Bool
+        /// Flown by real flight (`flightPreview`, `BallFlight`): drawn along its flight, fielded by `flightPlay`.
+        public var real = false
     }
 
     /// Fastest exit speed (field units per second) and gravity (units per second squared).
@@ -319,7 +321,8 @@ extension Baseball {
     /// a hit and the fielder dives for it (a short window). `by`: the player who runs this fielder and takes the
     /// catch (`State.fieldBy`; nil: steering is off, and anyone on the fielding side may tap). `layout`: the
     /// play-clock moment the steered fielder laid out for it (`Baseball.laysOut`; set by the host with the try, nil
-    /// otherwise and always with steering off), so every phone draws the dive and its get-up.
+    /// otherwise and always with steering off), so every phone draws the dive and its get-up. `flight`: the ball's
+    /// launch when real flight is on (`BallFlight`): every phone draws the ball along that flight to the glove.
     public struct FieldChance: Codable, Sendable, Hashable {
         public var fielder: Int
         public var x: Double
@@ -335,14 +338,16 @@ extension Baseball {
         /// and the host, every phone and the bots read the same ones. Nil only in a chance from before the field
         /// existed, which was Easy.
         public var difficulty: SpoonBallDifficulty?
+        public var flight: BallLaunch?
         enum CodingKeys: String, CodingKey {
             case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
-            case difficulty = "df"
+            case difficulty = "df", flight = "bl"
         }
 
         public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,
-                    by: PlayerID? = nil) {
+                    by: PlayerID? = nil, flight: BallLaunch? = nil) {
             self.by = by
+            self.flight = flight
             self.fielder = fielder
             self.x = Baseball.round(x, 1)
             self.y = Baseball.round(y, 1)
@@ -396,10 +401,13 @@ extension Baseball {
         /// drawn landing off the bag, so everyone sees why the runner went on. nil (left out of the message) for
         /// every other throw, and always without the meter.
         public var wide: Bool? = nil
+        /// Decided and drawn by real flight (`BallFlight` of `speed`, `launch` and `spray`); nil: the rules table.
+        public var realFlight: Bool? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
             case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd"
+            case realFlight = "rf"
         }
 
         /// Outs made on the play.
@@ -417,13 +425,17 @@ extension Baseball {
             if let plan = Baseball.throwTimeline(self) {
                 return max(plan.end, plan.start + Baseball.throwRunMinimum) + Baseball.throwSettle
             }
+            // A real flight's ball can take longer to run down (off the wall, into a corner): the play lasts until
+            // the fielder has it.
+            let real = realFlight == true
             switch kind {
             case .homeRun: return min(hang + 2.2, 5)
-            case .flyOut, .lineOut, .popOut: return min(max(hang, fieldTime) + 1.1, 4.5)
+            case .flyOut, .lineOut, .popOut:
+                return min(max(hang, fieldTime) + 1.1, real ? max(4.5, fieldTime + 1.1) : 4.5)
             case .groundOut, .doublePlay, .forceOut, .fieldersChoice: return min(fieldTime + 1.4, 4.5)
             case .single, .double, .triple:
                 let bases = kind == .single ? 1.0 : kind == .double ? 2 : 3
-                return min(max(fieldTime + 0.9, 1.3 + bases * 0.9), 5)
+                return min(max(fieldTime + 0.9, 1.3 + bases * 0.9), real ? max(5, fieldTime + 0.9) : 5)
             }
         }
     }

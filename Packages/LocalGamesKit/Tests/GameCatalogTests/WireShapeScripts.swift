@@ -6,7 +6,9 @@ import RealtimeKit
 /// Messages a run of computer players doesn't send, played out by hand so the recorded shape has them too.
 enum WireShapeScripts {
     /// By game id: the views and actions of the scripted plays, each with its root ("public", "action").
-    static let plays: [String: () throws -> [(Data, String)]] = ["baseball": spoonBallLayOut]
+    static let plays: [String: () throws -> [(Data, String)]] = [
+        "baseball": { try spoonBallLayOut() + spoonBallThrowPick() },
+    ]
 
     /// Spoon Ball's lay-out (`FieldChance.layout`): a player runs the fielder just short of the ball and dives for
     /// it, which computer players hardly ever end up doing. A made dive with a throw to pick (`fc.lo` while it is
@@ -65,5 +67,52 @@ enum WireShapeScripts {
             out.append((try GameCoding.encoder.encode(B.publicView(state)), "public"))
         }
         return out
+    }
+
+    /// Spoon Ball's throw pick (`action.throwTo`, then the settled play's `h.tc`, `h.tt` and `h.ta`): a ball fielded
+    /// with runners on, caught on time, and a base picked as the window opens. Computer players pick a throw only
+    /// now and then (a fielded ball with a throw to pick, then their own sense), so a run can end without one.
+    /// Played with real flight on whatever the build's gate says, and the view waiting on the chance sent too, so
+    /// real flight's fields (`fc.bl`, `h.ch.bl`, `h.rf`) are in the recorded shape either way.
+    static func spoonBallThrowPick() throws -> [(Data, String)] {
+        typealias B = Baseball
+        let players = [PlayerInfo].sample(4)
+        for seed in 1...4000 as ClosedRange<UInt64> {
+            var rng = GameRNG(seed: seed &* 17 &+ 5)
+            var state = B.initialState(players: players, seed: seed, chase: true, flight: true)
+            state.bases = Int.random(in: 1...7, using: &rng)
+            func send(_ action: B.Action, _ player: PlayerID) throws {
+                _ = try B.reduce(&state, .action(action, from: player))
+            }
+            func tick(to time: Double) throws {
+                while B.phaseElapsed(state) < time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+            }
+            guard let pitcher = state.pitcher, let batter = state.batter else { continue }
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), pitcher)
+            guard let pitch = state.pitch else { continue }
+            let early = Double.random(in: -0.12...0.12, using: &rng)
+            try tick(to: pitch.plateTime + max(early, 0) + 0.02)
+            try send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime + early,
+                                    height: pitch.y + Double.random(in: -0.4...0.4, using: &rng),
+                                    power: Double.random(in: 0.2...1, using: &rng))), batter)
+            guard let chance = state.chance, let by = chance.by else { continue }
+            let waiting = try GameCoding.encoder.encode(B.publicView(state))
+            try tick(to: chance.time)
+            try send(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)), by)
+            guard let choice = state.throwChoice, let base = choice.targets.last else { continue }
+            let pick = B.ThrowAttempt(pitch: state.pitchNumber, base: base, time: choice.opens + 0.25)
+            try tick(to: pick.time + 0.02)
+            try send(.throwTo(pick), by)
+            var steps = 0
+            while state.hit == nil, steps < 900 {
+                _ = try B.reduce(&state, .tick(elapsed: B.dt))
+                steps += 1
+            }
+            guard state.hit?.throwTo != nil else { continue }
+            return [(waiting, "public"), (try GameCoding.encoder.encode(B.Action.throwTo(pick)), "action"),
+                    (try GameCoding.encoder.encode(B.publicView(state)), "public")]
+        }
+        return []
     }
 }

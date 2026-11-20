@@ -368,7 +368,8 @@ public enum SpoonBallFraming {
     ///
     /// On the batter's own phone the ball leaves the spoon before the host's play arrives: the camera follows my
     /// contact's preview line, fielded as the host would field it (`Play(predicting:)`), so it moves out once and
-    /// carries on when the play arrives (a foul holds the batting shot). Timed on the drawn play
+    /// carries on when the play arrives (a foul holds the batting shot, as, with real flight, does a contact whose
+    /// play the host's spread could change, until the play arrives). Timed on the drawn play
     /// (`BaseballClient.motionTime`), and every move away from a catch on `catchPullTime`: held at the glove until
     /// the catch's window has closed and its call is in, so while a late call holds the ball at the glove the
     /// camera holds on the catch too, then running forward only, so it never goes back in. (A tag-up's pull out to
@@ -379,7 +380,9 @@ public enum SpoonBallFraming {
         guard let view = client.view, !view.finished else { return CameraAim(kind) }
         // My own contact, before the host's play arrives (`myPreview` is there only after my swing met the ball).
         let preview = view.phase == .pitch ? client.myPreview : nil
-        if let preview, preview.isFoul { kind = .plateSide }
+        // A foul holds the batting shot, and so, with real flight, does a contact the host's spread could still make
+        // another play of (`BaseballClient.myGuess` is nil: `Baseball.flightPlayHolds`).
+        if let preview, preview.isFoul || (preview.real && client.myGuess == nil) { kind = .plateSide }
         guard !still else { return CameraAim(kind) }
         let play: Play
         var share = 1.0
@@ -449,8 +452,9 @@ public enum SpoonBallFraming {
 
         /// My own hit, `time` seconds after the swing with `bases` occupied, before the host's play arrives: my
         /// guess at the play (`BaseballClient.myGuess`: the preview line, the middle of what the host decides
-        /// without its small spread, fielded as the host fields it, worked out once at the swing), framed just
-        /// as the play itself will be, so when it arrives the camera carries on rather than turning round.
+        /// without its small spread, fielded as the host fields it, worked out once at the swing; with real flight,
+        /// `flightPlay` of the preview), framed just as the play itself will be, so when it arrives the camera
+        /// carries on rather than turning round.
         init(predicting guess: BaseballClient.Guess, bases: Int, at time: Double) {
             self.hit = guess.hit
             self.chance = guess.chance
@@ -669,7 +673,7 @@ public enum SpoonBallFraming {
         var framer = Framer(focus: focus, elevation: chased ? followElevation : infieldFollowElevation)
         if chased { framer.targets = Framer.Extent(tagUpTargetBox, tangent: framer.tangent) }
         subject.add(to: &framer)
-        framer.addGloveRing(chance.point)
+        framer.addGloveRing(chance.point, radius: gloveRingRadius + (chance.flight != nil ? flightGloveRoom : 0))
         for base in 1...3 where bases & 1 << (base - 1) != 0 {
             framer.addRing(Baseball.basePosition(base), radius: baseMargin)
             framer.addFigure(Baseball.basePosition(base))
@@ -797,7 +801,7 @@ public enum SpoonBallFraming {
             if t <= chance.time {
                 let path = Baseball.ballToGlove(chance, at: t)
                 position = path.position
-                height = chance.hang > 0 ? path.height : 0
+                height = Baseball.flightAirHeight(chance: chance, hit: nil, at: t) ?? (chance.hang > 0 ? path.height : 0)
             } else {
                 position = chance.point
                 height = Baseball.gloveHeight
@@ -805,12 +809,12 @@ public enum SpoonBallFraming {
         } else if let hit {
             let path = Baseball.ballInPlay(hit, at: t)
             position = path.position
-            height = hit.hang > 0 && t <= hit.hang ? path.height : 0
+            height = Baseball.flightAirHeight(chance: nil, hit: hit, at: t) ?? (hit.hang > 0 && t <= hit.hang ? path.height : 0)
         } else {
             position = Vec2(0, 0)
             height = 1
         }
-        return (position, Float(max(height, 0)) * flightHeightScale + ballRadius + ballMargin)
+        return (position, drawnHeight(height) + ballRadius + ballMargin)
     }
 
     /// A piece at field point `p`: its foot and its head, with a little room.
@@ -869,6 +873,10 @@ public enum SpoonBallFraming {
     /// focus leans toward those bases): clear of the bottom-left column on its left and of the catch disc on its
     /// right (SE x 213 to 534; on the wide phone x 306 to 627), and below the app chrome and the scoreboard.
     public static let gloveBox = Framer.Box(left: 0.36, right: 0.6, top: 0.7, bottom: 0.62)
+    /// Extra room (field units) kept round the glove ring in `gloveBox` on a real flight's play: its ground balls
+    /// are fielded all round the infield, so the ring can sit at the box's edge with the camera still settling
+    /// onto it as the ball gets there.
+    public static let flightGloveRoom: Float = 1.2
     /// The moving camera never comes nearer than this to anything it frames (depth along its view).
     public static let followClosest: Float = 12
 
@@ -962,9 +970,9 @@ public enum SpoonBallFraming {
             near = min(near, pz)
         }
 
-        /// The glove ring at `p`, inside `gloveBox`.
-        mutating func addGloveRing(_ p: Vec2) {
-            let c = world(p, height: 0), r = gloveRingRadius
+        /// The glove ring at `p` (with `radius` of room), inside `gloveBox`.
+        mutating func addGloveRing(_ p: Vec2, radius r: Float = gloveRingRadius) {
+            let c = world(p, height: 0)
             addToGlove(c + [r, 0, 0])
             addToGlove(c - [r, 0, 0])
             addToGlove(c + [0, 0, r])
@@ -1071,8 +1079,18 @@ public enum SpoonBallFraming {
     /// The middle of the mound's top in the world: what the pitcher's hand spots scale about.
     public static var moundCentre: SIMD3<Float> { world(Baseball.fielderHomes[0], height: moundTop) }
     /// Balls in play are drawn this much lower than the field maths says, so even a towering fly stays on screen
-    /// (its shadow on the cloth shows where it is).
+    /// (its shadow on the cloth shows where it is). Read only by `drawnHeight`.
     public static let flightHeightScale: Float = 0.75
+
+    /// How high above the ground a ball in play is drawn (the bottom of the tomato, world units) when the field
+    /// maths has it `simulated` high (flight heights: `BallFlight`, the rules table's arcs, the glove's height).
+    /// Every simulated-to-drawn ball height goes through here, and nothing else scales one, so the art can reshape
+    /// it (say, keeping a ball at glove height in a small figure's mitt while high flies keep their height) by
+    /// changing this body alone. It must keep rising with `simulated`: real flight's wall top (`Baseball.wallTop`)
+    /// is where it reaches the drawn wall's top.
+    public static func drawnHeight(_ simulated: Double) -> Float {
+        Float(max(simulated, 0)) * flightHeightScale
+    }
 
     // MARK: The set
 
