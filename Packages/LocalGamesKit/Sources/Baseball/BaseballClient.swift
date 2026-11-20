@@ -723,7 +723,8 @@ public final class BaseballClient {
         let forward = simd_normalize(shot.look - shot.eye)
         let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
         let up = simd_cross(right, forward)
-        let t = tan(shot.fieldOfView / 2 * .pi / 180)
+        // Widened on an iPad's squarer screen like the drawn camera (`SpoonBallNarrowScreen`): the spot under the thumb.
+        let t = tan(shot.fieldOfView / 2 * .pi / 180) * SpoonBallNarrowScreen.tangentScale(width: size.x, height: size.y)
         let u = point.x / size.x * 2 - 1
         let v = 1 - point.y / size.y * 2
         let ray = forward + right * (u * t * size.x / size.y) + up * (v * t)

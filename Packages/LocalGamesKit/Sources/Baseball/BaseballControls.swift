@@ -111,10 +111,12 @@ struct BattingControls: View {
             .padding(.leading, SpoonBallLayout.sideMargin)
             .padding(.bottom, SpoonBallLayout.padBottom)
             .animation(AppTheme.Motion.state, value: client.showsAimHint)
+            .spoonBallThumbReach(.bottomLeading)
         }
         .overlay(alignment: .bottomTrailing) {
             SwingDisc(client: client, clock: clock, tint: tint, swings: swings)
                 .padding(SpoonBallLayout.discMargin)
+                .spoonBallThumbReach(.bottomTrailing)
         }
         .defersSystemGestures(on: .bottom)
         // The load ended without the thumb's release reaching us (the pitch went by, a cancelled touch): the next
@@ -418,6 +420,7 @@ struct FieldingControls: View {
             .accessibilityAction { onCatch() }
             ActionDisc(title: "Catch", symbol: "hand.raised.fill", tint: tint, isLive: client.canField, taps: taps)
                 .padding(AppTheme.Spacing.m)
+                .spoonBallThumbReach(.bottomTrailing)
         }
         .defersSystemGestures(on: .bottom)
     }
@@ -485,6 +488,7 @@ struct ChaseControls: View {
                            tint: tint, isLive: true, taps: band ? 1 : 0)
             }
             .padding(AppTheme.Spacing.m)
+            .spoonBallThumbReach(.bottomTrailing)
         }
         .defersSystemGestures(on: .bottom)
         .onDisappear {
@@ -582,6 +586,7 @@ struct PitchingControls: View {
         .padding(.horizontal, AppTheme.Spacing.s)
         .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .thumbReach() // iPad: chips and board in from the sides and up, under the thumbs
         .defersSystemGestures(on: .bottom)
         .sensoryFeedback(.selection, trigger: client.pitchKind)
     }
