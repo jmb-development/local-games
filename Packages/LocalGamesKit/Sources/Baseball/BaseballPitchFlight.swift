@@ -26,8 +26,13 @@ import RealtimeKit
 ///   side.
 extension Baseball {
     /// Where the pitcher lets go (world units): beside the pitcher on the first-base side at shoulder height, two
-    /// units in front of the mound's middle, on the release plane (`SpoonBallFraming.releaseZ`).
-    public static let releaseWorld = SIMD3<Double>(3.3, 6.2, Double(SpoonBallFraming.releaseZ))
+    /// units in front of the mound's middle, on the release plane (`SpoonBallFraming.releaseZ`). Sized to the
+    /// pitcher (`SpoonBallProportions`): written at today's size, scaled about the middle of the mound's top.
+    public static var releaseWorld: SIMD3<Double> {
+        let m = SpoonBallFraming.moundCentre
+        return SpoonBallProportions.about(SIMD3<Double>(Double(m.x), Double(m.y), Double(m.z)),
+                                          SIMD3<Double>(3.3, 6.2, Double(-17 as Float)))
+    }
 
     /// The world point where `pitch` crosses the zone plane: its record's `x`, `y` (zone units) at z = 0.
     public static func plateCrossing(_ pitch: PitchRecord) -> SIMD3<Double> {
@@ -40,7 +45,8 @@ extension Baseball {
         /// The pull down on a pitch (world units per second squared): two thirds of a batted ball's
         /// (`Baseball.gravity`). Pitches here are slow (a second or more from the hand), so full gravity would loop
         /// them far over the zone like lobs; this keeps the arcs a real pitch's shape, and a Hanging Simmer's float
-        /// under the HUD's top row.
+        /// under the HUD's top row. Scaled with the people (`SpoonBallProportions`), as the zone is, so a pitch's
+        /// drop and break in zone units keep their shape whatever size the people are drawn.
         public static let gravity: Double = 16
 
         /// Where it crosses the zone plane (world), its velocity there, and the steady acceleration on it.
@@ -53,7 +59,8 @@ extension Baseball {
         public init(_ pitch: PitchRecord) {
             let t = pitch.flight
             plate = Baseball.plateCrossing(pitch)
-            acceleration = SIMD3(0, -Self.gravity, 0) + pitch.kind.spinAcceleration * pitch.breakScale
+            acceleration = (SIMD3(0, -Self.gravity, 0) + pitch.kind.spinAcceleration * pitch.breakScale)
+                * Double(SpoonBallProportions.figure)
             duration = t
             // From release + v0 t + a t^2 / 2 = plate, written from the plate end.
             plateVelocity = (plate - Baseball.releaseWorld + acceleration * (0.5 * t * t)) / t
@@ -128,13 +135,13 @@ public enum SpoonBallPitchPath {
 
     /// Where the hand draws the ball back to during the wind-up, and when (a fraction of `Baseball.windup`, as the
     /// pitcher piece rocks back): behind and above the resting `SpoonBallFraming.handSpot`, still beside the piece.
-    public static let cock = SIMD3<Float>(4.4, 6.6, -20.0)
+    public static var cock: SIMD3<Float> { SpoonBallProportions.about(F.moundCentre, [4.4, 6.6, -20.0]) }
     public static let cockAt = 0.7
 
     /// The pitch's drawn floor is reached smoothly over this much height either side of it (world units), so a
     /// pitch in the dirt skims onto the plate's well without a kink. A pitch crossing this much above the floor or
     /// more is drawn exactly where the rules say it crosses.
-    public static let floorBlend: Float = 0.3
+    public static var floorBlend: Float { SpoonBallProportions.person(0.3) }
 
     /// The ball `time` seconds after the pitch view arrived (the pitch clock), drawn at ball scale `ballScale`.
     public static func drawn(_ pitch: Baseball.PitchRecord, at time: Double,
@@ -209,7 +216,7 @@ public enum SpoonBallPitchPath {
     // MARK: Into the mitt
 
     /// How far either side of the plate's middle the crouching catcher's mitt reaches (world units, its middle).
-    public static let catcherReach: Float = 6.2
+    public static var catcherReach: Float { SpoonBallProportions.person(6.2) }
 
     /// Where the pitch is heading as it crosses: the plate crossing (before any floor), its velocity there, the
     /// seconds it takes on at that speed to reach the mitt's depth, and the side-to-side spot it reaches there.
@@ -224,7 +231,7 @@ public enum SpoonBallPitchPath {
 
     /// The mitt's pocket depth and height (the ball sits a little in front of and above the mitt's middle, as at
     /// the end of `SpoonBallFraming.pastPlate`).
-    static var pocketBase: SIMD3<Float> { F.mittCatch(0) + SIMD3<Float>(0, 0.2, -0.3) }
+    static var pocketBase: SIMD3<Float> { F.mittCatch(0) + SpoonBallProportions.person(SIMD3<Float>(0, 0.2, -0.3)) }
 
     /// Where the catcher's mitt goes for `pitch`: at the mitt's usual height and depth, across to where the pitch
     /// is heading (so the ball keeps its line into the glove), as far as `catcherReach`.
