@@ -114,6 +114,9 @@ final class SpoonBallScene {
         /// Whether it stands in a team ring (`SpoonBallLook.teamRing`): the fielders but the pitcher and the
         /// catcher, and the runners.
         var ringed = false
+        /// The node between the root and the body that a lay-out tips (`layOut`), so the ring, the contact shadow
+        /// and the mark token stay flat on the table, and a figure that replaces the body dives the same way.
+        var tilt: Entity?
     }
     private var fielders: [Piece] = []
     private var runners: [Piece] = []
@@ -415,8 +418,19 @@ final class SpoonBallScene {
             token = t
         }
         let body = e.findEntity(named: "body") ?? e
+        // The lay-out's tilt node: the body hangs from it, pivoting at the piece's feet.
+        var tilt: Entity?
+        if body !== e, body.parent === e {
+            let node = Entity()
+            node.name = "layoutTilt"
+            body.removeFromParent()
+            node.addChild(body)
+            e.addChild(node)
+            tilt = node
+        }
         return Piece(entity: e, body: body, look: look(team: team, mark: mark),
-                     height: SpoonBallPieces.height(kind), token: token, bodyScale: body.scale, ringed: ringed)
+                     height: SpoonBallPieces.height(kind), token: token, bodyScale: body.scale, ringed: ringed,
+                     tilt: tilt)
     }
 
     /// Rebuilds `piece` if its team or mark changed, keeping where it stands and whether it shows.
@@ -756,8 +770,13 @@ final class SpoonBallScene {
             let running = delta > 0 && Double(moved) / delta > 2
             var bob: Float = running ? abs(sin(Float(time) * 15)) * 0.5 : 0
             var lean: Float = running ? 0.14 : i == 1 ? 0.1 : 0
-            if let pose = client.layoutPose(i, hit: hit, chance: chance, now: now) {
-                // Laid out for it: the whole piece tilts toward the ball (the slide is in `p`).
+            let pose = client.layoutPose(i, hit: hit, chance: chance, now: now)
+            if pose == nil, let tilt = piece.tilt, abs(tilt.orientation.angle) > 1e-6 {
+                // Up again: the tilt node back upright.
+                tilt.orientation = simd_quatf(angle: 0, axis: [0, 1, 0])
+            }
+            if let pose {
+                // Laid out for it: the body tips toward the ball on its tilt node (the slide is in `p`).
                 Self.layOut(piece, pose: pose, at: p)
                 lean = 0
                 bob = 0
@@ -1457,10 +1476,11 @@ final class SpoonBallScene {
     /// How far a piece that laid out leans over at full length (radians from upright).
     static let layoutTilt: Float = 1.2
 
-    /// The lay-out pose (`Baseball.layoutPose`), kept to the piece's root entity alone so any figure that replaces
-    /// the shaker pieces dives the same way: facing the way it dived, tipped forward about its feet by `down` of
-    /// `layoutTilt` (never so far that its top reaches the outfield wall). The slide along the ground is in the
-    /// piece's position (`Baseball.layoutSlide`, inside the wall like every fielder's).
+    /// The lay-out pose (`Baseball.layoutPose`): the piece turned the way it dived, and its tilt node alone
+    /// (`Piece.tilt`, between the root and the body) tipped forward about its feet by `down` of `layoutTilt`
+    /// (never so far that its top reaches the outfield wall), so the team ring, the contact shadow and the mark
+    /// token stay flat on the table and any figure that replaces the shaker body dives the same way. The slide
+    /// along the ground is in the piece's position (`Baseball.layoutSlide`, inside the wall like every fielder's).
     private static func layOut(_ piece: Piece, pose: (down: Double, toward: Vec2), at p: Vec2) {
         var tilt = layoutTilt * Float(pose.down)
         // Room ahead to the wall's inner face along the dive.
@@ -1470,7 +1490,7 @@ final class SpoonBallScene {
         let fits = Float(max(0, room - 0.3)) / max(piece.height, 0.1)
         if fits < 1 { tilt = min(tilt, asin(fits)) }
         face(piece.entity, along: pose.toward)
-        piece.entity.orientation = piece.entity.orientation * simd_quatf(angle: -tilt, axis: [0, 0, 1])
+        piece.tilt?.orientation = simd_quatf(angle: -tilt, axis: [0, 0, 1])
     }
 
     static func face(_ entity: Entity, along d: Vec2) {
