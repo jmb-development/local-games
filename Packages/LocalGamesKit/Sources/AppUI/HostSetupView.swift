@@ -4,13 +4,18 @@ import GameCore
 
 /// Name the game (defaults to "<name>'s game"), optionally pick which one, then start hosting. On a FaceTime
 /// call the main button plays over FaceTime instead, and "Host for phones nearby" sits under it. A short
-/// "how friends join" card says what to tell the others.
+/// "how friends join" card says what to tell the others. The first time on this phone, hosting nearby shows
+/// `LocalNetworkPrimerView` first, because advertising is what makes iOS ask about the Local Network.
 struct HostSetupView: View {
     let model: AppModel
     let gameID: String?
     @State private var sessionName = ""
     @State private var chosenGameID: String?
     @State private var didLoad = false
+    @State private var showingPrimer = false
+    /// Continue was tapped on the primer: host once the sheet has finished closing (a full-screen cover presented
+    /// mid-dismissal can fail to appear).
+    @State private var hostAfterPrimer = false
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -115,6 +120,17 @@ struct HostSetupView: View {
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: chosenGameID)
+        .sheet(isPresented: $showingPrimer, onDismiss: {
+            guard hostAfterPrimer else { return }
+            hostAfterPrimer = false
+            startHosting()
+        }) {
+            LocalNetworkPrimerView(continueTitle: "Start hosting") {
+                hostAfterPrimer = true
+                showingPrimer = false
+            }
+            .presentationDetents([.large])
+        }
         .onAppear {
             guard !didLoad else { return }
             didLoad = true
@@ -131,10 +147,18 @@ struct HostSetupView: View {
 
     private func hostButton(_ title: String) -> some View {
         Button {
-            model.host(sessionName: sessionName, gameID: chosenGameID)
+            if LocalNetworkPrimer.isNeeded() {
+                showingPrimer = true
+            } else {
+                startHosting()
+            }
         } label: {
             Label(title, systemImage: "antenna.radiowaves.left.and.right")
         }
+    }
+
+    private func startHosting() {
+        model.host(sessionName: sessionName, gameID: chosenGameID)
     }
 }
 #endif

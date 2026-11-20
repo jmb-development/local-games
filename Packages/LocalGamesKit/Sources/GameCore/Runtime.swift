@@ -22,6 +22,9 @@ public protocol HostGameRuntime: AnyObject {
     func stateData() throws -> Data
     /// Effects the game wants run immediately after creation (see `GameDefinition.initialEffects`).
     func initialEffects() -> [GameEffect]
+    /// The result the game would reach if `players` left now, one after another, or nil if it would go on. Works
+    /// on a copy; the match itself is untouched. (What "Keep playing without them" would do, said before it.)
+    func resultIfPlayersLeave(_ players: [PlayerID]) -> GameResult?
 }
 
 /// Client-side game instance.
@@ -36,6 +39,17 @@ public protocol ClientGameRuntime: AnyObject {
     func actionRejected(_ message: String)
     /// Called by the UI/session to send an already-encoded action.
     var sendAction: (Data) -> Void { get set }
+    /// The match's clocks stopped: a real-time match waits for a dropped phone, or the host's app left the
+    /// foreground. The host sends no ticks and takes no input until `matchResumed()`.
+    func matchPaused()
+    /// The match's clocks run again. How long the pause lasted is measured here, on this phone's game clock
+    /// (`GameViewContext.timeline`), never on the session's: the two count sleep differently.
+    func matchResumed()
+}
+
+public extension ClientGameRuntime {
+    func matchPaused() {}
+    func matchResumed() {}
 }
 
 public final class HostRuntime<G: GameDefinition>: HostGameRuntime {
@@ -74,6 +88,15 @@ public final class HostRuntime<G: GameDefinition>: HostGameRuntime {
     public var result: GameResult? { G.result(state) }
     public func stateData() throws -> Data { try GameCoding.encode(state) }
     public func initialEffects() -> [GameEffect] { G.initialEffects(state) }
+
+    public func resultIfPlayersLeave(_ players: [PlayerID]) -> GameResult? {
+        var copy = state
+        for p in players {
+            _ = try? G.reduce(&copy, .playerLeft(p))
+            if let result = G.result(copy) { return result }
+        }
+        return nil
+    }
 }
 
 /// The client runtime *is* the observable context handed to the game's SwiftUI view. Views read `publicView`,
@@ -92,6 +115,17 @@ public final class GameViewContext<G: GameDefinition>: ClientGameRuntime {
     public var lastError: String?
     /// Incremented every time a view arrives; useful for driving animations.
     public private(set) var updateCount: Int = 0
+    /// True while the match's clocks are stopped (`matchPaused()`). Controls ignore touches meanwhile.
+    public private(set) var isPaused = false
+    /// How long the last pause lasted on this phone's game clock, in seconds.
+    public private(set) var lastPauseSpan: TimeInterval = 0
+    /// Incremented each time play resumes.
+    public private(set) var resumeCount = 0
+    /// This phone's game time for the match: it stands still while paused and never counts paused time. A game
+    /// that stamps local times reads its clock through it (`SystemClock(timeline:)` in RealtimeKit).
+    @ObservationIgnored public let timeline = MatchTimeline()
+    /// All the time this match spent paused, in seconds.
+    public var pausedTotal: TimeInterval { timeline.pausedTotal }
 
     @ObservationIgnored public var sendAction: (Data) -> Void = { _ in }
 
@@ -124,6 +158,18 @@ public final class GameViewContext<G: GameDefinition>: ClientGameRuntime {
     }
 
     public func actionRejected(_ message: String) { lastError = message }
+
+    public func matchPaused() {
+        timeline.pause()   // first, so a touch ending in the same moment already sees the stopped clock
+        if !isPaused { isPaused = true }
+    }
+
+    public func matchResumed() {
+        guard isPaused else { return }
+        lastPauseSpan = timeline.resume()
+        isPaused = false
+        resumeCount += 1
+    }
 
     /// Runs `autoActions` until it returns nothing (bounded at 32 rounds).
     public func runAutoActions() -> [G.Action] {

@@ -105,6 +105,8 @@ public final class LaggedTransport: Transport {
 
     public func reconnect(to peer: PeerID) { base.reconnect(to: peer) }
 
+    public func restartDiscovery() { base.restartDiscovery() }
+
     // MARK: Holding back
 
     /// What is held back, in send order.

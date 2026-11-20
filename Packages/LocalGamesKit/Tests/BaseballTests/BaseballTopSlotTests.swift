@@ -30,6 +30,8 @@ final class BaseballTopSlotTests: XCTestCase {
         XCTAssertEqual(Slot.occupant(toast: false, homeRun: false, turnStrip: false), .empty)
         XCTAssertTrue(Slot.holdsAgainstToasts(homeRun: true), "the game holds the slot while the banner is due")
         XCTAssertFalse(Slot.holdsAgainstToasts(homeRun: false))
+        XCTAssertFalse(Slot.holdsAgainstToasts(homeRun: true, paused: true),
+                       "paused, the banner stands still under the scrim: a toast (who dropped) shows meanwhile")
     }
 
     /// A toast in the slot is a full touch target (it dismisses on tap): at least 44 pt tall, centred on the slot,

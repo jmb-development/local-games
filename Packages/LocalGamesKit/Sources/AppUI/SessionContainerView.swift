@@ -8,12 +8,19 @@ import Networking
 struct SessionContainerView: View {
     let model: AppModel
     let active: ActiveSession
+    @Environment(\.scenePhase) private var scenePhase
 
     private var session: any PlaySession { active.session }
 
     /// The host's name as players know it: the lobby's host first, else the name its phone advertised.
     private var hostName: String? {
         session.lobby.host?.name ?? active.client?.hostPeer?.displayName
+    }
+
+    /// What the game does while this phone is away: a real-time one waits, a turn-based one waits on my turn.
+    private var reconnectingMatch: ReconnectingCopy.Match {
+        guard session.phase.kind == .playing, let game = session.phase.game else { return .none }
+        return game.info.tickRate != nil ? .realtime : .turnBased
     }
 
     var body: some View {
@@ -30,7 +37,11 @@ struct SessionContainerView: View {
                 }
                 .overlay {
                     if let client = active.client, client.isReconnecting {
-                        ReconnectingOverlay(hostName: hostName, isOnSharePlay: model.isOnSharePlay) {
+                        ReconnectingOverlay(title: ReconnectingCopy.title(sessionName: session.lobby.sessionName,
+                                                                          hostName: hostName),
+                                            message: ReconnectingCopy.message(hostName: hostName,
+                                                                              isOnSharePlay: model.isOnSharePlay,
+                                                                              match: reconnectingMatch)) {
                             model.leaveSession()
                         }
                         .transition(.opacity)
@@ -43,6 +54,20 @@ struct SessionContainerView: View {
             !old && new ? SensoryFeedback.start : nil
         }
         .onChange(of: session.lobby.players, initial: true) { _, players in model.remember(players) }
+        // iOS suspends a backgrounded app and the radio drops: the host stops the match's clocks and seat holds
+        // until it is back, then advertises again; a client stops counting the wait for a missing host.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                active.host?.enterBackground()
+                active.client?.enterBackground()
+            case .active:
+                active.host?.returnToForeground()
+                active.client?.returnToForeground()
+            default:
+                break
+            }
+        }
         .onChange(of: session.phase) { _, phase in
             if let runtime = phase.runtime { model.remember(runtime.players) }
         }
@@ -147,10 +172,12 @@ private struct JoiningView: View {
     }
 }
 
-/// The link to the host dropped; the session is finding it again. Covers the game so taps don't go nowhere.
+/// The link to the host dropped (this phone locked or was carried off, or the host's did); the session is finding
+/// it again for up to `ClientSession.reconnectGrace` (90 s). Covers the game so taps don't go nowhere. The words
+/// come from `ReconnectingCopy`.
 private struct ReconnectingOverlay: View {
-    let hostName: String?
-    let isOnSharePlay: Bool
+    let title: String
+    let message: String
     let onLeave: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -176,15 +203,17 @@ private struct ReconnectingOverlay: View {
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 64, height: 64)
                 .background(AppTheme.Surface.oat, in: .circle)
-            Text("Reconnecting to \(hostName ?? "the host")\u{2026}")
-                .font(.title3.weight(.bold))
+            Text(title)
+                .font(.title2.weight(.bold))
                 .fontDesign(.rounded)
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
-            Text(isOnSharePlay ? "Keep this app open and stay on the FaceTime call."
-                               : "Keep this app open and stay close to \(hostName ?? "the host").")
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(message)
                 .textRole(.secondary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Button("Leave", action: onLeave)
                 .buttonStyle(.capsuleSecondary)
         }

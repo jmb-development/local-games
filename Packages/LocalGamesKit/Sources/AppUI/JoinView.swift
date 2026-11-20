@@ -5,16 +5,30 @@ import Networking
 
 /// Browse for nearby hosts over MultipeerConnectivity, tap one to join, show progress, retry on failure.
 /// Once the host accepts, the transport is handed to a `ClientSession` (via `AppModel.join`) and the lobby opens.
+/// The first time on this phone, `LocalNetworkPrimerView` comes first: browsing is what makes iOS ask about the
+/// Local Network, so it starts only after Continue.
 struct JoinView: View {
     let model: AppModel
     @State private var browser: MultipeerTransport?
     @State private var flow = JoinFlow()
     @State private var handedOff = false
+    @State private var needsPrimer = LocalNetworkPrimer.isNeeded()
+    @State private var probe = LocalNetworkProbe()
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
+
+    /// On a FaceTime call, joining goes through SharePlay, not the Local Network: no denied screen then.
+    private var isInCall: Bool { sharePlay?.isInCall == true || model.isOnSharePlay }
 
     var body: some View {
         Group {
-            if let browser {
-                JoinBrowserContent(browser: browser, flow: flow,
+            if needsPrimer {
+                LocalNetworkPrimerView(continueTitle: "Find games") {
+                    needsPrimer = false
+                    startBrowsing()
+                }
+            } else if let browser {
+                JoinBrowserContent(browser: browser, flow: flow, isDenied: probe.isDenied,
                                    onJoin: join, onRetry: retry, onCancel: cancel)
             } else {
                 ProgressView()
@@ -23,10 +37,19 @@ struct JoinView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
+        .localNetworkDeniedScreen(probe: probe, isEnabled: !needsPrimer && !handedOff && !isInCall,
+                                  discoveryError: browser?.lastError) {
+            browser?.restartDiscovery()   // access works now: clear the old error and look again
+        }
         .navigationTitle("Join a game")
-        .onAppear(perform: startBrowsing)
+        .onAppear { if !needsPrimer { startBrowsing() } }
         .onDisappear(perform: stopBrowsing)
         .onChange(of: browser?.joinState) { _, state in handle(state) }
+        // Back from Settings (Local Network turned on) or from another app: iOS may have stopped browsing.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, !handedOff, !flow.isConnecting else { return }
+            browser?.restartDiscovery()
+        }
         .sensoryFeedback(.error, trigger: flow.failureMessage) { _, new in new != nil }
     }
 
@@ -37,9 +60,11 @@ struct JoinView: View {
         browser = transport
         flow = JoinFlow()
         handedOff = false
+        probe.start()
     }
 
     private func stopBrowsing() {
+        probe.stop()
         guard !handedOff else { return }
         browser?.stop()
         browser = nil
@@ -92,6 +117,8 @@ struct JoinView: View {
 private struct JoinBrowserContent: View {
     let browser: MultipeerTransport
     let flow: JoinFlow
+    /// iOS reports Local Network access as denied (`LocalNetworkProbe`).
+    let isDenied: Bool
     let onJoin: (DiscoveredHost) -> Void
     let onRetry: () -> Void
     let onCancel: () -> Void
@@ -102,15 +129,24 @@ private struct JoinBrowserContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// How long to look before suggesting the Local Network setting.
-    static let slowSearchDelay: Duration = .seconds(10)
+    static let slowSearchDelay: Duration = .seconds(LocalNetworkHelp.joinQuietDelay)
+
+    /// Which Local Network help to show. On a FaceTime call joining doesn't use the Local Network, so none.
+    private var help: LocalNetworkHelp {
+        guard !isInCall else { return .none }
+        return LocalNetworkHelp.card(isDenied: isDenied,
+                                     quietLongEnough: searchIsSlow && browser.discoveredHosts.isEmpty)
+    }
 
     var body: some View {
         let hosts = JoinFlow.sorted(browser.discoveredHosts)
         ScrollView {
             VStack(spacing: AppTheme.Spacing.m) {
                 if isInCall { faceTimeCard }
-                if let error = browser.lastError {
-                    InfoCard(systemImage: "exclamationmark.triangle.fill", tint: AppTheme.Accent.tomato, title: error)
+                // A discovery error (`browser.lastError`) reaches this only through the probe's verdict, which
+                // waits out the permission prompt.
+                if help == .denied {
+                    LocalNetworkDeniedCard()
                         .transition(.opacity)
                 }
                 if let message = flow.failureMessage {
@@ -120,7 +156,7 @@ private struct JoinBrowserContent: View {
                 if hosts.isEmpty {
                     searching
                     // On a FaceTime call the card above is the help; Local Network settings are beside the point.
-                    if searchIsSlow, !isInCall {
+                    if help == .quiet {
                         LocalNetworkHelpCard(title: "Can't see anyone?")
                             .transition(.opacity.combined(with: .offset(y: 12)))
                     }
@@ -141,6 +177,7 @@ private struct JoinBrowserContent: View {
             .padding(AppTheme.Spacing.gutter)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: hosts)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: searchIsSlow)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: help)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: flow.failureMessage)
         }

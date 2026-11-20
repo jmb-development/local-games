@@ -1,4 +1,5 @@
 import Foundation
+import GameCore
 
 /// Which channel a message travels on.
 public enum SendMode: String, Hashable, Codable, Sendable {
@@ -67,15 +68,25 @@ public protocol Transport: AnyObject {
     /// Client role: the link to `peer` dropped; try to connect to it again (browse and re-invite) until it
     /// comes back (`.peerConnected`) or the transport stops. Default: nothing (the caller waits for a link).
     func reconnect(to peer: PeerID)
+    /// The app is back from the background, where iOS may have stopped discovery: advertise (host) or browse
+    /// (client) again. Links that survived are kept. Default: nothing.
+    func restartDiscovery()
     /// Last discovery problem worth showing (e.g. Local Network access denied); `nil` when fine. Default: `nil`.
     var lastError: String? { get }
 }
+
+/// Times the sessions' longer waits: how long a dropped player's seat is held (`HostSession.reconnectGrace`) and
+/// how long a client looks for a lost host (`ClientSession.reconnectGrace`). The same clock bots think on:
+/// `LiveBotClock` in the app, `ManualBotClock` in tests to skip ahead a minute and a half without waiting.
+public typealias SessionClock = BotClock
 
 public extension Transport {
     /// Default: stops at once (in-memory delivery is synchronous, so nothing is waiting to flush).
     func stopAfterFlushing() { stop() }
     /// Default: does nothing; links come back by other means (e.g. `InMemoryNetwork.connect`).
     func reconnect(to peer: PeerID) {}
+    /// Default: does nothing (nothing to rediscover).
+    func restartDiscovery() {}
     /// Default: never reports a problem.
     var lastError: String? { nil }
 

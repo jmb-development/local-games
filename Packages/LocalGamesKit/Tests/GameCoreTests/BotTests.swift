@@ -563,3 +563,57 @@ final class BotArenaTests: XCTestCase {
         XCTAssertEqual(arena.now, PushRace.length, accuracy: 1e-6)
     }
 }
+
+/// The clock a match's bots think on stops with the match: `now` skips the pause, and work waits out only what
+/// was left of its delay.
+@MainActor
+final class PausableBotClockTests: XCTestCase {
+    func testNowSkipsThePauseAndWorkWaitsOutTheRestOfItsDelay() async {
+        let base = ManualBotClock()
+        let clock = PausableBotClock(base: base)
+        var ran: [String] = []
+        base.advance(to: 1)
+        _ = clock.schedule(after: 0.5) { ran.append("swing at 1.5") }
+        let cancelled = clock.schedule(after: 0.6) { ran.append("cancelled") }
+        base.advance(to: 1.2)
+        clock.pause()
+        XCTAssertTrue(clock.isPaused)
+        XCTAssertEqual(clock.now, 1.2, accuracy: 1e-12)
+        _ = clock.schedule(after: 0) { ran.append("scheduled while paused") }
+        clock.runOffMainActor({ 7 }) { value in ran.append("finished off-main \(value)") }
+        base.advance(by: 45)
+        XCTAssertEqual(clock.now, 1.2, accuracy: 1e-12, "stands still")
+        XCTAssertEqual(ran, [], "nothing runs while paused")
+        cancelled.cancel()
+
+        clock.resume()
+        XCTAssertEqual(clock.now, 1.2, accuracy: 1e-12, "carries on where it stopped")
+        XCTAssertEqual(clock.pausedSeconds, 45, accuracy: 1e-12)
+        base.advance(by: 0.01)
+        XCTAssertEqual(ran, ["scheduled while paused", "finished off-main 7"])
+        base.advance(by: 0.28)
+        XCTAssertEqual(ran.count, 2, "not before its game time")
+        base.advance(by: 0.02)
+        XCTAssertEqual(ran.last, "swing at 1.5", "0.3 s of game time after the pause, as before it")
+        XCTAssertEqual(clock.now, 1.51, accuracy: 1e-9)
+        base.advance(by: 10)
+        XCTAssertEqual(ran.count, 3, "the cancelled work never runs")
+    }
+
+    func testPauseAndResumeAreIdempotent() async {
+        let base = ManualBotClock()
+        let clock = PausableBotClock(base: base)
+        base.advance(to: 2)
+        clock.resume()
+        XCTAssertEqual(clock.now, 2)
+        clock.pause()
+        base.advance(by: 3)
+        clock.pause()
+        base.advance(by: 3)
+        clock.resume()
+        clock.resume()
+        XCTAssertEqual(clock.now, 2, accuracy: 1e-12)
+        base.advance(by: 1)
+        XCTAssertEqual(clock.now, 3, accuracy: 1e-12)
+    }
+}
