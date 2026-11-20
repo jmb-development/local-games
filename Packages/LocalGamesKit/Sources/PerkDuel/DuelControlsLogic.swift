@@ -47,8 +47,8 @@ public enum DuelStick {
         return min(max((touch.y - origin.y) / travel, -1), 1)
     }
 
-    /// A press needs a push this much steeper than it is wide (about 51 degrees or more above level), so running
-    /// on a slightly raised thumb never jumps.
+    /// A press needs a push this much steeper than it is wide (within about 51 degrees of straight up, so 39 degrees
+    /// or more above level), so running on a slightly raised thumb never jumps.
     public static let jumpSteepness = 0.8
 
     /// The vertical push the jump gesture reads: the real one once the jump is held, otherwise 0 unless the push
@@ -146,6 +146,179 @@ public struct DuelMoveTaps: Equatable, Sendable {
         let quick = now.isFinite && downAt.isFinite && now - downAt >= 0 && now - downAt < Self.tapTime
         // The touch that rolled never starts another double tap.
         tapLiftedAt = !rolled && quick && moved.isFinite && moved < Self.tapMove ? now : nil
+    }
+}
+
+/// Quick flicks of the left thumb, from touch-down to lift (spec 3.1). Pure state: the view feeds it every position
+/// of the move touch and reads the presses it reports, and the input loop asks whether the jump is held.
+///
+/// - An upward flick jumps at any angle up to `jumpTilt` from straight up: `jumpRise` points up within `window`. A
+///   kid running right flicks up without first steering the thumb to a steep push. The steep push
+///   (`DuelStick.jumpPush`) still jumps as well; both are one jump gesture and never press twice.
+/// - A flicked jump stays held (full height, Napkin Glide, Sponge Soles) for `jumpHoldMin`, then for as long as the
+///   thumb has not come back down `jumpRelease` points from the highest point it reached. Coming back down re-arms
+///   the flick, so flick, ease down, flick is a jump and the air jump.
+/// - A fast sideways flick dashes (a roll, `dash` gives the way): `dashDistance` points sideways within
+///   `dashWindow`, mostly level. Only from a settled thumb: it rested within `settleRadius` for `settleTime` before
+///   the flick began, so the slide that starts a run (touch down and go) never dashes. A flick that swings the
+///   stick back through the centre against the way it was leaning is a turn, not a dash.
+///
+/// A raised thumb that is held still, or drifts, never jumps: only a quick rise counts.
+public struct DuelMoveFlicks: Equatable, Sendable {
+    /// How far back (seconds) a flick is measured.
+    public static let window = 0.1
+    /// Points the thumb must rise within `window` to jump.
+    public static let jumpRise = 16.0
+    /// The most a jump flick may lean from straight up (radians, 60 degrees).
+    public static let jumpTilt = 60.0 * .pi / 180
+    /// A flicked jump is held at least this long (seconds). Longer than the rise takes to drop below
+    /// `Tuning.jumpCutSpeed` (0.18 s), so a flick is always a full-height jump.
+    public static let jumpHoldMin = 0.2
+    /// Points the thumb comes back down from the top of a flick to let go of the jump and re-arm the flick.
+    public static let jumpRelease = 8.0
+    /// Points sideways, within `dashWindow` of leaving its rest, for a dash.
+    public static let dashDistance = 26.0
+    public static let dashWindow = 0.12
+    /// The most a dash flick may rise or fall per point sideways (about 29 degrees).
+    public static let dashSlant = 0.55
+    /// The thumb must have rested this long (seconds) within `settleRadius` points before a dash flick.
+    public static let settleTime = 0.15, settleRadius = 6.0
+    /// A dash flick may start with the stick leaning against it by at most this share of `DuelStick.travel`.
+    public static let dashLean = 0.35
+
+    /// What one new thumb position pressed.
+    public struct Presses: Equatable, Sendable {
+        public var jump = false
+        /// -1 left, 1 right.
+        public var dash: Int?
+        public init(jump: Bool = false, dash: Int? = nil) {
+            self.jump = jump
+            self.dash = dash
+        }
+    }
+
+    struct Sample: Equatable, Sendable {
+        var t: Double
+        var p: Vec2
+    }
+
+    /// Recent positions, oldest first, for the jump flick.
+    var samples: [Sample]
+    /// Where the thumb rests, since when, and the stick's centre then.
+    var restPoint: Vec2
+    var restSince: Double
+    var restOrigin: Vec2
+    /// A move away from the rest spot under way: where it left from, when, whether the thumb had settled there,
+    /// the stick's lean then, and whether it already dashed.
+    var flight: Flight?
+
+    struct Flight: Equatable, Sendable {
+        var from: Vec2
+        var at: Double
+        var settled: Bool
+        var origin: Vec2
+        var dashed = false
+    }
+    /// The steep push is held (`DuelStick.jumpState`).
+    public private(set) var steepHeld = false
+    /// The last jump press (steep or flick): when, and whether it was a flick.
+    var pressedAt: Double?
+    var pressWasFlick = false
+    /// The highest point (smallest y) since the last press, and whether the thumb has come back down
+    /// `jumpRelease` from it since (which re-arms the flick and lets go of a flicked jump).
+    var top = 0.0
+    var rearmed = true
+
+    public init(downAt: Double, at point: Vec2) {
+        samples = [Sample(t: downAt, p: point)]
+        restPoint = point
+        restSince = downAt
+        restOrigin = point
+    }
+
+    /// Whether a flicked jump is still held at `now`.
+    public func flickHeld(at now: Double) -> Bool {
+        guard pressWasFlick, let at = pressedAt, now.isFinite else { return false }
+        return now - at < Self.jumpHoldMin || !rearmed
+    }
+
+    /// Whether the jump gesture is held at `now` (steep push or flick).
+    public func jumpHeld(at now: Double) -> Bool { steepHeld || flickHeld(at: now) }
+
+    /// The thumb lifted: the steep push lets go, and a flicked jump is held only for what is left of `jumpHoldMin`.
+    public mutating func lift() {
+        steepHeld = false
+        rearmed = true
+    }
+
+    /// The thumb is at `point` at `now`, on a stick centred at `origin`. `otherHeld` is true while another jump
+    /// input (the Jump button) is held, so the two together are one jump. Returns what this pressed.
+    public mutating func move(to point: Vec2, origin: Vec2, at now: Double, otherHeld: Bool = false) -> Presses {
+        guard point.isFinite, origin.isFinite, now.isFinite else { return Presses() }
+        var out = Presses()
+        // Keep `window` of positions, and the last one before it: a still thumb sends nothing, so that one is
+        // where the thumb sat when the window opened.
+        samples.append(Sample(t: now, p: point))
+        if let old = samples.lastIndex(where: { now - $0.t > Self.window + 1e-9 }), old > 0 {
+            samples.removeFirst(old)
+        }
+
+        // Coming back down from the top since the last press re-arms the flick.
+        if !rearmed {
+            top = min(top, point.y)
+            if point.y > top + Self.jumpRelease {
+                rearmed = true
+                samples = [Sample(t: now, p: point)]
+            }
+        }
+        // No second press of either kind within `jumpHoldMin` of the last: one fast push up is one jump, whether
+        // the flick or the steep push saw it first.
+        let blocked = pressedAt.map { now - $0 < Self.jumpHoldMin } ?? false
+        func press(flick: Bool) {
+            out.jump = true
+            pressedAt = now
+            pressWasFlick = flick
+            top = point.y
+            rearmed = false
+            samples = [Sample(t: now, p: point)]
+        }
+
+        // The steep push (held while pushed up past `jumpOff`, as before).
+        let latched = steepHeld || otherHeld
+        let steep = DuelStick.jumpState(wasHeld: latched, vertical: DuelStick.jumpPush(origin: origin, touch: point, held: latched))
+        steepHeld = steep.held
+        if steep.pressed {
+            if !blocked, !flickHeld(at: now) { press(flick: false) }
+        } else if !otherHeld, rearmed, !blocked, let low = samples.max(by: { $0.p.y < $1.p.y }) {
+            // The flick: a quick rise, not leaning too far.
+            let rise = low.p.y - point.y, side = abs(point.x - low.p.x)
+            if rise >= Self.jumpRise, side <= tan(Self.jumpTilt) * rise { press(flick: true) }
+        }
+
+        // The dash: a quick sideways move away from a spot the thumb had settled on.
+        if point.distance(to: restPoint) > Self.settleRadius {
+            if flight == nil {
+                flight = Flight(from: restPoint, at: now, settled: now - restSince >= Self.settleTime, origin: restOrigin)
+            }
+            restPoint = point
+            restSince = now
+            restOrigin = origin
+        }
+        if var f = flight {
+            let dx = point.x - f.from.x, dy = point.y - f.from.y
+            if now - f.at > Self.dashWindow {
+                flight = nil
+            } else if f.settled, !f.dashed, !out.jump, abs(dx) >= Self.dashDistance, abs(dy) <= Self.dashSlant * abs(dx) {
+                let way = dx > 0 ? 1 : -1
+                let lean = (f.from.x - f.origin.x) * Double(way)
+                if lean >= -Self.dashLean * DuelStick.travel {
+                    out.dash = way
+                }
+                f.dashed = true
+                flight = f
+            }
+        }
+        return out
     }
 }
 
