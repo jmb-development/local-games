@@ -53,9 +53,9 @@ final class BaseballRunningTests: XCTestCase {
 
     // MARK: The gate
 
-    func testTheGateIsOffInAppStoreBuilds() {
-        XCTAssertFalse(B.baseRunningInAppStoreBuilds, "the owner decides after the playtest")
-        XCTAssertFalse(B.baseRunningOn(testBuild: false), "an App Store build plays as before")
+    func testTheGateIsOnInEveryBuild() {
+        XCTAssertTrue(B.baseRunningInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
+        XCTAssertTrue(B.baseRunningOn(testBuild: false), "App Store builds run the runners too")
         XCTAssertTrue(B.baseRunningOn(testBuild: true), "Xcode and Labs builds run the runners")
         XCTAssertTrue(B.rules(chase: true, running: true).contains("Go button"))
         XCTAssertFalse(B.rules(chase: true, running: false).contains("Go button"))

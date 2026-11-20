@@ -20,7 +20,7 @@ extension Baseball {
     /// never hands out a fielder to steer (`State.fieldBy` stays nil) and its phones show no steering layer, so
     /// the game plays exactly as before. Xcode (DEBUG) and Labs (`KTG_LABS`, `scripts/testflight.sh --labs`)
     /// builds always have it. Turning it on for everyone is this one line.
-    public static let chaseInAppStoreBuilds = false
+    public static let chaseInAppStoreBuilds = true
 
     /// Whether a build steers fielders: every test build, and App Store builds once `chaseInAppStoreBuilds` is on.
     public static func chaseFieldingOn(testBuild: Bool) -> Bool { testBuild || chaseInAppStoreBuilds }
