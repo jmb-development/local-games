@@ -19,8 +19,14 @@ struct SessionContainerView: View {
     var body: some View {
         NavigationStack {
             content
-                .overlay(alignment: .top) {
-                    ToastOverlay(session: session, players: model.rosterForStandings(lobby: session.lobby.players))
+                .environment(\.sessionToastShowing, !session.toasts.isEmpty)
+                // A game that declares a top banner slot (`sessionToastSlot()`) gets its toasts there, one at a
+                // time; otherwise they stack at the top of the screen.
+                .overlayPreferenceValue(ToastSlotPreferenceKey.self, alignment: .top) { slot in
+                    GeometryReader { proxy in
+                        ToastOverlay(session: session, players: model.rosterForStandings(lobby: session.lobby.players),
+                                     slot: slot.map { proxy[$0] })
+                    }
                 }
                 .overlay {
                     if let client = active.client, client.isReconnecting {

@@ -363,19 +363,31 @@ struct SpoonBallHUD: View {
     let me: PlayerID
     let players: [PlayerInfo]
 
+    /// A toast from the app is in the top slot (`SpoonBallTopSlot`): the turn strip steps aside meanwhile.
+    @Environment(\.sessionToastShowing) private var toastShowing
+
     var body: some View {
         let batting = SpoonBallFraming.showsBattingHUD(view, me: me)
+        // The home run banner only comes in the field shot, never with the strip.
+        let strip = SpoonBallTopSlot.occupant(toast: toastShowing, homeRun: false, turnStrip: batting) == .turnStrip
         ZStack {
-            // Top-right: the scoreboard (the top-left is the app's Leave and menu circles), with the turn strip
-            // beside it in the batting shot.
+            // Top-right: the scoreboard (the top-left is the app's Leave and menu circles). Between them, the top
+            // slot (`SpoonBallLayout.topSlot`): the turn strip in the batting shot, beside the scoreboard, or the
+            // app's toast in its place; one at a time.
             VStack {
-                HStack(spacing: AppTheme.Spacing.xs) {
-                    Spacer(minLength: 0)
-                    if batting {
-                        TurnPill(view: view, me: me, players: players, singleRow: true)
-                            .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
-                            .transition(.opacity)
+                HStack(spacing: SpoonBallTopSlot.gap) {
+                    ZStack(alignment: .trailing) {
+                        Color.clear
+                            .frame(maxWidth: .infinity)
+                            .frame(height: Self.scoreboardSize.height)
+                            .sessionToastSlot()
+                        if strip {
+                            TurnPill(view: view, me: me, players: players, singleRow: true)
+                                .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
+                                .transition(.opacity)
+                        }
                     }
+                    .padding(.leading, SpoonBallLayout.chromeSize.width + SpoonBallTopSlot.gap)
                     Scoreboard(view: view)
                         .frame(width: Self.scoreboardSize.width, height: Self.scoreboardSize.height)
                 }
@@ -384,6 +396,7 @@ struct SpoonBallHUD: View {
             .padding(.top, Self.topMargin)
             .padding(.trailing, AppTheme.Spacing.s)
             .allowsHitTesting(false)
+            .animation(AppTheme.Motion.state, value: strip)
 
             if batting {
                 // Batting shot: the call slot, on the right above the Swing disc.
@@ -968,6 +981,8 @@ private struct SpoonBallMomentsOverlay: View {
     let me: PlayerID
     let players: [PlayerInfo]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// A toast from the app is in the top slot: the home run banner (also in that slot) waits for it to go.
+    @Environment(\.sessionToastShowing) private var toastShowing
     /// Bumped when a card starts or ends, so `paused` and the confetti are looked at again.
     @State private var wake = 0
 
@@ -989,7 +1004,8 @@ private struct SpoonBallMomentsOverlay: View {
             TimelineView(.animation(minimumInterval: 1 / 30, paused: client.moment(at: now) == nil)) { _ in
                 let shown = client.moment(at: clock.now())
                 ZStack {
-                    if let shown {
+                    if let shown, shown.card.kind != .homeRun
+                        || SpoonBallTopSlot.occupant(toast: toastShowing, homeRun: true, turnStrip: false) == .homeRun {
                         let text = SpoonBallMoments.text(for: shown.card, me: me, myTeam: view.team(of: me),
                                                          role: view.defenseRole(of: me),
                                                          previousRole: client.defenseJobs.previous, name: name(of:))

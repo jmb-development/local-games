@@ -52,6 +52,22 @@ final class ToastQueueTests: XCTestCase {
         XCTAssertLessThanOrEqual(q.nextDeadline!, t0)
     }
 
+    /// A game's one top slot (`ToastOverlay` with a slot): one toast at a time, and a new one replaces the one
+    /// showing at once, never stacking under or over it.
+    func testOneSlotTheNewestReplacesTheOneShowing() {
+        var q = ToastQueue()
+        q.maxVisible = 1
+        let a = Toast(id: 1, message: "Ava left"), b = Toast(id: 2, message: "The pitch hasn't reached you yet", style: .error)
+        q.sync([a], now: t0)
+        XCTAssertEqual(q.visible, [a])
+        XCTAssertEqual(q.expired(now: t0.addingTimeInterval(1)), [])
+        q.sync([a, b], now: t0.addingTimeInterval(1))
+        XCTAssertEqual(q.visible, [b])
+        XCTAssertEqual(q.expired(now: t0.addingTimeInterval(1)), [1], "the older one goes at once")
+        q.sync([b], now: t0.addingTimeInterval(1))
+        XCTAssertEqual(q.deadline(for: b), t0.addingTimeInterval(1 + q.duration(for: b)), "its own full time")
+    }
+
     func testDismissedThenReaddedIDGetsAFreshClock() {
         var q = ToastQueue()
         let a = Toast(id: 7, message: "A")
