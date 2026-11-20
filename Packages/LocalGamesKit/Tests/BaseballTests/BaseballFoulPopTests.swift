@@ -10,17 +10,20 @@ final class BaseballFoulPopTests: XCTestCase {
     typealias B = Baseball
 
     /// One pitch and one swing in a fresh real-flight match (two a side) for each seed (the batter already on
-    /// `strikes`), the spoon under the ball and the timing anywhere in the window, so that weak contact pops balls
-    /// up and early or late contact sends them down the lines. Returns the first whose ball (the one the host flies, worked out
-    /// from the host's RNG as it stood before the swing) is foul, in the air and passes `want`, with the match
-    /// right after the swing. A foul tip (contact under `foulTipQuality`) never passes: the spoon only ticked it.
-    static func foulInTheAir(strikes: Int = 0, seeds: ClosedRange<UInt64> = 1...6000,
+    /// `strikes`, with `outs` and runners on `bases`), the spoon under the ball and the timing anywhere in the
+    /// window, so that weak contact pops balls up and early or late contact sends them down the lines. Returns the
+    /// first whose ball (the one the host flies, worked out from the host's RNG as it stood before the swing) is
+    /// foul, in the air and passes `want`, with the match right after the swing. A foul tip (contact under
+    /// `foulTipQuality`) never passes: the spoon only ticked it.
+    static func foulInTheAir(strikes: Int = 0, outs: Int = 0, bases: Int = 0, seeds: ClosedRange<UInt64> = 1...6000,
                              _ want: (B.BattedBall) -> Bool) throws -> (state: B.State, ball: B.BattedBall)? {
         let players = [PlayerInfo].sample(4)
         for seed in seeds {
             var rng = GameRNG(seed: seed &* 31 &+ 7)
             var state = B.initialState(players: players, seed: seed, chase: true, flight: true)
             state.strikes = strikes
+            state.outs = outs
+            state.bases = bases
             guard let pitcher = state.pitcher, let batter = state.batter else { continue }
             let y = Double.random(in: -0.8...0.8, using: &rng)
             _ = try B.reduce(&state, .action(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), from: pitcher))
@@ -373,5 +376,109 @@ final class BaseballFoulPopTests: XCTestCase {
         XCTAssertNotNil(phone.view?.foul)
         XCTAssertEqual(phone.myCatchMade, false, "still my try")
         XCTAssertTrue(phone.missedTheSpot, "still run to the shadow")
+    }
+
+    // MARK: Around the catch
+
+    /// Ticks the play until it waits on nobody (the throw thrown, the play's own clock run out).
+    static func untilSettled(_ state: inout B.State) throws {
+        var steps = 0
+        while state.phase == .play, state.hit == nil, steps < 900 {
+            _ = try B.reduce(&state, .tick(elapsed: B.dt))
+            steps += 1
+        }
+    }
+
+    /// A foul catch that lets the runner on third tag up goes through the tag-up's throw choice like a fair one:
+    /// the fielder who caught it picks (or is given) the throw, the race decides it, and the play stays a caught
+    /// foul. (No foul ball on this field is caught deep enough as a fly to tag,
+    /// `testACaughtFoulIsTheOutAFairCatchThereWouldBe`, so the caught record here is the deep fly's, made the way
+    /// `flightFoulPlay` makes one.)
+    func testATagUpThrowAfterAFoulCatch() throws {
+        let found = try XCTUnwrap(Self.foulInTheAir(bases: 0b100) { Self.reachable($0) }, "a foul pop-up, third taken")
+        var state = found.state
+        let chance = try XCTUnwrap(state.chance)
+        var deep = try XCTUnwrap(state.ifFielded)
+        deep.kind = .flyOut
+        B.settle(&deep, runners: [0, 1, 2, 4], bases: state.bases)
+        XCTAssertEqual(deep.runs, 1)
+        state.ifFielded = deep
+        let fielder = try XCTUnwrap(chance.by)
+        while B.phaseElapsed(state) < chance.time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+        _ = try B.reduce(&state, .action(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)),
+                                         from: fielder))
+        let choice = try XCTUnwrap(state.throwChoice, "the tag-up's throw choice")
+        XCTAssertEqual(choice.targets, [2, 4])
+        XCTAssertEqual(state.chance?.foul, true, "still the foul pop-up's chance while the throw is picked")
+        XCTAssertNil(state.foulMiss)
+        try Self.untilSettled(&state)
+        let hit = try XCTUnwrap(state.hit, "the throw settled it")
+        XCTAssertEqual(hit.fielded, true)
+        XCTAssertEqual(hit.chance?.foul, true)
+        XCTAssertNotNil(hit.throwTo)
+        XCTAssertEqual(hit.runners[0], 0, "the batter is out")
+        XCTAssertTrue(hit.runners[3] == 4 || hit.runners[3] == 0, "the runner scored or was thrown out")
+        XCTAssertEqual(state.outs, hit.outs)
+        XCTAssertNil(B.publicView(state).foul)
+    }
+
+    /// A foul caught for the third out ends the half, as any third out does: the runner left on base doesn't
+    /// score, and the other side comes up.
+    func testAFoulCatchCanBeTheThirdOut() throws {
+        let found = try XCTUnwrap(Self.foulInTheAir(outs: 2, bases: 0b001) { Self.reachable($0) }, "two out")
+        var state = found.state
+        let chance = try XCTUnwrap(state.chance)
+        let half = state.half, runs = state.runs
+        while B.phaseElapsed(state) < chance.time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+        _ = try B.reduce(&state, .action(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)),
+                                         from: try XCTUnwrap(chance.by)))
+        let hit = try XCTUnwrap(state.hit)
+        XCTAssertEqual(hit.chance?.foul, true)
+        XCTAssertEqual(hit.runs, 0)
+        XCTAssertEqual(state.outs, 3)
+        try Self.playOut(&state)
+        XCTAssertNotEqual(state.half, half, "the other side comes up")
+        XCTAssertEqual(state.outs, 0)
+        XCTAssertEqual(state.bases, 0)
+        XCTAssertEqual(state.runs, runs, "nobody scored")
+    }
+
+    /// Someone leaves while a foul pop-up hangs: the fielder running it (the chance carries on without them, and
+    /// drops if nobody takes it, a foul ball), or the batter (their at-bat ends with the play, missed or not, and
+    /// the next batter steps in on a fresh count).
+    func testAPlayerLeavingDuringAFoulChance() throws {
+        // The fielder running it.
+        do {
+            var state = try XCTUnwrap(Self.foulInTheAir { Self.reachable($0) }, "a foul pop-up").state
+            let chance = try XCTUnwrap(state.chance)
+            let fielder = try XCTUnwrap(chance.by)
+            let batter = state.batter
+            _ = try B.reduce(&state, .playerLeft(fielder))
+            XCTAssertFalse(state.finished, "two a side: the match goes on")
+            let open = try XCTUnwrap(state.chance, "the chance carries on")
+            XCTAssertEqual(open.foul, true)
+            XCTAssertNotEqual(open.by, fielder)
+            while state.chance != nil { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+            XCTAssertEqual(state.call, .foul, "nobody took it: a foul ball")
+            XCTAssertNotNil(B.publicView(state).foul)
+            XCTAssertEqual(state.strikes, 1)
+            try Self.playOut(&state)
+            XCTAssertEqual(state.batter, batter, "the at-bat goes on")
+            XCTAssertFalse(state.left.contains(state.fieldBy ?? fielder), "a fielder still there runs the next one")
+        }
+        // The batter.
+        do {
+            var state = try XCTUnwrap(Self.foulInTheAir(strikes: 1) { Self.reachable($0) }, "a foul pop-up").state
+            let batter = try XCTUnwrap(state.batter)
+            _ = try B.reduce(&state, .playerLeft(batter))
+            XCTAssertEqual(state.chance?.foul, true, "their ball is still in the air")
+            XCTAssertTrue(state.atBatOver)
+            while state.chance != nil { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+            XCTAssertEqual(state.call, .foul)
+            try Self.playOut(&state)
+            XCTAssertNotEqual(state.batter, batter, "the next batter steps in")
+            XCTAssertEqual(state.strikes, 0, "on a fresh count")
+            XCTAssertEqual(state.outs, 0)
+        }
     }
 }
