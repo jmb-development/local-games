@@ -159,7 +159,7 @@ enum KTGLinks {
 
     /// The invite text: plain, no exclamation marks, with the link when there is one.
     static var inviteMessage: String {
-        let base = "Get Kitchen Table Games (KTG) on your iPhone so we can play games together on FaceTime. It's free, with no account."
+        let base = "Get Kitchen Table Games (KTG) on your iPhone or iPad so we can play games together on FaceTime. It's free, with no account."
         guard let download else { return base }
         return base + "\n" + download.absoluteString
     }

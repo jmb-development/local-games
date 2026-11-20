@@ -74,7 +74,7 @@ public enum Reflex: GameDefinition {
         title: "Reflex",
         tagline: "Five quick rounds. The fastest correct tap scores most.",
         rules: """
-        Reflex is five quick rounds, each one a different mini game picked at random from the six below. Everyone plays at the same time on their own phone.
+        Reflex is five quick rounds, each one a different mini game picked at random from the six below. Everyone plays at the same time on their own device.
 
         Before each round a card tells you which game is next and how to play it. Then the round starts.
 
@@ -92,7 +92,7 @@ public enum Reflex: GameDefinition {
 
         In most games a wrong tap knocks you out for that round, so be quick but careful. The fastest correct player scores 3 points, the second 2 and the third 1.
 
-        Each phone times its own taps, so a slow connection never costs you a place. After every round you see who was fastest, by how much, and the leaderboard. After five rounds the player with the most points wins. Tied players share their place.
+        Each device times its own taps, so a slow connection never costs you a place. After every round you see who was fastest, by how much, and the leaderboard. After five rounds the player with the most points wins. Tied players share their place.
         """,
         symbol: "hand.tap.fill",
         categories: [.party, .kids],

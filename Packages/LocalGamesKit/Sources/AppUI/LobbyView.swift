@@ -598,7 +598,7 @@ private struct CallInviteCard: View {
     var body: some View {
         InfoCard(systemImage: "shareplay", tint: AppTheme.Accent.sage,
                  title: waitingAlone ? "Waiting for the others on the call" : "More people can join",
-                 message: "They tap Join at the top of FaceTime, or the SharePlay prompt. Each person needs KTG on their phone.") {
+                 message: "They tap Join at the top of FaceTime, or the SharePlay prompt. Each person needs KTG on their device.") {
             InviteShareButton(title: "Send KTG to someone")
         }
     }

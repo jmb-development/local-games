@@ -40,14 +40,14 @@ public final class ClientSession: PlaySession {
             case .removed: return "You were removed from the game"
             case .lostConnection: return "Lost connection to the host"
             case .versionMismatch:
-                return "This phone and the host run different versions of KTG. Update both to play together."
+                return "You and the host have different versions of KTG. Update both to play together."
             case .full: return "This game is full"
             case let .other(text): return text
             }
         }
 
         /// Sent when a phone joins with a player ID that is already playing.
-        public static let alreadyJoinedMessage = "You're already in this game on another phone."
+        public static let alreadyJoinedMessage = "You're already in this game on another device."
 
         /// Reads a host's `kicked` reason, including the wording older hosts used.
         public init(kickReason reason: String) {
@@ -55,7 +55,9 @@ public final class ClientSession: PlaySession {
             case EndReason.hostEnded.message, "The host ended the game": self = .hostEnded
             case EndReason.removed.message, "The host removed you from the session": self = .removed
             case EndReason.full.message, "This session is full": self = .full
-            case EndReason.versionMismatch.message: self = .versionMismatch
+            case EndReason.versionMismatch.message,
+                 "This phone and the host run different versions of KTG. Update both to play together.":
+                self = .versionMismatch
             default: self = .other(reason)
             }
         }
@@ -360,7 +362,7 @@ public final class ClientSession: PlaySession {
         guard players.contains(where: { $0.id == me.id }) else { return }
         teardownMatch()
         guard let game = games.first(where: { $0.id == gameID }) else {
-            feedback.toast("This phone doesn't have that game yet. Update KTG to play it.", style: .error)
+            feedback.toast("This device doesn't have that game yet. Update KTG to play it.", style: .error)
             phase = .lobby
             return
         }

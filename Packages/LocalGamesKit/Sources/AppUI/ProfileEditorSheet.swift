@@ -119,7 +119,7 @@ struct ProfileEditorSheet: View {
                 .textRole(.display)
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
-            Text("Party games for friends in the same room or on a FaceTime call. Everyone plays on their own phone.")
+            Text("Party games for friends in the same room or on a FaceTime call. Everyone plays on their own device.")
                 .font(.subheadline)
                 .foregroundStyle(AppTheme.Ink.secondary)
                 .multilineTextAlignment(.center)

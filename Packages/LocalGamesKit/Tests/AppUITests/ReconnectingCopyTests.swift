@@ -17,7 +17,7 @@ final class ReconnectingCopyTests: XCTestCase {
         XCTAssertEqual(ReconnectingCopy.message(hostName: "Ava", isOnSharePlay: false, match: .turnBased),
                        "Stay close to Ava. Your turn waits for you.")
         XCTAssertEqual(ReconnectingCopy.message(hostName: nil, isOnSharePlay: false, match: .none),
-                       "Stay close to the phone that's hosting.")
+                       "Stay close to the device that's hosting.")
         XCTAssertEqual(ReconnectingCopy.message(hostName: "Ava", isOnSharePlay: true, match: .realtime),
                        "Keep KTG open and stay on the FaceTime call. The game waits for you.")
     }

@@ -201,7 +201,7 @@ public enum HoldEm: GameDefinition {
 
         Before the first hand, the host can pick a quick, standard or long game, or set each rule: starting chips, blinds, how often they go up, an ante (a small bet everyone puts in every hand), the turn timer and rebuys. Everyone sees the settings on the table, and in the menu during the game.
 
-        The deck is shuffled fairly by every phone together, so nobody can cheat — not even the host.
+        The deck is shuffled fairly by every device together, so nobody can cheat — not even the host.
         """,
         symbol: "suit.diamond.fill",
         categories: [.cards, .party],

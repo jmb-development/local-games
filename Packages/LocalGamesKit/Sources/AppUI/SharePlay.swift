@@ -70,7 +70,7 @@ final class SharePlayController {
                 errorMessage = "Couldn't start SharePlay. Check that SharePlay is on in Settings > Apps > FaceTime > SharePlay."
             }
         case .activationDisabled:
-            errorMessage = "SharePlay is off for this call. You can still host for phones nearby."
+            errorMessage = "SharePlay is off for this call. You can still host for players nearby."
         case .cancelled:
             break
         @unknown default:

@@ -132,7 +132,7 @@ struct ComputerSetupSheet: View {
         } header: {
             EyebrowHeader("Your style")
         } footer: {
-            Text("The computer picks up on how you play from what anyone at the table could see, and stronger computer players use it against you. It stays on this phone.")
+            Text("The computer picks up on how you play from what anyone at the table could see, and stronger computer players use it against you. It stays on this device.")
         }
     }
 

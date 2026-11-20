@@ -30,7 +30,7 @@ enum ReconnectingCopy {
         } else if let hostName, !hostName.isEmpty {
             stay = "Stay close to \(hostName)."
         } else {
-            stay = "Stay close to the phone that's hosting."
+            stay = "Stay close to the device that's hosting."
         }
         switch match {
         case .none: return stay

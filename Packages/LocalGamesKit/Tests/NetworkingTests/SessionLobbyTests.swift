@@ -127,7 +127,7 @@ final class SessionLobbyTests: XCTestCase {
         let clone = ClientSession(transport: net[2], me: people[1], games: allTestGames)
         XCTAssertTrue(first.hasJoined)
         XCTAssertEqual(clone.phase, .disconnected)
-        XCTAssertEqual(clone.connectionError, "You're already in this game on another phone.")
+        XCTAssertEqual(clone.connectionError, "You're already in this game on another device.")
         let late = ClientSession(transport: net[3], me: people[2], games: allTestGames)
         XCTAssertEqual(late.connectionError, "This game is full")
         XCTAssertEqual(host.lobby.players.count, 2)
