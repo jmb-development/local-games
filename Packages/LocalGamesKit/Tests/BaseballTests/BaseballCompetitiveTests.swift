@@ -432,8 +432,8 @@ final class BaseballCompetitiveTests: XCTestCase {
         let edge = 0.9 * Baseball.timingWindow(flight: pitch.flight, power: 0.5, difficulty: .easy)
         XCTAssertNotNil(Baseball.contact(pitch: pitch, swing: swing(late: edge), difficulty: .easy))
         XCTAssertNil(Baseball.contact(pitch: pitch, swing: swing(late: edge), difficulty: .pro))
-        // So does a ring 90 % of the way to the edge of Easy's reach.
-        let rim = 0.9 * Baseball.reachHeight * Baseball.reachScale(power: 0.5)
+        // So does a ring missing the ball by a little more than Pro's reach (half way to the edge of Easy's).
+        let rim = (1 + pro.reach) / 2 * Baseball.reachHeight * Baseball.reachScale(power: 0.5)
         XCTAssertNotNil(Baseball.contact(pitch: pitch, swing: swing(high: rim), difficulty: .easy))
         XCTAssertNil(Baseball.contact(pitch: pitch, swing: swing(high: rim), difficulty: .pro))
         // Perfect timing a little off the ring's middle: still Perfect on Easy, Good on Pro.

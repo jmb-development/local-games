@@ -155,8 +155,10 @@ final class SpoonBallScene {
     private lazy var spoonRing = Entity()
     private lazy var spoonRingOval = Entity()
     private lazy var spoonDot = Entity()
-    /// The thin chalk oval inside the spoon ring: the part that makes a Perfect.
-    private lazy var perfectOval = Entity()
+    /// The thin chalk oval inside the spoon ring: the part that makes a Perfect, one per level, each built at its
+    /// true radius (`SpoonBallFraming.perfectOvalRadius`) so the chalk line is the same width on both; the
+    /// match's level's is shown.
+    private var perfectOvals: [SpoonBallDifficulty: Entity] = [:]
     /// The batter's read: a ring on the zone plane at the ball's current spot that closes to the ball's size as
     /// it crosses (unit radius, scaled every frame; chalk, or butter at the moment to let go).
     private lazy var closingRing = Entity()
@@ -628,11 +630,14 @@ final class SpoonBallScene {
                                              upright: true, lift: 0))
         spoonRingOval.addChild(Self.flatRing(radius: 1, width: 0.14, colour: KitchenPalette.butter, opacity: 1,
                                              upright: true, lift: 0.01))
-        // The part of the ring that makes a Perfect (`Baseball.perfectSpot` of it): a thin chalk oval.
-        let spot = Float(Baseball.perfectSpot)
-        perfectOval = Self.flatRing(radius: spot, width: 0.07, colour: KitchenPalette.chalk, opacity: 0.9, upright: true,
-                                    lift: 0.012)
-        spoonRingOval.addChild(perfectOval)
+        // The part of the ring that makes a Perfect (`Tuning.perfectSpot` of it): a thin chalk oval per level.
+        for difficulty in SpoonBallDifficulty.allCases {
+            let oval = Self.flatRing(radius: F.perfectOvalRadius(difficulty), width: 0.07, colour: KitchenPalette.chalk,
+                                     opacity: 0.9, upright: true, lift: 0.012)
+            oval.isEnabled = difficulty == .easy
+            perfectOvals[difficulty] = oval
+            spoonRingOval.addChild(oval)
+        }
         spoonRing.addChild(spoonRingOval)
         let sweet = ModelEntity(mesh: .generateCylinder(height: 0.04, radius: 0.22),
                                 materials: [KitchenMaterial.unlit(KitchenPalette.butter)])
@@ -1285,14 +1290,12 @@ final class SpoonBallScene {
         if let ring {
             let p = F.aimWorld(ring.aim)
             if simd_distance(spoonRing.position, p) > 0.0001 { spoonRing.position = p }
-            // The rules' ring at the match's level (`SpoonBallDifficulty.Tuning.reach`), and inside it the part
-            // that makes a Perfect (`Tuning.perfectSpot` of it; the oval is built at Easy's `Baseball.perfectSpot`).
+            // The rules' ring at the match's level (`SpoonBallDifficulty.Tuning.reach`), and inside it that level's
+            // Perfect oval.
             let r = F.aimRadii(power: ring.power, difficulty: view.level)
             let scale = SIMD3<Float>(r.x, r.y, 1)
             if simd_distance(spoonRingOval.scale, scale) > 0.0001 { spoonRingOval.scale = scale }
-            let spot = Float(view.level.tuning.perfectSpot / Baseball.perfectSpot)
-            let spotScale = SIMD3<Float>(spot, spot, 1)
-            if simd_distance(perfectOval.scale, spotScale) > 0.0001 { perfectOval.scale = spotScale }
+            for (difficulty, oval) in perfectOvals { Self.setEnabled(oval, difficulty == view.level) }
         }
 
         // Where I was against where it was: a chalk line from the ring's middle to the crossing mark, on a miss,

@@ -56,10 +56,11 @@ public enum SpoonBallDifficulty: String, Codable, Sendable, Hashable, CaseIterab
         /// Today's numbers.
         public static let easy = Tuning(timing: 1, catchWindow: 1, reach: 1, perfectSpot: Baseball.perfectSpot,
                                         earlyTapGrace: Baseball.earlyTapGrace, assist: 1, pitchAccuracy: .easy)
-        /// Modestly harder in every way: a fifth off the swing and catch windows, 15 % off the spoon ring, a
+        /// Modestly harder in every way: a fifth off the swing and catch windows, 7 % off the spoon ring, a
         /// smaller Perfect spot, a shorter allowance for a nervous early tap, the wider Pro pitch scatter, and 70 %
-        /// of any other help.
-        public static let pro = Tuning(timing: 0.8, catchWindow: 0.8, reach: 0.85, perfectSpot: 0.35,
+        /// of any other help. The ring and the Perfect spot are as small as stays readable: a fully loaded ring
+        /// over 44 pt and its Perfect oval over 18 pt on the smallest phone (`BaseballFramingTests`).
+        public static let pro = Tuning(timing: 0.8, catchWindow: 0.8, reach: 0.93, perfectSpot: 0.41,
                                        earlyTapGrace: 0.2, assist: 0.7, pitchAccuracy: .pro)
     }
 

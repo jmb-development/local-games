@@ -1118,6 +1118,13 @@ public enum SpoonBallFraming {
         return SIMD2(Float(Baseball.reachWidth) * s, Float(Baseball.reachHeight) * s)
     }
 
+    /// The radius of the chalk Perfect oval inside the spoon ring, in the ring's own radii (the ring is drawn at
+    /// unit radius and scaled to `aimRadii`): the part of the ring that makes a Perfect at `difficulty`
+    /// (`Tuning.perfectSpot`).
+    public static func perfectOvalRadius(_ difficulty: SpoonBallDifficulty) -> Float {
+        Float(difficulty.tuning.perfectSpot)
+    }
+
     /// A timing ring's radius for a closure `c` (0 at the start, 1 at the moment, `Baseball.ringClosure`).
     public static func ringRadius(closure c: Double, base: Float, spread: Float = ringSpread) -> Float {
         base * (1 + spread * Float(max(0, 1 - c)))

@@ -564,13 +564,17 @@ final class BaseballFramingTests: XCTestCase {
             let size = phone.size
             let focal = size.y / 2 / tan(F.batting.fieldOfView / 2 * .pi / 180)
             let (depth, _) = try XCTUnwrap(F.batting.depthAndPoint(F.aimWorld(.zero), width: size.x, height: size.y))
-            // `SpoonBallScene` draws the ring's butter line 0.14 of its radii wide and its centre dot 0.44 across.
-            let smallest = F.aimRadii(power: 1, difficulty: .easy)
-            XCTAssertGreaterThanOrEqual(0.14 * smallest.y * focal / depth, 2, "the line on \(size)")
+            // `SpoonBallScene` draws the ring's butter line 0.14 of its radii wide and its centre dot 0.44 across, on
+            // either level (Pro's ring is smaller).
             XCTAssertGreaterThanOrEqual(0.44 * focal / depth, 8, "the centre mark on \(size)")
-            XCTAssertGreaterThan(2 * smallest.x * focal / depth, 44, "the ring itself, fully loaded, on \(size)")
-            // The Perfect oval inside it is still a clear target.
-            XCTAssertGreaterThan(2 * Float(B.perfectSpot) * smallest.x * focal / depth, 18, "on \(size)")
+            for difficulty in SpoonBallDifficulty.allCases {
+                let smallest = F.aimRadii(power: 1, difficulty: difficulty)
+                XCTAssertGreaterThanOrEqual(0.14 * smallest.y * focal / depth, 2, "the line on \(size), \(difficulty)")
+                XCTAssertGreaterThan(2 * smallest.x * focal / depth, 44, "the ring itself, fully loaded, on \(size), \(difficulty)")
+                // The Perfect oval inside it (drawn at its true size, `perfectOvalRadius`) is still a clear target.
+                let oval = 2 * F.perfectOvalRadius(difficulty) * smallest.x * focal / depth
+                XCTAssertGreaterThan(oval, 18, "on \(size), \(difficulty)")
+            }
             let biggest = F.aimRadii(power: B.minimumSwingPower, difficulty: .easy)
             var anywhere: [(String, SIMD3<Float>)] = []
             for (ax, ay) in [(-limit, limit), (limit, limit), (-limit, -limit), (limit, -limit), (0, limit), (0, -limit),
