@@ -200,12 +200,15 @@ public final class AppModel {
         let name = PlayerProfile.sanitizedText(sessionName, maxLength: Self.maxSessionNameLength)
             ?? profile.defaultSessionName
         let radio = makeHostTransport(profile.name, name)
+        // Fresh for this game and advertised, so a friend's phone that was closed mid-game finds this host again
+        // (`RejoinRecord`) without the host's lasting player id going out to everyone nearby.
+        let rejoinToken = HostSession.makeRejoinToken()
         #if canImport(MultipeerConnectivity)
-        // Advertised, so a friend's phone that was closed mid-game finds this host again (`RejoinRecord`).
-        (radio as? MultipeerTransport)?.hostPlayerID = profile.id
+        (radio as? MultipeerTransport)?.rejoinToken = rejoinToken
         #endif
         let transport = withSimulatedLag(radio)
-        let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames)
+        let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames,
+                                  rejoinToken: rejoinToken)
         if let gameID { session.selectGame(gameID) }
         learnHabits(in: session)
         present(session)
@@ -425,8 +428,9 @@ public final class AppModel {
                 return
             }
         }
-        guard client.hasJoined, !client.lobby.hostID.rawValue.isEmpty else { return }
-        rejoinStore.save(RejoinRecord(hostPlayerID: client.lobby.hostID, sessionName: client.lobby.sessionName,
+        // Only a game that advertises a token can be found again (not FaceTime, not an older host).
+        guard client.hasJoined, let token = client.lobby.rejoinToken, !token.isEmpty else { return }
+        rejoinStore.save(RejoinRecord(rejoinToken: token, sessionName: client.lobby.sessionName,
                                       matchID: client.currentMatchID, savedAt: now()))
     }
 

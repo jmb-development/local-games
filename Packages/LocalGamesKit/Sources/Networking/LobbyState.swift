@@ -28,13 +28,17 @@ public struct LobbyState: Codable, Hashable, Sendable {
     /// The host's lobby picks (`GameSetting`) by game id, then setting id, so every phone shows them. Only what
     /// the host picked; a game's defaults fill in the rest (`settings(for:)`).
     public var gameSettings: [String: [String: String]]
+    /// The hosted game's rejoin token (`HostSession.rejoinToken`), which the host also advertises: a joined phone
+    /// saves it so that after a relaunch it can find this game again. Random and fresh for each hosted game; nil
+    /// from older hosts and over FaceTime.
+    public var rejoinToken: String?
 
     /// Creates a lobby snapshot.
     public init(sessionName: String, hostID: PlayerID, players: [PlayerInfo], selectedGameID: String? = nil,
                 maxPlayers: Int = PlayerPalette.count, isGameInProgress: Bool = false,
                 awayPlayerIDs: [String] = [], botSkills: [String: BotSkill] = [:],
                 gameVersions: [String: [String: Int]] = [:], gameSettings: [String: [String: String]] = [:],
-                isMatchPaused: Bool = false) {
+                isMatchPaused: Bool = false, rejoinToken: String? = nil) {
         self.sessionName = sessionName
         self.hostID = hostID
         self.players = players
@@ -46,15 +50,16 @@ public struct LobbyState: Codable, Hashable, Sendable {
         self.gameVersions = gameVersions
         self.gameSettings = gameSettings
         self.isMatchPaused = isMatchPaused
+        self.rejoinToken = rejoinToken
     }
 
     private enum CodingKeys: String, CodingKey {
         case sessionName, hostID, players, selectedGameID, maxPlayers, isGameInProgress, awayPlayerIDs, botSkills
-        case gameVersions, gameSettings, isMatchPaused
+        case gameVersions, gameSettings, isMatchPaused, rejoinToken
     }
 
     /// Decodes a snapshot; fields added later (`awayPlayerIDs`, `botSkills`, `gameVersions`, `gameSettings`,
-    /// `isMatchPaused`) default to empty or false, so an older host's lobby still decodes.
+    /// `isMatchPaused`, `rejoinToken`) default to empty, false or nil, so an older host's lobby still decodes.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sessionName = try c.decode(String.self, forKey: .sessionName)
@@ -68,10 +73,12 @@ public struct LobbyState: Codable, Hashable, Sendable {
         gameVersions = try c.decodeIfPresent([String: [String: Int]].self, forKey: .gameVersions) ?? [:]
         gameSettings = try c.decodeIfPresent([String: [String: String]].self, forKey: .gameSettings) ?? [:]
         isMatchPaused = try c.decodeIfPresent(Bool.self, forKey: .isMatchPaused) ?? false
+        rejoinToken = try c.decodeIfPresent(String.self, forKey: .rejoinToken)
     }
 
     /// Encodes a snapshot as it always was; `gameSettings` only once the host has picked something, and
     /// `isMatchPaused` only while a match is paused, so an ordinary lobby sends what it did before either existed.
+    /// `rejoinToken` whenever the host has one.
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(sessionName, forKey: .sessionName)
@@ -85,6 +92,7 @@ public struct LobbyState: Codable, Hashable, Sendable {
         try c.encode(gameVersions, forKey: .gameVersions)
         if !gameSettings.isEmpty { try c.encode(gameSettings, forKey: .gameSettings) }
         if isMatchPaused { try c.encode(isMatchPaused, forKey: .isMatchPaused) }
+        try c.encodeIfPresent(rejoinToken, forKey: .rejoinToken)
     }
 
     /// The picks for `game`'s settings: the host's where valid, the defaults otherwise (every setting present).

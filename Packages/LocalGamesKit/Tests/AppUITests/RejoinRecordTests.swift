@@ -41,7 +41,7 @@ final class RejoinRecordTests: XCTestCase {
         let (host, client, ben, store) = await joinedTable()
         XCTAssertTrue(client.hasJoined)
         let saved = try XCTUnwrap(store.record)
-        XCTAssertEqual(saved.hostPlayerID, PlayerID("player-ava"))
+        XCTAssertEqual(saved.rejoinToken, host.lobby.rejoinToken, "the game's token, as its host advertises it")
         XCTAssertEqual(saved.sessionName, "Game night")
         XCTAssertNil(saved.matchID)
         XCTAssertEqual(saved.savedAt, clock)
@@ -123,7 +123,7 @@ final class RejoinRecordTests: XCTestCase {
     }
 
     func testOfferExpiresAfterAboutTenMinutes() async {
-        let store = InMemoryRejoinStore(record: RejoinRecord(hostPlayerID: PlayerID("player-ava"), sessionName: "Ava's game",
+        let store = InMemoryRejoinStore(record: RejoinRecord(rejoinToken: "5f1c0a", sessionName: "Ava's game",
                                                              matchID: "bump#1", savedAt: clock))
         clock += 60
         let ben = makeModel(name: "Ben", store: store)
@@ -136,12 +136,12 @@ final class RejoinRecordTests: XCTestCase {
         XCTAssertNil(ben.rejoinOffer, "stale after ten minutes")
         XCTAssertNil(store.record, "and forgotten")
 
-        let fromTheFuture = RejoinRecord(hostPlayerID: PlayerID("h"), sessionName: "x", matchID: nil, savedAt: clock + 3600)
+        let fromTheFuture = RejoinRecord(rejoinToken: "h", sessionName: "x", matchID: nil, savedAt: clock + 3600)
         XCTAssertFalse(fromTheFuture.isFresh(at: clock), "a clock that went backwards doesn't keep it forever")
     }
 
     func testNotNowAndStartingSomethingElseForgetTheRecord() async {
-        let record = RejoinRecord(hostPlayerID: PlayerID("player-ava"), sessionName: "Ava's game", matchID: nil, savedAt: clock)
+        let record = RejoinRecord(rejoinToken: "5f1c0a", sessionName: "Ava's game", matchID: nil, savedAt: clock)
         let store = InMemoryRejoinStore(record: record)
         let ben = makeModel(name: "Ben", store: store)
         XCTAssertNotNil(ben.rejoinOffer)
@@ -157,20 +157,54 @@ final class RejoinRecordTests: XCTestCase {
         XCTAssertNil(store.record)
     }
 
-    func testRecordFindsTheSameHostByPlayerNotByRadioName() async {
-        let record = RejoinRecord(hostPlayerID: PlayerID("player-ava"), sessionName: "Ava's game", matchID: nil, savedAt: clock)
-        let other = DiscoveredHost(peer: PeerID("Ava#k3f9"), sessionName: "Ava's game", hostPlayerID: PlayerID("player-ava2"))
+    func testRecordFindsTheSameGameByItsTokenNotByRadioName() async {
+        let record = RejoinRecord(rejoinToken: "5f1c0a", sessionName: "Ava's game", matchID: nil, savedAt: clock)
+        let other = DiscoveredHost(peer: PeerID("Ava#k3f9"), sessionName: "Ava's game", rejoinToken: "9e7d21")
         let unnamed = DiscoveredHost(peer: PeerID("Ava#zzzz"), sessionName: "Ava's game")
-        let same = DiscoveredHost(peer: PeerID("Ava#new1"), sessionName: "Renamed", hostPlayerID: PlayerID("player-ava"))
+        let same = DiscoveredHost(peer: PeerID("Ava#new1"), sessionName: "Renamed", rejoinToken: "5f1c0a")
         XCTAssertEqual(record.host(in: [other, unnamed, same]), same)
         XCTAssertNil(record.host(in: [other, unnamed]), "a same-named game by someone else is not it")
+    }
+
+    /// The host advertises a random token made fresh for each game it hosts, never its lasting player id, so
+    /// nothing nearby can follow a child from one game to the next.
+    func testEachHostedGameGetsAFreshTokenThatIsNotThePlayerID() async throws {
+        let ava = makeModel(name: "Ava")
+        let first = try XCTUnwrap(ava.host(sessionName: "Game night").lobby.rejoinToken)
+        ava.closeSession()
+        let second = try XCTUnwrap(ava.host(sessionName: "Game night").lobby.rejoinToken)
+        XCTAssertNotEqual(first, second, "a new game, a new token")
+        for token in [first, second] {
+            XCTAssertEqual(token.count, 32)
+            XCTAssertTrue(token.allSatisfy(\.isHexDigit))
+            XCTAssertFalse(token.contains("ava"))
+            XCTAssertLessThanOrEqual(token.utf8.count, MultipeerService.maxRejoinTokenBytes)
+        }
+        XCTAssertEqual(MultipeerService.rejoinTokenKey, "rejoin")
+        XCTAssertNotEqual(HostSession.makeRejoinToken(), HostSession.makeRejoinToken())
+    }
+
+    /// The token reaches only phones that joined (in the lobby); a game without one (an older host, FaceTime)
+    /// saves no record, since nothing could find it again.
+    func testAGameWithoutATokenSavesNoRecord() async throws {
+        let store = InMemoryRejoinStore()
+        let ben = makeModel(name: "Ben", store: store)
+        let radio = network.addPeer(named: "Old host")
+        let old = HostSession(transport: radio, me: PlayerInfo(id: PlayerID("player-old"), name: "Old", colorIndex: 0),
+                              sessionName: "Old game", games: [AnyGame(BumpGame.self)])
+        XCTAssertNil(old.lobby.rejoinToken)
+        let client = ben.join(transport: network.addPeer(named: "Ben"), host: radio.localPeer)
+        await network.settle()
+        XCTAssertTrue(client.hasJoined)
+        XCTAssertNil(store.record)
+        old.leave()
     }
 
     func testUserDefaultsStoreSurvivesARelaunch() async throws {
         let suite = "RejoinRecordTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let record = RejoinRecord(hostPlayerID: PlayerID("player-ava"), sessionName: "Ava's game", matchID: "bump#9",
+        let record = RejoinRecord(rejoinToken: "5f1c0a", sessionName: "Ava's game", matchID: "bump#9",
                                   savedAt: clock)
         UserDefaultsRejoinStore(defaults: defaults).save(record)
         XCTAssertEqual(UserDefaultsRejoinStore(defaults: defaults).load(), record)
@@ -182,7 +216,7 @@ final class RejoinRecordTests: XCTestCase {
         let (host, client, ben, _) = await joinedTable()
         XCTAssertTrue(host.startGame(seed: 5))
         await network.settle()
-        let record = RejoinRecord(hostPlayerID: host.me.id, sessionName: host.lobby.sessionName,
+        let record = RejoinRecord(rejoinToken: try XCTUnwrap(host.lobby.rejoinToken), sessionName: host.lobby.sessionName,
                                   matchID: client.currentMatchID, savedAt: clock)
         // Ben's app is closed; the host gives the seat up; Ben opens the app again and rejoins.
         network.transports.first { $0.localPeer == PeerID("Ben") }?.onEvent = nil

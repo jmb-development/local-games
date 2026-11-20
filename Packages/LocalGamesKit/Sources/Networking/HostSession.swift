@@ -130,8 +130,11 @@ public final class HostSession: PlaySession {
     ///     `1...PlayerPalette.count` so every player keeps a distinct colour (MultipeerConnectivity also caps a
     ///     session at 8 devices).
     ///   - reconnectGrace: how long a dropped player's seat is held mid-match; see `awayPlayers`.
+    ///   - rejoinToken: this game's rejoin token (`LobbyState.rejoinToken`), the same one the radio advertises;
+    ///     `nil` when nothing advertises it (FaceTime, tests).
     public init(transport: any Transport, me: PlayerInfo, sessionName: String, games: [AnyGame],
-                maxPlayers: Int = PlayerPalette.count, reconnectGrace: TimeInterval = HostSession.defaultReconnectGrace) {
+                maxPlayers: Int = PlayerPalette.count, reconnectGrace: TimeInterval = HostSession.defaultReconnectGrace,
+                rejoinToken: String? = nil) {
         self.reconnectGrace = reconnectGrace
         var host = me
         if !(0..<PlayerPalette.count).contains(host.colorIndex) { host.colorIndex = 0 }
@@ -141,9 +144,16 @@ public final class HostSession: PlaySession {
         self.lobby = LobbyState(sessionName: sessionName, hostID: host.id, players: [host],
                                 selectedGameID: games.count == 1 ? games[0].id : nil,
                                 maxPlayers: min(max(1, maxPlayers), PlayerPalette.count),
-                                gameVersions: [host.id.rawValue: GameVersions.of(games)])
+                                gameVersions: [host.id.rawValue: GameVersions.of(games)],
+                                rejoinToken: rejoinToken)
         transport.onEvent = { [weak self] event in self?.handle(event) }
         transport.start()
+    }
+
+    /// A fresh rejoin token for a hosted game: 16 random bytes as 32 hex digits. Says nothing about who hosts.
+    nonisolated public static func makeRejoinToken() -> String {
+        var rng = SystemRandomNumberGenerator()
+        return (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &rng)) }.joined()
     }
 
     // MARK: - Lobby controls

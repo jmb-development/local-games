@@ -10,9 +10,13 @@ public enum MultipeerService {
     public static let bonjourServices = ["_\(serviceType)._tcp", "_\(serviceType)._udp"]
     /// Discovery-info key carrying the host's session name.
     public static let sessionNameKey = "name"
-    /// Discovery-info key carrying the host's `PlayerID`, so a phone rejoining after a relaunch finds the same
-    /// host although its radio identity (`PeerID`) is new on both sides of a restart.
-    public static let hostPlayerIDKey = "host"
+    /// Discovery-info key carrying the hosted game's rejoin token (`HostSession.rejoinToken`), so a phone
+    /// rejoining after a relaunch finds the same game although its radio identity (`PeerID`) is new on both sides
+    /// of a restart. A random token made fresh for each hosted game, never the host's lasting `PlayerID`: anyone
+    /// nearby can read discovery info, and it must not follow a child from one game to the next.
+    public static let rejoinTokenKey = "rejoin"
+    /// Longest rejoin token advertised; longer ones are left out rather than cut (a cut token never matches).
+    public static let maxRejoinTokenBytes = 64
     /// How long a client waits for a host to accept an invitation.
     public static let inviteTimeout: TimeInterval = 15
     /// `stopAfterFlushing()`: how long queued messages get before the session disconnects.
@@ -46,16 +50,16 @@ public struct DiscoveredHost: Identifiable, Hashable, Sendable {
     public let peer: PeerID
     /// The session name the host advertises.
     public let sessionName: String
-    /// The hosting player, if the host advertises it (`MultipeerService.hostPlayerIDKey`).
-    public let hostPlayerID: PlayerID?
+    /// The hosted game's rejoin token, if the host advertises it (`MultipeerService.rejoinTokenKey`).
+    public let rejoinToken: String?
     /// Identity for lists.
     public var id: PeerID { peer }
 
     /// Creates a discovered host.
-    public init(peer: PeerID, sessionName: String, hostPlayerID: PlayerID? = nil) {
+    public init(peer: PeerID, sessionName: String, rejoinToken: String? = nil) {
         self.peer = peer
         self.sessionName = sessionName
-        self.hostPlayerID = hostPlayerID
+        self.rejoinToken = rejoinToken
     }
 }
 
@@ -111,9 +115,9 @@ public final class MultipeerTransport: Transport {
     public private(set) var isRunning = false
     /// Event sink, called on the main actor.
     @ObservationIgnored public var onEvent: ((TransportEvent) -> Void)?
-    /// Host role: the hosting player, advertised so a relaunched phone can find this game again. Set before
-    /// `start()`.
-    @ObservationIgnored public var hostPlayerID: PlayerID?
+    /// Host role: the game's rejoin token (`HostSession.rejoinToken`), advertised so a relaunched phone can find
+    /// this game again. Set before `start()`.
+    @ObservationIgnored public var rejoinToken: String?
 
     @ObservationIgnored private let mcPeer: MCPeerID
     @ObservationIgnored private let session: MCSession
@@ -162,9 +166,9 @@ public final class MultipeerTransport: Transport {
         // Bonjour TXT entries are limited to 255 bytes; count bytes, not Characters (emoji are up to 25+).
         var info = [MultipeerService.sessionNameKey:
                         MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
-        // Sent whole or not at all: a cut-off id would never match. Ids are short, far inside a TXT entry.
-        if let hostPlayerID, hostPlayerID.rawValue.utf8.count <= 128 {
-            info[MultipeerService.hostPlayerIDKey] = hostPlayerID.rawValue
+        // Sent whole or not at all: a cut-off token would never match. Tokens are short, far inside a TXT entry.
+        if let rejoinToken, rejoinToken.utf8.count <= MultipeerService.maxRejoinTokenBytes {
+            info[MultipeerService.rejoinTokenKey] = rejoinToken
         }
         let adv = MCNearbyServiceAdvertiser(peer: mcPeer, discoveryInfo: info, serviceType: MultipeerService.serviceType)
         adv.delegate = proxy
@@ -373,7 +377,7 @@ public final class MultipeerTransport: Transport {
         let id = PeerID(mc.displayName)
         knownPeers[id] = mc
         let host = DiscoveredHost(peer: id, sessionName: info?[MultipeerService.sessionNameKey] ?? id.displayName,
-                                  hostPlayerID: info?[MultipeerService.hostPlayerIDKey].map { PlayerID($0) })
+                                  rejoinToken: info?[MultipeerService.rejoinTokenKey])
         if let i = discoveredHosts.firstIndex(where: { $0.peer == id }) {
             discoveredHosts[i] = host
         } else {

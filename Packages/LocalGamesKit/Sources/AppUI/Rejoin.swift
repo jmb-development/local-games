@@ -3,12 +3,13 @@ import GameCore
 import Networking
 
 /// What a phone that joined a nearby game remembers, so that if the app is closed or crashes it can offer
-/// "Rejoin Ava's game?" on the next launch and go straight back to the same host (found by `hostPlayerID`, since
-/// both radio identities change with a relaunch). Saved when the host lets this phone in and refreshed as matches
+/// "Rejoin Ava's game?" on the next launch and go straight back to the same host (found by the game's random
+/// `rejoinToken`, since both radio identities change with a relaunch; the host's lasting `PlayerID` is never
+/// advertised). Saved when the host lets this phone in and refreshed as matches
 /// start and end; cleared by a proper Leave or when the session ends any way but a lost connection.
 public struct RejoinRecord: Codable, Hashable, Sendable {
-    /// The hosting player.
-    public var hostPlayerID: PlayerID
+    /// The hosted game's rejoin token (`LobbyState.rejoinToken`), which its host advertises while it runs.
+    public var rejoinToken: String
     /// The name the host's game goes by, e.g. "Ava's game".
     public var sessionName: String
     /// The match this phone was in (`ClientSession.matchID`), if any.
@@ -17,8 +18,8 @@ public struct RejoinRecord: Codable, Hashable, Sendable {
     public var savedAt: Date
 
     /// Creates a record.
-    public init(hostPlayerID: PlayerID, sessionName: String, matchID: String?, savedAt: Date) {
-        self.hostPlayerID = hostPlayerID
+    public init(rejoinToken: String, sessionName: String, matchID: String?, savedAt: Date) {
+        self.rejoinToken = rejoinToken
         self.sessionName = sessionName
         self.matchID = matchID
         self.savedAt = savedAt
@@ -36,7 +37,7 @@ public struct RejoinRecord: Codable, Hashable, Sendable {
 
     /// The nearby host this record points to, if it is among `hosts`.
     public func host(in hosts: [DiscoveredHost]) -> DiscoveredHost? {
-        hosts.first { $0.hostPlayerID == hostPlayerID }
+        hosts.first { $0.rejoinToken == rejoinToken }
     }
 
     /// Home's question: "Rejoin Ava's game?".
