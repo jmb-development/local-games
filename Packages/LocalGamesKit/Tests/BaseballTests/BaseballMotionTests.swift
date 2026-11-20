@@ -38,14 +38,14 @@ final class BaseballMotionTests: XCTestCase {
             let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: y, aimX: 0, aimY: y)
             let late = Double.random(in: -0.2...0.2, using: &rng)
             let swing = B.Swing(pitch: 1, time: pitch.plateTime + late)
-            guard let contact = B.contact(pitch: pitch, swing: swing) else { continue }
-            let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
+            guard let contact = B.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
+            let ball = B.battedBall(contact, pitch: pitch, difficulty: .easy, rng: &rng)
             if ball.isFoul { fouls += 1; continue }
             fair += 1
             let bases = Int.random(in: 0...7, using: &rng), outs = Int.random(in: 0...2, using: &rng)
             let auto = B.fieldBall(ball, bases: bases, outs: outs, rng: &rng)
             var endings = [auto]
-            if let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: outs, rng: &rng) {
+            if let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: outs, difficulty: .easy, rng: &rng) {
                 chances += 1
                 if contest.chance.dive { dives += 1 }
                 XCTAssertFalse(contest.fielded.kind.isHit)
@@ -86,8 +86,8 @@ final class BaseballMotionTests: XCTestCase {
             let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: 0, y: y, aimX: 0, aimY: y)
             var n = 0
             for _ in 0..<50 {
-                let contact = B.contact(pitch: pitch, swing: B.Swing(pitch: 1, time: pitch.plateTime))!
-                let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
+                let contact = B.contact(pitch: pitch, swing: B.Swing(pitch: 1, time: pitch.plateTime), difficulty: .easy)!
+                let ball = B.battedBall(contact, pitch: pitch, difficulty: .easy, rng: &rng)
                 if !ball.isFoul, B.fieldBall(ball, bases: 0, outs: 0, rng: &rng).kind == .homeRun { n += 1 }
             }
             return n

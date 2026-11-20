@@ -26,6 +26,11 @@ public struct GameResult: Hashable, Codable, Sendable {
     /// What `PlayerStanding.score` counts, so the results read "3 rounds" or "42 crumbs" rather than a bare
     /// "3 pts" that means nothing for a game without points.
     public var scoreUnit: ScoreUnit
+    /// Small tables shown under the standings (a box score, say); empty for most games. Only sent when there are
+    /// some, and an older phone ignores them.
+    public var tables: [ResultTable] = []
+    /// One player singled out with a short reason ("Player of the game"); nil for most games.
+    public var spotlight: ResultSpotlight?
 
     public init(standings: [PlayerStanding], headline: String, scoreUnit: ScoreUnit = .points) {
         self.standings = standings.sorted { $0.rank < $1.rank }
@@ -33,13 +38,25 @@ public struct GameResult: Hashable, Codable, Sendable {
         self.scoreUnit = scoreUnit
     }
 
-    private enum CodingKeys: String, CodingKey { case standings, headline, scoreUnit }
+    private enum CodingKeys: String, CodingKey { case standings, headline, scoreUnit, tables, spotlight }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         standings = try c.decode([PlayerStanding].self, forKey: .standings)
         headline = try c.decode(String.self, forKey: .headline)
         scoreUnit = try c.decodeIfPresent(ScoreUnit.self, forKey: .scoreUnit) ?? .points
+        tables = try c.decodeIfPresent([ResultTable].self, forKey: .tables) ?? []
+        spotlight = try c.decodeIfPresent(ResultSpotlight.self, forKey: .spotlight)
+    }
+
+    /// The extras are left out when empty, so a game without them sends exactly what it always did.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(standings, forKey: .standings)
+        try c.encode(headline, forKey: .headline)
+        try c.encode(scoreUnit, forKey: .scoreUnit)
+        if !tables.isEmpty { try c.encode(tables, forKey: .tables) }
+        try c.encodeIfPresent(spotlight, forKey: .spotlight)
     }
 
     public var winners: [PlayerID] { standings.filter { $0.rank == 1 }.map(\.playerID) }

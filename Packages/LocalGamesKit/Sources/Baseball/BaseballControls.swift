@@ -275,7 +275,7 @@ private struct BattingAimPad: View {
             power = swing.power
         }
         let centre = point(aim, side: side)
-        let reach = Baseball.reachScale(power: power) / (2 * Baseball.batLimit) * Double(side)
+        let reach = Baseball.reachScale(power: power) * view.level.tuning.reach / (2 * Baseball.batLimit) * Double(side)
         let rx = CGFloat(Baseball.reachWidth * reach), ry = CGFloat(Baseball.reachHeight * reach)
         let oval = Path(ellipseIn: CGRect(x: centre.x - rx, y: centre.y - ry, width: 2 * rx, height: 2 * ry))
 

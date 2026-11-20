@@ -79,9 +79,11 @@ extension Baseball {
     /// Inside this much of the ring (`Contact.spot`) a well-timed swing is still Perfect.
     public static let perfectSpot = 0.45
 
-    /// Timing window half-width for a swing of `power` at a pitch taking `flight` seconds from hand to plate.
-    public static func timingWindow(flight: Double = 1, power: Double = mediumSwingPower) -> Double {
-        timingWindow * (0.6 + 0.4 * flight) * (1.15 - 0.3 * min(max(power, 0), 1))
+    /// Timing window half-width for a swing of `power` at a pitch taking `flight` seconds from hand to plate, at
+    /// the match's `difficulty` (`SpoonBallDifficulty.Tuning.timing`; Easy's is exactly today's window).
+    public static func timingWindow(flight: Double = 1, power: Double = mediumSwingPower,
+                                    difficulty: SpoonBallDifficulty) -> Double {
+        timingWindow * difficulty.tuning.timing * (0.6 + 0.4 * flight) * (1.15 - 0.3 * min(max(power, 0), 1))
     }
 
     /// How much the spoon ring grows (a tap) or shrinks (fully loaded) with power: 1 at half power.
@@ -97,9 +99,10 @@ extension Baseball {
     /// Where the spoon ring was against the ball: (up-down in ring half-heights, side to side in zone units, the
     /// distance from the ring's middle in ring radii). A swing without an aim (an older phone that only tapped)
     /// counts as aimed right at the ball.
-    static func spoonOffset(pitch: PitchRecord, swing: Swing) -> (under: Double, side: Double, spot: Double) {
+    static func spoonOffset(pitch: PitchRecord, swing: Swing,
+                            difficulty: SpoonBallDifficulty) -> (under: Double, side: Double, spot: Double) {
         guard let x = swing.x else { return (0, 0, 0) }
-        let scale = reachScale(power: swing.power)
+        let scale = reachScale(power: swing.power) * difficulty.tuning.reach
         let under = (swing.height - pitch.y) / (reachHeight * scale)
         let side = x - pitch.x
         let across = side / (reachWidth * scale)
@@ -109,12 +112,14 @@ extension Baseball {
     /// The contact a swing makes with a pitch, or nil for a miss. Pure and deterministic: the batter's phone uses
     /// it for the instant pop, the host to resolve the play, and both get the same answer. The ball has to cross
     /// inside the spoon ring (aimed with the left thumb, sized by the loaded power) and the swing has to be in time.
-    public static func contact(pitch: PitchRecord, swing: Swing) -> Contact? {
+    /// `difficulty`: the match's level (`PublicView.level`, `State.difficulty`); every phone and the host must pass
+    /// the same one.
+    public static func contact(pitch: PitchRecord, swing: Swing, difficulty: SpoonBallDifficulty) -> Contact? {
         let power = min(max(swing.power, 0), 1)
-        let window = timingWindow(flight: pitch.flight, power: power)
+        let window = timingWindow(flight: pitch.flight, power: power, difficulty: difficulty)
         let late = swing.time - pitch.plateTime
         let off = abs(late) / window
-        let (under, side, spot) = spoonOffset(pitch: pitch, swing: swing)
+        let (under, side, spot) = spoonOffset(pitch: pitch, swing: swing, difficulty: difficulty)
         guard off <= 1, spot <= 1 else { return nil }
         var grade: ContactGrade
         var quality: Double
@@ -130,7 +135,7 @@ extension Baseball {
         }
         // Off the middle of the spoon: weaker, and never Perfect.
         quality *= 1 - 0.55 * spot * spot
-        if spot > perfectSpot && grade == .perfect { grade = .good }
+        if spot > difficulty.tuning.perfectSpot && grade == .perfect { grade = .good }
         return Contact(quality: quality, timing: late, grade: grade, spot: spot, under: under, side: side,
                        power: power, height: pitch.y)
     }
@@ -200,8 +205,9 @@ extension Baseball {
         }
     }
 
-    public static func swingReport(pitch: PitchRecord, swing: Swing) -> SwingReport {
-        let window = timingWindow(flight: pitch.flight, power: swing.power)
+    public static func swingReport(pitch: PitchRecord, swing: Swing,
+                                   difficulty: SpoonBallDifficulty) -> SwingReport {
+        let window = timingWindow(flight: pitch.flight, power: swing.power, difficulty: difficulty)
         let late = (swing.time - pitch.plateTime) / window
         let timing: SwingReport.Timing
         switch late {
@@ -213,11 +219,11 @@ extension Baseball {
         case ...1.6: timing = .late
         default: timing = .wayLate
         }
-        let c = contact(pitch: pitch, swing: swing)
-        let (under, side, spot) = spoonOffset(pitch: pitch, swing: swing)
+        let c = contact(pitch: pitch, swing: swing, difficulty: difficulty)
+        let (under, side, spot) = spoonOffset(pitch: pitch, swing: swing, difficulty: difficulty)
         var aim: SwingReport.Aim?
         if spot > 0.5 {
-            let across = side / (reachWidth * reachScale(power: swing.power))
+            let across = side / (reachWidth * reachScale(power: swing.power) * difficulty.tuning.reach)
             aim = abs(under) >= abs(across) ? (under > 0 ? .lower : .higher) : (across > 0 ? .left : .right)
         }
         return SwingReport(timing: timing, grade: c?.grade, aim: aim, outsideRing: spot > 1)
@@ -249,8 +255,8 @@ extension Baseball {
     /// pulls to left field, late pushes to right); where the spoon met it lifts it (spoon under the ball: in the
     /// air; over it: on the ground), and so does the pitch's height; quality and power drive it (a big swing goes
     /// further, weak contact tops it into the ground or pops it up).
-    public static func ballPreview(_ c: Contact, pitch: PitchRecord) -> BattedBall {
-        let window = timingWindow(flight: pitch.flight, power: c.power)
+    public static func ballPreview(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty) -> BattedBall {
+        let window = timingWindow(flight: pitch.flight, power: c.power, difficulty: difficulty)
         let speed = maxExitSpeed * (0.42 + 0.58 * c.quality) * powerBoost(c.power) * pitch.kind.exitScale
         let spray = c.timing / window * 50
         let weak = max(0, 0.6 - c.quality) / 0.45
@@ -263,10 +269,11 @@ extension Baseball {
                           isFoul: abs(spray) > foulAngle || c.quality < 0.12)
     }
 
-    static func battedBall(_ c: Contact, pitch: PitchRecord, rng: inout GameRNG) -> BattedBall {
-        let centre = ballPreview(c, pitch: pitch)
+    static func battedBall(_ c: Contact, pitch: PitchRecord, difficulty: SpoonBallDifficulty,
+                           rng: inout GameRNG) -> BattedBall {
+        let centre = ballPreview(c, pitch: pitch, difficulty: difficulty)
         let spray = centre.spray + Double.random(in: -4...4, using: &rng)
-        let launch = min(max(centre.launch + Double.random(in: -4...4, using: &rng), -12), 70)
+        let launch = min(max(centre.launch + Double.random(in: -launchSpread...launchSpread, using: &rng), -12), 70)
         let isFoul = abs(spray) > foulAngle || c.quality < 0.12
         return BattedBall(speed: centre.speed, launch: launch, spray: spray, isFoul: isFoul)
     }
@@ -323,8 +330,14 @@ extension Baseball {
         public var dive: Bool
         public var by: PlayerID?
         public var layout: Double?
+        /// The match's level, set by the host (`fieldingChance`), so the chance carries every size its play is
+        /// judged by (`tuning`: the early-tap grace, the run's pull and hustle, a dive's and a lay-out's window)
+        /// and the host, every phone and the bots read the same ones. Nil only in a chance from before the field
+        /// existed, which was Easy.
+        public var difficulty: SpoonBallDifficulty?
         enum CodingKeys: String, CodingKey {
             case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
+            case difficulty = "df"
         }
 
         public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,
@@ -341,6 +354,9 @@ extension Baseball {
 
         /// The glove spot.
         public var point: Vec2 { Vec2(x, y) }
+
+        /// The sizes this chance is judged by (`difficulty`'s).
+        public var tuning: SpoonBallDifficulty.Tuning { (difficulty ?? .easy).tuning }
     }
 
     /// A ball in play and everything that happened, enough for every phone to animate it the same way.
@@ -477,7 +493,7 @@ extension Baseball {
             return r
         }
 
-        if ball.launch > 6 {
+        if ball.launch > airborneLaunch {
             // In the air: a parabola that lands `distance` away after `hang` seconds.
             var r = record
             let vz = ball.speed * sin(a), vh = ball.speed * cos(a)
@@ -562,16 +578,21 @@ extension Baseball {
     /// Whether the play hangs on the fielding side's tap, and how it ends either way. Every out a fielder makes
     /// with their glove (a catch, a grounder fielded) can be fumbled; a ball in the air that drops just out of
     /// someone's reach can be dived for. Home runs, walks and clean hits need no tap.
-    static func fieldingChance(_ ball: BattedBall, auto: HitRecord, bases: Int, outs: Int, rng: inout GameRNG)
+    /// `difficulty` scales every window (`SpoonBallDifficulty.Tuning.catchWindow`); the chance carries the
+    /// scaled window, so every phone times the tap by it.
+    static func fieldingChance(_ ball: BattedBall, auto: HitRecord, bases: Int, outs: Int,
+                               difficulty: SpoonBallDifficulty, rng: inout GameRNG)
         -> (chance: FieldChance, fielded: HitRecord, missed: HitRecord)? {
         let onFirst = bases & 1 != 0
+        let catchScale = difficulty.tuning.catchWindow
         let dir = polar(1, auto.spray)
         switch auto.kind {
         case .flyOut, .lineOut, .popOut:
             // A catch. Dropped, it squirts on a few steps and the batter is safe (a double if it was deep).
-            let window = auto.kind == .popOut ? popUpWindow : auto.kind == .flyOut ? flyWindow : lineDriveWindow
-            let chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.hang,
+            let window = (auto.kind == .popOut ? popUpWindow : auto.kind == .flyOut ? flyWindow : lineDriveWindow) * catchScale
+            var chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.hang,
                                      window: window, hang: auto.hang, dive: false)
+            chance.difficulty = difficulty
             var missed = auto
             let vh = auto.speed * cos(auto.launch * .pi / 180)
             let stop = dir * min(auto.distance + max(4, vh * 0.15), fenceDistance - 3)
@@ -584,9 +605,10 @@ extension Baseball {
 
         case .groundOut, .doublePlay:
             // A grounder to an infielder. Fumbled, it gets through to the outfield.
-            let window = auto.speed > 50 ? hardGrounderWindow : grounderWindow
-            let chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.fieldTime,
+            let window = (auto.speed > 50 ? hardGrounderWindow : grounderWindow) * catchScale
+            var chance = FieldChance(fielder: auto.fielder, x: auto.fieldX, y: auto.fieldY, time: auto.fieldTime,
                                      window: window, hang: 0, dive: false)
+            chance.difficulty = difficulty
             let (kind, stop, chaser, time) = throughTheInfield(BattedBall(speed: auto.speed, launch: auto.launch,
                                                                           spray: auto.spray, isFoul: false))
             var missed = auto
@@ -607,8 +629,9 @@ extension Baseball {
             let (diver, gap) = nearestFielder(to: landing, outfieldOnly: auto.distance > 45)
             let reach = fielderReach + fielderSpeed * max(0, auto.hang - 0.35)
             guard gap <= reach + diveRange else { return nil }
-            let chance = FieldChance(fielder: diver, x: landing.x, y: landing.y, time: auto.hang, window: diveWindow,
-                                     hang: auto.hang, dive: true)
+            var chance = FieldChance(fielder: diver, x: landing.x, y: landing.y, time: auto.hang,
+                                     window: diveWindow * catchScale, hang: auto.hang, dive: true)
+            chance.difficulty = difficulty
             var fielded = auto
             fielded.kind = auto.launch < 18 ? .lineOut : .flyOut
             fielded.fielder = diver
@@ -638,9 +661,10 @@ extension Baseball {
     /// over and over still lands too early and misses.
     public static let earlyTapGrace = 0.3
 
-    /// Whether a fielding tap `time` seconds into the play is too early to count as a try (see `earlyTapGrace`).
+    /// Whether a fielding tap `time` seconds into the play is too early to count as a try: before the catch band
+    /// opens (`chaseBandOpens`; the grace is the chance's level's, `SpoonBallDifficulty.Tuning.earlyTapGrace`).
     public static func isTooEarlyToField(_ time: Double, chance: FieldChance) -> Bool {
-        time < chance.time - chance.window - earlyTapGrace
+        time < chaseBandOpens(chance)
     }
 
     /// End bases for batter, first, second, third on a clean hit (runners not on base are dropped by the caller).

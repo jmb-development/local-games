@@ -31,11 +31,18 @@ extension Baseball {
     // MARK: Tuning
 
     /// A steered fielder runs this much faster than the auto-run to the same glove spot (never slower than this
-    /// times `fielderSpeed`), so running to the shadow yourself is always at least as quick as letting go.
+    /// times `fielderSpeed`), so running to the shadow yourself is always at least as quick as letting go. On Pro
+    /// only `Tuning.assist` of the extra (`hustle(for:)`).
     public static let chaseHustle = 1.25
     /// Inside this distance of the glove spot once the catch band is open, a steered fielder is drawn onto it by
-    /// the moment the ball arrives.
+    /// the moment the ball arrives. Scaled by `Tuning.assist` (`pull(for:)`).
     public static let chasePull = 6.0
+
+    /// `chaseHustle` at the chance's level: the auto-run's pace plus `Tuning.assist` of the extra (exactly
+    /// `chaseHustle` on Easy), so a steered run is never slower than letting go on any level.
+    public static func hustle(for chance: FieldChance) -> Double { 1 + (chaseHustle - 1) * chance.tuning.assist }
+    /// `chasePull` at the chance's level (exactly `chasePull` on Easy).
+    public static func pull(for chance: FieldChance) -> Double { chasePull * chance.tuning.assist }
     /// The steering target is never more than this far from the fielder (a still thumb under a gliding camera must
     /// not send them chasing off across the field).
     public static let chaseLeash = 12.0
@@ -68,12 +75,14 @@ extension Baseball {
         return r > fielderLimit ? p * (fielderLimit / r) : p
     }
 
-    /// When the catch band opens: from here on a touch is a try for the ball, and steering is locked.
+    /// When the catch band opens: from here on a touch is a try for the ball, and steering is locked. The early-tap
+    /// grace before the window is the chance's level's (`Tuning.earlyTapGrace`; `earlyTapGrace` on Easy), the
+    /// same one `isTooEarlyToField` uses, so a try in the band is never dropped as too early.
     public static func chaseBandOpens(_ chance: FieldChance) -> Double {
-        chance.time - chance.window - earlyTapGrace
+        chance.time - chance.window - chance.tuning.earlyTapGrace
     }
 
-    /// When the catch window itself opens for this run (`catchWindow`): `earlyTapGrace` after the band.
+    /// When the catch window itself opens for this run (`catchWindow`): the grace after the band.
     public static func chaseWindowOpens(_ chance: FieldChance, route: [ChaseMark]) -> Double {
         chance.time - catchWindow(chance, route: route)
     }
@@ -94,7 +103,7 @@ extension Baseball {
     /// How fast a steered fielder runs on this chance: `chaseHustle` times the auto-run's pace to the glove.
     public static func chaseSpeed(fielder: Int, chance: FieldChance) -> Double {
         let auto = (fielderHomes[fielder] - chance.point).length / autoArrival(chance)
-        return chaseHustle * max(fielderSpeed, auto)
+        return hustle(for: chance) * max(fielderSpeed, auto)
     }
 
     /// One steering message: from play-clock second `time` the fielder runs toward (`x`, `y`) (field units), or
@@ -159,6 +168,7 @@ extension Baseball {
         let band = chaseBandOpens(chance)
         let arrive = autoArrival(chance)
         let speed = chaseSpeed(fielder: fielder, chance: chance)
+        let pullDistance = pull(for: chance)
         var pos = fielderHomes[fielder]
         var target: Vec2?
         var steering = false
@@ -192,7 +202,7 @@ extension Baseball {
             if steering {
                 // Drawn onto the glove spot, or for a ball coming down at the wall the spot just inside it.
                 let spot = insideWall(glove)
-                if !pulled, t >= band - 1e-9, (spot - pos).length <= chasePull { pulled = true }
+                if !pulled, t >= band - 1e-9, (spot - pos).length <= pullDistance { pulled = true }
                 if pulled {
                     let left = chance.time - t
                     pos = left <= h + 1e-9 ? spot : pos + (spot - pos) * (h / left)
@@ -248,7 +258,8 @@ extension Baseball {
 
     // MARK: Laying out
 
-    /// The timing circle for a lay-out (`laysOut`): tighter than any chance's own.
+    /// The timing circle for a lay-out (`laysOut`): tighter than any chance's own. Scaled by `Tuning.catchWindow`
+    /// like every other window (`catchWindow`).
     public static let layoutWindow = 0.15
     /// Seconds from the ball reaching a fielder who laid out for it until they are up and can throw
     /// (`throwOpens`).
@@ -316,14 +327,16 @@ extension Baseball {
     public static func hustledDive(route: [ChaseMark], chance: FieldChance) -> Bool {
         guard chance.dive, !route.isEmpty else { return false }
         let trace = chaseTrace(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
-        return trace.bandSteering == true && (trace.bandGap ?? .infinity) <= chasePull
+        return trace.bandSteering == true && (trace.bandGap ?? .infinity) <= pull(for: chance)
     }
 
-    /// The catch window for this chance after this run (`hustledDive` widens a dive's; a lay-out, `laysOut`,
-    /// tightens it to `layoutWindow`).
+    /// The catch window for this chance after this run (`hustledDive` widens a dive's to a fly ball's; a lay-out,
+    /// `laysOut`, tightens it to `layoutWindow`), both at the chance's level (`Tuning.catchWindow`), like the
+    /// chance's own window.
     public static func catchWindow(_ chance: FieldChance, route: [ChaseMark]) -> Double {
-        if hustledDive(route: route, chance: chance) { return max(chance.window, flyWindow) }
-        if laysOut(route: route, chance: chance) { return min(chance.window, layoutWindow) }
+        let scale = chance.tuning.catchWindow
+        if hustledDive(route: route, chance: chance) { return max(chance.window, flyWindow * scale) }
+        if laysOut(route: route, chance: chance) { return min(chance.window, layoutWindow * scale) }
         return chance.window
     }
 

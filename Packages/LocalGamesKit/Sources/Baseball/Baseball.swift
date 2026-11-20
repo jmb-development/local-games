@@ -445,6 +445,8 @@ public enum Baseball: GameDefinition {
         public var atBatOver = false
         public var stats: [PlayerID: BatterStats] = [:]
         public var finished = false
+        /// The level the host picked in the lobby (`SpoonBallDifficulty`), fixed for the match.
+        public var difficulty: SpoonBallDifficulty = .easy
     }
 
     /// What every phone sees. Changes only at events (no per-tick fields), so it is re-sent rarely.
@@ -483,11 +485,14 @@ public enum Baseball: GameDefinition {
         public var batterHits: Int? = nil
         /// The steering marks on the open fielding chance (nil when nobody has steered it).
         public var route: [ChaseMark]? = nil
+        /// The match's level (`SpoonBallDifficulty`; read it through `level`). Optional, so a view without it
+        /// still decodes (as Easy).
+        public var difficulty: SpoonBallDifficulty? = nil
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
-            case finished = "f", throwChoice = "tc", batterHits = "bh", route = "rt"
+            case finished = "f", throwChoice = "tc", batterHits = "bh", route = "rt", difficulty = "df"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -598,7 +603,7 @@ public enum Baseball: GameDefinition {
             switch action {
             case let .pitch(aim):
                 try validatePitch(state, aim, from: player)
-                return throwPitch(&state, aim)
+                return throwPitch(&state, aim, accuracy: state.difficulty.tuning.pitchAccuracy)
             case let .swing(swing):
                 let pitch = try validateBatterAction(state, pitchNumber: swing.pitch, from: player)
                 try validateSwing(state, swing, pitch: pitch)
@@ -772,9 +777,9 @@ public enum Baseball: GameDefinition {
     // MARK: Pitch and swing
 
     /// Releases the pitch: the host grades the wind-up and scatters the pitch from its aim by the miss
-    /// (`SpoonBallPitchAccuracy`, from its own seeded RNG). `accuracy` holds the scatter table (Easy by default).
+    /// (`SpoonBallPitchAccuracy`, from its own seeded RNG). `accuracy` holds the scatter table (the match's level's).
     static func throwPitch(_ state: inout State, _ aim: Aim,
-                           accuracy table: SpoonBallPitchAccuracy = .easy) -> [GameEffect] {
+                           accuracy table: SpoonBallPitchAccuracy) -> [GameEffect] {
         var grade: PitchGrade?
         var centre = Vec2(aim.x, aim.y)
         let landed: Vec2
@@ -852,12 +857,12 @@ public enum Baseball: GameDefinition {
 
     static func resolveSwing(_ state: inout State, _ swing: Swing, pitch: PitchRecord) -> [GameEffect] {
         state.swing = swing
-        guard let contact = contact(pitch: pitch, swing: swing) else {
+        guard let contact = contact(pitch: pitch, swing: swing, difficulty: state.difficulty) else {
             state.contactQuality = nil
             return callStrike(&state, swinging: true)
         }
         state.contactQuality = contact.quality
-        let ball = battedBall(contact, pitch: pitch, rng: &state.rng)
+        let ball = battedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng)
         if ball.isFoul {
             state.call = .foul
             if state.strikes < strikesForOut - 1 { state.strikes += 1 }
@@ -865,7 +870,8 @@ public enum Baseball: GameDefinition {
             return []
         }
         let auto = fieldBall(ball, bases: state.bases, outs: state.outs, rng: &state.rng)
-        if let contest = fieldingChance(ball, auto: auto, bases: state.bases, outs: state.outs, rng: &state.rng) {
+        if let contest = fieldingChance(ball, auto: auto, bases: state.bases, outs: state.outs,
+                                        difficulty: state.difficulty, rng: &state.rng) {
             // A fielder can get there: the play waits for the fielding side's tap (or the window to close).
             state.call = .inPlay
             state.hit = nil
@@ -982,7 +988,8 @@ public enum Baseball: GameDefinition {
         case .aim:
             guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
             // The pitcher ran out of time: a gentle pitch down the middle-ish.
-            return throwPitch(&state, Aim(kind: .simmer, x: 0, y: 0, accuracy: 0.4))
+            return throwPitch(&state, Aim(kind: .simmer, x: 0, y: 0, accuracy: 0.4),
+                              accuracy: state.difficulty.tuning.pitchAccuracy)
         case .pitch:
             guard let pitch = state.pitch, elapsed >= pitch.plateTime + takeGrace else { return [] }
             return resolveTake(&state, pitch: pitch)
@@ -1118,7 +1125,8 @@ public enum Baseball: GameDefinition {
                    phaseSeconds: Double(state.phaseSteps) * dt,
                    finished: state.finished,
                    batterHits: state.batter.map { state.stats[$0]?.hits ?? 0 },
-                   route: state.phase == .play && state.chance != nil && !state.route.isEmpty ? state.route : nil)
+                   route: state.phase == .play && state.chance != nil && !state.route.isEmpty ? state.route : nil,
+                   difficulty: state.difficulty)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }
@@ -1157,7 +1165,13 @@ public enum Baseball: GameDefinition {
         } else {
             headline = "A tie, \(high) to \(low)"
         }
-        return GameResult(standings: standings, headline: headline, scoreUnit: ScoreUnit("run", "runs"))
+        var result = GameResult(standings: standings, headline: headline, scoreUnit: ScoreUnit("run", "runs"))
+        // The box score and the player of the game (`BaseballBoxScore`).
+        result.tables = boxScore(state)
+        result.spotlight = playerOfTheGame(state).map {
+            ResultSpotlight(title: "Player of the game", playerID: $0.player, reason: $0.reason)
+        }
+        return result
     }
 
     static func statLine(_ stats: BatterStats?, team: Int) -> String {

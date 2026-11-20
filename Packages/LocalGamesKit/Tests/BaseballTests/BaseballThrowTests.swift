@@ -36,13 +36,13 @@ final class BaseballThrowTests: XCTestCase {
             let power = Double.random(in: 0.15...1, using: &rng)
             let height = y + Double.random(in: -0.35...0.35, using: &rng)
             let swing = B.Swing(pitch: 1, time: pitch.plateTime + late, height: height, power: power)
-            guard let contact = B.contact(pitch: pitch, swing: swing) else { continue }
-            let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
+            guard let contact = B.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
+            let ball = B.battedBall(contact, pitch: pitch, difficulty: .easy, rng: &rng)
             guard !ball.isFoul else { continue }
             let bases = Int.random(in: 1...7, using: &rng)
             let outs = Int.random(in: 0...1, using: &rng)
             let auto = B.fieldBall(ball, bases: bases, outs: outs, rng: &rng)
-            guard let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: outs, rng: &rng),
+            guard let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: outs, difficulty: .easy, rng: &rng),
                   let targets = B.throwTargets(for: contest.fielded, bases: bases) else { continue }
             let lag = Double.random(in: 0...0.35, using: &rng)
             let opens = B.throwOpens(contest.chance, caughtAt: contest.chance.time + lag)

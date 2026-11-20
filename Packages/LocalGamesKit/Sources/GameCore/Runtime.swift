@@ -43,10 +43,13 @@ public final class HostRuntime<G: GameDefinition>: HostGameRuntime {
     public let players: [PlayerInfo]
     public private(set) var state: G.State
 
-    public init(players: [PlayerInfo], seed: UInt64) {
+    /// `settings`: the host's lobby picks; resolved against `G.settings` (unknown ones dropped, missing or invalid
+    /// ones defaulted) before the game sees them.
+    public init(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues = [:]) {
         self.info = G.info
         self.players = players
-        self.state = G.initialState(players: players, seed: seed)
+        self.state = G.initialState(players: players, seed: seed,
+                                    settings: GameSetting.resolve(settings, for: G.settings))
     }
 
     public func apply(_ input: GameInput<Data>) throws -> [GameEffect] {
@@ -158,11 +161,13 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
 
     private typealias BotFactory = @MainActor (BotSeat, any BotClock, Bool, Data, Data) throws -> any BotRuntime
 
-    private let _makeHost: @MainActor ([PlayerInfo], UInt64) -> any HostGameRuntime
+    private let _makeHost: @MainActor ([PlayerInfo], UInt64, GameSettingValues) -> any HostGameRuntime
     private let _makeClient: @MainActor (PlayerID, [PlayerInfo], Bool, Data, Data) throws -> any ClientGameRuntime
     private let _makeBot: BotFactory?
     /// The game's habit learning (`HabitLearningGame`), `nil` when its bots don't learn people's habits.
     public let habitLearner: HabitLearner?
+    /// The choices the host makes in the lobby for this game (`GameDefinition.settings`); empty for most games.
+    public let settings: [GameSetting]
     #if os(iOS)
     private let _makeView: @MainActor (any ClientGameRuntime) -> AnyView
     #endif
@@ -180,7 +185,8 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
         }
         self.info = info
         habitLearner = HabitLearner.make(for: G.self)
-        _makeHost = { players, seed in HostRuntime<G>(players: players, seed: seed) }
+        settings = G.settings
+        _makeHost = { players, seed, settings in HostRuntime<G>(players: players, seed: seed, settings: settings) }
         _makeClient = { me, players, isHost, pub, priv in
             GameViewContext<G>(me: me, players: players, isHost: isHost,
                                publicView: try GameCoding.decode(G.PublicView.self, from: pub),
@@ -196,8 +202,10 @@ public final class AnyGame: Identifiable, @unchecked Sendable {
         #endif
     }
 
-    @MainActor public func makeHostRuntime(players: [PlayerInfo], seed: UInt64) -> any HostGameRuntime {
-        _makeHost(players, seed)
+    /// `settings`: the host's lobby picks for this game (`GameSetting`); validated before the game sees them.
+    @MainActor public func makeHostRuntime(players: [PlayerInfo], seed: UInt64,
+                                           settings: GameSettingValues = [:]) -> any HostGameRuntime {
+        _makeHost(players, seed, settings)
     }
 
     /// Create a client runtime from the first public/private views the host sent.
