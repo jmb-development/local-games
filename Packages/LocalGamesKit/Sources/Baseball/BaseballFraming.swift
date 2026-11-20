@@ -29,8 +29,8 @@ import simd
 /// for home runs to land on, and a band of tile along the top edge. The bottom-left column (who is up, the call,
 /// the pitch note) and the catch disc are as before.
 ///
-/// **Batting** (`batting`): the strike-zone view, for the batter and everyone watching while a pitch is aimed and
-/// thrown: eye (0, 16.2, 22) looking at (0, 7.3, 0), field of view 42, 22 degrees down. The owner asked for this
+/// **Batting** (`batting`): the strike-zone view, for the batter and everyone but the pitcher while a pitch is
+/// aimed: eye (0, 16.2, 22) looking at (0, 7.3, 0), field of view 42, 22 degrees down. The owner asked for this
 /// view by name, so this one shot is exempt from the 35 degree minimum elevation of the tabletop grammar. The
 /// picture is three rows. Top: backsplash tile behind the HUD (chrome, a one-row turn strip, the scoreboard), the
 /// chocolate wall just under it, then the outfielders on the cloth. Middle: the infielders, the pitcher (feet
@@ -47,9 +47,31 @@ import simd
 ///     back wall's foot                  about y 36
 ///     ball                              13 pt at the release, 22 pt at the plate
 ///
-/// **Pitching** (`pitching`): the pitcher's own phone while aiming and throwing: a raised view from behind the
-/// plate, centred and square on, 42.6 degrees down, eye (0, 37, 29) looking at (0, 2, -9), field of view 41. The
-/// zone frame is about 73 pt wide inside, left of the pad and above the catcher; the mitt rests beside the plate.
+/// **The pitcher's view** (`moundSide`): the pitcher's own phone, all through aiming and the pitch, from behind
+/// and above the mound a little out past the throwing shoulder, looking in at the plate: eye (2.5, 19, -42)
+/// looking at (1, 0.5, -2), field of view 40, 25 degrees down. The picture is mirrored against the views from
+/// behind the plate (`ShotKind.mirrored`, `isMirrored(for:at:)`): first base on the left. The pitcher stands below
+/// and beside the zone, the ball waits in the open, and the pitch chips, the pad and (once thrown) the
+/// bottom-left column sit clear of all of it; the top of the picture meets the counter short of its edge behind
+/// home, so there is no sky past the plate.
+///
+/// **Pitching** (`pitching`): a raised view from behind the plate, centred and square on, 42.6 degrees down, eye
+/// (0, 37, 29) looking at (0, 2, -9), field of view 41: where the pitcher's camera cuts round to at contact.
+///
+/// **Plate side** (`plateSide`; `pitchShot(for:)`): every phone but the pitcher's, once the pitch is thrown (from
+/// the wind-up until contact or the call): behind the plate like the batting shot, a little further back and
+/// higher with a longer lens, eye (0, 18, 25) looking at (0, 5.6, -4), field of view 37, 23 degrees down, under
+/// the same requirements on the pieces round the zone and every pitch to the scatter's limit clear of the
+/// batting HUD (which these phones keep through the pitch). The camera glides into it from the batting shot
+/// through the wind-up and eases out of it after the ball at contact.
+///
+/// **The pitcher's cuts**: the pitcher's view looks the other way across the table from every other shot, so the
+/// pitcher's camera cuts into and out of it rather than swinging over the top of the plate
+/// (`SpoonBallCamera.turnsRound`: a reverse-angle cut). It holds the mound shot between pitches (through a ball or
+/// strike call). It cuts out at contact, round to `pitching`, easing out to the play from there; and to the field
+/// shot when a call ends the half-inning (the switch) or the game. It cuts in whenever a pitcher's next pitch is
+/// up to aim from any other shot: after a ball in play, the first pitch of a half-inning (the new pitcher), and
+/// the first pitch of the game. No other phone cuts.
 ///
 /// **Chase** (`chase(at:)`): a fielding chance in the outfield with the ball in the air long enough (`chases`)
 /// brings every phone's camera in from the field shot to about half the distance, along the ball's line, with
@@ -137,6 +159,10 @@ public enum SpoonBallFraming {
     /// Which shot a phone is in.
     public enum ShotKind: Sendable, Hashable {
         case field, batting, pitching
+        /// While a pitch is on its way, on every phone but the pitcher's: behind the plate (`plateSide`).
+        case plateSide
+        /// The pitcher's own phone while aiming and throwing: behind the mound, looking in (`moundSide`).
+        case moundSide
         /// The diamond, for a throw picked on a ground ball: `infield`.
         case infield
         /// Closer in on a fielding chance in the outfield, at the glove spot (field units): `chase(at:)`.
@@ -148,13 +174,21 @@ public enum SpoonBallFraming {
             case .infield: return SpoonBallFraming.infield
             case .batting: return SpoonBallFraming.batting
             case .pitching: return SpoonBallFraming.pitching
+            case .plateSide: return SpoonBallFraming.plateSide
+            case .moundSide: return SpoonBallFraming.moundSide
             case let .chase(x, y): return SpoonBallFraming.chase(at: Vec2(x, y))
             }
         }
 
-        /// 1 in the behind-the-plate batting shot, 0 in the others: how far the things that only suit that view
-        /// have come in (the smaller ball; the batter's mark token is hidden).
-        public var behindPlate: Float { self == .batting ? 1 : 0 }
+        /// 1 in the behind-the-plate shots (the batting shot, and the batting side's pitch shot), 0 in the others:
+        /// how far the things that only suit that view have come in (the smaller ball; the batter's mark token is
+        /// hidden).
+        public var behindPlate: Float { self == .batting || self == .plateSide ? 1 : 0 }
+
+        /// Whether this shot looks in at home from the outfield side, so the picture is the mirror of the views
+        /// from behind the plate: first base on the left, and a pitch aimed at the zone's right (the batter's left,
+        /// +x) seen on the left. Controls laid out for the view from behind the plate flip with it.
+        public var mirrored: Bool { self == .moundSide }
     }
 
     /// The whole field, from high behind home plate (ball in play, between half-innings).
@@ -165,8 +199,25 @@ public enum SpoonBallFraming {
     /// a zone about 124 pt wide, the pitcher's feet clear the zone's top bar, and the far wall ends just under
     /// the HUD.
     public static let batting = Shot(eye: [0, 16.2, 22.0], look: [0, 7.3, 0], fieldOfView: 42)
-    /// The pitcher's own view while aiming and throwing: raised behind the plate, looking out at the mound.
+    /// Raised behind the plate, looking out at the mound: the pitcher's camera cuts round to it at contact
+    /// (from `moundSide`) and eases out from there after the ball.
     public static let pitching = Shot(eye: [0, 37, 29], look: [0, 2, -9], fieldOfView: 41)
+    /// The pitch as everyone but the pitcher sees it come (`ShotKind.plateSide`, from the wind-up until contact or
+    /// the call): behind the plate like the batting shot, a little further back and higher, with a longer lens
+    /// (37), so the ball grows on its way in and the pitcher stands out beyond the zone. It meets every requirement
+    /// the batting shot has on the pieces round the zone: the pitcher's feet above the cutter's top bar, the
+    /// catcher wholly under the zone with a low strike passing above the cap, the batter and the mitt clear, and
+    /// every pitch to the scatter's limit clear of the batting HUD. 23 degrees down: exempt from the tabletop
+    /// grammar's minimum like the batting shot (it is the view along the pitch).
+    public static let plateSide = Shot(eye: [0, 18, 25], look: [0, 5.6, -4], fieldOfView: 37)
+    /// The pitcher's own view (`ShotKind.moundSide`) while aiming and until contact or the call: from behind and
+    /// above the mound, a little out past the throwing (first-base) shoulder, looking in at the plate, so the
+    /// pitcher stands below and beside the zone, the ball leaves the hand in the open and runs away down to the
+    /// zone, and the batter waits beyond. 25 degrees down: steep enough that the top of the picture meets the
+    /// counter well short of its edge behind home (`counterNearZ`), so there is no sky past the plate; exempt
+    /// from the grammar's minimum like the other views along the pitch. The picture is mirrored (`mirrored`):
+    /// first base on the left.
+    public static let moundSide = Shot(eye: [2.5, 19, -42], look: [1, 0.5, -2], fieldOfView: 40)
     /// The diamond from behind home, closer and steeper than the field shot, while a throw is picked on a ground
     /// ball (the bases big enough to be the tap targets).
     public static let infield = Shot(eye: [0, 64, 46], look: [0, 0, -11], fieldOfView: 40)
@@ -229,23 +280,25 @@ public enum SpoonBallFraming {
     /// out to follow the ball. Everyone else pulls out this long after the play arrives.
     public static let contactHold: Double = 0.12
 
-    /// The shot this phone wants now: the pitcher's view while I pitch, the batting view for everyone else while a
-    /// pitch is being aimed or thrown (and while a ball / strike / foul call is up, so it doesn't bounce out and
-    /// back between pitches), and the field once the ball is in play.
+    /// The shot this phone wants now: on the pitcher's own phone the mound shot all through aiming and the pitch
+    /// (no cut at the wind-up); everyone else the batting shot while it is aimed and the plate-side shot once it is
+    /// thrown (`pitchShot`: from the wind-up on, and while a ball / strike / foul call is up, so it doesn't bounce
+    /// out and back before the next pitch is aimed); and the field once the ball is in play.
     public static func shotKind(for client: BaseballClient, at now: Double) -> ShotKind {
         guard let view = client.view, !view.finished else { return .field }
-        let close: ShotKind = view.pitcher == client.me ? .pitching : .batting
+        let close: ShotKind = view.pitcher == client.me ? .moundSide : .batting
+        let thrown = pitchShot(for: client)
         switch view.phase {
         case .aim:
             return close
         case .pitch:
             // My own hit leaves the spoon at once (before the host's play arrives).
             if client.myContact != nil, let at = client.mySwingAt, now - at >= contactHold { return .field }
-            return close
+            return thrown
         case .play:
-            guard view.hit != nil || view.chance != nil else { return close }
+            guard view.hit != nil || view.chance != nil else { return thrown }
             let time = client.playTime(at: now)
-            guard time >= contactHold else { return close }
+            guard time >= contactHold else { return thrown }
             // A throw being picked, and the throw: the diamond (after the chase shot has shown a deep catch). Timed
             // on the play clock, which only runs forward (not the drawn play's, which goes back to the throw when
             // the settled play arrives late), so once the camera has left the catch it never goes back to it. The
@@ -266,6 +319,19 @@ public enum SpoonBallFraming {
         case .switchSides, .over:
             return .field
         }
+    }
+
+    /// The shot a thrown pitch is watched in on this phone: from behind the mound on the pitcher's own, behind the
+    /// plate on every other (the batter, the fielders and anyone watching).
+    public static func pitchShot(for client: BaseballClient) -> ShotKind {
+        guard let view = client.view else { return .plateSide }
+        return view.pitcher == client.me ? .moundSide : .plateSide
+    }
+
+    /// Whether the shot this phone wants now is mirrored (`ShotKind.mirrored`: the pitcher's own view from behind
+    /// the mound), for controls laid out for the view from behind the plate, like the pitch aim pad.
+    public static func isMirrored(for client: BaseballClient, at now: Double) -> Bool {
+        shotKind(for: client, at: now).mirrored
     }
 
     // MARK: Following the play
@@ -303,15 +369,17 @@ public enum SpoonBallFraming {
     /// On the batter's own phone the ball leaves the spoon before the host's play arrives: the camera follows my
     /// contact's preview line, fielded as the host would field it (`Play(predicting:)`), so it moves out once and
     /// carries on when the play arrives (a foul holds the batting shot). Timed on the drawn play
-    /// (`BaseballClient.motionTime`), so while a late call holds the ball at the glove the camera holds on the
-    /// catch too; every move away from a catch is timed on the play clock, which only runs forward, so it never
-    /// goes back in. Pure and deterministic.
+    /// (`BaseballClient.motionTime`), and every move away from a catch on `catchPullTime`: held at the glove until
+    /// the catch's window has closed and its call is in, so while a late call holds the ball at the glove the
+    /// camera holds on the catch too, then running forward only, so it never goes back in. (A tag-up's pull out to
+    /// the bases runs on the play clock from the glove: its pick opens on the host's clock.) Pure and
+    /// deterministic.
     public static func aim(for client: BaseballClient, at now: Double, still: Bool = false) -> CameraAim {
         var kind = shotKind(for: client, at: now)
         guard let view = client.view, !view.finished else { return CameraAim(kind) }
         // My own contact, before the host's play arrives (`myPreview` is there only after my swing met the ball).
         let preview = view.phase == .pitch ? client.myPreview : nil
-        if let preview, preview.isFoul { kind = .batting }
+        if let preview, preview.isFoul { kind = .plateSide }
         guard !still else { return CameraAim(kind) }
         let play: Play
         var share = 1.0
@@ -325,12 +393,15 @@ public enum SpoonBallFraming {
         }
         guard let shot = playShot(play) else { return CameraAim(kind) }
         // Out of the shot the pitch was watched in, from the moment the ball is in play: eased, so the camera sets
-        // off without a jolt (slowly at first, so the burst at the plate still reads).
-        let close: ShotKind = view.pitcher == client.me ? .pitching : .batting
-        return CameraAim(kind: kind, shot: mix(close.shot, shot, share * ease(play.playTime / leaveSeconds)))
+        // off without a jolt (slowly at first, so the burst at the plate still reads). The pitcher's mound shot
+        // looks in at home, so their camera cuts round at contact (`SpoonBallCamera` cuts rather than swing through
+        // a turn of more than a right angle) to the raised view from behind the plate (`pitching`), and sets off
+        // from there (the pitcher's cuts: see the header).
+        let close = pitchShot(for: client) == .plateSide ? plateSide : pitching
+        return CameraAim(kind: kind, shot: mix(close, shot, share * ease(play.playTime / leaveSeconds)))
     }
 
-    /// Seconds over which the camera's aim eases from the batting (or pitching) shot onto the play.
+    /// Seconds over which the camera's aim eases from the shot the pitch was watched in onto the play.
     public static let leaveSeconds: Double = 0.45
     /// How far the batter's own camera goes toward its guess of the play (`myPreview`, before the host's spread)
     /// before the play itself arrives: short of all the way, so a guess that was too far out never has to come
@@ -339,7 +410,8 @@ public enum SpoonBallFraming {
 
     /// What the moving camera goes by: the play (settled, or a fielding chance and any throw choice still open),
     /// the bases occupied when the ball was hit, the play clock (`BaseballClient.playTime`, which only runs
-    /// forward), the drawn play's clock (`motionTime`) and whether my own catch tap was good (nil: none).
+    /// forward), the drawn play's clock (`motionTime`), the clock the camera eases away from a catch on
+    /// (`pullTime`) and whether my own catch tap was good (nil: none).
     /// `route`: how the chance's fielder is steered, as this phone draws it (`BaseballClient.drawnRoute`), so the
     /// camera follows the fielder where the player runs them (and lays them out), not the auto-run.
     struct Play {
@@ -349,6 +421,9 @@ public enum SpoonBallFraming {
         var bases: Int
         var playTime: Double
         var time: Double
+        /// The play clock held at the glove while the catch is being called (`catchPullTime`): every ease away
+        /// from a catch runs on it, so it only runs forward and never brings the camera back in.
+        var pullTime: Double
         var myCatch: Bool?
         var route: [Baseball.ChaseMark] = []
 
@@ -361,6 +436,15 @@ public enum SpoonBallFraming {
             playTime = client.playTime(at: now)
             time = client.motionTime(at: now)
             myCatch = client.myCatchMade
+            // My own good catch is called here at the tap, against the window it was judged by; everyone else's
+            // when the host's call arrives.
+            let mine = client.myCatchMade == true ? client.myCatch?.time : nil
+            let called = [mine, client.chanceCallAt].compactMap { $0 }.min()
+            let clock = playTime, drawn = route, tapped = client.myCatch != nil, judged = client.myCatchWindow
+            pullTime = chance.map {
+                SpoonBallFraming.catchPullTime(clock, chance: $0, window: judged ?? Baseball.catchWindow($0, route: drawn),
+                                               calledAt: called, tapped: tapped)
+            } ?? clock
         }
 
         /// My own hit, `time` seconds after the swing with `bases` occupied, before the host's play arrives: my
@@ -374,6 +458,9 @@ public enum SpoonBallFraming {
             self.bases = bases
             self.playTime = time
             self.time = time
+            self.pullTime = guess.chance.map {
+                SpoonBallFraming.catchPullTime(time, chance: $0, window: $0.window, calledAt: nil, tapped: false)
+            } ?? time
             self.myCatch = nil
         }
     }
@@ -436,8 +523,9 @@ public enum SpoonBallFraming {
         // in the picture all along, so the targets are on screen, clear of the HUD, the moment the pick opens,
         // and nothing has to sweep out to them. A deep fly's tag-up: followed close, then eased out to the catch
         // and those bases over `tagUpPullSeconds` from the glove (on the play clock, which only runs
-        // forward, so a late call never brings it back in), on screen by the earliest the pick opens. Off the
-        // glove, the camera eases on to follow the ball (`hitFraming`).
+        // forward, so a late call never brings it back in), on screen by the earliest the pick opens. That is on
+        // the host's clock whenever the call comes, so this one pull doesn't wait for the call (`catchPullTime`).
+        // Off the glove, the camera eases on to follow the ball (`hitFraming`).
         if targets != 0 {
             var shot = throwFraming(chance, targets: targets, bases: play.bases, route: play.route, at: play.time,
                                     chased: chased)
@@ -457,13 +545,12 @@ public enum SpoonBallFraming {
         }
         // In to the glove, then held there (the ball sits in it while the call comes): a catch with no throw to
         // pick stays on the catch, or, with runners on, eases out just far enough to take in the bases they
-        // are on (`basesFraming`) once it is known to be caught: at once on my own phone after my own catch, on
-        // the drawn play elsewhere.
+        // are on (`basesFraming`) once it is known to be caught (on my own phone at my own good tap) and the
+        // window has closed, `infieldHold` after the call is in (`catchPullTime`).
         let atGlove = chanceFraming(chance, hit: nil, route: play.route, at: min(play.time, chance.time))
         guard play.bases != 0, play.hit?.fielded == true || play.myCatch == true else { return atGlove }
-        let clock = play.myCatch == true ? max(play.time, play.playTime) : play.time
         let out = basesFraming(spot: chance.point, live: play.bases)
-        return mix(atGlove, out, ease((clock - chance.time - infieldHold) / pullSeconds))
+        return mix(atGlove, out, ease((play.pullTime - chance.time - infieldHold) / pullSeconds))
     }
 
     /// The fixed shot after a quick catch with `bases` occupied: the diamond for a ball fielded on the ground or
@@ -492,6 +579,30 @@ public enum SpoonBallFraming {
     /// bottom (SE y up to 262), so home, which comes in from below the screen as the camera eases out of the
     /// catch, is wholly on screen before the camera has quite arrived.
     static let tagUpTargetBox = Framer.Box(left: 0.2, right: 0.84, top: 0.5, bottom: 0.4)
+
+    /// The clock the camera eases away from a catch on, at play-clock `playTime`: the play clock until the ball
+    /// reaches the glove, then held there until the catch's `window` has closed and the call on it (`calledAt`:
+    /// my own good tap, or the host's call arriving, `BaseballClient.chanceCallAt`) is in, whichever is later, and
+    /// running on from there. So while a late call holds the drawn ball at the glove the camera holds on the
+    /// catch too, however late the call, and eases out from the start once it lands. On the phone that `tapped`
+    /// the hold is capped (`lateCallWait` after the window closes: the host calls a chance by
+    /// `Baseball.fieldGrace` after its window, and the call takes a trip to arrive), so a lost call never leaves
+    /// the catcher's camera on the glove; that phone passes the window its tap was judged by
+    /// (`BaseballClient.myCatchWindow`), which the host's route landing doesn't move. Every other phone waits for
+    /// the call however long it takes (nothing after the catch can show before the play arrives anyway). It only
+    /// runs forward, so the camera never goes back in.
+    static func catchPullTime(_ playTime: Double, chance: Baseball.FieldChance, window: Double, calledAt: Double?,
+                              tapped: Bool) -> Double {
+        guard playTime > chance.time else { return playTime }
+        let close = chance.time + window
+        let wait = max(close, calledAt ?? .infinity)
+        let held = tapped ? min(wait, close + lateCallWait) : wait
+        return chance.time + max(0, playTime - held)
+    }
+
+    /// The longest the camera on the phone that tapped waits on a catch after its window has closed for the call
+    /// to come in (`catchPullTime`): the host's `Baseball.fieldGrace`, and a round trip.
+    public static let lateCallWait: Double = Baseball.fieldGrace + 0.3
 
     /// Smootherstep of `x` clamped to 0 ... 1: no jolt as an ease starts or ends.
     static func ease(_ x: Double) -> Double {
@@ -1020,6 +1131,10 @@ public enum SpoonBallFraming {
     }
     /// The tiled back wall of the kitchen, where the counter ends.
     public static let backWallZ: Float = -170
+    /// The counter's near edge behind home plate, and its half-width: walnut from the back wall to here, far
+    /// wider and deeper than any shot sees (the pitcher's view looks back past home onto it).
+    public static let counterNearZ: Float = 300
+    public static let counterHalfWidth: Float = 400
 
     // MARK: Strike zone and pitch
 
@@ -1288,10 +1403,10 @@ public struct SpoonBallCamera: Sendable {
     }
 
     /// Steps `dt` seconds toward `aim` (`SpoonBallFraming.aim`, which may move every frame as it follows the
-    /// ball); `cut` jumps straight there.
+    /// ball); `cut` jumps straight there, and so does a turn round (`turnsRound`).
     public mutating func follow(_ aim: SpoonBallFraming.CameraAim, dt: Double, cut: Bool = false) {
         let shot = aim.shot
-        if cut {
+        if cut || Self.turnsRound(from: self.shot, to: shot) {
             self = SpoonBallCamera(aim)
             return
         }
@@ -1311,6 +1426,16 @@ public struct SpoonBallCamera: Sendable {
             stepRate = Step(eye: (eye - before.eye) / h, look: (look - before.look) / h,
                             fieldOfView: (fieldOfView - before.fieldOfView) / h)
         }
+    }
+
+    /// Whether going from `from` to `to` turns the camera round, through more than a right angle across the
+    /// table (out of the pitcher's view behind the mound at contact, and back into it when a new batter comes up
+    /// after a ball in play; between pitches it holds): the spring would carry the eye over the
+    /// point it looks at, the picture flipping through straight down, so the camera cuts instead, as a match
+    /// broadcast cuts to the reverse angle.
+    public static func turnsRound(from: SpoonBallFraming.Shot, to: SpoonBallFraming.Shot) -> Bool {
+        let a = from.look - from.eye, b = to.look - to.eye
+        return a.x * b.x + a.z * b.z < 0
     }
 
     /// The most the moving camera slides the picture in a sixtieth of a second: how far on screen the point it

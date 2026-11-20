@@ -56,6 +56,12 @@ public final class BaseballClient {
     public private(set) var myCatch: Baseball.CatchAttempt?
     public private(set) var myCatchAt: Double?
     public private(set) var myCatchMade: Bool?
+    /// The catch window my tap was judged against (`Baseball.catchWindow` with the run as this phone had it then),
+    /// kept as it was: the host's route, when the settled play lands, can judge the window differently.
+    public private(set) var myCatchWindow: Double?
+    /// When (play-clock seconds) the host's call on the current fielding chance arrived here: the throw choice a
+    /// catch opens, or the settled play (nil while the chance is still open, and on a play with no chance).
+    public private(set) var chanceCallAt: Double?
     /// When I last tapped too early for the open chance (ignored, so I can still tap in time): the HUD says "Wait
     /// for it" for a moment.
     public private(set) var earlyTapAt: Double?
@@ -132,6 +138,7 @@ public final class BaseballClient {
                 myCatch = nil
                 myCatchAt = nil
                 myCatchMade = nil
+                myCatchWindow = nil
                 myCatchReached = nil
                 earlyTapAt = nil
                 myThrow = nil
@@ -139,6 +146,7 @@ public final class BaseballClient {
                 padTouches = []
                 resetChase()
                 playOpenedWithChance = view.chance != nil
+                chanceCallAt = nil
                 settleDelay = 0
             } else if playOpenedWithChance, let hit = view.hit, let anchor = Self.settleAnchor(hit) {
                 // The settled play for the chance this phone has been showing: the ball has been held at the glove
@@ -146,6 +154,11 @@ public final class BaseballClient {
                 // drop, the roll, the throw) starts from here.
                 playOpenedWithChance = false
                 settleDelay = max(0, playTime(at: now) - anchor)
+            }
+            // The first view to settle the chance this play opened with (the catch's throw choice, or the play):
+            // when it came, on the play clock.
+            if chanceCallAt == nil, view.throwChoice != nil || view.hit?.chance != nil {
+                chanceCallAt = playTime(at: now)
             }
             acknowledgeMarks(view)
             // The pad comes up as the choice arrives: its guard (`throwAfterChoice`) is timed from here.
@@ -471,6 +484,7 @@ public final class BaseballClient {
         let laysOut = Baseball.laysOut(route: route, chance: chance)
         myCatchReached = laysOut || Baseball.chaseReaches(route: route, chance: chance)
         myCatchMade = Baseball.catches(at: attempt.time, chance: chance, route: route)
+        myCatchWindow = Baseball.catchWindow(chance, route: route)
         // The dive is drawn here at once, as the host will record it.
         myLayout = laysOut ? (view.pitchNumber, Baseball.layoutMoment(attempt.time, chance: chance)) : nil
         return .field(attempt)
