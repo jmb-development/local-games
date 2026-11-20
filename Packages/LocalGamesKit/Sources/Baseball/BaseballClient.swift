@@ -56,6 +56,9 @@ public final class BaseballClient {
     public private(set) var myCatch: Baseball.CatchAttempt?
     public private(set) var myCatchAt: Double?
     public private(set) var myCatchMade: Bool?
+    /// The catch window my tap was judged against (`Baseball.catchWindow` with the run as this phone had it then),
+    /// kept as it was: the host's route, when the settled play lands, can judge the window differently.
+    public private(set) var myCatchWindow: Double?
     /// When (play-clock seconds) the host's call on the current fielding chance arrived here: the throw choice a
     /// catch opens, or the settled play (nil while the chance is still open, and on a play with no chance).
     public private(set) var chanceCallAt: Double?
@@ -135,6 +138,7 @@ public final class BaseballClient {
                 myCatch = nil
                 myCatchAt = nil
                 myCatchMade = nil
+                myCatchWindow = nil
                 myCatchReached = nil
                 earlyTapAt = nil
                 myThrow = nil
@@ -480,6 +484,7 @@ public final class BaseballClient {
         let laysOut = Baseball.laysOut(route: route, chance: chance)
         myCatchReached = laysOut || Baseball.chaseReaches(route: route, chance: chance)
         myCatchMade = Baseball.catches(at: attempt.time, chance: chance, route: route)
+        myCatchWindow = Baseball.catchWindow(chance, route: route)
         // The dive is drawn here at once, as the host will record it.
         myLayout = laysOut ? (view.pitchNumber, Baseball.layoutMoment(attempt.time, chance: chance)) : nil
         return .field(attempt)

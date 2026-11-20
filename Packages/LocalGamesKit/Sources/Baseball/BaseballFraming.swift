@@ -436,11 +436,15 @@ public enum SpoonBallFraming {
             playTime = client.playTime(at: now)
             time = client.motionTime(at: now)
             myCatch = client.myCatchMade
-            // My own good catch is called here at the tap; everyone else's when the host's call arrives.
+            // My own good catch is called here at the tap, against the window it was judged by; everyone else's
+            // when the host's call arrives.
             let mine = client.myCatchMade == true ? client.myCatch?.time : nil
             let called = [mine, client.chanceCallAt].compactMap { $0 }.min()
-            let clock = playTime, drawn = route
-            pullTime = chance.map { SpoonBallFraming.catchPullTime(clock, chance: $0, route: drawn, calledAt: called) } ?? clock
+            let clock = playTime, drawn = route, tapped = client.myCatch != nil, judged = client.myCatchWindow
+            pullTime = chance.map {
+                SpoonBallFraming.catchPullTime(clock, chance: $0, window: judged ?? Baseball.catchWindow($0, route: drawn),
+                                               calledAt: called, tapped: tapped)
+            } ?? clock
         }
 
         /// My own hit, `time` seconds after the swing with `bases` occupied, before the host's play arrives: my
@@ -454,7 +458,9 @@ public enum SpoonBallFraming {
             self.bases = bases
             self.playTime = time
             self.time = time
-            self.pullTime = guess.chance.map { SpoonBallFraming.catchPullTime(time, chance: $0, route: [], calledAt: nil) } ?? time
+            self.pullTime = guess.chance.map {
+                SpoonBallFraming.catchPullTime(time, chance: $0, window: $0.window, calledAt: nil, tapped: false)
+            } ?? time
             self.myCatch = nil
         }
     }
@@ -575,22 +581,27 @@ public enum SpoonBallFraming {
     static let tagUpTargetBox = Framer.Box(left: 0.2, right: 0.84, top: 0.5, bottom: 0.4)
 
     /// The clock the camera eases away from a catch on, at play-clock `playTime`: the play clock until the ball
-    /// reaches the glove, then held there until the catch's window has closed and the call on it (`calledAt`:
+    /// reaches the glove, then held there until the catch's `window` has closed and the call on it (`calledAt`:
     /// my own good tap, or the host's call arriving, `BaseballClient.chanceCallAt`) is in, whichever is later, and
     /// running on from there. So while a late call holds the drawn ball at the glove the camera holds on the
-    /// catch too, however late the call. The hold is capped (`lateCallWait` after the window closes: the host
-    /// calls a chance by `Baseball.fieldGrace` after its window, and the call takes a trip to arrive), so a lost
-    /// call never leaves the camera on the glove. It only runs forward, so the camera never goes back in.
-    static func catchPullTime(_ playTime: Double, chance: Baseball.FieldChance, route: [Baseball.ChaseMark],
-                              calledAt: Double?) -> Double {
+    /// catch too, however late the call, and eases out from the start once it lands. On the phone that `tapped`
+    /// the hold is capped (`lateCallWait` after the window closes: the host calls a chance by
+    /// `Baseball.fieldGrace` after its window, and the call takes a trip to arrive), so a lost call never leaves
+    /// the catcher's camera on the glove; that phone passes the window its tap was judged by
+    /// (`BaseballClient.myCatchWindow`), which the host's route landing doesn't move. Every other phone waits for
+    /// the call however long it takes (nothing after the catch can show before the play arrives anyway). It only
+    /// runs forward, so the camera never goes back in.
+    static func catchPullTime(_ playTime: Double, chance: Baseball.FieldChance, window: Double, calledAt: Double?,
+                              tapped: Bool) -> Double {
         guard playTime > chance.time else { return playTime }
-        let close = chance.time + Baseball.catchWindow(chance, route: route)
-        let held = min(max(close, calledAt ?? .infinity), close + lateCallWait)
+        let close = chance.time + window
+        let wait = max(close, calledAt ?? .infinity)
+        let held = tapped ? min(wait, close + lateCallWait) : wait
         return chance.time + max(0, playTime - held)
     }
 
-    /// The longest the camera waits on a catch after its window has closed for the call to come in
-    /// (`catchPullTime`): the host's `Baseball.fieldGrace`, and a round trip.
+    /// The longest the camera on the phone that tapped waits on a catch after its window has closed for the call
+    /// to come in (`catchPullTime`): the host's `Baseball.fieldGrace`, and a round trip.
     public static let lateCallWait: Double = Baseball.fieldGrace + 0.3
 
     /// Smootherstep of `x` clamped to 0 ... 1: no jolt as an ease starts or ends.

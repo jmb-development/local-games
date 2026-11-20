@@ -521,32 +521,85 @@ final class BaseballFollowCameraTests: XCTestCase {
     }
 
     /// The clock the camera eases away from a catch on (`catchPullTime`): the play clock up to the glove, held there
-    /// until the later of the window closing and the call coming in (however late), but never more than
-    /// `lateCallWait` after the window (a lost call), and only ever running forward, the call's arrival included.
+    /// until the later of the window closing and the call coming in, and only ever running forward, the call's
+    /// arrival included. On the phone that tapped, never more than `lateCallWait` after the window (a lost call);
+    /// on every other phone however late the call is, so a call landing long after the window still eases out
+    /// from the start rather than part way through.
     func testALateCallHoldsTheCameraOnTheCatch() throws {
         let chance = try XCTUnwrap(Self.plays[0]?.lazy.compactMap(\.chance).first)
-        let close = chance.time + B.catchWindow(chance, route: [])
-        func pull(_ t: Double, _ called: Double?) -> Double {
-            F.catchPullTime(t, chance: chance, route: [], calledAt: called)
+        let window = B.catchWindow(chance, route: [])
+        let close = chance.time + window
+        func pull(_ t: Double, _ called: Double?, tapped: Bool) -> Double {
+            F.catchPullTime(t, chance: chance, window: window, calledAt: called, tapped: tapped)
         }
-        XCTAssertEqual(pull(chance.time - 0.2, nil), chance.time - 0.2, "the play clock up to the glove")
-        XCTAssertEqual(pull(close - 0.01, chance.time), chance.time, "an early call: held to the window's close")
-        XCTAssertEqual(pull(close + 0.1, chance.time), chance.time + 0.1, accuracy: 1e-9)
-        let late = close + 0.3
-        XCTAssertEqual(pull(late - 0.01, nil), chance.time, "a late call: held until it comes")
-        XCTAssertEqual(pull(late + 0.1, late), chance.time + 0.1, accuracy: 1e-9)
+        for tapped in [true, false] {
+            XCTAssertEqual(pull(chance.time - 0.2, nil, tapped: tapped), chance.time - 0.2, "the play clock up to the glove")
+            XCTAssertEqual(pull(close - 0.01, chance.time, tapped: tapped), chance.time, "an early call: held to the close")
+            XCTAssertEqual(pull(close + 0.1, chance.time, tapped: tapped), chance.time + 0.1, accuracy: 1e-9)
+            let late = close + 0.3
+            XCTAssertEqual(pull(late - 0.01, nil, tapped: tapped), chance.time, "a late call: held until it comes")
+            XCTAssertEqual(pull(late + 0.1, late, tapped: tapped), chance.time + 0.1, accuracy: 1e-9)
+        }
         let lost = close + F.lateCallWait
-        XCTAssertEqual(pull(lost + 0.1, nil), chance.time + 0.1, accuracy: 1e-9, "a lost call: no longer than the cap")
-        XCTAssertEqual(pull(lost + 0.1, lost + 1), chance.time + 0.1, accuracy: 1e-9)
-        for arrival in [chance.time, late, lost + 1] {
-            var last = -Double.infinity
-            for k in 0...300 {
-                let t = chance.time - 0.5 + Double(k) / 100
-                let now = pull(t, t >= arrival ? arrival : nil)
-                XCTAssertGreaterThanOrEqual(now, last - 1e-9, "only forward at \(t), the call at \(arrival)")
-                last = now
+        XCTAssertEqual(pull(lost + 0.1, nil, tapped: true), chance.time + 0.1, accuracy: 1e-9, "tapped: no longer than the cap")
+        XCTAssertEqual(pull(lost + 0.1, lost + 1, tapped: true), chance.time + 0.1, accuracy: 1e-9)
+        // Everyone else: a call 1.3 s after the window (well past the cap) holds until it lands, then eases from 0.
+        let veryLate = close + 1.3
+        XCTAssertEqual(pull(veryLate - 0.01, nil, tapped: false), chance.time, "held, uncapped")
+        XCTAssertEqual(pull(veryLate, veryLate, tapped: false), chance.time, "eases out from the start")
+        XCTAssertEqual(pull(veryLate + 0.1, veryLate, tapped: false), chance.time + 0.1, accuracy: 1e-9)
+        for tapped in [true, false] {
+            for arrival in [chance.time, close + 0.3, lost + 1, veryLate] {
+                var last = -Double.infinity
+                for k in 0...300 {
+                    let t = chance.time - 0.5 + Double(k) / 100
+                    let now = pull(t, t >= arrival ? arrival : nil, tapped: tapped)
+                    XCTAssertGreaterThanOrEqual(now, last - 1e-9, "only forward at \(t), the call at \(arrival)")
+                    last = now
+                }
             }
         }
+    }
+
+    /// On the phone that made the catch, the window the camera holds to is the one the tap was judged by
+    /// (`BaseballClient.myCatchWindow`), not one worked out again from the host's route when the settled play lands
+    /// (which can judge a lay-out differently). Replaying every tapped play at every lag on the fielder's phone,
+    /// the window never changes once tapped, and the pull clock (`Play.pullTime`) never runs backward, the settled
+    /// play's arrival (where the drawn route switches to the host's) included.
+    func testThePullClockOnlyRunsForwardOnTheCatchersPhone() throws {
+        var checked = 0
+        for lag in Self.lags {
+            for play in Self.plays[lag] ?? [] where play.tapped {
+                let client = BaseballClient(me: play.fielder)
+                var pending = play.views
+                var tapped = false
+                var window: Double?
+                var last = -Double.infinity
+                var now = 0.0
+                while now <= max(play.hit.duration, play.settledAt) + 0.3 {
+                    while let next = pending.first, next.at <= now + 1e-9 {
+                        client.receive(next.view, at: next.at)
+                        pending.removeFirst()
+                    }
+                    if !tapped, client.playTime(at: now) >= play.tapAt - 1e-9 {
+                        _ = client.field(at: now)
+                        tapped = true
+                        window = client.myCatchWindow
+                    }
+                    if let view = client.view, view.phase == .play {
+                        if tapped {
+                            XCTAssertEqual(client.myCatchWindow, window, "\(play.name) lag \(lag): the window kept")
+                        }
+                        let pull = F.Play(client: client, view: view, at: now).pullTime
+                        XCTAssertGreaterThanOrEqual(pull, last - 1e-9, "\(play.name) lag \(lag): earlier at \(now)")
+                        last = pull
+                    }
+                    now += Self.dt
+                }
+                if window != nil { checked += 1 }
+            }
+        }
+        XCTAssertGreaterThan(checked, 300)
     }
 
     /// The camera never goes back in to a catch once it has started out of it: on every fielded play from a
