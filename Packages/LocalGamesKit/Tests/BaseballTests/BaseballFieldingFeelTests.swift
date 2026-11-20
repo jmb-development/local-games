@@ -249,7 +249,7 @@ final class BaseballFieldingFeelTests: XCTestCase {
         var view = B.PublicView.test(chance: chance)
         let watcher = BaseballClient(me: view.teams[0][0])
         watcher.receive(view, at: 10)
-        XCTAssertEqual(F.shotKind(for: watcher, at: 10.05), .batting, "the burst at the plate first")
+        XCTAssertEqual(F.shotKind(for: watcher, at: 10.05), .plateSide, "the burst at the plate first, in the shot the pitch came in")
         XCTAssertEqual(F.shotKind(for: watcher, at: 11), .chase(x: 0, y: 70))
         view.chance = nil
         var hit = B.HitRecord(kind: .flyOut, speed: 40, launch: 40, spray: 0, hang: 2.4, distance: 70, fielder: 7,

@@ -405,10 +405,10 @@ final class BaseballFollowCameraTests: XCTestCase {
     static let fieldAcross: Float = 75
 
     /// Every moving shot keeps the tabletop grammar: 35 to 55 degrees down, a field of view of 38 to 45 (once it
-    /// has eased out of the batting shot, which is exempt).
+    /// has eased out of the shot the pitch was watched in, which is exempt).
     func testTheMovingCameraKeepsTheTabletopGrammar() {
         Self.everyWatch { play, _, watched in
-            for f in watched where f.aim.kind != .batting && f.aim.kind != .pitching
+            for f in watched where ![.batting, .pitching, .plateSide, .moundSide].contains(f.aim.kind)
                 && f.playTime >= F.leaveSeconds {
                 XCTAssertGreaterThanOrEqual(f.aim.shot.elevation, 34.99, "\(play.name) at \(f.now)")
                 XCTAssertLessThanOrEqual(f.aim.shot.elevation, 55)
