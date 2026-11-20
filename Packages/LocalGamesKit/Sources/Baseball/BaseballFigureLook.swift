@@ -27,7 +27,6 @@ extension SpoonBallLook {
         let t = min(max(team, 0), 1)
         let key = "figure-\(t)-\(glove == .left ? "L" : "R")-\(KitchenMaterial.quality.rawValue)"
         if let proto = figures[key] { return proto.clone(recursive: true) }
-        let style = TeamColor.spoonBall[t]
         let root = Entity()
         root.name = "figure"
         let body = Entity()
@@ -42,8 +41,10 @@ extension SpoonBallLook {
         }
 
         let material = figurePaint(team: t)
-        for model in Fig.models(band: style.hasCreamBand, glove: glove) {
-            let meshKey = "\(model.name)-\(style.hasCreamBand)-\(glove == .left ? "L" : "R")"
+        // The band from the team's kit (`SpoonBallPieces.Kind.hasBand`, which the 2D team style agrees with).
+        let band = SpoonBallPieces.kind(team: t).hasBand
+        for model in Fig.models(band: band, glove: glove) {
+            let meshKey = "\(model.name)-\(band)-\(glove == .left ? "L" : "R")"
             let mesh = figureMeshes[meshKey] ?? meshResource(Fig.mesh(model))
             figureMeshes[meshKey] = mesh
             let e = KitchenProps.model(mesh, material, name: model.name)
