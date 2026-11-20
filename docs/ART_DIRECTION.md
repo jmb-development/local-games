@@ -375,14 +375,16 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   bowl turning flat for a low ring, never by stretching (`SpoonBallSwing`). A remote swing snaps to its ring.
   Before the swing the batter waits in a ready stance, the spoon up and back over the rear shoulder, clear of the
   zone; the count-in draws it on back and the swing brings it round from there.
-  - Proportions: one knob, `SpoonBallProportions.figureScale` (1.0 today). Everything sized to a person follows
+  - Proportions: one knob, `SpoonBallProportions.figureScale` (0.4, with the zone fitted to the batter's knees and
+    chest, `zoneFit` 1: the toy scale the camera is designed for; 1.0 and 0 give the look the game was built
+    with, exactly). Everything sized to a person follows
     it: the figures, the spoon, the mitts and the catcher's big one, the plates, team rings, contact shadows and
     mark tokens, the footprint, the zone (size and height over the batter's feet) and its frame, the box and
     where the batter and catcher stand, and the pitcher's hand and release (the pitch's pull scales with it, so its
     shape in zone units holds). It never changes a rule: the field, the wall clearance (fixed; the footprint must
-    fit inside it), the tomato, timings and the host's judging do not follow it, nor do the cameras. Lowering it
-    (about 0.4 puts a base path at about 11 figure-heights) is a one-line change; `BaseballProportionsTests`
-    checks the geometry there.
+    fit inside it), the tomato, timings and the host's judging do not follow it. At 0.4 a base path is about 11
+    figure-heights; the cameras' shots have a design for each look (`SpoonBallFraming.toyShare`), and
+    `BaseballProportionsTests` and the camera tests check both.
   - The strike zone is a thin frame (a slim, shallow enamel band with a chalk hairline and a very faint fill),
     not a glass box: it marks the zone without covering the batter and the pitch.
   Fielders (not pitcher or catcher) and runners stand in a thin team ring, team deep on a chalk edge (one mesh),

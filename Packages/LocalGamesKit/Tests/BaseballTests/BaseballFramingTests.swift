@@ -14,6 +14,17 @@ class BaseballFramingTests: XCTestCase {
     typealias B = Baseball
     typealias F = SpoonBallFraming
 
+    /// Today's look (`SpoonBallToday`); the toy scale's subclass sets its own.
+    override func setUp() {
+        super.setUp()
+        SpoonBallToday.setUp()
+    }
+
+    override func tearDown() {
+        SpoonBallToday.tearDown()
+        super.tearDown()
+    }
+
     /// The smallest landscape screen (iPhone SE) and a wide one (Pro Max).
     let screens: [SIMD2<Float>] = [[667, 375], [932, 430]]
 

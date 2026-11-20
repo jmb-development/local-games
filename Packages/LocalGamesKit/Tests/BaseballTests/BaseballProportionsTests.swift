@@ -65,10 +65,14 @@ class BaseballProportionsTests: XCTestCase {
 
     // MARK: Today's look
 
-    /// The knob stands at 1.0, and there every size it drives is exactly the number it was written as.
+    /// The knobs stand at the toy scale the camera is designed for (the people at 0.4, the zone fitted:
+    /// `SpoonBallToyScale`), and at 1.0 with the zone as designed (today's look, which they can be set back to;
+    /// this class's override) every size they drive is exactly the number it was written as.
     func testAtOneEverySizeIsTodays() throws {
-        XCTAssertEqual(SpoonBallProportions.figureScale, 1)
-        XCTAssertEqual(SpoonBallProportions.zoneFit, 0)
+        XCTAssertEqual(SpoonBallProportions.figureScale, 0.4)
+        XCTAssertEqual(SpoonBallProportions.zoneFit, 1)
+        XCTAssertEqual(SpoonBallProportions.figureScale, SpoonBallToyScale.figure)
+        XCTAssertEqual(SpoonBallProportions.zoneFit, SpoonBallToyScale.fit)
         try XCTSkipIf(SpoonBallProportions.fit != 0, "today's sizes are for today's zone")
         at(nil) {
             XCTAssertEqual(F.tomatoUnit, 0.85)
