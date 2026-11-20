@@ -23,9 +23,12 @@ import RealtimeKit
 ///    has simulated, not stale), recomputes the same contact with `contact(pitch:swing:)` and resolves the play.
 ///    A batter who lets it go sends `.take`; the host also times out a silent batter.
 /// 3. **Play** (`Phase.play`): a ball a fielder can get to is a **fielding chance** (`FieldChance`): a ring closes
-///    on the spot where the ball reaches the glove, and any fielding-team player taps once (`.field`), judged on
-///    their own phone like a swing. In time it is caught (or fielded and thrown out); otherwise it drops or gets
-///    through for a hit. The host waits for the tap until the window has closed (plus `fieldGrace` for the
+///    on the spot where the ball reaches the glove, and the fielding-team player who runs the fielder (`FieldChance.by`,
+///    copied from `State.fieldBy`: one job for the whole half; nil with steering off, and then anyone on the side)
+///    taps once (`.field`), judged on their own phone like a swing. With steering on (`chaseFielding`, test builds
+///    only) they first run there: a held thumb steers the fielder (`.chase` marks, walked the same way on the host
+///    and every phone by `steeredPosition`), and the catch counts only if the fielder is within reach at the glove
+///    time. In time it is caught (or fielded and thrown out); otherwise it drops or gets through for a hit. The host waits for the tap until the window has closed (plus `fieldGrace` for the
 ///    call's lag), then settles the play into a `HitRecord`; the animation keeps running from the same start, so
 ///    nothing jumps. Clean hits and home runs need no tap.
 ///    **Throw** (`ThrowChoice`): when the glove gets it and a throw could matter (a grounder with a runner forced,

@@ -16,8 +16,11 @@ import RealtimeKit
 ///   timing error, with the spoon ring on the ball's crossing point plus an error; the errors shrink with skill.
 ///   Fast and well-thrown pitches are harder for it too. The swing goes through the same validation as a
 ///   person's. A pitch it lets go is taken once it has passed.
-/// - **Fielding:** while it is the pitcher, it taps for every fielding chance at the moment the ball reaches the
-///   glove plus a timing error (one tap per play, so two computer fielders never both try).
+/// - **Fielding:** when it runs the fielder (`FieldChance.by`, or with nobody named, while it is the pitcher) it
+///   taps for every fielding chance at the moment the ball reaches the glove plus a timing error (one tap per
+///   play, so two computer fielders never both try). With steering on it first runs there like a thumb would:
+///   marks at 4 a second toward the glove after a reaction delay (0.6 s down to 0.15 s) with an aim error (4 down
+///   to 0.5 units), stopping just before the circle; the weakest sometimes leave it to the auto-run.
 /// - **Throwing:** when its catch opens a throw choice, it thinks a moment (quicker with skill) and throws to the
 ///   best base by the same race the host runs (`Baseball.bestThrow`); a weaker bot more often guesses a base or
 ///   lets the window run out (the usual throw).
