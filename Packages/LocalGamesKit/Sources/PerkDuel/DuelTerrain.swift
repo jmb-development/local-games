@@ -239,13 +239,16 @@ public struct MapDef: Hashable, Sendable {
     /// Feet positions in seat order; four of them.
     public var spawns: [Vec2]
     public var pieces: [Placement]
+    /// The wider cut for three or four players (`DuelMaps.widened`).
+    public var wide = false
 
-    public init(id: MapID, name: String, size: Vec2, spawns: [Vec2], pieces: [Placement]) {
+    public init(id: MapID, name: String, size: Vec2, spawns: [Vec2], pieces: [Placement], wide: Bool = false) {
         self.id = id
         self.name = name
         self.size = size
         self.spawns = spawns
         self.pieces = pieces
+        self.wide = wide
     }
 }
 
@@ -368,16 +371,26 @@ public struct MapBuild: Sendable {
         pos.y + half.y > killY || !killX.contains(pos.x)
     }
 
-    public static func cached(_ id: MapID, mirror: Bool) -> MapBuild {
-        table[key(id, mirror)] ?? MapBuild(def: DuelMaps.def(id), mirror: mirror)
+    /// The wider cut for three or four players.
+    public var wide: Bool { def.wide }
+
+    public static func cached(_ id: MapID, mirror: Bool, wide: Bool = false) -> MapBuild {
+        table[key(id, mirror, wide)] ?? MapBuild(def: DuelMaps.def(id, wide: wide), mirror: mirror)
     }
 
-    private static func key(_ id: MapID, _ mirror: Bool) -> Int { id.rawValue * 2 + (mirror ? 1 : 0) }
+    /// A small whole number per id, mirror and cut (also the bots' and the tests' cache key).
+    public static func key(_ id: MapID, _ mirror: Bool, _ wide: Bool) -> Int {
+        id.rawValue * 4 + (wide ? 2 : 0) + (mirror ? 1 : 0)
+    }
 
     private static let table: [Int: MapBuild] = {
         var t: [Int: MapBuild] = [:]
         for id in MapID.allCases {
-            for mirror in [false, true] { t[key(id, mirror)] = MapBuild(def: DuelMaps.def(id), mirror: mirror) }
+            for wide in [false, true] {
+                for mirror in [false, true] {
+                    t[key(id, mirror, wide)] = MapBuild(def: DuelMaps.def(id, wide: wide), mirror: mirror)
+                }
+            }
         }
         return t
     }()

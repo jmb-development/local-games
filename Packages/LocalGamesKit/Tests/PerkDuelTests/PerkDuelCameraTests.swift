@@ -139,13 +139,14 @@ final class PerkDuelCameraTests: XCTestCase {
         var rng = SplitMix(seed: 7)
         var tried = 0, valid = 0
         var worst: [String: (tried: Int, valid: Int)] = [:]
-        for id in MapID.allCases where id != .practice {
+        // The wider cuts are played by three or four.
+        for (id, wide) in MapID.allCases.filter({ $0 != .practice }).flatMap({ id in [(id, false), (id, true)] }) {
             for mirror in [false, true] {
-                let map = MapBuild.cached(id, mirror: mirror)
+                let map = MapBuild.cached(id, mirror: mirror, wide: wide)
                 let spots = map.standables
                 guard !spots.isEmpty else { continue }
                 for seed in 0..<500 {
-                    let n = 2 + seed % 3
+                    let n = wide ? 3 + seed % 2 : 2 + seed % 3
                     var points: [Vec2] = []
                     for _ in 0..<n {
                         let s = spots[Int(rng.next() * Double(spots.count)) % spots.count]
@@ -211,6 +212,35 @@ final class PerkDuelCameraTests: XCTestCase {
                     let seen = placed.camera.visibleWorld(screen: phone.size, safe: phone.safe)
                     XCTAssertLessThanOrEqual(seen.max.y - lowest, 70, label)
                     XCTAssertGreaterThanOrEqual(seen.max.y, lowest + 8, "\(label): the lowest counter is on screen")
+                }
+            }
+        }
+    }
+
+    /// A four-player round's first view on the wider cut: everyone in frame, clear of the thumbs, with figures no
+    /// smaller than the widest zoom allows and the whole cut's width on screen at most.
+    func testAFourPlayerRoundStartOnTheWiderCutFramesEveryone() {
+        let phones: [(name: String, size: Vec2, safe: ScreenInsets)] = [
+            ("667x375", Vec2(667, 375), ScreenInsets()),
+            ("852x393", Vec2(852, 393), ScreenInsets(top: 0, leading: 59, bottom: 21, trailing: 59)),
+        ]
+        for id in MapID.allCases where id != .practice {
+            for mirror in [false, true] {
+                let map = MapBuild.cached(id, mirror: mirror, wide: true)
+                let points = map.spawns.map { $0 - Vec2(0, PerkDuel.Tuning.bodyHalf.y) }
+                for phone in phones {
+                    let placed = DuelCamera.place(points: points, screen: phone.size, safe: phone.safe,
+                                                  bounds: DuelCamera.playArea(map))
+                    let label = "\(id)\(mirror ? " mirrored" : "") \(phone.name)"
+                    XCTAssertTrue(placed.valid, label)
+                    XCTAssertTrue(DuelCamera.isClear(points: points, camera: placed.camera, screen: phone.size, safe: phone.safe), label)
+                    XCTAssertFalse(DuelCamera.losesPoint(points, camera: placed.camera, screen: phone.size, safe: phone.safe), label)
+                    // For comparison: the same four on the two-player map.
+                    let narrow = MapBuild.cached(id, mirror: mirror)
+                    let before = DuelCamera.place(points: narrow.spawns.map { $0 - Vec2(0, PerkDuel.Tuning.bodyHalf.y) },
+                                                  screen: phone.size, safe: phone.safe, bounds: DuelCamera.playArea(narrow))
+                    print("camera: four at the start, \(label): figures \(String(format: "%.0f", placed.camera.scale * 28)) pt "
+                          + "on the wider cut, \(String(format: "%.0f", before.camera.scale * 28)) pt on the two-player map")
                 }
             }
         }

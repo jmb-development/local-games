@@ -176,6 +176,7 @@ final class DuelRenderer {
     var round = -1
     var mapID: MapID?
     var mirror = false
+    var wide = false
     var roundStart = 0.0
     var assetKey: DuelAssets.MapKey?
     var wallImage: (Image, AABB)?
@@ -221,7 +222,7 @@ final class DuelRenderer {
     /// Starts building the bitmaps for the view's map before the first frame needs them.
     func prepare(view: PerkDuel.PublicView?, detail: DuelDetail) {
         guard let view else { return }
-        DuelAssets.shared.prepare(DuelAssets.MapKey(map: view.map, mirror: view.mirror, tier: detail.tier))
+        DuelAssets.shared.prepare(DuelAssets.MapKey(map: view.map, mirror: view.mirror, wide: view.wide, tier: detail.tier))
     }
 
     func palette(_ seat: Int) -> Int? {
@@ -243,7 +244,7 @@ final class DuelRenderer {
         let dt = min(max(now - (lastTime ?? now), 0), 0.25)
         lastTime = now
 
-        let cut = view.round != round || view.map != mapID || view.mirror != mirror
+        let cut = view.round != round || view.map != mapID || view.mirror != mirror || view.wide != wide
         if cut { startRound(view, detail: detail, now: now) }
         loadAssets(detail: detail)
         var mySeat: Int?
@@ -309,6 +310,7 @@ final class DuelRenderer {
         round = view.round
         mapID = view.map
         mirror = view.mirror
+        wide = view.wide
         roundStart = now
         camera = nil
         playArea = nil
@@ -323,13 +325,13 @@ final class DuelRenderer {
         popKeys.removeAll(keepingCapacity: true)
         popBorn.removeAll(keepingCapacity: true)
         patchBorn.removeAll(keepingCapacity: true)
-        let key = DuelAssets.MapKey(map: view.map, mirror: view.mirror, tier: detail.tier)
+        let key = DuelAssets.MapKey(map: view.map, mirror: view.mirror, wide: view.wide, tier: detail.tier)
         if key != assetKey {
             assetKey = key
             wallImage = nil
             farImage = nil
             terrainImage = nil
-            let map = MapBuild.cached(view.map, mirror: view.mirror)
+            let map = MapBuild.cached(view.map, mirror: view.mirror, wide: view.wide)
             var lips = Path()
             for r in DuelTerrainArt.lipRects(map) {
                 lips.addRect(CGRect(x: r.min.x, y: r.min.y, width: r.width, height: r.height))
