@@ -77,6 +77,7 @@ struct SpoonBallView: View {
                 // Base running: my side's runners, under the left thumb.
                 RunnerPad(client: client, clock: clock, tint: SpoonBallColors.style(view.team(of: context.me) ?? 0).control,
                           onAction: { context.send($0) })
+                    .spoonBallThumbReach(.bottomLeading)   // iPad: in from the edge and up, where the left thumb is
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
         }

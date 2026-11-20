@@ -91,6 +91,10 @@ struct RaceControls: View, Equatable {
             // Smaller buttons on short screens (an iPhone SE held sideways is 375 x 667).
             let small = geo.size.height < 340
             let arrowSize: CGFloat = small ? 76 : 88
+            // On an iPad held by its sides the thumbs rest a little in from the edges and up from the bottom
+            // (`ThumbReach`, zero on a phone); the pad and the buttons keep their sizes in points.
+            let side = CGFloat(ThumbReach.sideInset(width: Double(geo.size.width), height: Double(geo.size.height)))
+            let lift = CGFloat(ThumbReach.bottomInset(width: Double(geo.size.width), height: Double(geo.size.height)))
             HStack(alignment: .bottom, spacing: 0) {
                 if !tiltOn {
                     SteerPad(left: $left, right: $right, tint: tint, onTint: onTint,
@@ -125,6 +129,8 @@ struct RaceControls: View, Equatable {
                 .padding(.trailing, 8)
                 .padding(.bottom, 8)
             }
+            .padding(.horizontal, side)
+            .padding(.bottom, lift)
             .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
         }
         .animation(.smooth, value: tiltOn)
@@ -167,6 +173,11 @@ struct RaceControls: View, Equatable {
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
+            // The corner badges and the item button: on an iPad, in from the edges and up from the bottom where
+            // the thumbs rest (`ThumbReach`, zero on a phone). The halves' touch area underneath still fills the
+            // screen.
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .thumbReach()
         }
         .animation(.smooth, value: coaching)
         .sensoryFeedback(.impact(weight: .heavy), trigger: driftTier ?? 0) { old, new in new > old }

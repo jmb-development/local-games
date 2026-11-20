@@ -150,4 +150,20 @@ final class ChessPresentationTests: XCTestCase {
         XCTAssertNil(ChessPresentation.motion(from: afterE4, to: Position(), move: nil))
         XCTAssertNil(ChessPresentation.motion(from: Position(), to: Position(), move: Move(uci: "e2e4")))
     }
+
+    func testColumnWidthOnPhonesAndIPads() {
+        // Phones (upright): the whole width.
+        for (w, h) in [(375.0, 667.0), (440.0, 956.0), (320.0, 700.0)] {
+            XCTAssertEqual(ChessPresentation.columnWidth(width: w, height: h), w)
+        }
+        // A 13-inch iPad held sideways (square column): held to about the board.
+        XCTAssertEqual(ChessPresentation.columnWidth(width: 1032, height: 1032), 1032 * 0.72, accuracy: 0.001)
+        // Upright iPads: the board fills the width, so the column does too.
+        XCTAssertEqual(ChessPresentation.columnWidth(width: 1032, height: 1376), 990.72, accuracy: 0.001)
+        XCTAssertEqual(ChessPresentation.columnWidth(width: 834, height: 1194), 834)
+        XCTAssertEqual(ChessPresentation.columnWidth(width: 744, height: 1133), 744)
+        // A small square Stage Manager window: never under the readable width (here the whole width).
+        XCTAssertEqual(ChessPresentation.columnWidth(width: 620, height: 620), 620)
+        XCTAssertEqual(ChessPresentation.columnWidth(width: 800, height: 700), 640)
+    }
 }

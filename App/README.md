@@ -81,7 +81,7 @@ network, but Wi-Fi and Bluetooth must both be turned on.
 The first time you host or join a game, iOS asks:
 
 > "KTG" would like to find and connect to devices on your local network.
-> *KTG connects to nearby phones so you can play together without internet.*
+> *KTG connects to nearby iPhones and iPads so you can play together without internet.*
 
 Tap **Allow** on every phone. If someone tapped *Don't Allow*, other players won't see them. To fix it, go to
 Settings > Privacy & Security > Local Network and turn on KTG. The same switch is also under

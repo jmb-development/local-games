@@ -13,7 +13,7 @@ struct MinigameScreen: View {
     @State private var clock = MiniClock(start: MiniClock.uptime())
     /// The clock was estimated mid-game; re-anchor it when `secs` next changes.
     @State private var calibrating = false
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.gameOrientation) private var appliedOrientation
 
     var body: some View {
         let view = context.publicView
@@ -24,9 +24,17 @@ struct MinigameScreen: View {
                     MinigameIntroCard(kind: panel.kind, number: panel.seq, secs: view.secs ?? 0)
                         .padding(16)
                         // Landscape: clear of the app's Leave capsule in the top-leading corner.
-                        .padding(.top, verticalSizeClass == .compact ? GameChrome.landscapeCorner.height - 16 : 0)
+                        // (The applied orientation, not the size class: an iPad is never vertically compact.)
+                        .padding(.top, appliedOrientation.isLandscape ? GameChrome.landscapeCorner.height - 16 : 0)
                 case .miniPlay:
-                    play(panel)
+                    if panel.kind.prefersLandscape {
+                        play(panel)
+                    } else {
+                        // The upright games were laid out for a phone's width: on an iPad they keep to a readable
+                        // column (pads, buttons and score rows don't stretch across 1000 pt; no change on a phone).
+                        play(panel)
+                            .readableColumn()
+                    }
                 case .miniResults:
                     MinigameResults(panel: panel, players: context.players, me: context.me)
                         .padding(.horizontal, 16)
@@ -252,6 +260,8 @@ struct MinigameResults: View {
             }
             .fontDesign(.rounded)
             .padding(.vertical, 8)
+            // On an iPad the rows keep to a card's width (no change on a phone).
+            .readableColumn(maxWidth: ScreenLayout.sheetWidth)
         }
         .scrollIndicators(.hidden)
     }

@@ -8,7 +8,9 @@ import SwiftUI
 extension MemoryMatch: GameUI {
     #if os(iOS)
     @MainActor public static func makeView(_ context: GameViewContext<MemoryMatch>) -> some View {
+        // Portrait (the default) said out loud so that on an iPad the game gets its column (`gameOrientation`).
         MemoryMatchView(context: context)
+            .gameOrientation(.portrait)
     }
     #endif
 }
@@ -72,6 +74,7 @@ struct MemoryMatchView: View {
             MemoryTurnLine(text: banner.text(name: { context.name($0) }), isMyTurn: banner.isMyTurn,
                            tint: myTint, systemImage: banner.systemImage, tapsWhenMine: !context.isSolo)
             eventLine(view)
+                .frame(maxWidth: ScreenLayout.readableWidth) // iPad: not one line across 1000 pt
             MemoryGridView(view: view, players: context.players, me: context.me, inFlight: inFlight) { index in
                 flip(index)
             }
@@ -198,6 +201,8 @@ struct MemoryStatusBar: View {
         .padding(.vertical, AppTheme.Spacing.xs)
         .frame(minHeight: 56)
         .cardSurface(radius: AppTheme.Radius.card)
+        // iPad: a centred card no wider than the readable column, not a bar across the whole screen.
+        .readableColumn()
         .padding(.horizontal, AppTheme.Spacing.xs)
         .padding(.bottom, AppTheme.Spacing.xxs)
         .animation(AppTheme.Motion.state, value: isNewBest)

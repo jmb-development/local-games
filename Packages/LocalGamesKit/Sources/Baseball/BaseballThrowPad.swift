@@ -262,8 +262,11 @@ struct ThrowPad: View {
             let insets = geo.safeAreaInsets
             let full = CGSize(width: geo.size.width + insets.leading + insets.trailing,
                               height: geo.size.height + insets.top + insets.bottom)
-            let layout = SpoonBallThrowPad.Layout(size: full, leading: insets.leading, trailing: insets.trailing,
-                                                  bottom: insets.bottom, buttonSide: scaledSide)
+            // iPad: the pad in from the right edge and up off the bottom, under the thumb (`ThumbReach`; 0 on a phone).
+            let reach = (x: CGFloat(ThumbReach.sideInset(width: Double(full.width), height: Double(full.height))),
+                         y: CGFloat(ThumbReach.bottomInset(width: Double(full.width), height: Double(full.height))))
+            let layout = SpoonBallThrowPad.Layout(size: full, leading: insets.leading, trailing: insets.trailing + reach.x,
+                                                  bottom: insets.bottom + reach.y, buttonSide: scaledSide)
             TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
                 let now = clock.now()
                 ZStack(alignment: .topLeading) {

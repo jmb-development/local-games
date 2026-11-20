@@ -98,6 +98,9 @@ struct LobbyView: View {
         .listSectionSpacing(AppTheme.Spacing.m)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
+        // On an iPad the lobby sits in a readable centred column (the backdrop still fills the window). No change
+        // on a phone, which is narrower than the column.
+        .readableColumn()
         .background { AppBackground() }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: lobby.players)
         .navigationTitle(lobby.sessionName)
@@ -122,10 +125,9 @@ struct LobbyView: View {
         .sheet(isPresented: $showingRules) {
             if let game = session.selectedGame { RulesSheet(info: game.info) }
         }
-        .confirmationDialog("Remove \(kickTarget?.name ?? "player")?",
-                            isPresented: Binding(get: { kickTarget != nil }, set: { if !$0 { kickTarget = nil } }),
-                            titleVisibility: .visible, presenting: kickTarget) { player in
-            Button("Remove \(player.name)", role: .destructive) { host?.kick(player.id) }
+        .confirmationDialog(kickTitle, isPresented: kickBinding, titleVisibility: .visible,
+                            presenting: kickTarget) { (player: PlayerInfo) in
+            kickButton(for: player)
         }
         .onAppear { if hostsNearby { probe.start() } }
         .onDisappear { probe.stop() }
@@ -146,6 +148,17 @@ struct LobbyView: View {
     }
 
     private var humanCount: Int { lobby.players.filter { !$0.isBot }.count }
+
+    // The remove-player confirmation's pieces, kept out of `body` so it type-checks quickly.
+    private var kickTitle: String { "Remove \(kickTarget?.name ?? "player")?" }
+
+    private var kickBinding: Binding<Bool> {
+        Binding(get: { kickTarget != nil }, set: { if !$0 { kickTarget = nil } })
+    }
+
+    private func kickButton(for player: PlayerInfo) -> some View {
+        Button("Remove \(player.name)", role: .destructive) { host?.kick(player.id) }
+    }
 
     /// The host alone has nobody to end it for, so it is just closing.
     private var leaveTitle: String {
@@ -343,6 +356,8 @@ struct LobbyView: View {
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: host?.startBlockedReason)
         .padding(.horizontal, AppTheme.Spacing.gutter)
         .padding(.vertical, AppTheme.Spacing.xs)
+        // Start stays in the lobby's column on an iPad rather than stretching edge to edge.
+        .readableColumn()
         .sensoryFeedback(trigger: host?.canStart == true) { old, new in !old && new ? SensoryFeedback.selection : nil }
     }
 }
@@ -747,6 +762,8 @@ struct GamePickerSheet: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            // A readable column when the sheet is wide (an iPad); no change on a phone.
+            .readableColumn(maxWidth: ScreenLayout.sheetWidth)
             .background { AppBackground() }
             .navigationTitle("Pick a game")
             .navigationBarTitleDisplayMode(.inline)

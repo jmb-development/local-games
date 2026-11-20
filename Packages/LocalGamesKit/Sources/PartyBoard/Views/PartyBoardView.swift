@@ -50,6 +50,8 @@ struct PartyBoardView: View {
                         PartyStrip(seats: view.seats, players: context.players, turn: view.turn, me: context.me)
                         PartyHeader(view: view, players: context.players, me: context.me)
                     }
+                    // On an iPad the strip and header keep to a readable width (no change on a phone).
+                    .readableColumn()
                 } table: {
                     table(view)
                 }

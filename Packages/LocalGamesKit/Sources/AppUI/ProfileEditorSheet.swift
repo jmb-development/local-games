@@ -72,6 +72,9 @@ struct ProfileEditorSheet: View {
                 }
                 .padding(.horizontal, AppTheme.Spacing.l)
                 .padding(.bottom, AppTheme.Spacing.xl)
+                // A readable column when the sheet is wide (an iPad), so the colour dots and the character grid
+                // don't spread out. No change on a phone.
+                .readableColumn(maxWidth: ScreenLayout.sheetWidth)
             }
             .scrollDismissesKeyboard(.interactively)
             .background { AppBackground() }

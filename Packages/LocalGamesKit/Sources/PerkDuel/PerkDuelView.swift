@@ -167,7 +167,8 @@ struct PerkDuelView: View {
                 controls(layout)
                     .ignoresSafeArea()
 
-                DuelOverlay(context: context, isLandscape: geo.size.width > geo.size.height)
+                DuelOverlay(context: context, isLandscape: geo.size.width > geo.size.height,
+                            isBig: ScreenLayout.isBig(width: screen.x, height: screen.y))
                     .padding(.top, CGFloat(DuelControlsLayout.topBand) - 12)
                     .padding(.bottom, AppTheme.Spacing.xs)
 

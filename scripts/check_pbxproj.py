@@ -197,7 +197,7 @@ APP_SETTINGS = {
     "IPHONEOS_DEPLOYMENT_TARGET": "26.0",
     "SDKROOT": "iphoneos",
     "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator",
-    "TARGETED_DEVICE_FAMILY": "1",
+    "TARGETED_DEVICE_FAMILY": "1,2",  # iPhone and iPad
     "SWIFT_VERSION": "6.0",
     "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
     "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
@@ -244,7 +244,7 @@ PRIVACY_REASONS = {
     "NSPrivacyAccessedAPICategoryDiskSpace": {"85F4.1", "E174.1", "7D9E.1", "B728.1"},
     "NSPrivacyAccessedAPICategoryActiveKeyboards": {"3EC4.1", "54BD.1"},
 }
-LOCAL_NETWORK_TEXT = "KTG connects to nearby phones so you can play together without internet."
+LOCAL_NETWORK_TEXT = "KTG connects to nearby iPhones and iPads so you can play together without internet."
 XCODE_PROVIDED_VARS = {"EXECUTABLE_NAME", "PRODUCT_BUNDLE_PACKAGE_TYPE", "DEVELOPMENT_LANGUAGE", "PRODUCT_NAME",
                        "PRODUCT_MODULE_NAME", "TARGET_NAME"}
 
@@ -718,7 +718,13 @@ class Checker:
         self.check(os.path.isfile(os.path.join(self.source_root, "LocalGames/Assets.xcassets/LaunchBackground.colorset/Contents.json")),
                    "Assets.xcassets has the LaunchBackground color the launch screen names")
         self.check("UIDesignRequiresCompatibility" not in info, "Info.plist has no UIDesignRequiresCompatibility key")
-        self.check(not any(k.endswith("~ipad") for k in info), "Info.plist has no iPad-specific keys (iPhone-only app)")
+        # iPad: every orientation, and resizable (no UIRequiresFullScreen, deprecated in iPadOS 26). The app never
+        # rotates an iPad; games letterbox instead (AppUI/ScreenLayout.swift).
+        ipad = ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown",
+                "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"]
+        self.check(info.get("UISupportedInterfaceOrientations~ipad") == ipad,
+                   f"Info.plist UISupportedInterfaceOrientations~ipad == {ipad} (found {info.get('UISupportedInterfaceOrientations~ipad')!r})")
+        self.check("UIRequiresFullScreen" not in info, "Info.plist has no UIRequiresFullScreen (the iPad app is resizable)")
         services = self.expected_bonjour_services()
         self.check(info.get("NSBonjourServices") == services,
                    f"Info.plist NSBonjourServices == {services} (MultipeerService.bonjourServices; found {info.get('NSBonjourServices')})")

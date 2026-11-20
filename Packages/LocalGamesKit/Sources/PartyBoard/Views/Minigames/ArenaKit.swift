@@ -86,6 +86,10 @@ struct ArenaStage<Info: View, Arena: View>: View {
         let layout = ArenaLandscapeLayout(width: Double(size.width), height: Double(size.height))
         let rail = CGFloat(layout.rail)
         let side = CGFloat(layout.side)
+        // On an iPad the stick's zone and the Dash button also come up off the bottom edge, where the thumbs of
+        // hands holding it by the sides reach (`ThumbReach`; zero on a phone). The rails already keep them in from
+        // the side edges (`ArenaLandscapeLayout.railMinimum`).
+        let lift = CGFloat(ThumbReach.bottomInset(width: Double(size.width), height: Double(size.height)))
         return ZStack {
             arena(side)
                 .frame(width: side, height: side)
@@ -93,6 +97,7 @@ struct ArenaStage<Info: View, Arena: View>: View {
             HStack(spacing: 0) {
                 StickPad(tint: tint, sender: sender, send: send)
                     .padding(.top, GameChrome.landscapeCorner.height)
+                    .padding(.bottom, lift)
                     .frame(width: rail)
                     .disabled(controlsDisabled)
                     .opacity(controlsDisabled ? 0.5 : 1)
@@ -108,7 +113,7 @@ struct ArenaStage<Info: View, Arena: View>: View {
                     if let actionTitle, let onAction {
                         ArenaActionButton(title: actionTitle, symbol: actionSymbol, tint: tint, action: onAction)
                             .disabled(controlsDisabled)
-                            .padding(.bottom, 14)
+                            .padding(.bottom, 14 + lift)
                     }
                 }
                 .frame(width: rail)
