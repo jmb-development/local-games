@@ -145,6 +145,7 @@ public final class BaseballClient {
             if let mine = myThrow, let hit = view.hit, hit.throwTo != mine.base { myThrow = nil }
         }
         refreshDrawnRoute()
+        defenseJobs.see(view, me: me)
         // Last, so a home run's card is timed on the play clock just set.
         moments.receive(view, at: now, playStart: playArrival)
     }
@@ -169,6 +170,8 @@ public final class BaseballClient {
     public var isFielding: Bool { view.map { !$0.finished && $0.isFielding(me) } ?? false }
     /// My job on defense this half when my side splits them ("You pitch", "You field"; `Baseball.defenseRoles`).
     public var defenseRole: Baseball.DefenseRole? { view?.defenseRole(of: me) }
+    /// My own defensive jobs so far, for the inning card's "Swap!" (`Baseball.DefenseJobMemory`).
+    public private(set) var defenseJobs = Baseball.DefenseJobMemory()
 
     /// Seconds since the current pitch view arrived.
     public func pitchTime(at now: Double) -> Double { now - pitchArrival }

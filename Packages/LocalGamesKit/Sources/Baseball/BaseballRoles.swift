@@ -7,7 +7,8 @@ import AppUI
 /// **Defense roles**: with two players on the fielding side, one pitches and the other runs the fielders (steers
 /// them to the ball, dives, picks the throw: everything `FieldChance.by` gets), and they swap every inning. Each of
 /// their phones says which job is theirs this half ("You pitch", "You field": `PublicView.defenseRole(of:)`), and
-/// the inning card says it again when the jobs swap. A side of one player does both jobs, exactly as in one on one,
+/// the inning card says it again at each change of sides ("Swap!" only when this phone's job really changed hands,
+/// `DefenseJobMemory`). A side of one player does both jobs, exactly as in one on one,
 /// so a two-on-one game splits the pair's defense and leaves the solo player's alone, and a side that loses a
 /// player mid-game falls back to that. Batting is unchanged: teammates already take turns at bat
 /// (`Baseball.nextBatter`).
@@ -57,11 +58,41 @@ extension Baseball {
             }
         }
 
-        /// The inning card's line for a half I start in this job: "You pitch first" in the first inning, then
-        /// "Swap! Now you field" every inning after (each side fields once an inning, so every later half is a swap).
-        public func inningNote(inning: Int) -> String {
+        /// The other job.
+        public var other: DefenseRole { self == .pitch ? .field : .pitch }
+
+        /// The inning card's line for a half I start in this job, after `previous`, my job in my side's last
+        /// defensive half (`DefenseJobMemory`): "Swap! Now you pitch" when the teammates traded jobs, otherwise
+        /// "Now you pitch" (the first time, after doing both jobs alone, after missing a half, or the same job again,
+        /// as after a teammate left and came back).
+        public func inningNote(after previous: DefenseRole?) -> String {
             let job = self == .pitch ? "pitch" : "field"
-            return inning <= 1 ? "You \(job) first" : "Swap! Now you \(job)"
+            return previous == other ? "Swap! Now you \(job)" : "Now you \(job)"
+        }
+    }
+
+    /// What one phone remembers of its own defensive jobs, so the inning card says "Swap!" only when the job really
+    /// changed hands. Fed every view the phone gets (`BaseballClient.receive`); a half's job is the one held on the
+    /// last view of that half (a player whose teammate left mid-half ends it doing both jobs: no job). A phone that
+    /// joins mid-game, or comes back, starts with nothing remembered, and so never says "Swap!" by mistake.
+    public struct DefenseJobMemory: Sendable, Hashable {
+        /// My job in my side's defensive half before the current one (nil: none seen, or I did both jobs).
+        public private(set) var previous: DefenseRole?
+        /// The defensive half I'm in or last fielded ("inning-half") and my job in it so far.
+        private var half: String?
+        private var job: DefenseRole?
+
+        public init() {}
+
+        public mutating func see(_ view: PublicView, me: PlayerID) {
+            guard !view.finished, view.isFielding(me) else { return }
+            let key = "\(view.inning)-\(view.half)"
+            if key != half {
+                // A new defensive half (the switch of sides already carries its jobs): the last one's job is history.
+                if half != nil { previous = job }
+                half = key
+            }
+            job = view.defenseRole(of: me)
         }
     }
 

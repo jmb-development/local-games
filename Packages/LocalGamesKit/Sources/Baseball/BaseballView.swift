@@ -965,7 +965,8 @@ private struct SpoonBallMomentsOverlay: View {
                 ZStack {
                     if let shown {
                         let text = SpoonBallMoments.text(for: shown.card, me: me, myTeam: view.team(of: me),
-                                                         role: view.defenseRole(of: me), name: name(of:))
+                                                         role: view.defenseRole(of: me),
+                                                         previousRole: client.defenseJobs.previous, name: name(of:))
                         placed(card(shown, text: text), kind: shown.card.kind)
                             .opacity(shown.opacity)
                             .offset(y: reduceMotion ? 0 : shown.rise)
@@ -1218,7 +1219,8 @@ private struct HomeRunCard: View {
 
 /// Between half-innings, for a six year old: the half in big numbers ("Top 2"), the score as two tiles in the
 /// teams' colours (mark, name, runs), who bats now with their first batter, and whether my team bats or fields;
-/// with two on my fielding side, my job instead ("Swap! Now you pitch") on a butter capsule, so the swap stands out.
+/// with two on my fielding side, my job instead ("Swap! Now you pitch", or "Now you pitch" when my job didn't
+/// change hands) on a butter capsule, so it stands out.
 private struct InningCard: View {
     let text: SpoonBallMoments.CardText
     let player: PlayerInfo?

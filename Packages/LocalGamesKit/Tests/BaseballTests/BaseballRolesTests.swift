@@ -284,20 +284,24 @@ final class BaseballRolesTests: XCTestCase {
         XCTAssertEqual(B.DefenseRole.field.label, "You field")
     }
 
-    func testTheInningCardAnnouncesTheSwap() throws {
+    func testTheInningCardSaysSwapOnlyWhenTheJobChangedHands() throws {
         let card = M.Card.inningChange(inning: 2, half: 0, runs: [3, 1], batter: PlayerID("p1"))
-        let pitching = M.text(for: card, me: b, myTeam: 1, role: .pitch) { _ in "Ava" }
-        XCTAssertEqual(pitching.note, "Swap! Now you pitch")
-        XCTAssertTrue(pitching.voiceOver.hasSuffix("Swap! Now you pitch."))
-        XCTAssertEqual(M.text(for: card, me: b, myTeam: 1, role: .field) { _ in "Ava" }.note, "Swap! Now you field")
-        // No job (a side of one, or roles off): the old line.
-        XCTAssertEqual(M.text(for: card, me: b, myTeam: 1) { _ in "Ava" }.note, "Your team fields")
+        func note(_ role: B.DefenseRole?, after previous: B.DefenseRole?, team: Int = 1) -> String? {
+            M.text(for: card, me: b, myTeam: team, role: role, previousRole: previous) { _ in "Ava" }.note
+        }
+        // Fielded last half, pitch now (and the other way round): a swap.
+        XCTAssertEqual(note(.pitch, after: .field), "Swap! Now you pitch")
+        XCTAssertEqual(note(.field, after: .pitch), "Swap! Now you field")
+        let spoken = M.text(for: card, me: b, myTeam: 1, role: .pitch, previousRole: .field) { _ in "Ava" }.voiceOver
+        XCTAssertTrue(spoken.hasSuffix("Swap! Now you pitch."))
+        // The same job again, the first time, or after doing both alone: no swap.
+        XCTAssertEqual(note(.pitch, after: .pitch), "Now you pitch")
+        XCTAssertEqual(note(.field, after: nil), "Now you field")
+        XCTAssertEqual(note(.pitch, after: nil), "Now you pitch")
+        // No job (a side of one, or roles off): the old line, whatever came before.
+        XCTAssertEqual(note(nil, after: .pitch), "Your team fields")
         // The batting side's line never changes.
-        XCTAssertEqual(M.text(for: card, me: a, myTeam: 0, role: .pitch) { _ in "Ava" }.note, "Your team bats")
-        // The first inning's card (the Tomatoes' first time fielding) is no swap.
-        let first = M.Card.inningChange(inning: 1, half: 1, runs: [0, 0], batter: nil)
-        XCTAssertEqual(M.text(for: first, me: a, myTeam: 0, role: .field) { _ in "" }.note, "You field first")
-        XCTAssertEqual(M.text(for: first, me: a, myTeam: 0, role: .pitch) { _ in "" }.note, "You pitch first")
+        XCTAssertEqual(note(.pitch, after: .field, team: 0), "Your team bats")
     }
 
     func testTheSwitchOfSidesViewCarriesTheNewJobs() throws {
@@ -314,9 +318,158 @@ final class BaseballRolesTests: XCTestCase {
         var moments = M()
         moments.receive(view, at: 0, playStart: 0)
         let shown = try XCTUnwrap(moments.shown(at: 0.1))
+        let phone = BaseballClient(me: players[2].id)
+        phone.receive(view, at: 0)
         let text = M.text(for: shown.card, me: players[2].id, myTeam: view.team(of: players[2].id),
-                          role: view.defenseRole(of: players[2].id)) { _ in "" }
-        XCTAssertEqual(text.note, "You field first")
+                          role: view.defenseRole(of: players[2].id), previousRole: phone.defenseJobs.previous) { _ in "" }
+        XCTAssertEqual(text.note, "Now you field", "their first time fielding is no swap")
+    }
+
+    // MARK: Each phone remembers its own jobs
+
+    /// Phones fed every view of a match whose halves end at once (the switch of sides and the first aim of each
+    /// half), keeping the inning card's line about each phone on the call then, by half ("inning-half").
+    private struct Call {
+        var state: B.State
+        var phones: [PlayerID: BaseballClient] = [:]
+        var notes: [String: [PlayerID: String]] = [:]
+
+        init(players: [PlayerInfo]) {
+            state = B.initialState(players: players, seed: 1, chase: true, roles: true)
+            for p in players { phones[p.id] = BaseballClient(me: p.id) }
+        }
+
+        mutating func deliver(at now: Double) {
+            var views = [B.publicView(state)]
+            if state.phase == .switchSides {
+                var aim = state
+                B.beginPhase(&aim, .aim, seconds: B.aimSeconds)
+                views.append(B.publicView(aim))
+            }
+            let present = phones.filter { !state.left.contains($0.key) }
+            for view in views {
+                for phone in present.values { phone.receive(view, at: now) }
+            }
+            let view = views[0]
+            guard view.phase == .switchSides else { return }
+            let card = M.Card.inningChange(inning: view.inning, half: view.half, runs: view.runs, batter: view.batter)
+            for (id, phone) in present {
+                notes["\(view.inning)-\(view.half)", default: [:]][id] =
+                    M.text(for: card, me: id, myTeam: view.team(of: id), role: view.defenseRole(of: id),
+                           previousRole: phone.defenseJobs.previous) { _ in "" }.note
+            }
+        }
+
+        mutating func nextHalf() {
+            state.runs = [1, 1] // a tie keeps the match going
+            _ = B.endHalf(&state)
+        }
+    }
+
+    func testTwoOnTwoSaySwapEveryInningOnTheCard() {
+        let players = [PlayerInfo].sample(4)
+        var call = Call(players: players)
+        var now = 0.0
+        call.deliver(at: now)
+        for _ in 0..<8 {
+            now += 10
+            call.nextHalf()
+            call.deliver(at: now)
+        }
+        // Bottom 1: the Tomatoes' first time fielding; from then on every fielding half is a swap for both sides.
+        XCTAssertEqual(call.notes["1-1"]?[players[0].id], "Now you pitch")
+        XCTAssertEqual(call.notes["1-1"]?[players[2].id], "Now you field")
+        XCTAssertEqual(call.notes["1-1"]?[players[1].id], "Your team bats")
+        for inning in 2...4 {
+            for half in 0...1 {
+                let side = half == 0 ? [players[1].id, players[3].id] : [players[0].id, players[2].id]
+                let pitcher = side[(inning - 1) % 2], fielder = side[inning % 2]
+                XCTAssertEqual(call.notes["\(inning)-\(half)"]?[pitcher], "Swap! Now you pitch", "\(inning)-\(half)")
+                XCTAssertEqual(call.notes["\(inning)-\(half)"]?[fielder], "Swap! Now you field", "\(inning)-\(half)")
+            }
+        }
+    }
+
+    /// The Basils: the first pitches the first inning and leaves during it; the second does both jobs alone in
+    /// inning 2; the first comes back and, going by the inning, pitches again in inning 3 while the second fields
+    /// again. Neither job changed hands, so no "Swap!"; in inning 4 they trade, and it says so.
+    func testComingBackIsNoSwapUnlessTheJobsTrade() throws {
+        let players = [PlayerInfo].sample(4)
+        let first = players[1].id, second = players[3].id
+        var call = Call(players: players)
+        var now = 0.0
+        call.deliver(at: now)
+        XCTAssertEqual(call.phones[first]?.defenseRole, .pitch)
+        XCTAssertEqual(call.phones[second]?.defenseRole, .field)
+        _ = try B.reduce(&call.state, .playerLeft(first))
+        call.deliver(at: now)
+        XCTAssertNil(call.phones[second]?.defenseRole, "doing both jobs now")
+        while !(call.state.inning == 4 && call.state.half == 0) {
+            now += 10
+            call.nextHalf()
+            // Back between halves (what a rejoin does to the roster), on a phone that starts afresh.
+            if call.state.inning == 2 && call.state.half == 1 {
+                call.state.left.remove(first)
+                call.phones[first] = BaseballClient(me: first)
+            }
+            call.deliver(at: now)
+        }
+        XCTAssertNil(call.notes["2-0"]?[first], "gone in inning 2")
+        XCTAssertEqual(call.notes["2-0"]?[second], "Your team fields", "one player doing both: no job to say")
+        XCTAssertEqual(call.notes["3-0"]?[first], "Now you pitch")
+        XCTAssertEqual(call.notes["3-0"]?[second], "Now you field", "fielded in inning 1 too: no swap")
+        XCTAssertEqual(call.notes["4-0"]?[first], "Swap! Now you field")
+        XCTAssertEqual(call.notes["4-0"]?[second], "Swap! Now you pitch")
+
+        // A phone kept through the drop remembers pitching in inning 1: pitching again in inning 3 is no swap either.
+        var kept = DefenseMemoryProbe(me: first)
+        kept.see(role: .pitch, inning: 1)
+        kept.see(role: .pitch, inning: 3)
+        XCTAssertEqual(kept.memory.previous, .pitch)
+        XCTAssertEqual(B.DefenseRole.pitch.inningNote(after: kept.memory.previous), "Now you pitch")
+    }
+
+    /// Feeds `DefenseJobMemory` bare views of the Basils' fielding halves (the top of each inning).
+    private struct DefenseMemoryProbe {
+        let me: PlayerID
+        var memory = B.DefenseJobMemory()
+
+        mutating func see(role: B.DefenseRole?, inning: Int) {
+            let mate = PlayerID("mate")
+            var view = B.publicView(B.initialState(players: .sample(2), seed: 1, chase: true, roles: true))
+            view.teams = [[PlayerID("t1")], [me, mate]]
+            view.inning = inning
+            view.half = 0
+            switch role {
+            case .pitch?: (view.pitcher, view.fielder) = (me, mate)
+            case .field?: (view.pitcher, view.fielder) = (mate, me)
+            case nil: (view.pitcher, view.fielder) = (me, me)
+            }
+            memory.see(view, me: me)
+        }
+    }
+
+    func testAPhoneRemembersTheJobItEndedTheHalfIn() {
+        var probe = DefenseMemoryProbe(me: a)
+        XCTAssertNil(probe.memory.previous, "nothing seen yet")
+        probe.see(role: .field, inning: 1)
+        probe.see(role: .field, inning: 1)
+        XCTAssertNil(probe.memory.previous, "still the first half")
+        probe.see(role: .pitch, inning: 2)
+        XCTAssertEqual(probe.memory.previous, .field)
+        // The teammate leaves mid-half: I end it doing both, so the half after is never a swap.
+        probe.see(role: nil, inning: 2)
+        probe.see(role: .field, inning: 3)
+        XCTAssertNil(probe.memory.previous)
+        // A batting half changes nothing.
+        var batting = B.publicView(B.initialState(players: .sample(2), seed: 1, chase: true, roles: true))
+        batting.teams = [[a], [b]]
+        batting.half = 0
+        batting.inning = 9
+        probe.memory.see(batting, me: a)
+        XCTAssertNil(probe.memory.previous)
+        probe.see(role: .pitch, inning: 4)
+        XCTAssertEqual(probe.memory.previous, .field)
     }
 
     // MARK: Rules text and the gate

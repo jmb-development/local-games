@@ -327,9 +327,10 @@ extension SpoonBallMoments {
 
     /// The words on `card`, with `name` giving each player's name, `me` this phone's player and `myTeam` their
     /// team (nil for nobody playing). `role`: my job on defense in the half starting, when my side splits the jobs
-    /// (`Baseball.PublicView.defenseRole(of:)`): the inning card's line about me says it, so the swap is announced.
+    /// (`Baseball.PublicView.defenseRole(of:)`), and `previousRole` my job in my side's last defensive half
+    /// (`Baseball.DefenseJobMemory`): the inning card's line about me says the job, with "Swap!" when it changed.
     public static func text(for card: Card, me: PlayerID?, myTeam: Int?, role: Baseball.DefenseRole? = nil,
-                            name: (PlayerID) -> String) -> CardText {
+                            previousRole: Baseball.DefenseRole? = nil, name: (PlayerID) -> String) -> CardText {
         switch card {
         case let .nowBatting(batter, team, hits):
             let title = batter == me ? "Your turn to bat" : "Now batting"
@@ -346,7 +347,7 @@ extension SpoonBallMoments {
             let batting = "\(Baseball.teamNames[half]) bat"
             let who = batter.map(name)
             var note = myTeam.map { $0 == half ? "Your team bats" : "Your team fields" }
-            if let role, let myTeam, myTeam != half { note = role.inningNote(inning: inning) }
+            if let role, let myTeam, myTeam != half { note = role.inningNote(after: previousRole) }
             var spoken = "\(half == 0 ? "Top" : "Bottom") of inning \(inning). "
                 + "\(Baseball.teamNames[0]) \(runs[0]), \(Baseball.teamNames[1]) \(runs[1]). \(batting)"
             if let who { spoken += ", \(who) is up first" }
