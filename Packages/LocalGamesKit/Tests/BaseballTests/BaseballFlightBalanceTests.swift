@@ -25,6 +25,12 @@ final class BaseballFlightBalanceTests: XCTestCase {
             XCTAssertEqual(on.foulShare, off.foulShare, accuracy: 0.03, "fouls a contact, \(label)")
             XCTAssertEqual(on.catchRate, off.catchRate, accuracy: 0.05, "chances taken, \(label)")
             XCTAssertEqual(on.chancesPerBall, off.chancesPerBall, accuracy: 0.15, "chances a ball in play, \(label)")
+            // About as many grounders with a runner on first turn two as with the rules table (within 0.1 a
+            // chance: 0.56, 0.58 and 0.97 against 0.54, 0.58 and 0.91 when this was written; 0.77, 0.79 and 0.99
+            // before the relay), and the others are ground outs or force outs.
+            XCTAssertGreaterThan(on.doublePlayChances, 100, label)
+            XCTAssertEqual(on.doublePlayRate, off.doublePlayRate, accuracy: 0.1, "double plays a chance, \(label)")
+            XCTAssertGreaterThan(on.groundOutsAdvancing + on.forceOuts, 0, label)
             // Every kind of hit still happens.
             XCTAssertGreaterThan(on.singles, 0, label)
             XCTAssertGreaterThan(on.doubles, 0, label)
@@ -36,5 +42,10 @@ final class BaseballFlightBalanceTests: XCTestCase {
         XCTAssertGreaterThan(kids.hitShare, 0.35)
         XCTAssertGreaterThan(kids.homeRunsPerGame, 0.5)
         XCTAssertGreaterThan(kids.runsPerGame, 4)
+        // Not every grounder with a runner on first is two for the youngest: a ground out with the runner moving
+        // up, and the lead runner forced, both happen.
+        XCTAssertGreaterThan(kids.groundOutsAdvancing, 10)
+        XCTAssertGreaterThan(kids.forceOuts, 10)
+        XCTAssertLessThan(kids.doublePlayRate, 0.7)
     }
 }

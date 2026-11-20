@@ -804,8 +804,34 @@ extension Baseball {
     public static let throwWindow = 1.8
     /// Seconds from the glove to the ball leaving the hand (the scoop and the step), counted in every race.
     public static let throwRelease = 0.3
-    /// A ground ball is a double play when the out at first would have had this many seconds to spare.
+    /// With the rules table, a ground ball is a double play when the out at first would have had this many seconds
+    /// to spare.
     public static let doublePlayMargin = 1.3
+    /// With real flight, the seconds a double play's turn at second takes: the fielder there gloves the feed,
+    /// touches the bag and gets the ball away to first (`turnMargin`). Slow, for 6 to 8 year olds, and set so
+    /// about as many grounders turn two as with the rules table.
+    public static let doublePlayTurn = 1.15
+
+    /// With real flight, the double play's relay against the batter: seconds the throw on to first has to spare
+    /// (positive: two) after the ball fielded at `point` at `fieldTime` is fed to second (`throwRelease` and the
+    /// throw), turned there (`doublePlayTurn`) and thrown across to first. So it hangs on the ball and the fielder:
+    /// how soon the ball was fielded and how far from second. A grounder the shortstop or second baseman gets to
+    /// quickly turns two; one the first or third baseman has to go a long way for, or fields late, doesn't. The
+    /// runner from first, forced to second, is beaten there whenever the relay beats the batter. `late`: a slow
+    /// throw off the meter, as in `forceMargin`.
+    public static func turnMargin(fieldTime: Double, from point: Vec2, late: Double = 0) -> Double {
+        let feed = (basePosition(2) - point).length / throwSpeed + throwRelease
+        let across = (basePosition(1) - basePosition(2)).length / throwSpeed
+        return runnerToFirst - (fieldTime + late + feed + doublePlayTurn + across)
+    }
+
+    /// Whether a ground ball fielded at `point` at `fieldTime` is quick enough to turn two (with a runner on first
+    /// and fewer than two outs): with real flight (`realFlight`) the relay through second beats the batter
+    /// (`turnMargin`); with the rules table, the out at first has `doublePlayMargin` to spare, as before.
+    public static func turnsTwo(fieldTime: Double, from point: Vec2, late: Double = 0, realFlight: Bool) -> Bool {
+        realFlight ? turnMargin(fieldTime: fieldTime, from: point, late: late) > 0
+            : forceMargin(fieldTime: fieldTime, from: point, to: 1, late: late) > doublePlayMargin
+    }
     /// A runner tagging up from third reaches home this long after the catch.
     public static let tagUpSeconds = 2.1
     /// The longest round trip (seconds) the host waits out after a throw window closes, so a pick made at the last
@@ -891,7 +917,8 @@ extension Baseball {
     ///
     /// - A ground ball: the runner forced to `base` is out if the throw beats them (`forceMargin`); everyone else
     ///   forced moves up a base and the others hold. A throw to second with a runner on first and fewer than two
-    ///   outs on a quick play (`doublePlayMargin` to spare at first) goes on to first for the double play, and with
+    ///   outs on a quick play (`turnsTwo`: with real flight, `chance.flight`, the relay beats the batter; with the
+    ///   rules table, `doublePlayMargin` to spare at first) goes on to first for the double play, and with
     ///   nobody out the runner on third comes home meanwhile (with one out the double play ends the inning). So the lead runner can be got, at the price of the
     ///   batter reaching first; throwing to first gets the batter and lets the forced runners move up.
     /// - A tag-up: home races the runner from third (`tagUpMargin`), but the runners on first and second move up a
@@ -914,7 +941,7 @@ extension Baseball {
         }
         ends[base - 1] = 0
         if base == 1 { return (.groundOut, ends) }
-        let quick = forceMargin(fieldTime: chance.time, from: chance.point, to: 1, late: late) > doublePlayMargin
+        let quick = turnsTwo(fieldTime: chance.time, from: chance.point, late: late, realFlight: chance.flight != nil)
         if base == 2, onFirst, outs < 2, quick {
             ends[0] = 0
             if onThird { ends[3] = outs == 0 ? 4 : 3 }
