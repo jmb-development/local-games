@@ -28,6 +28,19 @@ struct BalanceStats: CustomStringConvertible {
     var foulChances = 0
     var foulCatches = 0
     var kinds: [Baseball.HitKind: Int] = [:]
+    /// Double-play chances: a ground ball an infielder (or the pitcher or catcher) fields cleanly with a runner on
+    /// first and fewer than two outs, and what came of them: turned two, the batter out at first with the runner
+    /// moving up, the lead runner forced out, everyone safe on a late throw, or the batter beating the throw (an
+    /// infield single).
+    var doublePlayChances = 0
+    var doublePlays = 0
+    var groundOutsAdvancing = 0
+    var forceOuts = 0
+    var fieldersChoices = 0
+    var infieldSingles = 0
+    /// The bases and outs before the ball in play settled, for the double-play chances.
+    var playBases = 0
+    var playOuts = 0
 
     var runsPerGame: Double { Double(runs) / Double(max(games, 1)) }
     var homeRunsPerGame: Double { Double(homeRuns) / Double(max(games, 1)) }
@@ -39,13 +52,18 @@ struct BalanceStats: CustomStringConvertible {
     var foulShare: Double { Double(fouls) / Double(max(contacts, 1)) }
     var catchRate: Double { Double(fielded) / Double(max(chances, 1)) }
     var chancesPerBall: Double { Double(chances) / Double(max(inPlay, 1)) }
+    /// Double plays per double-play chance.
+    var doublePlayRate: Double { Double(doublePlays) / Double(max(doublePlayChances, 1)) }
 
     var description: String {
         func f(_ x: Double) -> String { String(format: "%.3f", x) }
         return "games \(games), runs/game \(f(runsPerGame)), HR/game \(f(homeRunsPerGame)), HR/BIP \(f(homeRunShare)), "
             + "hits/BIP \(f(hitShare)) (1B \(singles) 2B \(doubles) 3B \(triples)), fouls/contact \(f(foulShare)), "
             + "BIP \(inPlay), K \(strikeouts), BB \(walks), chances/BIP \(f(chancesPerBall)), fielded \(fielded)/\(chances) "
-            + "= \(f(catchRate)), foul pop-ups caught \(foulCatches)/\(foulChances)"
+            + "= \(f(catchRate)), foul pop-ups caught \(foulCatches)/\(foulChances), double-play chances "
+            + "\(doublePlayChances): DP \(doublePlays) = \(f(doublePlayRate)), ground out advancing "
+            + "\(groundOutsAdvancing), force out \(forceOuts), fielder's choice \(fieldersChoices), infield single "
+            + "\(infieldSingles)"
     }
 }
 
@@ -94,6 +112,11 @@ enum BalanceRun {
 
     private static func tally(_ stats: inout BalanceStats, _ state: Baseball.State, lastCall: inout Int,
                               lastChance: inout Int, lastHit: inout Int, lastFoulMiss: inout Int) {
+        // The board before the ball in play settles (`applyHit` moves the runners as it puts the play up).
+        if state.hit == nil {
+            stats.playBases = state.bases
+            stats.playOuts = state.outs
+        }
         guard state.phase == .play else { return }
         let n = state.pitchNumber
         if let call = state.call, lastCall != n {
@@ -128,6 +151,26 @@ enum BalanceRun {
                 if hit.fielded == true { stats.foulCatches += 1 }
             }
             stats.kinds[hit.kind, default: 0] += 1
+            if stats.playBases & 1 != 0, stats.playOuts < 2, hit.fielder <= 5, hit.chance?.foul != true {
+                switch hit.kind {
+                case .doublePlay where hit.hang == 0:
+                    stats.doublePlayChances += 1
+                    stats.doublePlays += 1
+                case .groundOut:
+                    stats.doublePlayChances += 1
+                    stats.groundOutsAdvancing += 1
+                case .forceOut:
+                    stats.doublePlayChances += 1
+                    stats.forceOuts += 1
+                case .fieldersChoice:
+                    stats.doublePlayChances += 1
+                    stats.fieldersChoices += 1
+                case .single where hit.chance == nil:
+                    stats.doublePlayChances += 1
+                    stats.infieldSingles += 1
+                default: break
+                }
+            }
             switch hit.kind {
             case .single: stats.singles += 1; stats.hits += 1
             case .double: stats.doubles += 1; stats.hits += 1
