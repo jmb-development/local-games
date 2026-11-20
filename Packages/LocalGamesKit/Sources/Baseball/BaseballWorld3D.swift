@@ -1180,9 +1180,10 @@ final class SpoonBallScene {
     }
 
     /// A ball-in-play point (field position and height above the ground) in the world, eased out of the contact
-    /// point over its first 0.3 s so the ball leaves the spoon where the spoon met it.
+    /// point over its first 0.3 s so the ball leaves the spoon where the spoon met it. Near the wall the tomato is
+    /// moved so its edge meets the chocolate when the rules' ball does (`SpoonBallFraming.drawnSpot`).
     private static func inPlay(_ p: Vec2, _ h: Double, t: Double, contact: SIMD3<Float>) -> SIMD3<Float> {
-        let w = F.world(p, height: 0)
+        let w = F.world(F.drawnSpot(p), height: 0)
         var point = SIMD3<Float>(w.x, groundHeight(x: w.x, z: w.z) + F.ballRadius + F.drawnHeight(h), w.z)
         let blend = max(0, 1 - Float(t) / 0.3)
         if blend > 0 {
@@ -1471,7 +1472,8 @@ final class SpoonBallScene {
         Self.setEnabled(gloveRing, gloveClosure != nil)
         Self.setEnabled(gloveApproach, gloveClosure.map { $0 < 1.1 } ?? false)
         if let glove, let c = gloveClosure {
-            let w = F.world(glove.point, height: 0)
+            // Where the ball is drawn reaching the glove (`drawnSpot`: moved only right at the wall).
+            let w = F.world(F.drawnSpot(glove.point), height: 0)
             let at = SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z)
             // A lay-out's tighter timing (`Baseball.layoutWindow`) shows as a tighter circle once the run is fixed.
             let tight = playTime >= Baseball.chaseBandOpens(glove)
@@ -1527,12 +1529,12 @@ final class SpoonBallScene {
         // The ring of light on the table at the glove, on a catch.
         var caught: (centre: SIMD3<Float>, age: Double)?
         if let glove, let made = client.myCatchMade, made, let at = client.myCatchAt, now - at < 0.45 {
-            let w = F.world(glove.point, height: 0)
+            let w = F.world(F.drawnSpot(glove.point), height: 0)
             caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), now - at)
         } else if let hit, let glove = hit.chance, hit.fielded == true, client.myCatch == nil,
                   motionTime >= glove.time, motionTime - glove.time < 0.45 {
             // Timed on the drawn play (held at the glove when the call is late), so it rings as the ball is caught.
-            let w = F.world(glove.point, height: 0)
+            let w = F.world(F.drawnSpot(glove.point), height: 0)
             caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), motionTime - glove.time)
         }
         // A home run: as the ball crosses the wall the three panels nearest its line hop, and a ring spreads on

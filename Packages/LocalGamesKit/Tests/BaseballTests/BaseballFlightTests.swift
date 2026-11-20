@@ -237,11 +237,19 @@ final class BaseballFlightTests: XCTestCase {
     }
 
     /// The rules' wall and ball are fixed numbers (`wallTop`, `flightBallRadius`, `wallThickness`, the panels),
-    /// and at today's proportions they are the drawing's: the drawn ball (`drawnHeight`) is just clear of the drawn
-    /// wall at the rules' top (found afresh by halving, as it once was computed), the drawn tomato is the rules'
-    /// ball, and the scene's panels stand where the rules' do. If the drawing's knobs move, this says the rules no
-    /// longer match it, rather than the rulings moving with the art.
+    /// and at today's proportions (people at 1.0, the zone as designed) they are the drawing's: the drawn ball
+    /// (`drawnHeight`) is just clear of the drawn wall at the rules' top (found afresh by halving, as it once was
+    /// computed), the drawn tomato is the rules' ball and is drawn where the field maths has it, and the scene's
+    /// panels stand where the rules' do. If the drawing's knobs move, this says the rules no longer match it,
+    /// rather than the rulings moving with the art. With smaller people (and the zone fitted or not) the tomato
+    /// shrinks but the rules' ball doesn't: then the drawn ball still meets the wall (`drawnBallMeetsTheWall`).
     func testTheRulesWallIsTheDrawnWall() {
+        SpoonBallProportions.trying = 1
+        SpoonBallProportions.tryingZoneFit = 0
+        defer {
+            SpoonBallProportions.trying = nil
+            SpoonBallProportions.tryingZoneFit = nil
+        }
         var low = 0.0, high = 1.0
         while F.drawnHeight(high) < F.wallHeight { high *= 2 }
         for _ in 0..<80 {
@@ -256,6 +264,67 @@ final class BaseballFlightTests: XCTestCase {
             XCTAssertEqual(B.flightWallBearing(panel: panel), F.wallBearing(panel: panel), "panel \(panel)")
             XCTAssertEqual(B.wallNormals[panel], B.polar(1, F.wallBearing(panel: panel)))
         }
+        for launch in Self.wallFlights {
+            let flight = B.ballFlight(launch)
+            var t = 0.0
+            while t < flight.end.time {
+                let q = flight.position(at: t)
+                XCTAssertEqual(F.drawnSpot(Vec2(q.x, q.y)), Vec2(q.x, q.y), "\(launch) at \(t): drawn where it is")
+                t += 0.05
+            }
+        }
+        drawnBallMeetsTheWall("today")
+        // Smaller people, with the zone as designed and fitted to the batter: a smaller tomato, the same rulings.
+        for fit: Float in [0, 1] {
+            SpoonBallProportions.trying = 0.4
+            SpoonBallProportions.tryingZoneFit = fit
+            XCTAssertLessThan(Double(F.ballRadius), B.flightBallRadius - 0.5, "the tomato is smaller (fit \(fit))")
+            drawnBallMeetsTheWall("people at 0.4, fit \(fit)")
+        }
+    }
+
+    /// Deep flights that reach the wall, caroms and home runs alike.
+    static let wallFlights: [B.BallLaunch] = {
+        var rng = GameRNG(seed: 31)
+        return (0..<3000).map { _ in
+            B.BallLaunch(speed: Double.random(in: 55...115, using: &rng), launch: Double.random(in: 5...45, using: &rng),
+                         spray: Double.random(in: -44...44, using: &rng))
+        }.filter { B.ballFlight($0).wall != nil }
+    }()
+
+    /// At the proportions in force, the drawn tomato (`F.ballRadius`, drawn at `F.drawnSpot`) meets the wall's inner
+    /// face exactly when the rules' ball caroms off it, never short of it and never through it, and is never
+    /// pulled along faster than three times the ball itself.
+    func drawnBallMeetsTheWall(_ label: String) {
+        let radius = Double(F.ballRadius)
+        func edge(_ q: SIMD3<Double>) -> Double {
+            let spot = F.drawnSpot(Vec2(q.x, q.y))
+            return B.wallReach(SIMD3(spot.x, spot.y, 0)) + radius
+        }
+        var caroms = 0
+        for launch in Self.wallFlights {
+            let flight = B.ballFlight(launch)
+            guard let wall = flight.wall else { continue }
+            if !flight.over {
+                caroms += 1
+                XCTAssertEqual(edge(wall.point), B.fenceDistance, accuracy: 1e-6, "\(label): \(launch) touches the wall")
+            }
+            var t = 0.0, last: (raw: Vec2, drawn: Vec2)?
+            while t < flight.end.time {
+                let q = flight.position(at: t)
+                if !flight.over {
+                    XCTAssertLessThanOrEqual(edge(q), B.fenceDistance + 1e-6, "\(label): \(launch) at \(t), never through")
+                }
+                let raw = Vec2(q.x, q.y), drawn = F.drawnSpot(raw)
+                if let last {
+                    XCTAssertLessThanOrEqual((drawn - last.drawn).length, 3 * (raw - last.raw).length + 1e-9,
+                                             "\(label): \(launch) at \(t), no jump")
+                }
+                last = (raw, drawn)
+                t += 0.01
+            }
+        }
+        XCTAssertGreaterThan(caroms, 100, label)
     }
 
     /// A ball still over the wall's top as it reaches the inner face is a home run; lower, it comes back off the

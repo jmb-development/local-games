@@ -1094,6 +1094,48 @@ public enum SpoonBallFraming {
         Float(max(simulated, 0)) * flightHeightScale
     }
 
+    /// Where over the field a ball in play is drawn when the field maths has its centre at `p`: at `p`, except
+    /// near the wall when the drawn tomato (`ballRadius`, which follows the people) is not the rules' ball
+    /// (`Baseball.flightBallRadius`, frozen at today's tomato). Real flight caroms a ball off the wall when the
+    /// rules' ball touches the inner face; a smaller drawn tomato at the same centre would stop short of the
+    /// chocolate (or a bigger one sink into it), so the drawn ball is moved out (or in) by the difference, eased
+    /// in over the last `wallNudgeRamp` before the face, so that its edge touches the face exactly when the rules'
+    /// ball does. Over the wall the move runs straight from out at the inner face to in at the back face, so a
+    /// home run's tomato clears the back of the chocolate as the rules' ball does, and eases out again beyond it.
+    /// The move is along the line from home plate, sized so the reach along the panel's normal (`wallReach`) moves
+    /// by exactly the difference: continuous across the panels' seams, and never more than the difference over
+    /// the cosine of half a panel. At today's size the two balls are the same and every spot is drawn as it is.
+    /// Drawing only: it never changes a ruling.
+    public static func drawnSpot(_ p: Vec2) -> Vec2 {
+        let gap = Baseball.flightBallRadius - Double(ballRadius)
+        let distance = p.length
+        guard gap != 0, distance > 0 else { return p }
+        let q = SIMD3<Double>(p.x, p.y, 0)
+        let reach = Baseball.wallReach(q)
+        let face = Baseball.fenceDistance - Baseball.flightBallRadius
+        let back = Baseball.fenceDistance + Baseball.wallThickness + Baseball.flightBallRadius
+        let ramp = wallNudgeRamp
+        func ease(_ u: Double) -> Double { u * u * (3 - 2 * u) }
+        let share: Double
+        if reach <= face - ramp || reach >= back + ramp {
+            return p
+        } else if reach < face {
+            share = ease((reach - (face - ramp)) / ramp)
+        } else if reach <= back {
+            share = 1 - 2 * (reach - face) / (back - face)
+        } else {
+            share = -ease(1 - (reach - back) / ramp)
+        }
+        let out = p * (1 / distance)
+        let normal = Baseball.wallNormal(q)
+        return p + out * (gap * share / (out.x * normal.x + out.y * normal.y))
+    }
+
+    /// How far before the wall's inner face the drawn ball starts moving onto it (`drawnSpot`): short, so a catch
+    /// at the wall (fielders stand up to `Baseball.fielderLimit`, the glove reaches `fielderReach` beyond) is drawn
+    /// where it was made unless it was made right at the face.
+    public static let wallNudgeRamp = 1.0
+
     // MARK: The set
 
     /// The bread board: a square turned to a diamond, centred halfway to second base. Its half-diagonal is 36.8,
