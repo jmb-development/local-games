@@ -176,6 +176,12 @@ extension BaseballClient {
     /// (`Baseball.bestThrow`: outs first, then the lead runner). nil when no throw is being picked.
     public var recommendedThrow: Int? {
         guard let view, view.phase == .play, let choice = view.throwChoice, let chance = view.chance else { return nil }
+        if let run = view.run, run.raced {
+            // A play the runners reopened (base running): the best race to throw into, as the computer would.
+            return Baseball.bestRaceThrow(run, clock: Baseball.RunClock(release: chance.time + Baseball.throwRelease),
+                                          from: chance.point, targets: choice.targets, outs: view.outs,
+                                          realFlight: chance.flight != nil)
+        }
         return Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
     }
 

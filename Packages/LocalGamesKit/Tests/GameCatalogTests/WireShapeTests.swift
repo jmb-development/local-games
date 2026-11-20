@@ -84,6 +84,13 @@ final class WireShapeTests: XCTestCase {
         XCTAssertTrue(paths.contains("public.h.ch.lo:num"))
         XCTAssertTrue(paths.contains("action.throwTo._0.b:num"))
         XCTAssertTrue(paths.contains("public.h.tt:num"))
+        // Base running: the calls (Go, Back, the tag-up) and the running play, waiting, raced and settled.
+        for path in ["action.run._0.g:num", "action.run._0.r:num", "action.run._0.s:num", "action.run._0.t:num",
+                     "action.run._0.n:num",
+                     "public.rp.h:num", "public.rp.a[]:num", "public.rp.at:num", "public.rp.c[].g:num",
+                     "public.rp.sq:num", "public.rp.x:num", "public.h.rl:num"] {
+            XCTAssertTrue(paths.contains(path), "\(path) in \(paths.sorted())")
+        }
     }
 
     func testShapeFoldsPlayerIdsAndNumbers() throws {

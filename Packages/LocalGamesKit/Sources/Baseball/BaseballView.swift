@@ -72,6 +72,13 @@ struct SpoonBallView: View {
             SpoonBallHUD(view: view, client: client, clock: clock, me: context.me, players: context.players)
 
             controls(view)
+
+            if client.runsRunners {
+                // Base running: my side's runners, under the left thumb.
+                RunnerPad(client: client, clock: clock, tint: SpoonBallColors.style(view.team(of: context.me) ?? 0).control,
+                          onAction: { context.send($0) })
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
         }
         .background(SpoonBallScene.backdrop)
         .gameOrientation(.landscape)
@@ -113,6 +120,8 @@ struct SpoonBallView: View {
                 }
                 // A still thumb steering the fielder aims again as the camera glides under it.
                 if let mark = client.chaseTick(now: clock.now()) { context.send(mark) }
+                // A runner call that waited for its send slot.
+                if let call = client.runTick(now: clock.now()) { context.send(call) }
                 if let wild = client.throwIfBoiledOver(at: clock.now()) {
                     context.send(wild)
                     thrown += 1
@@ -462,8 +471,8 @@ struct SpoonBallHUD: View {
                 }
                 .padding(.horizontal, AppTheme.Spacing.s)
                 .padding(.bottom, 10)
-                .opacity(client.isPitching && view.phase == .aim ? 0 : 1)
-                .animation(AppTheme.Motion.state, value: client.isPitching && view.phase == .aim)
+                .opacity((client.isPitching && view.phase == .aim) || client.runsRunners ? 0 : 1)
+                .animation(AppTheme.Motion.state, value: (client.isPitching && view.phase == .aim) || client.runsRunners)
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
@@ -951,6 +960,8 @@ private struct CallSlot: View {
         case .strikeout: return item("Strikeout", nil, pitching, big: true)
         case .inPlay:
             guard let hit = view.hit else { return nil }
+            // Base running: a play the runners reopened is decided when the ball gets there.
+            if view.run?.raced == true, hit.relay == nil { return item("In play", "Run!", batting) }
             var title = hit.kind.title
             var sub: String?
             if let chance = hit.chance {

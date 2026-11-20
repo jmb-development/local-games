@@ -7,7 +7,7 @@ import RealtimeKit
 enum WireShapeScripts {
     /// By game id: the views and actions of the scripted plays, each with its root ("public", "action").
     static let plays: [String: () throws -> [(Data, String)]] = [
-        "baseball": { try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() },
+        "baseball": { try spoonBallLayOut() + spoonBallThrowPick() + spoonBallFoulPop() + spoonBallRunning() },
     ]
 
     /// Spoon Ball's lay-out (`FieldChance.layout`): a player runs the fielder just short of the ball and dives for
@@ -154,6 +154,63 @@ enum WireShapeScripts {
             guard state.hit?.throwTo != nil else { continue }
             return [(waiting, "public"), (try GameCoding.encoder.encode(B.Action.throwTo(pick)), "action"),
                     (try GameCoding.encoder.encode(B.publicView(state)), "public")]
+        }
+        return []
+    }
+
+    /// Spoon Ball's base running (`Baseball.baseRunning`, on here whatever the build), with real flight on: a deep
+    /// fly with runners on first and third. The runner on first goes too early (Go) and comes back (Back) before
+    /// the catch; after the catch the runner on third tags up (Go), the catch becomes a throw to pick, and the throw
+    /// home is a race. Every call, and the views of the running play: waiting on the fly, raced with a throw to
+    /// pick, settled.
+    static func spoonBallRunning() throws -> [(Data, String)] {
+        typealias B = Baseball
+        let players = [PlayerInfo].sample(4)
+        for seed in 1...4000 as ClosedRange<UInt64> {
+            var rng = GameRNG(seed: seed &* 17 &+ 5)
+            var state = B.initialState(players: players, seed: seed, chase: true, running: true, flight: true)
+            state.bases = 5
+            var out: [(Data, String)] = []
+            func send(_ action: B.Action, _ player: PlayerID) throws {
+                _ = try B.reduce(&state, .action(action, from: player))
+                if case .run = action { out.append((try GameCoding.encoder.encode(action), "action")) }
+            }
+            func tick(to time: Double) throws {
+                while B.phaseElapsed(state) < time - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+            }
+            func view() throws { out.append((try GameCoding.encoder.encode(B.publicView(state)), "public")) }
+            guard let pitcher = state.pitcher, let batter = state.batter else { continue }
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), pitcher)
+            guard let pitch = state.pitch else { continue }
+            let early = Double.random(in: -0.12...0.12, using: &rng)
+            try tick(to: pitch.plateTime + max(early, 0) + 0.02)
+            try send(.swing(B.Swing(pitch: pitch.number, time: pitch.plateTime + early,
+                                    height: pitch.y + Double.random(in: -0.4...0.4, using: &rng),
+                                    power: Double.random(in: 0.2...1, using: &rng))), batter)
+            guard let chance = state.chance, chance.hang > 0, chance.time > 1.6, let by = state.run?.by,
+                  state.ifFielded?.kind == .flyOut else { continue }
+            try view()
+            try tick(to: 0.5)
+            try send(.run(B.RunCall(pitch: state.pitchNumber, seq: 1, runner: 1, go: true, time: 0.45)), by)
+            try tick(to: 0.9)
+            try send(.run(B.RunCall(pitch: state.pitchNumber, seq: 2, runner: 1, go: false, time: 0.85)), by)
+            guard state.run?.calls?.count == 2 else { continue }
+            try view()
+            try tick(to: chance.time)
+            let catcher = chance.by ?? state.teams[1 - state.half][0]
+            try send(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)), catcher)
+            let tag = chance.time + 0.2
+            try tick(to: tag + 0.03)
+            try send(.run(B.RunCall(pitch: state.pitchNumber, seq: 3, runner: 3, go: true, time: tag)), by)
+            guard let choice = state.throwChoice, choice.targets.contains(4) else { continue }
+            try view()
+            try tick(to: choice.opens + 0.1)
+            try send(.throwTo(B.ThrowAttempt(pitch: state.pitchNumber, base: 4, time: choice.opens + 0.05)),
+                     choice.thrower)
+            guard state.hit?.relay != nil else { continue }
+            try view()
+            return out
         }
         return []
     }

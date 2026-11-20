@@ -77,6 +77,8 @@ public final class BaseballClient {
     /// project the bases through the shot actually on screen. Not observed: it changes every frame, and the
     /// targets redraw on their own timeline.
     @ObservationIgnored public var cameraShot: SpoonBallFraming.Shot?
+    /// Base running on this phone (`RunnerDesk`): my calls on the way to the host, drawn at once.
+    @ObservationIgnored var runDesk = RunnerDesk()
 
     public init(me: PlayerID) {
         self.me = me
@@ -158,6 +160,9 @@ public final class BaseballClient {
                 // drop, the roll, the throw, a foul pop-up dropping on past the glove) starts from here.
                 playOpenedWithChance = false
                 settleDelay = max(0, playTime(at: now) - anchor)
+            } else if view.chance != nil, view.hit == nil, view.run?.raced == true {
+                // A raced hit's fielder has the loose ball now: the play waits for the throw like a chance.
+                playOpenedWithChance = true
             }
             // The first view to settle the chance this play opened with (the catch's throw choice, or the play):
             // when it came, on the play clock.
@@ -176,6 +181,7 @@ public final class BaseballClient {
         }
         refreshDrawnRoute()
         defenseJobs.see(view, me: me)
+        runDesk.receive(view)
         // Last, so a home run's card is timed on the play clock just set.
         moments.receive(view, at: now, playStart: playArrival)
     }
