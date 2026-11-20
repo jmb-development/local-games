@@ -446,6 +446,12 @@ final class BaseballStealingTests: XCTestCase {
         let phone = BaseballClient(me: by)
         phone.receive(sim.publicView(), at: 0)
         XCTAssertEqual(phone.runnerHeadline(at: 0.05), "Tap Steal: they go on the pitch")
+        // Nobody sent by the release: from then on a Go is a late jump (thrown out), and the pad says so.
+        let idle = try pitched(bases: 0b010)
+        let other = BaseballClient(me: by)
+        other.receive(idle.publicView(), at: 0)
+        XCTAssertEqual(other.runnerHeadline(at: B.windup - 0.05), "Tap Steal: they go on the pitch")
+        XCTAssertEqual(other.runnerHeadline(at: B.windup + 0.05), "Too late to steal this one")
         try steal(&sim, runners: 1 << 2, at: 0.1)
         let steal = try XCTUnwrap(sim.state.steal)
         XCTAssertEqual(B.stealStart(steal), B.windup)

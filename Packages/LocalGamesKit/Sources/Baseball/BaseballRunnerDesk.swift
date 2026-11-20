@@ -189,7 +189,8 @@ extension BaseballClient {
                     : "They're stealing!"
             }
             guard runCallsOpen(at: now) else { return nil }
-            return pitchTime(at: now) < Baseball.windup ? "Tap Steal: they go on the pitch" : "Pick runners and tap Steal"
+            // Once the pitcher has let go a Go is a late jump, and a late jump is thrown out.
+            return pitchTime(at: now) < Baseball.windup ? "Tap Steal: they go on the pitch" : "Too late to steal this one"
         }
         guard let run = view.run else { return nil }
         let spots = controlRunners(at: now)
