@@ -146,7 +146,9 @@ struct SketchWaitingStage: View {
                 .padding(AppTheme.Spacing.l)
                 .environment(\.colorScheme, .light)
             }
-            .frame(maxWidth: 420)
+            // The same size as the page that replaces it once drawing starts: on an iPad the stage is wider than
+            // this cap, and the paper would jump from 420 pt to the full page. Phones (408 pt at most) never reach it.
+            .frame(maxWidth: CGFloat(SketchLayout.stageMaxWidth))
             .frame(maxHeight: .infinity)
             .accessibilityElement(children: .combine)
     }
@@ -318,6 +320,8 @@ struct SketchFeed: View {
 /// everyone reacts on the call), then the drawing drops onto the table, then who scored, one after another.
 struct SketchRevealStage: View {
     let context: GameViewContext<Sketch>
+    /// The finished drawing's side: 250 pt on a phone, larger on an iPad (`SketchLayout.revealPaperSide`).
+    var paperSide: CGFloat = CGFloat(SketchLayout.phoneRevealPaper)
     @State private var step = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -329,7 +333,7 @@ struct SketchRevealStage: View {
                     .scaleEffect(step >= 1 || reduceMotion ? 1 : 0.86)
                     .opacity(step >= 1 ? 1 : 0)
                 SketchPaper(strokes: Sketch.Sheet(view, context.privateView).strokes)
-                    .frame(maxWidth: 250)
+                    .frame(maxWidth: paperSide)
                     .rotationEffect(.degrees(reduceMotion ? 0 : (step >= 2 ? -1.5 : -4)))
                     .offset(y: step >= 2 || reduceMotion ? 0 : -18)
                     .opacity(step >= 2 ? 1 : 0)
@@ -345,6 +349,8 @@ struct SketchRevealStage: View {
             }
         }
         .padding(.bottom, AppTheme.Spacing.s)
+        // The word and the points list keep to a card's width on an iPad's wide stage (a phone is narrower).
+        .readableColumn(maxWidth: ScreenLayout.sheetWidth)
         .task(id: view.phaseSerial) {
             step = 0
             let motion = AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion)
