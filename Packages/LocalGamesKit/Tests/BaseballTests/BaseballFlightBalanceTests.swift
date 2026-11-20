@@ -7,9 +7,10 @@ import RealtimeKit
 /// is taken stay close to the rules table's, with computers of every strength on both sides, and the youngest
 /// players still get hits and home runs.
 final class BaseballFlightBalanceTests: XCTestCase {
-    /// Games per skill and setting (`SPOONBALL_BALANCE_GAMES` raises it for a fuller table; the bounds below hold
-    /// with room to spare at the default and tighten as it grows).
-    private var games: Int { Int(ProcessInfo.processInfo.environment["SPOONBALL_BALANCE_GAMES"] ?? "") ?? 120 }
+    /// Games per skill and setting (`SPOONBALL_BALANCE_GAMES` changes it). Runs a game swing a lot from game to
+    /// game, so the default plays enough for the measured ratios to be the game's rather than the luck of the
+    /// first few seeds: over 120 games the runs ratio at skill 0.15 read 0.80, over 300 it reads 0.87.
+    private var games: Int { Int(ProcessInfo.processInfo.environment["SPOONBALL_BALANCE_GAMES"] ?? "") ?? 300 }
 
     func testRealFlightKeepsTheBalance() throws {
         for skill in [0.0, 0.15, 1.0] {
