@@ -182,7 +182,8 @@ final class LocalNetworkAccessTests: XCTestCase {
 
     func testDeniedScreenStepsAreExactAndPlain() throws {
         let steps = LocalNetworkHelp.deniedSteps(appName: "KTG")
-        XCTAssertEqual(steps, ["Open Settings.", "Scroll down and tap KTG.", "Turn on Local Network."])
+        XCTAssertEqual(steps, ["Open Settings.", "Tap Apps, then KTG.", "Turn on Local Network."],
+                       "apps live under Settings > Apps since iOS 18")
         let other = LocalNetworkHelp.deniedOtherWay(appName: "KTG")
         XCTAssertEqual(other, "Or go to Settings > Privacy & Security > Local Network and turn on KTG.")
         XCTAssertEqual(LocalNetworkHelp.deniedTitle, "This phone isn't allowed to find nearby phones")

@@ -59,9 +59,10 @@ public enum LocalNetworkHelp: Equatable, Sendable {
         return name.flatMap { $0.isEmpty ? nil : $0 } ?? "KTG"
     }
 
-    /// The denied screen's steps, in the words a grown-up sees in Settings.
+    /// The denied screen's steps, in the words a grown-up sees in Settings. Since iOS 18, apps are listed under
+    /// Settings > Apps rather than at the bottom of Settings.
     public static func deniedSteps(appName: String) -> [String] {
-        ["Open Settings.", "Scroll down and tap \(appName).", "Turn on Local Network."]
+        ["Open Settings.", "Tap Apps, then \(appName).", "Turn on Local Network."]
     }
 
     /// The other way there, for a grown-up who knows Settings.
