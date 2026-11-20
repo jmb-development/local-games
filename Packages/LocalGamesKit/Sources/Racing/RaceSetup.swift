@@ -172,6 +172,7 @@ extension Racing {
         let circuit = RaceCircuit.local(id)
         s.circuit = circuit
         let track = RaceCourse.course(for: circuit).track
+        s.laps = Racing.laps(lapLength: track.length)
         var grid = s.racers.indices.filter { !s.racers[$0].hasLeft }
         if s.race > 0 {
             grid.sort { a, b in

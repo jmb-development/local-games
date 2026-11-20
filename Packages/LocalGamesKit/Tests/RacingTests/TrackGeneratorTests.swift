@@ -208,10 +208,12 @@ final class TrackGeneratorTests: XCTestCase {
         let seeds = Self.matchSeeds(generated: 30)
         for seed in seeds {
             var times: [Double] = []
+            var laps = 3.0
             var info: RaceTrackInfo?
             for skill in skills {
                 let arena = BotArena<Racing>(skills: [skill], seed: seed)
                 info = RaceTracks.info(arena.state.trackID)
+                laps = Double(arena.state.laps)
                 let name = "\(info!.name) at \(skill)"
                 _ = try XCTUnwrap(arena.run(timeLimit: 400), name)
                 XCTAssertTrue(arena.rejections.isEmpty, "\(name): \(arena.rejections)")
@@ -221,8 +223,9 @@ final class TrackGeneratorTests: XCTestCase {
             for k in times.indices { means[k] += times[k] / Double(seeds.count) }
             let i = try XCTUnwrap(info)
             XCTAssertLessThan(times[2], times[0], i.name)
-            XCTAssertLessThan(times[2], 3 * RaceLine.line(i.id).idealLapTime * 1.3, i.name)
-            XCTAssertTrue((50...120).contains(times[1]), "\(i.name) at 0.5: \(times[1])")
+            XCTAssertLessThan(times[2], laps * RaceLine.line(i.id).idealLapTime * 1.3, i.name)
+            // 50 to 120 s over three laps, scaled to this track's laps.
+            XCTAssertTrue((50...120).contains(times[1] * 3 / laps), "\(i.name) at 0.5: \(times[1]) over \(laps) laps")
             table += "\n" + "\(seed)".padding(toLength: 12, withPad: " ", startingAt: 0)
                 + i.name.padding(toLength: 29, withPad: " ", startingAt: 0)
                 + String(format: "%5.0f  %3d   %5.0f %4.2f   %6.1f %6.1f %6.1f", i.track.length, i.stats.corners,
