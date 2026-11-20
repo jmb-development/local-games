@@ -385,7 +385,7 @@ public final class BaseballClient {
     /// when there is nothing to try for, or it came so early (`Baseball.earlyTapGrace` before the window opens)
     /// that it is ignored: the try is kept for a tap in time. Only the first early tap is forgiven (tapping over
     /// and over still spends the try early), except for the player running the fielder, whose early touches only
-    /// ever steer.
+    /// ever steer, and whose try in the last moment before the window waits for it (`tryOrWait`).
     public func field(at now: Double) -> Baseball.Action? {
         guard canField, let view, let chance = view.chance else { return nil }
         if Baseball.isTooEarlyToField(playTime(at: now), chance: chance) {
@@ -395,15 +395,16 @@ public final class BaseballClient {
                 return nil
             }
         }
-        return tryCatch(at: now)
+        return chaseIsMine ? tryOrWait(at: now) : tryCatch(at: now)
     }
 
-    /// The try itself, judged here with the run as this phone has it.
-    private func tryCatch(at now: Double) -> Baseball.Action? {
+    /// The try itself, judged here with the run as this phone has it, at play-clock `time` (default: now).
+    private func tryCatch(at now: Double, time: Double? = nil) -> Baseball.Action? {
         guard canField, let view, let chance = view.chance else { return nil }
         chaseHeld = false
         chaseTouch = nil
-        let attempt = Baseball.CatchAttempt(pitch: view.pitchNumber, time: playTime(at: now))
+        waitingTry = nil
+        let attempt = Baseball.CatchAttempt(pitch: view.pitchNumber, time: time ?? playTime(at: now))
         let route = drawnRoute
         myCatch = attempt
         myCatchAt = now
@@ -448,14 +449,39 @@ public final class BaseballClient {
     /// The steering layer is up: the chance is mine and not yet tried for.
     public var steersChance: Bool { chaseIsMine && myCatch == nil }
 
-    /// Whether the catch band is open (from here a touch is the try, and steering is locked).
+    /// Whether the catch band is open (from here a touch is the try, and steering is locked). It opens
+    /// `Baseball.earlyTapGrace` before the window itself, and a try in that grace waits for the window
+    /// (`tryOrWait`), so a lift a beat early still catches.
     public func chaseBandIsOpen(at now: Double) -> Bool {
         guard let chance = view?.chance else { return false }
         return playTime(at: now) >= Baseball.chaseBandOpens(chance)
     }
 
-    /// "Let go!" shows: my thumb is down and the band is open, so lifting it now is the catch.
-    public func showsLetGo(at now: Double) -> Bool { steersChance && chaseHeld && chaseBandIsOpen(at: now) }
+    /// Whether the catch window itself is open (play-clock `Baseball.chaseWindowOpens`): "Let go!" and the Catch
+    /// disc wait for this, so doing what they say always catches (with the fielder there).
+    public func chaseWindowIsOpen(at now: Double) -> Bool {
+        guard let chance = view?.chance else { return false }
+        return playTime(at: now) >= Baseball.chaseWindowOpens(chance, route: drawnRoute)
+    }
+
+    /// "Let go!" shows: my thumb is down and the window is open, so lifting it now is the catch.
+    public func showsLetGo(at now: Double) -> Bool { steersChance && chaseHeld && chaseWindowIsOpen(at: now) }
+
+    /// A try made in the grace just before the window (a lift or a touch a beat early), waiting to be made at the
+    /// moment the window opens (play-clock seconds; `chaseTick` makes it).
+    public private(set) var waitingTry: Double?
+
+    /// The try for the ball once the band is open: now if the window is open, otherwise it waits for the window to
+    /// open and is made then, as if the thumb had lifted at that moment (the host sees an ordinary try in time).
+    private func tryOrWait(at now: Double) -> Baseball.Action? {
+        guard canField, let chance = view?.chance else { return nil }
+        let opens = Baseball.chaseWindowOpens(chance, route: drawnRoute)
+        guard playTime(at: now) < opens else { return tryCatch(at: now) }
+        chaseHeld = false
+        chaseTouch = nil
+        waitingTry = opens
+        return nil
+    }
 
     /// The teammate running the open chance's fielder, when it isn't me (this phone just watches).
     public var chaser: PlayerID? {
@@ -476,8 +502,8 @@ public final class BaseballClient {
     /// A thumb went down on the field over ground point `point` (field units; nil: not over the table). Before the
     /// band it starts steering (never spending the catch); inside it, a fresh touch is the catch.
     public func chaseDown(at point: Vec2?, now: Double) -> Baseball.Action? {
-        guard steersChance, !chaseHeld else { return nil }
-        if chaseBandIsOpen(at: now) { return tryCatch(at: now) }
+        guard steersChance, !chaseHeld, waitingTry == nil else { return nil }
+        if chaseBandIsOpen(at: now) { return tryOrWait(at: now) }
         chaseHeld = true
         guard let point else { return nil }
         return sendMark(target: leashed(point, now: now), now: now, force: true)
@@ -496,7 +522,7 @@ public final class BaseballClient {
         chaseHeld = false
         chaseTouch = nil
         guard steersChance else { return nil }
-        if chaseBandIsOpen(at: now) { return tryCatch(at: now) }
+        if chaseBandIsOpen(at: now) { return tryOrWait(at: now) }
         return sendMark(target: nil, now: now, force: true)
     }
 
@@ -515,8 +541,16 @@ public final class BaseballClient {
         return chaseMove(to: groundPoint(point, size: size), now: now)
     }
 
-    /// Every frame: a still thumb under a gliding camera (or a fielder running up to the leash) aims again.
+    /// Every frame: a try waiting for the window is made once it opens; a still thumb under a gliding camera (or a
+    /// fielder running up to the leash) aims again.
     public func chaseTick(now: Double) -> Baseball.Action? {
+        if let at = waitingTry {
+            guard steersChance else {
+                waitingTry = nil
+                return nil
+            }
+            return playTime(at: now) >= at ? tryCatch(at: now, time: at) : nil
+        }
         guard chaseHeld, let touch = chaseTouch else { return nil }
         return chaseMove(to: groundPoint(touch.point, size: touch.size), now: now)
     }
@@ -582,6 +616,7 @@ public final class BaseballClient {
     }
 
     private func resetChase() {
+        waitingTry = nil
         chaseHeld = false
         chaseTouch = nil
         pendingMarks = []

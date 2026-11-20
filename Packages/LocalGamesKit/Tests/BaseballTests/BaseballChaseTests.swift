@@ -391,15 +391,58 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertNil(phone.chaseMove(to: chance.point + Vec2(3.5, 0), now: 0.4), "too small a move")
         XCTAssertNotNil(phone.chaseMove(to: chance.point, now: 0.45))
         XCTAssertEqual(phone.pendingMarks.count, 2)
-        // Held into the band: steering is locked, "Let go!" shows, and the lift is the catch.
+        // Held into the band: steering is locked; "Let go!" shows once the window itself opens, and the lift is
+        // the catch.
         let band = B.chaseBandOpens(chance)
+        let window = B.chaseWindowOpens(chance, route: phone.drawnRoute)
         XCTAssertFalse(phone.showsLetGo(at: band - 0.05))
-        XCTAssertTrue(phone.showsLetGo(at: band + 0.01))
+        XCTAssertFalse(phone.showsLetGo(at: band + 0.01), "not in the grace before the window")
+        XCTAssertFalse(phone.showsLetGo(at: window - 0.01))
+        XCTAssertTrue(phone.showsLetGo(at: window + 0.01))
         XCTAssertNil(phone.chaseMove(to: chance.point + Vec2(9, 0), now: band + 0.02), "locked once the band is open")
         let action = try XCTUnwrap(phone.chaseUp(now: chance.time))
         guard case .field = action else { return XCTFail("\(action)") }
         XCTAssertEqual(phone.myCatchMade, true)
         XCTAssertFalse(phone.missedTheSpot)
+    }
+
+    /// Doing what the prompt says never loses the ball: a lift (or a fresh touch) in the beat between the band
+    /// opening and the window opening waits for the window and is made then, and the host takes it as a catch.
+    func testALiftJustBeforeTheWindowWaitsForIt() throws {
+        for fresh in [false, true] {
+            var (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 }
+            let me = try XCTUnwrap(chance.by)
+            let phone = client(sim, me: me, at: 0)
+            let band = B.chaseBandOpens(chance)
+            if fresh {
+                _ = phone.chaseDown(at: chance.point, now: 0.1)
+                _ = phone.chaseUp(now: 0.2)
+                XCTAssertNil(phone.chaseDown(at: chance.point, now: band + 0.05), "a touch in the grace waits")
+            } else {
+                _ = phone.chaseDown(at: chance.point, now: 0.1)
+                XCTAssertNil(phone.chaseUp(now: band + 0.05), "a lift in the grace waits")
+            }
+            let window = B.chaseWindowOpens(chance, route: phone.drawnRoute)
+            XCTAssertGreaterThan(window, band + 0.05)
+            XCTAssertNil(phone.myCatch)
+            XCTAssertEqual(try XCTUnwrap(phone.waitingTry), window, accuracy: 1e-9)
+            XCTAssertNil(phone.chaseTick(now: window - 0.01), "not before the window")
+            let action = try XCTUnwrap(phone.chaseTick(now: window + 0.015))
+            guard case let .field(attempt) = action else { return XCTFail("\(action)") }
+            XCTAssertEqual(attempt.time, window, accuracy: 1e-9, "made as if lifted as the window opened")
+            XCTAssertEqual(phone.myCatchMade, true)
+            XCTAssertNil(phone.waitingTry)
+            XCTAssertNil(phone.chaseTick(now: window + 0.05), "once")
+            // The host agrees.
+            for m in phone.drawnRoute {
+                try tick(&sim, to: m.time)
+                try sim.send(.chase(m), as: me)
+            }
+            try tick(&sim, to: window + 0.02)
+            try sim.send(action, as: me)
+            try tick(&sim, to: chance.time + chance.window + 1)
+            XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil, "fresh \(fresh)")
+        }
     }
 
     func testLettingGoBeforeTheBandHandsBackToTheAutoRun() throws {

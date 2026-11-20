@@ -55,6 +55,11 @@ extension Baseball {
         chance.time - chance.window - earlyTapGrace
     }
 
+    /// When the catch window itself opens for this run (`catchWindow`): `earlyTapGrace` after the band.
+    public static func chaseWindowOpens(_ chance: FieldChance, route: [ChaseMark]) -> Double {
+        chance.time - catchWindow(chance, route: route)
+    }
+
     /// When the auto-run reaches the glove spot (a beat before the ball, as fielders always have).
     public static func autoArrival(_ chance: FieldChance) -> Double { max(0.3, chance.time - 0.08) }
 

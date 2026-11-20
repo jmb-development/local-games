@@ -793,6 +793,11 @@ private struct CallSlot: View {
                     return Item(title: chance.hang > 0 ? "Hold to run to the shadow" : "Hold to run to the glove",
                                 symbol: "figure.run", fill: nil, isCall: false, big: false)
                 }
+                if !client.chaseWindowIsOpen(at: now) {
+                    // The beat before the window: a lift or a touch now waits for it.
+                    return Item(title: "Get ready", symbol: "hourglass", fill: DesignTokens.Accent.butter.light,
+                                isCall: false, big: true)
+                }
             }
             if client.showsWaitForIt(at: clock.now()) {
                 return Item(title: "Wait for it", symbol: "hourglass", fill: DesignTokens.Accent.butter.light,

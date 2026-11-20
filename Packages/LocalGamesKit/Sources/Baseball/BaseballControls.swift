@@ -426,7 +426,8 @@ struct FieldingControls: View {
 /// Running to the ball (the chance is mine to run, `BaseballClient.steersChance`): one thumb anywhere on the field.
 /// Held, the fielder runs to the spot under it (aimed through the camera, every frame, `chaseTick`); lifted before
 /// the circle, the fielder runs on by itself; held into the circle ("Let go!"), lifting it is the catch; down fresh
-/// inside the circle, the touch itself is the catch. Before the circle a touch never spends the catch. Laid out on
+/// inside the circle, the touch itself is the catch (a beat early, it waits for the circle). Before the circle a
+/// touch never spends the catch. Laid out on
 /// the whole screen, like the 3D view, so the spot is the one under the thumb; the top HUD band stays clear.
 struct ChaseControls: View {
     let client: BaseballClient
@@ -471,9 +472,10 @@ struct ChaseControls: View {
                     .accessibilityAction { onAccessibleCatch() }
             }
             .ignoresSafeArea()
-            // The disc says what a touch does now: run, then catch (a bounce as the circle opens).
+            // The disc says what a touch does now: run, then catch (a bounce as the catch window opens; a touch in
+            // the beat before it waits for it, `BaseballClient.tryOrWait`).
             TimelineView(.animation(minimumInterval: 1 / 15)) { _ in
-                let band = client.chaseBandIsOpen(at: clock.now())
+                let band = client.chaseWindowIsOpen(at: clock.now())
                 ActionDisc(title: band ? "Catch" : "Run", symbol: band ? "hand.raised.fill" : "figure.run",
                            tint: tint, isLive: true, taps: band ? 1 : 0)
             }
