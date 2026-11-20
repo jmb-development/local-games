@@ -537,4 +537,93 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertTrue(sim.state.half != half || sim.state.phase == .switchSides || sim.state.phase == .over,
                       "the sides switch")
     }
+
+    // MARK: Foul pop-ups (real flight)
+
+    /// A table with base running and real flight on, `bases` on, and a foul pop-up a fielder can get under.
+    private func foulPop(bases: Int) throws -> Table {
+        var rng = GameRNG(seed: 17)
+        for seed in 1...6000 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: true,
+                                             flight: true))
+            sim.state.bases = bases
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            let early = Double.random(in: -0.15...0.15, using: &rng)
+            while B.phaseElapsed(sim.state) < p.plateTime + max(early, 0) + 0.02 { try sim.tick(B.dt) }
+            // The spoon under the ball pops it up.
+            try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + early,
+                                        height: p.y - Double.random(in: 0...0.35, using: &rng),
+                                        power: Double.random(in: 0.2...1, using: &rng), x: p.x)),
+                         as: try XCTUnwrap(sim.state.batter))
+            if sim.state.chance?.foul == true, sim.state.chance.map({ $0.time > 1.2 }) == true { return sim }
+        }
+        throw XCTSkip("no foul pop found")
+    }
+
+    /// A foul pop-up caught with a runner on third: the runners wait on their bags for it like any fly, and the
+    /// runner who tags up after the catch is raced home, out only if the throw beats them.
+    func testACaughtFoulPopIsATagUp() throws {
+        var sim = try foulPop(bases: 0b100)
+        let run = try XCTUnwrap(sim.state.run, "the runners are in the play")
+        XCTAssertNotNil(run.hold, "they wait on the bag for the fly")
+        let by = try XCTUnwrap(run.by)
+        let chance = try XCTUnwrap(sim.state.chance)
+        _ = try fieldIt(&sim)
+        XCTAssertEqual(sim.state.hit?.chance?.foul ?? sim.state.chance?.foul, true)
+        let tag = B.phaseElapsed(sim.state) + 0.05
+        try tick(&sim, to: tag)
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 3, go: true, time: tag)), as: by)
+        XCTAssertEqual(sim.state.run?.raced, true)
+        XCTAssertNil(sim.state.runBoard, "the old play is off the board")
+        let (outs, runs) = (sim.state.outs, sim.state.runs.reduce(0, +))
+        let choice = try XCTUnwrap(sim.state.throwChoice)
+        XCTAssertTrue(choice.targets.contains(4), "\(choice.targets)")
+        let release = chance.time + B.throwRelease
+        let runnerHome = chance.time + B.runnerLegSeconds
+        let ballHome = release + B.throwFlight(from: chance.point, to: 0)
+        let expected = runnerHome > ballHome + B.runnerTie ? 0 : 4
+        try tick(&sim, to: choice.opens + 0.05)
+        try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: 4, time: choice.opens + 0.05)),
+                     as: choice.thrower)
+        let ends = try settleAndCheck(&sim, bases: 0b100, outs: outs, runs: runs)
+        XCTAssertEqual(ends[0], 0, "caught: the batter is out")
+        XCTAssertEqual(ends[1], expected, "the runner from third: \(ends), home \(runnerHome), ball \(ballHome)")
+    }
+
+    /// A foul pop-up nobody catches with runners on first and second, both sent on while it is up: it is a dead
+    /// ball, so everyone goes back to their bag, nobody scores or is out, and the count gets its strike.
+    func testAMissedFoulPopSendsTheRunnersBack() throws {
+        var sim = try foulPop(bases: 0b011)
+        let by = try XCTUnwrap(sim.state.run?.by)
+        let (outs, runs, strikes) = (sim.state.outs, sim.state.runs, sim.state.strikes)
+        try tick(&sim, to: 0.3)
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runners: B.RunCall.all, go: true, time: 0.3)),
+                     as: by)
+        XCTAssertEqual(sim.state.run?.raced, true)
+        XCTAssertEqual(B.runTrace(try XCTUnwrap(sim.state.run), at: 0.4).first { $0.start == 2 }?.target, 3)
+        // Nobody tries for it.
+        var steps = 0
+        while sim.state.chance != nil, sim.state.phase == .play, steps < 900 {
+            try sim.tick(B.dt)
+            steps += 1
+        }
+        XCTAssertEqual(sim.state.call, .foul)
+        XCTAssertNil(sim.state.run, "nobody runs on a dead ball")
+        XCTAssertNil(sim.publicView().run)
+        XCTAssertNil(sim.state.throwChoice)
+        XCTAssertEqual(sim.state.bases, 0b011, "back on first and second")
+        XCTAssertEqual(sim.state.outs, outs)
+        XCTAssertEqual(sim.state.runs, runs)
+        XCTAssertEqual(sim.state.strikes, min(strikes + 1, B.strikesForOut - 1))
+        steps = 0
+        while sim.state.phase == .play, steps < 900 {
+            try sim.tick(B.dt)
+            steps += 1
+        }
+        XCTAssertEqual(sim.state.phase, .aim, "the at-bat goes on")
+        XCTAssertEqual(sim.state.bases, 0b011)
+    }
 }
