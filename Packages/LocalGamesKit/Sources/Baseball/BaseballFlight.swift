@@ -773,9 +773,10 @@ extension Baseball {
             grounder.hang = 0
             if onFirst && outs < 2 && turnMargin(fieldTime: time, from: glove) > 0 {
                 // A quick play with a runner on first and fewer than two outs turns two: the relay through second
-                // beats the batter.
+                // beats the batter. The runner from second is forced to third, so the runner from third is forced
+                // home (with one out the run doesn't count: it's the third out); otherwise they hold with one out.
                 return finish(grounder, .doublePlay, fielder: reach.fielder, at: reach.point, time: reach.time,
-                              runners: [0, 0, 3, outs == 0 ? 4 : 3])
+                              runners: [0, 0, 3, outs == 0 || onSecond ? 4 : 3])
             }
             // The batter is out at first; only forced runners move up a base.
             return finish(grounder, .groundOut, fielder: reach.fielder, at: reach.point, time: reach.time,
