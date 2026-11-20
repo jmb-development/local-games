@@ -56,6 +56,10 @@ final class BaseballFieldingFeelTests: XCTestCase {
 
     // MARK: The early tap
 
+    // These are for a phone that taps but doesn't steer (steering off in its build, or a teammate who isn't
+    // running the fielder): the player running the fielder only ever steers before the band
+    // (`BaseballChaseTests`).
+
     private func simWithChance() throws -> (GameSimulator<B>, B.FieldChance) {
         for seed in 1...300 as ClosedRange<UInt64> {
             for y in [-0.4, 0.0, 0.3] {
@@ -75,6 +79,7 @@ final class BaseballFieldingFeelTests: XCTestCase {
     func testAVeryEarlyTapIsIgnoredAndTheTryIsKept() throws {
         let (sim, chance) = try simWithChance()
         let fielder = BaseballClient(me: sim[1])
+        fielder.steeringEnabled = false
         fielder.receive(sim.publicView(), at: 50)
         let early = 50 + chance.time - chance.window - B.earlyTapGrace - 0.1
         XCTAssertNil(fielder.field(at: early), "too early to be a try")
@@ -91,6 +96,7 @@ final class BaseballFieldingFeelTests: XCTestCase {
     func testAFairlyEarlyTapStillCountsAndMisses() throws {
         let (sim, chance) = try simWithChance()
         let fielder = BaseballClient(me: sim[1])
+        fielder.steeringEnabled = false
         fielder.receive(sim.publicView(), at: 50)
         // Inside the grace but before the window: a real try, and a miss (so tapping over and over doesn't work).
         let tap = 50 + chance.time - chance.window - B.earlyTapGrace / 2
@@ -106,6 +112,7 @@ final class BaseballFieldingFeelTests: XCTestCase {
         var pace = 0.08
         while pace < chance.time - chance.window - 0.02 {
             let fielder = BaseballClient(me: sim[1])
+            fielder.steeringEnabled = false
             fielder.receive(sim.publicView(), at: 0)
             var t = 0.0
             while fielder.myCatch == nil, t < chance.time + 1 {
@@ -120,6 +127,7 @@ final class BaseballFieldingFeelTests: XCTestCase {
     func testWaitForItNeverShowsInTheWindow() throws {
         let (sim, chance) = try simWithChance()
         let fielder = BaseballClient(me: sim[1])
+        fielder.steeringEnabled = false
         fielder.receive(sim.publicView(), at: 0)
         // The latest early tap that is still ignored.
         let tap = chance.time - chance.window - B.earlyTapGrace - 0.01

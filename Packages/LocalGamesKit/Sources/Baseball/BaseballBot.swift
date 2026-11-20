@@ -47,6 +47,12 @@ public struct BaseballBot: GameBot {
     private var chanceArrived: TimeInterval = 0
     private var catchAt: TimeInterval = 0
     private var caught = false
+    /// Running the fielder on that chance: whether it steers at all, when its next mark is due (play clock), how
+    /// far off the glove spot its thumb sits, and its marks' count.
+    private var chaseSteers = false
+    private var nextChaseAt: TimeInterval = 0
+    private var chaseError = Vec2.zero
+    private var chaseSeq = 0
 
     /// The throw choice being played: when to pick and the base (nil: let the window run out).
     private var throwFor: Int?
@@ -80,6 +86,13 @@ public struct BaseballBot: GameBot {
     /// half the time and leaves it to the usual throw the other half).
     var throwThink: Double { skill.scaled(weakest: 1.0, strongest: 0.45) }
     var throwSense: Double { skill.scaled(weakest: 0.4, strongest: 0.95) }
+    /// Running a fielder: seconds before its thumb goes down, how far (field units) off the glove spot it aims,
+    /// and the chance it doesn't steer at all.
+    var chaseReaction: Double { skill.scaled(weakest: 0.6, strongest: 0.15) }
+    var chaseAimError: Double { skill.scaled(weakest: 4, strongest: 0.5) }
+    var chaseSkip: Double { skill.scaled(weakest: 0.3, strongest: 0) }
+    /// Marks a second while it steers.
+    static let botChaseRate = 4.0
 
     public mutating func act(_ ctx: BotContext<Baseball>) -> BotDecision<Baseball.Action> {
         let view = ctx.publicView
@@ -117,7 +130,8 @@ public struct BaseballBot: GameBot {
             if let choice = view.throwChoice, choice.thrower == me, let chance = view.chance {
                 return pickThrow(view, choice: choice, chance: chance, now: ctx.now)
             }
-            guard view.pitcher == me, let chance = view.chance else { return .wait }
+            // The chance is the bot's when it runs this fielder, or (nobody running it) when it is the pitcher.
+            guard let chance = view.chance, chance.by.map({ $0 == me }) ?? (view.pitcher == me) else { return .wait }
             if catchFor != view.pitchNumber {
                 catchFor = view.pitchNumber
                 chanceArrived = ctx.now
@@ -127,6 +141,10 @@ public struct BaseballBot: GameBot {
                 // Never after the host has stopped waiting (that tap would only be turned away).
                 catchAt = min(max(0.05, chance.time + gaussian() * spread),
                               chance.time + chance.window + Baseball.fieldGrace - 0.1)
+                if chance.by == me { planChase(chance) }
+            }
+            if chance.by == me, let mark = chaseMark(view, chance: chance, now: ctx.now) {
+                return .play(.chase(mark))
             }
             guard !caught, ctx.now - chanceArrived >= catchAt else { return .wait }
             caught = true
@@ -134,6 +152,33 @@ public struct BaseballBot: GameBot {
         default:
             return .wait
         }
+    }
+
+    /// Running the fielder (when the host gave it this chance): after a reaction delay it holds its "thumb" a
+    /// little off the glove spot (the error shrinks with skill) and moves it there `botChaseRate` times a second
+    /// until the band opens, then keeps holding, so its catch tap is the lift. The weakest bots sometimes just let
+    /// the fielder run by itself.
+    private mutating func planChase(_ chance: Baseball.FieldChance) {
+        chaseSeq = 0
+        chaseSteers = Double.random(in: 0..<1, using: &rng) >= chaseSkip
+        nextChaseAt = max(0, chaseReaction + Double.random(in: -0.08...0.08, using: &rng))
+        let error = chaseAimError * 0.7
+        chaseError = Vec2(gaussian() * error, gaussian() * error)
+    }
+
+    /// The next steering mark, when one is due.
+    private mutating func chaseMark(_ view: Baseball.PublicView, chance: Baseball.FieldChance,
+                                    now: TimeInterval) -> Baseball.ChaseMark? {
+        let t = now - chanceArrived
+        // A beat before the band opens it stops moving its thumb (marks after that change nothing).
+        guard chaseSteers, t >= nextChaseAt, t < Baseball.chaseBandOpens(chance) - 0.05 else { return nil }
+        nextChaseAt = t + 1 / Self.botChaseRate
+        let at = Baseball.steeredPosition(route: view.route ?? [], fielder: chance.fielder, chance: chance, at: t)
+        let goal = chance.point + chaseError
+        let d = goal - at
+        let target = d.length > Baseball.chaseLeash ? at + d * (Baseball.chaseLeash / d.length) : goal
+        chaseSeq += 1
+        return Baseball.ChaseMark(pitch: view.pitchNumber, seq: chaseSeq, time: t, target: target)
     }
 
     /// The throw: planned once per play, sent when its think time is up (never after the window closes).

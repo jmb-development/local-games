@@ -4,9 +4,12 @@ import GameCore
 /// One fielded play from a fixed setup (bases, outs and the swing drawn from the seed): the first fielder taps
 /// right on time, then nobody touches anything until the host has settled it. Returns the line `OldPlayFixture`
 /// records, or nil when the swing makes no fielding chance. `sawThrowChoice` is called when the catch opened a
-/// throw choice (which then times out to the usual throw).
+/// throw choice (which then times out to the usual throw). The tap comes from the player running the fielder
+/// (`FieldChance.by`) when there is one, and nobody steers: `sawRoute` is called with the settled play's route,
+/// which must stay empty (the fielder auto-runs exactly as before).
 enum OldPlays {
-    static func run(seed: UInt64, sawThrowChoice: () -> Void = {}) throws -> String? {
+    static func run(seed: UInt64, sawThrowChoice: () -> Void = {},
+                    sawRoute: ([Baseball.ChaseMark]?, PlayerID?) -> Void = { _, _ in }) throws -> String? {
         var rng = GameRNG(seed: seed &* 7919 &+ 3)
         var sim = Table(playerCount: 4, seed: seed)
         let bases = Int.random(in: 1...7, using: &rng)
@@ -25,12 +28,13 @@ enum OldPlays {
                      as: batter)
         guard let chance = sim.state.chance else { return nil }
         while Baseball.phaseElapsed(sim.state) < chance.time { try sim.tick(Baseball.dt) }
-        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let fielder = chance.by ?? sim.state.teams[1 - sim.state.half][0]
         try sim.send(.field(Baseball.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)
         if sim.state.throwChoice != nil { sawThrowChoice() }
         var steps = 0
         while sim.state.hit == nil, steps < 600 { try sim.tick(Baseball.dt); steps += 1 }
         guard let hit = sim.state.hit else { return "\(seed) stalled" }
+        sawRoute(hit.route, chance.by)
         let runners = hit.runners.map(String.init).joined(separator: ",")
         return "\(seed) \(bases) \(outs) \(hit.kind.rawValue) \(runners) \(hit.runs) \(sim.state.outs) \(sim.state.runs[sim.state.half])"
     }

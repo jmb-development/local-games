@@ -309,7 +309,8 @@ extension Baseball {
     /// A ball a fielder can get to: where and when it reaches the glove (field units, seconds after the play
     /// began), how long either side of that moment a tap still counts, and how it travels there (`hang` > 0: in
     /// the air, landing at the glove after `hang` seconds; 0: along the ground). `dive`: the ball would drop in for
-    /// a hit and the fielder dives for it (a short window).
+    /// a hit and the fielder dives for it (a short window). `by`: the player who runs this fielder and takes the
+    /// catch (`State.fieldBy`; nil: steering is off, and anyone on the fielding side may tap).
     public struct FieldChance: Codable, Sendable, Hashable {
         public var fielder: Int
         public var x: Double
@@ -318,9 +319,14 @@ extension Baseball {
         public var window: Double
         public var hang: Double
         public var dive: Bool
-        enum CodingKeys: String, CodingKey { case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d" }
+        public var by: PlayerID?
+        enum CodingKeys: String, CodingKey {
+            case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by
+        }
 
-        public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool) {
+        public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,
+                    by: PlayerID? = nil) {
+            self.by = by
             self.fielder = fielder
             self.x = Baseball.round(x, 1)
             self.y = Baseball.round(y, 1)
@@ -365,10 +371,12 @@ extension Baseball {
         public var choice: ThrowChoice?
         public var throwTo: Int?
         public var throwAt: Double?
+        /// How the chance's fielder was steered (`ChaseMark`s; nil: nobody steered), so every phone draws the run.
+        public var route: [ChaseMark]? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
-            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr"
+            case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt"
         }
 
         /// Outs made on the play.

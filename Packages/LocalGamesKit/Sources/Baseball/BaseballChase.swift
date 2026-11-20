@@ -1,0 +1,276 @@
+import Foundation
+import GameCore
+import RealtimeKit
+import AppUI
+
+// MARK: - Run to the ball (the fielder a player steers)
+
+/// **Run to the ball**: on a fielding chance, one player on the fielding side (`FieldChance.by`, the half's
+/// fielder `State.fieldBy`) can hold a thumb on the field and their fielder runs toward the spot under it; letting
+/// go hands the fielder back to the usual run to the glove. The timing circle still decides the catch: inside the
+/// band the lift (or a fresh tap) is the try, and the fielder has to be within `fielderReach` of the glove spot at
+/// that moment. Steering marks (`ChaseMark`) go to the host, which keeps them in `State.route`; every phone and the
+/// host walk the same marks through `steeredPosition`, a fixed-step and RNG-free run, so they all agree on where
+/// the fielder was. With no marks the fielder runs exactly as it always did, so a play nobody steers settles as
+/// before.
+extension Baseball {
+    // MARK: Release gate
+
+    /// The one switch for shipping run-to-the-ball fielding in App Store builds. Off: an App Store build's host
+    /// never hands out a fielder to steer (`State.fieldBy` stays nil) and its phones show no steering layer, so
+    /// the game plays exactly as before. Xcode (DEBUG) and Labs (`KTG_LABS`, `scripts/testflight.sh --labs`)
+    /// builds always have it. Turning it on for everyone is this one line.
+    public static let chaseInAppStoreBuilds = false
+
+    /// Whether a build steers fielders: every test build, and App Store builds once `chaseInAppStoreBuilds` is on.
+    public static func chaseFieldingOn(testBuild: Bool) -> Bool { testBuild || chaseInAppStoreBuilds }
+
+    /// Whether this build steers fielders (`AppModel.isTestBuild` is the build-time Labs flag).
+    public static let chaseFielding: Bool = chaseFieldingOn(testBuild: AppModel.isTestBuild)
+
+    // MARK: Tuning
+
+    /// A steered fielder runs this much faster than the auto-run to the same glove spot (never slower than this
+    /// times `fielderSpeed`), so running to the shadow yourself is always at least as quick as letting go.
+    public static let chaseHustle = 1.25
+    /// Inside this distance of the glove spot once the catch band is open, a steered fielder is drawn onto it by
+    /// the moment the ball arrives.
+    public static let chasePull = 6.0
+    /// The steering target is never more than this far from the fielder (a still thumb under a gliding camera must
+    /// not send them chasing off across the field).
+    public static let chaseLeash = 12.0
+    /// At most this many marks are kept for one play (8 a second is plenty for the longest fly).
+    public static let routeCap = 48
+    /// The phone sends at most this many marks a second, and only for a target that moved `chaseSendDistance`
+    /// (field units) or more, besides touch-down and lift.
+    public static let chaseSendRate = 8.0
+    public static let chaseSendDistance = 1.5
+    /// Furthest from home plate (field units, either axis) a steering target may be.
+    public static let chaseFieldLimit = 140.0
+    /// The fixed step `steeredPosition` runs at (host, phones and bots alike).
+    public static let chaseStep = 1.0 / 30
+
+    /// When the catch band opens: from here on a touch is a try for the ball, and steering is locked.
+    public static func chaseBandOpens(_ chance: FieldChance) -> Double {
+        chance.time - chance.window - earlyTapGrace
+    }
+
+    /// When the auto-run reaches the glove spot (a beat before the ball, as fielders always have).
+    public static func autoArrival(_ chance: FieldChance) -> Double { max(0.3, chance.time - 0.08) }
+
+    /// How fast a steered fielder runs on this chance: `chaseHustle` times the auto-run's pace to the glove.
+    public static func chaseSpeed(fielder: Int, chance: FieldChance) -> Double {
+        let auto = (fielderHomes[fielder] - chance.point).length / autoArrival(chance)
+        return chaseHustle * max(fielderSpeed, auto)
+    }
+
+    /// One steering message: from play-clock second `time` the fielder runs toward (`x`, `y`) (field units), or
+    /// with no target, the thumb lifted and the fielder runs to the glove by itself again. `seq` counts up through
+    /// the play, so a mark that arrives after a newer one is ignored.
+    public struct ChaseMark: Codable, Sendable, Hashable {
+        public var pitch: Int
+        public var seq: Int
+        public var time: Double
+        public var x: Double?
+        public var y: Double?
+        enum CodingKeys: String, CodingKey { case pitch = "n", seq = "s", time = "t", x, y }
+
+        public init(pitch: Int, seq: Int, time: Double, target: Vec2? = nil) {
+            self.pitch = pitch
+            self.seq = seq
+            self.time = Baseball.round(time, 3)
+            self.x = target.map { Baseball.round($0.x, 1) }
+            self.y = target.map { Baseball.round($0.y, 1) }
+        }
+
+        /// Where the thumb is, or nil for a lift.
+        public var target: Vec2? {
+            guard let x, let y else { return nil }
+            return Vec2(x, y)
+        }
+    }
+
+    /// The steered fielder's run, walked from the start of the play: where they are at the end, and how things
+    /// stood the moment the catch band opened (`bandSteering`: a thumb was down; `bandGap`: distance to the glove).
+    public struct ChaseTrace: Sendable, Hashable {
+        public var position: Vec2
+        public var steering: Bool
+        public var pulled: Bool
+        public var bandSteering: Bool?
+        public var bandGap: Double?
+    }
+
+    /// The auto-run from home to the glove spot: today's fielder motion, unchanged.
+    static func autoRun(fielder: Int, chance: FieldChance, at time: Double) -> Vec2 {
+        Vec2.lerp(fielderHomes[fielder], chance.point,
+                  Easing.easeInOut(Easing.clamp01(time / autoArrival(chance))))
+    }
+
+    /// Walks `route` (sorted by time, as the host keeps it) in fixed `chaseStep` steps up to `time` (never past the
+    /// ball reaching the glove; the fielder stands there after). Before the first mark, and with no marks at all,
+    /// the fielder auto-runs exactly as before. A mark with a target sends them hustling toward it (at
+    /// `chaseSpeed`, the target kept within `chaseLeash` of where they were); a lift sends them on to the glove by
+    /// themselves from wherever they are, arriving when the auto-run would. Once the band is open, a steered
+    /// fielder within `chasePull` of the glove is drawn onto it by the moment the ball arrives.
+    public static func chaseTrace(route: [ChaseMark], fielder: Int, chance: FieldChance, at time: Double) -> ChaseTrace {
+        let glove = chance.point
+        guard !route.isEmpty else {
+            let p = autoRun(fielder: fielder, chance: chance, at: time)
+            return ChaseTrace(position: p, steering: false, pulled: false, bandSteering: time >= chaseBandOpens(chance) ? false : nil,
+                              bandGap: nil)
+        }
+        let end = min(max(time, 0), chance.time)
+        let band = chaseBandOpens(chance)
+        let arrive = autoArrival(chance)
+        let speed = chaseSpeed(fielder: fielder, chance: chance)
+        var pos = fielderHomes[fielder]
+        var target: Vec2?
+        var steering = false
+        var resumed: (from: Vec2, at: Double)?
+        var pulled = false
+        var trace = ChaseTrace(position: pos, steering: false, pulled: false, bandSteering: nil, bandGap: nil)
+        var t = 0.0
+        var next = 0
+        var step = 0
+        while t < end - 1e-9 {
+            while next < route.count, route[next].time <= t + 1e-9 {
+                let mark = route[next]
+                next += 1
+                if let goal = mark.target {
+                    let d = goal - pos
+                    target = d.length > chaseLeash ? pos + d * (chaseLeash / d.length) : goal
+                    steering = true
+                } else if steering {
+                    steering = false
+                    target = nil
+                    resumed = (pos, t)
+                }
+            }
+            if trace.bandSteering == nil, t >= band - 1e-9 {
+                trace.bandSteering = steering
+                trace.bandGap = (glove - pos).length
+            }
+            let after = min(Double(step + 1) * chaseStep, end)
+            let h = after - t
+            if steering {
+                if !pulled, t >= band - 1e-9, (glove - pos).length <= chasePull { pulled = true }
+                if pulled {
+                    let left = chance.time - t
+                    pos = left <= h + 1e-9 ? glove : pos + (glove - pos) * (h / left)
+                } else if let target {
+                    let d = target - pos
+                    let reach = speed * h
+                    pos = d.length <= reach ? target : pos + d * (reach / d.length)
+                }
+            } else if let resumed {
+                let u = (after - resumed.at) / max(arrive - resumed.at, chaseStep)
+                pos = Vec2.lerp(resumed.from, glove, Easing.easeOut(Easing.clamp01(u)))
+            } else {
+                pos = autoRun(fielder: fielder, chance: chance, at: after)
+            }
+            t = after
+            step += 1
+        }
+        if trace.bandSteering == nil, t >= band - 1e-9 {
+            trace.bandSteering = steering
+            trace.bandGap = (glove - pos).length
+        }
+        trace.position = pos
+        trace.steering = steering
+        trace.pulled = pulled
+        return trace
+    }
+
+    /// Where the chance's fielder is `time` seconds into the play, run along `route` (`chaseTrace`). Pure and the
+    /// same on every phone and the host for the same marks; an empty route is the old auto-run.
+    public static func steeredPosition(route: [ChaseMark], fielder: Int, chance: FieldChance, at time: Double) -> Vec2 {
+        chaseTrace(route: route, fielder: fielder, chance: chance, at: time).position
+    }
+
+    /// Whether the fielder is within reach of the glove spot as the ball gets there.
+    public static func chaseReaches(route: [ChaseMark], chance: FieldChance) -> Bool {
+        (steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time) - chance.point).length
+            <= fielderReach + 1e-6
+    }
+
+    /// A dive the player ran down themselves: steering when the band opened, already within `chasePull` of the
+    /// spot. It is no longer a dive, so it gets a normal fly ball's window.
+    public static func hustledDive(route: [ChaseMark], chance: FieldChance) -> Bool {
+        guard chance.dive, !route.isEmpty else { return false }
+        let trace = chaseTrace(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
+        return trace.bandSteering == true && (trace.bandGap ?? .infinity) <= chasePull
+    }
+
+    /// The catch window for this chance after this run (`hustledDive` widens a dive's).
+    public static func catchWindow(_ chance: FieldChance, route: [ChaseMark]) -> Double {
+        hustledDive(route: route, chance: chance) ? max(chance.window, flyWindow) : chance.window
+    }
+
+    /// Whether a try at play-clock `time` takes the ball: in the window, and the fielder there.
+    public static func catches(at time: Double, chance: FieldChance, route: [ChaseMark]) -> Bool {
+        abs(time - chance.time) <= catchWindow(chance, route: route) && chaseReaches(route: route, chance: chance)
+    }
+
+    // MARK: Who fields
+
+    /// The player who runs the fielder for the half: in two-a-side the one who isn't pitching, unless that's a
+    /// computer and the pitcher isn't (a child never just watches a computer field for them); on a side of one,
+    /// the pitcher. Nil when steering is off in this build or nobody is left on the side.
+    static func chooseFieldBy(_ state: State) -> PlayerID? {
+        guard state.chaseOn, state.teams.indices.contains(1 - state.half) else { return nil }
+        let team = present(state.teams[1 - state.half], state)
+        guard !team.isEmpty else { return nil }
+        let pitcher = state.pitcher.flatMap { team.contains($0) ? $0 : nil }
+        guard let other = team.first(where: { $0 != pitcher }) else { return pitcher }
+        if let pitcher, state.bots.contains(other), !state.bots.contains(pitcher) { return pitcher }
+        return other
+    }
+
+    /// A steering mark must come from the player running this chance's fielder, for the live chance, at a moment
+    /// that is possible (the same rules as a catch tap), with a target on the table.
+    static func validateChase(_ state: State, _ mark: ChaseMark, from player: PlayerID) throws -> FieldChance {
+        guard state.phase == .play, let chance = state.chance, state.throwChoice == nil,
+              mark.pitch == state.pitchNumber else {
+            throw GameError("That play is already over")
+        }
+        guard let by = chance.by, by == player else { throw GameError("You're not running this one") }
+        let elapsed = phaseElapsed(state)
+        guard mark.time.isFinite, mark.time >= 0, mark.time <= elapsed + timingTolerance else {
+            throw GameError("That run didn't line up with the ball")
+        }
+        guard elapsed - mark.time <= maxSwingLag else { throw GameError("That run arrived too late") }
+        guard (mark.x == nil) == (mark.y == nil) else { throw GameError("That run didn't make sense") }
+        if let x = mark.x, let y = mark.y {
+            guard x.isFinite, y.isFinite, abs(x) <= chaseFieldLimit, abs(y) <= chaseFieldLimit else {
+                throw GameError("That run is off the table")
+            }
+        }
+        return chance
+    }
+
+    /// Keeps a valid mark: in order (an older `seq` is dropped), its moment never before the last mark's nor
+    /// after what the host has simulated, and only while the band is still closed (after that steering is locked
+    /// and a mark changes nothing).
+    static func applyChase(_ state: inout State, _ mark: ChaseMark, chance: FieldChance) -> [GameEffect] {
+        if let last = state.route.last, mark.seq <= last.seq { return [] }
+        guard state.route.count < routeCap else { return [] }
+        let time = min(max(mark.time, state.route.last?.time ?? 0), phaseElapsed(state))
+        guard time < chaseBandOpens(chance) else { return [] }
+        var kept = mark
+        kept.time = round(time, 3)
+        state.route.append(kept)
+        return []
+    }
+
+    /// The chance's runner left: nobody steers it now (`by` cleared, so anyone on the side may tap as before), and
+    /// a fielder they were steering runs on to the glove by itself from where they had got to.
+    static func dropChaser(_ state: inout State) {
+        guard var chance = state.chance, chance.by != nil else { return }
+        chance.by = nil
+        state.chance = chance
+        let time = phaseElapsed(state)
+        if let last = state.route.last, last.target != nil, time < chaseBandOpens(chance) {
+            state.route.append(ChaseMark(pitch: state.pitchNumber, seq: last.seq + 1, time: max(time, last.time)))
+        }
+    }
+}

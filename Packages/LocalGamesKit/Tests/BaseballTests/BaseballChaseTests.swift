@@ -1,0 +1,676 @@
+import XCTest
+import GameCore
+import RealtimeKit
+import Networking
+@testable import Baseball
+
+/// Run to the ball: the player running the fielder holds a thumb where they want them to go, lets go (or taps) in
+/// the timing circle to catch, then taps a base. The host walks the same marks as every phone (`steeredPosition`),
+/// nothing changes when nobody steers, and the whole thing sits behind one build switch.
+final class BaseballChaseTests: XCTestCase {
+    typealias B = Baseball
+
+    // MARK: Finding plays
+
+    /// A table with a fielding chance open (the swing just made it), from the first seed and swing that gives one
+    /// matching `want`. `chase`: steering on in this match.
+    private func chanceTable(players: Int = 2, chase: Bool = true, seeds: ClosedRange<UInt64> = 1...600,
+                             _ want: (B.FieldChance) -> Bool = { _ in true }) throws -> (Table, B.FieldChance) {
+        for seed in seeds {
+            var rng = GameRNG(seed: seed &* 31 &+ 7)
+            var sim = Table(playerCount: players, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: chase))
+            sim.state.bases = Int.random(in: 0...7, using: &rng)
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            let late = Double.random(in: -0.12...0.12, using: &rng)
+            let over = Double.random(in: -0.4...0.4, using: &rng)
+            let power = Double.random(in: 0.2...1, using: &rng)
+            guard let pitcher = sim.state.pitcher, let batter = sim.state.batter else { continue }
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: pitcher)
+            guard let p = sim.state.pitch else { continue }
+            while B.phaseElapsed(sim.state) < p.plateTime + max(late, 0) + 0.02 { try sim.tick(B.dt) }
+            try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late, height: p.y + over, power: power)),
+                         as: batter)
+            if let chance = sim.state.chance, want(chance) { return (sim, chance) }
+        }
+        throw XCTSkip("no fielding chance like that")
+    }
+
+    private func tick(_ sim: inout Table, to time: Double) throws {
+        while B.phaseElapsed(sim.state) < time - 1e-9 { try sim.tick(B.dt) }
+    }
+
+    private func mark(_ sim: Table, _ seq: Int, _ time: Double, _ target: Vec2?) -> B.Action {
+        .chase(B.ChaseMark(pitch: sim.state.pitchNumber, seq: seq, time: time, target: target))
+    }
+
+    /// Chances from many swings, straight from the rules (no table).
+    private func chances(count: Int = 2500, seed: UInt64 = 11) -> [B.FieldChance] {
+        var rng = GameRNG(seed: seed)
+        var out: [B.FieldChance] = []
+        for _ in 0..<count {
+            let y = Double.random(in: -1...1, using: &rng)
+            let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: y, aimX: 0, aimY: y)
+            let swing = B.Swing(pitch: 1, time: pitch.plateTime + Double.random(in: -0.2...0.2, using: &rng),
+                                height: y, power: Double.random(in: 0.15...1, using: &rng))
+            guard let contact = B.contact(pitch: pitch, swing: swing) else { continue }
+            let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
+            guard !ball.isFoul else { continue }
+            let bases = Int.random(in: 0...7, using: &rng)
+            let auto = B.fieldBall(ball, bases: bases, outs: 0, rng: &rng)
+            if let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: 0, rng: &rng) {
+                out.append(contest.chance)
+            }
+        }
+        return out
+    }
+
+    // MARK: The run itself
+
+    func testSteeredPositionIsTheSameForTheSameInput() {
+        let all = chances(count: 600)
+        XCTAssertGreaterThan(all.count, 50)
+        var rng = GameRNG(seed: 4)
+        for chance in all {
+            var route: [B.ChaseMark] = []
+            var t = 0.2
+            for seq in 1...6 {
+                let target = Double.random(in: 0..<1, using: &rng) < 0.2 ? nil
+                    : chance.point + Vec2(Double.random(in: -15...15, using: &rng), Double.random(in: -15...15, using: &rng))
+                route.append(B.ChaseMark(pitch: 1, seq: seq, time: t, target: target))
+                t += Double.random(in: 0.05...0.4, using: &rng)
+            }
+            for time in stride(from: 0.0, through: chance.time + 0.5, by: 0.17) {
+                let a = B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: time)
+                let b = B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: time)
+                XCTAssertEqual(a, b)
+                XCTAssertTrue(a.x.isFinite && a.y.isFinite)
+            }
+        }
+    }
+
+    /// No marks: exactly the fielder motion from before steering, for every chance and moment (and so the old
+    /// outcomes: the fielder always reaches the glove).
+    func testAnEmptyRouteIsTodaysRun() {
+        for chance in chances() {
+            let home = B.fielderHomes[chance.fielder]
+            let arrive = max(0.3, chance.time - 0.08)
+            for time in stride(from: 0.0, through: chance.time + 1, by: 0.05) {
+                let old = Vec2.lerp(home, chance.point, Easing.easeInOut(Easing.clamp01(time / arrive)))
+                XCTAssertEqual(B.steeredPosition(route: [], fielder: chance.fielder, chance: chance, at: time), old)
+                XCTAssertEqual(B.fielderPosition(chance.fielder, hit: nil, chance: chance, at: time), old)
+                XCTAssertEqual(B.fielderPosition(chance.fielder, hit: nil, chance: chance, route: [], at: time), old)
+            }
+            XCTAssertTrue(B.chaseReaches(route: [], chance: chance))
+            XCTAssertEqual(B.catchWindow(chance, route: []), chance.window)
+        }
+    }
+
+    /// Steering toward the glove spot and holding gets the fielder there (drawn on by the pull), never later than
+    /// the auto-run would; a hustled fielder is faster than the auto-run.
+    func testRunningToTheShadowGetsThere() {
+        var steered = 0
+        for chance in chances() where B.chaseBandOpens(chance) > 0.6 {
+            let route = [B.ChaseMark(pitch: 1, seq: 1, time: 0.2, target: chance.point)]
+            let trace = B.chaseTrace(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
+            XCTAssertTrue(B.chaseReaches(route: route, chance: chance), "\(chance)")
+            XCTAssertEqual((trace.position - chance.point).length, 0, accuracy: 1e-6)
+            XCTAssertGreaterThan(B.chaseSpeed(fielder: chance.fielder, chance: chance), B.fielderSpeed)
+            steered += 1
+        }
+        XCTAssertGreaterThan(steered, 50)
+    }
+
+    /// The target is kept within the leash: a thumb far across the field doesn't send the fielder off in one go.
+    func testTheTargetIsLeashed() {
+        let chance = B.FieldChance(fielder: 7, x: 0, y: 78, time: 3, window: B.flyWindow, hang: 3, dive: false)
+        let route = [B.ChaseMark(pitch: 1, seq: 1, time: 0, target: Vec2(0, -60))]
+        let p = B.steeredPosition(route: route, fielder: 7, chance: chance, at: 2.5)
+        XCTAssertEqual((p - B.fielderHomes[7]).length, B.chaseLeash, accuracy: 1e-6)
+    }
+
+    // MARK: Host rules
+
+    func testMarkTimesAreClampedAndOrdered() throws {
+        var (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 1.2 }
+        let by = try XCTUnwrap(chance.by)
+        let glove = chance.point
+        try tick(&sim, to: 0.6)
+        let elapsed = B.phaseElapsed(sim.state)
+        try sim.send(mark(sim, 1, 0.4, glove + Vec2(3, 0)), as: by)
+        // Older than the last mark: stored at the last mark's moment.
+        try sim.send(mark(sim, 2, 0.1, glove + Vec2(2, 0)), as: by)
+        // A touch ahead of what the host has simulated (inside the tolerance): stored at its clock.
+        try sim.send(mark(sim, 3, elapsed + 0.05, glove), as: by)
+        XCTAssertEqual(sim.state.route.map(\.time), [0.4, 0.4, B.round(elapsed, 3)])
+        // Out of order or repeated: ignored.
+        try sim.send(mark(sim, 3, elapsed, glove + Vec2(9, 9)), as: by)
+        try sim.send(mark(sim, 2, elapsed, glove + Vec2(9, 9)), as: by)
+        XCTAssertEqual(sim.state.route.count, 3)
+        // Impossible moments are turned away.
+        XCTAssertThrowsError(try sim.send(mark(sim, 4, elapsed + 1, glove), as: by), "from the future")
+        XCTAssertThrowsError(try sim.send(mark(sim, 4, -0.1, glove), as: by))
+        XCTAssertThrowsError(try sim.send(mark(sim, 4, .nan, glove), as: by))
+        XCTAssertThrowsError(try sim.send(.chase(B.ChaseMark(pitch: sim.state.pitchNumber + 1, seq: 4, time: elapsed,
+                                                             target: glove)), as: by))
+        XCTAssertThrowsError(try sim.send(mark(sim, 4, elapsed, Vec2(500, 0)), as: by), "off the table")
+        // Everyone sees the route while the chance is open, and it round-trips.
+        let view = sim.publicView()
+        XCTAssertEqual(view.route, sim.state.route)
+        XCTAssertEqual(try GameCoding.decode(B.PublicView.self, from: GameCoding.encode(view)), view)
+        XCTAssertEqual(try sim.codableRoundTrip(), sim.state)
+    }
+
+    func testMarksAfterTheBandOpensAreIgnored() throws {
+        var (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.5 }
+        let by = try XCTUnwrap(chance.by)
+        let band = B.chaseBandOpens(chance)
+        try tick(&sim, to: band + 0.05)
+        try sim.send(mark(sim, 1, band + 0.01, chance.point + Vec2(10, 0)), as: by)
+        try sim.send(mark(sim, 2, band + 0.02, nil), as: by)
+        XCTAssertTrue(sim.state.route.isEmpty, "steering is locked once the band is open")
+        XCTAssertNil(sim.publicView().route)
+    }
+
+    func testOnlyThePlayerRunningTheFielderSteersAndCatches() throws {
+        var (sim, chance) = try chanceTable(players: 4) { B.chaseBandOpens($0) > 0.5 }
+        let by = try XCTUnwrap(chance.by)
+        let side = sim.state.teams[1 - sim.state.half]
+        let teammate = try XCTUnwrap(side.first { $0 != by })
+        let batter = try XCTUnwrap(sim.state.batter)
+        XCTAssertEqual(teammate, sim.state.pitcher, "in two-a-side the one who isn't pitching runs the fielder")
+        try tick(&sim, to: 0.3)
+        XCTAssertThrowsError(try sim.send(mark(sim, 1, 0.2, chance.point), as: teammate))
+        XCTAssertThrowsError(try sim.send(mark(sim, 1, 0.2, chance.point), as: batter))
+        XCTAssertTrue(sim.state.route.isEmpty)
+        try tick(&sim, to: chance.time)
+        XCTAssertThrowsError(try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)),
+                                          as: teammate), "the catch belongs to the player running the fielder")
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: by)
+        XCTAssertEqual(sim.state.hit?.fielded ?? (sim.state.throwChoice != nil), true)
+    }
+
+    func testACatchInTimeButOutOfReachIsAMiss() throws {
+        var (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 && $0.hang > 0 && !$0.dive }
+        let by = try XCTUnwrap(chance.by)
+        // Run the wrong way and hold the thumb there through the band.
+        let away = B.fielderHomes[chance.fielder] + (B.fielderHomes[chance.fielder] - chance.point).normalized * 10
+        try tick(&sim, to: 0.2)
+        try sim.send(mark(sim, 1, 0.1, away), as: by)
+        let route = sim.state.route
+        XCTAssertFalse(B.chaseReaches(route: route, chance: chance))
+        try tick(&sim, to: chance.time)
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: by)
+        let hit = try XCTUnwrap(sim.state.hit)
+        XCTAssertEqual(hit.fielded, false, "right on time, but nowhere near the ball")
+        XCTAssertEqual(hit.route, route, "the settled play keeps the run for drawing")
+        XCTAssertTrue(hit.kind.isHit)
+        // Every phone draws the fielder where the run took them, then chasing the drop from there.
+        let end = B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
+        XCTAssertEqual(B.fielderPosition(chance.fielder, hit: hit, at: chance.time), end)
+        XCTAssertNil(sim.state.chance)
+        XCTAssertTrue(sim.state.route.isEmpty)
+    }
+
+    func testAHustledDiveGetsTheFlyWindow() throws {
+        var (sim, chance) = try chanceTable(seeds: 1...4000) { $0.dive && B.chaseBandOpens($0) > 0.7 }
+        let by = try XCTUnwrap(chance.by)
+        XCTAssertEqual(chance.window, B.diveWindow, accuracy: 1e-9)
+        try tick(&sim, to: 0.15)
+        try sim.send(mark(sim, 1, 0.1, chance.point), as: by)
+        XCTAssertTrue(B.hustledDive(route: sim.state.route, chance: chance))
+        XCTAssertEqual(B.catchWindow(chance, route: sim.state.route), B.flyWindow, accuracy: 1e-9)
+        // Late for a dive, in time for a fly ball: the host waits for it and it is a catch.
+        let late = chance.time + (B.diveWindow + B.flyWindow) / 2
+        try tick(&sim, to: late + 0.1)
+        XCTAssertNil(sim.state.hit, "still waiting for the tap")
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: late)), as: by)
+        XCTAssertEqual(sim.state.hit?.fielded, true)
+        // Not steered, the same tap is too late for the dive.
+        var (quiet, again) = try chanceTable(seeds: 1...4000) { $0.dive && B.chaseBandOpens($0) > 0.7 }
+        XCTAssertEqual(again, chance)
+        try tick(&quiet, to: late)
+        try quiet.send(.field(B.CatchAttempt(pitch: quiet.state.pitchNumber, time: late)), as: by)
+        XCTAssertEqual(quiet.state.hit?.fielded, false)
+    }
+
+    func testTheFielderRunsOnByThemselvesWhenThePlayerLeaves() throws {
+        var (sim, chance) = try chanceTable(players: 4) { B.chaseBandOpens($0) > 1.0 }
+        let by = try XCTUnwrap(chance.by)
+        let pitcher = try XCTUnwrap(sim.state.pitcher)
+        XCTAssertEqual(sim.state.fieldBy, by)
+        try tick(&sim, to: 0.4)
+        let away = chance.point + Vec2(11, 0)
+        try sim.send(mark(sim, 1, 0.3, away), as: by)
+        try sim.playerLeft(by)
+        XCTAssertNil(sim.state.chance?.by, "nobody runs it now")
+        XCTAssertEqual(sim.state.route.last?.target, nil, "the run goes on by itself")
+        XCTAssertTrue(B.chaseReaches(route: sim.state.route, chance: chance), "and gets to the ball")
+        XCTAssertEqual(sim.state.fieldBy, pitcher, "the pitcher fields from now on")
+        try tick(&sim, to: chance.time)
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: pitcher)
+        XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil)
+    }
+
+    // MARK: Who fields
+
+    func testWhoRunsTheFielder() throws {
+        // One on one: the pitcher.
+        var one = Table(playerCount: 2, seed: 1)
+        one.overrideState(B.initialState(players: one.players, seed: 1, chase: true))
+        XCTAssertEqual(one.state.fieldBy, one.state.pitcher)
+        // Two a side: the one not pitching, for the whole half.
+        var two = Table(playerCount: 4, seed: 1)
+        two.overrideState(B.initialState(players: two.players, seed: 1, chase: true))
+        let side = two.state.teams[1 - two.state.half]
+        XCTAssertEqual(two.state.fieldBy, side.first { $0 != two.state.pitcher })
+        // A computer teammate never fields for a child.
+        var players = [PlayerInfo].sample(4)
+        players[3].isBot = true
+        players[1].isBot = false
+        var mixed = B.initialState(players: players, seed: 1, chase: true)
+        let fielding = mixed.teams[1 - mixed.half]
+        if let pitcher = mixed.pitcher, mixed.bots.contains(fielding.first { $0 != pitcher } ?? pitcher) {
+            XCTAssertEqual(mixed.fieldBy, pitcher)
+        }
+        mixed.pitcher = players[1].id
+        XCTAssertEqual(B.chooseFieldBy(mixed), players[1].id, "the human pitcher fields ahead of the computer")
+        mixed.pitcher = players[3].id
+        XCTAssertEqual(B.chooseFieldBy(mixed), players[1].id)
+        // Off in this match: nobody.
+        let off = B.initialState(players: .sample(4), seed: 1, chase: false)
+        XCTAssertNil(off.fieldBy)
+    }
+
+    func testTheFielderStaysForTheHalfAndSwitchesWithTheSides() throws {
+        var sim = Table(playerCount: 4, seed: 9)
+        sim.overrideState(B.initialState(players: sim.players, seed: 9, chase: true))
+        let first = sim.state.fieldBy
+        let half = sim.state.half
+        var steps = 0
+        while sim.state.half == half, !sim.state.finished, steps < 40000 {
+            XCTAssertEqual(sim.state.fieldBy, first)
+            if let chance = sim.state.chance { XCTAssertEqual(chance.by, first) }
+            try sim.tick(B.dt)
+            steps += 1
+        }
+        XCTAssertNotEqual(sim.state.half, half)
+        let side = sim.state.teams[1 - sim.state.half]
+        XCTAssertTrue(side.contains(try XCTUnwrap(sim.state.fieldBy)))
+        XCTAssertNotEqual(sim.state.fieldBy, sim.state.pitcher)
+    }
+
+    // MARK: The phone
+
+    private func client(_ sim: Table, me: PlayerID, at now: Double) -> BaseballClient {
+        let c = BaseballClient(me: me)
+        c.steeringEnabled = true
+        c.receive(sim.publicView(), at: now)
+        return c
+    }
+
+    func testNoEarlyTouchSpendsTheCatch() throws {
+        let (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 }
+        let me = try XCTUnwrap(chance.by)
+        let phone = client(sim, me: me, at: 100)
+        XCTAssertTrue(phone.steersChance)
+        let band = 100 + B.chaseBandOpens(chance)
+        // Taps, holds and lifts before the band only steer.
+        var t = 100.05
+        var sent: [B.Action] = []
+        while t < band - 0.05 {
+            if let a = phone.chaseDown(at: chance.point, now: t) { sent.append(a) }
+            if let a = phone.field(at: t + 0.01) { sent.append(a) }
+            if let a = phone.chaseUp(now: t + 0.02) { sent.append(a) }
+            t += 0.07
+        }
+        XCTAssertNil(phone.myCatch, "no early touch spent the catch")
+        XCTAssertFalse(phone.showsWaitForIt(at: band - 0.1))
+        XCTAssertTrue(sent.allSatisfy { if case .chase = $0 { return true } else { return false } })
+        XCTAssertFalse(sent.isEmpty)
+        // A fresh touch in the band is the catch.
+        let action = try XCTUnwrap(phone.chaseDown(at: chance.point, now: 100 + chance.time))
+        guard case let .field(attempt) = action else { return XCTFail("\(action)") }
+        XCTAssertEqual(attempt.time, chance.time, accuracy: 1e-6)
+        XCTAssertEqual(phone.myCatchMade, true)
+        XCTAssertFalse(phone.steersChance, "the steering layer goes once the try is made")
+    }
+
+    func testAHeldThumbLiftedInTheBandCatches() throws {
+        let (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 }
+        let me = try XCTUnwrap(chance.by)
+        let phone = client(sim, me: me, at: 0)
+        guard case .chase(let first)? = phone.chaseDown(at: chance.point + Vec2(4, 0), now: 0.2) else {
+            return XCTFail("a touch-down sends a mark")
+        }
+        XCTAssertNotNil(first.target)
+        // Sliding: at most 8 a second, and only for a real move.
+        XCTAssertNil(phone.chaseMove(to: chance.point + Vec2(3, 0), now: 0.25), "too soon")
+        XCTAssertNil(phone.chaseMove(to: chance.point + Vec2(3.5, 0), now: 0.4), "too small a move")
+        XCTAssertNotNil(phone.chaseMove(to: chance.point, now: 0.45))
+        XCTAssertEqual(phone.pendingMarks.count, 2)
+        // Held into the band: steering is locked, "Let go!" shows, and the lift is the catch.
+        let band = B.chaseBandOpens(chance)
+        XCTAssertFalse(phone.showsLetGo(at: band - 0.05))
+        XCTAssertTrue(phone.showsLetGo(at: band + 0.01))
+        XCTAssertNil(phone.chaseMove(to: chance.point + Vec2(9, 0), now: band + 0.02), "locked once the band is open")
+        let action = try XCTUnwrap(phone.chaseUp(now: chance.time))
+        guard case .field = action else { return XCTFail("\(action)") }
+        XCTAssertEqual(phone.myCatchMade, true)
+        XCTAssertFalse(phone.missedTheSpot)
+    }
+
+    func testLettingGoBeforeTheBandHandsBackToTheAutoRun() throws {
+        let (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 }
+        let me = try XCTUnwrap(chance.by)
+        let phone = client(sim, me: me, at: 0)
+        _ = phone.chaseDown(at: chance.point + Vec2(10, 0), now: 0.1)
+        guard case .chase(let lift)? = phone.chaseUp(now: 0.3) else { return XCTFail("a lift sends a mark") }
+        XCTAssertNil(lift.target)
+        XCTAssertTrue(B.chaseReaches(route: phone.drawnRoute, chance: chance))
+        // Then a plain tap in the window catches, as today.
+        XCTAssertNotNil(phone.chaseDown(at: nil, now: chance.time))
+        XCTAssertEqual(phone.myCatchMade, true)
+    }
+
+    func testHoldingInTheWrongPlaceSaysRunToTheShadow() throws {
+        let (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 && !$0.dive }
+        let me = try XCTUnwrap(chance.by)
+        let phone = client(sim, me: me, at: 0)
+        let home = B.fielderHomes[chance.fielder]
+        _ = phone.chaseDown(at: home + (home - chance.point).normalized * 11, now: 0.1)
+        _ = phone.chaseUp(now: chance.time)
+        XCTAssertEqual(phone.myCatchMade, false)
+        XCTAssertTrue(phone.missedTheSpot)
+    }
+
+    func testABaseTakesOnlyAFreshTouchAfterItOpens() throws {
+        var found: (Table, B.FieldChance)?
+        for seeds in [1...600, 601...3000] as [ClosedRange<UInt64>] {
+            if let f = try? chanceTable(players: 2, seeds: seeds, { $0.hang == 0 && B.chaseBandOpens($0) > 0.4 }) {
+                var probe = f.0
+                try tick(&probe, to: f.1.time)
+                try probe.send(.field(B.CatchAttempt(pitch: probe.state.pitchNumber, time: f.1.time)), as: f.1.by!)
+                if probe.state.throwChoice != nil { found = f; break }
+            }
+        }
+        guard var (sim, chance) = found else { throw XCTSkip("no throw choice") }
+        let me = try XCTUnwrap(chance.by)
+        let phone = client(sim, me: me, at: 0)
+        _ = phone.chaseDown(at: chance.point, now: 0.1)
+        try tick(&sim, to: chance.time)
+        let caught = try XCTUnwrap(phone.chaseUp(now: chance.time))
+        guard case let .field(attempt) = caught else { return XCTFail("\(caught)") }
+        try sim.send(.field(attempt), as: me)
+        let choice = try XCTUnwrap(sim.state.throwChoice)
+        phone.receive(sim.publicView(), at: chance.time + 0.01)
+        XCTAssertFalse(phone.steersChance, "no steering layer under a held or sliding thumb")
+        XCTAssertNil(phone.chaseDown(at: chance.point, now: chance.time + 0.02))
+        let opens = choice.opens
+        XCTAssertFalse(phone.canThrow(at: opens - 0.01), "not before the pick opens")
+        if opens < chance.time + BaseballClient.throwAfterCatch {
+            XCTAssertFalse(phone.canThrow(at: chance.time + BaseballClient.throwAfterCatch - 0.01),
+                           "not the touch that made the catch")
+        }
+        let fresh = max(opens, chance.time + BaseballClient.throwAfterCatch) + 0.01
+        XCTAssertTrue(phone.canThrow(at: fresh))
+        XCTAssertNotNil(phone.throwTo(base: choice.targets[0], at: fresh))
+    }
+
+    /// A phone with steering hidden (an App Store build in a game hosted by a test build) that is given the chance
+    /// sends no marks, taps as it always has, and the fielder auto-runs.
+    func testAPhoneWithoutSteeringJustTaps() throws {
+        var (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 }
+        let me = try XCTUnwrap(chance.by)
+        let phone = BaseballClient(me: me)
+        phone.steeringEnabled = false
+        phone.receive(sim.publicView(), at: 0)
+        XCTAssertFalse(phone.steersChance)
+        XCTAssertNil(phone.chaseDown(at: chance.point, now: 0.1))
+        XCTAssertTrue(phone.canField)
+        try tick(&sim, to: chance.time)
+        let action = try XCTUnwrap(phone.field(at: chance.time))
+        guard case let .field(attempt) = action else { return XCTFail("\(action)") }
+        try sim.send(.field(attempt), as: me)
+        XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil)
+        XCTAssertNil(sim.state.hit?.route)
+    }
+
+    /// The pitcher's phone in two-a-side watches its teammate field: no catch for it, and it knows who to cheer.
+    func testTheTeammatesPhoneWatches() throws {
+        let (sim, chance) = try chanceTable(players: 4) { _ in true }
+        let pitcher = try XCTUnwrap(sim.state.pitcher)
+        let phone = client(sim, me: pitcher, at: 0)
+        XCTAssertFalse(phone.canField)
+        XCTAssertFalse(phone.steersChance)
+        XCTAssertEqual(phone.chaser, chance.by)
+        XCTAssertNil(phone.field(at: chance.time))
+    }
+
+    func testTheGroundPointIsTheInverseOfTheProjection() {
+        let shot = SpoonBallFraming.ShotKind.field.shot
+        let size = SIMD2<Float>(844, 390)
+        for p in [Vec2(0, 30), Vec2(-20, 60), Vec2(25, 75), Vec2(5, 10)] {
+            let world = SpoonBallFraming.world(p, height: SpoonBallFraming.placematTop)
+            guard let screen = shot.project(world, width: size.x, height: size.y) else { return XCTFail() }
+            let back = BaseballClient.groundPoint(screen, size: size, shot: shot)
+            XCTAssertEqual(back?.x ?? .nan, p.x, accuracy: 0.05)
+            XCTAssertEqual(back?.y ?? .nan, p.y, accuracy: 0.05)
+        }
+    }
+
+    // MARK: Bots
+
+    /// Drives one bot as the fielder through a chance on `sim` until the play settles. Returns (reached, fielded).
+    private func botField(_ sim: inout Table, chance: B.FieldChance, skill: BotSkill, seed: UInt64) throws
+        -> (reached: Bool, fielded: Bool) {
+        let me = try XCTUnwrap(chance.by)
+        var bot = BaseballBot(me: me, skill: skill, seed: seed)
+        var now = 0.0
+        var steps = 0
+        while sim.state.chance != nil, sim.state.throwChoice == nil, steps < 600 {
+            let ctx = BotContext<B>(me: me, players: sim.players, publicView: sim.publicView(),
+                                    privateView: B.PrivateView(), localState: B.makeLocalState(me: me, players: sim.players),
+                                    skill: skill, now: now)
+            for action in bot.act(ctx).actions { try sim.send(action, as: me) }
+            try sim.tick(B.dt)
+            now += B.dt
+            steps += 1
+        }
+        let route = sim.state.hit?.route ?? sim.state.route
+        let fielded = sim.state.hit?.fielded ?? (sim.state.throwChoice != nil)
+        return (B.chaseReaches(route: route, chance: chance), fielded)
+    }
+
+    func testBotsReachTheBallMoreOftenWithSkill() throws {
+        var rates: [Double] = []
+        var catches: [Double] = []
+        for skill in [BotSkill.easy, .expert] {
+            var reached = 0, fielded = 0, plays = 0
+            for seed in 1...500 as ClosedRange<UInt64> {
+                guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.6 })
+                else { continue }
+                let r = try botField(&sim, chance: chance, skill: skill, seed: seed)
+                plays += 1
+                if r.reached { reached += 1 }
+                if r.fielded { fielded += 1 }
+            }
+            XCTAssertGreaterThan(plays, 60)
+            rates.append(Double(reached) / Double(plays))
+            catches.append(Double(fielded) / Double(plays))
+            print("Spoon Ball bot \(skill.level): reached \(reached)/\(plays), fielded \(fielded)/\(plays)")
+        }
+        XCTAssertGreaterThan(rates[1], rates[0], "an expert gets there more often")
+        XCTAssertGreaterThan(catches[1], catches[0])
+        XCTAssertGreaterThan(rates[0], 0.6, "a weak bot still gets to most balls")
+    }
+
+    // MARK: Lag
+
+    /// A FaceTime-like call (`SimulatedLag.faceTime`: 120 ms plus up to 60 each way, in order): the player runs
+    /// their fielder from their phone, and another phone draws it from the host's route on its own clock. Once a
+    /// late mark's correction has blended out, the other phone's fielder is within a unit of where the host has
+    /// it, and it never jumps; the steering phone's own fielder answers at once and stays within a unit too.
+    func testRemoteFieldersAreWithinAUnitAfterTheBlend() throws {
+        let lag = try XCTUnwrap(SimulatedLag.faceTime.settings)
+        var worstSettled = 0.0, worstOwn = 0.0, worstStep = 0.0, frames = 0
+        for seed in 1...40 as ClosedRange<UInt64> {
+            guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 1.0 })
+            else { continue }
+            let by = try XCTUnwrap(chance.by), batter = try XCTUnwrap(sim.state.batter)
+            var rng = GameRNG(seed: seed &+ 99)
+            func delay() -> Double { lag.latency + Double.random(in: 0...lag.jitter, using: &rng) }
+            let runner = BaseballClient(me: by), watcher = BaseballClient(me: batter)
+            runner.steeringEnabled = true
+            // Messages in flight, in order per direction: (arrival, view or action).
+            var toRunner: [(Double, B.PublicView)] = [], toWatcher: [(Double, B.PublicView)] = []
+            var toHost: [(Double, B.Action)] = []
+            var host = 0.0
+            var lastView = sim.publicView()
+            func post(_ view: B.PublicView) {
+                toRunner.append((max(toRunner.last?.0 ?? 0, host + delay()), view))
+                toWatcher.append((max(toWatcher.last?.0 ?? 0, host + delay()), view))
+            }
+            post(lastView)
+            var changedAt = -1.0
+            var lastDrawn: Vec2?
+            let frame = 1.0 / 60
+            var t = 0.0
+            // The thumb: down a little after the ball is struck, 9 units off the spot, sliding onto it.
+            let start = chance.point + Vec2(9, -4)
+            while sim.state.chance != nil, sim.state.throwChoice == nil, t < chance.time + 1.5 {
+                t += frame
+                while host + B.dt <= t {
+                    host += B.dt
+                    try sim.tick(B.dt)
+                }
+                while let first = toHost.first, first.0 <= t {
+                    toHost.removeFirst()
+                    try sim.send(first.1, as: by)
+                }
+                let view = sim.publicView()
+                if view != lastView {
+                    lastView = view
+                    post(view)
+                }
+                while let first = toRunner.first, first.0 <= t { toRunner.removeFirst(); runner.receive(first.1, at: t) }
+                while let first = toWatcher.first, first.0 <= t {
+                    toWatcher.removeFirst()
+                    if first.1.route != watcher.view?.route { changedAt = t }
+                    watcher.receive(first.1, at: t)
+                }
+                // The runner's thumb.
+                if runner.view?.chance != nil {
+                    let clock = runner.playTime(at: t)
+                    let u = min(1, max(0, (clock - 0.25) / max(0.3, B.chaseBandOpens(chance) - 0.6)))
+                    let thumb = Vec2.lerp(start, chance.point, u)
+                    let action = clock < 0.25 ? nil
+                        : runner.chaseHeld ? runner.chaseMove(to: thumb, now: t) : runner.chaseDown(at: thumb, now: t)
+                    if let action { toHost.append((max(toHost.last?.0 ?? 0, t + delay()), action)) }
+                    if clock >= chance.time, let lift = runner.chaseUp(now: t) {
+                        toHost.append((max(toHost.last?.0 ?? 0, t + delay()), lift))
+                    }
+                }
+                // Both phones draw the fielder; the host's final route is the truth at each phone's clock.
+                guard watcher.view?.chance != nil, runner.view?.chance != nil else { continue }
+                let truth = { (clock: Double) in
+                    B.steeredPosition(route: sim.state.route, fielder: chance.fielder, chance: chance, at: clock)
+                }
+                let drawn = watcher.fielderSpot(chance.fielder, hit: nil, chance: watcher.view?.chance, choice: nil,
+                                                held: 0, now: t)
+                let own = runner.fielderSpot(chance.fielder, hit: nil, chance: runner.view?.chance, choice: nil,
+                                             held: 0, now: t)
+                if let lastDrawn { worstStep = max(worstStep, (drawn - lastDrawn).length) }
+                lastDrawn = drawn
+                worstOwn = max(worstOwn, (own - truth(runner.playTime(at: t))).length)
+                if changedAt >= 0, t - changedAt >= 2 * BaseballClient.remoteCorrectionTime {
+                    worstSettled = max(worstSettled, (drawn - truth(watcher.playTime(at: t))).length)
+                    frames += 1
+                }
+            }
+            XCTAssertFalse(sim.state.route.isEmpty, "seed \(seed): the host got the run")
+        }
+        print("Spoon Ball chase lag: settled \(worstSettled), own \(worstOwn), step \(worstStep) over \(frames) frames")
+        XCTAssertGreaterThan(frames, 100)
+        XCTAssertLessThan(worstSettled, 1, "the other phone's fielder is where the host has it once blended")
+        XCTAssertLessThan(worstOwn, 1, "my own fielder is where the host will have it")
+        XCTAssertLessThan(worstStep, 0.6, "no jumps: a fielder runs at most about 30 units a second")
+    }
+
+    // MARK: Whole games
+
+    /// Bots on every seat, a host loop like the real one (30 Hz ticks, bots acting on each), with steering on and
+    /// off: every game finishes, nothing is turned away, every fielding chance settles, and steering only ever
+    /// appears when it is on.
+    func testWholeBotGamesSettleWithSteeringOnAndOff() throws {
+        for chase in [true, false] {
+            var steeredPlays = 0, chancesSeen = 0
+            for (count, seed) in [(2, UInt64(3)), (3, 5), (4, 8)] {
+                var players = [PlayerInfo].sample(count)
+                for i in players.indices { players[i].isBot = true }
+                var state = B.initialState(players: players, seed: seed, chase: chase)
+                var bots = players.enumerated().map {
+                    BaseballBot(me: $0.element.id, skill: BotSkill(level: Double($0.offset) / Double(max(1, count - 1))),
+                                seed: seed &+ UInt64($0.offset))
+                }
+                var now = 0.0
+                var lastPitch = -1
+                while !state.finished, now < 3600 {
+                    now += B.dt
+                    _ = try B.reduce(&state, .tick(elapsed: B.dt))
+                    let view = B.publicView(state)
+                    if let chance = view.chance, view.pitchNumber != lastPitch {
+                        lastPitch = view.pitchNumber
+                        chancesSeen += 1
+                        XCTAssertEqual(chance.by != nil, chase)
+                    }
+                    if view.phase == .play, let hit = view.hit, hit.route != nil {
+                        XCTAssertTrue(chase, "no route with steering off")
+                    }
+                    for i in bots.indices {
+                        let ctx = BotContext<B>(me: bots[i].me, players: players, publicView: view,
+                                                privateView: B.PrivateView(),
+                                                localState: B.makeLocalState(me: bots[i].me, players: players),
+                                                skill: bots[i].skill, now: now)
+                        for action in bots[i].act(ctx).actions {
+                            XCTAssertNoThrow(try B.reduce(&state, .action(action, from: bots[i].me)),
+                                             "\(action) chase \(chase)")
+                            if case .chase = action { XCTAssertTrue(chase) }
+                        }
+                    }
+                    if state.phase == .play, state.hit != nil, state.hit?.route != nil, state.chance == nil {
+                        steeredPlays += 1
+                    }
+                }
+                XCTAssertTrue(state.finished, "\(count) players, seed \(seed), chase \(chase)")
+                XCTAssertNotNil(B.result(state))
+            }
+            XCTAssertGreaterThan(chancesSeen, 20)
+            if chase { XCTAssertGreaterThan(steeredPlays, 0) } else { XCTAssertEqual(steeredPlays, 0) }
+        }
+    }
+
+    // MARK: The release gate
+
+    func testTheGateIsOffInAppStoreBuilds() throws {
+        XCTAssertFalse(B.chaseInAppStoreBuilds, "the owner decides after the playtest")
+        XCTAssertFalse(B.chaseFieldingOn(testBuild: false), "an App Store build plays as before")
+        XCTAssertTrue(B.chaseFieldingOn(testBuild: true), "Xcode and Labs builds steer")
+        // This test build steers.
+        XCTAssertTrue(B.chaseFielding)
+        // A host with it off hands nothing out: no fielder, no `by`, no route on the wire; taps work as before.
+        var (sim, chance) = try chanceTable(players: 4, chase: false) { B.chaseBandOpens($0) > 0.5 }
+        XCTAssertNil(sim.state.fieldBy)
+        XCTAssertNil(chance.by)
+        XCTAssertNil(sim.publicView().route)
+        let side = sim.state.teams[1 - sim.state.half]
+        XCTAssertThrowsError(try sim.send(mark(sim, 1, 0, chance.point), as: side[0]))
+        let phone = BaseballClient(me: side[1])
+        phone.receive(sim.publicView(), at: 0)
+        XCTAssertFalse(phone.steersChance)
+        XCTAssertTrue(phone.canField, "anyone on the side may tap, as today")
+        try tick(&sim, to: chance.time)
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: side[1])
+        XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil)
+    }
+}

@@ -338,6 +338,8 @@ public enum Baseball: GameDefinition {
         case field(CatchAttempt)
         /// The player who made the catch: throw to a base (`ThrowChoice`).
         case throwTo(ThrowAttempt)
+        /// The player running the chance's fielder (`FieldChance.by`): run toward a spot, or let go (`ChaseMark`).
+        case chase(ChaseMark)
     }
 
     /// A fielder's tap on a fielding chance, measured on their phone: `time` seconds after the play view arrived.
@@ -428,6 +430,14 @@ public enum Baseball: GameDefinition {
         public var ifMissed: HitRecord?
         /// A throw waiting for the fielding player's pick (the ball is in the glove; `ifFielded` is the default).
         public var throwChoice: ThrowChoice?
+        /// Run-to-the-ball fielding is on in this match (`Baseball.chaseFielding` on the host that started it).
+        public var chaseOn = false
+        /// Computer players (a child on a side fields ahead of a computer teammate).
+        public var bots: Set<PlayerID> = []
+        /// Who runs the fielder on every fielding chance this half (`chooseFieldBy`); copied into `FieldChance.by`.
+        public var fieldBy: PlayerID?
+        /// The steering marks on the open fielding chance, in order (`ChaseMark`, at most `routeCap`).
+        public var route: [ChaseMark] = []
         /// The last at-bat ended (walk, strikeout or ball in play): the next batter steps up after the play.
         public var atBatOver = false
         public var stats: [PlayerID: BatterStats] = [:]
@@ -468,11 +478,13 @@ public enum Baseball: GameDefinition {
         /// The batter's hits so far this match (the "Now batting" card's line, `SpoonBallMoments`); nil with
         /// nobody at bat. Optional, so a view without it (wireVersion 2) still decodes.
         public var batterHits: Int? = nil
+        /// The steering marks on the open fielding chance (nil when nobody has steered it).
+        public var route: [ChaseMark]? = nil
         enum CodingKeys: String, CodingKey {
             case phase = "ph", inning = "i", half = "hf", outs = "o", balls = "b", strikes = "s", bases = "bs"
             case runs = "r", line = "l", teams = "tm", batter = "bt", pitcher = "pt", pitchNumber = "n"
             case pitch = "p", call = "c", hit = "h", swing = "sw", contact = "q", chance = "fc", phaseSeconds = "ps"
-            case finished = "f", throwChoice = "tc", batterHits = "bh"
+            case finished = "f", throwChoice = "tc", batterHits = "bh", route = "rt"
         }
 
         /// Which team (0 or 1) `player` is on, if any.
@@ -537,10 +549,17 @@ public enum Baseball: GameDefinition {
     // MARK: Setup
 
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
+        initialState(players: players, seed: seed, chase: chaseFielding)
+    }
+
+    /// The match with run-to-the-ball fielding on or off (`chaseFielding` in this build; tests pick).
+    static func initialState(players: [PlayerInfo], seed: UInt64, chase: Bool) -> State {
         let ids = players.map(\.id)
         let teams = [ids.enumerated().filter { $0.offset % 2 == 0 }.map(\.element),
                      ids.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)]
         var state = State(rng: GameRNG(seed: seed), players: ids, teams: teams)
+        state.chaseOn = chase
+        state.bots = Set(players.filter(\.isBot).map(\.id))
         if teams.contains(where: \.isEmpty) {
             state.finished = true
             state.phase = .over
@@ -548,6 +567,7 @@ public enum Baseball: GameDefinition {
         }
         state.batter = nextBatter(&state)
         state.pitcher = nextPitcher(&state)
+        state.fieldBy = chooseFieldBy(state)
         beginPhase(&state, .aim, seconds: aimSeconds)
         return state
     }
@@ -575,11 +595,15 @@ public enum Baseball: GameDefinition {
                 return resolveTake(&state, pitch: pitch)
             case let .field(attempt):
                 let chance = try validateCatch(state, attempt, from: player)
-                return resolveCatch(&state, fielded: abs(attempt.time - chance.time) <= chance.window, by: player,
-                                    lag: phaseElapsed(state) - attempt.time)
+                // In time, and the fielder there (an empty route: they always are, as before).
+                return resolveCatch(&state, fielded: catches(at: attempt.time, chance: chance, route: state.route),
+                                    by: player, lag: phaseElapsed(state) - attempt.time)
             case let .throwTo(attempt):
                 try validateThrow(state, attempt, from: player)
                 return resolveThrow(&state, to: attempt.base, at: min(attempt.time, phaseElapsed(state)))
+            case let .chase(mark):
+                let chance = try validateChase(state, mark, from: player)
+                return applyChase(&state, mark, chance: chance)
             }
 
         case let .tick(elapsed):
@@ -617,6 +641,9 @@ public enum Baseball: GameDefinition {
                 state.pitcher = nextPitcher(&state)
                 restart = true
             }
+            // The chance they were running goes on without them; the pitcher (or whoever is left) fields from now.
+            if state.chance?.by == player { dropChaser(&state) }
+            if state.fieldBy == player { state.fieldBy = chooseFieldBy(state) }
             if restart, state.phase == .aim || state.phase == .pitch {
                 // The pitch in flight is void; the new pair starts this pitch over.
                 state.pitch = nil
@@ -680,6 +707,8 @@ public enum Baseball: GameDefinition {
               attempt.pitch == state.pitchNumber else {
             throw GameError("That play is already over")
         }
+        // The chance belongs to the player running its fielder (none: anyone on the side, as before).
+        if let by = chance.by, by != player { throw GameError("It's your teammate's catch") }
         let elapsed = phaseElapsed(state)
         guard attempt.time.isFinite, attempt.time >= 0, attempt.time <= elapsed + timingTolerance else {
             throw GameError("That catch didn't line up with the ball")
@@ -704,6 +733,16 @@ public enum Baseball: GameDefinition {
             throw GameError("That throw didn't line up with the play")
         }
         guard elapsed - attempt.time <= maxSwingLag else { throw GameError("That throw arrived too late") }
+    }
+
+    /// A dive the fielder ran down themselves has a fly ball's window (`hustledDive`), so once the band is open
+    /// (the route can't change any more) the host waits that much longer for the tap.
+    static func extendForHustledDive(_ state: inout State) {
+        guard state.throwChoice == nil, let chance = state.chance, chance.dive, !state.route.isEmpty,
+              phaseElapsed(state) >= chaseBandOpens(chance) else { return }
+        let window = catchWindow(chance, route: state.route)
+        guard window > chance.window else { return }
+        state.phaseSteps = max(state.phaseSteps, Int(((chance.time + window + fieldGrace) * stepRate).rounded()))
     }
 
     /// Seconds the host has simulated since the current phase began.
@@ -744,6 +783,7 @@ public enum Baseball: GameDefinition {
         state.hit = nil
         state.swing = nil
         state.contactQuality = nil
+        state.route = []
         beginPhase(&state, .pitch, seconds: 0)
         return []
     }
@@ -808,7 +848,10 @@ public enum Baseball: GameDefinition {
             // A fielder can get there: the play waits for the fielding side's tap (or the window to close).
             state.call = .inPlay
             state.hit = nil
-            state.chance = contest.chance
+            var chance = contest.chance
+            chance.by = state.fieldBy
+            state.chance = chance
+            state.route = []
             state.ifFielded = contest.fielded
             state.ifMissed = contest.missed
             beginPhase(&state, .play, seconds: contest.chance.time + contest.chance.window + fieldGrace)
@@ -836,9 +879,11 @@ public enum Baseball: GameDefinition {
         }
         hit.chance = chance
         hit.fielded = fielded
+        hit.route = state.route.isEmpty ? nil : state.route
         state.chance = nil
         state.ifFielded = nil
         state.ifMissed = nil
+        state.route = []
         var effects = applyHit(&state, hit, continuing: true)
         if fielded { effects.append(.haptic(.medium, players: state.teams[1 - state.half])) }
         return effects
@@ -849,8 +894,10 @@ public enum Baseball: GameDefinition {
     /// clock, like a settled catch.
     static func resolveThrow(_ state: inout State, to base: Int, at time: Double) -> [GameEffect] {
         guard let chance = state.chance, let choice = state.throwChoice, let record = state.ifFielded else { return [] }
-        let hit = throwResult(record, chance: chance, choice: choice, to: base, at: time, bases: state.bases,
+        var hit = throwResult(record, chance: chance, choice: choice, to: base, at: time, bases: state.bases,
                               outs: state.outs)
+        hit.route = state.route.isEmpty ? nil : state.route
+        state.route = []
         state.chance = nil
         state.throwChoice = nil
         state.ifFielded = nil
@@ -919,6 +966,7 @@ public enum Baseball: GameDefinition {
             guard let pitch = state.pitch, elapsed >= pitch.plateTime + takeGrace else { return [] }
             return resolveTake(&state, pitch: pitch)
         case .play:
+            extendForHustledDive(&state)
             guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
             // Nobody picked a base in time: the ball goes where the old play sent it.
             if let choice = state.throwChoice { return resolveThrow(&state, to: choice.auto, at: elapsed) }
@@ -989,8 +1037,10 @@ public enum Baseball: GameDefinition {
         state.ifFielded = nil
         state.ifMissed = nil
         state.throwChoice = nil
+        state.route = []
         state.batter = nextBatter(&state)
         state.pitcher = nextPitcher(&state)
+        state.fieldBy = chooseFieldBy(state)
         beginPhase(&state, .switchSides, seconds: switchSidesSeconds)
         return []
     }
@@ -1046,7 +1096,8 @@ public enum Baseball: GameDefinition {
                    throwChoice: state.phase == .play ? state.throwChoice : nil,
                    phaseSeconds: Double(state.phaseSteps) * dt,
                    finished: state.finished,
-                   batterHits: state.batter.map { state.stats[$0]?.hits ?? 0 })
+                   batterHits: state.batter.map { state.stats[$0]?.hits ?? 0 },
+                   route: state.phase == .play && state.chance != nil && !state.route.isEmpty ? state.route : nil)
     }
 
     public static func privateView(_ state: State, for player: PlayerID) -> PrivateView { PrivateView() }
