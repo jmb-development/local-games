@@ -476,9 +476,9 @@ final class BaseballRolesTests: XCTestCase {
                                              stealing: B.baseRunning && B.baseStealing))
     }
 
-    func testTheGateIsOffInAppStoreBuilds() {
-        XCTAssertFalse(B.defenseRolesInAppStoreBuilds, "the owner decides after the playtest")
-        XCTAssertFalse(B.defenseRolesOn(testBuild: false), "an App Store build plays as before")
+    func testTheGateIsOnInEveryBuild() {
+        XCTAssertTrue(B.defenseRolesInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
+        XCTAssertTrue(B.defenseRolesOn(testBuild: false), "App Store builds split the jobs too")
         XCTAssertTrue(B.defenseRolesOn(testBuild: true), "Xcode and Labs builds split the jobs")
         XCTAssertTrue(B.defenseRoles, "this test build splits them")
         XCTAssertTrue(B.initialState(players: .sample(4), seed: 1).rolesOn)
