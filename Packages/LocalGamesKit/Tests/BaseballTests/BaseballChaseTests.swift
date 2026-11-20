@@ -53,12 +53,12 @@ final class BaseballChaseTests: XCTestCase {
             let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: y, aimX: 0, aimY: y)
             let swing = B.Swing(pitch: 1, time: pitch.plateTime + Double.random(in: -0.2...0.2, using: &rng),
                                 height: y, power: Double.random(in: 0.15...1, using: &rng))
-            guard let contact = B.contact(pitch: pitch, swing: swing) else { continue }
-            let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
+            guard let contact = B.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
+            let ball = B.battedBall(contact, pitch: pitch, difficulty: .easy, rng: &rng)
             guard !ball.isFoul else { continue }
             let bases = Int.random(in: 0...7, using: &rng)
             let auto = B.fieldBall(ball, bases: bases, outs: 0, rng: &rng)
-            if let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: 0, rng: &rng) {
+            if let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: 0, difficulty: .easy, rng: &rng) {
                 out.append(contest.chance)
             }
         }
@@ -201,12 +201,12 @@ final class BaseballChaseTests: XCTestCase {
             let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: y, aimX: 0, aimY: y)
             let swing = B.Swing(pitch: 1, time: pitch.plateTime + Double.random(in: -0.15...0.15, using: &rng),
                                 height: y + Double.random(in: -0.3...0.1, using: &rng), power: 1)
-            guard let contact = B.contact(pitch: pitch, swing: swing) else { continue }
-            let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
+            guard let contact = B.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
+            let ball = B.battedBall(contact, pitch: pitch, difficulty: .easy, rng: &rng)
             guard !ball.isFoul else { continue }
             let auto = B.fieldBall(ball, bases: 0, outs: 0, rng: &rng)
             var hits = [auto]
-            if let contest = B.fieldingChance(ball, auto: auto, bases: 0, outs: 0, rng: &rng) {
+            if let contest = B.fieldingChance(ball, auto: auto, bases: 0, outs: 0, difficulty: .easy, rng: &rng) {
                 var missed = contest.missed
                 missed.chance = contest.chance
                 missed.fielded = false
