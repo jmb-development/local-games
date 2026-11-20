@@ -56,6 +56,9 @@ public final class BaseballClient {
     public private(set) var myCatch: Baseball.CatchAttempt?
     public private(set) var myCatchAt: Double?
     public private(set) var myCatchMade: Bool?
+    /// When (play-clock seconds) the host's call on the current fielding chance arrived here: the throw choice a
+    /// catch opens, or the settled play (nil while the chance is still open, and on a play with no chance).
+    public private(set) var chanceCallAt: Double?
     /// When I last tapped too early for the open chance (ignored, so I can still tap in time): the HUD says "Wait
     /// for it" for a moment.
     public private(set) var earlyTapAt: Double?
@@ -139,6 +142,7 @@ public final class BaseballClient {
                 padTouches = []
                 resetChase()
                 playOpenedWithChance = view.chance != nil
+                chanceCallAt = nil
                 settleDelay = 0
             } else if playOpenedWithChance, let hit = view.hit, let anchor = Self.settleAnchor(hit) {
                 // The settled play for the chance this phone has been showing: the ball has been held at the glove
@@ -146,6 +150,11 @@ public final class BaseballClient {
                 // drop, the roll, the throw) starts from here.
                 playOpenedWithChance = false
                 settleDelay = max(0, playTime(at: now) - anchor)
+            }
+            // The first view to settle the chance this play opened with (the catch's throw choice, or the play):
+            // when it came, on the play clock.
+            if chanceCallAt == nil, view.throwChoice != nil || view.hit?.chance != nil {
+                chanceCallAt = playTime(at: now)
             }
             acknowledgeMarks(view)
             // The pad comes up as the choice arrives: its guard (`throwAfterChoice`) is timed from here.

@@ -65,10 +65,13 @@ import simd
 /// batting HUD (which these phones keep through the pitch). The camera glides into it from the batting shot
 /// through the wind-up and eases out of it after the ball at contact.
 ///
-/// **The one cut**: the pitcher's view looks the other way across the table from every other shot, so at contact
-/// the pitcher's camera cuts round to `pitching` and eases out from there (`SpoonBallCamera.turnsRound`): a
-/// reverse-angle cut, not a swing over the top of the plate. It holds the mound shot between pitches (through a
-/// ball or strike call), so the only other cut is back into it once a ball in play is over. No other phone cuts.
+/// **The pitcher's cuts**: the pitcher's view looks the other way across the table from every other shot, so the
+/// pitcher's camera cuts into and out of it rather than swinging over the top of the plate
+/// (`SpoonBallCamera.turnsRound`: a reverse-angle cut). It holds the mound shot between pitches (through a ball or
+/// strike call). It cuts out at contact, round to `pitching`, easing out to the play from there; and to the field
+/// shot when a call ends the half-inning (the switch) or the game. It cuts in whenever a pitcher's next pitch is
+/// up to aim from any other shot: after a ball in play, the first pitch of a half-inning (the new pitcher), and
+/// the first pitch of the game. No other phone cuts.
 ///
 /// **Chase** (`chase(at:)`): a fielding chance in the outfield with the ball in the air long enough (`chases`)
 /// brings every phone's camera in from the field shot to about half the distance, along the ball's line, with
@@ -366,9 +369,11 @@ public enum SpoonBallFraming {
     /// On the batter's own phone the ball leaves the spoon before the host's play arrives: the camera follows my
     /// contact's preview line, fielded as the host would field it (`Play(predicting:)`), so it moves out once and
     /// carries on when the play arrives (a foul holds the batting shot). Timed on the drawn play
-    /// (`BaseballClient.motionTime`), so while a late call holds the ball at the glove the camera holds on the
-    /// catch too; every move away from a catch is timed on the play clock, which only runs forward, so it never
-    /// goes back in. Pure and deterministic.
+    /// (`BaseballClient.motionTime`), and every move away from a catch on `catchPullTime`: held at the glove until
+    /// the catch's window has closed and its call is in, so while a late call holds the ball at the glove the
+    /// camera holds on the catch too, then running forward only, so it never goes back in. (A tag-up's pull out to
+    /// the bases runs on the play clock from the glove: its pick opens on the host's clock.) Pure and
+    /// deterministic.
     public static func aim(for client: BaseballClient, at now: Double, still: Bool = false) -> CameraAim {
         var kind = shotKind(for: client, at: now)
         guard let view = client.view, !view.finished else { return CameraAim(kind) }
@@ -391,7 +396,7 @@ public enum SpoonBallFraming {
         // off without a jolt (slowly at first, so the burst at the plate still reads). The pitcher's mound shot
         // looks in at home, so their camera cuts round at contact (`SpoonBallCamera` cuts rather than swing through
         // a turn of more than a right angle) to the raised view from behind the plate (`pitching`), and sets off
-        // from there; that is the one cut.
+        // from there (the pitcher's cuts: see the header).
         let close = pitchShot(for: client) == .plateSide ? plateSide : pitching
         return CameraAim(kind: kind, shot: mix(close, shot, share * ease(play.playTime / leaveSeconds)))
     }
@@ -405,7 +410,8 @@ public enum SpoonBallFraming {
 
     /// What the moving camera goes by: the play (settled, or a fielding chance and any throw choice still open),
     /// the bases occupied when the ball was hit, the play clock (`BaseballClient.playTime`, which only runs
-    /// forward), the drawn play's clock (`motionTime`) and whether my own catch tap was good (nil: none).
+    /// forward), the drawn play's clock (`motionTime`), the clock the camera eases away from a catch on
+    /// (`pullTime`) and whether my own catch tap was good (nil: none).
     /// `route`: how the chance's fielder is steered, as this phone draws it (`BaseballClient.drawnRoute`), so the
     /// camera follows the fielder where the player runs them (and lays them out), not the auto-run.
     struct Play {
@@ -415,6 +421,9 @@ public enum SpoonBallFraming {
         var bases: Int
         var playTime: Double
         var time: Double
+        /// The play clock held at the glove while the catch is being called (`catchPullTime`): every ease away
+        /// from a catch runs on it, so it only runs forward and never brings the camera back in.
+        var pullTime: Double
         var myCatch: Bool?
         var route: [Baseball.ChaseMark] = []
 
@@ -427,6 +436,11 @@ public enum SpoonBallFraming {
             playTime = client.playTime(at: now)
             time = client.motionTime(at: now)
             myCatch = client.myCatchMade
+            // My own good catch is called here at the tap; everyone else's when the host's call arrives.
+            let mine = client.myCatchMade == true ? client.myCatch?.time : nil
+            let called = [mine, client.chanceCallAt].compactMap { $0 }.min()
+            let clock = playTime, drawn = route
+            pullTime = chance.map { SpoonBallFraming.catchPullTime(clock, chance: $0, route: drawn, calledAt: called) } ?? clock
         }
 
         /// My own hit, `time` seconds after the swing with `bases` occupied, before the host's play arrives: my
@@ -440,6 +454,7 @@ public enum SpoonBallFraming {
             self.bases = bases
             self.playTime = time
             self.time = time
+            self.pullTime = guess.chance.map { SpoonBallFraming.catchPullTime(time, chance: $0, route: [], calledAt: nil) } ?? time
             self.myCatch = nil
         }
     }
@@ -502,8 +517,9 @@ public enum SpoonBallFraming {
         // in the picture all along, so the targets are on screen, clear of the HUD, the moment the pick opens,
         // and nothing has to sweep out to them. A deep fly's tag-up: followed close, then eased out to the catch
         // and those bases over `tagUpPullSeconds` from the glove (on the play clock, which only runs
-        // forward, so a late call never brings it back in), on screen by the earliest the pick opens. Off the
-        // glove, the camera eases on to follow the ball (`hitFraming`).
+        // forward, so a late call never brings it back in), on screen by the earliest the pick opens. That is on
+        // the host's clock whenever the call comes, so this one pull doesn't wait for the call (`catchPullTime`).
+        // Off the glove, the camera eases on to follow the ball (`hitFraming`).
         if targets != 0 {
             var shot = throwFraming(chance, targets: targets, bases: play.bases, route: play.route, at: play.time,
                                     chased: chased)
@@ -523,13 +539,12 @@ public enum SpoonBallFraming {
         }
         // In to the glove, then held there (the ball sits in it while the call comes): a catch with no throw to
         // pick stays on the catch, or, with runners on, eases out just far enough to take in the bases they
-        // are on (`basesFraming`) once it is known to be caught: at once on my own phone after my own catch, on
-        // the drawn play elsewhere.
+        // are on (`basesFraming`) once it is known to be caught (on my own phone at my own good tap) and the
+        // window has closed, `infieldHold` after the call is in (`catchPullTime`).
         let atGlove = chanceFraming(chance, hit: nil, route: play.route, at: min(play.time, chance.time))
         guard play.bases != 0, play.hit?.fielded == true || play.myCatch == true else { return atGlove }
-        let clock = play.myCatch == true ? max(play.time, play.playTime) : play.time
         let out = basesFraming(spot: chance.point, live: play.bases)
-        return mix(atGlove, out, ease((clock - chance.time - infieldHold) / pullSeconds))
+        return mix(atGlove, out, ease((play.pullTime - chance.time - infieldHold) / pullSeconds))
     }
 
     /// The fixed shot after a quick catch with `bases` occupied: the diamond for a ball fielded on the ground or
@@ -558,6 +573,25 @@ public enum SpoonBallFraming {
     /// bottom (SE y up to 262), so home, which comes in from below the screen as the camera eases out of the
     /// catch, is wholly on screen before the camera has quite arrived.
     static let tagUpTargetBox = Framer.Box(left: 0.2, right: 0.84, top: 0.5, bottom: 0.4)
+
+    /// The clock the camera eases away from a catch on, at play-clock `playTime`: the play clock until the ball
+    /// reaches the glove, then held there until the catch's window has closed and the call on it (`calledAt`:
+    /// my own good tap, or the host's call arriving, `BaseballClient.chanceCallAt`) is in, whichever is later, and
+    /// running on from there. So while a late call holds the drawn ball at the glove the camera holds on the
+    /// catch too, however late the call. The hold is capped (`lateCallWait` after the window closes: the host
+    /// calls a chance by `Baseball.fieldGrace` after its window, and the call takes a trip to arrive), so a lost
+    /// call never leaves the camera on the glove. It only runs forward, so the camera never goes back in.
+    static func catchPullTime(_ playTime: Double, chance: Baseball.FieldChance, route: [Baseball.ChaseMark],
+                              calledAt: Double?) -> Double {
+        guard playTime > chance.time else { return playTime }
+        let close = chance.time + Baseball.catchWindow(chance, route: route)
+        let held = min(max(close, calledAt ?? .infinity), close + lateCallWait)
+        return chance.time + max(0, playTime - held)
+    }
+
+    /// The longest the camera waits on a catch after its window has closed for the call to come in
+    /// (`catchPullTime`): the host's `Baseball.fieldGrace`, and a round trip.
+    public static let lateCallWait: Double = Baseball.fieldGrace + 0.3
 
     /// Smootherstep of `x` clamped to 0 ... 1: no jolt as an ease starts or ends.
     static func ease(_ x: Double) -> Double {
