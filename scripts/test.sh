@@ -7,13 +7,15 @@
 #   scripts/test.sh all                   everything (about 3,100 tests; over half an hour on 4 cores)
 #   scripts/test.sh --filter RacingTests  exactly what you filter, from any tier (one module, class or test)
 #
-# Extra arguments go to `swift test`, so `scripts/test.sh slow --filter Racing` narrows the slow tier.
+# Extra arguments go to `swift test`. With a tier, `--skip` narrows it; repeated `--filter`s are OR'd, so to run part
+# of a tier give the filter alone (`scripts/test.sh --filter RacingTests.RacingBotTests`).
 # Set SWIFT_TEST_SCRATCH to keep the build somewhere other than .build (CI keeps it between runs).
 #
 # Prints only errors, failures and the summary lines. Exits with `swift test`'s status, so a failing test or a
 # build error makes this script fail too.
 set -uo pipefail
-export PATH=/opt/swift/usr/bin:$PATH
+# Use the Swift already on PATH (CI's setup step puts one there); fall back to /opt/swift where it is installed.
+command -v swift >/dev/null 2>&1 || export PATH=/opt/swift/usr/bin:$PATH
 cd "$(dirname "$0")/../Packages/LocalGamesKit"
 
 # Games that are only in Labs (not in the 1.0 App Store build), and the modules only they use.
@@ -28,7 +30,7 @@ tier=pr
 case "${1:-}" in
   pr|slow|all) tier=$1; shift ;;
   -*) for arg in "$@"; do
-        case "$arg" in --filter|--skip) tier=custom ;; esac
+        case "$arg" in --filter|--filter=*|--skip|--skip=*) tier=custom ;; esac
       done ;;
 esac
 

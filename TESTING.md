@@ -31,7 +31,8 @@ tier `slow` or `all`.
 
 The tiers are set in `scripts/test.sh`. A new test class is in the PR tier unless its name or module puts it in
 the slow tier, so name a simulation class `…BotTests`, `…FuzzTests` or `…SoakTests`, and keep anything in the PR
-tier under a second or so.
+tier under a second or so. `GameCore`'s own bot tests are the exception: they are quick unit tests of the bot engine
+and stay in the PR tier whatever they are called.
 
 ## How agents work with CI
 
