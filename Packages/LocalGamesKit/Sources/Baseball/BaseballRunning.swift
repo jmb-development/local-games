@@ -436,9 +436,12 @@ extension Baseball {
         mutating func applyPlan(at t: Double) {
             resolved = true
             let caught = run.caught
+            // Runners who waited for the fly like everyone nobody touched (not a stealer, not the batter).
+            var waited = Set<Int>()
             for i in runners.indices where !runners[i].spot.out {
                 let start = runners[i].spot.start
                 let wasHolding = runners[i].spot.holding
+                if wasHolding { waited.insert(i) }
                 runners[i].spot.holding = false
                 if caught, start == 0 {
                     runners[i].spot.out = true
@@ -470,9 +473,10 @@ extension Baseball {
                 }
             }
             if caught { separate(at: t) } else { force(at: t) }
-            // A runner held short but moved up by the play (forced on by the runner behind) is safe as far as it
-            // takes them: they lost no time getting there that an untouched runner wouldn't have.
-            for i in runners.indices {
+            // A runner held short while they waited for the fly, then moved up by the play (forced on by the runner
+            // behind), is safe as far as it takes them: waiting, they lost no time an untouched runner wouldn't
+            // have. A stealer or the batter held up did lose it, and is raced.
+            for i in waited {
                 if let short = runners[i].spot.short, runners[i].spot.target > short {
                     runners[i].spot.short = runners[i].spot.target
                 }

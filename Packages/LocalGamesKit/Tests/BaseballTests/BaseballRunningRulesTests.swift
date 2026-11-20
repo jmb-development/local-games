@@ -211,6 +211,36 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertFalse(greedy.isSafe(on))
     }
 
+    /// A stealer from first held at the bag (Back) while a fly is up lost time an untouched runner didn't: when it
+    /// drops for a single and the batter forces them on to second, the race decides it, and a quick throw there
+    /// beats them. The stealer nobody touched is raced too, and makes it.
+    func testAStealerHeldUpOnAFlyIsRacedWhenForcedOn() {
+        func play(_ calls: [B.RunCall]) -> B.RunPlay {
+            var run = B.RunPlay(by: nil, bases: 0b001, outs: 0, hold: 2.0, plan: B.contactPlan(bases: 0b001, hold: true),
+                                planAt: nil)
+            run.steal = 1 << 1
+            run.jump = 0.4
+            run.setPlan(record(.single, hang: 2.0, runners: [1, 2, -1, -1]), caught: false)
+            run.planAt = 2.0
+            run.calls = calls
+            return run
+        }
+        let release = 2.0 + B.throwRelease
+        let clock = B.RunClock(release: release)
+        let near = Vec2(0, 50)
+        let held = play([call(1, 1 << 1, go: false, at: 0.3)])
+        let spot = B.runTrace(held, clock: clock, at: release).first { $0.start == 1 }!
+        XCTAssertEqual(spot.target, 2, "forced on by the batter")
+        XCTAssertFalse(held.isSafe(spot), "held up, they lost time")
+        XCTAssertTrue(B.racedTargets(held, clock: clock).contains(2))
+        XCTAssertEqual(B.race(held, clock: clock, from: near, to: 2, outs: 0).ends[1], 0, "the throw beats them")
+
+        let untouched = play([])
+        let on = B.runTrace(untouched, clock: clock, at: release).first { $0.start == 1 }!
+        XCTAssertEqual(on.target, 2)
+        XCTAssertEqual(B.race(untouched, clock: clock, from: near, to: 2, outs: 0).ends[1], 2, "already there")
+    }
+
     // MARK: 3. An early Go is no better than a good tag-up
 
     /// A Go the moment the fly goes up, a Go once the runner is back on the bag, and a Go just after the catch
