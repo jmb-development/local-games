@@ -44,6 +44,59 @@ public struct RejoinRecord: Codable, Hashable, Sendable {
     public var question: String { "Rejoin \(sessionName)?" }
 }
 
+/// The rejoin screen's search for the saved game (`RejoinView`): looking, joining (an invitation out, or a short
+/// wait before the next one) or not found. "Can't find …" shows only in `.notFound` and stays up until Try again
+/// or the game turns up, so it never flickers while an invitation is retried. After `maxFailures` failed
+/// invitations in a row it stops asking until Try again.
+struct RejoinSearch: Equatable {
+    enum Status: Equatable { case looking, joining, notFound }
+
+    /// Failed invitations in a row before giving up.
+    static let maxFailures = 3
+
+    private(set) var status: Status = .looking
+    private(set) var failures = 0
+
+    /// True once `maxFailures` invitations failed: no more until Try again.
+    var gaveUp: Bool { failures >= Self.maxFailures }
+    /// Whether the "Can't find …" card shows.
+    var showsNotFound: Bool { status == .notFound }
+
+    /// The game showed up nearby. Returns true when an invitation should go out now.
+    mutating func hostFound() -> Bool {
+        guard status == .looking || (status == .notFound && !gaveUp) else { return false }
+        status = .joining
+        return true
+    }
+
+    /// The invitation failed. Returns true when it should be retried after a moment (status stays `.joining`, so
+    /// nothing flickers); false once it gave up (status `.notFound`).
+    mutating func inviteFailed() -> Bool {
+        failures += 1
+        if gaveUp {
+            status = .notFound
+            return false
+        }
+        return true
+    }
+
+    /// The moment to retry came, but the game is no longer listed nearby: back to looking.
+    mutating func hostMissing() {
+        if status == .joining { status = .looking }
+    }
+
+    /// Looked for a while (`RejoinView.notFoundDelay`) without getting in.
+    mutating func searchedLong() {
+        if status == .looking { status = .notFound }
+    }
+
+    /// Try again: start over, with a fresh count of failures.
+    mutating func tryAgain() {
+        failures = 0
+        status = .looking
+    }
+}
+
 /// Where the rejoin record lives.
 @MainActor
 public protocol RejoinStore: AnyObject {

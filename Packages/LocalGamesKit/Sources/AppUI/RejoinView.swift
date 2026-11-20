@@ -42,16 +42,19 @@ struct RejoinCard: View {
     }
 }
 
-/// Finds the host of the rejoin record nearby (by its advertised `PlayerID`, `RejoinRecord.host(in:)`), asks to
+/// Finds the host of the rejoin record nearby (by its advertised rejoin token, `RejoinRecord.host(in:)`), asks to
 /// join it at once and hands over to `AppModel.join(..., rejoining:)`. The host puts this phone back into its
 /// match while the seat is still held, otherwise into the lobby for the next round (with a note saying so).
+/// A few failed invitations in a row, or a long search, show "Can't find …" with Try again (`RejoinSearch`).
 struct RejoinView: View {
     let model: AppModel
     @State private var record: RejoinRecord?
     @State private var browser: MultipeerTransport?
     @State private var invited: DiscoveredHost?
     @State private var handedOff = false
-    @State private var searchedLong = false
+    @State private var search = RejoinSearch()
+    /// Restarts the not-found countdown on Try again.
+    @State private var searchRound = 0
 
     /// How long to look before saying the game can't be found.
     static let notFoundDelay: Duration = .seconds(20)
@@ -70,10 +73,11 @@ struct RejoinView: View {
         .onDisappear(perform: stop)
         .onChange(of: browser?.discoveredHosts) { _, _ in tryJoin() }
         .onChange(of: browser?.joinState) { _, state in handle(state) }
-        .task {
+        .task(id: searchRound) {
             try? await Task.sleep(for: Self.notFoundDelay)
-            if !Task.isCancelled { searchedLong = true }
+            if !Task.isCancelled { search.searchedLong() }
         }
+        .animation(.smooth, value: search.showsNotFound)
     }
 
     private var name: String { record?.sessionName ?? "the game" }
@@ -82,7 +86,7 @@ struct RejoinView: View {
         VStack(spacing: AppTheme.Spacing.l) {
             RadarView()
             VStack(spacing: AppTheme.Spacing.xs) {
-                Text(invited == nil ? "Looking for \(name)\u{2026}" : "Joining \(name)\u{2026}")
+                Text(search.status == .joining ? "Joining \(name)\u{2026}" : "Looking for \(name)\u{2026}")
                     .textRole(.display)
                     .foregroundStyle(AppTheme.Ink.primary)
                     .multilineTextAlignment(.center)
@@ -92,15 +96,19 @@ struct RejoinView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if searchedLong, invited == nil {
+            if search.showsNotFound {
                 InfoCard(systemImage: "magnifyingglass", tint: AppTheme.Accent.duckEgg,
                          title: "Can't find \(name)",
                          message: "The game may have ended. You can join or host a new one from home.") {
-                    Button("Back to home", systemImage: "house.fill") {
-                        model.dismissRejoinOffer()
-                        model.path = []
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                        Button("Try again", systemImage: "arrow.clockwise", action: tryAgain)
+                            .buttonStyle(.capsulePrimary)
+                        Button("Back to home", systemImage: "house.fill") {
+                            model.dismissRejoinOffer()
+                            model.path = []
+                        }
+                        .buttonStyle(.capsuleSecondary)
                     }
-                    .buttonStyle(.capsuleSecondary)
                 }
                 .transition(.opacity)
             }
@@ -116,6 +124,7 @@ struct RejoinView: View {
         browser = transport
         handedOff = false
         invited = nil
+        search = RejoinSearch()
     }
 
     private func stop() {
@@ -127,10 +136,34 @@ struct RejoinView: View {
     /// Invites the record's host as soon as it shows up (one invitation at a time).
     private func tryJoin() {
         guard !handedOff, invited == nil, let browser, let record,
-              let host = record.host(in: browser.discoveredHosts) else { return }
+              let host = record.host(in: browser.discoveredHosts), search.hostFound() else { return }
+        invite(host)
+    }
+
+    private func invite(_ host: DiscoveredHost) {
+        guard let browser else { return }
         invited = host
         browser.invite(host)
         handle(browser.joinState)
+    }
+
+    /// The next invitation after a failed one, if the game is still listed nearby.
+    private func retry() {
+        guard !handedOff, invited == nil, search.status == .joining, let browser, let record else { return }
+        if let host = record.host(in: browser.discoveredHosts) {
+            invite(host)
+        } else {
+            search.hostMissing()
+        }
+    }
+
+    /// "Try again" on the Can't find card: a fresh search, with discovery restarted.
+    private func tryAgain() {
+        search.tryAgain()
+        searchRound += 1
+        invited = nil
+        browser?.restartDiscovery()
+        tryJoin()
     }
 
     private func handle(_ state: MultipeerTransport.JoinState?) {
@@ -141,11 +174,13 @@ struct RejoinView: View {
             handedOff = true
             model.join(transport: browser, host: peer, rejoining: record)
         case .failed:
-            // Try again a moment later: the host may still be getting its radio back.
             invited = nil
+            // Retry a moment later (the host may still be getting its radio back), a few times at most; then the
+            // Can't find card stays up with Try again.
+            guard search.inviteFailed() else { return }
             Task {
                 try? await Task.sleep(for: .seconds(1))
-                tryJoin()
+                retry()
             }
         case .idle, .inviting:
             break
