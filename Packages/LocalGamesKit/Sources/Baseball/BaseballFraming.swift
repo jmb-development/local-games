@@ -386,7 +386,8 @@ public enum SpoonBallFraming {
     /// The shot this phone wants now: on the pitcher's own phone the mound shot all through aiming and the pitch
     /// (no cut at the wind-up); everyone else the batting shot while it is aimed and the plate-side shot once it is
     /// thrown (`pitchShot`: from the wind-up on, and while a ball / strike / foul call is up, so it doesn't bounce
-    /// out and back before the next pitch is aimed); and the field once the ball is in play.
+    /// out and back before the next pitch is aimed); and the field once the ball is in play. At the toy scale a
+    /// steal's throw cuts every phone to the diamond (`showsStealThrow`).
     public static func shotKind(for client: BaseballClient, at now: Double) -> ShotKind {
         guard let view = client.view, !view.finished else { return .field }
         let close: ShotKind = view.pitcher == client.me ? .moundSide : .batting
@@ -397,9 +398,12 @@ public enum SpoonBallFraming {
         case .pitch:
             // My own hit leaves the spoon at once (before the host's play arrives).
             if client.myContact != nil, let at = client.mySwingAt, now - at >= contactHold { return .field }
+            if client.myContact == nil, showsStealThrow(view, pitchTime: client.pitchTime(at: now)) { return .infield }
             return thrown
         case .play:
-            guard view.hit != nil || view.chance != nil || view.foul != nil else { return thrown }
+            guard view.hit != nil || view.chance != nil || view.foul != nil else {
+                return showsStealThrow(view, pitchTime: client.pitchTime(at: now)) ? .infield : thrown
+            }
             let time = client.playTime(at: now)
             guard time >= contactHold else { return thrown }
             // A throw being picked, and the throw: the diamond (after the chase shot has shown a deep catch). Timed
@@ -424,6 +428,26 @@ public enum SpoonBallFraming {
             return .field
         }
     }
+
+    /// Whether a steal's throw is on, so the camera shows the diamond (`infield`) rather than the shot the pitch
+    /// was watched in: at the toy scale, from `stealCutDelay` after the pitch reaches the mitt on a pitch nobody
+    /// put in play, while the steal on this pitch (`PublicView.steal`) has a throw (`Baseball.stealThrow`), until
+    /// the next pitch is aimed. The low strike-zone camera stands in the catcher's place, with the catcher put away
+    /// and the ball not drawn past the plate (`hidesCatcher`, `drawsBall`), and the pitcher's long lens has second
+    /// base under the picture, so neither shows the catcher popping up, the throw, or the bag and the tag; the
+    /// diamond shows all of it, home and every bag, on every phone. The rig cuts there (`SpoonBallCamera.follow`),
+    /// as it cuts onto the play at contact. Today's shots show the catcher and the ball, and keep them.
+    public static func showsStealThrow(_ view: Baseball.PublicView, pitchTime: Double) -> Bool {
+        guard cutsAtContact, view.phase == .pitch || view.phase == .play, view.hit == nil, view.chance == nil,
+              view.foul == nil, let steal = view.steal, let pitch = view.pitch, steal.pitch == pitch.number,
+              let t = Baseball.stealThrow(steal, pitch: pitch) else { return false }
+        return pitchTime >= t.caught + stealCutDelay
+    }
+
+    /// Seconds after the pitch reaches the mitt that a steal's throw cuts to the diamond: past the latest a swing
+    /// can still be timed (`Baseball.timingWindow`, at most about 0.21 s late on Easy), just as the catcher pops up
+    /// (`Baseball.stealPopUp`), and before the quickest release (`stealThrowRelease` less its spread, 0.4 s).
+    public static let stealCutDelay = 0.25
 
     /// The shot a thrown pitch is watched in on this phone: from behind the mound on the pitcher's own, behind the
     /// plate on every other (the batter, the fielders and anyone watching).
@@ -1683,12 +1707,13 @@ public struct SpoonBallCamera: Sendable {
     /// Steps `dt` seconds toward `aim` (`SpoonBallFraming.aim`, which may move every frame as it follows the
     /// ball); `cut` jumps straight there, and so does a turn round (`turnsRound`), and at the toy scale the move
     /// out of a shot from behind the plate onto the moving camera once the ball is in play
-    /// (`SpoonBallFraming.cutsAtContact`). Every other move out of those shots (to the field shot after a third
-    /// out on a strikeout, or as the game ends) eases, as today.
+    /// (`SpoonBallFraming.cutsAtContact`), or onto the diamond for a steal's throw (`showsStealThrow`). Every
+    /// other move out of those shots (to the field shot after a third out on a strikeout, or as the game ends)
+    /// eases, as today.
     public mutating func follow(_ aim: SpoonBallFraming.CameraAim, dt: Double, cut: Bool = false) {
         let shot = aim.shot
-        let leavesPlate = SpoonBallFraming.cutsAtContact && aim.follows && behindPlate >= 0.999
-            && aim.kind.behindPlate == 0
+        let leavesPlate = SpoonBallFraming.cutsAtContact && (aim.follows || aim.kind == .infield)
+            && behindPlate >= 0.999 && aim.kind.behindPlate == 0
         if cut || leavesPlate || Self.turnsRound(from: self.shot, to: shot) {
             self = SpoonBallCamera(aim)
             return
