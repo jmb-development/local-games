@@ -415,9 +415,17 @@ extension Baseball {
         var plan = ThrowTimeline(from: chance.point, base: base, start: start, arrive: arrive)
         if hit.wide == true { plan.miss = wideThrowMiss(from: chance.point, to: base) }
         if hit.relaysToFirst {
-            let relay = arrive + relayPivot
-            plan.relayStart = relay
-            plan.relayArrive = relay + throwFlight(from: basePosition(2), to: 1)
+            if chance.flight != nil {
+                // Real flight: the double-play rule's relay (`relayArrival`, as `turnMargin`), held at second for
+                // the turn, so the ball reaches first just as the batter is out there.
+                let across = throwFlight(from: basePosition(2), to: 1)
+                plan.relayArrive = relayArrival(from: chance.point, thrown: start, realFlight: true)
+                plan.relayStart = max(arrive, plan.relayArrive! - across)
+            } else {
+                let relay = arrive + relayPivot
+                plan.relayStart = relay
+                plan.relayArrive = relay + throwFlight(from: basePosition(2), to: 1)
+            }
         }
         return plan
     }

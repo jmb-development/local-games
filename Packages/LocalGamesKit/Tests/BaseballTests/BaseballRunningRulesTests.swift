@@ -630,6 +630,59 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertGreaterThan(one, 50, "some don't")
     }
 
+    /// Real flight: a raced double play is drawn on the rule's timing. The relay is held at second for the turn and
+    /// reaches first exactly when the batter is drawn out there, which is when the race put them out; the play
+    /// is shown until then. The rules table's quick pivot is drawn as before.
+    func testTheDrawnRelayReachesFirstAsTheBatterIsOut() throws {
+        let fieldTime = 0.7, point = B.polar(30, -12)
+        XCTAssertTrue(B.turnsTwo(fieldTime: fieldTime, from: point, realFlight: true))
+        var run = B.RunPlay(by: nil, bases: 0b001, outs: 0, hold: nil, plan: B.contactPlan(bases: 0b001, hold: false),
+                            planAt: nil)
+        var hit = record(.doublePlay, runners: [0, 0, -1, -1], fieldTime: fieldTime)
+        hit.fieldX = point.x
+        hit.fieldY = point.y
+        run.setPlan(hit, caught: false)
+        run.planAt = fieldTime
+        run.calls = []
+        let thrown = 1.4
+        let clock = B.RunClock(release: fieldTime + B.throwRelease, thrown: thrown)
+        let chance = B.FieldChance(fielder: 4, x: point.x, y: point.y, time: fieldTime, window: 0.4, hang: 0, dive: false,
+                                   flight: B.BallLaunch(speed: 20, launch: -5, spray: -12))
+        let race = B.race(run, clock: clock, from: chance.point, to: 2, outs: 0, realFlight: true)
+        XCTAssertEqual(race.ends[0], 0)
+        XCTAssertTrue(race.relay)
+        hit.chance = chance
+        hit.throwTo = 2
+        hit.throwAt = thrown
+        hit.relay = true
+        let plan = try XCTUnwrap(B.throwTimeline(hit))
+        let relayArrive = try XCTUnwrap(plan.relayArrive)
+        // The relay reaches first as the race has the batter out (race clock: the pick stood still).
+        let release = fieldTime + B.throwRelease
+        let outOnRaceClock = try XCTUnwrap(race.outAt[0])
+        XCTAssertEqual(relayArrive - (thrown - release), outOnRaceClock, accuracy: 1e-9)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(plan.relayStart), plan.arrive + B.doublePlayTurn - 0.3,
+                                    "held at second for the turn")
+        let choice = B.ThrowChoice(targets: [1, 2], auto: 2, opens: fieldTime, window: B.throwWindow, thrower: PlayerID("p1"))
+        let ball = B.thrownBall(plan, chance: chance, choice: choice, at: relayArrive)
+        XCTAssertEqual((ball.position - B.basePosition(1)).length, 0, accuracy: 1e-6)
+        let before = B.thrownBall(plan, chance: chance, choice: choice, at: relayArrive - 0.05)
+        XCTAssertGreaterThan((before.position - B.basePosition(1)).length, 0.5, "still on its way")
+        let batter = { (t: Double) in B.settledRunners(run, hit: hit, at: t).first { $0.start == 0 }! }
+        XCTAssertFalse(batter(relayArrive - 0.02).out)
+        XCTAssertTrue(batter(relayArrive).out)
+        XCTAssertGreaterThanOrEqual(hit.duration, relayArrive + B.throwSettle - 1e-9)
+
+        // The rules table: the quick pivot, as ever.
+        var table = hit
+        table.chance = B.FieldChance(fielder: 4, x: point.x, y: point.y, time: fieldTime, window: 0.4, hang: 0,
+                                     dive: false)
+        let old = try XCTUnwrap(B.throwTimeline(table))
+        XCTAssertEqual(try XCTUnwrap(old.relayStart), old.arrive + B.relayPivot, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(old.relayArrive),
+                       old.arrive + B.relayPivot + B.throwFlight(from: B.basePosition(2), to: 1), accuracy: 1e-9)
+    }
+
     // MARK: An early-tapped catch is the catch
 
     /// Taps the catch `early` seconds before the ball reaches the glove (inside the window): the host takes it there

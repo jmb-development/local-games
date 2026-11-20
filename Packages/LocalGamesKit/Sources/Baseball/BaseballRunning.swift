@@ -1120,8 +1120,8 @@ extension Baseball {
             clock = RunClock(release: chance.time + throwRelease, thrown: thrown)
             let arrive = thrown + throwFlight(from: chance.point, to: base)
             for start in 0...3 where hit.runners.indices.contains(start) && hit.runners[start] == 0 {
-                outAt[start] = start == 0 && hit.relaysToFirst
-                    ? relayArrival(from: chance.point, thrown: thrown, realFlight: chance.flight != nil) : arrive
+                // The batter on a double play: out as the drawn relay reaches first (`throwTimeline`).
+                outAt[start] = start == 0 && hit.relaysToFirst ? throwTimeline(hit)?.relayArrive ?? arrive : arrive
             }
         }
         var spots = runTrace(run, clock: clock, at: clock.race(time))
