@@ -28,7 +28,9 @@ struct FootballControls: View, Equatable {
     /// My sprint stamina and whether I ran dry (nil: no sprinting on this host), drawn round the stick.
     let stamina: () -> (value: Double, winded: Bool)?
     let onPass: () -> Void
+    let onLob: () -> Void
     let onTackle: () -> Void
+    let onSlide: () -> Void
     let onSwitch: () -> Void
     let onShootBegan: () -> Void
     let onShootMoved: (CGSize) -> Void
@@ -85,8 +87,35 @@ struct FootballControls: View, Equatable {
                     removal: AnyTransition.opacity.animation(.easeOut(duration: 0.08)))
     }
 
+    /// The third button, up and to the left of the big one in the usual arc: Lob with the ball, Slide without.
+    @ViewBuilder
+    private var topButton: some View {
+        ZStack {
+            if hasBall {
+                ActionButton(title: "Lob", symbol: "arrow.up.forward", size: FootballButtonsLayout.smallSize,
+                             team: team, isEnabled: isEnabled && charge == nil, action: onLob)
+                    .transition(Self.swap)
+            } else {
+                ActionButton(title: "Slide", symbol: "figure.fall", size: FootballButtonsLayout.smallSize,
+                             team: team, isEnabled: isEnabled, isReady: tackleReady, wait: tackleWait,
+                             action: onSlide)
+                    .transition(Self.swap)
+            }
+        }
+    }
+
     @ViewBuilder
     private var buttons: some View {
+        ZStack(alignment: .bottomTrailing) {
+            pairButtons
+            topButton
+                .padding(.trailing, FootballButtonsLayout.topTrailing)
+                .padding(.bottom, FootballButtonsLayout.topBottom)
+        }
+    }
+
+    @ViewBuilder
+    private var pairButtons: some View {
         HStack(alignment: .bottom, spacing: FootballButtonsLayout.spacing) {
             // The small button is one view that changes in place (Pass with the ball, Switch without), so the two
             // are never on screen together.
@@ -108,7 +137,7 @@ struct FootballControls: View, Equatable {
                                 onBegan: onShootBegan, onMoved: onShootMoved, onEnded: onShootEnded)
                         .transition(Self.swap)
                 } else {
-                    ActionButton(title: diveReady ? "Dive" : "Tackle", symbol: diveReady ? "figure.fall" : "figure.soccer",
+                    ActionButton(title: diveReady ? "Dive" : "Tackle", symbol: diveReady ? "figure.fall" : "shoeprints.fill",
                                  size: FootballButtonsLayout.tackleSize, team: team, isEnabled: isEnabled,
                                  isReady: tackleReady, wait: tackleWait,
                                  action: onTackle)
@@ -447,18 +476,24 @@ struct AimPad: View {
 
     private var mouth: some View {
         GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height)
-            let r = side * 0.36   // the rim radius in points; aim 1 = the rim minus the ball
-            let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            let floorV = (Football.ballRadius - Football.goalCenterHeight) / (Football.goalRadius - Football.ballRadius)
-            let floorY = center.y - CGFloat(floorV) * r
-            let reticle = CGPoint(x: center.x + CGFloat(u) * r, y: center.y - CGFloat(v) * r)
+            // The fry basket's mouth as the shooter sees it: a wide, low rectangle. Aim u = ±1 at the posts, v = -1
+            // along the board and 1 under the bar (less the ball), so the reticle's spot is where the ball goes.
+            let wide = FootballPhysics.mouthHalfWidth + Football.ballRadius
+            let tall = Football.goalHeight
+            let scale = min(geo.size.width * 0.84 / (2 * wide), (geo.size.height - 14) * 0.86 / tall)
+            let w = CGFloat(2 * wide * scale), h = CGFloat(tall * scale)
+            let floorY = geo.size.height - 14
+            let mouthRect = CGRect(x: geo.size.width / 2 - w / 2, y: floorY - h, width: w, height: h)
+            let ru = CGFloat(FootballPhysics.mouthHalfWidth * scale)
+            let rv = CGFloat(FootballPhysics.mouthTop * scale) / 2
+            let centreY = floorY - CGFloat(Football.ballRadius * scale) - rv
+            let reticle = CGPoint(x: geo.size.width / 2 + CGFloat(u) * ru, y: centreY - CGFloat(v) * rv)
             let onTarget = FootballAimPad.isOnTarget(u: u, v: v)
             ZStack {
-                Circle()
+                Rectangle()
                     .fill(FootballColors.netShade)
                     .overlay {
-                        // The sieve's mesh.
+                        // The basket's wire mesh.
                         Canvas { ctx, size in
                             let step: CGFloat = 9
                             var mesh = Path()
@@ -474,18 +509,21 @@ struct AimPad: View {
                             }
                             ctx.stroke(mesh, with: .color(FootballColors.netWire.opacity(0.35)), lineWidth: 1)
                         }
-                        .clipShape(Circle())
                     }
-                    .frame(width: r * 2, height: r * 2)
-                    .position(center)
-                Circle()
-                    .strokeBorder(FootballColors.teams[1 - team], lineWidth: 10)
-                    .frame(width: r * 2 + 20, height: r * 2 + 20)
-                    .position(center)
+                    .frame(width: mouthRect.width, height: mouthRect.height)
+                    .position(x: mouthRect.midX, y: mouthRect.midY)
+                // The frame: two posts and the bar in the defending team's enamel.
+                Path { p in
+                    p.move(to: CGPoint(x: mouthRect.minX, y: floorY))
+                    p.addLine(to: CGPoint(x: mouthRect.minX, y: mouthRect.minY))
+                    p.addLine(to: CGPoint(x: mouthRect.maxX, y: mouthRect.minY))
+                    p.addLine(to: CGPoint(x: mouthRect.maxX, y: floorY))
+                }
+                .stroke(FootballColors.teams[1 - team], style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
                 Rectangle()
                     .fill(FootballLook.tileLight.color)
-                    .frame(width: side, height: max(0, geo.size.height - floorY))
-                    .position(x: center.x, y: floorY + max(0, geo.size.height - floorY) / 2)
+                    .frame(width: geo.size.width, height: max(0, geo.size.height - floorY))
+                    .position(x: geo.size.width / 2, y: floorY + max(0, geo.size.height - floorY) / 2)
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
                     ZStack {
                         Circle()
@@ -528,6 +566,12 @@ enum FootballButtonsLayout {
     static let smallSize: CGFloat = 78
     static let spacing: CGFloat = 14
     static let smallLift: CGFloat = 54
+    /// The third button (Lob or Slide): up and to the left of the big one, completing the arc round the thumb.
+    /// Its trailing edge sits `topTrailing` in from the big button's trailing edge, and its bottom `topBottom` up
+    /// from the big button's bottom.
+    /// On a 667 x 375 phone: x 525...603, y 143...221 (Pass is x 443...521, y 225...303; Shoot y 245...357).
+    static let topTrailing: CGFloat = 44
+    static let topBottom: CGFloat = max(shootSize, tackleSize) + 24
 
     /// A screen rectangle (points, from the top-left).
     struct Rect: Equatable {
@@ -538,14 +582,16 @@ enum FootballButtonsLayout {
         }
     }
 
-    /// The big and the small button's rectangles (the larger of Shoot and Tackle) on a `width` x `height` landscape
+    /// The big button's rectangle (the larger of Shoot and Tackle), then Pass or Switch's, then Lob or Slide's, on a `width` x `height` landscape
     /// screen with the given trailing and bottom safe-area insets.
     static func rects(width: Double, height: Double, trailingInset: Double, bottomInset: Double) -> [Rect] {
         let right = width - trailingInset - Double(trailing), bottomEdge = height - bottomInset - Double(bottom)
         let big = Double(max(shootSize, tackleSize)), small = Double(smallSize)
         let smallRight = right - big - Double(spacing), smallBottom = bottomEdge - Double(smallLift)
+        let topRight = right - Double(topTrailing), topBottomEdge = bottomEdge - Double(topBottom)
         return [Rect(minX: right - big, minY: bottomEdge - big, maxX: right, maxY: bottomEdge),
-                Rect(minX: smallRight - small, minY: smallBottom - small, maxX: smallRight, maxY: smallBottom)]
+                Rect(minX: smallRight - small, minY: smallBottom - small, maxX: smallRight, maxY: smallBottom),
+                Rect(minX: topRight - small, minY: topBottomEdge - small, maxX: topRight, maxY: topBottomEdge)]
     }
 }
 

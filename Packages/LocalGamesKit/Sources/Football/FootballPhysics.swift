@@ -83,10 +83,12 @@ public enum FootballPhysics {
     /// The heading for a tackle lunge from `from` aimed at `aim` (radians) when an opposing carrier at `carrier` is
     /// within `Football.tackleAssistRange` and `Football.tackleAssistAngle` of it: straight at them, leading them
     /// a little. `nil` otherwise (lunge where aimed).
-    public static func assistedLunge(from: Vec2, aim: Double, carrier: Vec2, carrierVelocity: Vec2) -> Double? {
+    public static func assistedLunge(from: Vec2, aim: Double, carrier: Vec2, carrierVelocity: Vec2,
+                                     slide: Bool = false) -> Double? {
         guard from.isFinite, carrier.isFinite, aim.isFinite,
-              carrier.distance(to: from) < Football.tackleAssistRange else { return nil }
-        let lead = carrier + (carrierVelocity.isFinite ? carrierVelocity : .zero) * (Football.lungeSeconds * 0.5)
+              carrier.distance(to: from) < Football.tackleAssistRange * (slide ? 1.3 : 1) else { return nil }
+        let time = slide ? Football.slideSeconds : Football.lungeSeconds
+        let lead = carrier + (carrierVelocity.isFinite ? carrierVelocity : .zero) * (time * 0.5)
         let to = lead - from
         guard to.length > 0.001,
               abs(AngleMath.shortestDifference(from: aim, to: to.angle)) < Football.tackleAssistAngle else { return nil }
@@ -104,18 +106,76 @@ public enum FootballPhysics {
         return b
     }
 
+    /// How far either side of the middle the ball's centre can pass between the posts (41).
+    public static var mouthHalfWidth: Double { Football.goalHalfWidth - Football.ballRadius }
+    /// The highest the ball's bottom can be and still pass under the bar (36).
+    public static var mouthTop: Double { Football.goalHeight - 2 * Football.ballRadius }
+
     /// True when a ball at side offset `y` and height `z` (its bottom) fits through a goal's mouth.
     public static func inMouth(y: Double, z: Double) -> Bool {
-        let dh = z + Football.ballRadius - Football.goalCenterHeight
-        let r = Football.goalRadius - Football.ballRadius
-        return y * y + dh * dh < r * r
+        abs(y) < mouthHalfWidth && z < mouthTop
     }
 
-    /// Half-width of the mouth for a ball rolling on the board (about 32).
-    public static var groundMouthHalfWidth: Double {
-        let dh = Football.ballRadius - Football.goalCenterHeight
-        let r = Football.goalRadius - Football.ballRadius
-        return (r * r - dh * dh).squareRoot()
+    /// Half-width of the mouth for a ball rolling on the board (the same as anywhere under the bar: the mouth is
+    /// a rectangle).
+    public static var groundMouthHalfWidth: Double { mouthHalfWidth }
+
+    // MARK: Passing
+
+    /// How fast a lunge runs: a slide tackle further and faster than a standing one.
+    public static func lungeSpeed(sliding: Bool) -> Double {
+        sliding ? Football.slideSpeed : Football.lungeSpeed
+    }
+
+    /// The speed to strike a ground pass at so it still rolls at `Football.passArriveSpeed` after `distance`
+    /// (rolling friction takes `rollFriction` off the speed per unit travelled), within the pass limits.
+    public static func passSpeed(distance: Double) -> Double {
+        guard distance.isFinite else { return Football.passMinSpeed }
+        let v = Football.passArriveSpeed + Football.rollFriction * max(0, distance)
+        return min(max(v, Football.passMinSpeed), Football.passMaxSpeed)
+    }
+
+    /// Seconds a lofted pass of `distance` spends in the air.
+    public static func lobFlightTime(distance: Double) -> Double {
+        guard distance.isFinite else { return Football.lobBaseTime }
+        return min(Football.lobBaseTime + max(0, distance) / Football.lobTimePerUnit, Football.lobMaxTime)
+    }
+
+    /// Ground speed and upward speed for a lofted pass that comes down `Football.lobLanding` of `distance` away
+    /// (air drag slows it a little on the way).
+    public static func lobVelocity(distance: Double) -> (Double, Double) {
+        let t = lobFlightTime(distance: distance)
+        let k = Football.airDrag
+        let carry = Football.lobLanding * max(0, distance.isFinite ? distance : 0)
+        let ground = carry * k / (1 - exp(-k * t))
+        return (min(ground, Football.passMaxSpeed), Football.gravity * t / 2)
+    }
+
+    /// Where a ball in flight from `position` (`z` up, moving `velocity`, `vz`) comes down on the board.
+    public static func landing(position: Vec2, z: Double, velocity: Vec2, vz: Double) -> (point: Vec2, time: Double) {
+        guard z > 0 || vz > 0, position.isFinite, velocity.isFinite, z.isFinite, vz.isFinite else { return (position, 0) }
+        let g = Football.gravity
+        let t = (vz + (vz * vz + 2 * g * max(0, z)).squareRoot()) / g
+        let k = Football.airDrag
+        return (clampedToBoard(position + velocity * ((1 - exp(-k * t)) / k), margin: Football.ballRadius), t)
+    }
+
+    /// True when one of `opponents` stands across a ground pass from `from` along `dir` for `distance` (close
+    /// enough to the line to take it, past the passer's feet and short of the target).
+    public static func laneBlocked(opponents: [Vec2], from: Vec2, dir: Vec2, distance: Double) -> Bool {
+        for o in opponents {
+            let rel = o - from
+            let along = rel.dot(dir)
+            guard along > Football.figureRadius, along < distance - Football.figureRadius else { continue }
+            if abs(dir.cross(rel)) < Football.laneBlockDistance { return true }
+        }
+        return false
+    }
+
+    /// `p` kept `margin` inside the rim.
+    public static func clampedToBoard(_ p: Vec2, margin: Double) -> Vec2 {
+        Vec2(min(max(p.x, -Football.halfLength + margin), Football.halfLength - margin),
+             min(max(p.y, -Football.halfWidth + margin), Football.halfWidth - margin))
     }
 
     public enum BallEvent: Equatable {

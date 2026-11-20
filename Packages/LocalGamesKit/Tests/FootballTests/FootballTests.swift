@@ -107,7 +107,7 @@ final class FootballTests: XCTestCase {
 
     func testGoalScoresCreditsTheKickerAndTheOtherTeamKicksOff() throws {
         var s = playing()
-        clearBoard(&s, ball: Vec2(200, 0), velocity: Vec2(400, 0))
+        clearBoard(&s, ball: Vec2(F.halfLength - 100, 0), velocity: Vec2(400, 0))
         s.ball.lastKicker = id(0)
         s.ball.lastKickTeam = 0
         var effects: [GameEffect] = []
@@ -129,7 +129,7 @@ final class FootballTests: XCTestCase {
 
     func testOwnGoalCountsForTheOtherTeamWithoutCredit() throws {
         var s = playing()
-        clearBoard(&s, ball: Vec2(-200, 0), velocity: Vec2(-400, 0))
+        clearBoard(&s, ball: Vec2(-F.halfLength + 100, 0), velocity: Vec2(-400, 0))
         s.ball.lastKicker = id(0)
         s.ball.lastKickTeam = 0
         for _ in 0..<30 where s.phase == .play { try tick(&s) }
@@ -142,7 +142,7 @@ final class FootballTests: XCTestCase {
     func testRimKeepsTheBallInPlay() throws {
         var s = playing()
         // Into the side rim, and into the end rim well wide of the mug's mouth.
-        for (ball, v) in [(Vec2(0, 100), Vec2(0, 500)), (Vec2(220, 60), Vec2(600, 0)), (Vec2(-220, -60), Vec2(-600, 0))] {
+        for (ball, v) in [(Vec2(0, 100), Vec2(0, 500)), (Vec2(F.halfLength - 80, 70), Vec2(600, 0)), (Vec2(-F.halfLength + 80, -70), Vec2(-600, 0))] {
             clearBoard(&s, ball: ball, velocity: v)
             var bounced = false
             for _ in 0..<20 where !bounced {
@@ -157,22 +157,22 @@ final class FootballTests: XCTestCase {
         }
     }
 
-    func testBallOverTheMugBouncesOff() throws {
+    func testBallOverTheBarBouncesOff() throws {
         var s = playing()
-        clearBoard(&s, ball: Vec2(240, 0), velocity: Vec2(500, 0), z: 120, vz: 0)
+        clearBoard(&s, ball: Vec2(F.halfLength - 60, 0), velocity: Vec2(500, 0), z: 120, vz: 0)
         s.ball.z = 115
         for _ in 0..<5 { try tick(&s) }
         XCTAssertEqual(s.scores, [0, 0])
         XCTAssertLessThan(s.ball.velocity.x, 0)
     }
 
-    func testMouthShape() {
+    func testMouthIsWideAndLow() {
         XCTAssertTrue(FootballPhysics.inMouth(y: 0, z: 0))
-        XCTAssertTrue(FootballPhysics.inMouth(y: 30, z: 0))
-        XCTAssertFalse(FootballPhysics.inMouth(y: 40, z: 0))
-        XCTAssertTrue(FootballPhysics.inMouth(y: 45, z: F.goalCenterHeight - F.ballRadius))
-        XCTAssertFalse(FootballPhysics.inMouth(y: 0, z: 110))
-        XCTAssertEqual(FootballPhysics.groundMouthHalfWidth, 32, accuracy: 1)
+        XCTAssertTrue(FootballPhysics.inMouth(y: 38, z: 0), "wider along the board than the old sieve (32)")
+        XCTAssertFalse(FootballPhysics.inMouth(y: 45, z: 0), "off the post")
+        XCTAssertTrue(FootballPhysics.inMouth(y: 0, z: 30))
+        XCTAssertFalse(FootballPhysics.inMouth(y: 0, z: 40), "over the bar, which is far lower than the sieve's top")
+        XCTAssertLessThan(F.goalHeight, 2 * F.goalHalfWidth, "wider than it is tall")
     }
 
     // MARK: Possession, passing and tackling

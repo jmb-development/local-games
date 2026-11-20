@@ -5,14 +5,15 @@ import RealtimeKit
 /// Table Kickabout: 2v2 tabletop football for 1 to 4 phones, played in landscape.
 ///
 /// Four little peg figurines (two in mint, two in mustard) play on a chopping board with a wooden rim, kicking a
-/// cherry tomato into the other team's goal (a kitchen sieve lying on its side at each end). Every figurine is always on the
+/// cherry tomato into the other team's goal (a wire fry basket lying on its side at each end: wide and low). Every figurine is always on the
 /// board: a player controls one of their team's two, and the computer runs any figurine nobody controls (so 1v1
 /// is really 2v2 with helpers, and a player who leaves is replaced at once).
 ///
-/// Controls: a floating stick moves; with the ball, Pass (to your teammate unless you steer well away from them) and Shoot
-/// (hold: a shared slow-motion moment, drag to aim at a spot in the goal's mouth, the hold length sets power,
-/// release to shoot); without it, Tackle (a short lunge that bends toward a nearby carrier; a whiff leaves you
-/// dizzy for a moment) and Switch (take over your computer-run teammate).
+/// Controls: a floating stick moves; with the ball, Pass (firm, along the ground) and Lob (through the air), both to
+/// your teammate unless you steer well away from them, and Shoot (hold: a shared slow-motion moment, drag to aim at
+/// a spot in the goal's mouth, the hold length sets power, release to shoot); without it, Tackle (a short standing
+/// poke that bends toward a nearby carrier; a whiff leaves you off balance for a moment), Slide (a longer slide
+/// tackle that leaves you on the floor if it misses) and Switch (take over your computer-run teammate).
 ///
 /// Host-authoritative and deterministic: the host steps at 30 Hz, and each step simulates `dt * timeScale`
 /// seconds (the slow-motion moment lowers `timeScale` for everyone). Phones send a latest-state input on change
@@ -46,14 +47,16 @@ public enum Football: GameDefinition {
 
     // MARK: Court (world units; x along the board, y across it, +y toward the camera's sideline)
 
-    /// Half the board's length: the goal lines are at x = ±halfLength.
-    public static let halfLength: Double = 300
+    /// Half the board's length: the goal lines are at x = ±halfLength. (600 x 340 until Nov 2026, which packed
+    /// four figurines so close that scoring and stealing were too easy and everything happened at once.)
+    public static let halfLength: Double = 420
     /// Half the board's width: the side walls are at y = ±halfWidth.
-    public static let halfWidth: Double = 170
-    /// Radius of a goal's mouth (the goal is the round rim of a sieve lying on its side).
-    public static let goalRadius: Double = 58
-    /// Height of the mouth's centre above the board (the sieve rests on the counter, a little below the board).
-    public static let goalCenterHeight: Double = 46
+    public static let halfWidth: Double = 235
+    /// Half the width of a goal's mouth, post to post (the goal is a wire fry basket lying on its side: a wide,
+    /// low rectangle, not the tall round sieve it used to be).
+    public static let goalHalfWidth: Double = 50
+    /// Height of the mouth: the board up to the underside of the crossbar.
+    public static let goalHeight: Double = 54
 
     // MARK: Figurines
 
@@ -68,17 +71,26 @@ public enum Football: GameDefinition {
     public static let turnRate: Double = 11
     public static let maxSpeed: Double = 600
 
-    /// Tackle lunge speed and length (simulated seconds).
-    public static let lungeSpeed: Double = 380
-    public static let lungeSeconds: Double = 0.2
-    /// A lunge wins the ball when the carrier's centre comes this close (generous: touching bases plus a bit).
-    public static let tackleReach: Double = 2 * figureRadius + 16
+    /// Standing tackle (Tackle): a short step-in and poke. Speed and length (simulated seconds).
+    public static let lungeSpeed: Double = 330
+    public static let lungeSeconds: Double = 0.16
+    /// A standing tackle wins the ball when the carrier's centre comes this close (touching bases plus a bit).
+    public static let tackleReach: Double = 2 * figureRadius + 14
+    /// Slide tackle (Slide): a long slide along the ground that reaches further, but a miss leaves you on the
+    /// floor for `slideMissSeconds` and a won slide still takes `slideGetUpSeconds` to get back up.
+    public static let slideSpeed: Double = 430
+    public static let slideSeconds: Double = 0.34
+    public static let slideReach: Double = 2 * figureRadius + 20
+    public static let slideMissSeconds: Double = 1.0
+    public static let slideGetUpSeconds: Double = 0.35
+    /// A carrier taken out by a slide stumbles this long (a standing tackle: `tackledStunSeconds`).
+    public static let slidTackledStunSeconds: Double = 0.55
     /// A player's lunge bends toward an opposing carrier within this distance...
     public static let tackleAssistRange: Double = 120
     /// ...and within this angle (radians, about 45 degrees) of the way the stick (or facing) points.
     public static let tackleAssistAngle: Double = 0.8
-    /// Dizzy time after a whiffed tackle, and the stumble of a figurine that was tackled.
-    public static let whiffStunSeconds: Double = 0.65
+    /// Off balance after a whiffed standing tackle, and the stumble of a figurine that was tackled.
+    public static let whiffStunSeconds: Double = 0.45
     public static let tackledStunSeconds: Double = 0.35
     /// Gap between tackles.
     public static let tackleCooldownSeconds: Double = 0.45
@@ -116,6 +128,16 @@ public enum Football: GameDefinition {
     public static let grabHeight: Double = 24
     /// A shot faster than this bounces off a figurine instead of being trapped (a block).
     public static let blockSpeed: Double = 300
+    /// The figurine a pass is meant for takes it from this much further out than `grabDistance`, and up to
+    /// `receiveHeight` (chest high: a lofted pass can be taken out of the air).
+    public static let receiveExtra: Double = 12
+    public static let receiveHeight: Double = 34
+    /// Anyone else can only cut out a pass moving faster than `fastPassSpeed` when it comes within
+    /// `cutOutDistance` of their centre (they have to be right in its path, not just near it).
+    public static let fastPassSpeed: Double = 300
+    public static let cutOutDistance: Double = figureRadius + ballRadius
+    /// An opponent this close (centre to line) to a ground pass's line is in the way (the computer lobs instead).
+    public static let laneBlockDistance: Double = grabDistance + 8
 
     // MARK: Passing and shooting
 
@@ -124,12 +146,21 @@ public enum Football: GameDefinition {
     public static let passCone: Double = 1.75
     /// A stick shorter than this counts as "at rest" for passing.
     public static let passAimStick: Double = 0.3
-    /// Without a teammate in the cone the pass goes this far straight ahead.
-    public static let blindPassDistance: Double = 170
-    /// A pass whose line runs this close (centre to line) to an opponent is chipped over them.
-    public static let laneBlockDistance: Double = grabDistance + 8
-    /// A chipped pass leaves the board at least this fast upward (it clears `grabHeight` by a good margin).
-    public static let chipLift: Double = 330
+    /// Without a teammate in the cone the pass goes this far straight ahead, into space.
+    public static let blindPassDistance: Double = 230
+    /// Pass (always along the ground): struck so it still rolls at `passArriveSpeed` when it reaches the
+    /// teammate (rolling friction takes `rollFriction` units/s off per unit travelled), within these limits.
+    /// The old pass reached the teammate at about 140 and was cut out by anyone near its line.
+    public static let passArriveSpeed: Double = 240
+    public static let passMinSpeed: Double = 330
+    public static let passMaxSpeed: Double = 820
+    /// Lob (always in the air): flight time for a lofted pass of `d` is `lobBaseTime + d / lobTimePerUnit`
+    /// (up to `lobMaxTime`); it drops a little short of the teammate (`lobLanding` of the way) so it lands in
+    /// their stride. Its top is well over a figurine's head.
+    public static let lobBaseTime: Double = 0.5
+    public static let lobTimePerUnit: Double = 900
+    public static let lobMaxTime: Double = 1.15
+    public static let lobLanding: Double = 0.94
     /// Shot speed is `shotBaseSpeed + shotPowerSpeed * power`.
     public static let shotBaseSpeed: Double = 330
     public static let shotPowerSpeed: Double = 430
@@ -203,6 +234,9 @@ public enum Football: GameDefinition {
         public var winded = false
         /// The current lunge is a dive at a shot (drawn lower and longer).
         public var diving = false
+        /// The current lunge is a slide tackle, and the figurine stays down on the board after it (while `stun`
+        /// runs) until it gets back up.
+        public var sliding = false
 
         public init(position: Vec2, facing: Double) {
             self.position = position
@@ -228,6 +262,8 @@ public enum Football: GameDefinition {
         public var lastKickTeam: Int?
         /// True for a struck shot until it slows down or is touched (fast shots bounce off figurines).
         public var isShot = false
+        /// The figurine a pass is meant for (it takes it from further out), until someone touches it.
+        public var passTarget: Int?
         /// A 0…1 roll drawn when a shot is struck: whether each computer figurine reads it (see `FootballBrain.dive`),
         /// decided once per shot rather than on every think.
         public var shotRoll: Double = 0
@@ -266,23 +302,30 @@ public enum Football: GameDefinition {
         public var swap: Int
         /// Shoot presses so far.
         public var shots: Int
+        /// Lob and Slide presses (nil from phones before those buttons: read as 0).
+        public var lob: Int?
+        public var slide: Int?
         /// True while the latest Shoot press is still held (the aim pad is open).
         public var held: Bool?
         /// The aim (see `Aim`) while held, and on the input that lets go.
         public var u: Double?
         public var v: Double?
 
-        enum CodingKeys: String, CodingKey { case pass = "p", tackle = "t", swap = "w", shots = "k", held = "h", u, v }
+        enum CodingKeys: String, CodingKey {
+            case pass = "p", tackle = "t", swap = "w", shots = "k", held = "h", u, v, lob = "l", slide = "s"
+        }
 
         public init(pass: Int = 0, tackle: Int = 0, swap: Int = 0, shots: Int = 0, held: Bool? = nil,
-                    u: Double? = nil, v: Double? = nil) {
+                    u: Double? = nil, v: Double? = nil, lob: Int? = nil, slide: Int? = nil) {
             self.pass = pass; self.tackle = tackle; self.swap = swap; self.shots = shots; self.held = held
-            self.u = u; self.v = v
+            self.u = u; self.v = v; self.lob = lob; self.slide = slide
         }
 
         public var isHeld: Bool { held == true }
+        public var lobs: Int { lob ?? 0 }
+        public var slides: Int { slide ?? 0 }
         /// Sum of the counts (echoed in `PrivateView.presses`).
-        public var total: Int { pass + tackle + swap + shots }
+        public var total: Int { pass + tackle + swap + shots + lobs + slides }
     }
 
     /// A shot being charged (Shoot held).
@@ -346,10 +389,14 @@ public enum Football: GameDefinition {
         /// every send (0 = unnumbered). Sent on change and on a heartbeat. `buttons` carries the press counts
         /// (phones from this build on; left out by computer players and older phones, which send the actions below).
         case input(x: Double, y: Double, seq: Int, buttons: Buttons? = nil)
-        /// With the ball: pass to the teammate you face (or straight ahead).
+        /// With the ball: pass along the ground to the teammate you face (or straight ahead into space).
         case pass
-        /// Without the ball: lunge to win it.
+        /// With the ball: a lofted pass through the air to the teammate you face (or ahead into space).
+        case lob
+        /// Without the ball: a standing tackle (step in and poke it away).
         case tackle
+        /// Without the ball: a slide tackle (further, but you end up on the floor).
+        case slide
         /// Without the ball: take over your computer-run teammate.
         case switchPlayer
         /// With the ball: start charging a shot (slow motion when available).
@@ -363,7 +410,7 @@ public enum Football: GameDefinition {
     // MARK: Views
 
     /// One figurine. Flags: 1 dizzy/stumbling, 2 lunging, 4 charging a shot, 8 diving (with 2, or with 1 while down
-    /// after a missed dive), 16 sprinting.
+    /// after a missed dive), 16 sprinting, 32 sliding (with 2 mid-slide, with 1 still down after it).
     public struct FigureView: Codable, Sendable, Equatable {
         public var x: Double
         public var y: Double
@@ -389,6 +436,7 @@ public enum Football: GameDefinition {
         public var isAiming: Bool { (flags ?? 0) & 4 != 0 }
         public var isDiving: Bool { (flags ?? 0) & 8 != 0 }
         public var isSprinting: Bool { (flags ?? 0) & 16 != 0 }
+        public var isSliding: Bool { (flags ?? 0) & 32 != 0 }
         public var isBusy: Bool { isStunned || isLunging }
     }
 
@@ -402,13 +450,17 @@ public enum Football: GameDefinition {
         public var owner: Int?
         /// True while it is a struck shot (it can be blocked or dived at); nil otherwise.
         public var shot: Bool?
+        /// The figurine a pass in flight is meant for.
+        public var target: Int?
 
-        enum CodingKeys: String, CodingKey { case x, y, z, vx = "u", vy = "v", vz = "w", owner = "o", shot = "k" }
+        enum CodingKeys: String, CodingKey {
+            case x, y, z, vx = "u", vy = "v", vz = "w", owner = "o", shot = "k", target = "pt"
+        }
 
         public init(x: Double, y: Double, z: Double = 0, vx: Double = 0, vy: Double = 0, vz: Double = 0,
-                    owner: Int? = nil, shot: Bool? = nil) {
+                    owner: Int? = nil, shot: Bool? = nil, target: Int? = nil) {
             self.x = x; self.y = y; self.z = z; self.vx = vx; self.vy = vy; self.vz = vz; self.owner = owner
-            self.shot = shot
+            self.shot = shot; self.target = target
         }
 
         public var isShot: Bool { shot == true }
@@ -498,21 +550,21 @@ public enum Football: GameDefinition {
         title: "Table Kickabout",
         tagline: "2v2 tabletop football: knock the cherry tomato into the other team's goal.",
         rules: """
-        Little peg figurines play two against two on a tiled board on the kitchen counter. Kick the cherry tomato into the other team's goal, a sieve lying on its side at the far end. First to 5 goals wins, or whoever leads after 3 minutes. Level at the end? The next goal wins.
+        Little peg figurines play two against two on a tiled board on the kitchen counter. Kick the cherry tomato into the other team's goal, a wire fry basket lying on its side at the far end. First to 5 goals wins, or whoever leads after 3 minutes. Level at the end? The next goal wins.
 
         Turn your device sideways. Drag anywhere on the left half to run.
 
         Push the stick right out to its edge to sprint. Sprinting tires your figurine: the ring round the stick shows how much puff is left, and it refills when you ease off.
 
-        With the ball: Pass sends it to your teammate (steer well away from them to pass into space instead). If an opponent stands in the way, the pass is chipped over them. Hold Shoot to slow time for everyone, drag to aim at a spot in the goal, and let go to shoot. The longer you hold, the harder the shot. Face the goal for an accurate shot. The slow motion needs a few seconds to recharge.
+        With the ball: Pass rolls it firmly along the ground to your teammate, and Lob lifts it through the air over anyone in the way. Steer well away from your teammate to pass into space instead. Hold Shoot to slow time for everyone, drag to aim at a spot in the goal, and let go to shoot. The longer you hold, the harder the shot. Face the goal for an accurate shot. The slow motion needs a few seconds to recharge.
 
-        Without the ball: Tackle lunges at a nearby opponent with the ball to win it. Miss, and you are dizzy for a moment; the Tackle button shows when it is ready again. When a shot flies at you, Tackle dives to save it. Switch takes over your teammate when the computer is running them.
+        Without the ball: Tackle steps in to poke the ball off a nearby opponent. Slide reaches further, but miss and you are on the floor for a moment. The buttons show when they are ready again. When a shot flies at you, Tackle dives to save it. Switch takes over your teammate when the computer is running them.
 
         Everyone always has a teammate: the computer runs any figurine nobody controls. The rim keeps the tomato in play.
         """,
         quickStart: [
             QuickStep(symbol: "soccerball", text: "Kick the tomato into the other team's goal"),
-            QuickStep(symbol: "hand.draw.fill", text: "Drag on the left to run, tap Pass or hold Shoot"),
+            QuickStep(symbol: "hand.draw.fill", text: "Drag on the left to run, tap Pass or Lob, hold Shoot"),
             QuickStep(symbol: "trophy.fill", text: "Score 5 goals, or lead when the clock runs out"),
         ],
         symbol: "soccerball",
@@ -603,6 +655,7 @@ public enum Football: GameDefinition {
             if state.aim?.figure == f { flags |= 4 }
             if fig.diving { flags |= 8 }   // with 2 mid-dive, with 1 down after a dive that missed
             if isSprinting(state, figure: f) { flags |= 16 }
+            if fig.sliding { flags |= 32 }   // with 2 mid-slide, with 1 still down after it
             return FigureView(x: round1(fig.position.x), y: round1(fig.position.y), vx: round1(fig.velocity.x),
                               vy: round1(fig.velocity.y), facing: round2(AngleMath.wrap(fig.facing)),
                               flags: flags == 0 ? nil : flags,
@@ -611,7 +664,7 @@ public enum Football: GameDefinition {
         let b = state.ball
         let ball = BallView(x: round1(b.position.x), y: round1(b.position.y), z: round1(b.z),
                             vx: round1(b.velocity.x), vy: round1(b.velocity.y), vz: round1(b.vz), owner: b.owner,
-                            shot: b.isShot ? true : nil)
+                            shot: b.isShot ? true : nil, target: b.owner == nil ? b.passTarget : nil)
         let countdown: Double
         switch state.phase {
         case .countdown, .goal, .fullTime: countdown = round2(Double(max(0, state.phaseSteps)) * dt)
@@ -653,8 +706,11 @@ public enum Football: GameDefinition {
             let fig = state.figures[f]
             stamina = round2(fig.stamina)
             winded = fig.winded ? true : nil
-            // While lunging: the rest of the lunge plus what follows it (dizzy after a whiff, a short cooldown after a win).
-            let after = fig.lungeWon ? tackleCooldownSeconds : max(whiffStunSeconds, tackleCooldownSeconds)
+            // While lunging: the rest of the lunge plus what follows it (off balance or on the floor after a miss,
+            // getting up after a won slide, a short cooldown after a won standing tackle).
+            let miss = fig.sliding ? slideMissSeconds : whiffStunSeconds
+            let won = fig.sliding ? max(slideGetUpSeconds, tackleCooldownSeconds) : tackleCooldownSeconds
+            let after = fig.lungeWon ? won : max(miss, tackleCooldownSeconds)
             let wait = fig.lunge > 0 ? fig.lunge + after : max(fig.stun, fig.tackleCooldown)
             if wait > 0.001 { tackleIn = round2(wait) }
         }

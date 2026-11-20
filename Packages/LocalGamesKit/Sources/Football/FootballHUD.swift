@@ -102,7 +102,7 @@ struct FootballHUD: View, Equatable {
         .allowsHitTesting(false)
     }
 
-    /// "Dizzy", just above the Tackle button it explains (Tackle is dimmed with its ready ring running while I am
+    /// "Dizzy" (now over the Slide button, the top of the arc; the old sums below are from before it), just above the Tackle button it explains (Tackle is dimmed with its ready ring running while I am
     /// dizzy), not under the scoreboard where it read as part of the score. Centred over the 108 pt button in a
     /// 140 pt slot: trailing 20 + 54 - 70 = 4 pt, bottom 18 + 108 + 10 = 136 pt (clear of the ready ring, which
     /// reaches 4 pt past the button). The pill is about 100 pt wide, so it spans W - 124 ... W - 24 and stays 17 pt
@@ -121,8 +121,10 @@ struct FootballHUD: View, Equatable {
                 .padding(.vertical, 6)
                 .hudSolid()
                 .frame(width: 140)
-                .padding(.trailing, FootballButtonsLayout.trailing + FootballButtonsLayout.tackleSize / 2 - 70)
-                .padding(.bottom, FootballButtonsLayout.bottom + FootballButtonsLayout.tackleSize + 10)
+                .padding(.trailing, FootballButtonsLayout.trailing + FootballButtonsLayout.topTrailing
+                         + FootballButtonsLayout.smallSize / 2 - 70)
+                .padding(.bottom, FootballButtonsLayout.bottom + FootballButtonsLayout.topBottom
+                         + FootballButtonsLayout.smallSize + 10)
                 .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottom)))
         }
     }
