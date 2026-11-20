@@ -841,6 +841,11 @@ private struct CallSlot: View {
             return Item(title: "Catch! Tap when the rings meet", symbol: "hand.raised.fill", fill: nil, isCall: false,
                         big: false)
         }
+        // Two on my side and I catch this half: my job while there is nothing else to say ("You catch"). The
+        // pitcher's phone has the pitching controls to say theirs (a label here would come and go every pitch).
+        if view.phase == .aim || view.phase == .pitch, let role = view.defenseRole(of: me), role == .field {
+            return Item(title: role.label, symbol: role.symbol, fill: nil, isCall: false, big: false)
+        }
         return nil
     }
 
@@ -961,7 +966,8 @@ private struct SpoonBallMomentsOverlay: View {
                 ZStack {
                     if let shown {
                         let text = SpoonBallMoments.text(for: shown.card, me: me, myTeam: view.team(of: me),
-                                                         name: name(of:))
+                                                         role: view.defenseRole(of: me),
+                                                         previousRole: client.defenseJobs.previous, name: name(of:))
                         placed(card(shown, text: text), kind: shown.card.kind)
                             .opacity(shown.opacity)
                             .offset(y: reduceMotion ? 0 : shown.rise)
@@ -1212,7 +1218,9 @@ private struct HomeRunCard: View {
 }
 
 /// Between half-innings, for a six year old: the half in big numbers ("Top 2"), the score as two tiles in the
-/// teams' colours (mark, name, runs), who bats now with their first batter, and whether my team bats or fields.
+/// teams' colours (mark, name, runs), who bats now with their first batter, and whether my team bats or fields;
+/// with two on my fielding side, my job instead ("Swap! Now you pitch", or "Now you pitch" when my job didn't
+/// change hands) on a butter capsule, so it stands out (the job comes with the words, `CardText.job`).
 private struct InningCard: View {
     let text: SpoonBallMoments.CardText
     let player: PlayerInfo?
@@ -1245,8 +1253,19 @@ private struct InningCard: View {
             }
             .foregroundStyle(AppTheme.Ink.primary)
             if let note = text.note {
-                Text(note)
-                    .textRole(.secondary)
+                if let job = text.job {
+                    let fill = DesignTokens.Accent.butter.light
+                    Label(note, systemImage: job.symbol)
+                        .font(.headline.weight(.bold))
+                        .fontDesign(.rounded)
+                        .foregroundStyle(DesignTokens.label(on: fill).color)
+                        .padding(.horizontal, AppTheme.Spacing.s)
+                        .padding(.vertical, AppTheme.Spacing.xxs)
+                        .background(fill.color, in: Capsule())
+                } else {
+                    Text(note)
+                        .textRole(.secondary)
+                }
             }
         }
         .lineLimit(1)

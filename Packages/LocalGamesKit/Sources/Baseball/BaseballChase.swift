@@ -351,15 +351,11 @@ extension Baseball {
 
     /// The player who runs the fielder for the half: in two-a-side the one who isn't pitching, unless that's a
     /// computer and the pitcher isn't (a child never just watches a computer field for them); on a side of one,
-    /// the pitcher. Nil when steering is off in this build or nobody is left on the side.
+    /// the pitcher (`fielder(side:pitcher:bots:)`, the rule `whoDefends` uses too). Nil when steering is off in
+    /// this build or nobody is left on the side.
     static func chooseFieldBy(_ state: State) -> PlayerID? {
         guard state.chaseOn, state.teams.indices.contains(1 - state.half) else { return nil }
-        let team = present(state.teams[1 - state.half], state)
-        guard !team.isEmpty else { return nil }
-        let pitcher = state.pitcher.flatMap { team.contains($0) ? $0 : nil }
-        guard let other = team.first(where: { $0 != pitcher }) else { return pitcher }
-        if let pitcher, state.bots.contains(other), !state.bots.contains(pitcher) { return pitcher }
-        return other
+        return fielder(side: present(state.teams[1 - state.half], state), pitcher: state.pitcher, bots: state.bots)
     }
 
     /// A steering mark must come from the player running this chance's fielder, for the live chance, at a moment
