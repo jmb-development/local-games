@@ -336,10 +336,12 @@ public enum SpoonBallFigure {
 
     // MARK: The batter
 
-    /// Where along the spoon the batter's hands are (from the spoon's pivot): the lead hand just ahead of it, the
-    /// rear hand just behind, both on the handle ahead of the knob.
-    public static let leadGrip: Float = 0.32
-    public static let rearGrip: Float = -0.16
+    /// Where along the spoon the batter's hands are (from the spoon's pivot; toward the knob is negative). The
+    /// batter bats right-handed (on the third-base side), so the lead hand, the left, is the bottom one, just
+    /// behind the pivot toward the knob, and the rear hand, the right, is above it toward the bowl: both on the
+    /// handle, ahead of the knob.
+    public static let leadGrip: Float = -0.19
+    public static let rearGrip: Float = 0.27
 
     /// The batter's body frame (the figure's "body": its feet at `pose.feet`, turned `batterTurn` and leaned by
     /// the swing's lean): a point in the world, in that frame.
@@ -393,8 +395,26 @@ public enum SpoonBallFigure {
             }
             step += 1
         }
+        // Still short (the right hand, the upper one, out to a high far ring): the chest turns on round toward
+        // the plate, bringing the right shoulder in after it.
+        let bent = best
+        step = 1
+        while bestGap >= gripTolerance, step <= twistSteps {
+            var d = bent
+            d.twist = bent.twist + maxReachTwist * Float(step) / Float(twistSteps)
+            d.look = min(max(1.1 - d.twist, -0.3), 1.3)
+            let gap = gripGap(d)
+            if gap < bestGap {
+                best = d
+                bestGap = gap
+            }
+            step += 1
+        }
         return best
     }
+    /// How far, and how finely, the chest turns on to reach the spoon when bending is not enough.
+    static let twistSteps = 6
+    public static let maxReachTwist: Float = 0.6
 
     /// How finely, and how far, the batter bends to reach the hands' spot.
     static let bendSteps = 12

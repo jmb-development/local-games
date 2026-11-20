@@ -208,9 +208,11 @@ final class BaseballFigureTests: XCTestCase {
                     let drive = Fig.batting(pose)
                     let what = "\(aim), load \(load), swing \(String(describing: progress))"
                     XCTAssertLessThan(Fig.gripGap(drive), Fig.gripTolerance, what)
-                    // The grips are on the handle, between the knob and the bowl.
-                    XCTAssertGreaterThan(Fig.rearGrip, S.butt + S.knobRadius)
-                    XCTAssertLessThan(Fig.leadGrip, S.handleEnd)
+                    // The grips are on the handle, between the knob and the bowl, the left (lead) hand the
+                    // bottom one, nearer the knob, as a right-handed batter holds it (not cross-handed).
+                    XCTAssertGreaterThan(min(Fig.leadGrip, Fig.rearGrip), S.butt + S.knobRadius)
+                    XCTAssertLessThan(max(Fig.leadGrip, Fig.rearGrip), S.handleEnd)
+                    XCTAssertLessThan(Fig.leadGrip, Fig.rearGrip)
                     // And the batter's body frame puts them back where the spoon is.
                     let lead = Fig.batterBody(pose).act(drive.grip!.lead) + pose.feet
                     XCTAssertLessThan(simd_distance(lead, pose.point(along: Fig.leadGrip)), 1e-4, what)
