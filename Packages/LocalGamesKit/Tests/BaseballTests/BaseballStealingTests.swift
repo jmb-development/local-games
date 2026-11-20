@@ -134,6 +134,57 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertEqual(sim.state.batter, runner)
     }
 
+    /// Ball four with stealers going: a stealer the walk forces is given the base, however late they went (no
+    /// throw at them); one it doesn't force still races the catcher's throw.
+    func testBallFourGivesAForcedStealerTheBase() throws {
+        /// A late Go on a quick pitch (thrown out on any other ball), then ball four.
+        func ballFour(bases: Int, runners: Int) throws -> Table {
+            var sim = try pitched(bases: bases, kind: .sizzler, y: 1.6)
+            sim.state.balls = B.ballsForWalk - 1
+            let quick = try XCTUnwrap(sim.state.pitch)
+            try steal(&sim, runners: runners, at: quick.plateTime - 0.1)
+            sim.state.steal?.release = B.stealThrowRelease - B.stealThrowSpread
+            try take(&sim)
+            XCTAssertEqual(sim.state.call, .walk)
+            return sim
+        }
+        // On first: forced, so second is theirs and the batter takes first. Nothing to throw, nothing drawn.
+        let first = try ballFour(bases: 0b001, runners: 1 << 1)
+        let given = try XCTUnwrap(first.state.steal)
+        XCTAssertEqual(given.ends?[1], 2)
+        XCTAssertNil(given.outAt)
+        XCTAssertNil(B.stealThrow(given, pitch: try XCTUnwrap(first.state.pitch)))
+        XCTAssertEqual(first.state.outs, 0)
+        XCTAssertEqual(first.state.bases, 0b011)
+        // The same late Go on ball three is thrown out (so it is the walk that saves them).
+        var three = try pitched(bases: 0b001, kind: .sizzler, y: 1.6)
+        let quick = try XCTUnwrap(three.state.pitch)
+        try steal(&three, runners: 1 << 1, at: quick.plateTime - 0.1)
+        three.state.steal?.release = B.stealThrowRelease - B.stealThrowSpread
+        try take(&three)
+        XCTAssertEqual(three.state.steal?.ends?[1], 0)
+        // On second alone: the walk doesn't force them, so they still race to third, and lose it.
+        let second = try ballFour(bases: 0b010, runners: 1 << 2)
+        XCTAssertEqual(second.state.steal?.ends?[2], 0)
+        XCTAssertNotNil(second.state.steal?.outAt)
+        XCTAssertEqual(second.state.outs, 1)
+        XCTAssertEqual(second.state.bases, 0b001, "the batter on first")
+        // First and third, both going: first is forced (given second); the throw goes home at the runner from third.
+        let corners = try ballFour(bases: 0b101, runners: (1 << 1) | (1 << 3))
+        let both = try XCTUnwrap(corners.state.steal)
+        XCTAssertEqual(both.ends?[1], 2)
+        XCTAssertEqual(both.ends?[3], 0)
+        XCTAssertEqual(B.stealThrow(both, pitch: try XCTUnwrap(corners.state.pitch))?.base, 4)
+        XCTAssertEqual(corners.state.outs, 1)
+        XCTAssertEqual(corners.state.bases, 0b011)
+        // The rule itself: forced when every base behind is taken.
+        XCTAssertTrue(B.stealForced(1, bases: 0b001))
+        XCTAssertTrue(B.stealForced(2, bases: 0b011))
+        XCTAssertFalse(B.stealForced(2, bases: 0b010))
+        XCTAssertTrue(B.stealForced(3, bases: 0b111))
+        XCTAssertFalse(B.stealForced(3, bases: 0b101))
+    }
+
     /// A runner can only steal a base that is empty or whose runner is going too: the runner on first alone, with
     /// second taken, is refused by the host and the phone's button is off; All sends both.
     func testAStealIntoATakenBaseIsRefused() throws {

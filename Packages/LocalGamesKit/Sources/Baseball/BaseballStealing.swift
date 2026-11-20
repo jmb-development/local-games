@@ -16,8 +16,9 @@ import AppUI
 /// - Any other pitch (a ball, a strike, a walk, a strikeout): the catcher has it at the plate and throws to the
 ///   lead stealer's base (`Steal.release` after it arrives, at `stealThrowSpeed`); that runner is out if the ball
 ///   gets there first (a tie, within `runnerTie`, goes to the runner), and everyone else makes it. A strikeout for
-///   the third out ends it before the throw. Then the call goes on as ever (a walk forces from where the runners
-///   now stand).
+///   the third out ends it before the throw. On ball four a stealer the walk forces is given the base (no throw at
+///   them; an unforced lead stealer still races it). Then the call goes on as ever (a walk forces from where the
+///   runners now stand).
 ///
 /// Every phone draws the catcher's throw (`StealThrow`): the catcher pops up and throws, the fielder covering the
 /// bag takes it there, and the runner slides in. Computer runners steal by skill (`BaseballBot`).
@@ -199,9 +200,11 @@ extension Baseball {
     public static func stealWaiting(_ steal: Steal, at time: Double) -> Bool { time < stealStart(steal) }
 
     /// The race on a pitch nobody put in play: where every stealer ends, and when the ball reached the base. A
-    /// strikeout for the third out (`strikeout`) leaves the board as it was.
-    static func stealRace(_ steal: Steal, pitch: PitchRecord, bases: Int, outs: Int, strikeout: Bool)
-        -> (ends: [Int], outAt: Double?) {
+    /// strikeout for the third out (`strikeout`) leaves the board as it was. On ball four (`walk`) a stealer the walk
+    /// forces (every base behind them taken, `bases`) is given the base with no throw; the catcher throws only at an
+    /// unforced lead stealer (nobody, when every stealer is forced).
+    static func stealRace(_ steal: Steal, pitch: PitchRecord, bases: Int, outs: Int, strikeout: Bool,
+                          walk: Bool = false) -> (ends: [Int], outAt: Double?) {
         var ends = [-1, -1, -1, -1]
         guard !(strikeout && outs + 1 >= outsPerHalf) else {
             for base in 1...3 where steal.has(base) { ends[base] = base }
@@ -209,21 +212,30 @@ extension Baseball {
         }
         for base in 1...3 where steal.has(base) { ends[base] = base + 1 }
         guard let lead = (1...3).last(where: { steal.has($0) }) else { return (ends, nil) }
+        // (If the lead stealer is forced, so is everyone behind them: then nobody is thrown at.)
+        if walk, stealForced(lead, bases: bases) { return (ends, nil) }
         let target = lead + 1
         let ballAt = pitch.plateTime + stealRelease(steal) + stealThrowFlight(to: target)
         if stealArrive(steal, base: lead) > ballAt + runnerTie { ends[lead] = 0 }
         return (ends, round(ballAt, 3))
     }
 
+    /// Whether a walk forces the runner on `base`: every base behind them is taken (`bases`).
+    static func stealForced(_ base: Int, bases: Int) -> Bool {
+        (1..<base).allSatisfy { bases & (1 << ($0 - 1)) != 0 }
+    }
+
     /// The pitch is over without the ball in play: a foul sends the stealers back; anything else is the catcher's
-    /// throw (`stealRace`), put on the board before the call.
-    static func settleSteal(_ state: inout State, foul: Bool, strikeout: Bool) -> [GameEffect] {
+    /// throw (`stealRace`; on ball four, `walk`, only at a stealer the walk doesn't force), put on the board before
+    /// the call.
+    static func settleSteal(_ state: inout State, foul: Bool, strikeout: Bool, walk: Bool = false) -> [GameEffect] {
         guard var steal = state.steal, let pitch = state.pitch, steal.ends == nil else { return [] }
         if foul {
             state.steal = nil
             return []
         }
-        let race = stealRace(steal, pitch: pitch, bases: state.bases, outs: state.outs, strikeout: strikeout)
+        let race = stealRace(steal, pitch: pitch, bases: state.bases, outs: state.outs, strikeout: strikeout,
+                             walk: walk)
         steal.ends = race.ends
         steal.outAt = race.outAt
         state.steal = steal

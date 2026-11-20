@@ -923,7 +923,8 @@ public enum Baseball: GameDefinition {
         guard state.steal != nil else { return callPitch(&state, pitch: pitch) }
         // Stealers: the catcher's throw first, then the call.
         let at = phaseElapsed(state)
-        let stolen = settleSteal(&state, foul: false, strikeout: pitch.isStrike && state.strikes + 1 >= strikesForOut)
+        let stolen = settleSteal(&state, foul: false, strikeout: pitch.isStrike && state.strikes + 1 >= strikesForOut,
+                                 walk: !pitch.isStrike && state.balls + 1 >= ballsForWalk)
         let effects = stolen + callPitch(&state, pitch: pitch)
         holdForStealThrow(&state, pitchClock: at)
         return effects
