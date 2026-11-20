@@ -817,6 +817,59 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertGreaterThan(caughtInAir, 30)
     }
 
+    // MARK: One auto throw
+
+    /// Over many raced plays (random runners, outs and Go/Back calls, some made while the throw is picked), the
+    /// throw the host makes if nobody picks is always the one the throw pad stars and a computer fielder picks.
+    func testTheHostThePadAndTheComputerAgreeOnTheThrow() throws {
+        var rng = GameRNG(seed: 91)
+        var compared = 0
+        for seed in 1...4000 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: true))
+            sim.state.bases = Int.random(in: 1...7, using: &rng)
+            sim.state.outs = Int.random(in: 0...1, using: &rng)
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            let late = Double.random(in: -0.1...0.1, using: &rng)
+            while B.phaseElapsed(sim.state) < p.plateTime + max(late, 0) + 0.02 { try sim.tick(B.dt) }
+            try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late,
+                                        height: p.y + Double.random(in: -0.35...0.35, using: &rng),
+                                        power: Double.random(in: 0.2...1, using: &rng))),
+                         as: try XCTUnwrap(sim.state.batter))
+            guard sim.state.phase == .play, let by = sim.state.run?.by else { continue }
+            let phone = BaseballClient(me: by)
+            var seq = 0
+            var steps = 0
+            while !sim.state.runDone, sim.state.phase == .play, steps < 900 {
+                try sim.tick(B.dt)
+                steps += 1
+                let now = B.phaseElapsed(sim.state)
+                if let chance = sim.state.chance, sim.state.throwChoice == nil, abs(now - chance.time) < B.dt / 2 {
+                    try? sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: now)),
+                                  as: chance.by ?? sim.state.teams[1 - sim.state.half][0])
+                }
+                if seq < 4, Double.random(in: 0..<1, using: &rng) < 0.04 {
+                    seq += 1
+                    try? sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: seq,
+                                                 runners: Int.random(in: 1...15, using: &rng),
+                                                 go: Double.random(in: 0..<1, using: &rng) < 0.7, time: now)), as: by)
+                }
+                guard steps % 3 == 0, let choice = sim.state.throwChoice, let chance = sim.state.chance,
+                      let run = sim.state.run, run.raced else { continue }
+                let view = sim.publicView()
+                phone.receive(view, at: 100 + now)
+                compared += 1
+                XCTAssertEqual(phone.recommendedThrow, choice.auto, "seed \(seed): the pad's star, \(choice.targets)")
+                XCTAssertEqual(B.racedAutoThrow(try XCTUnwrap(view.run), chance: chance, choice: choice, outs: view.outs),
+                               choice.auto, "seed \(seed): the computer's pick")
+            }
+        }
+        print("AUTO THROW compared \(compared)")
+        XCTAssertGreaterThan(compared, 500)
+    }
+
     // MARK: Foul pop-ups (real flight)
 
     /// A table with base running and real flight on, `bases` on, and a foul pop-up a fielder can get under.

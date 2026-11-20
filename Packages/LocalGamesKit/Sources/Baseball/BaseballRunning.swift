@@ -733,6 +733,18 @@ extension Baseball {
         return thrown + throwFlight(from: from, to: 2) + relayPivot + throwFlight(from: basePosition(2), to: 1)
     }
 
+    /// The throw made on a raced play if nobody picks, and the one the throw pad stars and a computer fielder
+    /// picks: the best race (`bestRaceThrow`) among the offered bases a runner is heading for when the ball leaves
+    /// the hand (`racedTargets`); the choice's own auto throw when nobody is. One function for the host, the pad and
+    /// the computers, so all three always agree.
+    public static func racedAutoThrow(_ run: RunPlay, chance: FieldChance, choice: ThrowChoice, outs: Int) -> Int {
+        let clock = RunClock(release: chance.time + throwRelease)
+        let heading = racedTargets(run, clock: clock).filter { choice.targets.contains($0) }
+        guard !heading.isEmpty else { return choice.auto }
+        return bestRaceThrow(run, clock: clock, from: chance.point, targets: heading, outs: outs,
+                             realFlight: chance.flight != nil)
+    }
+
     /// The best of `targets` to throw to, by `throwValue` of the race (outs first, then runs, then bases), the
     /// lead runner's base on a tie.
     public static func bestRaceThrow(_ run: RunPlay, clock: RunClock, from: Vec2, targets: [Int], outs: Int,
@@ -913,9 +925,8 @@ extension Baseball {
         let heading = racedTargets(run, clock: clock)
         let more = heading.filter { !choice.targets.contains($0) }
         if !more.isEmpty { choice.targets = (choice.targets + more).sorted() }
-        if run.raced, !heading.isEmpty, let chance = state.chance {
-            choice.auto = bestRaceThrow(run, clock: clock, from: chance.point, targets: heading, outs: state.outs,
-                                        realFlight: chance.flight != nil)
+        if run.raced, let chance = state.chance {
+            choice.auto = racedAutoThrow(run, chance: chance, choice: choice, outs: state.outs)
         }
         if choice != state.throwChoice { state.throwChoice = choice }
         return []
@@ -966,10 +977,10 @@ extension Baseball {
         let clock = RunClock(release: chance.time + throwRelease)
         let targets = racedTargets(run, clock: clock)
         guard !targets.isEmpty else { return settleRaced(&state) }
-        let auto = bestRaceThrow(run, clock: clock, from: chance.point, targets: targets, outs: state.outs,
-                                 realFlight: chance.flight != nil)
-        let choice = ThrowChoice(targets: targets, auto: auto, opens: throwOpens(chance, caughtAt: phaseElapsed(state)),
-                                 window: throwWindow, thrower: thrower, lag: lag)
+        var choice = ThrowChoice(targets: targets, auto: targets.last ?? 1,
+                                 opens: throwOpens(chance, caughtAt: phaseElapsed(state)), window: throwWindow,
+                                 thrower: thrower, lag: lag)
+        choice.auto = racedAutoThrow(run, chance: chance, choice: choice, outs: state.outs)
         state.throwChoice = choice
         state.run?.closes = nil
         state.phaseSteps = max(state.phaseSteps, Int(((choice.closes + choice.wait) * stepRate).rounded(.up)))
