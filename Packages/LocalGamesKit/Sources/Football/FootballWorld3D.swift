@@ -98,7 +98,7 @@ final class Football3DScene {
     static let roomUnit: Float = 3
     static let roomGap: Float = 168
     /// Half the board's footprint (x, z) including the frame and the goal baskets with their handles.
-    static let boardHalfExtent = SIMD2<Float>(Float(Football.halfLength) + 100, Float(Football.halfWidth) + 12)
+    static let boardHalfExtent = SIMD2<Float>(Float(Football.halfLength) + 130, Float(Football.halfWidth) + 12)
 
     /// Goal sprinkles: pool size and how long a burst lasts (seconds).
     static let sprinkleCount = 36
@@ -200,6 +200,7 @@ final class Football3DScene {
     /// Which figurines were dizzy and sliding last frame (a change is a tackle landing or a slide starting).
     private var lastStunned: [Bool] = []
     private var lastSliding: [Bool] = []
+    private var lastLunging: [Bool] = []
 
     /// One sprinkle of the goal burst.
     private struct Sprinkle {
@@ -263,7 +264,7 @@ final class Football3DScene {
 
         // Lights first: the rig tunes ceramic roughness for materials built after it. The key comes from the
         // camera's left at 45 degrees, so the soft shadows fall right and away from the viewer.
-        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 640, cameraYaw: 0)
+        KitchenLighting.install(on: root, unit: 1, focus: .zero, span: 900, cameraYaw: 0)
 
         root.addChild(KitchenProps.skyDome(radius: 3000))
         root.addChild(Self.makeRoom())
@@ -350,6 +351,7 @@ final class Football3DScene {
         if lastStunned.count != view.figures.count {
             lastStunned = view.figures.map(\.isStunned)
             lastSliding = view.figures.map(\.isSliding)
+            lastLunging = view.figures.map(\.isLunging)
         }
         for f in figures.indices where f < view.figures.count {
             let fig = view.figures[f]
@@ -363,9 +365,9 @@ final class Football3DScene {
                 puff(at: Self.world(view.ball.position, y: 2), count: 4 + Int(hard * 6), strength: 0.6 + Float(hard) * 0.6)
                 bump(0.15 + 0.45 * hard, reduceMotion: reduceMotion)
             }
-            // Knocked dizzy this frame: a tackle landed. A big puff where it hit and a firm kick of the camera
-            // (firmest when it was me).
-            if fig.isStunned && !lastStunned[f] {
+            // Knocked dizzy this frame by someone else's tackle (not the dizziness after my own miss or slide): a
+            // big puff where it hit and a firm kick of the camera (firmest when it was me).
+            if fig.isStunned && !lastStunned[f] && !lastLunging[f] && !fig.isSliding {
                 puff(at: Self.world(fig.position, y: 6), count: 12, strength: 1.3)
                 bump(mineInvolved ? 1 : 0.6, reduceMotion: reduceMotion)
             }
@@ -375,6 +377,7 @@ final class Football3DScene {
             }
             lastStunned[f] = fig.isStunned
             lastSliding[f] = fig.isSliding
+            lastLunging[f] = fig.isLunging
             let pose = figures[f].animator.update(FigureAnimator.Input(fig), dt: delta, scale: view.scale,
                                                   reduceMotion: reduceMotion)
             let rig = figures[f]
@@ -919,7 +922,9 @@ final class Football3DScene {
         let frameWood = KitchenMaterial.wood(.dark, grain: true, grainRepeats: 4)
 
         // The frame's base slab (its sides show as the board's edge) and the tiles on top.
-        let slab = KitchenProps.model(.generateBox(width: 2 * L + 2 * rim, height: -tableY, depth: 2 * W + 2 * rim,
+        // It runs on under the goals, so a scored tomato rests on it inside the basket rather than over the counter.
+        let slab = KitchenProps.model(.generateBox(width: 2 * (L + Float(Football.netDepth) + 2), height: -tableY,
+                                                   depth: 2 * W + 2 * rim,
                                                    cornerRadius: 3), frameWood, name: "slab")
         slab.position = [0, tableY / 2 - 0.05, 0]
         court.addChild(slab)

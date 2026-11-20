@@ -656,6 +656,8 @@ public final class FootballClient {
                 view.figures[f].facing = drawn.facing
                 if predictor.isLunging(at: time) {
                     view.figures[f].flags = ((view.figures[f].flags ?? 0) | 2) & ~1
+                    // My own slide shows as a slide straight away, not a snapshot later.
+                    if predictor.lunge?.sliding == true { view.figures[f].flags = (view.figures[f].flags ?? 0) | 32 }
                 }
                 predicted = f
             }

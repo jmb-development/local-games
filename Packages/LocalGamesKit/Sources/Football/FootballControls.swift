@@ -97,7 +97,7 @@ struct FootballControls: View, Equatable {
                              team: team, isEnabled: isEnabled && charge == nil, action: onLob)
                     .transition(Self.swap)
             } else {
-                ActionButton(title: "Slide", symbol: "figure.fall", size: FootballButtonsLayout.smallSize,
+                ActionButton(title: "Slide", symbol: "figure.soccer", size: FootballButtonsLayout.smallSize,
                              team: team, isEnabled: isEnabled, isReady: tackleReady, wait: tackleWait,
                              action: onSlide)
                     .transition(Self.swap)
