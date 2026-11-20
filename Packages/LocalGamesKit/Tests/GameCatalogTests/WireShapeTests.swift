@@ -74,6 +74,16 @@ final class WireShapeTests: XCTestCase {
         }
     }
 
+    /// The scripted plays send what they are there for: Spoon Ball's lay-out, pending and settled.
+    func testScriptedPlaysSendWhatTheyAreFor() throws {
+        var paths = Set<String>()
+        for (data, root) in try XCTUnwrap(WireShapeScripts.plays["baseball"])() {
+            paths.formUnion(try Self.paths(of: data, root: root))
+        }
+        XCTAssertTrue(paths.contains("public.fc.lo:num"), "\(paths.sorted())")
+        XCTAssertTrue(paths.contains("public.h.ch.lo:num"))
+    }
+
     func testShapeFoldsPlayerIdsAndNumbers() throws {
         let json = #"{"scores":{"p1":3,"p2":4},"byRound":{"1":"a"},"seats":[{"id":"p1","ok":true}],"none":null}"#
         let paths = try Self.paths(of: Data(json.utf8), root: "public")
@@ -89,6 +99,7 @@ final class WireShapeTests: XCTestCase {
 
     /// One game seeded 7, or for a longer run, games back to back (seeds 7, 8, ...) until its time is up, so a
     /// rare message doesn't hang on how one game happens to go.
+    /// Then any scripted plays for messages computer players don't send (`WireShapeScripts`).
     @MainActor
     static func shape(of game: AnyGame) throws -> Set<String> {
         var shape = Set<String>()
@@ -99,6 +110,9 @@ final class WireShapeTests: XCTestCase {
             played += max(1, try play(game, seed: seed, for: length - played, into: &shape))
             seed += 1
         } while longerRuns[game.id] != nil && played < length
+        for (data, root) in try WireShapeScripts.plays[game.id]?() ?? [] {
+            shape.formUnion(try paths(of: data, root: root))
+        }
         return shape
     }
 
