@@ -84,6 +84,8 @@ public final class BaseballClient {
     @ObservationIgnored public var cameraShot: SpoonBallFraming.Shot?
     /// Base running on this phone (`RunnerDesk`): my calls on the way to the host, drawn at once.
     @ObservationIgnored var runDesk = RunnerDesk()
+    /// Where the scene last drew each runner and fielder, and how fast they were going (`followedRunners`).
+    @ObservationIgnored var follow = SceneFollow()
 
     public init(me: PlayerID) {
         self.me = me
@@ -221,16 +223,20 @@ public final class BaseballClient {
     public func playTime(at now: Double) -> Double { now - playArrival }
     /// The clock the settled play is drawn on: the play clock, held back after a fielding chance by however long
     /// the settled play took to arrive after the ball reached the glove (`settleDelay`), so the ball, the fielders
-    /// and the runners carry on from the glove instead of jumping ahead to where they would be by now. It then runs
-    /// a little fast and catches the play clock up over `settleCatchUp` seconds, so the play still finishes (runners
-    /// reach their bases) before the host moves on to the next pitch.
+    /// and the runners carry on from the glove instead of jumping ahead to where they would be by now. It carries
+    /// on at the play's own speed, then runs a little fast and eases back, catching the play clock up over
+    /// `settleCatchUp` seconds (the lag closing along a smoothstep: never more than 1.5 × the delay over
+    /// `settleCatchUp` above the play's speed, and no change of speed in a step), so the play still finishes
+    /// (runners reach their bases) before the host moves on to the next pitch, and a ball off a glove never shoots
+    /// away.
     public func motionTime(at now: Double) -> Double {
         let t = playTime(at: now)
         guard settleDelay > 0, let view, let anchor = Self.settleAnchor(view), t > anchor else { return t }
         let since = t - anchor - settleDelay
         guard since > 0 else { return anchor }
         guard since < Self.settleCatchUp else { return t }
-        return anchor + since * (1 + settleDelay / Self.settleCatchUp)
+        let u = since / Self.settleCatchUp
+        return t - settleDelay * (1 - u * u * (3 - 2 * u))
     }
     /// The moment a settled play carries on from on a phone that was showing it open: the throw leaving the hand
     /// after a throw choice, otherwise the ball reaching the glove (nil: the play never waited).
@@ -244,8 +250,11 @@ public final class BaseballClient {
         if let hit = view.hit { return settleAnchor(hit) }
         return view.foul?.time
     }
-    /// Seconds over which a held-back play catches up with the play clock (see `motionTime`).
-    public static let settleCatchUp = 1.0
+    /// Seconds over which a held-back play catches up with the play clock (see `motionTime`): 2, so a call that
+    /// came as late as a chance waits for (its window and `Baseball.fieldGrace` after the glove, about 0.8 s) peaks
+    /// at 1.6 × the play's speed; over 1 s it ran 1.8 × from a standstill, which read as the ball shooting off the
+    /// glove.
+    public static let settleCatchUp = 2.0
     /// Play-clock seconds this phone had drawn the open throw choice up to when the settled throw arrived late (0
     /// when it didn't wait): the runners and the covering fielders hold there while the held-back play catches
     /// up, instead of going back to where they were at the throw (`Baseball.runner`, `fielderPosition`).

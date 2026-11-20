@@ -788,9 +788,7 @@ final class SpoonBallScene {
                        pitchTime: pitchTime, ball: ballPosition, delta: delta)
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
-        updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime, held: held, delta: delta,
-                      raced: client.runnerSpots(at: now), pitchTime: pitchTime,
-                      trotFloor: (0..<4).map { client.stealTrotFloor(start: $0) })
+        updateRunners(client.followedRunners(at: now, still: UIAccessibility.isReduceMotionEnabled), delta: delta)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime, delta: delta)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
         updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
@@ -866,6 +864,8 @@ final class SpoonBallScene {
             } else if hit != nil || chance != nil, let carry = client.stealCoverOffset(i, at: now) {
                 p = p + carry
             }
+            // Run to, never jumped to (`BaseballClient.followedFielder`; not the fielder I'm steering).
+            p = client.followedFielder(i, to: p, at: now)
             // How far the catcher is from its spot behind the plate (used for the catcher only).
             let catcherAway = Float((p - Baseball.fielderHomes[1]).length)
             if i == 1, catcherAway < Fig.catcherHome, !catcherUp { continue }
@@ -994,96 +994,43 @@ final class SpoonBallScene {
 
     /// Runners on their bases, breaking for the next one while a fielding chance is open, or running the
     /// settled play out (an out fades away).
-    private func updateRunners(view: Baseball.PublicView, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
-                               playTime: Double, held: Double, delta: Double,
-                               raced: [Baseball.RunnerSpot]? = nil, pitchTime: Double = 0,
-                               trotFloor: [Double?] = []) {
+    private func updateRunners(_ drawn: [DrawnRunner], delta: Double) {
         var used = 0
-        // The batter is still in the box finishing the swing for a moment before running.
-        let batterRuns = playTime >= 0.35
         // A runner who scores steps off the field, except a home run's batter, who waits on the plate. Facing
-        // along the base path, legs and arms going with how fast it runs.
-        func place(_ s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0, slide: Double = 0,
-                   lean: Double = 0) {
-            guard used < runners.count else { return }
+        // along the base path, legs and arms going with how fast it runs (`BaseballClient.followedRunners`: every
+        // runner run to smoothly, leaning toward the next base while the play holds them off the bag).
+        for runner in drawn {
+            guard used < runners.count else { break }
             let k = used
             used += 1
-            let shown = visible && (s < 4 || staysHome)
+            let s = runner.s
+            let shown = runner.visible && (s < 4 || runner.staysHome)
             Self.setEnabled(runners[k].entity, shown)
-            guard var figure = runners[k].figure else { return }
+            guard var figure = runners[k].figure else { continue }
             guard shown else {
                 figure.stood = nil
                 runners[k].figure = figure
-                return
+                continue
             }
             let feet = Self.ground(Baseball.basePath(s))
             let (run, _) = figure.gait(feet: feet, delta: Float(delta))
             let along = Baseball.basePath(min(s + 0.05, 4)) - Baseball.basePath(s)
             let yaw = figure.turn(toward: along.length > 0.01 ? Float(along.angle) : nil, delta: Float(delta))
             // A stealer sliding into the bag leans back, feet first (`Baseball.stealSlide`); one waiting for the
-            // release leans forward toward the next base (`Baseball.stealLean`).
-            let tip = lean * Baseball.stealLeanTilt - slide * Baseball.stealSlideTilt
+            // release, or held up by the play, leans forward toward the next base (`Baseball.stealLean`).
+            let tip = runner.lean * Baseball.stealLeanTilt - runner.slide * Baseball.stealSlideTilt
             figure.place(Fig.Placement(feet: feet, yaw: yaw, tip: Float(tip),
-                                       lift: Float(bob), scale: SpoonBallProportions.figure),
+                                       lift: Float(runner.bob), scale: SpoonBallProportions.figure),
                          entity: runners[k].entity, body: runners[k].body)
             figure.pose(Fig.fielding(ball: nil, weight: 0, side: .left, throwing: nil, run: run, stride: figure.stride,
                                      look: 0))
             runners[k].figure = figure
         }
-        var targets = Set<Int>()
-        if let raced {
-            // Base running: where the runners are in the running play (the same on every phone), each heading for
-            // a lit base.
-            for spot in raced {
-                place(spot.s, visible: !spot.out && (spot.start != 0 || batterRuns))
-                if !spot.out, spot.moving || spot.holding { targets.insert(spot.target) }
-            }
-        } else if let hit {
-            // On a home run they jog the bases with a small hop in each stride (none under Reduce Motion).
-            let jog = hit.kind == .homeRun && !UIAccessibility.isReduceMotionEnabled
-            for start in 0..<4 {
-                let end = hit.runners[start]
-                guard end >= 0 else { continue }
-                let (trot, out) = Baseball.runner(start: start, end: end, hit: hit, held: held, at: playTime)
-                // A stealer when the ball went out stays where they had got to until the trot catches up
-                // (`BaseballClient.stealTrotFloor`), standing (no hop) while they wait.
-                let floor = trotFloor.indices.contains(start) ? trotFloor[start] : nil
-                let s = max(trot, floor ?? trot)
-                place(s, visible: !out && (start != 0 || batterRuns),
-                      staysHome: Baseball.staysOnPlate(start: start, hit: hit),
-                      bob: jog && s <= trot ? Baseball.trotBob(start: start, hit: hit, at: playTime) : 0)
-            }
-        } else if chance != nil {
-            place(Baseball.pendingRunner(start: 0, at: playTime), visible: batterRuns)
-            for base in 1...3 where view.hasRunner(on: base) {
-                place(Baseball.pendingRunner(start: base, at: playTime), visible: true)
-            }
-        } else if let steal = view.steal, view.phase == .pitch || view.phase == .play {
-            // Stealing (`Baseball.Steal`): the stealers run on the pitch clock (out where the ball beat them);
-            // everyone else leads off as usual.
-            var stealers = 0
-            for base in 1...3 where steal.has(base) {
-                let spot = Baseball.stealSpot(steal, base: base, at: pitchTime)
-                place(spot.s, visible: !spot.out, slide: Baseball.stealSlide(steal, base: base, at: pitchTime),
-                      lean: Baseball.stealLean(steal, base: base, at: pitchTime))
-                if !spot.out { targets.insert(base + 1) }
-                let end = steal.ends?[base] ?? base
-                if (1...3).contains(end) { stealers |= 1 << (end - 1) }
-                if steal.ends == nil { stealers |= 1 << (base - 1) }
-            }
-            for base in 1...3 where view.hasRunner(on: base) && stealers & (1 << (base - 1)) == 0 {
-                place(Double(base) + Baseball.leadOff(base: base), visible: true)
-            }
-        } else if view.phase != .switchSides && view.phase != .over {
-            for base in 1...3 where view.hasRunner(on: base) {
-                // Off the bag toward the next one, beside (not in front of) the fielder there.
-                place(Double(base) + Baseball.leadOff(base: base), visible: true)
-            }
-        }
         for i in used..<runners.count {
             Self.setEnabled(runners[i].entity, false)
             runners[i].figure?.stood = nil
         }
+        let targets = Set(drawn.compactMap(\.lit))
         for (i, ring) in runTargets.enumerated() {
             let base = i + 1
             Self.setEnabled(ring, targets.contains(base))

@@ -1,0 +1,99 @@
+import XCTest
+import GameCore
+import RealtimeKit
+@testable import Baseball
+
+/// The scene's followers (`Follower`) on their own: a person's starts and stops, on the spot at the end; and the
+/// runner pad through a catchable fly with a runner on second.
+final class BaseballFollowerTests: XCTestCase {
+    typealias B = Baseball
+
+    func testAFollowerStartsAndStopsLikeAPerson() {
+        let limits = Follower.runner
+        let dt = 1.0 / 60
+        // A spot that sets off at full stride and stops dead on the bag a base later.
+        var f = Follower(at: Vec2(1, 0))
+        var spot = 1.0, last = 0.0, worst = 0.0, top = 0.0
+        var t = 0.0
+        while t < 4 {
+            spot = min(spot + B.runnerSpeed * dt, 2)
+            let before = f.position.x
+            f.step(to: Vec2(spot, 0), dt: dt, limits: limits)
+            let v = (f.position.x - before) / dt
+            worst = max(worst, abs(v - last) / dt)
+            top = max(top, v)
+            XCTAssertLessThanOrEqual(f.position.x, 2 + 1e-3, "never past the bag")
+            XCTAssertGreaterThanOrEqual(v, -1e-9, "never backs up")
+            last = v
+            t += dt
+        }
+        XCTAssertLessThanOrEqual(worst, limits.accel + 1e-6, "no standing start or dead stop")
+        XCTAssertLessThanOrEqual(top, limits.top + 1e-9)
+        XCTAssertEqual(f.position.x, 2, accuracy: 1e-9, "on the bag")
+        XCTAssertEqual(f.velocity.length, 0, accuracy: 1e-9)
+    }
+
+    func testAFollowerKeepsUpWithARunnerAndRunsToAJump() {
+        let limits = Follower.runner
+        let dt = 1.0 / 60
+        var f = Follower(at: Vec2(0, 0))
+        var spot = 0.0
+        for _ in 0..<120 {
+            spot += B.runnerSpeed * dt
+            f.step(to: Vec2(spot, 0), dt: dt, limits: limits)
+        }
+        XCTAssertLessThan(spot - f.position.x, 0.07, "a stride behind a runner in full stride at most")
+        // The spot jumps a base back (a call put them back): run there, not jumped there.
+        spot -= 1
+        f.step(to: Vec2(spot, 0), dt: dt, limits: limits)
+        XCTAssertGreaterThan(f.position.x - spot, 0.95)
+        var frames = 0
+        while abs(f.position.x - spot) > 1e-6, frames < 600 {
+            f.step(to: Vec2(spot, 0), dt: dt, limits: limits)
+            frames += 1
+        }
+        XCTAssertGreaterThan(Double(frames) * dt, 1 / limits.top, "ran there")
+        XCTAssertLessThan(Double(frames) * dt, 3)
+        // Too far to run (off the field): jumped.
+        f.step(to: Vec2(spot + 3.9, 0), dt: dt, limits: limits)
+        XCTAssertEqual(f.position.x, spot + 3.9, accuracy: 1e-9)
+    }
+
+    /// Runner on second, a fly someone can catch: the pad says to wait at second (no way "back"), the runner is
+    /// drawn on or by the bag waiting, then after the catch says where to go; dropped, it says they're running.
+    func testThePadOnAFlyWithARunnerOnSecond() throws {
+        for tap in [true, false] {
+            var lines: [String] = []
+            var held: [Double] = []
+            var backs = 0
+            var found: MotionProbe.Play?
+            for seed in UInt64(1)...40 where found == nil {
+                lines = []
+                held = []
+                backs = 0
+                found = try MotionProbe.play(seed: seed, bases: 2, tap: tap,
+                                             accept: { ($0.chance?.hang ?? 0) > 0 }) { phone, now in
+                    guard let view = phone.view, view.phase == .play else { return }
+                    let line = phone.runnerHeadline(at: now) ?? "-"
+                    if line != lines.last { lines.append(line) }
+                    if line.hasPrefix("Wait") {
+                        if phone.runButton(go: false, at: now).enabled { backs += 1 }
+                        if let runner = phone.followedRunners(at: now).first(where: { $0.start == 2 }) {
+                            held.append(runner.s)
+                        }
+                    }
+                }
+            }
+            XCTAssertNotNil(found)
+            XCTAssertEqual(lines.first, "Wait at 2nd for the catch", "tap \(tap): \(lines)")
+            XCTAssertEqual(backs, 0, "nowhere to go back to from second")
+            XCTAssertLessThanOrEqual(held.max() ?? 0, 2 + B.leadOff(base: 2) + 1e-6, "waiting by the bag")
+            XCTAssertGreaterThanOrEqual(held.min() ?? 0, 2 - 1e-6)
+            if tap {
+                XCTAssertTrue(lines.contains("Caught! Go to 3rd!"), "\(lines)")
+            } else {
+                XCTAssertTrue(lines.contains { $0.hasPrefix("Running") }, "\(lines)")
+            }
+        }
+    }
+}

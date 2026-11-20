@@ -470,7 +470,7 @@ final class BaseballRunningTests: XCTestCase {
         phone.selectRunner(1)
         XCTAssertEqual(phone.runSelection, 1)
         XCTAssertEqual(phone.runnerPicks(at: 10.1).map(\.selected), [false, true])
-        XCTAssertEqual(phone.runButton(go: true, at: 10.15).title, "Go 3rd")
+        XCTAssertEqual(phone.runButton(go: true, at: 10.15).title, "Go to 3rd")
         let first = try XCTUnwrap(phone.sendRun(go: true, at: 10.2))
         guard case let .run(sent) = first else { return XCTFail("\(first)") }
         XCTAssertEqual(sent.seq, 1)
@@ -505,7 +505,7 @@ final class BaseballRunningTests: XCTestCase {
         try tick(&sim, to: 0.45)
         // The runner from second, alone: home.
         phone.selectRunner(2)
-        XCTAssertEqual(phone.runButton(go: true, at: 0.4).title, "Go Home")
+        XCTAssertEqual(phone.runButton(go: true, at: 0.4).title, "Go home")
         XCTAssertFalse(phone.runButton(go: false, at: 0.4).enabled, "the runner from first is forced to second: no way back")
         let lead = try XCTUnwrap(phone.sendRun(go: true, at: 0.4))
         try sim.send(lead, as: by)

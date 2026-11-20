@@ -62,6 +62,17 @@ public struct RunnerButton: Sendable, Hashable {
 
 extension Baseball {
     /// How a base is said on the runner buttons.
+    /// A Go or Back button's words for a runner headed to `base`: "Go to 3rd", "Go home", "Back to 2nd".
+    static func runTitle(go: Bool, to base: Int) -> String {
+        guard go else { return "Back to " + Baseball.runBaseName(base) }
+        return base >= 4 ? "Go home" : "Go to " + Baseball.runBaseName(base)
+    }
+
+    /// Who a runner is on the pad: the batter, or the runner from their base ("Runner on 2nd").
+    static func runnerName(_ start: Int) -> String {
+        start == 0 ? "Batter" : "Runner on " + Baseball.runBaseName(start)
+    }
+
     public static func runBaseName(_ base: Int) -> String {
         switch base {
         case 1: return "1st"
@@ -174,13 +185,18 @@ extension BaseballClient {
             spots.first { $0.start == start }.map { !$0.moving && $0.target == $0.start } ?? false
         }
         var title: String
-        if moved.count == 1, let base = moved.values.first {
-            title = (go ? "Go " : "Back ") + Baseball.runBaseName(base)
+        if moved.count == 1, let (start, base) = moved.first {
+            title = Baseball.runTitle(go: go, to: base)
+            // With All picked and more than one runner on, say whose it is: a Back that only sends the batter back
+            // to first doesn't read as the runner on second's.
+            if runDesk.selection == nil, spots.filter({ !$0.out && $0.target < 4 }).count > 1 {
+                title = Baseball.runnerName(start) + ": " + title.prefix(1).lowercased() + title.dropFirst()
+            }
+            if go, tagging { title = Baseball.runTitle(go: true, to: base) + "!" }
         } else {
-            title = go ? "All go" : "All back"
+            title = go ? (tagging ? "All go!" : "All go") : "All back"
         }
         if go, waiting { title = "Go at the catch" }
-        if go, tagging { title = "Go!" }
         return RunnerButton(enabled: true, title: title, urgent: go && tagging)
     }
 
@@ -227,10 +243,22 @@ extension BaseballClient {
         }
         guard let run = view.run else { return nil }
         let spots = controlRunners(at: now)
-        if run.hold != nil, run.planAt == nil, spots.contains(where: \.holding) { return "Tag up: wait for the catch" }
-        if run.caught, runButton(go: true, at: now).urgent { return "Caught! Tap Go to run" }
+        let holding = spots.filter(\.holding)
+        if run.hold != nil, run.planAt == nil, !holding.isEmpty {
+            // Tag up: on the bag until the ball is caught (or drops).
+            if holding.count == 1, let base = holding.first?.start, (1...3).contains(base) {
+                return "Wait at \(Baseball.runBaseName(base)) for the catch"
+            }
+            return "Wait on your bases for the catch"
+        }
+        let go = runButton(go: true, at: now)
+        if run.caught, go.urgent { return "Caught! " + (go.title.hasSuffix("!") ? go.title : "Tap Go to run") }
         if spots.contains(where: { $0.out && $0.start != 0 }) { return "Out!" }
-        if spots.contains(where: \.moving) { return "Running" }
+        let moving = spots.filter(\.moving)
+        if moving.count == 1, let target = moving.first?.target {
+            return target == 4 ? "Running home" : "Running to \(Baseball.runBaseName(target))"
+        }
+        if !moving.isEmpty { return "Running" }
         return "Safe"
     }
 
@@ -340,5 +368,108 @@ extension BaseballClient {
 
     static func blendLeft(_ at: Double, now: Double) -> Double {
         max(0, 1 - (now - at) / runBlendSeconds)
+    }
+}
+
+// MARK: - The runners as the scene draws them
+
+/// One runner figure as the scene draws it this frame (`BaseballClient.drawnRunners`): where on the base path
+/// (`s`), whether it is on the field, whether it stays on the plate after scoring (a home run's batter), its hop
+/// (`bob`), its slide and lean (a stealer), whether it waits on its bag for a fly (`holding`), and the base lit for
+/// it (`lit`; nil: none).
+public struct DrawnRunner: Sendable, Hashable {
+    public var start: Int
+    /// Which figure it is: the same for as long as the scene follows that runner (`followedRunners`), across the
+    /// end of a play and into the next; `start` before it is followed.
+    public var id: Int
+    public var s: Double
+    public var visible: Bool
+    public var staysHome = false
+    public var bob = 0.0
+    public var slide = 0.0
+    public var lean = 0.0
+    public var holding = false
+    public var lit: Int?
+
+    public init(start: Int, s: Double, visible: Bool, staysHome: Bool = false, bob: Double = 0, slide: Double = 0,
+                lean: Double = 0, holding: Bool = false, lit: Int? = nil) {
+        self.start = start
+        id = start
+        self.s = s
+        self.visible = visible
+        self.staysHome = staysHome
+        self.bob = bob
+        self.slide = slide
+        self.lean = lean
+        self.holding = holding
+        self.lit = lit
+    }
+}
+
+extension BaseballClient {
+    /// The runners as the scene draws them at local time `now`, in the order the scene hands them their figures:
+    /// a running play (`runnerSpots`, the same on every phone); a settled play the old way (`Baseball.runner`, a home
+    /// run's trot with a hop unless `still`); a fielding chance still open (`Baseball.pendingRunner`); a steal on the
+    /// pitch clock; otherwise everyone on base at their lead-off. Platform-free, so the drawing is tested.
+    public func drawnRunners(at now: Double, still: Bool = false) -> [DrawnRunner] {
+        guard let view else { return [] }
+        let hit = view.phase == .play ? view.hit : nil
+        let chance = view.phase == .play && hit == nil ? view.chance : nil
+        let playTime = motionTime(at: now)
+        let pitchTime = pitchTime(at: now)
+        // The batter is still in the box finishing the swing for a moment before running.
+        let batterRuns = playTime >= Baseball.trotStart
+        var drawn: [DrawnRunner] = []
+        if let raced = runnerSpots(at: now) {
+            for spot in raced {
+                let lit = !spot.out && (spot.moving || spot.holding) ? spot.target : nil
+                drawn.append(DrawnRunner(start: spot.start, s: spot.s,
+                                         visible: !spot.out && (spot.start != 0 || batterRuns),
+                                         holding: spot.holding, lit: lit))
+            }
+        } else if let hit {
+            // On a home run they jog the bases with a small hop in each stride (none under Reduce Motion).
+            let jog = hit.kind == .homeRun && !still
+            for start in 0..<4 {
+                let end = hit.runners[start]
+                guard end >= 0 else { continue }
+                let (trot, out) = Baseball.runner(start: start, end: end, hit: hit, held: heldUntil, at: playTime)
+                // A stealer when the ball went out stays where they had got to until the trot catches up
+                // (`stealTrotFloor`), standing (no hop) while they wait.
+                let floor = stealTrotFloor(start: start)
+                let s = max(trot, floor ?? trot)
+                let bob = jog && s <= trot ? Baseball.trotBob(start: start, hit: hit, at: playTime) : 0
+                drawn.append(DrawnRunner(start: start, s: s, visible: !out && (start != 0 || batterRuns),
+                                         staysHome: Baseball.staysOnPlate(start: start, hit: hit), bob: bob))
+            }
+        } else if chance != nil {
+            drawn.append(DrawnRunner(start: 0, s: Baseball.pendingRunner(start: 0, at: playTime), visible: batterRuns))
+            for base in 1...3 where view.hasRunner(on: base) {
+                drawn.append(DrawnRunner(start: base, s: Baseball.pendingRunner(start: base, at: playTime), visible: true))
+            }
+        } else if let steal = view.steal, view.phase == .pitch || view.phase == .play {
+            // Stealing (`Baseball.Steal`): the stealers run on the pitch clock (out where the ball beat them);
+            // everyone else leads off as usual.
+            var stealers = 0
+            for base in 1...3 where steal.has(base) {
+                let spot = Baseball.stealSpot(steal, base: base, at: pitchTime)
+                drawn.append(DrawnRunner(start: base, s: spot.s, visible: !spot.out,
+                                         slide: Baseball.stealSlide(steal, base: base, at: pitchTime),
+                                         lean: Baseball.stealLean(steal, base: base, at: pitchTime),
+                                         lit: spot.out ? nil : base + 1))
+                let end = steal.ends?[base] ?? base
+                if (1...3).contains(end) { stealers |= 1 << (end - 1) }
+                if steal.ends == nil { stealers |= 1 << (base - 1) }
+            }
+            for base in 1...3 where view.hasRunner(on: base) && stealers & (1 << (base - 1)) == 0 {
+                drawn.append(DrawnRunner(start: base, s: Double(base) + Baseball.leadOff(base: base), visible: true))
+            }
+        } else if view.phase != .switchSides && view.phase != .over {
+            for base in 1...3 where view.hasRunner(on: base) {
+                // Off the bag toward the next one, beside (not in front of) the fielder there.
+                drawn.append(DrawnRunner(start: base, s: Double(base) + Baseball.leadOff(base: base), visible: true))
+            }
+        }
+        return drawn
     }
 }

@@ -157,14 +157,20 @@ final class BaseballFieldingFeelTests: XCTestCase {
                 let now = B.ballInPlay(hit, at: watcher.motionTime(at: settle))
                 XCTAssertLessThan((now.position - chance.point).length, 0.3, "\(hit.kind) starts at the glove")
                 XCTAssertLessThan(abs(now.height - waiting), 0.25, "\(hit.kind) fielded \(hit.fielded ?? false)")
-                // Then it runs a little fast, without a step, and is back on the play clock after the catch-up.
+                // Then it carries on at the play's speed, runs a little fast without a step (the lag closing along
+                // a smoothstep), and is back on the play clock after the catch-up.
                 let delay = settle - chance.time
-                XCTAssertEqual(watcher.motionTime(at: settle + 0.5), chance.time + 0.5 * (1 + delay), accuracy: 1e-9)
+                let u = 0.5 / BaseballClient.settleCatchUp
+                XCTAssertEqual(watcher.motionTime(at: settle + 0.5), settle + 0.5 - delay * (1 - u * u * (3 - 2 * u)),
+                               accuracy: 1e-9)
                 var last = chance.time
-                for k in 1...200 {
+                var lastStep = 0.01
+                for k in 1...Int(BaseballClient.settleCatchUp * 100) {
                     let m = watcher.motionTime(at: settle + Double(k) * 0.01)
                     XCTAssertGreaterThan(m, last)
-                    XCTAssertLessThan(m - last, 0.01 * (1 + delay / BaseballClient.settleCatchUp) + 1e-9)
+                    XCTAssertLessThan(m - last, 0.01 * (1 + 1.5 * delay / BaseballClient.settleCatchUp) + 1e-9)
+                    XCTAssertLessThan(abs((m - last) - lastStep), 0.0002, "no change of speed in a step")
+                    lastStep = m - last
                     last = m
                 }
                 XCTAssertEqual(watcher.motionTime(at: settle + BaseballClient.settleCatchUp + 0.1),
