@@ -67,6 +67,27 @@ final class BaseballPauseTests: XCTestCase {
         XCTAssertNotNil(pitcher.throwPitch(at: 3.5))
     }
 
+    /// The now-batting card (and the inning and home run cards, timed the same way) stays where it was through a
+    /// pause and runs out when it would have, since the cards are timed on the same game time.
+    func testAMomentCardHoldsThroughAPause() throws {
+        let raw = Raw(), line = MatchTimeline(rawNow: { raw.value })
+        let sim = GameSimulator<B>(playerCount: 2, seed: 5)
+        let client = BaseballClient(me: sim[1])
+        raw.value = 10
+        client.receive(sim.publicView(), at: line.now())
+        raw.value = 10 + SpoonBallMoments.nowBattingSeconds / 2
+        let before = try XCTUnwrap(client.moment(at: line.now()))
+
+        line.pause()
+        raw.value += 45
+        let during = try XCTUnwrap(client.moment(at: line.now()), "still up after 45 s paused")
+        XCTAssertEqual(during.age, before.age, accuracy: 1e-9)
+        line.resume()
+        XCTAssertEqual(try XCTUnwrap(client.moment(at: line.now())).age, before.age, accuracy: 1e-9)
+        raw.value += SpoonBallMoments.nowBattingSeconds / 2 + 0.1
+        XCTAssertNil(client.moment(at: line.now()), "and gone when it would have been")
+    }
+
     func testAPitchOnItsWayDoesNotPassDuringAPause() throws {
         let raw = Raw(), line = MatchTimeline(rawNow: { raw.value })
         var sim = GameSimulator<B>(playerCount: 2, seed: 5)
