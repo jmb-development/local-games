@@ -13,6 +13,11 @@ import Observation
 /// running match. Only when the grace runs out does the game see `.playerLeft`. A client that leaves on
 /// purpose says `goodbye` and is removed at once.
 ///
+/// When the host's own app goes to the background (`enterBackground()`), iOS suspends it and every phone drops off
+/// the radio. The match's clocks stop and no seat runs out while the host is away; `returnToForeground()` starts
+/// advertising again, gives every held seat a fresh `reconnectGrace`, and restarts the clocks without a catch-up
+/// tick, so the time away counts as paused.
+///
 /// Computer players (`addBot`) are lobby players with no phone (`PlayerInfo.isBot`). They count toward
 /// min/max players, play through the same validated action path as everyone else, never go away or time out,
 /// and stay in the lobby between matches until the host removes them. A human who joins a full lobby takes a
@@ -45,6 +50,10 @@ public final class HostSession: PlaySession {
     }
     /// How long a dropped player's seat is held in a running match (0 = drop them at once).
     @ObservationIgnored public var reconnectGrace: TimeInterval
+    /// True between `enterBackground()` and `returnToForeground()`: the host's app is (about to be) suspended.
+    public private(set) var isInBackground = false
+    /// Times seat holds (`reconnectGrace`). Tests swap in a `ManualBotClock` to skip ahead.
+    @ObservationIgnored public var clock: any SessionClock = LiveBotClock()
     /// Toasts to show on the host's screen.
     public var toasts: [Toast] { feedback.toasts }
     /// Latest haptic for the host's own device.
@@ -65,7 +74,7 @@ public final class HostSession: PlaySession {
     @ObservationIgnored var match: HostMatch?
     @ObservationIgnored var viewSeq = 0
     @ObservationIgnored var hasLeft = false
-    @ObservationIgnored var awayTimers: [PlayerID: Task<Void, Never>] = [:]
+    @ObservationIgnored var awayTimers: [PlayerID: BotTimer] = [:]
     /// Strength of each computer player in the lobby. Mirrored into `lobby.botSkills` so every phone can show it.
     public internal(set) var botSkills: [PlayerID: BotSkill] = [:] {
         didSet {
@@ -305,6 +314,36 @@ public final class HostSession: PlaySession {
     /// Removes a toast.
     public func dismissToast(_ id: Toast.ID) { feedback.dismiss(id) }
 
+    // MARK: - App lifecycle
+
+    /// The host's app is going to the background (call on `scenePhase == .background`). iOS suspends it soon and
+    /// the radio drops every phone. Stops the match's clocks (ticks and timers) and every seat-hold countdown, so
+    /// nothing runs out and no game hears a huge `elapsed` while the host is away.
+    public func enterBackground() {
+        guard !hasLeft else { return }
+        pump.perform { [weak self] in
+            guard let self, !self.hasLeft, !self.isInBackground else { return }
+            self.isInBackground = true
+            for timer in self.awayTimers.values { timer.cancel() }
+            self.awayTimers = [:]
+            self.syncClocks()
+        }
+    }
+
+    /// The host's app is back (call on `scenePhase == .active`). Advertises again, so phones that lost the host can
+    /// find it, gives every held seat a fresh `reconnectGrace` (they could not come back while the host was away),
+    /// and restarts the match's clocks with the time away counted as paused.
+    public func returnToForeground() {
+        guard !hasLeft else { return }
+        pump.perform { [weak self] in
+            guard let self, !self.hasLeft, self.isInBackground else { return }
+            self.isInBackground = false
+            self.transport.restartDiscovery()
+            for pid in self.awayPlayers.sorted(by: { $0.rawValue < $1.rawValue }) { self.armAwayTimer(pid) }
+            self.syncClocks()
+        }
+    }
+
     /// Sends a ping to every player; answers land in `roundTripTimes`.
     public func pingAll() {
         guard !hasLeft else { return }
@@ -441,18 +480,23 @@ public final class HostSession: PlaySession {
     private func holdSeat(_ pid: PlayerID) -> Bool {
         guard reconnectGrace > 0, let m = match, !m.isFinished, m.active.contains(pid) else { return false }
         awayPlayers.insert(pid)
-        awayTimers[pid]?.cancel()
-        let grace = min(reconnectGrace, 3600)
-        awayTimers[pid] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(grace))
-            guard !Task.isCancelled, let self else { return }
-            self.pump.perform { [weak self] in self?.awayExpired(pid) }
-        }
+        armAwayTimer(pid)
         // Clients raise their own toast from `lobby.awayPlayerIDs` (see `ClientSession.applyLobby`).
         publishLobby()
         let name = lobby.player(pid)?.name ?? pid.rawValue
         feedback.toast(ClientSession.lostConnectionToast(name), symbol: ToastSymbol.lostConnection)
         return true
+    }
+
+    /// (Re)starts the countdown on `pid`'s held seat. While the host is in the background nothing counts down:
+    /// `returnToForeground()` arms every held seat afresh.
+    private func armAwayTimer(_ pid: PlayerID) {
+        awayTimers.removeValue(forKey: pid)?.cancel()
+        guard !isInBackground else { return }
+        let grace = min(reconnectGrace, 3600)
+        awayTimers[pid] = clock.schedule(after: grace) { [weak self] in
+            self?.pump.perform { [weak self] in self?.awayExpired(pid) }
+        }
     }
 
     /// Stops holding `pid`'s seat. Returns true if it was held.

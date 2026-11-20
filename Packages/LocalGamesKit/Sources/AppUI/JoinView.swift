@@ -14,6 +14,7 @@ struct JoinView: View {
     @State private var handedOff = false
     @State private var needsPrimer = LocalNetworkPrimer.isNeeded()
     @State private var probe = LocalNetworkProbe()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -36,6 +37,11 @@ struct JoinView: View {
         .onAppear { if !needsPrimer { startBrowsing() } }
         .onDisappear(perform: stopBrowsing)
         .onChange(of: browser?.joinState) { _, state in handle(state) }
+        // Back from Settings (Local Network turned on) or from another app: iOS may have stopped browsing.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, !handedOff, !flow.isConnecting else { return }
+            browser?.restartDiscovery()
+        }
         .sensoryFeedback(.error, trigger: flow.failureMessage) { _, new in new != nil }
     }
 

@@ -8,6 +8,7 @@ import Networking
 struct SessionContainerView: View {
     let model: AppModel
     let active: ActiveSession
+    @Environment(\.scenePhase) private var scenePhase
 
     private var session: any PlaySession { active.session }
 
@@ -43,6 +44,20 @@ struct SessionContainerView: View {
             !old && new ? SensoryFeedback.start : nil
         }
         .onChange(of: session.lobby.players, initial: true) { _, players in model.remember(players) }
+        // iOS suspends a backgrounded app and the radio drops: the host stops the match's clocks and seat holds
+        // until it is back, then advertises again; a client stops counting the wait for a missing host.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                active.host?.enterBackground()
+                active.client?.enterBackground()
+            case .active:
+                active.host?.returnToForeground()
+                active.client?.returnToForeground()
+            default:
+                break
+            }
+        }
         .onChange(of: session.phase) { _, phase in
             if let runtime = phase.runtime { model.remember(runtime.players) }
         }
@@ -147,7 +162,8 @@ private struct JoiningView: View {
     }
 }
 
-/// The link to the host dropped; the session is finding it again. Covers the game so taps don't go nowhere.
+/// The link to the host dropped (the host's phone locked or switched apps, or someone walked off); the session is
+/// finding it again for up to `ClientSession.reconnectGrace` (90 s). Covers the game so taps don't go nowhere.
 private struct ReconnectingOverlay: View {
     let hostName: String?
     let isOnSharePlay: Bool
@@ -176,15 +192,18 @@ private struct ReconnectingOverlay: View {
                 .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
                 .frame(width: 64, height: 64)
                 .background(AppTheme.Surface.oat, in: .circle)
-            Text("Reconnecting to \(hostName ?? "the host")\u{2026}")
-                .font(.title3.weight(.bold))
+            Text("Waiting for \(hostName ?? "the host")\u{2026}")
+                .font(.title2.weight(.bold))
                 .fontDesign(.rounded)
                 .foregroundStyle(AppTheme.Ink.primary)
                 .multilineTextAlignment(.center)
-            Text(isOnSharePlay ? "Keep this app open and stay on the FaceTime call."
-                               : "Keep this app open and stay close to \(hostName ?? "the host").")
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text(isOnSharePlay ? "Keep KTG open and stay on the FaceTime call. The game goes on when they're back."
+                               : "Keep KTG open and stay close to \(hostName ?? "the host"). The game goes on when they're back.")
                 .textRole(.secondary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             Button("Leave", action: onLeave)
                 .buttonStyle(.capsuleSecondary)
         }

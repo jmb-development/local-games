@@ -142,18 +142,48 @@ public final class MultipeerTransport: Transport {
         lastError = nil
         switch role {
         case let .host(sessionName):
-            // Bonjour TXT entries are limited to 255 bytes; count bytes, not Characters (emoji are up to 25+).
-            let info = [MultipeerService.sessionNameKey:
-                            MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
-            let adv = MCNearbyServiceAdvertiser(peer: mcPeer, discoveryInfo: info, serviceType: MultipeerService.serviceType)
-            adv.delegate = proxy
-            adv.startAdvertisingPeer()
-            advertiser = adv
+            startAdvertising(sessionName: sessionName)
         case .client:
-            let b = MCNearbyServiceBrowser(peer: mcPeer, serviceType: MultipeerService.serviceType)
-            b.delegate = proxy
-            b.startBrowsingForPeers()
-            browser = b
+            startBrowsing()
+        }
+    }
+
+    private func startAdvertising(sessionName: String) {
+        // Bonjour TXT entries are limited to 255 bytes; count bytes, not Characters (emoji are up to 25+).
+        let info = [MultipeerService.sessionNameKey:
+                        MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
+        let adv = MCNearbyServiceAdvertiser(peer: mcPeer, discoveryInfo: info, serviceType: MultipeerService.serviceType)
+        adv.delegate = proxy
+        adv.startAdvertisingPeer()
+        advertiser = adv
+    }
+
+    private func startBrowsing() {
+        let b = MCNearbyServiceBrowser(peer: mcPeer, serviceType: MultipeerService.serviceType)
+        b.delegate = proxy
+        b.startBrowsingForPeers()
+        browser = b
+    }
+
+    /// Back from the background, where iOS may have stopped the advertiser or browser of a suspended app: starts a
+    /// fresh one. Links that are still up are untouched. A host always advertises again (its players look for it
+    /// by its unchanged `PeerID`); a client browses again only while it has no host or is getting back to one, and
+    /// a reconnecting client re-invites its host as soon as it shows up.
+    public func restartDiscovery() {
+        guard isRunning else { return }
+        switch role {
+        case let .host(sessionName):
+            advertiser?.stopAdvertisingPeer()
+            advertiser?.delegate = nil
+            advertiser = nil
+            startAdvertising(sessionName: sessionName)
+        case .client:
+            guard reconnectTarget != nil || connectedPeers.isEmpty else { return }
+            browser?.stopBrowsingForPeers()
+            browser?.delegate = nil
+            browser = nil
+            startBrowsing()
+            retryReconnect()
         }
     }
 
