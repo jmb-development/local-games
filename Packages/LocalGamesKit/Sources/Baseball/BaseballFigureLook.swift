@@ -219,10 +219,18 @@ struct SpoonBallFigureState {
     /// writing only what changed.
     func place(_ place: Fig.Placement, entity: Entity, body: Entity) {
         if simd_distance(entity.position, place.feet) > 0.0001 { entity.position = place.feet }
-        entity.orientation = simd_quatf(angle: place.yaw, axis: [0, 1, 0])
+        let turn = simd_quatf(angle: place.yaw, axis: [0, 1, 0])
+        if !Self.same(entity.orientation, turn) { entity.orientation = turn }
         if abs(entity.scale.x - place.scale) > 0.0001 { entity.scale = SIMD3(repeating: place.scale) }
-        body.position = [0, place.lift, 0]
-        body.orientation = simd_quatf(angle: -place.tip, axis: [0, 0, 1])
+        let lift = SIMD3<Float>(0, place.lift, 0)
+        if simd_distance(body.position, lift) > 0.0001 { body.position = lift }
+        let tip = simd_quatf(angle: -place.tip, axis: [0, 0, 1])
+        if !Self.same(body.orientation, tip) { body.orientation = tip }
+    }
+
+    /// Whether two turns are the same to well under a tenth of a degree (either sign of the quaternion).
+    private static func same(_ a: simd_quatf, _ b: simd_quatf) -> Bool {
+        abs(simd_dot(a.vector, b.vector)) > 1 - 1e-7
     }
 
     /// Poses the joints for `drive` (only when it changed).
