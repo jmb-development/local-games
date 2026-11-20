@@ -427,6 +427,18 @@ final class BaseballFigureTests: XCTestCase {
         XCTAssertEqual(crouch.capTop.y * Fig.catcherScale, F.catcherHeight, accuracy: 1e-3)
         XCTAssertGreaterThan(Fig.catcherScale, 0.7, "still a figure, not a doll")
         XCTAssertLessThan(Fig.catcherScale, 1)
+        // Out fielding, the catcher grows smoothly to full size as it leaves the plate.
+        XCTAssertEqual(Fig.catcherScale(away: 0), Fig.catcherScale)
+        XCTAssertEqual(Fig.catcherScale(away: Fig.catcherHome), Fig.catcherScale)
+        XCTAssertEqual(Fig.catcherScale(away: Fig.catcherHome + Fig.catcherGrows), 1)
+        XCTAssertEqual(Fig.catcherScale(away: 40), 1)
+        var last = Fig.catcherScale
+        for k in 0...60 {
+            let scale = Fig.catcherScale(away: Float(k) * 0.05)
+            XCTAssertGreaterThanOrEqual(scale, last)
+            XCTAssertLessThan(scale - last, 0.02, "no jump")
+            last = scale
+        }
         var spots = [F.mittRest]
         for x in stride(from: -SpoonBallPitchPath.catcherReach, through: SpoonBallPitchPath.catcherReach, by: 0.4) {
             var m = F.mittCatch(0)

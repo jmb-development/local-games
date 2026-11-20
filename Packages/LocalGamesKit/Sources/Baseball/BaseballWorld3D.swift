@@ -774,7 +774,9 @@ final class SpoonBallScene {
             guard var figure = piece.figure else { continue }
             let p = playing ? client.fielderSpot(i, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
                                                  held: held, now: now) : Baseball.fielderHomes[i]
-            if i == 1, (p - Baseball.fielderHomes[1]).length < 0.5 { continue }
+            // How far the catcher is from its spot behind the plate (used for the catcher only).
+            let catcherAway = Float((p - Baseball.fielderHomes[1]).length)
+            if i == 1, catcherAway < Fig.catcherHome { continue }
             if i == 1 { catcherHome = false }
             // The pitcher stands a step to the first-base side of the cookie's middle, where it holds the tomato.
             var feet = Self.ground(i == 0 ? p + Vec2(Double(Fig.pitcherStep), 0) : p)
@@ -816,7 +818,9 @@ final class SpoonBallScene {
                 if d > -0.3 { tip = 1.15 * Float(min(1, (d + 0.3) / 0.25)) }
             }
             if i == 0, view.phase == .pitch { tip = Fig.pitcherRock(time: pitchTime) }
-            let place = Fig.Placement(feet: feet, yaw: yaw, tip: tip, lift: lift, scale: i == 1 ? Fig.catcherScale : 1)
+            // The catcher out fielding grows to full size as it leaves the plate.
+            let place = Fig.Placement(feet: feet, yaw: yaw, tip: tip, lift: lift,
+                                      scale: i == 1 ? Fig.catcherScale(away: catcherAway) : 1)
             figure.place(place, entity: piece.entity, body: piece.body)
             if let layout {
                 figure.pose(Fig.layingOut(ball: ball.map(place.local), down: Float(layout.down),

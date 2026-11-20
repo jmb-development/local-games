@@ -463,6 +463,18 @@ public enum SpoonBallFigure {
     public static let catcherSink: Float = 1.4
     public static let catcherLean: Float = 0.6
     public static let catcherScale: Float = SpoonBallFraming.catcherHeight / crouchedHeight
+    /// The catcher's size when it is `away` from its spot behind the plate (field units): `catcherScale` there,
+    /// growing smoothly to full size by `catcherGrows` away, so a catcher out fielding a ball is as big as every
+    /// other fielder (only the crouch behind the plate needs it smaller).
+    public static func catcherScale(away: Float) -> Float {
+        let u = min(max((away - catcherHome) / catcherGrows, 0), 1)
+        return catcherScale + (1 - catcherScale) * u * u * (3 - 2 * u)
+    }
+    /// How near its spot the catcher still counts as at home (the scene poses it crouched there), and how much
+    /// further away it is at full size.
+    public static let catcherHome: Float = 0.5
+    public static let catcherGrows: Float = 2.5
+
     /// How tall the catcher's crouch is at full size (the top of the cap).
     public static var crouchedHeight: Float {
         var d = Drive()
