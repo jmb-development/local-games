@@ -1,0 +1,44 @@
+# Runs the LocalGamesKit test suite (game logic, rules, bots, networking) on Linux. No macOS runners: the iOS app
+# itself is built in Xcode on John's own machine, so the iPhone-only screen code is not compiled here.
+#
+# Where it runs: the repository variable CI_RUNS_ON if it is set (for example "ubuntu-latest" for a GitHub-hosted
+# Linux runner), otherwise John's self-hosted Ubuntu runner with the "ubuntu-server" label. Until a runner with
+# that label serves this repository, jobs wait in the queue and cost nothing.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: LocalGamesKit tests (Linux)
+    runs-on: ${{ vars.CI_RUNS_ON || 'ubuntu-server' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Swift 6.0
+        uses: swift-actions/setup-swift@v2
+        with:
+          swift-version: "6.0"
+      - name: Show toolchain
+        run: swift --version
+      - name: Run the test suite
+        working-directory: Packages/LocalGamesKit
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee test.log | grep -E "error:|failed|Executed .* tests" || true
+          grep -q "with 0 failures" test.log && ! grep -qE "error:|[1-9][0-9]* failures" test.log
+      - name: Upload test log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log
+          path: Packages/LocalGamesKit/test.log
+          retention-days: 7
