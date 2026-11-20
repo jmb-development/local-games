@@ -105,6 +105,35 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertNil(B.stealThrow(none, pitch: try XCTUnwrap(third.state.pitch)), "nothing to draw")
     }
 
+    /// Thrown out stealing for the third out on ball one ends the half in the middle of an at-bat: that batter's
+    /// turn wasn't used, so they lead off their side's next half (not the teammate after them).
+    func testAStealThatEndsTheHalfMidAtBatKeepsTheBatterUp() throws {
+        var sim = try pitched(bases: 0b001, outs: 2, kind: .sizzler, y: 1.6)
+        let half = sim.state.half
+        let batter = try XCTUnwrap(sim.state.batter)
+        let runner = try XCTUnwrap(B.stealBy(sim.state))
+        XCTAssertNotEqual(batter, runner)
+        XCTAssertEqual(B.present(sim.state.teams[half], sim.state).count, 2, "two a side")
+        let quick = try XCTUnwrap(sim.state.pitch)
+        try steal(&sim, runners: 1 << 1, at: quick.plateTime - 0.1)
+        sim.state.steal?.release = B.stealThrowRelease
+        try take(&sim)
+        XCTAssertEqual(sim.state.call, .ball)
+        XCTAssertEqual(sim.state.outs, 3, "caught stealing for the third out")
+        XCTAssertFalse(sim.state.atBatOver)
+        while sim.state.phase != .switchSides { try sim.tick(B.dt) }
+        XCTAssertNotEqual(sim.state.half, half)
+        // The other side's half, then this side again: the same batter leads off, from a fresh count.
+        _ = B.endHalf(&sim.state)
+        XCTAssertEqual(sim.state.half, half)
+        XCTAssertEqual(sim.state.batter, batter, "the batter whose at-bat was cut short leads off")
+        XCTAssertEqual(sim.state.balls, 0)
+        // And on from there as ever: the teammate bats next.
+        sim.state.atBatOver = true
+        _ = B.afterPlay(&sim.state)
+        XCTAssertEqual(sim.state.batter, runner)
+    }
+
     /// A runner can only steal a base that is empty or whose runner is going too: the runner on first alone, with
     /// second taken, is refused by the host and the phone's button is off; All sends both.
     func testAStealIntoATakenBaseIsRefused() throws {

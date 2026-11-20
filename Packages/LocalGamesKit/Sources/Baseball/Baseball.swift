@@ -1255,6 +1255,11 @@ public enum Baseball: GameDefinition {
             finish(&state)
             return []
         }
+        // A steal can end the half in the middle of an at-bat (thrown out for the third out on a ball, or a steal of
+        // home that reaches the run limit): that batter's turn wasn't used, so they lead off next time.
+        if !state.atBatOver, state.steal != nil, state.battingOrder[state.half] > 0 {
+            state.battingOrder[state.half] -= 1
+        }
         if state.half == 1 { state.inning += 1 }
         state.half = 1 - state.half
         state.outs = 0
