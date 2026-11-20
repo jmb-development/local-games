@@ -16,7 +16,7 @@ import AppUI
 /// - **On the ground**: it bounces (`bounceRestitution`, keeping `bounceGrip` of its speed along the ground) until
 ///   the bounce is too small, then rolls with friction (`rollFriction`) until it stops. Grounders skip.
 /// - **The wall** (the chocolate bar, `SpoonBallFraming`'s panels): a ball still over the wall's top (`wallTop`:
-///   where the drawn ball, `SpoonBallFraming.drawnHeight`, clears the drawn `wallHeight`) as it reaches the inner
+///   fixed where the drawn ball, `SpoonBallFraming.drawnHeight`, clears the drawn `wallHeight`) as it reaches the inner
 ///   face is gone, a home run (it may glance off the top on its way over); lower, it caroms back off the panel
 ///   it hit. The panels are flat, sixteen of them, exactly where the scene stands them.
 /// - **Foul lines**: fair or foul as in the real rules (`isFoul`): a ball that first lands past the bases is
@@ -72,21 +72,26 @@ extension Baseball {
     /// Off the wall: this much of its speed into the panel comes back, and `wallGrip` of its speed along it.
     public static let wallRestitution = 0.4
     public static let wallGrip = 0.8
-    /// The ball's radius on the field (the drawn tomato's, `SpoonBallFraming.ballRadius`): it caroms with its
-    /// side touching the chocolate, not its middle.
-    public static var flightBallRadius: Double { Double(SpoonBallFraming.ballRadius) }
-    /// The wall's top in flight heights: where the drawn ball's bottom (`SpoonBallFraming.drawnHeight`) just
-    /// clears the drawn wall (`SpoonBallFraming.wallHeight`), found by halving since `drawnHeight` only rises.
-    public static let wallTop: Double = {
-        let wall = SpoonBallFraming.wallHeight
-        var low = 0.0, high = 1.0
-        while SpoonBallFraming.drawnHeight(high) < wall { high *= 2 }
-        for _ in 0..<80 {
-            let mid = (low + high) / 2
-            if SpoonBallFraming.drawnHeight(mid) < wall { low = mid } else { high = mid }
-        }
-        return high
-    }()
+    // The wall and the ball as the rules see them: fixed numbers, so a ruling never moves when the drawing does
+    // (the tomato is sized from the zone, `SpoonBallFraming.zoneUnit`). Each is the drawing's at today's
+    // proportions, and `BaseballFlightTests.testTheRulesWallIsTheDrawnWall` holds the two together.
+
+    /// The ball's radius on the field: it caroms with its side touching the chocolate, not its middle (the drawn
+    /// tomato's, `SpoonBallFraming.ballRadius`).
+    public static let flightBallRadius: Double = 1.1050000190734863
+    /// The wall's top in flight heights: where the drawn ball (`SpoonBallFraming.drawnHeight`) just clears the
+    /// drawn wall (`SpoonBallFraming.wallHeight`).
+    public static let wallTop: Double = 5.866666555404663
+    /// How thick the wall is, inner face to back (the drawn `SpoonBallFraming.wallDepth`).
+    public static let wallThickness: Double = 2.0
+    /// The wall's flat panels, evenly between the foul lines (the drawn `SpoonBallFraming.wallPanels`).
+    public static let flightWallPanels = 16
+
+    /// The bearing (degrees from centre field, + toward right) of the middle of wall panel `index`
+    /// (`SpoonBallFraming.wallBearing`).
+    public static func flightWallBearing(panel index: Int) -> Double {
+        -foulAngle + 2 * foulAngle * (Double(index) + 0.5) / Double(flightWallPanels)
+    }
     /// The highest a fielder can glove the ball (flight height): above this it flies over them.
     public static let catchHeight = 1.6
     /// Seconds before a fielder starts to run at the crack of the spoon (the old rules' reach used the same).
@@ -262,7 +267,7 @@ extension Baseball {
             var p = SIMD3<Double>(0, 0, B.flightStartHeight)
             var v = SIMD3<Double>(flat * dx, flat * dy, speed * sin(a))
             let face = B.fenceDistance - B.flightBallRadius
-            let back = B.fenceDistance + Double(SpoonBallFraming.wallDepth) + B.flightBallRadius
+            let back = B.fenceDistance + B.wallThickness + B.flightBallRadius
             let top = B.wallTop
             var t = 0.0
             var rolling = false, stopped = false, reachedWall = false
@@ -450,11 +455,8 @@ extension Baseball {
 
     // MARK: The wall
 
-    /// The outward direction (unit, field x and y) of each wall panel, from the middle of the scene's panels
-    /// (`SpoonBallFraming.wallBearing`).
-    static let wallNormals: [Vec2] = (0..<SpoonBallFraming.wallPanels).map {
-        polar(1, SpoonBallFraming.wallBearing(panel: $0))
-    }
+    /// The outward direction (unit, field x and y) of each wall panel, through its middle (`flightWallBearing`).
+    static let wallNormals: [Vec2] = (0..<flightWallPanels).map { polar(1, flightWallBearing(panel: $0)) }
 
     /// How far out toward the wall `p` is: its distance along the normal of the panel it is in front of (the panels
     /// are flat, so this is the most of any panel's). The wall's inner face is at `fenceDistance`.

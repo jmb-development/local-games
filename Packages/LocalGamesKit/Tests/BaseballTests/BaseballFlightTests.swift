@@ -236,6 +236,28 @@ final class BaseballFlightTests: XCTestCase {
         }
     }
 
+    /// The rules' wall and ball are fixed numbers (`wallTop`, `flightBallRadius`, `wallThickness`, the panels),
+    /// and at today's proportions they are the drawing's: the drawn ball (`drawnHeight`) is just clear of the drawn
+    /// wall at the rules' top (found afresh by halving, as it once was computed), the drawn tomato is the rules'
+    /// ball, and the scene's panels stand where the rules' do. If the drawing's knobs move, this says the rules no
+    /// longer match it, rather than the rulings moving with the art.
+    func testTheRulesWallIsTheDrawnWall() {
+        var low = 0.0, high = 1.0
+        while F.drawnHeight(high) < F.wallHeight { high *= 2 }
+        for _ in 0..<80 {
+            let mid = (low + high) / 2
+            if F.drawnHeight(mid) < F.wallHeight { low = mid } else { high = mid }
+        }
+        XCTAssertEqual(B.wallTop, high, "where the drawn ball clears the drawn wall")
+        XCTAssertEqual(B.flightBallRadius, Double(F.ballRadius), "the drawn tomato")
+        XCTAssertEqual(B.wallThickness, Double(F.wallDepth))
+        XCTAssertEqual(B.flightWallPanels, F.wallPanels)
+        for panel in 0..<F.wallPanels {
+            XCTAssertEqual(B.flightWallBearing(panel: panel), F.wallBearing(panel: panel), "panel \(panel)")
+            XCTAssertEqual(B.wallNormals[panel], B.polar(1, F.wallBearing(panel: panel)))
+        }
+    }
+
     /// A ball still over the wall's top as it reaches the inner face is a home run; lower, it comes back off the
     /// panel, and no ball ever goes through the wall.
     func testOverTheWallIsAHomeRunAndLowerCaromsBack() {
