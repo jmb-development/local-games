@@ -81,12 +81,15 @@ public enum LocalNetworkHelp: Equatable, Sendable {
 ///
 /// iOS asks only once. While its prompt is up the app is inactive and the browser may already report "policy
 /// denied" although nobody has answered, so a denial counts only once it has lasted `confirmDelay` with the app
-/// active. Coming back to the app (from the prompt or from Settings) starts a fresh check (`restart`): old signals
-/// are forgotten, a screen already showing stays until the browser runs, and then it goes away.
+/// active. The browser can also report `ready` just before "policy denied", so access counts as allowed when a
+/// phone is found (`found`), or after `ready` has held for `confirmDelay` with no denial. Coming back to the app
+/// (from the prompt or from Settings) starts a fresh check (`restart`): old signals are forgotten, and a screen
+/// already showing stays until the new check says access works, and then it goes away.
 public struct LocalNetworkAccess: Equatable, Sendable {
     /// What the browsers report.
     public enum Signal: Equatable, Sendable {
-        /// The Network framework browser is running: access is allowed.
+        /// The Network framework browser is running. It can get here before it reports "policy denied", so this
+        /// means allowed only once `confirmDelay` passes with no denial and the app active.
         case ready
         /// A nearby phone showed up: access is allowed.
         case found
@@ -120,7 +123,10 @@ public struct LocalNetworkAccess: Equatable, Sendable {
     public private(set) var isAppActive: Bool
     /// When the current "policy denied" started counting (only while active).
     public private(set) var deniedSince: Date?
+    /// When the browser's `ready` started counting (only while active, and with no denial since).
+    public private(set) var readySince: Date?
     private var sawPolicyDenied = false
+    private var sawReady = false
 
     /// Starts with nothing known.
     public init(isAppActive: Bool = true) { self.isAppActive = isAppActive }
@@ -131,11 +137,21 @@ public struct LocalNetworkAccess: Equatable, Sendable {
     /// Takes in what a browser reported at `now`.
     public mutating func receive(_ signal: Signal, at now: Date) {
         switch signal {
-        case .ready, .found:
+        case .found:   // a phone showed up: nothing could be clearer
             sawPolicyDenied = false
             deniedSince = nil
+            sawReady = false
+            readySince = nil
             verdict = .allowed
             return
+        case .ready:
+            // A browser that recovered from a denial counts as a fresh start; it still has to hold.
+            sawPolicyDenied = false
+            deniedSince = nil
+            if !sawReady {
+                sawReady = true
+                readySince = isAppActive ? now : nil
+            }
         case let .waiting(code), let .failed(code):
             guard code == Self.policyDeniedCode else { return }   // other errors say nothing about permission
             noteDenial(at: now)
@@ -146,6 +162,8 @@ public struct LocalNetworkAccess: Equatable, Sendable {
     }
 
     private mutating func noteDenial(at now: Date) {
+        sawReady = false        // the `ready` before it didn't mean allowed after all
+        readySince = nil
         guard !sawPolicyDenied else { return }
         sawPolicyDenied = true
         deniedSince = isAppActive ? now : nil
@@ -155,12 +173,14 @@ public struct LocalNetworkAccess: Equatable, Sendable {
     public mutating func appResignedActive() {
         isAppActive = false
         deniedSince = nil
+        readySince = nil
     }
 
     /// The app is active again; a denial still being reported starts counting from `now`.
     public mutating func appBecameActive(at now: Date) {
         isAppActive = true
         if sawPolicyDenied, deniedSince == nil { deniedSince = now }
+        if sawReady, readySince == nil { readySince = now }
         update(at: now)
     }
 
@@ -169,6 +189,8 @@ public struct LocalNetworkAccess: Equatable, Sendable {
     public mutating func restart() {
         sawPolicyDenied = false
         deniedSince = nil
+        sawReady = false
+        readySince = nil
     }
 
     /// Whether the radio's discovery should start over when the verdict goes from `old` to `new`: once access works
@@ -177,17 +199,21 @@ public struct LocalNetworkAccess: Equatable, Sendable {
         new == .allowed && old != .allowed && (old == .denied || hasDiscoveryError)
     }
 
-    /// When to call `update(at:)` next so a pending denial is confirmed on time; `nil` when nothing is pending.
+    /// When to call `update(at:)` next so a pending denial or a pending `ready` is confirmed on time; `nil` when
+    /// nothing is pending.
     public var nextCheck: Date? {
-        guard verdict != .denied, let deniedSince else { return nil }
-        return deniedSince.addingTimeInterval(Self.confirmDelay)
+        if verdict != .denied, let deniedSince { return deniedSince.addingTimeInterval(Self.confirmDelay) }
+        if verdict != .allowed, let readySince { return readySince.addingTimeInterval(Self.confirmDelay) }
+        return nil
     }
 
     /// Re-evaluates at `now`.
     public mutating func update(at now: Date) {
-        guard isAppActive, verdict != .denied else { return }
-        if let deniedSince, now.timeIntervalSince(deniedSince) >= Self.confirmDelay {
+        guard isAppActive else { return }
+        if verdict != .denied, let deniedSince, now.timeIntervalSince(deniedSince) >= Self.confirmDelay {
             verdict = .denied
+        } else if verdict != .allowed, let readySince, now.timeIntervalSince(readySince) >= Self.confirmDelay {
+            verdict = .allowed
         }
     }
 }

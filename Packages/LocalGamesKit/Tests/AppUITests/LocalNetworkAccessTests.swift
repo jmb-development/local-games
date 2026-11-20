@@ -79,13 +79,47 @@ final class LocalNetworkAccessTests: XCTestCase {
         XCTAssertEqual(LocalNetworkAccess.policyDeniedCode, -65570, "kDNSServiceErr_PolicyDenied")
     }
 
-    func testARunningBrowserMeansAllowed() {
+    func testARunningBrowserMeansAllowedOnlyOnceItHolds() {
         var access = LocalNetworkAccess()
         XCTAssertEqual(access.verdict, .unknown)
         access.receive(.ready, at: t0)
+        XCTAssertEqual(access.verdict, .unknown, "ready can come just before policy denied")
+        XCTAssertEqual(access.nextCheck, t0.addingTimeInterval(LocalNetworkAccess.confirmDelay))
+        access.update(at: t0.addingTimeInterval(LocalNetworkAccess.confirmDelay - 0.1))
+        XCTAssertEqual(access.verdict, .unknown)
+        access.update(at: t0.addingTimeInterval(LocalNetworkAccess.confirmDelay))
         XCTAssertEqual(access.verdict, .allowed)
         XCTAssertFalse(access.isDenied)
         XCTAssertNil(access.nextCheck)
+    }
+
+    func testReadyThenPolicyDeniedIsADenial() {
+        var access = LocalNetworkAccess()
+        access.receive(.ready, at: t0)
+        access.receive(denied, at: t0.addingTimeInterval(0.3))
+        access.update(at: t0.addingTimeInterval(2.1))
+        XCTAssertNotEqual(access.verdict, .allowed, "the ready before the denial meant nothing")
+        access.update(at: t0.addingTimeInterval(0.3 + LocalNetworkAccess.confirmDelay))
+        XCTAssertTrue(access.isDenied)
+    }
+
+    func testAFoundPhoneMeansAllowedAtOnce() {
+        var access = LocalNetworkAccess()
+        access.receive(.found, at: t0)
+        XCTAssertEqual(access.verdict, .allowed)
+        XCTAssertNil(access.nextCheck)
+    }
+
+    func testReadyBehindThePromptDoesNotCount() {
+        var access = LocalNetworkAccess()
+        access.appResignedActive()
+        access.receive(.ready, at: t0)
+        access.update(at: t0.addingTimeInterval(30))
+        XCTAssertEqual(access.verdict, .unknown, "nobody has answered the prompt yet")
+        let back = t0.addingTimeInterval(31)
+        access.appBecameActive(at: back)
+        access.update(at: back.addingTimeInterval(LocalNetworkAccess.confirmDelay))
+        XCTAssertEqual(access.verdict, .allowed, "still running with the app active: allowed")
     }
 
     func testDenialCountsOnlyAfterItLastsWithTheAppActive() {
@@ -121,9 +155,9 @@ final class LocalNetworkAccessTests: XCTestCase {
         // Allow: the app is active again and the probe starts a fresh check, whose browser runs.
         access.restart()
         access.appBecameActive(at: t0.addingTimeInterval(4))
+        access.receive(.ready, at: t0.addingTimeInterval(4.2))
         access.update(at: t0.addingTimeInterval(10))
         XCTAssertFalse(access.isDenied, "the old signal doesn't count after a fresh start")
-        access.receive(.ready, at: t0.addingTimeInterval(4.2))
         XCTAssertEqual(access.verdict, .allowed)
     }
 
@@ -190,6 +224,8 @@ final class LocalNetworkAccessTests: XCTestCase {
         access.appBecameActive(at: t0.addingTimeInterval(40))
         XCTAssertTrue(access.isDenied, "no flicker before the fresh check answers")
         access.receive(.ready, at: t0.addingTimeInterval(40.3))
+        XCTAssertTrue(access.isDenied, "still up until the running browser holds")
+        access.update(at: t0.addingTimeInterval(40.3 + LocalNetworkAccess.confirmDelay))
         XCTAssertFalse(access.isDenied, "access works: the screen goes away")
     }
 

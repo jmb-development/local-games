@@ -15,6 +15,10 @@ struct JoinView: View {
     @State private var needsPrimer = LocalNetworkPrimer.isNeeded()
     @State private var probe = LocalNetworkProbe()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
+
+    /// On a FaceTime call, joining goes through SharePlay, not the Local Network: no denied screen then.
+    private var isInCall: Bool { sharePlay?.isInCall == true || model.isOnSharePlay }
 
     var body: some View {
         Group {
@@ -33,7 +37,7 @@ struct JoinView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
-        .localNetworkDeniedScreen(probe: probe, isEnabled: !needsPrimer && !handedOff,
+        .localNetworkDeniedScreen(probe: probe, isEnabled: !needsPrimer && !handedOff && !isInCall,
                                   discoveryError: browser?.lastError) {
             browser?.restartDiscovery()   // access works now: clear the old error and look again
         }
