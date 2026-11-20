@@ -103,8 +103,10 @@ public enum SpoonBallSwing {
     }
     public static var footClear: Float { fitting(person(1.05), person(fittedFootClear)) }
     /// With the zone fitted the batter stands in close, as a real one does: the reach round its feet this far
-    /// (a person's size) short of the cutter's edge, so the bat-length spoon still covers the whole zone.
-    static let fittedFootClear: Float = 0.4
+    /// (a person's size) short of the cutter's edge, so the bat-length spoon still covers the whole zone. 0.6:
+    /// at the toy scale's batting shot that keeps the batter's piece, stepped in all the way for a far ring, 12 pt
+    /// or more left of the zone on both phones (at 0.4 it came within about 8).
+    static let fittedFootClear: Float = 0.6
     /// The steepest the spoon's line is at contact when a flatter line still crosses the ring (radians), the
     /// least run it reckons the slope over (so a ring right beside the hands does not stand the spoon on end), and
     /// the part of the ring it must cross: seven tenths of the smallest ring (the one of a full-power swing) at the

@@ -9,7 +9,7 @@ import simd
 /// The batter's wooden spoon is one rigid piece: it never stretches, it lines up with the aim ring by moving the
 /// batter's hands and a short step, and through every frame of every swing it stays in the picture and off the
 /// HUD (`SpoonBallSwing`).
-final class BaseballSwingTests: XCTestCase {
+class BaseballSwingTests: XCTestCase {
     typealias B = Baseball
     typealias F = SpoonBallFraming
     typealias S = SpoonBallSwing

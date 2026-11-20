@@ -276,13 +276,13 @@ public enum SpoonBallFraming {
     ///
     /// At the toy scale the plate is 19 units off, 50 times the fitted zone's half-width, so the view is a long
     /// lens from far behind (field of view 3.5, eye 81 behind the mound and 13.5 up, 6 out past the throwing
-    /// shoulder, looking at (0, 0.75, 0)): the zone about 51 pt wide on the SE rather than 10, the pitcher whole
+    /// shoulder, looking at (-0.04, 0.75, 0)): the zone about 51 pt wide on the SE rather than 10, the pitcher whole
     /// and beside it, every pitch on screen. 7.3 degrees down: high enough that the runner leading off second,
     /// between the camera and the plate, passes under the bottom of the picture even on the wide phone; the
     /// narrow picture's top still meets the counter.
     public static var moundSide: Shot {
         designed(Shot(eye: [2.5, 19, -42], look: [1, 0.5, -2], fieldOfView: 40),
-                 toy: Shot(eye: [6, 13.5, -100], look: [0, 0.75, 0], fieldOfView: 3.5))
+                 toy: Shot(eye: [6, 13.5, -100], look: [-0.04, 0.75, 0], fieldOfView: 3.5))
     }
     /// The diamond from behind home, closer and steeper than the field shot, while a throw is picked on a ground
     /// ball (the bases big enough to be the tap targets).
