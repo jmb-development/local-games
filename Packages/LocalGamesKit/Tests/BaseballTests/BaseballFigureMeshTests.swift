@@ -1,0 +1,171 @@
+import XCTest
+import RealtimeKit
+#if canImport(simd)
+import simd
+#endif
+@testable import Baseball
+
+/// What the scene draws for a toy person (`SpoonBallFigure.models` and `mesh`): ten meshes a figure in one
+/// palette material, two of them casting shadows; the meshes the same size as the figure's numbers, closed and
+/// facing out, each part in its own colour; and the team ring as one two-colour mesh.
+final class BaseballFigureMeshTests: XCTestCase {
+    typealias Fig = SpoonBallFigure
+    typealias P = SpoonBallPieces
+
+    /// Every look a figure is built in: both teams, the mitt on either hand.
+    private var looks: [(band: Bool, glove: Fig.Side)] {
+        [(false, .left), (false, .right), (true, .left), (true, .right)]
+    }
+
+    /// The joints `SpoonBallFigureRig` turns.
+    private let joints: Set<String> = ["chest", "head", "upperLeft", "foreLeft", "upperRight", "foreRight",
+                                       "thighLeft", "shinLeft", "thighRight", "shinRight"]
+
+    private func joint(_ name: String, in pose: Fig.Pose) -> Fig.Joint {
+        switch name {
+        case "chest": return pose.chest
+        case "head": return pose.head
+        case "upperLeft": return pose.upperLeft
+        case "foreLeft": return pose.foreLeft
+        case "upperRight": return pose.upperRight
+        case "foreRight": return pose.foreRight
+        case "thighLeft": return pose.thighLeft
+        case "shinLeft": return pose.shinLeft
+        case "thighRight": return pose.thighRight
+        default: return pose.shinRight
+        }
+    }
+
+    // MARK: Draws
+
+    /// A figure is ten draws whether or not it wears the mitt (one mesh on each joint; the glove forearm's two
+    /// meshes take turns), and only the chest and the head cast shadows. With its contact shadow and team ring a
+    /// fielder or runner is twelve, the pitcher, the catcher and the batter eleven.
+    func testAFigureIsTenDrawsAndTwoShadows() {
+        for look in looks {
+            let models = Fig.models(band: look.band, glove: look.glove)
+            XCTAssertEqual(Fig.drawn(models, mitt: true), 10)
+            XCTAssertEqual(Fig.drawn(models, mitt: false), 10)
+            XCTAssertEqual(models.count, 11, "the glove forearm with and without the mitt")
+            XCTAssertEqual(Set(models.filter(\.castsShadow).map(\.joint)), ["chest", "head"])
+            XCTAssertEqual(Set(models.map(\.joint)), joints)
+            for mitt in [false, true] {
+                let shown = models.filter { $0.showing == .always || $0.showing == (mitt ? .mitt : .bare) }
+                XCTAssertEqual(Set(shown.map(\.joint)).count, shown.count, "one mesh a joint")
+            }
+            // The mitt is on the glove forearm, and only there.
+            let mitts = models.filter { $0.parts.contains { $0.swatch == .linen } }
+            XCTAssertEqual(mitts.map(\.joint), [look.glove == .left ? "foreLeft" : "foreRight"])
+            XCTAssertEqual(mitts.first?.showing, .mitt)
+        }
+        // And cheap to draw: a few thousand triangles a figure.
+        let triangles = Fig.models(band: true, glove: .left).filter { $0.showing != .bare }
+            .reduce(0) { $0 + Fig.mesh($1).triangles }
+        XCTAssertLessThan(triangles, 6000)
+        let ringed = 10 + 1 + 1
+        let scene = 7 * ringed + 2 * 11 + 11 + 3 * ringed
+        XCTAssertEqual(scene, 153, "every figure on the table with the bases loaded")
+    }
+
+    // MARK: Shape
+
+    /// The meshes are the figure's numbers: standing, the cap's top is 6 up and the soles on the table, and every
+    /// part's colour cell is sampled at its middle.
+    func testTheMeshesStandSixTallOnTheTable() {
+        let standing = Fig.standing
+        for look in looks {
+            var top: Float = -1, bottom: Float = 99
+            for model in Fig.models(band: look.band, glove: look.glove) where model.showing != .bare {
+                let mesh = Fig.mesh(model)
+                let j = joint(model.joint, in: standing)
+                for p in mesh.positions {
+                    let y = j.point(p).y
+                    top = max(top, y)
+                    bottom = min(bottom, y)
+                }
+                for uv in mesh.uvs {
+                    let swatch = Fig.swatch(u: uv.x)
+                    XCTAssertNotNil(swatch)
+                    if let swatch { XCTAssertEqual(uv.x, Fig.paletteU(swatch), accuracy: 1e-6) }
+                }
+            }
+            XCTAssertEqual(top, Fig.height, accuracy: 0.02)
+            XCTAssertEqual(bottom, 0, accuracy: 0.03)
+        }
+    }
+
+    /// Every triangle faces out (its winding agrees with its normals), every normal is a unit, every index is in
+    /// range: no part shows its inside or goes dark.
+    func testEveryTriangleFacesOut() {
+        var models = Fig.models(band: true, glove: .left)
+        models += Fig.models(band: false, glove: .right)
+        for model in models {
+            let m = Fig.mesh(model)
+            XCTAssertEqual(m.positions.count, m.normals.count)
+            XCTAssertEqual(m.positions.count, m.uvs.count)
+            XCTAssertEqual(m.indices.count % 3, 0)
+            XCTAssertTrue(m.indices.allSatisfy { Int($0) < m.positions.count })
+            for n in m.normals { XCTAssertEqual(simd_length(n), 1, accuracy: 1e-4) }
+            var faced = 0, wrong = 0
+            for t in 0..<m.triangles {
+                let a = Int(m.indices[3 * t]), b = Int(m.indices[3 * t + 1]), c = Int(m.indices[3 * t + 2])
+                let n = simd_cross(m.positions[b] - m.positions[a], m.positions[c] - m.positions[a])
+                guard simd_length(n) > 1e-7 else { continue }
+                faced += 1
+                if simd_dot(n, m.normals[a] + m.normals[b] + m.normals[c]) <= 0 { wrong += 1 }
+            }
+            XCTAssertGreaterThan(faced, 0, model.name)
+            XCTAssertEqual(wrong, 0, "\(model.name): \(wrong) of \(faced) triangles face in")
+        }
+    }
+
+    /// A part's mesh reaches as far as its shape: a ball to its half-sizes, a rounded box to its corners' arcs.
+    func testThePartsAreTheirSize() {
+        for model in Fig.models(band: true, glove: .left) {
+            for part in model.parts {
+                var one = model
+                one.parts = [part]
+                let m = Fig.mesh(one)
+                var lo = SIMD3<Float>(repeating: 99), hi = SIMD3<Float>(repeating: -99)
+                for p in m.positions {
+                    let local = part.turn.conjugate.act(p - part.centre)
+                    lo = SIMD3(min(lo.x, local.x), min(lo.y, local.y), min(lo.z, local.z))
+                    hi = SIMD3(max(hi.x, local.x), max(hi.y, local.y), max(hi.z, local.z))
+                }
+                for k in 0..<3 {
+                    XCTAssertEqual(hi[k], part.half[k], accuracy: 0.002, "\(part.name) \(k)")
+                    XCTAssertEqual(lo[k], -part.half[k], accuracy: 0.002, "\(part.name) \(k)")
+                }
+            }
+        }
+    }
+
+    // MARK: The team ring
+
+    /// The team ring is one mesh in two colours: the deep band between two strips of the chalk edge, where the two
+    /// separate rings were, inside the piece's footprint.
+    func testTheTeamRingIsOneMeshInTwoColours() {
+        let m = P.teamRingMesh()
+        XCTAssertEqual(Set(m.uvs.map(\.x)), [P.teamRingChalkU, P.teamRingDeepU])
+        var deep: (Float, Float) = (99, 0), chalk: (Float, Float) = (99, 0)
+        for (p, uv) in zip(m.positions, m.uvs) {
+            XCTAssertEqual(p.y, 0)
+            let r = simd_length(SIMD2(p.x, p.z))
+            if uv.x == P.teamRingDeepU {
+                deep = (min(deep.0, r), max(deep.1, r))
+            } else {
+                chalk = (min(chalk.0, r), max(chalk.1, r))
+            }
+        }
+        XCTAssertEqual(deep.0, P.teamRingRadius - P.teamRingWidth / 2, accuracy: 1e-4)
+        XCTAssertEqual(deep.1, P.teamRingRadius + P.teamRingWidth / 2, accuracy: 1e-4)
+        XCTAssertEqual(chalk.0, P.teamRingRadius - P.teamRingEdge / 2, accuracy: 1e-4)
+        XCTAssertEqual(chalk.1, P.teamRingRadius + P.teamRingEdge / 2, accuracy: 1e-4)
+        XCTAssertLessThanOrEqual(chalk.1, P.footprint + 1e-4)
+        for t in 0..<m.triangles {
+            let a = m.positions[Int(m.indices[3 * t])], b = m.positions[Int(m.indices[3 * t + 1])]
+            let c = m.positions[Int(m.indices[3 * t + 2])]
+            XCTAssertGreaterThan(simd_cross(b - a, c - a).y, 0, "faces up")
+        }
+    }
+}

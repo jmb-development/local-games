@@ -41,9 +41,10 @@ restyling another game. What it gets right:
 - Owner exemption from item 2 (peg figures): Spoon Ball's players are small chunky toy people
   (`SpoonBallFigure`, `SpoonBallLook.figure`), so a child can see which way each one faces (the cap's brim), the
   batter's two-handed grip on the spoon, the fielder's oven mitt and a throw. They stay toys: rounded boxes and
-  balls in the kit's materials, dot eyes and no mouth, team colour on the cap and torso (the Basils' cream band),
-  posed only by turning joint entities with shared meshes and materials. Keep them readable at a deep fielder's
-  34 pt and inside the draw budget (docs/ART_DIRECTION.md section 9, checked by `BaseballFigureTests`).
+  balls, dot eyes and no mouth, team colour on the cap and torso (the Basils' cream band), one mesh a joint in one
+  team palette material (ten draws a figure), posed only by turning joint entities with shared meshes. Keep them
+  readable at a deep fielder's 34 pt and inside the draw budget (docs/ART_DIRECTION.md section 9, checked by
+  `BaseballFigureTests` and `BaseballFigureMeshTests`).
 - Characters and the things a player must track stay fully inside the frame on the smallest supported iPhone in
   landscape, clear of the HUD, the joystick area and the Dynamic Island.
 - Players own the saturated colour. Set dressing is cream, wood, steel and muted glaze.

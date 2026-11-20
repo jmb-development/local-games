@@ -39,8 +39,9 @@ public enum SpoonBallPieces {
     public static let teamRingWidth: Float = 0.4
     public static let teamRingEdge: Float = 0.75
 
-    /// How high over the surface a piece stands on the team ring's chalk edge and its band: clear of every flat
-    /// layer drawn on the board and the cloth (`SpoonBallLayers`), so no line shows through a ring.
+    /// How high over the surface the team ring's chalk edge and its band stand: clear of every flat layer drawn on
+    /// the board and the cloth (`SpoonBallLayers`), so no line shows through a ring. The ring is one mesh
+    /// (`teamRingMesh`), edge and band side by side at the band's lift.
     public static let teamRingEdgeLift: Float = 0.10
     public static let teamRingBandLift: Float = 0.12
 

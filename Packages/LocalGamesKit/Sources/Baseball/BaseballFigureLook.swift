@@ -3,23 +3,29 @@ import RealityKit
 import UIKit
 import AppUI
 
-/// Spoon Ball's players in RealityKit: the toy person of `SpoonBallFigure`, built from rounded boxes and balls in
-/// the kit's materials (team toy paint, deep-coloured legs and brim, skin, rubber shoes and dot eyes, a linen
-/// oven mitt with a blue cuff). Built once per team and glove hand, then cloned: every clone shares the meshes
-/// and materials. Posed by turning its joint entities (`SpoonBallFigureRig.apply`); nothing is created, scaled or
-/// looked up per frame.
+/// Spoon Ball's players in RealityKit: the toy person of `SpoonBallFigure`, one mesh on each joint
+/// (`SpoonBallFigure.models`), the whole figure in one material, its team's toy-paint palette (team colour, deep,
+/// skin, rubber, cream, linen and the blue cuff, each with its own roughness and clearcoat). Ten draws a figure;
+/// the chest and the head cast shadows. Built once per team and glove hand, then cloned: every clone shares the
+/// meshes and the material. Posed by turning its joint entities (`SpoonBallFigureRig.apply`); nothing is created,
+/// scaled or looked up per frame.
 extension SpoonBallLook {
     typealias Fig = SpoonBallFigure
 
     private static var figures: [String: Entity] = [:]
+    private static var figureMeshes: [String: MeshResource] = [:]
+
+    /// The joints, in the order `SpoonBallFigureRig` finds them.
+    private static let jointNames = ["chest", "head", "upperLeft", "foreLeft", "upperRight", "foreRight",
+                                     "thighLeft", "shinLeft", "thighRight", "shinRight"]
 
     /// A team's figure standing on y = 0 and facing +X, the oven mitt on `glove`'s hand. The returned entity holds
-    /// one child named "body" (lean, bob and tip that), which holds the joints: "chest", "head", "upperLeft",
-    /// "foreLeft", "upperRight", "foreRight", "thighLeft", "shinLeft", "thighRight", "shinRight" (each a pivot
-    /// at its joint; arms and legs hang down its -Y), and the mitt ("mitt") under the glove forearm.
+    /// one child named "body" (lean, bob and tip that), which holds the joints (`jointNames`; each a pivot at its
+    /// joint, arms and legs hanging down its -Y), each holding its mesh. The glove forearm holds two: "mitt" (the
+    /// forearm in the oven mitt, shown) and "bareForearm" (hidden), swapped by `SpoonBallFigureRig.showMitt`.
     static func figure(team: Int, glove: SpoonBallFigure.Side) -> Entity {
         let t = min(max(team, 0), 1)
-        let key = "figure-\(t)-\(glove == .left ? "L" : "R")-\(KitchenMaterial.quality.rawValue)-\(GraphicsSettings.tier.rawValue)"
+        let key = "figure-\(t)-\(glove == .left ? "L" : "R")-\(KitchenMaterial.quality.rawValue)"
         if let proto = figures[key] { return proto.clone(recursive: true) }
         let style = TeamColor.spoonBall[t]
         let root = Entity()
@@ -27,108 +33,84 @@ extension SpoonBallLook {
         let body = Entity()
         body.name = "body"
         root.addChild(body)
-
-        let paint = KitchenMaterial.toyPaint(style.bright)
-        let deep = KitchenMaterial.toyPaintDeep(style.deep)
-        let skin = KitchenMaterial.toyPaint(KitchenPalette.skin)
-        let shoe = KitchenMaterial.rubber
-        let eye = KitchenMaterial.unlit(KitchenPalette.rubber)
-        let ball = MeshResource.generateSphere(radius: 1)
-
-        func joint(_ name: String) -> Entity {
+        var joints: [String: Entity] = [:]
+        for name in jointNames {
             let e = Entity()
             e.name = name
             body.addChild(e)
-            return e
-        }
-        func part(_ mesh: MeshResource, _ material: any RealityKit.Material, _ name: String, in parent: Entity,
-                  at position: SIMD3<Float>, scale: SIMD3<Float> = [1, 1, 1]) {
-            let e = KitchenProps.model(mesh, material, name: name)
-            e.position = position
-            e.scale = scale
-            parent.addChild(e)
-        }
-        /// A rounded rod `length` long between its rounded ends' middles, hanging down -Y from its joint.
-        func rod(length: Float, radius: Float) -> MeshResource {
-            .generateBox(width: 2 * radius, height: length + 2 * radius, depth: 2 * radius, cornerRadius: radius * 0.96)
+            joints[name] = e
         }
 
-        // Chest: the torso (and the Basils' cream band) standing up from the hips.
-        let chest = joint("chest")
-        let torsoHeight = Fig.torsoTop - Fig.torsoBottom
-        part(.generateBox(width: Fig.torsoDepth, height: torsoHeight, depth: Fig.torsoWidth, cornerRadius: 0.42), paint,
-             "torso", in: chest, at: [0, (Fig.torsoTop + Fig.torsoBottom) / 2, 0])
-        if style.hasCreamBand {
-            part(.generateBox(width: Fig.torsoDepth + 0.08, height: Fig.bandHeight, depth: Fig.torsoWidth + 0.08,
-                              cornerRadius: Fig.bandCorner),
-                 KitchenMaterial.toyPaint(KitchenPalette.ceramic), "band", in: chest, at: [0, Fig.bandMiddle, 0])
+        let material = figurePaint(team: t)
+        for model in Fig.models(band: style.hasCreamBand, glove: glove) {
+            let meshKey = "\(model.name)-\(style.hasCreamBand)-\(glove == .left ? "L" : "R")"
+            let mesh = figureMeshes[meshKey] ?? meshResource(Fig.mesh(model))
+            figureMeshes[meshKey] = mesh
+            let e = KitchenProps.model(mesh, material, name: model.name)
+            e.components.set(DynamicLightShadowComponent(castsShadow: model.castsShadow))
+            e.isEnabled = model.showing != .bare
+            joints[model.joint]?.addChild(e)
         }
 
-        // Head: skin, two dot eyes, the team cap's crown and its deep brim pointing the way it looks.
-        let head = joint("head")
-        part(ball, skin, "face", in: head, at: [0, Fig.headUp, 0], scale: SIMD3(repeating: Fig.headRadius))
-        for side in [-1, 1] as [Float] {
-            part(ball, eye, "eye", in: head, at: [Fig.eye.x, Fig.headUp + Fig.eye.y, side * Fig.eye.z],
-                 scale: SIMD3(repeating: Fig.eyeRadius))
-        }
-        part(ball, paint, "crown", in: head, at: [0, Fig.headUp + Fig.crownLift, 0], scale: Fig.crownHalf)
-        let brim = KitchenProps.model(.generateBox(width: Fig.brimSize.x, height: Fig.brimSize.y, depth: Fig.brimSize.z,
-                                                   cornerRadius: Fig.brimSize.y * 0.45), deep, name: "brim")
-        brim.position = [Fig.brimCentre.x, Fig.headUp + Fig.brimCentre.y, 0]
-        brim.orientation = simd_quatf(angle: -Fig.brimDip, axis: [0, 0, 1])
-        head.addChild(brim)
-
-        // Arms: a team sleeve, then a bare forearm whose round end is the hand.
-        let upper = rod(length: Fig.upperArm, radius: Fig.armRadius)
-        let fore = rod(length: Fig.foreArm, radius: Fig.handRadius)
-        for (side, name) in [(SpoonBallFigure.Side.left, "Left"), (.right, "Right")] {
-            let u = joint("upper\(name)")
-            part(upper, paint, "sleeve", in: u, at: [0, -Fig.upperArm / 2, 0])
-            let f = joint("fore\(name)")
-            part(fore, skin, "forearm", in: f, at: [0, -Fig.foreArm / 2, 0])
-            if side == glove { f.addChild(mitt(side: side)) }
-        }
-
-        // Legs: deep thighs and shins, rubber shoes pointing forward. On the low graphics tier the shoes go (the
-        // shins' round ends stand on the table), two fewer draws a figure.
-        let thigh = rod(length: Fig.thigh, radius: Fig.legRadius)
-        let shin = rod(length: Fig.shin, radius: Fig.legRadius)
-        let sole = MeshResource.generateBox(width: Fig.shoe.x, height: Fig.shoe.y, depth: Fig.shoe.z, cornerRadius: 0.15)
-        let shoes = GraphicsSettings.tier > .low
-        for name in ["Left", "Right"] {
-            part(thigh, deep, "thigh", in: joint("thigh\(name)"), at: [0, -Fig.thigh / 2, 0])
-            let s = joint("shin\(name)")
-            part(shin, deep, "shin", in: s, at: [0, -Fig.shin / 2, 0])
-            if shoes { part(sole, shoe, "shoe", in: s, at: [Fig.shoeAhead, -Fig.shin - 0.12, 0]) }
-        }
-
-        KitchenProps.castsShadows(root, true)
         SpoonBallFigureRig(root).apply(Fig.standing)
         figures[key] = root
         return root.clone(recursive: true)
     }
 
-    /// A fielder's oven mitt in the glove forearm's frame (`SpoonBallFigure.mittCentre`): a linen palm over the
-    /// hand, a thumb on the inside, a blue cuff round the wrist. The same linen and cuff as the catcher's big mitt.
-    private static func mitt(side: SpoonBallFigure.Side) -> Entity {
-        let holder = Entity()
-        holder.name = "mitt"
-        let linen = KitchenMaterial.linen(tint: KitchenPalette.linen, repeats: 3)
-        let ball = MeshResource.generateSphere(radius: 1)
-        let palm = KitchenProps.model(ball, linen, name: "palm")
-        palm.position = Fig.mittCentre
-        palm.scale = Fig.mittHalf
-        holder.addChild(palm)
-        let thumb = KitchenProps.model(ball, linen, name: "thumb")
-        // On the inside of the hand (toward the body's middle).
-        thumb.position = [Fig.thumbCentre.x, Fig.thumbCentre.y, -side.sign * Fig.thumbCentre.z]
-        thumb.scale = Fig.thumbHalf
-        holder.addChild(thumb)
-        let cuff = KitchenProps.model(.generateCylinder(height: Fig.cuffHeight, radius: Fig.cuffRadius),
-                                      KitchenMaterial.matteFood(Tint.hem), name: "cuff")
-        cuff.position = [0, Fig.cuffAt, 0]
-        holder.addChild(cuff)
-        return holder
+    /// A team's palette material: each `SpoonBallFigure.Swatch` cell in its colour, with the roughness and
+    /// clearcoat the separate materials had (lacquered toy paint, the deeper paint a little duller, matte rubber and
+    /// linen). Falls back to the team's plain toy paint if the textures cannot be made.
+    private static func figurePaint(team t: Int) -> any RealityKit.Material {
+        let style = TeamColor.spoonBall[t]
+        func cells<T>(_ value: (Fig.Swatch) -> T) -> [T] {
+            (0..<Fig.paletteCells).map { value(Fig.Swatch(rawValue: $0) ?? .paint) }
+        }
+        let colours = cells { swatch -> HexColor in
+            switch swatch {
+            case .paint: return style.bright
+            case .deep: return style.deep
+            case .skin: return KitchenPalette.skin
+            case .rubber: return KitchenPalette.rubber
+            case .cream: return KitchenPalette.ceramic
+            case .linen: return KitchenPalette.linen
+            case .cuff: return Tint.hem
+            }
+        }
+        let roughness = cells { swatch -> Float in
+            switch swatch {
+            case .paint, .skin, .cream: return 0.5
+            case .deep: return 0.6
+            case .rubber: return 0.75
+            case .linen: return 0.95
+            case .cuff: return 0.85
+            }
+        }
+        let clearcoat = cells { swatch -> Float in
+            switch swatch {
+            case .paint, .skin, .cream: return 0.6
+            case .deep: return 0.4
+            case .rubber, .linen, .cuff: return 0
+            }
+        }
+        let key = "spoonball-figure-\(t)"
+        guard let texture = KitchenTextures.palette(key, colours: colours) else {
+            return KitchenMaterial.toyPaint(style.bright)
+        }
+        return KitchenMaterial.palette(texture,
+                                       roughness: KitchenTextures.paletteValues("spoonball-figure-rough", values: roughness),
+                                       clearcoat: KitchenTextures.paletteValues("spoonball-figure-coat", values: clearcoat),
+                                       key: key)
+    }
+
+    /// `mesh` as a RealityKit mesh (positions, normals, palette coordinates, triangles).
+    static func meshResource(_ mesh: Fig.Mesh) -> MeshResource? {
+        guard !mesh.positions.isEmpty, !mesh.indices.isEmpty else { return nil }
+        var descriptor = MeshDescriptor()
+        descriptor.positions = MeshBuffers.Positions(mesh.positions)
+        descriptor.normals = MeshBuffers.Normals(mesh.normals)
+        descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(mesh.uvs)
+        descriptor.primitives = .triangles(mesh.indices)
+        return try? MeshResource.generate(from: [descriptor])
     }
 }
 
@@ -139,8 +121,9 @@ struct SpoonBallFigureRig {
     let chest, head: Entity
     let upperLeft, foreLeft, upperRight, foreRight: Entity
     let thighLeft, shinLeft, thighRight, shinRight: Entity
-    /// The fielder's oven mitt (nil if the figure has none).
+    /// The glove forearm in the oven mitt, and the same forearm bare (nil if the figure has none).
     let mitt: Entity?
+    let bare: Entity?
 
     init(_ figure: Entity) {
         func find(_ name: String) -> Entity { figure.findEntity(named: name) ?? Entity() }
@@ -155,6 +138,7 @@ struct SpoonBallFigureRig {
         thighRight = find("thighRight")
         shinRight = find("shinRight")
         mitt = figure.findEntity(named: "mitt")
+        bare = figure.findEntity(named: "bareForearm")
     }
 
     /// Turns every joint to `pose` (positions and rotations in the body's frame).
@@ -171,9 +155,11 @@ struct SpoonBallFigureRig {
         Self.set(shinRight, pose.shinRight)
     }
 
-    /// Shows or hides the mitt (the batter and the runners carry none; the catcher's hand is in the big one).
+    /// Shows or hides the mitt (the batter and the runners carry none; the catcher's hand is in the big one): the
+    /// glove forearm's mesh in the mitt, or the bare one.
     func showMitt(_ on: Bool) {
         if let mitt, mitt.isEnabled != on { mitt.isEnabled = on }
+        if let bare, bare.isEnabled == on { bare.isEnabled = !on }
     }
 
     private static func set(_ entity: Entity, _ joint: SpoonBallFigure.Joint) {
