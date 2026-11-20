@@ -570,7 +570,9 @@ public enum Football: GameDefinition {
         symbol: "soccerball",
         categories: [.realtime, .party, .kids],
         minPlayers: 2, maxPlayers: 4, minimumAge: 6, estimatedMinutes: 4,
-        tickRate: Football.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: true)
+        tickRate: Football.stepRate, sendsViewsUnreliably: true, sendsActionsUnreliably: true,
+        // 2: the bigger board, the fry basket goal, Lob and Slide (an older phone would draw and predict the old pitch).
+        wireVersion: 2)
 
     // MARK: Setup
 
