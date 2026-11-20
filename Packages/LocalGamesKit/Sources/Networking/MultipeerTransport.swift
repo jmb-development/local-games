@@ -190,12 +190,14 @@ public final class MultipeerTransport: Transport {
             advertiser?.stopAdvertisingPeer()
             advertiser?.delegate = nil
             advertiser = nil
+            lastError = nil   // a fresh try (e.g. back from turning Local Network on in Settings)
             startAdvertising(sessionName: sessionName)
         case .client:
             guard reconnectTarget != nil || connectedPeers.isEmpty else { return }
             browser?.stopBrowsingForPeers()
             browser?.delegate = nil
             browser = nil
+            lastError = nil
             startBrowsing()
             retryReconnect()
         }

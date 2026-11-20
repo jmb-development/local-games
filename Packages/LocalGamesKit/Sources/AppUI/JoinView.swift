@@ -33,6 +33,8 @@ struct JoinView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
+        .localNetworkDeniedScreen(probe: probe, isEnabled: !needsPrimer && !handedOff,
+                                  discoveryError: browser?.lastError)
         .navigationTitle("Join a game")
         .onAppear { if !needsPrimer { startBrowsing() } }
         .onDisappear(perform: stopBrowsing)

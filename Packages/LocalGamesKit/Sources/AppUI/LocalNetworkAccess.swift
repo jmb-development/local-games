@@ -24,7 +24,7 @@ public enum LocalNetworkPrimer {
 /// Which Local Network help a nearby screen shows. Pure, so the timing rules are tested on Linux.
 ///
 /// A denied Local Network permission is silent in MultipeerConnectivity: nobody shows up and nobody can join. The
-/// app watches for it two ways. A Network framework browser reports "policy denied" at once (`isDenied`), and
+/// app watches for it two ways. A Network framework browser reports "policy denied" (`LocalNetworkAccess`), and
 /// MultipeerConnectivity sometimes reports a discovery failure (`discoveryError`). Either shows the big
 /// `denied` card straight away. Otherwise, after a quiet spell, the softer `quiet` card says where the switch is.
 public enum LocalNetworkHelp: Equatable, Sendable {
@@ -48,9 +48,141 @@ public enum LocalNetworkHelp: Equatable, Sendable {
     }
 
     /// The big card's title.
-    public static let deniedTitle = "Phones can't find each other"
+    public static let deniedTitle = "This phone isn't allowed to find nearby phones"
     /// The big card's message: plain steps a grown-up can follow.
     public static let deniedMessage = "Ask a grown-up to open Settings and turn on Local Network for KTG."
+
+    /// The app's name as the Settings list shows it (`CFBundleDisplayName`), "KTG" when there is none.
+    public static func appName(in bundle: Bundle = .main) -> String {
+        let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.flatMap { $0.isEmpty ? nil : $0 } ?? "KTG"
+    }
+
+    /// The denied screen's steps, in the words a grown-up sees in Settings.
+    public static func deniedSteps(appName: String) -> [String] {
+        ["Open Settings.", "Scroll down and tap \(appName).", "Turn on Local Network."]
+    }
+
+    /// The other way there, for a grown-up who knows Settings.
+    public static func deniedOtherWay(appName: String) -> String {
+        "Or go to Settings > Privacy & Security > Local Network and turn on \(appName)."
+    }
+}
+
+/// Whether iOS lets this phone find nearby phones, worked out from what a Bonjour browser for KTG's own service
+/// reports. There is no API that answers directly; the usual way (Apple TN3179) is a Network framework browser,
+/// which waits or fails with `kDNSServiceErr_PolicyDenied` (-65570) while access is denied, and runs (`ready`) once
+/// it is allowed. MultipeerConnectivity's advertiser or browser failing to start counts too. Pure, so the rules are
+/// tested on Linux; `LocalNetworkProbe` feeds it on iOS.
+///
+/// iOS asks only once. While its prompt is up the app is inactive and the browser may already report "policy
+/// denied" although nobody has answered, so a denial counts only once it has lasted `confirmDelay` with the app
+/// active. Coming back to the app (from the prompt or from Settings) starts a fresh check (`restart`): old signals
+/// are forgotten, a screen already showing stays until the browser runs, and then it goes away.
+public struct LocalNetworkAccess: Equatable, Sendable {
+    /// What the browsers report.
+    public enum Signal: Equatable, Sendable {
+        /// The Network framework browser is running: access is allowed.
+        case ready
+        /// A nearby phone showed up: access is allowed.
+        case found
+        /// The browser is waiting, with its DNS service error if it has one.
+        case waiting(dnsError: Int32?)
+        /// The browser failed, with its DNS service error if it has one.
+        case failed(dnsError: Int32?)
+        /// MultipeerConnectivity's advertiser or browser did not start (`didNotStart...` delegate calls).
+        case discoveryDidNotStart
+    }
+
+    /// What is known.
+    public enum Verdict: Equatable, Sendable {
+        /// Nothing yet (just started, or the prompt is up).
+        case unknown
+        /// Access works.
+        case allowed
+        /// Access is denied: show the grown-up screen.
+        case denied
+    }
+
+    /// `kDNSServiceErr_PolicyDenied`.
+    public static let policyDeniedCode: Int32 = -65570
+    /// How long a "policy denied" has to last with the app active before it counts (the prompt makes the app
+    /// inactive well within this).
+    public static let confirmDelay: TimeInterval = 2
+
+    /// The current verdict.
+    public private(set) var verdict: Verdict = .unknown
+    /// Whether the app is active (not behind the permission prompt, not in the background).
+    public private(set) var isAppActive: Bool
+    /// When the current "policy denied" started counting (only while active).
+    public private(set) var deniedSince: Date?
+    private var sawPolicyDenied = false
+    private var discoveryFailed = false
+
+    /// Starts with nothing known.
+    public init(isAppActive: Bool = true) { self.isAppActive = isAppActive }
+
+    /// True while the grown-up screen should show.
+    public var isDenied: Bool { verdict == .denied }
+
+    /// Takes in what a browser reported at `now`.
+    public mutating func receive(_ signal: Signal, at now: Date) {
+        switch signal {
+        case .ready, .found:
+            sawPolicyDenied = false
+            discoveryFailed = false
+            deniedSince = nil
+            verdict = .allowed
+            return
+        case let .waiting(code), let .failed(code):
+            guard code == Self.policyDeniedCode else { return }   // other errors say nothing about permission
+            if !sawPolicyDenied {
+                sawPolicyDenied = true
+                deniedSince = isAppActive ? now : nil
+            }
+        case .discoveryDidNotStart:
+            discoveryFailed = true
+        }
+        update(at: now)
+    }
+
+    /// The app went inactive (the permission prompt is up) or to the background: a denial seen now waits.
+    public mutating func appResignedActive() {
+        isAppActive = false
+        deniedSince = nil
+    }
+
+    /// The app is active again; a denial still being reported starts counting from `now`.
+    public mutating func appBecameActive(at now: Date) {
+        isAppActive = true
+        if sawPolicyDenied, deniedSince == nil { deniedSince = now }
+        update(at: now)
+    }
+
+    /// A fresh check is starting (new browsers, e.g. back from Settings): earlier signals no longer count. A verdict
+    /// already reached stays until the new browsers say otherwise, so the screen doesn't flicker.
+    public mutating func restart() {
+        sawPolicyDenied = false
+        discoveryFailed = false
+        deniedSince = nil
+    }
+
+    /// When to call `update(at:)` next so a pending denial is confirmed on time; `nil` when nothing is pending.
+    public var nextCheck: Date? {
+        guard verdict != .denied, let deniedSince else { return nil }
+        return deniedSince.addingTimeInterval(Self.confirmDelay)
+    }
+
+    /// Re-evaluates at `now`.
+    public mutating func update(at now: Date) {
+        guard isAppActive, verdict != .denied else { return }
+        if discoveryFailed {
+            verdict = .denied
+        } else if let deniedSince, now.timeIntervalSince(deniedSince) >= Self.confirmDelay {
+            verdict = .denied
+        }
+    }
 }
 
 #if os(iOS) && canImport(Network)
@@ -58,16 +190,20 @@ import Network
 import Networking
 import Observation
 
-/// Watches whether iOS has denied Local Network access, using a Network framework Bonjour browser for KTG's own
-/// service. When access is denied the browser waits with `kDNSServiceErr_PolicyDenied` (Apple TN3179); when it is
-/// allowed again the browser recovers and `isDenied` goes back to false. Starting it can raise the permission
-/// prompt, so start it only after `LocalNetworkPrimer` was shown. Stop it when the screen goes away.
+/// Watches whether iOS has denied Local Network access (`LocalNetworkAccess`), with a Network framework Bonjour
+/// browser for KTG's own service (`_local-games._tcp`, as MultipeerConnectivity advertises it). Starting it can raise
+/// the permission prompt, so start it only after `LocalNetworkPrimer` was shown. Tell it when the app becomes active
+/// or inactive (`appBecameActive`, `appResignedActive`): coming back starts a fresh check, so the screen goes away
+/// once access works. Stop it when the screen goes away.
 @MainActor
 @Observable
 final class LocalNetworkProbe {
-    /// True while iOS reports Local Network access as denied.
-    private(set) var isDenied = false
+    /// What is known so far.
+    private(set) var access = LocalNetworkAccess()
+    /// True while the grown-up screen should show.
+    var isDenied: Bool { access.isDenied }
     @ObservationIgnored private var browser: NWBrowser?
+    @ObservationIgnored private var recheck: Task<Void, Never>?
 
     func start() {
         guard browser == nil else { return }
@@ -76,27 +212,74 @@ final class LocalNetworkProbe {
         let type = "_\(MultipeerService.serviceType)._tcp"
         let b = NWBrowser(for: .bonjour(type: type, domain: nil), using: parameters)
         b.stateUpdateHandler = { [weak self] state in
-            let denied: Bool
+            let signal: LocalNetworkAccess.Signal?
             switch state {
-            case let .waiting(error), let .failed(error):
-                if case let .dns(code) = error, code == DNSServiceErrorType(kDNSServiceErr_PolicyDenied) {
-                    denied = true
-                } else {
-                    denied = false
-                }
-            default:
-                denied = false
+            case .ready: signal = .ready
+            case let .waiting(error): signal = .waiting(dnsError: LocalNetworkProbe.dnsCode(error))
+            case let .failed(error): signal = .failed(dnsError: LocalNetworkProbe.dnsCode(error))
+            default: signal = nil
             }
-            Task { @MainActor [weak self] in self?.isDenied = denied }
+            guard let signal else { return }
+            Task { @MainActor [weak self] in self?.receive(signal) }
+        }
+        b.browseResultsChangedHandler = { [weak self] results, _ in
+            guard !results.isEmpty else { return }
+            Task { @MainActor [weak self] in self?.receive(.found) }
         }
         b.start(queue: .main)
         browser = b
     }
 
     func stop() {
+        recheck?.cancel()
+        recheck = nil
         browser?.stateUpdateHandler = nil
+        browser?.browseResultsChangedHandler = nil
         browser?.cancel()
         browser = nil
+    }
+
+    /// MultipeerConnectivity could not start advertising or browsing (`Transport.lastError` appeared).
+    func discoveryDidNotStart() { receive(.discoveryDidNotStart) }
+
+    /// The permission prompt is up, or the app left the foreground.
+    func appResignedActive() {
+        access.appResignedActive()
+        recheck?.cancel()
+    }
+
+    /// Back in the app (from the prompt, from Settings, from anywhere): check again with a new browser.
+    func appBecameActive() {
+        let running = browser != nil
+        if running {
+            stop()
+            access.restart()
+        }
+        access.appBecameActive(at: Date())
+        if running { start() }
+        scheduleRecheck()
+    }
+
+    private func receive(_ signal: LocalNetworkAccess.Signal) {
+        access.receive(signal, at: Date())
+        scheduleRecheck()
+    }
+
+    /// Confirms a pending denial once `LocalNetworkAccess.confirmDelay` has passed.
+    private func scheduleRecheck() {
+        recheck?.cancel()
+        guard let due = access.nextCheck else { return }
+        let wait = max(0, due.timeIntervalSinceNow) + 0.05
+        recheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            self?.access.update(at: Date())
+        }
+    }
+
+    nonisolated private static func dnsCode(_ error: NWError) -> Int32? {
+        if case let .dns(code) = error { return Int32(code) }
+        return nil
     }
 }
 #endif

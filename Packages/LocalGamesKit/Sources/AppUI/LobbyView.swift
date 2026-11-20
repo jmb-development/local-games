@@ -129,6 +129,8 @@ struct LobbyView: View {
         }
         .onAppear { if hostsNearby { probe.start() } }
         .onDisappear { probe.stop() }
+        .localNetworkDeniedScreen(probe: probe, isEnabled: waitingForFriends,
+                                  discoveryError: hostsNearby ? host?.transport.lastError : nil)
         .task(id: humanCount == 1) {
             aloneForAWhile = false
             guard host != nil, humanCount == 1 else { return }

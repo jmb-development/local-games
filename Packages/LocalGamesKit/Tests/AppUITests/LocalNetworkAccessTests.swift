@@ -42,4 +42,151 @@ final class LocalNetworkAccessTests: XCTestCase {
         XCTAssertTrue(LocalNetworkHelp.deniedMessage.contains("Settings"))
         XCTAssertTrue(LocalNetworkHelp.deniedMessage.contains("Local Network"))
     }
+
+    // MARK: - Detecting a denied permission
+
+    private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    private let denied = LocalNetworkAccess.Signal.waiting(dnsError: LocalNetworkAccess.policyDeniedCode)
+
+    func testPolicyDeniedIsTheDNSServiceCode() {
+        XCTAssertEqual(LocalNetworkAccess.policyDeniedCode, -65570, "kDNSServiceErr_PolicyDenied")
+    }
+
+    func testARunningBrowserMeansAllowed() {
+        var access = LocalNetworkAccess()
+        XCTAssertEqual(access.verdict, .unknown)
+        access.receive(.ready, at: t0)
+        XCTAssertEqual(access.verdict, .allowed)
+        XCTAssertFalse(access.isDenied)
+        XCTAssertNil(access.nextCheck)
+    }
+
+    func testDenialCountsOnlyAfterItLastsWithTheAppActive() {
+        var access = LocalNetworkAccess()
+        access.receive(denied, at: t0)
+        XCTAssertFalse(access.isDenied, "not at once: the prompt may be about to show")
+        XCTAssertEqual(access.nextCheck, t0.addingTimeInterval(LocalNetworkAccess.confirmDelay))
+        access.update(at: t0.addingTimeInterval(LocalNetworkAccess.confirmDelay - 0.1))
+        XCTAssertFalse(access.isDenied)
+        access.update(at: t0.addingTimeInterval(LocalNetworkAccess.confirmDelay))
+        XCTAssertTrue(access.isDenied)
+        XCTAssertNil(access.nextCheck)
+        access.receive(.failed(dnsError: LocalNetworkAccess.policyDeniedCode), at: t0.addingTimeInterval(5))
+        XCTAssertTrue(access.isDenied, "failed with the same code is the same answer")
+    }
+
+    func testNoFalseAlarmWhileThePromptIsUp() {
+        var access = LocalNetworkAccess()
+        access.receive(denied, at: t0)
+        access.appResignedActive()            // iOS's prompt appears: the app is inactive
+        XCTAssertNil(access.nextCheck)
+        access.update(at: t0.addingTimeInterval(60))
+        XCTAssertFalse(access.isDenied, "nobody has answered yet")
+        access.receive(denied, at: t0.addingTimeInterval(61))
+        access.update(at: t0.addingTimeInterval(90))
+        XCTAssertFalse(access.isDenied, "still nothing while the prompt is up")
+    }
+
+    func testTappingAllowNeverShowsTheScreen() {
+        var access = LocalNetworkAccess()
+        access.receive(denied, at: t0)
+        access.appResignedActive()
+        // Allow: the app is active again and the probe starts a fresh check, whose browser runs.
+        access.restart()
+        access.appBecameActive(at: t0.addingTimeInterval(4))
+        access.update(at: t0.addingTimeInterval(10))
+        XCTAssertFalse(access.isDenied, "the old signal doesn't count after a fresh start")
+        access.receive(.ready, at: t0.addingTimeInterval(4.2))
+        XCTAssertEqual(access.verdict, .allowed)
+    }
+
+    func testTappingDontAllowShowsTheScreenOnceBackInTheApp() {
+        var access = LocalNetworkAccess()
+        access.receive(denied, at: t0)
+        access.appResignedActive()
+        access.restart()
+        let back = t0.addingTimeInterval(5)
+        access.appBecameActive(at: back)
+        access.receive(denied, at: back.addingTimeInterval(0.1))
+        access.update(at: back.addingTimeInterval(0.1 + LocalNetworkAccess.confirmDelay))
+        XCTAssertTrue(access.isDenied)
+    }
+
+    func testADenialStillReportedWhenTheAppComesBackCountsFromThen() {
+        var access = LocalNetworkAccess()
+        access.receive(denied, at: t0)
+        access.appResignedActive()
+        let back = t0.addingTimeInterval(30)
+        access.appBecameActive(at: back)      // no restart: the same browser, still reporting denied
+        XCTAssertEqual(access.nextCheck, back.addingTimeInterval(LocalNetworkAccess.confirmDelay))
+        access.update(at: back.addingTimeInterval(LocalNetworkAccess.confirmDelay))
+        XCTAssertTrue(access.isDenied)
+    }
+
+    func testOtherErrorsSayNothingAboutPermission() {
+        var access = LocalNetworkAccess()
+        access.receive(.waiting(dnsError: -65563), at: t0)   // kDNSServiceErr_ServiceNotRunning
+        access.receive(.failed(dnsError: nil), at: t0)
+        access.receive(.waiting(dnsError: nil), at: t0)
+        access.update(at: t0.addingTimeInterval(60))
+        XCTAssertEqual(access.verdict, .unknown)
+        XCTAssertNil(access.nextCheck)
+    }
+
+    func testMultipeerFailingToStartShowsTheScreenWhileActive() {
+        var access = LocalNetworkAccess()
+        access.receive(.discoveryDidNotStart, at: t0)
+        XCTAssertTrue(access.isDenied, "MultipeerConnectivity couldn't advertise or browse")
+
+        var behindPrompt = LocalNetworkAccess()
+        behindPrompt.appResignedActive()
+        behindPrompt.receive(.discoveryDidNotStart, at: t0)
+        XCTAssertFalse(behindPrompt.isDenied)
+        behindPrompt.appBecameActive(at: t0.addingTimeInterval(1))
+        XCTAssertTrue(behindPrompt.isDenied)
+    }
+
+    func testBackFromSettingsWithAccessOnDismissesTheScreen() {
+        var access = LocalNetworkAccess()
+        access.receive(denied, at: t0)
+        access.update(at: t0.addingTimeInterval(LocalNetworkAccess.confirmDelay))
+        XCTAssertTrue(access.isDenied)
+        access.appResignedActive()            // off to Settings
+        XCTAssertTrue(access.isDenied, "the screen stays up meanwhile")
+        access.restart()
+        access.appBecameActive(at: t0.addingTimeInterval(40))
+        XCTAssertTrue(access.isDenied, "no flicker before the fresh check answers")
+        access.receive(.ready, at: t0.addingTimeInterval(40.3))
+        XCTAssertFalse(access.isDenied, "access works: the screen goes away")
+    }
+
+    func testBackFromSettingsWithAccessStillOffKeepsTheScreen() {
+        var access = LocalNetworkAccess()
+        access.receive(denied, at: t0)
+        access.update(at: t0.addingTimeInterval(LocalNetworkAccess.confirmDelay))
+        access.appResignedActive()
+        access.restart()
+        access.appBecameActive(at: t0.addingTimeInterval(40))
+        access.receive(denied, at: t0.addingTimeInterval(40.2))
+        access.update(at: t0.addingTimeInterval(60))
+        XCTAssertTrue(access.isDenied)
+    }
+
+    func testFindingAPhoneClearsADenial() {
+        var access = LocalNetworkAccess()
+        access.receive(.discoveryDidNotStart, at: t0)
+        XCTAssertTrue(access.isDenied)
+        access.receive(.found, at: t0.addingTimeInterval(1))
+        XCTAssertEqual(access.verdict, .allowed)
+    }
+
+    func testDeniedScreenStepsAreExactAndPlain() throws {
+        let steps = LocalNetworkHelp.deniedSteps(appName: "KTG")
+        XCTAssertEqual(steps, ["Open Settings.", "Scroll down and tap KTG.", "Turn on Local Network."])
+        let other = LocalNetworkHelp.deniedOtherWay(appName: "KTG")
+        XCTAssertEqual(other, "Or go to Settings > Privacy & Security > Local Network and turn on KTG.")
+        XCTAssertEqual(LocalNetworkHelp.deniedTitle, "This phone isn't allowed to find nearby phones")
+        for text in steps + [other] { XCTAssertTrue(text.unicodeScalars.allSatisfy(\.isASCII), text) }
+        XCTAssertEqual(LocalNetworkHelp.appName(in: Bundle(for: Self.self)), "KTG", "falls back when unnamed")
+    }
 }
