@@ -519,15 +519,15 @@ final class BaseballFittedZoneTests: BaseballProportionsTests {
     }
 
     /// The fit is drawing only: the zone stays normalised, so the rules' ball, the aim limit, the reach oval
-    /// and a pitch's spot in zone units are the same numbers; a pitch's drop and break keep their shape in zone
-    /// units (its pull goes with the zone's size).
+    /// and a pitch's spot in zone units are the same numbers; a pitch's drop and break are the pitcher's throw,
+    /// the same whatever zone it is thrown to.
     func testTheFitMovesNoRule() {
         let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: 0.4, y: -0.3, aimX: 0.4, aimY: -0.3, grade: nil)
         SpoonBallProportions.tryingZoneFit = 0
         let designed = B.PitchFlight(pitch).acceleration
         SpoonBallProportions.tryingZoneFit = 1
         let fitted = B.PitchFlight(pitch).acceleration
-        XCTAssertEqual(simd_length(fitted - designed * Double(F.zoneScale / 3)), 0, accuracy: 1e-9)
+        XCTAssertEqual(fitted, designed)
         XCTAssertEqual(B.ballRadius, 0.12)
         let crossing = Baseball.pitchPoint(pitch, at: pitch.plateTime)
         XCTAssertEqual(crossing.x, 0.4, accuracy: 1e-9)

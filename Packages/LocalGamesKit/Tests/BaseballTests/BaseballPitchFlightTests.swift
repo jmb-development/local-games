@@ -75,9 +75,9 @@ final class BaseballPitchFlightTests: XCTestCase {
     func testTheFlightIsGravityPlusSpin() {
         for pitch in pitches {
             let flight = B.PitchFlight(pitch)
-            // Sized with the zone (`SpoonBallFraming.zoneUnit`, 1 today), so a pitch's shape in zone units holds.
+            // Sized with the people (`SpoonBallProportions.figure`, 1 today): the pitcher's throw.
             let expected = (SIMD3<Double>(0, -B.PitchFlight.gravity, 0) + pitch.kind.spinAcceleration * pitch.breakScale)
-                * Double(F.zoneUnit)
+                * Double(SpoonBallProportions.figure)
             XCTAssertEqual(flight.acceleration, expected)
             XCTAssertEqual(flight.acceleration.z, 0, "nothing slows it toward the plate")
             for k in 0...10 {
@@ -167,47 +167,122 @@ final class BaseballPitchFlightTests: XCTestCase {
     /// The Sizzler is fast and nearly straight, the Swirl sweeps across, the Simmer is slow and drops; and each
     /// shows it out of the hand.
     func testTheThreeKindsFlyDifferently() {
-        func flight(_ kind: B.PitchKind) -> B.PitchFlight {
-            B.PitchFlight(B.PitchRecord(number: 1, kind: kind, x: 0, y: 0, aimX: 0, aimY: 0, grade: .good))
+        checkTheThreeKinds()
+    }
+
+    /// The same look at every knob: the people at today's size and at 0.4, the zone as designed and fitted to the
+    /// batter. Every check is written against the pitch's own geometry (the pitcher's size, the hand it leaves, the
+    /// line from that hand to its spot), so it is the same check at each.
+    func testTheThreeKindsFlyDifferentlyAtEveryKnob() {
+        defer {
+            SpoonBallProportions.trying = nil
+            SpoonBallProportions.tryingZoneFit = nil
+        }
+        for (fit, scale) in [(Float(0), Float(1)), (1, 1), (0, 0.4), (1, 0.4)] {
+            SpoonBallProportions.tryingZoneFit = fit
+            SpoonBallProportions.trying = scale
+            checkTheThreeKinds("fit \(fit), people at \(scale)")
+        }
+    }
+
+    private func checkTheThreeKinds(_ knobs: String = "today") {
+        func flight(_ kind: B.PitchKind, x: Double = 0, y: Double = 0) -> B.PitchFlight {
+            B.PitchFlight(B.PitchRecord(number: 1, kind: kind, x: x, y: y, aimX: x, aimY: y, grade: .good))
         }
         let sizzler = flight(.sizzler), swirl = flight(.swirl), simmer = flight(.simmer)
+        // A pitch's drop and break are the pitcher's throw, sized with the people (`SpoonBallProportions.figure`,
+        // exactly 1 today); speeds toward the plate are the hand's depth over the host's flight time.
+        let k = Double(SpoonBallProportions.figure)
         // Speed toward the plate (the Swirl's and the Simmer's whole speed out of the hand is a little more: the
         // Swirl starts out wide, the Simmer lofted), and the fastball is fastest overall too.
-        XCTAssertGreaterThan(sizzler.releaseVelocity.z, swirl.releaseVelocity.z * 1.2)
-        XCTAssertGreaterThan(swirl.releaseVelocity.z, simmer.releaseVelocity.z * 1.15)
+        XCTAssertGreaterThan(sizzler.releaseVelocity.z, swirl.releaseVelocity.z * 1.2, knobs)
+        XCTAssertGreaterThan(swirl.releaseVelocity.z, simmer.releaseVelocity.z * 1.15, knobs)
         // Speeds toward the plate are the hand's depth over the host's flight time: in units of that depth (17
         // today, so exactly 20 and 15), since the hand moves with the pitcher's size about the mound.
         let depth = -B.releaseWorld.z / 17
-        XCTAssertGreaterThan(sizzler.releaseVelocity.z, 20 * depth)
-        XCTAssertLessThan(simmer.releaseVelocity.z, 15 * depth)
-        XCTAssertGreaterThan(sizzler.releaseSpeed, max(swirl.releaseSpeed, simmer.releaseSpeed))
-        // Break, halfway in, off the straight line from the hand to the spot: in the zone's own units (a zone
-        // half-width is 3 at today's size), since a pitch's break is sized with the zone.
-        let zone = Double(F.zoneScale) / 3
-        XCTAssertLessThan(abs(sizzler.midwayBend.x), 0.3 * zone)
-        XCTAssertLessThan(abs(sizzler.midwayBend.y), 1.1 * zone, "the Sizzler's backspin keeps it on a flat line")
-        XCTAssertGreaterThan(abs(swirl.midwayBend.x), 3 * zone, "the Swirl sweeps a ball's width and more")
-        XCTAssertGreaterThan(abs(swirl.midwayBend.x), 8 * abs(sizzler.midwayBend.x))
-        XCTAssertGreaterThan(simmer.midwayBend.y, 2 * zone, "the Simmer floats over its line (two thirds of a zone) and drops late")
-        XCTAssertGreaterThan(simmer.midwayBend.y, 5 * sizzler.midwayBend.y)
-        XCTAssertLessThan(simmer.acceleration.y, sizzler.acceleration.y - 6 * zone, "and drops harder")
+        XCTAssertGreaterThan(sizzler.releaseVelocity.z, 20 * depth, knobs)
+        XCTAssertLessThan(simmer.releaseVelocity.z, 15 * depth, knobs)
+        XCTAssertGreaterThan(sizzler.releaseSpeed, max(swirl.releaseSpeed, simmer.releaseSpeed), knobs)
+        // Break, halfway in, off the straight line from the hand to the spot, at the pitcher's size (today's
+        // numbers times the people's scale).
+        XCTAssertLessThan(abs(sizzler.midwayBend.x), 0.3 * k, knobs)
+        XCTAssertLessThan(abs(sizzler.midwayBend.y), 1.1 * k, "the Sizzler's backspin keeps it on a flat line: \(knobs)")
+        XCTAssertGreaterThan(abs(swirl.midwayBend.x), 3 * k, "the Swirl sweeps half a piece's height and more: \(knobs)")
+        XCTAssertGreaterThan(abs(swirl.midwayBend.x), 8 * abs(sizzler.midwayBend.x), knobs)
+        XCTAssertGreaterThan(simmer.midwayBend.y, 2 * k, "the Simmer floats over its line (a third of a piece) and drops late: \(knobs)")
+        XCTAssertGreaterThan(simmer.midwayBend.y, 5 * sizzler.midwayBend.y, knobs)
+        XCTAssertLessThan(simmer.acceleration.y, sizzler.acceleration.y - 6 * k, "and drops harder: \(knobs)")
         // Out of the hand: the Swirl heads out to the first-base side (it breaks back toward third), the Simmer
         // is lofted, the Sizzler leaves nearly on its line.
         let toSpot = B.plateCrossing(B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)) - B.releaseWorld
-        XCTAssertLessThan(toSpot.x, 0)
-        XCTAssertGreaterThan(swirl.releaseVelocity.x, 5, "the Swirl starts out wide")
-        XCTAssertLessThan(swirl.acceleration.x, -20 * zone, "and sweeps back across")
-        XCTAssertGreaterThan(simmer.releaseVelocity.y / simmer.releaseVelocity.z, 0.35, "lofted")
-        XCTAssertLessThan(sizzler.releaseVelocity.y / sizzler.releaseVelocity.z, simmer.releaseVelocity.y / simmer.releaseVelocity.z / 3)
+        XCTAssertLessThan(toSpot.x, 0, knobs)
+        XCTAssertGreaterThan(swirl.releaseVelocity.x, 5 * k, "the Swirl starts out wide: \(knobs)")
+        XCTAssertLessThan(swirl.acceleration.x, -20 * k, "and sweeps back across: \(knobs)")
+        // Lofted: climbing out of the hand above its straight line to the spot, at the people's proportions (rise
+        // in the pitcher's size, depth in the hand's). Today that line falls 1.6 over 17, so this is exactly
+        // today's 0.35 above level at today's knobs; with the zone fitted lower the line falls more, and the
+        // Simmer still climbs as far above it.
+        func loft(_ f: B.PitchFlight) -> Double {
+            let line = f.plate - B.releaseWorld
+            return (f.releaseVelocity.y / f.releaseVelocity.z - line.y / line.z) * depth / k
+        }
+        XCTAssertGreaterThan(loft(simmer), 0.35 + 1.6 / 17, "lofted: \(knobs)")
+        XCTAssertLessThan(sizzler.releaseVelocity.y / sizzler.releaseVelocity.z, simmer.releaseVelocity.y / simmer.releaseVelocity.z / 3, knobs)
+        // And for every spot in the zone: the Swirl leaves the hand heading away from the zone, out past the hand
+        // by half a unit of the pitcher's size and more, before it sweeps back in onto its spot; the Simmer leaves
+        // the hand climbing.
+        for x in [-1.0, 0, 1] {
+            for y in [-1.0, 0, 1] {
+                let swirl = flight(.swirl, x: x, y: y), simmer = flight(.simmer, x: x, y: y)
+                XCTAssertGreaterThan(swirl.releaseVelocity.x, 0, "the Swirl heads out wide to \(x), \(y): \(knobs)")
+                var widest = -Double.infinity
+                for j in 0...100 { widest = max(widest, swirl.position(after: swirl.duration * Double(j) / 100).x) }
+                XCTAssertGreaterThan(widest - B.releaseWorld.x, 0.5 * k, "out past the hand to \(x), \(y): \(knobs)")
+                XCTAssertGreaterThan(simmer.releaseVelocity.y, 0, "the Simmer climbs out of the hand to \(x), \(y): \(knobs)")
+            }
+        }
         // The grade still shapes it: a perfect Swirl bends more than a good one, a hanging one hardly at all.
         func bend(_ grade: B.PitchGrade) -> Double {
             abs(B.PitchFlight(B.PitchRecord(number: 1, kind: .swirl, x: 0.5, y: 0, aimX: 0.5, aimY: 0, grade: grade)).midwayBend.x)
         }
-        XCTAssertGreaterThan(bend(.perfect), bend(.good))
-        XCTAssertGreaterThan(bend(.good), 1.8 * bend(.hanging))
+        XCTAssertGreaterThan(bend(.perfect), bend(.good), knobs)
+        XCTAssertGreaterThan(bend(.good), 1.8 * bend(.hanging), knobs)
         // Each turns about its own axis: backspin, sidespin.
         XCTAssertGreaterThan(abs(B.PitchFlight.spinAxis(.sizzler)!.x), 0.9)
         XCTAssertGreaterThan(abs(B.PitchFlight.spinAxis(.swirl)!.y), 0.9)
+    }
+
+    /// The ball leaves the drawn pitcher's own hand at every knob: through the wind-up and at the release the
+    /// pitcher's throwing hand (the left; the mitt is on the right) is on the drawn tomato, placed as the scene
+    /// places the pitcher (a step to the first-base side of the mound's middle, at the people's scale, rocking).
+    func testTheBallLeavesThePitchersHand() {
+        defer {
+            SpoonBallProportions.trying = nil
+            SpoonBallProportions.tryingZoneFit = nil
+        }
+        typealias Fig = SpoonBallFigure
+        for (fit, scale) in [(Float(0), Float(1)), (1, 1), (0, 0.4), (1, 0.4)] {
+            SpoonBallProportions.tryingZoneFit = fit
+            SpoonBallProportions.trying = scale
+            let mound = F.moundCentre
+            let feet = SIMD3<Float>(mound.x + Fig.pitcherStep, mound.y, mound.z)
+            for kind in B.PitchKind.allCases {
+                let pitch = B.PitchRecord(number: 1, kind: kind, x: 0.5, y: -0.5, aimX: 0.5, aimY: -0.5, grade: .good)
+                for j in 0...20 {
+                    let t = B.windup * Double(j) / 20
+                    let place = Fig.Placement(feet: feet, yaw: Fig.pitcherYaw, tip: Fig.pitcherRock(time: t), scale: scale)
+                    let ball = place.local(Path.drawn(pitch, at: t))
+                    let pose = Fig.pose(Fig.pitching(ball: ball, time: t))
+                    // In the hand (its middle well within the hand: drawn right back, the arm is at full
+                    // stretch), and exactly on it at the release.
+                    let gap = simd_distance(pose.handLeft, ball), what = "\(kind) at \(t), fit \(fit), people at \(scale)"
+                    XCTAssertLessThan(gap, j == 20 ? 1e-3 : Fig.handRadius / 2, what)
+                }
+                let release = B.releaseWorld
+                XCTAssertLessThan(simd_distance(Path.drawn(pitch, at: B.windup),
+                                                SIMD3<Float>(Float(release.x), Float(release.y), Float(release.z))), 1e-4)
+            }
+        }
     }
 
     /// The flight is a pure function of the record: the same record draws the same path on every phone.
