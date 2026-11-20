@@ -235,7 +235,7 @@ public enum RaceKart {
 
 // MARK: - Items
 
-/// The things a kart can pick up from a gift-wrapped sugar cube. All original kitchen-table inventions.
+/// The things a kart can pick up from a biscuit tin on the road. All original kitchen-table inventions.
 public enum RaceItem: Int, Codable, CaseIterable, Sendable, Hashable {
     /// A sneeze of pepper: a short burst of speed.
     case pepperPuff = 1

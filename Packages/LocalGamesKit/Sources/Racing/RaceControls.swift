@@ -326,7 +326,7 @@ private struct DriftButton: View {
     }
 }
 
-/// The one item button, above Brake and Drift: shows what my kart is holding (a gift box outline when nothing) and uses it
+/// The one item button, above Brake and Drift: shows what my kart is holding (a dashed empty slot when nothing) and uses it
 /// on a tap. It bounces in when a new item arrives.
 private struct ItemButton: View {
     /// The small size used by the halves scheme, where it must not crowd the two steering halves.
@@ -351,7 +351,7 @@ private struct ItemButton: View {
             action()
         } label: {
             VStack(spacing: 2) {
-                Image(systemName: item?.symbol ?? "gift")
+                Image(systemName: item?.symbol ?? "circle.dashed")
                     .font(.system(size: compact ? 22 : 28, weight: .bold))
                     .contentTransition(.symbolEffect(.replace))
                 Text(item?.name ?? "No item")
@@ -380,7 +380,7 @@ private struct ItemButton: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: item) { old, new in old != nil && new == nil }
         .animation(.snappy, value: item)
         .accessibilityLabel(Text(item.map { "Use \($0.name)" } ?? "No item"))
-        .accessibilityHint(Text(item?.blurb ?? "Drive through a gift box to get an item"))
+        .accessibilityHint(Text(item?.blurb ?? "Drive through a biscuit tin to get an item"))
     }
 }
 
