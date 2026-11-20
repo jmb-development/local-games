@@ -169,6 +169,10 @@ final class SpoonBallScene {
     /// The timing rings on a fielding chance's glove spot: the closed ring and the one closing on it.
     private lazy var gloveRing = Entity()
     private lazy var gloveApproach = Entity()
+    /// Running to the ball (a chance someone steers, `FieldChance.by`): where a fly ball will come down, as a
+    /// shadow on the table at the glove spot, and a grounder's lane, a dotted chalk line from the plate to it.
+    private lazy var landingShadow = Entity()
+    private var laneDots: [Entity] = []
     /// A ring of light that spreads on the table from the glove on a catch, and one facing the plate camera
     /// that spreads from the point of contact (butter for Perfect, chalk for Good).
     private lazy var shock = Entity()
@@ -636,6 +640,17 @@ final class SpoonBallScene {
             holder.isEnabled = false
             root.addChild(holder)
         }
+        landingShadow = KitchenProps.contactShadow(radius: Self.landingShadowRadius, opacity: 0.6)
+        landingShadow.isEnabled = false
+        root.addChild(landingShadow)
+        for _ in 0..<Self.laneDotCount {
+            let dot = ModelEntity(mesh: .generateCylinder(height: 0.02, radius: 0.22),
+                                  materials: [KitchenMaterial.unlit(KitchenPalette.chalk)])
+            dot.components.set(DynamicLightShadowComponent(castsShadow: false))
+            dot.isEnabled = false
+            root.addChild(dot)
+            laneDots.append(dot)
+        }
         shock.addChild(Self.flatRing(radius: 1, width: 0.16, colour: KitchenPalette.butter, opacity: 1, lift: 0.06))
         shock.isEnabled = false
         root.addChild(shock)
@@ -674,8 +689,8 @@ final class SpoonBallScene {
         let ballPosition = updateBall(mode, view: view, client: client, now: now, playTime: playTime, delta: delta)
         // On a throw that arrived late here, the runners and the covering fielders hold where they had got to.
         let held = client.heldUntil
-        updateFielders(view: view, hit: hit, chance: chance, playTime: motionTime, held: held, pitchTime: pitchTime,
-                       ball: ballPosition, delta: delta)
+        updateFielders(client: client, view: view, hit: hit, chance: chance, now: now, playTime: motionTime, held: held,
+                       pitchTime: pitchTime, ball: ballPosition, delta: delta)
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
         updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime, held: held)
@@ -712,15 +727,18 @@ final class SpoonBallScene {
     // MARK: Figures
 
     /// Fielders at their spots or running a play out, facing the ball; the pitcher rocks through the wind-up;
-    /// a fielder diving for a chance stretches out; the catcher crouches behind the plate, always.
-    private func updateFielders(view: Baseball.PublicView, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
-                                playTime: Double, held: Double, pitchTime: Double, ball: SIMD3<Float>?, delta: Double) {
+    /// a fielder diving for a chance stretches out; the catcher crouches behind the plate, always. The chance's
+    /// fielder runs the route as this phone draws it (`BaseballClient.fielderSpot`: steered, with any correction
+    /// blended out).
+    private func updateFielders(client: BaseballClient, view: Baseball.PublicView, hit: Baseball.HitRecord?,
+                                chance: Baseball.FieldChance?, now: Double, playTime: Double, held: Double,
+                                pitchTime: Double, ball: SIMD3<Float>?, delta: Double) {
         let ballField = ball.map { Vec2(Double($0.x), -Double($0.z)) }
         let playing = view.phase == .play
         for i in fielders.indices {
             let piece = fielders[i]
-            let p = playing ? Baseball.fielderPosition(i, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
-                                                       held: held, at: playTime) : Baseball.fielderHomes[i]
+            let p = playing ? client.fielderSpot(i, hit: hit, chance: chance, choice: hit == nil ? view.throwChoice : nil,
+                                                 held: held, now: now) : Baseball.fielderHomes[i]
             let ground = Self.ground(p)
             piece.entity.position = ground
             if i == 1 {
@@ -1312,6 +1330,26 @@ final class SpoonBallScene {
             gloveApproach.components.set(OpacityComponent(opacity: c <= 1 ? 0.4 + 0.6 * Float(c) : max(0, 1 - Float(c - 1) / 0.1)))
         }
 
+        // Running to the ball: the fly's landing shadow, firming up as it comes down, or the grounder's lane.
+        var steered: Baseball.FieldChance?
+        if let glove, glove.by != nil, let c = gloveClosure, c < 1 { steered = glove }
+        Self.setEnabled(landingShadow, steered.map { $0.hang > 0 } ?? false)
+        if let steered, steered.hang > 0 {
+            landingShadow.position = Self.ground(steered.point) + [0, 0.03, 0]
+            let u = Float(min(1, max(0, playTime / max(steered.time, 0.01))))
+            landingShadow.scale = SIMD3<Float>(repeating: 1.4 - 0.4 * u)
+            landingShadow.components.set(OpacityComponent(opacity: 0.45 + 0.55 * u))
+        }
+        let lane = steered.flatMap { $0.hang > 0 ? nil : $0 }
+        for (k, dot) in laneDots.enumerated() {
+            Self.setEnabled(dot, lane != nil)
+            guard let lane else { continue }
+            // Evenly along the lane, stopping short of the glove ring.
+            let u = (Double(k) + 1) / Double(Self.laneDotCount + 1)
+            let end = lane.point * max(0, 1 - Double(Self.gloveRingRadius) / max(lane.point.length, 0.01))
+            dot.position = Self.ground(end * u) + [0, 0.03, 0]
+        }
+
         // The ring of light at the point of contact (Perfect butter, Good chalk), facing the plate camera.
         var struck: (age: Double, butter: Bool)?
         if let age = contactAge(view: view, client: client, now: now, playTime: playTime), age < 0.45,
@@ -1383,6 +1421,9 @@ final class SpoonBallScene {
 
     /// Seconds the wall's panels take to hop up and settle on a home run.
     static let wallHopSeconds = 0.43
+    /// The landing shadow's size and how many chalk dots mark a grounder's lane.
+    static let landingShadowRadius: Float = 1.8
+    static let laneDotCount = 10
 
     // MARK: Mapping
 

@@ -623,11 +623,11 @@ public final class BaseballClient {
         guard isFielding, let view, view.phase == .play, let choice = view.throwChoice, choice.thrower == me else {
             return false
         }
+        // A base takes only a fresh touch: never the thumb that made the catch, held or sliding on.
+        if let at = myCatchAt, now - at < Self.throwAfterCatch { return false }
         let time = playTime(at: now)
         // On a chased catch the choice reaches phones before it opens (`Baseball.throwOpens`): no pick while the
         // camera is still on the chase, so the bases are on screen before anyone can tap one.
-        // A base takes only a fresh touch: never the thumb that made the catch, held or sliding on.
-        if let at = myCatchAt, now - at < Self.throwAfterCatch { return false }
         return myThrow == nil && time >= choice.opens && time <= choice.lastPick
     }
 

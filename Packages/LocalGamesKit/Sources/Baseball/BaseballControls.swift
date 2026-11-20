@@ -423,6 +423,75 @@ struct FieldingControls: View {
     }
 }
 
+/// Running to the ball (the chance is mine to run, `BaseballClient.steersChance`): one thumb anywhere on the field.
+/// Held, the fielder runs to the spot under it (aimed through the camera, every frame, `chaseTick`); lifted before
+/// the circle, the fielder runs on by itself; held into the circle ("Let go!"), lifting it is the catch; down fresh
+/// inside the circle, the touch itself is the catch. Before the circle a touch never spends the catch. Laid out on
+/// the whole screen, like the 3D view, so the spot is the one under the thumb; the top HUD band stays clear.
+struct ChaseControls: View {
+    let client: BaseballClient
+    let clock: SystemClock
+    let tint: HexColor
+    /// Sends what a touch came to (a steering mark or the catch).
+    let onAction: (Baseball.Action) -> Void
+    /// VoiceOver: the catch as a plain tap (the fielder runs there by itself).
+    let onAccessibleCatch: () -> Void
+    @State private var down = false
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            // The whole screen (like the 3D view, so the spot is the one under the thumb), less the top band.
+            GeometryReader { geo in
+                let size = SIMD2<Float>(Float(geo.size.width), Float(geo.size.height))
+                Rectangle()
+                    .fill(.clear)
+                    .contentShape(.rect)
+                    .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
+                    .gesture(
+                        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                            .onChanged { value in
+                                let point = SIMD2<Float>(Float(value.location.x), Float(value.location.y))
+                                let now = clock.now()
+                                if !down {
+                                    down = true
+                                    send(client.chaseTouchDown(point, size: size, now: now))
+                                } else {
+                                    send(client.chaseTouchMoved(point, size: size, now: now))
+                                }
+                            }
+                            .onEnded { _ in
+                                down = false
+                                send(client.chaseUp(now: clock.now()))
+                            }
+                    )
+                    .accessibilityElement()
+                    .accessibilityLabel(Text("Catch"))
+                    .accessibilityHint(Text("Tap when the closing ring meets the ring at the fielder"))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onAccessibleCatch() }
+            }
+            .ignoresSafeArea()
+            // The disc says what a touch does now: run, then catch (a bounce as the circle opens).
+            TimelineView(.animation(minimumInterval: 1 / 15)) { _ in
+                let band = client.chaseBandIsOpen(at: clock.now())
+                ActionDisc(title: band ? "Catch" : "Run", symbol: band ? "hand.raised.fill" : "figure.run",
+                           tint: tint, isLive: true, taps: band ? 1 : 0)
+            }
+            .padding(AppTheme.Spacing.m)
+        }
+        .defersSystemGestures(on: .bottom)
+        .onDisappear {
+            // The layer went (the catch, or the play ended under a held thumb): nothing is held any more.
+            if down { send(client.chaseUp(now: clock.now())) }
+            down = false
+        }
+    }
+
+    private func send(_ action: Baseball.Action?) {
+        if let action { onAction(action) }
+    }
+}
+
 // MARK: - Throwing (tap a base)
 
 /// The bases a throw can go to, as big rings round each base over the 3D field, projected through the camera
@@ -466,7 +535,8 @@ struct ThrowTargets: View {
 }
 
 /// One throw target: a ring round the base (my team's colour when I can tap it, or the one I picked), with the
-/// base's name on a small solid label above it.
+/// base's name on a small solid label above it. It throws the moment a thumb goes down on it (a fresh touch: the
+/// thumb that made the catch, still held or sliding over, never counts, `BaseballClient.canThrow`).
 private struct ThrowRing: View {
     let base: Int
     let tint: HexColor
@@ -474,33 +544,43 @@ private struct ThrowRing: View {
     let isPicked: Bool
     let pulse: CGFloat
     let action: () -> Void
+    @State private var down = false
 
     var body: some View {
         let size = CGFloat(SpoonBallFraming.throwTargetSize)
         let lit = isLive || isPicked
-        Button(action: action) {
-            ZStack {
-                Circle()
-                    .fill(KitchenPalette.chalk.color.opacity(lit ? 0.3 : 0.15))
-                Circle()
-                    .strokeBorder(lit ? tint.color : KitchenPalette.chalk.color, lineWidth: isPicked ? 7 : 5)
-                Text(Baseball.baseName(base).capitalized)
-                    .font(.subheadline.weight(.heavy))
-                    .fontDesign(.rounded)
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .lineLimit(1)
-                    .padding(.horizontal, AppTheme.Spacing.xs)
-                    .padding(.vertical, 2)
-                    .hudSolid(in: Capsule())
-                    .offset(y: -(size / 2 + 12))
-            }
-            .frame(width: size, height: size)
-            .scaleEffect(pulse)
-            .contentShape(Circle())
+        ZStack {
+            Circle()
+                .fill(KitchenPalette.chalk.color.opacity(lit ? 0.3 : 0.15))
+            Circle()
+                .strokeBorder(lit ? tint.color : KitchenPalette.chalk.color, lineWidth: isPicked ? 7 : 5)
+            Text(Baseball.baseName(base).capitalized)
+                .font(.subheadline.weight(.heavy))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .lineLimit(1)
+                .padding(.horizontal, AppTheme.Spacing.xs)
+                .padding(.vertical, 2)
+                .hudSolid(in: Capsule())
+                .offset(y: -(size / 2 + 12))
         }
-        .buttonStyle(.plain)
+        .frame(width: size, height: size)
+        .scaleEffect(pulse)
+        .contentShape(Circle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !down else { return }
+                    down = true
+                    action()
+                }
+                .onEnded { _ in down = false }
+        )
         .allowsHitTesting(isLive)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { action() }
         .accessibilityHidden(!isLive)
     }
 }
