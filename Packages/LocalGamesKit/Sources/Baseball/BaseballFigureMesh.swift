@@ -264,7 +264,9 @@ extension SpoonBallFigure {
         for i in 0..<UInt32(stacks) {
             for j in 0..<UInt32(slices) {
                 let a = base + i * row + j, b = a + row, c = a + 1, d = b + 1
-                m.indices += [a, c, b, c, d, b]
+                // At the poles one of the two triangles has no area (two corners on the pole): left out.
+                if i > 0 { m.indices += [a, c, b] }
+                if i < UInt32(stacks) - 1 { m.indices += [c, d, b] }
             }
         }
     }

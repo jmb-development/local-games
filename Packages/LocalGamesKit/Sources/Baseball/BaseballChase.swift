@@ -60,10 +60,11 @@ extension Baseball {
     /// The fixed step `steeredPosition` runs at (host, phones and bots alike).
     public static let chaseStep = 1.0 / 30
 
-    /// How far inside the outfield wall's inner face (`fenceDistance`) a fielder's middle always stays: all a
-    /// piece spreads on the table (`SpoonBallPieces.footprint`: its team ring and its contact shadow, both wider
-    /// than its foot) and a little air, so neither the piece nor its ring ever touches the chocolate.
-    public static var wallClearance: Double { Double(SpoonBallPieces.footprint) + 0.4 * Double(SpoonBallProportions.figure) }
+    /// How far inside the outfield wall's inner face (`fenceDistance`) a fielder's middle always stays. A rule,
+    /// fixed here (it was the salt shaker's footprint, 3.4512..., plus 0.4 of air), never worked out from how the
+    /// pieces are drawn: the art (`SpoonBallPieces.footprint`, sized by `SpoonBallProportions`) has to fit inside
+    /// it, with 0.4 to spare, so neither a piece nor its ring ever touches the chocolate (`BaseballProportionsTests`).
+    public static let wallClearance: Double = 3.8512395858764648
     /// The furthest a fielder stands from home plate (`insideWall`).
     public static var fielderLimit: Double { fenceDistance - wallClearance }
 

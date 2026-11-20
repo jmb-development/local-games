@@ -395,7 +395,7 @@ public enum SpoonBallFigure {
         }
         var best = bent(0), bestGap = gripGap(best)
         var step = 1
-        while bestGap >= gripTolerance, step <= bendSteps {
+        while bestGap >= gripAim, step <= bendSteps {
             let d = bent(Float(step) / Float(bendSteps)), gap = gripGap(d)
             if gap < bestGap {
                 best = d
@@ -407,7 +407,7 @@ public enum SpoonBallFigure {
         // the plate, bringing the right shoulder in after it.
         let bent = best
         step = 1
-        while bestGap >= gripTolerance, step <= twistSteps {
+        while bestGap >= gripAim, step <= twistSteps {
             var d = bent
             d.twist = bent.twist + maxReachTwist * Float(step) / Float(twistSteps)
             d.look = min(max(1.1 - d.twist, -0.3), 1.3)
@@ -421,15 +421,17 @@ public enum SpoonBallFigure {
         return best
     }
     /// How far, and how finely, the chest turns on to reach the spoon when bending is not enough.
-    static let twistSteps = 6
-    public static let maxReachTwist: Float = 0.6
+    static let twistSteps = 12
+    public static let maxReachTwist: Float = 0.8
 
     /// How finely, and how far, the batter bends to reach the hands' spot.
     static let bendSteps = 12
     public static let maxBattingCrouch: Float = 1.25
     public static let maxBattingBend: Float = 0.75
-    /// How far a hand may be from its spot on the handle (inside the hand's own radius, so it still grips).
+    /// How far a hand may be from its spot on the handle (inside the hand's own radius, so it still grips), and
+    /// how near the batter bends and turns to bring it (well inside that, so no swing grips by a hair).
     public static let gripTolerance: Float = 0.06
+    static let gripAim: Float = 0.035
 
     /// How far the batter's hands are from their spots on the handle in `drive`.
     public static func gripGap(_ drive: Drive) -> Float {
@@ -472,8 +474,21 @@ public enum SpoonBallFigure {
     /// growing smoothly to full size (the people's scale) by `catcherGrows` away, so a catcher out fielding a ball
     /// is as big as every other fielder (only the crouch behind the plate needs it smaller).
     public static func catcherScale(away: Float) -> Float {
+        catcherScale + (SpoonBallProportions.figure - catcherScale) * catcherGrown(away: away)
+    }
+    /// How far grown the catcher is `away` from its spot (0 crouched at home, 1 a full-size fielder).
+    static func catcherGrown(away: Float) -> Float {
         let u = min(max((away - catcherHome) / catcherGrows, 0), 1)
-        return catcherScale + (SpoonBallProportions.figure - catcherScale) * u * u * (3 - 2 * u)
+        return u * u * (3 - 2 * u)
+    }
+    /// Where a catcher `away` from its spot is drawn, for the rules' spot `field` (world, on the board): with the
+    /// people smaller (`SpoonBallProportions`) the crouch is drawn nearer the plate (`SpoonBallFraming
+    /// .catcherSpot`) than the rules' home, so leaving it the catcher eases from there onto the rules' spot as it
+    /// grows, instead of jumping. Exactly `field` at today's size.
+    public static func catcherDrawn(_ field: SIMD3<Float>, away: Float) -> SIMD3<Float> {
+        let home = SpoonBallFraming.world(Baseball.fielderHomes[1], height: SpoonBallFraming.boardTop)
+        let shift = (SpoonBallFraming.catcherSpot - home) * (1 - catcherGrown(away: away))
+        return field + SIMD3(shift.x, 0, shift.z)
     }
     /// How near its spot the catcher still counts as at home (the scene poses it crouched there), and how much
     /// further away it is at full size.
@@ -715,10 +730,49 @@ public enum SpoonBallFigure {
         return d
     }
 
-    /// How far a laid-out fielder is lifted off the table at full length (world units).
+    /// How far a laid-out fielder is lifted off the table at full length (figure units).
     public static let layoutLift: Float = 0.4
+    /// How far a piece that laid out leans over at full length (radians from upright).
+    public static let layoutTilt: Float = 1.2
 
-    // MARK: The pitcher
+    /// The lay-out's tip (`Baseball.layoutPose`): forward about the feet by `down` of `layoutTilt`, never so far
+    /// that any of the figure reaches the outfield wall's inner face: diving from `p` (field units) `toward`, at
+    /// the placement's `scale`, its glove arm stretched whichever way (`layingOut`), the mitt's far edge, the
+    /// cap and its brim all stay `wallAir` inside the wall. The scene puts this in the placement's tip.
+    public static func layoutTip(down: Float, toward: Vec2, at p: Vec2, side: Side, scale: Float) -> Float {
+        let wanted = layoutTilt * min(max(down, 0), 1)
+        guard toward.length > 1e-9 else { return wanted }
+        let pose = pose(layingOut(ball: nil, down: down, side: side))
+        let steps = 24
+        for i in 0...steps {
+            let tip = wanted * Float(steps - i) / Float(steps)
+            if layoutFits(pose, tip: tip, at: p, toward: toward, scale: scale) { return tip }
+        }
+        return 0
+    }
+    /// The air a laid-out figure keeps from the wall (world units).
+    public static let wallAir: Float = 0.3
+
+    /// Whether laid-out `pose`, tipped `tip` forward at `p` diving `toward` at `scale`, stays `wallAir` inside the
+    /// wall: its glove arm's whole reach round the shoulder (whichever way it aims for a ball, the mitt's far edge
+    /// included), both hands, and the head, the cap and its brim.
+    static func layoutFits(_ pose: Pose, tip: Float, at p: Vec2, toward: Vec2, scale: Float) -> Bool {
+        let c = cos(tip), s = sin(tip)
+        let dir = toward / toward.length
+        // The figure's +X is `toward` on the field, its +Z (its right) a quarter turn clockwise of it.
+        let ahead = SIMD2<Float>(Float(dir.x), Float(dir.y)), right = SIMD2<Float>(Float(dir.y), -Float(dir.x))
+        let feet = SIMD2<Float>(Float(p.x), Float(p.y))
+        let limit = Float(Baseball.fenceDistance) - wallAir
+        func inside(_ q: SIMD3<Float>, _ radius: Float) -> Bool {
+            let flat = feet + (ahead * (q.x * c + q.y * s) + right * q.z) * scale
+            return simd_length(flat) + radius * scale <= limit
+        }
+        let shoulder = pose.gloveSide == .left ? pose.upperLeft.position : pose.upperRight.position
+        let arm = upperArm + simd_length(mittCentre) + max(mittHalf.x, max(mittHalf.y, mittHalf.z))
+        return inside(shoulder, arm) && inside(pose.capTop, crownHalf.x) && inside(pose.brimTip, 0)
+            && inside(pose.headCentre, headRadius) && inside(pose.handLeft, 0.3) && inside(pose.handRight, 0.3)
+    }
+
     // MARK: The pitcher
 
     /// The pitcher stands this far to the side of the cookie's middle (toward the world's +X, the first-base

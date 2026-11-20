@@ -144,7 +144,7 @@ final class BaseballFigureMeshTests: XCTestCase {
     /// Standing, the figure's body, arms and mitt are inside its foot radius (the mitt's edge at most 0.1 past,
     /// as `BaseballFigureTests` allows), and only the cap's brim reaches further, still well inside the contact
     /// shadow (the kit's 1.3 to 1.5 times the foot radius); the shadow and the team ring are inside the footprint
-    /// the wall clearance is built from, so nothing of a fielder standing at the wall pokes through it.
+    /// that has to fit inside the wall clearance, so nothing of a fielder standing at the wall pokes through it.
     func testTheFigureAndItsShadowAreInsideTheFootprint() {
         let standing = Fig.standing
         var body: Float = 0, head: Float = 0

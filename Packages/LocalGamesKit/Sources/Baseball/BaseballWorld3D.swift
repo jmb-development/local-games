@@ -788,6 +788,7 @@ final class SpoonBallScene {
             if i == 1 { catcherHome = false }
             // The pitcher stands a step to the first-base side of the cookie's middle, where it holds the tomato.
             var feet = Self.ground(i == 0 ? p + Vec2(Double(Fig.pitcherStep), 0) : p)
+            if i == 1 { feet = Fig.catcherDrawn(feet, away: catcherAway) }
             let gait = figure.gait(feet: feet, delta: dt)
             var run = gait.run
             let heading = gait.heading
@@ -817,8 +818,11 @@ final class SpoonBallScene {
             }
             var tip: Float = 0
             var lift: Float = 0
+            // The catcher out fielding grows to full size as it leaves the plate.
+            let scale = i == 1 ? Fig.catcherScale(away: catcherAway) : SpoonBallProportions.figure
             if let layout {
-                tip = Self.layoutTip(piece, pose: layout, at: p)
+                tip = Fig.layoutTip(down: Float(layout.down), toward: layout.toward, at: p, side: piece.glove ?? .left,
+                                    scale: scale)
                 lift = Fig.layoutLift * Float(min(max(layout.down, 0), 1))
             } else if let c = chance ?? hit?.chance, c.fielder == i, c.dive {
                 // A dive: stretch out through the moment the ball arrives, then lie there a beat.
@@ -826,9 +830,7 @@ final class SpoonBallScene {
                 if d > -0.3 { tip = 1.15 * Float(min(1, (d + 0.3) / 0.25)) }
             }
             if i == 0, view.phase == .pitch { tip = Fig.pitcherRock(time: pitchTime) }
-            // The catcher out fielding grows to full size as it leaves the plate.
-            let place = Fig.Placement(feet: feet, yaw: yaw, tip: tip, lift: lift,
-                                      scale: i == 1 ? Fig.catcherScale(away: catcherAway) : SpoonBallProportions.figure)
+            let place = Fig.Placement(feet: feet, yaw: yaw, tip: tip, lift: lift, scale: scale)
             figure.place(place, entity: piece.entity, body: piece.body)
             if let layout {
                 figure.pose(Fig.layingOut(ball: ball.map(place.local), down: Float(layout.down),
@@ -1559,26 +1561,6 @@ final class SpoonBallScene {
         // The board and the cloth are squares turned 45 degrees.
         if F.isOnBoard(x: x, z: z) { return boardTop }
         return F.isOnCloth(x: x, z: z) ? placematTop : 0
-    }
-
-    /// How far a piece that laid out leans over at full length (radians from upright).
-    static let layoutTilt: Float = 1.2
-
-    /// The lay-out's tip (`Baseball.layoutPose`): forward about the feet by `down` of `layoutTilt`, never so far
-    /// that the top of the cap reaches the outfield wall. The scene turns the figure the way it dived and puts
-    /// this in its placement's tip (`SpoonBallFigure.Placement`), which turns the body (and every joint) about the
-    /// feet, so the team ring, the contact shadow and the mark token, children of the piece's root, stay flat on
-    /// the table while the whole person dives. The slide along the ground is in the piece's position
-    /// (`Baseball.layoutSlide`, inside the wall like every fielder's).
-    private static func layoutTip(_ piece: Piece, pose: (down: Double, toward: Vec2), at p: Vec2) -> Float {
-        var tilt = layoutTilt * Float(pose.down)
-        // Room ahead to the wall's inner face along the dive.
-        let along = p.x * pose.toward.x + p.y * pose.toward.y
-        let room = -along + (along * along - p.length * p.length + Baseball.fenceDistance * Baseball.fenceDistance)
-            .squareRoot()
-        let fits = Float(max(0, room - 0.3)) / max(piece.height, 0.1)
-        if fits < 1 { tilt = min(tilt, asin(fits)) }
-        return tilt
     }
 
     static func setEnabled(_ entity: Entity, _ on: Bool) {

@@ -59,7 +59,6 @@ final class BaseballProportionsTests: XCTestCase {
             XCTAssertEqual(P.baseRadius, 3)
             XCTAssertEqual(P.teamRingRadius, 3)
             XCTAssertEqual(P.footprint, max(3 + 0.75 / 2, 1.45 * Fig.standingRadius))
-            XCTAssertEqual(B.wallClearance, Double(P.footprint) + 0.4)
             XCTAssertEqual(F.zoneY, 4.6)
             XCTAssertEqual(F.zoneScale, 3)
             XCTAssertEqual(F.cutterBand, 0.33)
@@ -104,8 +103,8 @@ final class BaseballProportionsTests: XCTestCase {
             XCTAssertEqual(Fig.catcherScale(away: 40), small)
             // A base path is about eleven figures long.
             XCTAssertEqual(Float((B.basePosition(1) - B.basePosition(0)).length) / P.pieceHeight, 11, accuracy: 0.5)
-            // The fielders may stand nearer the wall, by just what their footprint shrank.
-            XCTAssertGreaterThan(B.fielderLimit, today.wall)
+            // The rules' field does not move.
+            XCTAssertEqual(B.fielderLimit, today.wall)
             XCTAssertEqual(F.boardTop, 0.6)
         }
     }
@@ -130,6 +129,27 @@ final class BaseballProportionsTests: XCTestCase {
                         XCTAssertLessThan(pose.hands.y - pose.feet.y, P.pieceHeight, what)
                     }
                 }
+            }
+        }
+    }
+
+    /// Both hands are on the handle with room to spare, not by a hair: through the ready stance, every load and
+    /// every moment of the swing, at today's size and with the people smaller.
+    func testTheGripHasHeadroom() {
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                var worst: Float = 0
+                for kind in P.Kind.allCases {
+                    for aim in aims {
+                        var all = moments
+                        for l in 1...9 { all.append((Float(l) / 10, nil)) }
+                        for (load, progress) in all {
+                            worst = max(worst, Fig.gripGap(Fig.batting(S.pose(aim: aim, kind: kind, load: load,
+                                                                               progress: progress))))
+                        }
+                    }
+                }
+                XCTAssertLessThan(worst, Fig.gripTolerance * 0.75, "at \(SpoonBallProportions.figure)")
             }
         }
     }
@@ -257,6 +277,22 @@ final class BaseballProportionsTests: XCTestCase {
             }
             let rest = Fig.catcher(mitt: F.mittRest, spot: F.catcherSpot)
             XCTAssertLessThan(simd_distance(rest.feet, F.catcherSpot), 1e-4, "on the spot at rest")
+            // Leaving the crouch (drawn nearer the plate than the rules' spot), it eases out, never jumping.
+            let home = F.world(B.fielderHomes[1], height: F.boardTop)
+            XCTAssertLessThan(simd_distance(Fig.catcherDrawn(home, away: Fig.catcherHome) * [1, 0, 1], F.catcherSpot * [1, 0, 1]), 1e-4)
+            let away = Fig.catcherHome + Fig.catcherGrows
+            XCTAssertEqual(Fig.catcherDrawn(home + [0, 0, -away], away: away), home + [0, 0, -away])
+            var last = Fig.catcherDrawn(home, away: 0)
+            for j in 0...60 {
+                let a = Float(j) * 0.05
+                let drawn = Fig.catcherDrawn(home + [0, 0, -a], away: a)
+                XCTAssertLessThan(simd_distance(drawn, last), 0.2, "no jump at \(a)")
+                last = drawn
+            }
+        }
+        at(nil) {
+            let home = F.world(B.fielderHomes[1], height: F.boardTop)
+            XCTAssertEqual(Fig.catcherDrawn(home + [1, 0, 2], away: 0), home + [1, 0, 2], "today: the rules' spot")
         }
     }
 
@@ -290,8 +326,8 @@ final class BaseballProportionsTests: XCTestCase {
         }
     }
 
-    /// The footprint the wall clearance is built from still covers the team ring and the contact shadow, and the
-    /// clearance the footprint.
+    /// The footprint still covers the team ring and the contact shadow; and at every setting of the knob it fits
+    /// inside the rules' wall clearance with 0.4 to spare, which the knob never moves.
     func testTheFootprintCoversTheRingAndTheShadow() {
         at(small) {
             for kind in P.Kind.allCases {
@@ -300,7 +336,68 @@ final class BaseballProportionsTests: XCTestCase {
             XCTAssertLessThanOrEqual(P.teamRingRadius + max(P.teamRingEdge, P.teamRingWidth) / 2, P.footprint + 1e-5)
             let m = P.teamRingMesh()
             for p in m.positions { XCTAssertLessThanOrEqual(simd_length(SIMD2(p.x, p.z)), P.footprint + 1e-4) }
-            XCTAssertGreaterThan(B.wallClearance, Double(P.footprint))
+        }
+        XCTAssertEqual(B.wallClearance, 3.8512395858764648, "the rules' value, fixed")
+        for k in stride(from: Float(0.2), through: 1.0, by: 0.05) + [1] {
+            at(k) {
+                XCTAssertLessThanOrEqual(Double(P.footprint) + 0.4, B.wallClearance, "at \(k)")
+                XCTAssertEqual(B.wallClearance, 3.8512395858764648, "at \(k)")
+            }
+        }
+    }
+
+    /// A fielder laying out at the wall (as far out as the rules let it stand, diving at the wall or across it)
+    /// tips only so far that nothing of it, the stretched mitt's far edge, the cap, the brim or the head, reaches
+    /// the chocolate, whichever way its glove arm aims; away from the wall it lays out in full. Today's size and
+    /// the smaller people both.
+    func testALayOutAtTheWallKeepsTheMittInside() {
+        for scale in [nil, small] as [Float?] {
+            at(scale) {
+                let k = SpoonBallProportions.figure
+                let home = F.world(Vec2(0, 0), height: F.boardTop)
+                func out(_ w: SIMD3<Float>) -> Float { simd_length(SIMD2(w.x - home.x, w.z - home.z)) }
+                var tipped = false
+                for bearing in stride(from: -45.0, through: 45.0, by: 15.0) {
+                    let p = B.polar(B.fielderLimit, bearing)
+                    for turn in [-35.0, 0, 35] {
+                        let toward = B.polar(1, bearing + turn)
+                        for down in [Float(0.25), 0.5, 0.75, 1] {
+                            for side in [Fig.Side.left, .right] {
+                                let tip = Fig.layoutTip(down: down, toward: toward, at: p, side: side, scale: k)
+                                XCTAssertLessThanOrEqual(tip, Fig.layoutTilt * down + 1e-6)
+                                XCTAssertGreaterThanOrEqual(tip, 0)
+                                if tip > 0.2 { tipped = true }
+                                let feet = F.world(p, height: F.boardTop)
+                                let yaw = Fig.yaw(facing: F.world(p + toward, height: F.boardTop) - feet)!
+                                let place = Fig.Placement(feet: feet, yaw: yaw, tip: tip, lift: Fig.layoutLift * down,
+                                                          scale: k)
+                                let aims: [SIMD3<Float>?] = [nil, feet + place.forward * 7 + [0, 1, 0],
+                                                             feet + place.forward * 3 + [0, 6, 0],
+                                                             feet + place.forward * 2 + [0, 0.2, 2],
+                                                             feet - place.forward * 2 + [0, 3, 0]]
+                                for ball in aims {
+                                    let pose = Fig.pose(Fig.layingOut(ball: ball.map(place.local), down: down, side: side))
+                                    let what = "\(bearing) \(turn) \(down) \(side) at \(k)"
+                                    let mittHalf = max(Fig.mittHalf.x, max(Fig.mittHalf.y, Fig.mittHalf.z))
+                                    XCTAssertLessThan(out(place.world(pose.mitt)) + mittHalf * k,
+                                                      Float(B.fenceDistance), "the mitt inside the wall: \(what)")
+                                    XCTAssertLessThan(out(place.world(pose.capTop)) + Fig.crownHalf.x * k,
+                                                      Float(B.fenceDistance), "the cap: \(what)")
+                                    XCTAssertLessThan(out(place.world(pose.brimTip)), Float(B.fenceDistance), what)
+                                    XCTAssertLessThan(out(place.world(pose.headCentre)) + Fig.headRadius * k,
+                                                      Float(B.fenceDistance), what)
+                                }
+                            }
+                        }
+                    }
+                }
+                XCTAssertTrue(tipped, "diving along the wall still tips over")
+                // Away from the wall, the whole lay-out.
+                for down in [Float(0.5), 1] {
+                    XCTAssertEqual(Fig.layoutTip(down: down, toward: Vec2(0, 1), at: Vec2(0, 30), side: .left, scale: k),
+                                   Fig.layoutTilt * down)
+                }
+            }
         }
     }
 }

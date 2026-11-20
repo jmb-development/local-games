@@ -362,9 +362,9 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
     clearcoat; every part samples the middle of its cell), so ten draws; only the chest and the head cast shadows
     (two shadow draws; the contact shadow grounds the feet). With the contact shadow and the team ring (one
     two-colour mesh) a ringed fielder or runner is 12 draws, the pitcher, catcher and batter 11. With the bases
-    loaded the figures are 153 draws (7 x 12 + 3 x 11 + 3 x 12), down from about 284, and the whole scene about
-    260 (it was about 390 with the separate-part figures, about 240 to 270 with the salt shakers), plus 26 shadow
-    draws for the figures. Counted on Linux from the part list (`BaseballFigureMeshTests`); on device, check the
+    loaded the figures with their rings and contact shadows are 153 draws (7 x 12 + 3 x 11 + 3 x 12), and about
+    163 all told on a review recount, down from about 284; the whole scene is about 270 (it was about 390 with
+    the separate-part figures, about 240 to 270 with the salt shakers), plus about 26 shadow draws for the figures. Counted on Linux from the part list (`BaseballFigureMeshTests`); on device, check the
     frame time in the field shot with runners on.
   - Readability at the smallest size (a deep fielder, about 34 pt tall on an SE): the brim sticks out past the
     face by over 4 pt, the eyes are about 2.4 pt dots, the mitt about 8 by 6 pt. The eyes sit low on the face and
@@ -377,11 +377,14 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   zone; the count-in draws it on back and the swing brings it round from there.
   - Proportions: one knob, `SpoonBallProportions.figureScale` (1.0 today). Everything sized to a person follows
     it: the figures, the spoon, the mitts and the catcher's big one, the plates, team rings, contact shadows and
-    mark tokens, the footprint and wall clearance, the zone (size and height over the batter's feet), the box and
+    mark tokens, the footprint, the zone (size and height over the batter's feet) and its frame, the box and
     where the batter and catcher stand, and the pitcher's hand and release (the pitch's pull scales with it, so its
-    shape in zone units holds). The field, the tomato, the cameras, timings and the host's judging do not. Lowering
-    it (about 0.4 puts a base path at about 11 figure-heights) is a one-line change; `BaseballProportionsTests`
+    shape in zone units holds). It never changes a rule: the field, the wall clearance (fixed; the footprint must
+    fit inside it), the tomato, timings and the host's judging do not follow it, nor do the cameras. Lowering it
+    (about 0.4 puts a base path at about 11 figure-heights) is a one-line change; `BaseballProportionsTests`
     checks the geometry there.
+  - The strike zone is a thin frame (a slim, shallow enamel band with a chalk hairline and a very faint fill),
+    not a glass box: it marks the zone without covering the batter and the pitch.
   Fielders (not pitcher or catcher) and runners stand in a thin team ring, team deep on a chalk edge (one mesh),
   raised over every flour and chalk line (`SpoonBallLayers`). The team deeps keep a clear lightness step (1.6:1); Basils
   controls use a darker green (`TeamStyle.controlFill`) so their white labels reach 4.5:1.

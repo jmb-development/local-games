@@ -6,11 +6,12 @@ import RealtimeKit
 /// Everything sized to a person follows it: the toy people themselves (drawn at this scale; their own maths
 /// stays in the figure's units, `SpoonBallFigure`), the spoon the batter holds, the fielders' mitts and the
 /// catcher's big one, the plates (home and the bases), the team rings, contact shadows and mark tokens, the
-/// footprint the wall clearance is built from (`SpoonBallPieces.footprint`, `Baseball.wallClearance`), the
-/// strike zone (its size, and its height over the batter's feet), the batter's box and where the batter and the
-/// catcher stand round the plate, and where the pitcher holds and lets go of the ball (with the pitch's pull,
-/// so its flight in zone units keeps its shape). The field itself (base paths, fielders' spots, the wall), the
-/// tomato, the timing and the host's judging do not: the zone stays normalised.
+/// footprint a piece spreads on the table (`SpoonBallPieces.footprint`), the strike zone (its size, and its
+/// height over the batter's feet), the batter's box and where the batter and the catcher stand round the plate,
+/// and where the pitcher holds and lets go of the ball (with the pitch's pull, so its flight in zone units keeps
+/// its shape). It never changes a rule: the field itself (base paths, fielders' spots, the wall and how far inside
+/// it a fielder stays, `Baseball.wallClearance`, which the footprint must fit inside), the tomato, the timing and
+/// the host's judging do not follow it, and the zone stays normalised.
 ///
 /// Every length here is written at today's size (1.0) and scaled through `person`, `above` or `about`, which give
 /// exactly the written value at 1.0. To shrink the people (about 0.4 puts a base path at about 11 figure-heights,
