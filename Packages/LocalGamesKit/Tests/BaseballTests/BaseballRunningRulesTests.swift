@@ -182,6 +182,35 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertTrue(B.racedTargets(drop, clock: B.RunClock(release: 3.0)).contains(2))
     }
 
+    /// Go then Back while a fly is up leaves the runner on the bag, no time lost: when it drops for a single and the
+    /// batter forces them on to second, they are as safe there as a runner nobody touched.
+    func testGoThenBackWhileTheFlyIsUpCostsNothing() {
+        func play(_ calls: [B.RunCall]) -> B.RunPlay {
+            var run = B.RunPlay(by: nil, bases: 0b001, outs: 0, hold: 2.0, plan: B.contactPlan(bases: 0b001, hold: true),
+                                planAt: nil)
+            run.setPlan(record(.single, hang: 2.0, runners: [1, 2, -1, -1]), caught: false)
+            run.planAt = 2.0
+            run.calls = calls.isEmpty ? nil : calls
+            return run
+        }
+        let untouched = play([]), held = play([call(1, 1 << 1, go: true, at: 0.5), call(2, 1 << 1, go: false, at: 0.8)])
+        XCTAssertEqual(untouched.safe, 0b11)
+        let clock = B.RunClock(release: 3.0)
+        let spot = B.runTrace(held, clock: clock, at: 3.0).first { $0.start == 1 }!
+        XCTAssertEqual(spot.target, 2, "forced on by the batter")
+        XCTAssertTrue(held.isSafe(spot), "no time lost on the bag")
+        XCTAssertEqual(B.runTrace(held, clock: clock, at: 3.0).first { $0.start == 1 }!.s,
+                       B.runTrace(untouched, clock: clock, at: 3.0).first { $0.start == 1 }!.s, accuracy: 1e-9)
+        XCTAssertFalse(B.racedTargets(held, clock: clock).contains(2))
+        XCTAssertEqual(B.race(held, clock: clock, from: Vec2(0, 30), to: 2, outs: 0).ends[1], 2, "can't be forced out")
+        // Sent on past second after that, they are raced there.
+        let greedy = play([call(1, 1 << 1, go: true, at: 0.5), call(2, 1 << 1, go: false, at: 0.8),
+                           call(3, 1 << 1, go: true, at: 2.5)])
+        let on = B.runTrace(greedy, clock: clock, at: 3.0).first { $0.start == 1 }!
+        XCTAssertEqual(on.target, 3)
+        XCTAssertFalse(greedy.isSafe(on))
+    }
+
     // MARK: 3. An early Go is no better than a good tag-up
 
     /// A Go the moment the fly goes up, a Go once the runner is back on the bag, and a Go just after the catch

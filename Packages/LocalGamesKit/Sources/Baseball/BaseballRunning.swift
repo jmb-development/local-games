@@ -470,6 +470,13 @@ extension Baseball {
                 }
             }
             if caught { separate(at: t) } else { force(at: t) }
+            // A runner held short but moved up by the play (forced on by the runner behind) is safe as far as it
+            // takes them: they lost no time getting there that an untouched runner wouldn't have.
+            for i in runners.indices {
+                if let short = runners[i].spot.short, runners[i].spot.target > short {
+                    runners[i].spot.short = runners[i].spot.target
+                }
+            }
         }
 
         /// After a catch nobody is forced, so nobody moves up: a runner going for the base of the runner ahead
