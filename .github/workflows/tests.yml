@@ -1,44 +1,51 @@
-# Runs the LocalGamesKit test suite (game logic, rules, bots, networking) on Linux. No macOS runners: the iOS app
-# itself is built in Xcode on John's own machine, so the iPhone-only screen code is not compiled here.
+# Runs the LocalGamesKit PR tier (TESTING.md) on Linux for pull requests that change the package. No macOS
+# runners: the iOS app is built and archived in Xcode on John's own machine.
 #
-# Where it runs: the repository variable CI_RUNS_ON if it is set (for example "ubuntu-latest" for a GitHub-hosted
-# Linux runner), otherwise John's self-hosted Ubuntu runner with the "ubuntu-server" label. Until a runner with
-# that label serves this repository, jobs wait in the queue and cost nothing.
+# The slow tier (bot matches, learning, fuzz, sweeps, Labs games) never runs on its own: start it by hand with
+# Run workflow and tier "slow" or "all".
+#
+# Where it runs: the repository variable CI_RUNS_ON if it is set (for example "ubuntu-latest"), otherwise John's
+# self-hosted Ubuntu runner with the "ubuntu-server" label. The build is kept in the runner's home directory
+# between runs, so a run only recompiles what changed.
 name: Tests
 
 on:
-  push:
-    branches: [main]
   pull_request:
+    paths:
+      - "Packages/**"
+      - "scripts/test.sh"
+      - ".github/workflows/tests.yml"
   workflow_dispatch:
+    inputs:
+      tier:
+        description: "Which tests: pr (the PR tier), slow, or all"
+        type: choice
+        options: [pr, slow, all]
+        default: pr
 
 concurrency:
   group: tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   test:
-    name: LocalGamesKit tests (Linux)
+    name: LocalGamesKit tests (Linux, ${{ inputs.tier || 'pr' }} tier)
     runs-on: ${{ vars.CI_RUNS_ON || 'ubuntu-server' }}
-    timeout-minutes: 15
+    # The PR tier should take a few minutes; the extra room covers a first build with an empty cache.
+    timeout-minutes: ${{ (inputs.tier == 'slow' || inputs.tier == 'all') && 60 || 10 }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up Swift 6.0
         uses: swift-actions/setup-swift@v2
         with:
           swift-version: "6.0"
-      - name: Show toolchain
-        run: swift --version
-      - name: Run the test suite
+      - name: Build
         working-directory: Packages/LocalGamesKit
-        run: |
-          set -o pipefail
-          swift test 2>&1 | tee test.log | grep -E "error:|failed|Executed .* tests" || true
-          grep -q "with 0 failures" test.log && ! grep -qE "error:|[1-9][0-9]* failures" test.log
-      - name: Upload test log
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-log
-          path: Packages/LocalGamesKit/test.log
-          retention-days: 7
+        run: swift build --build-tests --scratch-path "$HOME/.cache/local-games/build" 2>&1 | tail -40
+      - name: Run the ${{ inputs.tier || 'pr' }} tier
+        timeout-minutes: ${{ (inputs.tier == 'slow' || inputs.tier == 'all') && 55 || 5 }}
+        run: SWIFT_TEST_SCRATCH="$HOME/.cache/local-games/build" scripts/test.sh ${{ inputs.tier || 'pr' }}

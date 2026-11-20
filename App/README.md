@@ -147,8 +147,9 @@ The quickest way is the one-command script: `scripts/testflight.sh` (setup and s
 
 ## Tests, and where code gets compiled
 
-- `scripts/test.sh` runs the whole LocalGamesKit test suite with `swift test`, on Linux or macOS. It compiles and
-  tests all game logic, networking and session code.
+- `scripts/test.sh` runs the LocalGamesKit tests with `swift test`, on Linux or macOS: the PR tier by default,
+  `scripts/test.sh all` for everything (see [TESTING.md](../TESTING.md)). It compiles and tests game logic,
+  networking and session code.
 - **SwiftUI code is compiled only by Xcode.** Every view is wrapped in `#if os(iOS)`, so `swift build` and
   `swift test` skip views, even on a Mac. View code is only compiled when you build the app for iOS. After pulling
   changes, build in Xcode (Cmd-B), or run this in Terminal (no signing needed):
