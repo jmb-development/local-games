@@ -307,9 +307,7 @@ public struct BaseballBot: GameBot {
             pickAt = min(choice.opens + max(0.2, think), choice.lastPick - 0.15)
             if Double.random(in: 0..<1, using: &rng) < throwSense {
                 if let run = view.run, run.raced {
-                    pickBase = Baseball.bestRaceThrow(run, clock: Baseball.RunClock(release: chance.time + Baseball.throwRelease),
-                                                      from: chance.point, targets: choice.targets, outs: view.outs,
-                                                      realFlight: chance.flight != nil)
+                    pickBase = Baseball.racedAutoThrow(run, chance: chance, choice: choice, outs: view.outs)
                 } else {
                     pickBase = Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
                 }
