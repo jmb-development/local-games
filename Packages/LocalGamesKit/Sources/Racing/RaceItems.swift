@@ -100,7 +100,8 @@ enum RaceItems {
     /// Marbles last this long, and the kart that dropped one is safe from it for a second.
     static let trapLife = 900
     static let trapOwnerGrace = 30
-    /// At most this many marbles on the road at once (the oldest rolls away).
+    /// At most this many marbles on the road at once (the oldest roll away). Kept at 8 so a busy snapshot fits the
+    /// 2 KB channel.
     static let maxTraps = 8
     /// A Marble Drop: this many marbles, fanned across the road this far apart.
     static let marblesPerDrop = 3
@@ -183,14 +184,20 @@ enum RaceItems {
                 r.kart.spin = 0
                 r.kart.sticky = 0
             case .marbleDrop:
+                // Laid across the road behind the kart, all on the road even when the kart hugs an edge.
+                let track = course.track
                 let spot = r.car.position - r.car.forward * (RacePhysics.carRadius + 16)
-                let side = r.car.forward.perpendicular
+                let proj = RacePhysics.project(spot, track: track, segment: r.segment)
+                let edge = track.halfWidth - 8
+                let middle = min(max(signedLateral(spot, proj: proj, track: track), -edge + marbleSpread),
+                                 edge - marbleSpread)
                 for k in 0..<marblesPerDrop {
                     let across = Double(k) - Double(marblesPerDrop - 1) / 2
                     // The outer ones sit a little further back, so the three read as a fan.
                     let back = abs(across) * 6
-                    s.traps.append(RaceTrap(position: spot + side * (across * marbleSpread) - r.car.forward * back,
-                                            owner: r.seat))
+                    let pose = track.pose(atDistance: proj.distanceAlong - back,
+                                          lateralOffset: min(max(middle + across * marbleSpread, -edge), edge))
+                    s.traps.append(RaceTrap(position: pose.position, owner: r.seat))
                 }
                 if s.traps.count > maxTraps { s.traps.removeFirst(s.traps.count - maxTraps) }
             case .corkShot:
@@ -293,19 +300,32 @@ enum RaceItems {
         s.shots = kept
     }
 
+    /// A kart that hits a marble scatters the rest of that drop: every other marble this close to it rolls away
+    /// too, so one fan costs one hit (a Jelly Shield is not popped and then spun through by the next marble).
+    static let marbleScatter: Double = marbleSpread * 2 + hitReach
+
     static func checkTraps(_ s: inout Racing.State, effects: inout [GameEffect]) {
         guard !s.traps.isEmpty else { return }
         var kept: [RaceTrap] = []
+        var struck: [Vec2] = []
+        var hitKarts = Set<Int>()
         traps: for var trap in s.traps {
             trap.age += 1
             guard trap.age <= trapLife else { continue }
-            for i in s.racers.indices where s.racers[i].collides && !s.racers[i].isAirborne {
+            for i in s.racers.indices where s.racers[i].collides && !s.racers[i].isAirborne && !hitKarts.contains(i) {
                 guard s.racers[i].seat != trap.owner || trap.age > trapOwnerGrace,
                       s.racers[i].car.position.distanceSquared(to: trap.position) < hitReach * hitReach else { continue }
                 hit(i, in: &s, by: trap.owner, kind: .marble, effects: &effects)
+                hitKarts.insert(i)
+                struck.append(s.racers[i].car.position)
                 continue traps
             }
             kept.append(trap)
+        }
+        if !struck.isEmpty {
+            kept.removeAll { trap in
+                struck.contains { $0.distanceSquared(to: trap.position) < marbleScatter * marbleScatter }
+            }
         }
         s.traps = kept
     }

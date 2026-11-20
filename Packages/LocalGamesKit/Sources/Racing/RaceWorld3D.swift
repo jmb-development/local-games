@@ -77,7 +77,9 @@ final class Race3DScene {
     private static let padY: Float = deckTop + 0.25
 
     /// Most marbles and flying items drawn at once (the host never has more marbles than this).
-    private static let poolSize = 8
+    private static let poolSize = RaceItems.maxTraps
+    /// A cork lying along +x, wide end forward.
+    private static let corkLie = simd_quatf(angle: -.pi / 2, axis: [0, 0, 1])
 
     /// Lazy, like `camera`, so a throwaway `Race3DScene` allocates no entities at all.
     private(set) lazy var root = Entity()
@@ -269,7 +271,7 @@ final class Race3DScene {
 
             let cork = Entity()
             let body = corkProto.clone(recursive: true)
-            body.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 0, 1])   // lying along +x, wide end forward
+            body.orientation = Self.corkLie
             body.position = [0, 6, 0]
             cork.addChild(body)
             cork.isEnabled = false
@@ -447,7 +449,8 @@ final class Race3DScene {
                 Self.setEnabled(cork, true)
                 cork.position = Self.world(shot.position, y: Self.deckTop + Self.roadHeight(at: shot.position, course))
                 cork.orientation = Self.rotation(heading: shot.heading)
-                    * simd_quatf(angle: Float(time * 20), axis: [1, 0, 0])
+                // Spin the cork about its own long axis (spinning the holder would swing it under the road).
+                cork.children.first?.orientation = Self.corkLie * simd_quatf(angle: Float(time * 20), axis: [0, 1, 0])
             case .syrup:
                 guard syrupCount < syrups.count else { continue }
                 let syrup = syrups[syrupCount]
@@ -1119,13 +1122,13 @@ final class Race3DScene {
             for k in 0..<4 {
                 let x = -l * 0.75 + Float(k) * l * 0.5
                 let side: Float = k.isMultiple(of: 2) ? 1 : -1
-                part(m.sphere, m.butter, size: [l * 0.32, 0.9, w * 0.35], at: [x, 0.7, side * w * 0.95], in: e)
+                part(m.sphere, m.butter, size: [l * 0.32, 0.9, w * 0.4], at: [x, 0.7, side * w * 0.8], in: e)
             }
-            part(m.sphere, m.butter, size: [l * 0.3, 0.9, w * 0.6], at: [-l, 0.7, 0], in: e)
-            part(m.sphere, m.butter, size: [l * 0.3, 0.9, w * 0.6], at: [l, 0.7, 0], in: e)
-            part(m.roundBox, m.butterDeep, size: [l * 0.9, 1.2, w * 0.9], at: [0, 1.9, 0], in: e)
+            part(m.sphere, m.butter, size: [l * 0.3, 0.9, w * 0.6], at: [-l * 0.85, 0.7, 0], in: e)
+            part(m.sphere, m.butter, size: [l * 0.3, 0.9, w * 0.6], at: [l * 0.85, 0.7, 0], in: e)
+            part(m.roundBox, m.butterDeep, size: [l * 0.9, 0.8, w * 0.9], at: [0, 1.4, 0], in: e)
             for k in 0..<3 {
-                part(m.box, m.butterShine, size: [l * 0.5, 0.3, 2], at: [-l * 0.5 + Float(k) * l * 0.5, 2.6, Float(k - 1) * w * 0.45], in: e)
+                part(m.box, m.butterShine, size: [l * 0.5, 0.3, 2], at: [-l * 0.5 + Float(k) * l * 0.5, 2.0, Float(k - 1) * w * 0.45], in: e)
             }
         case .steak:
             // A T-bone: a rounded cut with a rim of fat, the bone in a T across it, and grill marks.
@@ -1239,16 +1242,16 @@ final class Race3DScene {
         return b.entity(name: "marble", shadows: true)
     }
 
-    /// A wine cork along +Y, 17 long: tapered from 4.4 at the bottom to 5.5 at the top, with a stained top face
-    /// and a dark ring just under it.
+    /// A wine cork along +Y, 17 long: tapered from 4.4 at the bottom to 5.5 at the top, with the wine stain on the
+    /// narrow end (the end that sat in the bottle) and a dark ring just above it.
     static func makeCork() -> Entity {
         var b = RaceBatch()
         b.add("cork", KitchenMaterial.matteFood(RaceLook.cork)) {
             $0.lathe([[0, -8.5], [4.4, -8.5], [4.4, -8.5], [5.5, 7.6], [5.5, 7.6], [0, 7.6]], segments: 20)
         }
         b.add("stain", KitchenMaterial.matteFood(RaceLook.corkStain)) { g in
-            g.cylinder(radius: 4.6, height: 0.6, segments: 20, place: RaceGeometry.Place(at: [0, 8.1, 0]))
-            g.cylinder(radius: 5.65, height: 1.4, segments: 20, caps: false, place: RaceGeometry.Place(at: [0, 6, 0]))
+            g.cylinder(radius: 4.2, height: 0.3, segments: 20, place: RaceGeometry.Place(at: [0, -8.6, 0]))
+            g.cylinder(radius: 4.6, height: 1.2, segments: 20, caps: false, place: RaceGeometry.Place(at: [0, -7.4, 0]))
         }
         return b.entity(name: "cork", shadows: true)
     }
@@ -1261,7 +1264,7 @@ final class Race3DScene {
         }
         b.add("shine", KitchenMaterial.chalk(opacity: 0.7)) {
             $0.sphere(radius: 1.6, segments: 10, rings: 6,
-                      place: RaceGeometry.Place(at: [-3.6, 1.5, 4.8], scale: [0.7, 1.4, 0.7]))
+                      place: RaceGeometry.Place(at: [-4.3, 1.5, 5.7], scale: [0.7, 1.4, 0.7]))
         }
         return b.entity(name: "syrupDrop")
     }

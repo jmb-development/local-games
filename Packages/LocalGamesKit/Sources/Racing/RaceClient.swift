@@ -50,12 +50,7 @@ public enum RaceInterpolation {
                 return s
             }
         }
-        if let ta = a.traps, let tb = b.traps, ta.count == tb.count {
-            out.traps = zip(ta, tb).map { pa, pb in
-                guard pa.position.distance(to: pb.position) < teleportDistance else { return pb }
-                return Racing.TrapView(x: Easing.lerp(pa.x, pb.x, t), y: Easing.lerp(pa.y, pb.y, t))
-            }
-        }
+        // Marbles never move, so they are never blended: the newest snapshot's are where they lie.
         return out
     }
 }
