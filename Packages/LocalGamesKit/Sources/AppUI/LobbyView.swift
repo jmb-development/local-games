@@ -103,7 +103,14 @@ struct LobbyView: View {
         .navigationTitle(lobby.sessionName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ChromeLeaveToolbarItem { confirmingLeave = true }
+            ChromeLeaveToolbarItem(title: leaveTitle, isPresented: $confirmingLeave) {
+                Button(host == nil ? "Leave" : humanCount == 1 ? "Close" : "End for everyone", role: .destructive) {
+                    model.leaveSession()
+                }
+                Button("Stay", role: .cancel) {}
+            } message: {
+                Text(leaveMessage)
+            }
         }
         .safeAreaBar(edge: .bottom) { actionBar }
         .sheet(isPresented: $pickingGame) {
@@ -114,14 +121,6 @@ struct LobbyView: View {
         }
         .sheet(isPresented: $showingRules) {
             if let game = session.selectedGame { RulesSheet(info: game.info) }
-        }
-        .confirmationDialog(leaveTitle, isPresented: $confirmingLeave, titleVisibility: .visible) {
-            Button(host == nil ? "Leave" : humanCount == 1 ? "Close" : "End for everyone", role: .destructive) {
-                model.leaveSession()
-            }
-            Button("Stay", role: .cancel) {}
-        } message: {
-            Text(leaveMessage)
         }
         .confirmationDialog("Remove \(kickTarget?.name ?? "player")?",
                             isPresented: Binding(get: { kickTarget != nil }, set: { if !$0 { kickTarget = nil } }),
