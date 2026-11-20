@@ -99,7 +99,9 @@ struct FootballMatchView: View {
                     tackleWait: { client.tackleWait(at: clock.now()) },
                     stamina: { client.stamina() },
                     onPass: { press(.pass) },
+                    onLob: { press(.lob) },
                     onTackle: { press(.tackle) },
+                    onSlide: { press(.slide) },
                     onSwitch: { press(.swap) },
                     onShootBegan: shootBegan,
                     onShootMoved: shootMoved,
@@ -129,6 +131,14 @@ struct FootballMatchView: View {
         .sensoryFeedback(.selection, trigger: countdownNumber(view))
         .sensoryFeedback(.impact(weight: .light), trigger: presses)
         .sensoryFeedback(trigger: goalCount(view)) { _, now in goalFeedback(now, view: view, myTeam: myTeam) }
+        // A tick when the ball comes to my feet (a pass taken, a steal won). Being tackled already buzzes (the host).
+        .sensoryFeedback(trigger: haveTheBall(view)) { had, now in now && !had ? .impact(weight: .light, intensity: 0.7) : nil }
+    }
+
+    /// True while my figurine has the ball.
+    private func haveTheBall(_ view: Football.PublicView) -> Bool {
+        guard let mine = view.figure(controlledBy: context.me) else { return false }
+        return view.ball.owner == mine
     }
 
     /// Goals so far while a goal card is up (0 otherwise), so each goal triggers its haptic once.

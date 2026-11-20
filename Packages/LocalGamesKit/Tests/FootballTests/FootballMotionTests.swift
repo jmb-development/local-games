@@ -82,6 +82,24 @@ final class FootballMotionTests: XCTestCase {
         XCTAssertGreaterThan(a.pose.pitch, FigureAnimator.lungeLean * 0.8, "fully into the tackle within 0.1 s")
     }
 
+    func testASlideTipsThePieceBackAndKeepsItDownUntilItGetsUp() {
+        var a = FigureAnimator()
+        a.update(Input(position: .zero, velocity: .zero, facing: 0), dt: frame)
+        for _ in 0..<12 {
+            a.update(Input(position: .zero, velocity: Vec2(F.slideSpeed, 0), facing: 0, lunging: true, sliding: true),
+                     dt: frame)
+        }
+        XCTAssertLessThan(a.pose.pitch, FigureAnimator.slideLean * 0.8, "back on its heel, feet first")
+        // Still on the floor while dizzy after the slide.
+        for _ in 0..<6 {
+            a.update(Input(position: .zero, velocity: .zero, facing: 0, stunned: true, sliding: true), dt: frame)
+        }
+        XCTAssertLessThan(a.pose.pitch, FigureAnimator.slideLean * 0.8)
+        // Up again once the slide is over.
+        for _ in 0..<40 { a.update(Input(position: .zero, velocity: .zero, facing: 0), dt: frame) }
+        XCTAssertEqual(a.pose.pitch, 0, accuracy: 0.05)
+    }
+
     func testLeansIntoTurns() {
         var a = FigureAnimator()
         // Running along +x, then turning toward +y (the figurine's left).
