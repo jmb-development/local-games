@@ -9,7 +9,7 @@ import RealtimeKit
 // along the aim that snaps forward on a flick. They squash on landing, stretch when fast, lean into a run, turn
 // over in a roll and tilt back when stunned (`DuelMotion.pose`). Statuses are drawn on the figure so colour is
 // never the only cue: a frost block, flames, syrup drips, a soap bubble, a napkin, a pepper puff. Health bars,
-// ammo pips, name tags and my chevron are drawn afterwards in screen points.
+// reload rings, name tags and my chevron are drawn afterwards in screen points (my peas sit by my right thumb).
 
 extension DuelRenderer {
     // Shapes in figure space: feet at the origin, up is negative y. Built once.
@@ -310,7 +310,7 @@ extension DuelRenderer {
 
     // MARK: Labels (layer 11, screen points)
 
-    /// Health bars under every figure, my ammo pips and roll ring, rivals' reload arcs and name tags, and the
+    /// Health bars under every figure, reload rings over heads, my roll ring, rivals' name tags, and the
     /// chevron over my figure for the first seconds of a round. In points so they stay crisp at every zoom. What
     /// sits over a head flips under the health bar when it would reach the top HUD band (`DuelLabelLayout`).
     func drawLabels(_ ctx: inout GraphicsContext, _ s: DuelScene, me: PlayerID) {
@@ -325,13 +325,16 @@ extension DuelRenderer {
             var below = barBottom + DuelLabelLayout.gap
             let headTop = s.toScreen(f.position - Vec2(0, PerkDuel.Tuning.bodyHalf.y + DuelSizes.pipLift))
             if mine {
-                let d = max(DuelSizes.pip * s.scale, DuelSizes.pipMinimum)
-                let pips = DuelLabelLayout.top(height: d, above: headTop.y, below: below, screen: s.screen, safe: s.safe)
-                ammoPips(&ctx, s, f, at: CGPoint(x: headTop.x, y: pips.y + d), index: index)
-                if pips.flipped { below = pips.y + d + DuelLabelLayout.gap }
+                // My peas are counted by the right thumb (`DuelAmmoArc`); over my head only the reload ring, as on
+                // every rival, so nothing up here looks like the health bar.
+                var above = headTop.y
+                if let reload = f.reload {
+                    let arc = DuelLabelLayout.top(height: 10, above: headTop.y + 2, below: below, screen: s.screen, safe: s.safe)
+                    reloadArc(&ctx, at: CGPoint(x: headTop.x, y: arc.y + 8), progress: reload, index: index)
+                    if arc.flipped { below = arc.y + 10 + DuelLabelLayout.gap } else { above = arc.y - 4 }
+                }
                 rollRing(&ctx, s, f, index: index)
                 if s.now - roundStart < DuelMotion.chevronTime {
-                    let above = pips.flipped ? headTop.y : pips.y - 4
                     let spot = DuelLabelLayout.top(height: 12, above: above, below: below, screen: s.screen, safe: s.safe)
                     chevron(&ctx, s, at: CGPoint(x: headTop.x, y: spot.y + 12), up: spot.flipped, index: index)
                 }
@@ -379,45 +382,7 @@ extension DuelRenderer {
         return Double(rect.maxY) + 1
     }
 
-    /// My peas as a row of pips over my head; while reloading they refill left to right. Above eight: a short
-    /// bar with the number.
-    func ammoPips(_ ctx: inout GraphicsContext, _ s: DuelScene, _ f: PerkDuel.FighterView, at top: CGPoint, index: Int) {
-        let d = max(DuelSizes.pip * s.scale, DuelSizes.pipMinimum)
-        let gap = max(DuelSizes.pipGap * s.scale, 1.5)
-        let count = f.magazine
-        let filled = f.reload.map { Int(($0 * Double(count)).rounded(.down)) } ?? f.ammo
-        let y = top.y - d / 2
-        if count > DuelSizes.maxPips {
-            let width = 6 * (d + gap)
-            let bar = CGRect(x: top.x - width / 2 - 6, y: y - d / 2, width: width, height: d)
-            ctx.fill(Path(roundedRect: bar.insetBy(dx: -1, dy: -1), cornerRadius: d / 2 + 1), with: .color(DuelInk.chalk))
-            let share = count > 0 ? Double(filled) / Double(count) : 0
-            ctx.fill(Path(roundedRect: CGRect(x: bar.minX, y: bar.minY, width: bar.width * share, height: bar.height), cornerRadius: d / 2),
-                     with: .color(DuelInk.bright[index]))
-            ctx.stroke(Path(roundedRect: bar, cornerRadius: d / 2), with: .color(DuelInk.deep[index]), lineWidth: 1)
-            let n = min(max(filled, DuelRenderer.countRange.lowerBound), DuelRenderer.countRange.upperBound - 1)
-            if filled >= DuelRenderer.countRange.lowerBound, let label = ctx.resolveSymbol(id: DuelSymbol.count(n)) {
-                ctx.draw(label, at: CGPoint(x: bar.maxX + 3, y: bar.midY), anchor: .leading)
-            }
-            return
-        }
-        let total = Double(count) * d + Double(max(count - 1, 0)) * gap
-        var x = top.x - total / 2
-        for k in 0..<count {
-            let pip = CGRect(x: x, y: y - d / 2, width: d, height: d)
-            if k < filled {
-                ctx.fill(Path(ellipseIn: pip.insetBy(dx: -0.75, dy: -0.75)), with: .color(DuelInk.chalk))
-                ctx.fill(Path(ellipseIn: pip), with: .color(DuelInk.bright[index]))
-                ctx.stroke(Path(ellipseIn: pip), with: .color(DuelInk.deep[index]), lineWidth: 0.9)
-            } else {
-                ctx.fill(Path(ellipseIn: pip), with: .color(DuelInk.chalk.opacity(0.7)))
-                ctx.stroke(Path(ellipseIn: pip), with: .color(DuelInk.ink.opacity(0.35)), lineWidth: 0.8)
-            }
-            x += d + gap
-        }
-    }
-
-    /// A rival's reload: a small arc filling round above the head.
+    /// A reload (mine or a rival's): a small arc filling round above the head.
     func reloadArc(_ ctx: inout GraphicsContext, at top: CGPoint, progress: Double, index: Int) {
         let c = CGPoint(x: top.x, y: top.y - 3)
         var track = Path()

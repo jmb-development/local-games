@@ -335,12 +335,8 @@ public enum DuelSizes {
     public static let healthBarGap: Double = 6
     /// A pea is never drawn smaller than this across, points.
     public static let peaMinimum: Double = 7
-    /// Ammo pips: across, gap, height above the head (world units); floor on screen.
-    public static let pip: Double = 3.4
-    public static let pipGap: Double = 1.4
+    /// Height above the head where reload rings, name tags and my chevron start (world units).
     public static let pipLift: Double = 8
-    public static let pipMinimum: Double = 3.5
-    public static let maxPips = 8
 
     /// The health bar's size on screen at `scale` points per unit.
     public static func healthBarSize(scale: Double) -> Vec2 {
@@ -358,7 +354,7 @@ public enum DuelSizes {
     public static func healthNotches(maxHP: Int) -> Int { max(0, (max(maxHP, 0) - 1) / 25) }
 }
 
-/// Where the labels round a figure go on screen (points). Ammo pips, a rival's reload arc and name tag and my
+/// Where the labels round a figure go on screen (points). A reload arc and name tag and my
 /// round-start chevron sit over the head; when that would put them in the top HUD band (the chrome buttons, the
 /// score and the toggles, all inside the top 48 pt under the safe edge) they flip under the figure's health bar.
 ///

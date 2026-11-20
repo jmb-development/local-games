@@ -182,7 +182,7 @@ final class PerkCapTests: XCTestCase {
         let run = try mash([build], map: .hob)
         XCTAssertLessThanOrEqual(run.tally.biggestPea, T.maxShotRadius)
         XCTAssertLessThanOrEqual(run.tally.hardestPea, T.maxLegendaryDamage)
-        XCTAssertEqual(PerkDuel.Stats(perks: build).knock, T.maxKnock, "250 x 1.25^3 x 1.3^3 is over the cap")
+        XCTAssertEqual(PerkDuel.Stats(perks: build).knock, T.maxKnock, "200 x 1.25^3 x 1.3^3 is over the cap")
 
         // Whatever a hit claims, one hit takes at most 60 (80 from a legendary) and shoves at most 750 u/s.
         var s = combatState(perks: [build, [.secondHelping, .secondHelping, .secondHelping]])

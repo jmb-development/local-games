@@ -310,7 +310,7 @@ final class PerkPeaTests: XCTestCase {
         Pea.grow(&shot)
         XCTAssertEqual(shot.damage, 22.5, accuracy: 1e-9)
         XCTAssertEqual(shot.radius, 5.75, accuracy: 1e-9)
-        XCTAssertEqual(shot.knock, 287.5, accuracy: 1e-9)
+        XCTAssertEqual(shot.knock, 230, accuracy: 1e-9)
         for _ in 0..<5 { Pea.grow(&shot) }
         XCTAssertEqual(shot.growths, 4)
         XCTAssertEqual(shot.damage, T.damage * pow(1.25, 4), accuracy: 1e-9)
