@@ -103,6 +103,19 @@ public final class ClientSession: PlaySession {
     @ObservationIgnored public var reconnectGrace: TimeInterval
     /// True between `enterBackground()` and `returnToForeground()`.
     public private(set) var isInBackground = false
+    /// The match this phone is in or just finished (`matchID(gameID:seed:)`); `nil` in the lobby.
+    public private(set) var currentMatchID: String?
+    /// True when this phone came back (reconnected, or rejoined after a relaunch) to find that the match it was in
+    /// went on without it: it waits in the lobby for the next round. The lobby says so.
+    public private(set) var missedRound = false
+    /// Called after every change worth remembering for a rejoin (joined, a match started or ended, the session
+    /// ended), so the app can keep `{host, session, match}` on disk (`AppModel`'s rejoin record).
+    @ObservationIgnored public var onProgress: ((ClientSession) -> Void)?
+    /// The match this phone was in before it lost the host, checked once it is back.
+    @ObservationIgnored private var matchBeforeLosingHost: String?
+
+    /// The id of a match: its game and seed, the same on every phone.
+    nonisolated public static func matchID(gameID: String, seed: UInt64) -> String { "\(gameID)#\(seed)" }
     /// Times the wait for a lost host (`reconnectGrace`). Tests swap in a `ManualBotClock` to skip ahead.
     @ObservationIgnored public var clock: any SessionClock = LiveBotClock()
 
@@ -131,9 +144,12 @@ public final class ClientSession: PlaySession {
     /// - Parameter host: the host's peer if already known (e.g. the one invited); otherwise every connected
     ///   peer is greeted and the first to answer `welcome` becomes the host.
     ///   - reconnectGrace: how long to try to get back to a lost host; see `isReconnecting`.
+    ///   - rejoiningMatchID: when joining again after a relaunch, the match this phone was in (from the saved
+    ///     rejoin record); if the host no longer has a seat for it in that match, `missedRound` becomes true.
     public init(transport: any Transport, me: PlayerInfo, games: [AnyGame], host: PeerID? = nil,
-                reconnectGrace: TimeInterval = ClientSession.defaultReconnectGrace) {
+                reconnectGrace: TimeInterval = ClientSession.defaultReconnectGrace, rejoiningMatchID: String? = nil) {
         self.me = me
+        self.matchBeforeLosingHost = rejoiningMatchID
         self.reconnectGrace = reconnectGrace
         self.games = games
         self.transport = transport
@@ -261,12 +277,19 @@ public final class ClientSession: PlaySession {
             hasJoined = true
             applyLobby(state)
             if isReconnecting { finishReconnecting() }
+            noteReturn()
+            onProgress?(self)
         case let .lobby(state):
             applyLobby(state)
         case let .kicked(reason):
             end(EndReason(kickReason: reason))
-        case let .startGame(gameID, _, players):
+        case let .startGame(gameID, seed, players):
             startMatch(gameID: gameID, players: players)
+            if players.contains(where: { $0.id == me.id }) {
+                currentMatchID = Self.matchID(gameID: gameID, seed: seed)
+                missedRound = false
+                if hasJoined { onProgress?(self) }
+            }
         case let .initialViews(pub, priv, seq):
             beginPlaying(publicView: pub, privateView: priv, seq: seq)
         case let .publicView(data, seq):
@@ -292,6 +315,8 @@ public final class ClientSession: PlaySession {
         case .returnToLobby:
             teardownMatch()
             phase = .lobby
+            currentMatchID = nil
+            if hasJoined { onProgress?(self) }
         case let .ping(nonce):
             send(.pong(nonce), to: peer)
         case let .pong(nonce):
@@ -379,6 +404,7 @@ public final class ClientSession: PlaySession {
     private func beginReconnecting(to host: PeerID) {
         guard !isReconnecting else { return }
         isReconnecting = true
+        matchBeforeLosingHost = phase.kind == .playing || phase.kind == .starting ? currentMatchID : nil
         transport.reconnect(to: host)
         armReconnectTimer()
     }
@@ -405,6 +431,20 @@ public final class ClientSession: PlaySession {
         reconnectTimer = nil
     }
 
+    /// Back with the host (a welcome after reconnecting or rejoining): the host re-sent where the session is just
+    /// before. If this phone was in a match and isn't now, that match went on without it.
+    private func noteReturn() {
+        guard let before = matchBeforeLosingHost else { return }
+        matchBeforeLosingHost = nil
+        if phase == .lobby, currentMatchID != before {
+            missedRound = true
+            feedback.toast(Self.missedRoundNote, symbol: ToastSymbol.left)
+        }
+    }
+
+    /// What a phone that came back too late is told.
+    nonisolated public static let missedRoundNote = "That round went on without you. You're in the next one."
+
     private func teardownMatch() {
         runtime?.sendAction = { _ in }
         runtime = nil
@@ -430,6 +470,7 @@ public final class ClientSession: PlaySession {
         phase = .disconnected
         transport.onEvent = nil
         if flush { transport.stopAfterFlushing() } else { transport.stop() }
+        onProgress?(self)
     }
 
     private func send(_ message: WireMessage, to peer: PeerID, mode: SendMode = .reliable) {

@@ -1,4 +1,5 @@
 import Foundation
+import GameCore
 
 /// Constants for the MultipeerConnectivity service. Available on every platform so the app target and tests
 /// can check the Info.plist entries (`NSBonjourServices`, `NSLocalNetworkUsageDescription`).
@@ -9,6 +10,9 @@ public enum MultipeerService {
     public static let bonjourServices = ["_\(serviceType)._tcp", "_\(serviceType)._udp"]
     /// Discovery-info key carrying the host's session name.
     public static let sessionNameKey = "name"
+    /// Discovery-info key carrying the host's `PlayerID`, so a phone rejoining after a relaunch finds the same
+    /// host although its radio identity (`PeerID`) is new on both sides of a restart.
+    public static let hostPlayerIDKey = "host"
     /// How long a client waits for a host to accept an invitation.
     public static let inviteTimeout: TimeInterval = 15
     /// `stopAfterFlushing()`: how long queued messages get before the session disconnects.
@@ -42,13 +46,16 @@ public struct DiscoveredHost: Identifiable, Hashable, Sendable {
     public let peer: PeerID
     /// The session name the host advertises.
     public let sessionName: String
+    /// The hosting player, if the host advertises it (`MultipeerService.hostPlayerIDKey`).
+    public let hostPlayerID: PlayerID?
     /// Identity for lists.
     public var id: PeerID { peer }
 
     /// Creates a discovered host.
-    public init(peer: PeerID, sessionName: String) {
+    public init(peer: PeerID, sessionName: String, hostPlayerID: PlayerID? = nil) {
         self.peer = peer
         self.sessionName = sessionName
+        self.hostPlayerID = hostPlayerID
     }
 }
 
@@ -104,6 +111,9 @@ public final class MultipeerTransport: Transport {
     public private(set) var isRunning = false
     /// Event sink, called on the main actor.
     @ObservationIgnored public var onEvent: ((TransportEvent) -> Void)?
+    /// Host role: the hosting player, advertised so a relaunched phone can find this game again. Set before
+    /// `start()`.
+    @ObservationIgnored public var hostPlayerID: PlayerID?
 
     @ObservationIgnored private let mcPeer: MCPeerID
     @ObservationIgnored private let session: MCSession
@@ -150,8 +160,12 @@ public final class MultipeerTransport: Transport {
 
     private func startAdvertising(sessionName: String) {
         // Bonjour TXT entries are limited to 255 bytes; count bytes, not Characters (emoji are up to 25+).
-        let info = [MultipeerService.sessionNameKey:
+        var info = [MultipeerService.sessionNameKey:
                         MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
+        // Sent whole or not at all: a cut-off id would never match. Ids are short, far inside a TXT entry.
+        if let hostPlayerID, hostPlayerID.rawValue.utf8.count <= 128 {
+            info[MultipeerService.hostPlayerIDKey] = hostPlayerID.rawValue
+        }
         let adv = MCNearbyServiceAdvertiser(peer: mcPeer, discoveryInfo: info, serviceType: MultipeerService.serviceType)
         adv.delegate = proxy
         adv.startAdvertisingPeer()
@@ -356,7 +370,8 @@ public final class MultipeerTransport: Transport {
         guard case .client = role, isRunning, mc != mcPeer else { return }
         let id = PeerID(mc.displayName)
         knownPeers[id] = mc
-        let host = DiscoveredHost(peer: id, sessionName: info?[MultipeerService.sessionNameKey] ?? id.displayName)
+        let host = DiscoveredHost(peer: id, sessionName: info?[MultipeerService.sessionNameKey] ?? id.displayName,
+                                  hostPlayerID: info?[MultipeerService.hostPlayerIDKey].map { PlayerID($0) })
         if let i = discoveredHosts.firstIndex(where: { $0.peer == id }) {
             discoveredHosts[i] = host
         } else {

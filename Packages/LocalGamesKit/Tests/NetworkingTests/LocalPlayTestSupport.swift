@@ -126,15 +126,17 @@ final class LocalPlayTable {
 
     /// Client `i`'s app is killed and opened again: a new radio identity (new `PeerID`), the same player. With
     /// `zombie` the old link stays up and silent, as when the host hasn't noticed the old phone is gone; otherwise
-    /// the old link drops at once. Returns the new session, which says hello on its own.
+    /// the old link drops at once. `rejoiningMatchID` is the match the saved rejoin record names. Like the app, the
+    /// new session knows which host it is rejoining. Returns the new session, which says hello on its own.
     @discardableResult
-    func relaunch(client i: Int, zombie: Bool = false) -> ClientSession {
+    func relaunch(client i: Int, zombie: Bool = false, rejoiningMatchID: String? = nil) -> ClientSession {
         let old = radios[i + 1]
         old.onEvent = nil                       // the old app is gone: nothing answers on the old link
         if !zombie { old.stop() }
         let fresh = network.addPeer(named: "relaunched-\(i)-\(network.transports.count)")
         radios[i + 1] = fresh
-        let session = ClientSession(transport: Self.wrap(fresh, lag: lag), me: players[i + 1], games: host.games)
+        let session = ClientSession(transport: Self.wrap(fresh, lag: lag), me: players[i + 1], games: host.games,
+                                    host: radios[0].localPeer, rejoiningMatchID: rejoiningMatchID)
         session.clock = clock
         clients[i] = session
         return session

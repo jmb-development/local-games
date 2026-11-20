@@ -36,6 +36,7 @@ public struct RootView: View {
 private struct RootContent: View {
     @Bindable var model: AppModel
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         NavigationStack(path: $model.path) {
@@ -46,11 +47,17 @@ private struct RootContent: View {
                         HostSetupView(model: model, gameID: gameID)
                     case .join:
                         JoinView(model: model)
+                    case .rejoin:
+                        RejoinView(model: model)
                     }
                 }
         }
         .fullScreenCover(item: $model.activeSession) { active in
             SessionContainerView(model: model, active: active)
+        }
+        // Back in the app: a saved rejoin record may have gone stale (or still be worth offering).
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.refreshRejoinOffer() }
         }
         .alert("SharePlay", isPresented: Binding(get: { model.sharePlayNotice != nil },
                                                  set: { if !$0 { model.sharePlayNotice = nil } })) {
