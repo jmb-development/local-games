@@ -22,6 +22,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  probe:
+    if: contains(github.event.head_commit.message, '[ci-probe]')
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo runner ok
   build:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ios-ci]')
     runs-on: macos-26
