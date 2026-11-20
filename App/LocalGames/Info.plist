@@ -26,8 +26,6 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>KTG uses Bluetooth to find nearby phones so you can play together without internet.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_local-games._tcp</string>
