@@ -197,8 +197,9 @@ class BaseballFramingTests: XCTestCase {
         B.PitchRecord(number: 4, kind: .sizzler, x: -1.3, y: -1.3, aimX: 0, aimY: 0),
     ]
 
-    /// The cookie mound's top (`SpoonBallScene.moundTop`).
-    private let moundTop: Float = SpoonBallFraming.boardTop + 1.08
+    /// The cookie mound's top (`SpoonBallFraming.moundTop`, `SpoonBallMound`): read each time, as it follows the
+    /// look under test.
+    private var moundTop: Float { SpoonBallFraming.moundTop }
 
     /// The zone frame's outer edge, from the middle (the cookie cutter's band).
     private var zoneEdge: Float { SpoonBallFraming.zoneOuter }
@@ -207,10 +208,11 @@ class BaseballFramingTests: XCTestCase {
     /// restated (each says why).
     private var toy: Bool { SpoonBallToyScale.isOn }
 
-    /// The batting shot's zone at the toy scale: about 53 pt wide outside on the SE, 46 inside (see
-    /// `SpoonBallFraming.batting` for why it can't be bigger), against 131 and 120 today; and the smallest size
-    /// any other close shot shows it inside at.
-    private var zoneInside: (top: Float, bottom: Float, tall: CGFloat) { toy ? (46, 44, 46) : (120, 108, 110) }
+    /// The batting shot's zone at the toy scale: about 121 pt wide inside on the SE (the low strike-zone camera,
+    /// `SpoonBallFraming.batting`; it was 46 from the old raised toy shot), against 120 today: as big as the
+    /// spoon ring's whole reach allows under the top row; and the smallest size any other close shot shows it
+    /// inside at.
+    private var zoneInside: (top: Float, bottom: Float, tall: CGFloat) { toy ? (110, 108, 118) : (120, 108, 110) }
 
     /// How far below the top row the pitcher's cap stays in the views from behind the plate: 40 pt today, 24 at
     /// the toy scale, where the camera is low enough to keep the pitcher's feet above the zone and the crouching
@@ -218,32 +220,33 @@ class BaseballFramingTests: XCTestCase {
     private var pitcherBelowTopRow: CGFloat { toy ? 24 : 40 }
 
     /// Whether the views from behind the plate show the centre fielder above the pitcher's head. Today's do. At the
-    /// toy scale the centre fielder, 31 figure-heights out, is a 12 pt speck that only a camera looking down more
-    /// steeply than 30 degrees lifts clear of the pitcher's cap, and that camera can't keep the pitcher under the
-    /// top row and the batter whole: the low view that looks in at the pitch wins, and the centre fielder may
-    /// stand behind the pitcher.
+    /// toy scale the batting shot looks level out from the catcher's eye height (`SpoonBallFraming.batting`), so
+    /// the whole outfield lies along the horizon behind the pitcher: the centre fielder, 31 figure-heights out, is
+    /// a speck just under the horizon and may stand behind the pitcher.
     private var centreFielderShows: Bool { !toy }
 
     /// How near the spoon ring (drawn 0.12 in front of the zone plane, `SpoonBallFraming.aimWorld`) lands on screen
     /// to where a pitch aimed there crosses the plane: 2.5 pt today. At the toy scale that 0.12 is a third of
-    /// the fitted zone's half-width and the camera is nearly three times nearer, so 3.6 (it measures 3.3 on the
-    /// SE and 3.4 on the big phone): the ring's depth goes with the rings' retune for the fitted zone, not the
-    /// camera.
-    private var ringCrossing: Float { toy ? 3.6 : 2.5 }
+    /// the fitted zone's half-width, and the low strike-zone camera is only 3.6 behind the zone, so 5:
+    /// still under 4 percent of the zone frame's 127 pt on the SE, where the old
+    /// raised toy shot's 3.3 was 7 percent of its 46. The ring's depth goes with the rings' retune for the
+    /// fitted zone, not the camera.
+    private var ringCrossing: Float { toy ? 5 : 2.5 }
 
     /// The rings drawn in the zone (the spoon ring and its Perfect oval, the closing ring) are the rules' reach and
     /// the ball in the zone's own units, so on screen they are as big as the zone is: their sizes here are today's
-    /// at a zone 120 pt wide inside, and at the toy scale they go with the zone (46 pt inside, `zoneInside`). A
+    /// at a zone 120 pt wide inside, and at the toy scale they go with the zone (`zoneInside`). A
     /// ring drawn bigger or bolder than that (a floor on its line in points, say) is the rings' retune for the
     /// fitted zone, not the camera.
     private var zoneShare: Float { zoneInside.top / 120 }
 
     /// The batter's place in the views from behind the plate: today a supporting piece beside the zone (its box
-    /// smaller than the zone frame's). At the toy scale the zone is the batter's own knees to chest, so the
-    /// batter is the big piece: whole, about three and a half times the zone's height, and no wider across than
-    /// twice the zone.
+    /// smaller than the zone frame's). At the toy scale the zone is the batter's own knees to chest and the
+    /// camera stands just behind the plate, so the batter is the near piece framing the picture's left side, as
+    /// a broadcast's strike-zone camera has them: taller than twice the zone (cut by the top edge), and no
+    /// wider across than twice the zone.
     private func batterSupports(_ batter: CGRect, _ zone: CGRect) -> Bool {
-        toy ? batter.height < 4 * zone.height && batter.width < 2 * zone.width
+        toy ? batter.height > 2 * zone.height && batter.width < 2 * zone.width
             : batter.width * batter.height < 0.9 * zone.width * zone.height
     }
 
@@ -358,24 +361,34 @@ class BaseballFramingTests: XCTestCase {
     /// The batting shot is the view the owner asked for: behind the plate, centred and square on, looking straight
     /// out at the pitcher. It is the one shot exempt from the 35 degree minimum elevation; its field of view stays
     /// inside the tabletop grammar.
+    ///
+    /// At the toy scale it is the broadcast's strike-zone camera the owner asked for after the playtest: low at
+    /// the catcher's own eye height just behind the plate, looking level out at the pitcher (under a degree
+    /// down) through today's lens, so the catcher is put away (`SpoonBallFraming.hidesCatcher`) rather than
+    /// looked over.
     func testTheBattingShotIsBehindThePlate() throws {
         let shot = F.batting
         if toy {
-            // Lower and nearer at the toy scale: about 16 degrees down.
-            XCTAssertEqual(shot.eye, [0, 5.25, 8])
-            XCTAssertEqual(shot.look, [0, 3, 0])
-            XCTAssertGreaterThan(shot.elevation, 15)
-            XCTAssertLessThan(shot.elevation, 17)
+            XCTAssertLessThan(simd_distance(shot.eye, [0, 1.7, 3.6]), 1e-4)
+            XCTAssertLessThan(simd_distance(shot.look, [0, 1.5, -20]), 1e-4)
+            XCTAssertGreaterThan(shot.elevation, 0, "looking out, never up")
+            XCTAssertLessThan(shot.elevation, 1, "level with the pitch")
         } else {
             XCTAssertEqual(shot.eye, [0, 16.2, 22])
             XCTAssertEqual(shot.look, [0, 7.3, 0])
             XCTAssertGreaterThan(shot.elevation, 21)
             XCTAssertLessThan(shot.elevation, 23, "about 22 degrees down (exempt from the 35 minimum)")
         }
-        XCTAssertEqual(shot.fieldOfView, 42)
+        XCTAssertEqual(shot.fieldOfView, 42, accuracy: 1e-4)
         XCTAssertEqual(shot.azimuth, 0, accuracy: 0.01, "straight behind home")
         XCTAssertGreaterThan(shot.eye.z, F.catcherSpot.z + F.figureRadius, "behind the catcher")
-        XCTAssertGreaterThan(shot.eye.y, F.catcherSpot.y + F.catcherHeight, "above the catcher")
+        if toy {
+            XCTAssertLessThan(shot.eye.y, F.catcherSpot.y + F.catcherHeight, "down at the catcher's eye height")
+            XCTAssertTrue(F.hidesCatcher(eye: shot.eye), "so the catcher is put away")
+        } else {
+            XCTAssertGreaterThan(shot.eye.y, F.catcherSpot.y + F.catcherHeight, "above the catcher")
+            XCTAssertFalse(F.hidesCatcher(eye: shot.eye), "looking down over the catcher")
+        }
         for size in screens {
             let plate = try XCTUnwrap(shot.project([0, F.boardTop, 0], width: size.x, height: size.y))
             let mound = try XCTUnwrap(shot.project(F.world(B.fielderHomes[0], height: 0), width: size.x, height: size.y))
@@ -425,7 +438,7 @@ class BaseballFramingTests: XCTestCase {
         }
         // The numbers in the framing comment.
         let se = try zoneBox(F.batting, on: [667, 375])
-        let pinned: [Float] = toy ? [307, 360, 245, 293] : [268, 399, 175, 292]
+        let pinned: [Float] = toy ? [270, 397, 149, 276] : [268, 399, 175, 292]
         XCTAssertEqual(Float(se.minX), pinned[0], accuracy: 4)
         XCTAssertEqual(Float(se.maxX), pinned[1], accuracy: 4)
         XCTAssertEqual(Float(se.minY), pinned[2], accuracy: 3)
@@ -435,6 +448,9 @@ class BaseballFramingTests: XCTestCase {
     /// The pitcher is wholly on screen above the zone with board showing between their feet and the cutter's top
     /// bar, clear of the HUD, and smaller than the batter by distance alone. The second baseman and shortstop
     /// stand either side, not behind.
+    ///
+    /// At the toy scale the low strike-zone camera sees the pitcher through the cookie cutter instead, as a
+    /// broadcast's does (`pitcherThroughTheZone`): the ball leaves the hand inside the frame the batter watches.
     func testThePitcherStandsClearAboveTheZone() throws {
         for phone in phones {
             let size = phone.size
@@ -442,7 +458,10 @@ class BaseballFramingTests: XCTestCase {
             let mound = F.world(B.fielderHomes[0], height: moundTop)
             let pitcher = try silhouette(F.batting, feet: mound, on: size)
             let batter = try silhouette(F.batting, feet: F.batterSpot, on: size)
-            for dx in [-F.figureRadius, 0, F.figureRadius] {
+            if toy {
+                XCTAssertEqual(try pitcherThroughTheZone(F.batting, on: phone), [])
+            }
+            for dx in [-F.figureRadius, 0, F.figureRadius] where !toy {
                 let foot = try XCTUnwrap(F.batting.project(mound + [dx, 0, 0], width: size.x, height: size.y))
                 XCTAssertLessThan(CGFloat(foot.y), zone.minY - 6, "the pitcher's feet above the cutter's top on \(size)")
             }
@@ -561,11 +580,22 @@ class BaseballFramingTests: XCTestCase {
     /// The batter is a supporting piece beside the plate on the third-base side: wholly in frame, right of the aim
     /// pad, well left of the zone, smaller in area than the zone's frame, and clear of the HUD; the catcher
     /// crouches straight behind the plate, its top under the zone and its shoulders on screen.
+    ///
+    /// At the toy scale the low strike-zone camera frames them as a broadcast's does: the batter the near piece
+    /// at the left edge (`batterAtTheEdge`), and the catcher, whose place the camera takes, put away with the
+    /// mitt (`catcherPutAway`), so neither covers the zone.
     func testTheBatterAndTheCatcherStandClearOfTheZone() throws {
         XCTAssertEqual(F.batterSpot.x, toy ? -1.589 : -8.0, accuracy: toy ? 1e-3 : 1e-5, "the third-base side")
         XCTAssertEqual(F.catcherSpot.x, 0, "straight behind the plate")
         XCTAssertEqual(F.catcherSpot.z, SpoonBallProportions.person(5.5), accuracy: 1e-5)
         XCTAssertEqual(F.catcherHeight, SpoonBallProportions.person(3.3), accuracy: 1e-4)
+        if toy {
+            for phone in phones {
+                XCTAssertEqual(try batterAtTheEdge(F.batting, on: phone), [])
+            }
+            XCTAssertEqual(catcherPutAway(F.batting), [])
+            return
+        }
         for phone in phones {
             let size = phone.size
             let zone = try zoneBox(F.batting, on: size)
@@ -616,11 +646,15 @@ class BaseballFramingTests: XCTestCase {
     /// The catcher's oven mitt rests beside the plate and slides under the pitch: wherever it is, it projects
     /// wholly below the zone's inner bottom edge (it never covers a strike), and at rest it is clear of the call
     /// slot and the Swing disc.
+    ///
+    /// At the toy scale the batting shot puts the catcher and the mitt away (`catcherPutAway`), so the mitt can't
+    /// cover a strike there; the pitching shot's part still holds.
     func testTheMittNeverCoversAStrike() throws {
         let reach = SpoonBallProportions.person(2.6)
         XCTAssertEqual(F.mittCatch(9), F.mittCatch(reach), "clamped beside the plate")
         XCTAssertEqual(F.mittCatch(-9).x, -reach)
-        for phone in phones {
+        if toy { XCTAssertEqual(catcherPutAway(F.batting), []) }
+        for phone in phones where !toy {
             let size = phone.size
             let bottom = try XCTUnwrap(F.batting.project([0, F.zoneY - F.zoneScale, 0], width: size.x, height: size.y)).y
             for spot in mittSpots {
@@ -635,6 +669,9 @@ class BaseballFramingTests: XCTestCase {
                 XCTAssertFalse(phone.layout.callSlot.contains(point), "on \(size)")
                 XCTAssertFalse(phone.layout.swingDisc.contains(point), "on \(size)")
             }
+        }
+        for phone in phones {
+            let size = phone.size
             // In the pitching shot it rests between the frame and the catcher's top, left of the pad.
             let zone = try zoneBox(F.pitching, on: size)
             let catcher = try silhouette(F.pitching, feet: F.catcherSpot, height: F.catcherHeight, on: size)
@@ -753,7 +790,15 @@ class BaseballFramingTests: XCTestCase {
 
     /// The whole field is in the picture under the top row: every fielder, every base and a runner leading off
     /// each one is clear of every HUD rectangle and control.
+    ///
+    /// At the toy scale the low strike-zone camera looks level along the pitch, so only the middle of the field
+    /// is in the picture, as in a broadcast's (`middleOfTheFieldProblems`); the scoreboard's little diamond shows
+    /// who is on base.
     func testTheWholeFieldSitsClearOfTheBattingHUD() throws {
+        if toy {
+            for phone in phones { XCTAssertEqual(try middleOfTheFieldProblems(F.batting, on: phone), []) }
+            return
+        }
         for phone in phones {
             let size = phone.size
             for (i, home) in B.fielderHomes.enumerated() where i > 1 {
@@ -787,6 +832,55 @@ class BaseballFramingTests: XCTestCase {
         }
     }
 
+    /// The middle of the field in the low strike-zone shot (the toy scale), each failure as a problem found: the
+    /// pitcher, the second baseman, the shortstop and the plate on screen, under the turn strip and clear of the
+    /// controls (the call slot, which only holds the call once the pitch is in, may touch the corner of a middle
+    /// infielder's foot ring by 4 pt); the corner infielders, the outfielders and the runners leading off are at
+    /// the picture's edges or out of it, never under the top row; and the bases' plates never under the top row
+    /// or the aim pad.
+    private func middleOfTheFieldProblems(_ shot: F.Shot, on phone: Screen) throws -> [String] {
+        let size = phone.size
+        var problems: [String] = []
+        func need(_ ok: Bool, _ what: @autoclosure () -> String) { if !ok { problems.append("\(what()) on \(size)") } }
+        let screen = CGRect(x: CGFloat(phone.inset), y: 0, width: CGFloat(size.x - 2 * phone.inset), height: CGFloat(size.y))
+        let top = phone.battingTop
+        let controls = phone.battingHUD.filter { !["chrome", "turn strip", "scoreboard"].contains($0.1) }
+        for i in [0, 3, 4] {
+            let height = i == 0 ? moundTop : F.boardTop
+            let box = try silhouette(shot, feet: F.world(B.fielderHomes[i], height: height), on: size)
+            need(screen.contains(box), "fielder \(i) \(box) on screen")
+            need(box.minY > phone.layout.turnStrip.maxY + 2, "fielder \(i) below the turn strip")
+            for (rect, what) in top + controls where box.intersects(rect) {
+                let overlap = box.intersection(rect)
+                need(what == "call slot" && overlap.width <= 4 && overlap.height <= 4, "fielder \(i) \(box) under the \(what)")
+            }
+        }
+        var others: [(String, CGRect)] = []
+        for i in [2, 5, 6, 7, 8] {
+            let feet = F.world(B.fielderHomes[i], height: i >= 6 ? F.placematTop : F.boardTop)
+            others.append(("fielder \(i)", try silhouette(shot, feet: feet, on: size)))
+        }
+        for base in 1...3 {
+            let spot = F.world(B.basePath(Double(base) + B.leadOff(base: base)), height: F.boardTop)
+            others.append(("runner on \(base)", try silhouette(shot, feet: spot, on: size)))
+        }
+        for (what, box) in others {
+            for (rect, name) in top where box.intersects(rect) { problems.append("\(what) \(box) under the \(name) on \(size)") }
+        }
+        for base in 1...3 {
+            let centre = fieldPoint(B.basePosition(base), F.boardTop + SpoonBallPieces.baseRimTop)
+            let r = SpoonBallPieces.baseRadius
+            for (dx, dz) in [(r, Float(0)), (-r, 0), (0, r), (0, -r)] {
+                let s = try XCTUnwrap(shot.project(centre + [dx, 0, dz], width: size.x, height: size.y))
+                let point = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
+                for (rect, what) in top + [(phone.layout.aimPad, "aim pad")] where rect.contains(point) {
+                    problems.append("base \(base) under the \(what) at \(s) on \(size)")
+                }
+            }
+        }
+        return problems
+    }
+
     /// The outfield wall (a bar of chocolate) from the batting shot: its top edge is below the top row wherever it
     /// is on screen and above every outfielder's feet; the tiled back wall's foot is just above it, so the band
     /// behind the HUD is tile and nothing above the first courses is ever seen.
@@ -812,14 +906,16 @@ class BaseballFramingTests: XCTestCase {
                 XCTAssertGreaterThan(s.y, Float(phone.layout.turnStrip.maxY), "below the turn strip on \(size)")
                 XCTAssertLessThan(s.y, feet, "above the outfielders' feet on \(size)")
             }
-            // At the toy scale the camera is lower, so the back wall's foot is further down the picture and the top
-            // edge meets it higher up: still plain tile (the wall is 165 tall, with nothing on it).
+            // At the toy scale the camera looks level from the catcher's eye height, so the back wall's foot is
+            // about the picture's middle (the horizon) and the top edge meets it far higher up: still plain tile
+            // (the kit's wall is 165 tall, `KitchenRoomPlan.Size.wallHeight`, with nothing on it), so it is the
+            // wall's own top that stays over the top edge.
             let foot = try XCTUnwrap(F.batting.project([0, 0, F.backWallZ], width: size.x, height: size.y))
-            XCTAssertGreaterThan(foot.y, 30, "on \(size)")
-            XCTAssertLessThan(foot.y, toy ? 75 : 45, "on \(size)")
-            let courses: Float = toy ? 26 : 13
+            XCTAssertGreaterThan(foot.y, toy ? size.y * 0.4 : 30, "on \(size)")
+            XCTAssertLessThan(foot.y, toy ? size.y * 0.6 : 45, "on \(size)")
+            let courses: Float = toy ? 165 : 13
             let up = try XCTUnwrap(F.batting.project([0, courses, F.backWallZ], width: size.x, height: size.y))
-            XCTAssertLessThanOrEqual(up.y, 0, "\(courses) up the wall is over the top edge on \(size): only the first tile courses show")
+            XCTAssertLessThanOrEqual(up.y, 0, "\(courses) up the wall is over the top edge on \(size): nothing but tile shows")
             // The foul-pole crocks: off screen on the smallest phone; in the margins beside the HUD on the wide one.
             for side in [-1.0, 1.0] {
                 let base = F.world(B.polar(F.poleDistance, 45 * side), height: F.placematTop)
@@ -1162,10 +1258,14 @@ class BaseballFramingTests: XCTestCase {
     /// are views along the pitch, under the grammar's 35 degree minimum like the batting shot, and both look at
     /// the zone; only the pitcher's is mirrored.
     ///
-    /// At the toy scale the batting shot is already as near and as low as the batter allows, so the plate-side
-    /// shot is the batting shot itself (the same lens); and the pitcher, 19 units from a zone under a unit across,
-    /// is looked past with a long lens (under 10 degrees) from far back, nearly level (5 to 15 degrees down), out
-    /// on the throwing side no further, seen from the plate, than the hand.
+    /// At the toy scale the batting shot is the low strike-zone camera, already looking along the pitch from just
+    /// behind the plate, so the plate-side shot is the batting shot itself (the same lens, level: under a degree
+    /// down); and the pitcher, 19 units from a zone under a unit across, is looked past with a long lens (under 10
+    /// degrees) from far back and up, nearly level (5 to 15 degrees down). It is pulled out a little to the glove
+    /// (third-base) side rather than the throwing side, under 2 degrees round as seen from the plate, so in the
+    /// mirrored picture the pitcher stands below and left of the zone with the throwing hand out in the open on
+    /// the far side of the body (`pitcherViewProblems`), and the plate, the catcher and the batter are in the
+    /// middle.
     func testThePitchShotsLookAlongThePitch() throws {
         let plate = F.plateSide, mound = F.moundSide
         XCTAssertEqual(plate.eye.x, 0)
@@ -1177,17 +1277,17 @@ class BaseballFramingTests: XCTestCase {
             XCTAssertLessThan(plate.fieldOfView, F.batting.fieldOfView, "a longer lens than the batting shot")
         }
         XCTAssertLessThan(mound.eye.z, F.world(B.fielderHomes[0], height: 0).z, "behind the pitcher")
-        XCTAssertGreaterThan(mound.eye.x, 0, "out on the throwing side")
         if toy {
-            XCTAssertLessThan(mound.eye.x / -mound.eye.z, Float(B.releaseWorld.x) / -F.releaseZ,
-                              "but not out past the hand, seen from the plate")
+            XCTAssertLessThan(mound.eye.x, 0, "out on the glove side")
+            XCTAssertLessThan(abs(mound.eye.x / mound.eye.z), tan(2 * .pi / 180), "but only a little round")
         } else {
+            XCTAssertGreaterThan(mound.eye.x, 0, "out on the throwing side")
             XCTAssertLessThan(mound.eye.x, Float(B.releaseWorld.x), "but not out past the hand")
         }
         XCTAssertGreaterThan(mound.look.z, mound.eye.z, "looking in at the plate")
         XCTAssertTrue(toy ? mound.fieldOfView < 10 : (38...45).contains(mound.fieldOfView))
-        XCTAssertGreaterThan(plate.elevation, 15)
-        XCTAssertLessThan(plate.elevation, 35)
+        XCTAssertGreaterThan(plate.elevation, toy ? 0 : 15)
+        XCTAssertLessThan(plate.elevation, toy ? 1 : 35)
         XCTAssertGreaterThan(mound.elevation, toy ? 5 : 15)
         XCTAssertLessThan(mound.elevation, toy ? 15 : 35)
         XCTAssertEqual(F.ShotKind.plateSide.behindPlate, 1, "the batting side's extras, as in the batting shot")
@@ -1202,9 +1302,12 @@ class BaseballFramingTests: XCTestCase {
     /// and clear of the batting HUD (which every phone but the pitcher's keeps through the pitch: the turn strip,
     /// the aim pad, the call slot, the Swing disc) in the plate-side shot, on the SE and on a wide phone, with the
     /// zone frame wholly on screen and the spoon ring anywhere the batter can aim it. (The pitcher's view:
-    /// `testThePitchersViewKeepsItsRequirements`.)
+    /// `testThePitchersViewKeepsItsRequirements`.) The pitch as the scene draws it: at the toy scale the low
+    /// strike-zone camera stops drawing the ball at the back of the plate (`SpoonBallFraming.drawsBall`), so the
+    /// last stretch into the put-away catcher's mitt is not in the picture to check.
     func testThePlateSideShotKeepsTheWholePitchClearOfTheBattingHUD() throws {
-        var points = everyPitch
+        var points = everyPitch.filter { F.drawsBall(at: $0.1, eye: F.plateSide.eye) }
+        XCTAssertGreaterThan(points.count, everyPitch.count * 3 / 4, "all but the last stretch")
         for (x, y) in [(-zoneEdge, zoneEdge), (zoneEdge, zoneEdge), (-zoneEdge, -zoneEdge), (zoneEdge, -zoneEdge)] {
             points.append(("zone corner \(x), \(y)", [x, F.zoneY + y, 0]))
         }
@@ -1227,6 +1330,102 @@ class BaseballFramingTests: XCTestCase {
         return rings
     }
 
+    // MARK: The low strike-zone shot (the toy scale)
+
+    /// At the toy scale the pitcher stands inside the cookie cutter's opening in the shots from behind the plate,
+    /// as a broadcast's strike-zone camera shows them, rather than above it: the feet inside the opening, in its
+    /// top two thirds (under the top bar, well above the bottom one), the cap no more than a fifth of the
+    /// pitcher's height over the frame's top bar, and within the frame's sides, so the ball leaves the hand inside
+    /// the frame the batter watches. Each failure as a problem found.
+    private func pitcherThroughTheZone(_ shot: F.Shot, on phone: Screen) throws -> [String] {
+        let size = phone.size
+        var problems: [String] = []
+        func need(_ ok: Bool, _ what: @autoclosure () -> String) { if !ok { problems.append("\(what()) on \(size)") } }
+        let zone = try zoneBox(shot, on: size)
+        let top = try XCTUnwrap(shot.project([0, F.zoneY + F.zoneScale, 0], width: size.x, height: size.y)).y
+        let bottom = try XCTUnwrap(shot.project([0, F.zoneY - F.zoneScale, 0], width: size.x, height: size.y)).y
+        let low = top + (bottom - top) * 2 / 3
+        let mound = F.world(B.fielderHomes[0], height: moundTop)
+        let pitcher = try silhouette(shot, feet: mound, on: size)
+        for dx in [-F.figureRadius, 0, F.figureRadius] {
+            let foot = try XCTUnwrap(shot.project(mound + [dx, 0, 0], width: size.x, height: size.y))
+            need(foot.y > top && foot.y < low, "the pitcher's feet (\(foot.y)) in the opening's top two thirds (\(top) to \(low))")
+        }
+        need(pitcher.minY > zone.minY - pitcher.height / 5,
+             "the pitcher's cap (\(pitcher.minY)) at most a fifth over the top bar (\(zone.minY))")
+        need(pitcher.minX > zone.minX && pitcher.maxX < zone.maxX, "the pitcher \(pitcher) within the frame's sides \(zone)")
+        return problems
+    }
+
+    /// At the toy scale the batter is the near piece framing the left side of the shots from behind the plate,
+    /// cut by the left edge, the top and the bottom as a broadcast's strike-zone camera has them: wholly left of
+    /// the zone with a clear gap (at every shuffle), at the safe area's left edge (within 30 pt of it: on the
+    /// widest phone the low camera leaves a sliver of tile beside the batter), a good part of them (40 pt or
+    /// more) showing right of the aim pad, the middle of their feet above the bottom edge and the home bar (the
+    /// near rim of the foot ring may be cut), the near piece (`batterSupports`), and every point of
+    /// their outline (foot ring, shoulders, cap) clear of the top row's turn strip and scoreboard and of the
+    /// right-hand controls (the call slot, the Swing disc). The chrome and the aim pad (and its label) sit over
+    /// the left edge the batter is cut by, as the frame's edge does; so may the turn strip's end over the very
+    /// top of the cap (the ring at the figure's full height), which the top edge is already cutting: the
+    /// shoulders and the feet stay clear of it. Each failure as a problem found.
+    private func batterAtTheEdge(_ shot: F.Shot, on phone: Screen) throws -> [String] {
+        let size = phone.size
+        var problems: [String] = []
+        func need(_ ok: Bool, _ what: @autoclosure () -> String) { if !ok { problems.append("\(what()) on \(size)") } }
+        let zone = try zoneBox(shot, on: size)
+        let layout = phone.layout
+        let clearOf: [(CGRect, String)] = [(layout.turnStrip, "turn strip"), (layout.scoreboard, "scoreboard"),
+                                           (layout.callSlot, "call slot"), (layout.swingDisc, "Swing disc")]
+            .map { ($0.0.insetBy(dx: -2, dy: -2), $0.1) }
+        for shuffle in [Float(-0.2), 0, 0.2].map({ SpoonBallProportions.person($0) }) {
+            let feet = F.batterSpot + [shuffle, 0, 0]
+            let b = try silhouette(shot, feet: feet, on: size)
+            need(b.maxX < zone.minX - 12, "the batter (\(b.maxX)) well left of the zone (\(zone.minX))")
+            need(Float(b.minX) < phone.inset + 30, "the batter at the left edge (\(b.minX))")
+            need(b.maxX > layout.aimPad.maxX + 40, "the batter (\(b.maxX)) showing right of the aim pad")
+            let middle = try XCTUnwrap(shot.project(feet, width: size.x, height: size.y))
+            need(middle.y < phone.safeBottom - 2, "the middle of the batter's feet (\(middle.y)) above the bottom edge")
+            need(batterSupports(b, zone), "the batter the near piece")
+            for k in 0..<24 {
+                let a = Float(k) / 24 * 2 * .pi
+                for (h, r) in [(Float(0), F.figureRadius), (0.8 * F.figureHeight, 0.8 * F.figureRadius),
+                               (F.figureHeight, 0.35 * F.figureRadius)] {
+                    guard let p = shot.project(feet + [r * cos(a), h, r * sin(a)], width: size.x, height: size.y) else {
+                        continue
+                    }
+                    let point = CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
+                    for (rect, what) in clearOf where rect.contains(point) {
+                        if h == F.figureHeight && what == "turn strip" { continue }   // the cap's top, cut anyway
+                        problems.append("the batter's outline under the \(what) at \(p) on \(size)")
+                    }
+                }
+            }
+        }
+        return problems
+    }
+
+    /// At the toy scale the low strike-zone camera stands where the catcher would crouch, so the catcher and the
+    /// oven mitt are put away (`SpoonBallFraming.hidesCatcher`) and nothing of them can cover a strike; a pitch is
+    /// drawn all the way to the zone plane and on over the plate, and not past the plate's back edge
+    /// (`SpoonBallFraming.drawsBall`), so it never stops in the unseen mitt. Each failure as a problem found.
+    private func catcherPutAway(_ shot: F.Shot) -> [String] {
+        var problems: [String] = []
+        if !F.hidesCatcher(eye: shot.eye) { problems.append("the catcher not put away") }
+        let edge = 1 + B.ballRadius
+        for (x, y) in [(-edge, -edge), (0, -edge), (edge, -edge), (0, 0), (edge, edge)] {
+            let pitch = B.PitchRecord(number: 1, kind: .sizzler, x: x, y: y, aimX: x, aimY: y)
+            let cross = SpoonBallPitchPath.drawn(pitch, at: pitch.plateTime)
+            if !F.drawsBall(at: cross, eye: shot.eye) { problems.append("a strike at \(x), \(y) not drawn crossing") }
+            if !F.drawsBall(at: cross + [0, 0, F.plateRadius / 2], eye: shot.eye) {
+                problems.append("a strike at \(x), \(y) not drawn over the plate")
+            }
+        }
+        for spot in mittSpots where F.drawsBall(at: spot, eye: shot.eye) {
+            problems.append("a ball in the mitt at \(spot) drawn")
+        }
+        return problems
+    }
+
     /// The batting shot's requirements on the pieces round the zone, for any shot the batting side watches a
     /// pitch in (`batting`, `plateSide`), each as a problem found (none when the shot meets them all):
     /// - the pitcher's feet above the cutter's top bar, their top well below the top row, clear of the HUD, with
@@ -1237,7 +1436,31 @@ class BaseballFramingTests: XCTestCase {
     ///   the HUD;
     /// - a low strike's last stretch (the final fifth of its flight) above the catcher's top;
     /// - the oven mitt never over the zone's inner bottom edge, and at rest clear of the call slot and Swing disc.
+    ///
+    /// At the toy scale the low strike-zone camera's own requirements stand for these, restated for a camera at
+    /// the catcher's eye height: `pitcherThroughTheZone`, `batterAtTheEdge` and `catcherPutAway`, with the
+    /// pitcher's top well below the top row, clear of the HUD and with the second baseman and shortstop either
+    /// side as before.
     private func battingSideProblems(_ shot: F.Shot, on phone: Screen) throws -> [String] {
+        if toy {
+            let size = phone.size
+            var problems = try pitcherThroughTheZone(shot, on: phone) + batterAtTheEdge(shot, on: phone)
+                + catcherPutAway(shot)
+            let pitcher = try silhouette(shot, feet: F.world(B.fielderHomes[0], height: moundTop), on: size)
+            if !(pitcher.minY > phone.layout.scoreboard.maxY + pitcherBelowTopRow) {
+                problems.append("the pitcher's top well below the top row on \(size)")
+            }
+            for (rect, what) in phone.battingHUD where pitcher.intersects(rect) {
+                problems.append("the pitcher clear of the \(what) on \(size)")
+            }
+            for i in [3, 4] {
+                let other = try silhouette(shot, feet: F.world(B.fielderHomes[i], height: F.boardTop), on: size)
+                if max(other.minX - pitcher.maxX, pitcher.minX - other.maxX) < 15 {
+                    problems.append("fielder \(i) beside the pitcher on \(size)")
+                }
+            }
+            return problems
+        }
         let size = phone.size
         var problems: [String] = []
         func need(_ ok: Bool, _ what: @autoclosure () -> String) { if !ok { problems.append("\(what()) on \(size)") } }
@@ -1412,10 +1635,14 @@ class BaseballFramingTests: XCTestCase {
         }
         let l = try XCTUnwrap(shot.project([-F.zoneScale, F.zoneY + F.zoneScale, 0], width: size.x, height: size.y))
         let r = try XCTUnwrap(shot.project([F.zoneScale, F.zoneY + F.zoneScale, 0], width: size.x, height: size.y))
-        // At the toy scale 50 (51 on the SE), the most any view from behind the mound gives with the pitcher whole
-        // and clear of the zone: a sweep of eyes 1 to 7 out, 4 to 20 up and 50 to 130 back, fields of view 3 to 5,
-        // found none wider (at 60 the pitcher, about 3.5 times the zone's height, overlaps it).
-        let wide: Float = toy ? 50 : 68
+        // At the toy scale 38: the view is pulled back and up so the plate, the catcher and the batter sit in the
+        // middle with the pitcher smaller at the lower left, as the playtest asked; a sweep of eyes 2 to 6 out on
+        // the glove side, 12 to 22 up and 90 to 120 back, fields of view 4 to 6, found none with the zone wider
+        // than 40 that also keeps it in the middle with the pitcher below and left of it, the pitcher whole and
+        // clear, the ball in the hand clear and the runners out of the picture. (The old view, from out past the
+        // throwing shoulder, gave 51 with the pitcher filling the lower middle.) The target the pitcher aims with
+        // keeps its own size on screen whatever the zone's (`SpoonBallFraming.aimMarkRadius`).
+        let wide: Float = toy ? 38 : 68
         need(simd_distance(l, r) >= wide, "the zone \(wide) pt wide inside (\(simd_distance(l, r)))")
         let pitcher = try silhouette(shot, feet: F.world(B.fielderHomes[0], height: moundTop), on: size)
         need(!pitcher.intersects(zone), "the pitcher \(pitcher) clear of the zone \(zone)")
@@ -1673,11 +1900,14 @@ class BaseballFramingTests: XCTestCase {
     /// Every move out of the shots from behind the plate other than onto the play at contact eases, at both
     /// scales: to the field shot when a strikeout ends the half-inning (the switch) or the game. Only the
     /// pitcher's camera cuts there, round out of the mound shot (`testTheCameraIsInThePitchShotByTheRelease`).
+    /// The first frame covers a small part of the way, under 1.3 percent of it (under a unit from today's
+    /// batting shot, 75 from the field shot; the toy scale's low strike-zone camera is 98 from it).
     func testLeavingThePlateForTheFieldShotEases() {
         for from in [F.ShotKind.plateSide, .batting] {
             var rig = SpoonBallCamera(from)
             rig.follow(F.CameraAim(.field), dt: 1.0 / 60)
-            XCTAssertLessThan(simd_distance(rig.shot.eye, from.shot.eye), 1, "eases out of \(from), no cut")
+            let way = simd_distance(from.shot.eye, F.field.eye)
+            XCTAssertLessThan(simd_distance(rig.shot.eye, from.shot.eye), 0.013 * way, "eases out of \(from), no cut")
             XCTAssertGreaterThan(rig.behindPlate, 0.9, "\(from)")
             for _ in 0..<90 { rig.follow(F.CameraAim(.field), dt: 1.0 / 60) }
             XCTAssertLessThan(simd_distance(rig.shot.eye, F.field.eye), 2, "settled on the field shot from \(from)")

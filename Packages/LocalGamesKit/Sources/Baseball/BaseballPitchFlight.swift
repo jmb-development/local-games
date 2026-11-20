@@ -29,12 +29,12 @@ extension Baseball {
     /// units in front of the mound's middle, on the release plane (`SpoonBallFraming.releaseZ`). It is the drawn
     /// pitcher's throwing hand at the release (`SpoonBallFigure.pitching` holds the ball in that hand through the
     /// wind-up), so it is sized to the pitcher (`SpoonBallProportions`): written at today's size, scaled about the
-    /// middle of the mound's top, where the pitcher stands. It does not move with the zone's fit
-    /// (`SpoonBallProportions.zoneFit`): the pitcher is the same size either way, only the zone it throws to is not.
+    /// middle of the mound's top, where the pitcher stands, and carried onto the drawn cookie's top
+    /// (`SpoonBallFraming.onMound`), so it keeps its height over the pitcher's feet. It does not move with the
+    /// zone's fit (`SpoonBallProportions.zoneFit`): the pitcher is the same size either way, only the zone it throws
+    /// to is not.
     public static var releaseWorld: SIMD3<Double> {
-        let m = SpoonBallFraming.moundCentre
-        return SpoonBallProportions.about(SIMD3<Double>(Double(m.x), Double(m.y), Double(m.z)),
-                                          SIMD3<Double>(3.3, 6.2, Double(-17 as Float)))
+        SpoonBallFraming.onMound(SIMD3<Double>(3.3, 6.2, Double(-17 as Float)))
     }
 
     /// The world point where `pitch` crosses the zone plane: its record's `x`, `y` (zone units) at z = 0.
@@ -141,7 +141,7 @@ public enum SpoonBallPitchPath {
 
     /// Where the hand draws the ball back to during the wind-up, and when (a fraction of `Baseball.windup`, as the
     /// pitcher piece rocks back): behind and above the resting `SpoonBallFraming.handSpot`, still beside the piece.
-    public static var cock: SIMD3<Float> { SpoonBallProportions.about(F.moundCentre, [4.4, 6.6, -20.0]) }
+    public static var cock: SIMD3<Float> { F.onMound([4.4, 6.6, -20.0]) }
     public static let cockAt = 0.7
 
     /// The pitch's drawn floor is reached smoothly over this much height either side of it (world units), so a
@@ -270,6 +270,71 @@ public enum SpoonBallPitchPath {
             + (end - plate) * (s3 - s2)
         p.y = smoothFloor(p.y, floor: F.pitchFloor(ballScale: ballScale)).0
         return p
+    }
+}
+
+// MARK: - The pitcher's preview (drawing only, on the pitcher's own phone)
+
+/// While the pitcher aims (a pitch picked and a target placed, through the wind-up hold), their own phone draws
+/// where that pitch will go: a dotted tomato-red arc from the hand to the target, along the pitch's own flight
+/// (`Baseball.PitchFlight`), so each pitch reads by its shape before it is thrown. The Sizzler's dots run nearly
+/// straight and far apart (it is quick); the Swirl's leave the hand heading out toward first base and curl back
+/// across; the Simmer's float up, close together, and drop late. It is the pitch thrown well (a Good release's
+/// break, no scatter): where the pitcher asked for, not where the gauge will send it.
+///
+/// Only the pitcher sees it: the aim lives on the pitcher's own phone (`BaseballClient.aimTarget`) and reaches
+/// nobody else until the pitch is thrown, so the batter never sees where it is going. Once thrown the preview goes
+/// (the ball itself is in the air, with its fading beads behind it, `SpoonBallScene.trailStep`).
+public enum SpoonBallPitchPreview {
+    typealias F = SpoonBallFraming
+
+    /// How many dots, from the hand end to the target.
+    public static let dots = 14
+
+    /// The dots `me` draws now: only the pitcher's own phone, only while aiming with a target placed (`target`,
+    /// `BaseballClient.aimTarget`, which reaches no other phone); nothing for anyone else, so the batter never
+    /// sees where the pitch is going.
+    public static func shown(view: Baseball.PublicView, me: PlayerID, kind: Baseball.PitchKind,
+                             target: Vec2?) -> [SIMD3<Float>] {
+        guard view.pitcher == me, view.phase == .aim, let target else { return [] }
+        return points(kind: kind, aim: target)
+    }
+    /// The share of the flight before the first dot: clear of the pitcher's hand and the tomato held in it.
+    public static let from = 0.14
+
+    /// The pitch the preview draws: `kind` at the target `aim` (zone units, clamped to where a pitch may be aimed),
+    /// with no grade (a Good release's break and flight time).
+    public static func pitch(kind: Baseball.PitchKind, aim: Vec2) -> Baseball.PitchRecord {
+        let limit = Baseball.aimLimit
+        let x = min(max(aim.x, -limit), limit), y = min(max(aim.y, -limit), limit)
+        return Baseball.PitchRecord(number: 0, kind: kind, x: x, y: y, aimX: x, aimY: y)
+    }
+
+    /// The dots' middles in the world, evenly spaced in time from `from` of the flight to the plate (the last one
+    /// on the target, where the pitch crosses as drawn: resting on the plate for one aimed in the dirt), drawn as
+    /// the ball is (`SpoonBallPitchPath`).
+    public static func points(kind: Baseball.PitchKind, aim: Vec2) -> [SIMD3<Float>] {
+        let record = pitch(kind: kind, aim: aim)
+        let flight = Baseball.PitchFlight(record)
+        return (0..<dots).map { k in
+            let u = from + (1 - from) * Double(k) / Double(dots - 1)
+            return SpoonBallPitchPath.inFlight(record, flight, fromPlate: (u - 1) * flight.duration,
+                                               ballScale: F.plateBallScale).position
+        }
+    }
+
+    /// A dot's radius (world units) `distance` from a camera with vertical field of view `fieldOfView` (degrees):
+    /// `dotShare` of the tomato's, but never under `dotMinimumScreen` of the screen's height, so the far end
+    /// still reads from behind the mound.
+    public static func dotRadius(distance: Float, fieldOfView: Float) -> Float {
+        max(F.ballRadius * dotShare, dotMinimumScreen * 2 * tan(fieldOfView * .pi / 360) * distance)
+    }
+    public static let dotShare: Float = 0.45
+    /// A dot's least radius, as a share of the screen's height: about 2.3 pt on the SE (a dot 4.5 pt across).
+    public static let dotMinimumScreen: Float = 0.006
+    /// The dots' opacity: the near end fainter (it starts over the pitcher's arm), the target end solid.
+    public static func dotOpacity(_ index: Int) -> Float {
+        0.55 + 0.4 * Float(index) / Float(max(dots - 1, 1))
     }
 }
 

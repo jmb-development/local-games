@@ -102,7 +102,7 @@ final class BaseballPitchFlightTests: XCTestCase {
         XCTAssertGreaterThan(hypot(Float(r.x) - mound.x, Float(r.z) - mound.z), F.figureRadius + F.ballRadius,
                              "clear of the pitcher's body")
         XCTAssertGreaterThan(Float(r.y), F.zoneY + F.zoneScale * 0.4, "from up at the shoulder, not the zone's middle")
-        XCTAssertLessThan(Float(r.y), F.boardTop + 1.08 + F.figureHeight, "below the top of the piece")
+        XCTAssertLessThan(Float(r.y), F.moundTop + F.figureHeight, "below the top of the piece")
         XCTAssertEqual(B.releasePoint.x * Double(F.zoneScale), r.x, accuracy: 1e-12)
         XCTAssertEqual(B.releasePoint.y * Double(F.zoneScale) + Double(F.zoneY), r.y, accuracy: 1e-12)
         for pitch in pitches {
@@ -448,8 +448,18 @@ final class BaseballPitchFlightTests: XCTestCase {
         }
     }
 
-    /// Wherever the mitt goes it stays under the zone in the batting shot: it never covers a strike.
+    /// Wherever the mitt goes it stays under the zone in the batting shot: it never covers a strike. The low
+    /// strike-zone camera at the toy scale puts the catcher and the mitt away (`SpoonBallFraming.hidesCatcher`),
+    /// so there it can't; the mitt's slide is checked against today's batting shot, which keeps the catcher.
     func testTheMittNeverCoversTheZone() throws {
+        XCTAssertEqual(F.hidesCatcher(eye: F.batting.eye), SpoonBallFraming.toyShare > 0.5)
+        SpoonBallProportions.trying = 1
+        SpoonBallProportions.tryingZoneFit = 0
+        defer {
+            SpoonBallProportions.trying = nil
+            SpoonBallProportions.tryingZoneFit = nil
+        }
+        XCTAssertFalse(F.hidesCatcher(eye: F.batting.eye))
         for size in [SIMD2<Float>(667, 375), SIMD2<Float>(852, 393)] {
             let bottom = try XCTUnwrap(F.batting.project([0, F.zoneY - F.zoneScale, 0], width: size.x, height: size.y))
             for x in [-Path.catcherReach, 0, Path.catcherReach] {
