@@ -986,3 +986,21 @@ struct ChaseBlend {
         return offset
     }
 }
+
+// MARK: Pauses
+
+// Local times need no shifting across a pause: the view's clock is the match's game time
+// (`SystemClock(timeline:)`), which stands still while paused.
+
+extension BaseballClient {
+    /// The match paused (someone's phone dropped, or the host's app went away): whatever a thumb was holding is
+    /// let go without sending anything, since the host takes no input meanwhile. A loaded swing and a wind-up are
+    /// dropped; a fielder being steered runs on by itself. Touches are ignored until play resumes (the controls
+    /// check `SystemClock.isPaused`), so nothing is swung, thrown or caught on this screen that never counts.
+    public func releaseHeldInputs() {
+        chargeStart = nil
+        windStart = nil
+        chaseHeld = false
+        chaseTouch = nil
+    }
+}

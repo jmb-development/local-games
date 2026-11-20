@@ -82,6 +82,11 @@ struct SpoonBallView: View {
             client.receive(context.publicView, at: clock.now())
             client.resetAimIfNeeded()
         }
+        // Paused (someone's phone dropped): let go of what a thumb holds without sending it (the host takes no
+        // input meanwhile); every control below ignores touches until play resumes.
+        .onChange(of: context.isPaused) { _, paused in
+            if paused { client.releaseHeldInputs() }
+        }
         .task {
             // A pitch I let go by: tell the host as soon as it has passed on my screen. A wind-up held to the top
             // boils over and throws itself.
@@ -158,17 +163,20 @@ struct SpoonBallView: View {
 
     /// The right thumb went down: start loading the swing.
     private func loadSwing() {
+        guard !clock.isPaused else { return }
         client.cancelGhost()
         client.beginCharge(at: clock.now())
     }
 
     /// The right thumb lifted: swing with what has loaded (the timing is this moment).
     private func releaseSwing() {
+        guard !clock.isPaused else { return }
         sendSwing(client.releaseSwing(at: clock.now()))
     }
 
     /// VoiceOver: swing now at half power, no hold needed.
     private func accessibleSwing() {
+        guard !clock.isPaused else { return }
         sendSwing(client.swing(at: clock.now()))
     }
 
@@ -183,13 +191,14 @@ struct SpoonBallView: View {
     }
 
     private func field() {
-        guard let action = client.field(at: clock.now()) else { return }
+        guard !clock.isPaused, let action = client.field(at: clock.now()) else { return }
         context.send(action)
         if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
     }
 
     /// What a touch on the steering layer came to: a steering mark, or the catch (with its haptic).
     private func sendChase(_ action: Baseball.Action) {
+        guard !clock.isPaused else { return }
         context.send(action)
         guard case .field = action else { return }
         if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
@@ -198,6 +207,7 @@ struct SpoonBallView: View {
     /// A pad button's throw: a tap or a touch-down (`touchBegan`: when the thumb came down), or VoiceOver's
     /// activate (nil; with the meter on, a release in the middle of the green, no hold needed).
     private func throwBall(_ base: Int, touchBegan: Double? = nil) {
+        guard !clock.isPaused else { return }   // paused: touches don't count
         let green = Baseball.throwMeterGreen
         throwMeter.cancel()
         let release = Baseball.throwMeter ? (green.lowerBound + green.upperBound) / 2 : nil
@@ -212,14 +222,14 @@ struct SpoonBallView: View {
     }
 
     private func throwPitch() {
-        guard let action = client.throwPitch(at: clock.now()) else { return }
+        guard !clock.isPaused, let action = client.throwPitch(at: clock.now()) else { return }
         context.send(action)
         thrown += 1
     }
 
     /// VoiceOver: a Good release on the current target (or down the middle).
     private func accessibleThrow() {
-        guard client.isPitching, context.publicView.phase == .aim else { return }
+        guard !clock.isPaused, client.isPitching, context.publicView.phase == .aim else { return }
         let kind = client.pitchKind
         context.send(.pitch(BaseballClient.aim(kind: kind, target: client.aimTarget ?? .zero,
                                                release: kind.sweetSpot + (kind.perfectBand + kind.goodBand) / 2)))

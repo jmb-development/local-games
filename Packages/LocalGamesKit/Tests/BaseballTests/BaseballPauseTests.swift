@@ -38,6 +38,35 @@ final class BaseballPauseTests: XCTestCase {
         XCTAssertNotNil(pitcher.throwIfBoiledOver(at: line.now()), "and boils over when it would have")
     }
 
+    /// When the match pauses, a held wind-up and a loaded swing are let go without anything being sent: the host
+    /// takes no input meanwhile, so nothing may count on this screen that never counts on the host's.
+    func testThePauseLetsGoOfHeldInputsWithoutSending() throws {
+        var sim = GameSimulator<B>(playerCount: 2, seed: 4)
+        let pitcher = BaseballClient(me: sim[1])
+        let batter = BaseballClient(me: sim[0])
+        pitcher.receive(sim.publicView(), at: 0)
+        batter.receive(sim.publicView(), at: 0)
+        pitcher.resetAimIfNeeded()
+        pitcher.placeTarget(Vec2(0.2, 0.1), at: 0)
+        pitcher.beginWindUp(at: 1)
+        XCTAssertNotNil(pitcher.windStart)
+        batter.beginCharge(at: 1)
+        XCTAssertNotNil(batter.chargeStart, "the batter loads during the aim")
+
+        pitcher.releaseHeldInputs()
+        batter.releaseHeldInputs()
+        XCTAssertNil(pitcher.windStart)
+        XCTAssertNil(pitcher.throwPitch(at: 1.5), "no pitch from a wind-up let go by the pause")
+        XCTAssertNil(pitcher.throwIfBoiledOver(at: 10), "and it can't boil over")
+        XCTAssertNil(batter.chargeStart)
+        XCTAssertFalse(batter.chaseHeld)
+        XCTAssertNil(batter.chaseUp(now: 2), "no catch or mark from a chase let go by the pause")
+
+        // After the pause a fresh press works as usual.
+        pitcher.beginWindUp(at: 3)
+        XCTAssertNotNil(pitcher.throwPitch(at: 3.5))
+    }
+
     func testAPitchOnItsWayDoesNotPassDuringAPause() throws {
         let raw = Raw(), line = MatchTimeline(rawNow: { raw.value })
         var sim = GameSimulator<B>(playerCount: 2, seed: 5)
