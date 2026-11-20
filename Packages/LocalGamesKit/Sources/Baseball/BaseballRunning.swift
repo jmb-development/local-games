@@ -275,6 +275,8 @@ extension Baseball {
         var breakSpeed: Double?
         /// Standing on the bag since the catch: a Go now is a tag-up from the catch.
         var tagFrom: Double?
+        /// Sent on while the fly was up: back to this bag first (in full stride), then off at `departAt`.
+        var bagFirst: Int?
     }
 
     /// The runners of `run` walked to race second `end`: the plan, the catch or the drop, and every call in order.
@@ -360,7 +362,19 @@ extension Baseball {
         /// One runner from `t0` to `t1`: toward their target, the first leg at its break pace, then in full stride
         /// (always in full stride going back).
         static func move(_ r: inout RunMotion, from t0: Double, to t1: Double) {
-            var t = max(t0, r.departAt)
+            var t = t0
+            if let bag = r.bagFirst, !r.spot.out {
+                let gap = Double(bag) - r.spot.s
+                let need = abs(gap) / Baseball.runnerSpeed
+                if t + need > t1 + 1e-12 {
+                    r.spot.s += (gap > 0 ? 1 : -1) * Baseball.runnerSpeed * max(0, t1 - t)
+                    return
+                }
+                r.spot.s = Double(bag)
+                t += need
+                r.bagFirst = nil
+            }
+            t = max(t, r.departAt)
             while t < t1 - 1e-12, !r.spot.out {
                 let target = Double(r.spot.target)
                 let gap = target - r.spot.s
@@ -388,7 +402,13 @@ extension Baseball {
         /// Race second runner `r` (walked to `from`) stands on their target, with nothing else changing.
         static func arrival(_ r: RunMotion, from: Double) -> Double {
             var m = r
-            var t = max(from, m.departAt)
+            var t = from
+            if let bag = m.bagFirst, !m.spot.out {
+                t += abs(Double(bag) - m.spot.s) / Baseball.runnerSpeed
+                m.spot.s = Double(bag)
+                m.bagFirst = nil
+            }
+            t = max(t, m.departAt)
             var guardSteps = 0
             while !m.spot.out, abs(Double(m.spot.target) - m.spot.s) > 1e-9, guardSteps < 8 {
                 let gap = Double(m.spot.target) - m.spot.s
@@ -513,6 +533,7 @@ extension Baseball {
                     r.spot.target = to
                     r.breakSpeed = nil
                     r.departAt = max(r.departAt, catchAt)
+                    if s > Double(r.spot.start) + 1e-9 { r.bagFirst = r.spot.start }
                 } else if let from = r.tagFrom, abs(s - Double(r.spot.start)) < 1e-6 {
                     // Tagging up after the catch: they leave from the catch, as if they had gone the moment it
                     // landed in the glove (the choice is the thing, not how quick the thumb was).
