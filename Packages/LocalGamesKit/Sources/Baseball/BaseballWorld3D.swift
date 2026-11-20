@@ -135,7 +135,6 @@ final class SpoonBallScene {
     /// A camera-facing ring around the tomato (chalk with a dark edge), so it reads on cloth, wood and stone.
     private lazy var halo = Entity()
     private var trail: [ModelEntity] = []
-    private var spin: Float = 0
     private lazy var shadow = Entity()
     /// The pitch's own shadow: firmer than a contact shadow and the same size all the way in, so the batter can
     /// watch it run along the board to the plate.
@@ -775,7 +774,7 @@ final class SpoonBallScene {
             return c * c * (3 - 2 * c)
         }
         if let pitch = view.pitch, view.phase == .pitch || view.phase == .play {
-            let catching = F.mittCatch(Float(pitch.x) * F.zoneScale)
+            let catching = SpoonBallPitchPath.mitt(pitch)
             if view.phase == .pitch {
                 target = simd_mix(F.mittRest, catching, SIMD3(repeating: smooth((Baseball.ringClosure(pitch, at: pitchTime) - 0.7) / 0.3)))
             } else if hit == nil, chance == nil, view.call != .foul {
@@ -1015,7 +1014,7 @@ final class SpoonBallScene {
 
     /// Where the pitch meets the plate (and the spoon), as drawn: never sunk into the plate.
     private func contactPoint(_ pitch: Baseball.PitchRecord) -> SIMD3<Float> {
-        F.drawnPitch(Baseball.PitchPoint(x: pitch.x, y: pitch.y, depth: 1, released: true), ballScale: plateScale)
+        SpoonBallPitchPath.plate(pitch, ballScale: plateScale)
     }
 
     /// A ball-in-play point (field position and height above the ground) in the world, eased out of the contact
@@ -1031,15 +1030,12 @@ final class SpoonBallScene {
         return point
     }
 
-    /// The pitch on this phone's pitch clock: in from the hand along its curve, then, once it has crossed the plate,
-    /// straight on into the mitt (`F.pastPlate`) rather than along the rest of its curve. `now` is false for the
-    /// trail, which has nothing to draw while the ball is still in the pitcher's hand.
+    /// The pitch on this phone's pitch clock (`SpoonBallPitchPath`): drawn back in the hand through the wind-up,
+    /// out of the hand along its flight, then on into the mitt, one smooth curve. `now` is false for the trail,
+    /// which has nothing to draw while the ball is still in the pitcher's hand.
     private func pitchPosition(_ pitch: Baseball.PitchRecord, at time: Double, now: Bool) -> SIMD3<Float>? {
-        let crossed = time - pitch.plateTime
-        if crossed > 0 { return F.pastPlate(contactPoint(pitch), after: crossed) }
-        let point = Baseball.pitchPoint(pitch, at: time)
-        guard point.released || now else { return nil }
-        return F.drawnPitch(point, ballScale: plateScale)
+        guard time > Baseball.windup || now else { return nil }
+        return SpoonBallPitchPath.drawn(pitch, at: time, ballScale: plateScale)
     }
 
     /// `play` eased in from what this phone drew before the host's play arrived (`lead`), over `handOffSeconds`.
@@ -1123,9 +1119,17 @@ final class SpoonBallScene {
             }
             ball.scale = squash * boost
             if let before = ballAt(mode, ago: 0.03) { moving = simd_distance(before, position) > 0.02 }
-            if moving {
-                spin = (spin + Float(delta) * 14).truncatingRemainder(dividingBy: 2 * .pi)
-                tomato.orientation = simd_quatf(angle: spin, axis: [1, 0, 0])
+            if moving, !held {
+                // A pitch turns about its own spin axis at its own rate (backspin, sidespin, a lazy tumble), so the
+                // tomato's stem shows which pitch is coming. Turned on from where it is each frame, so a new axis
+                // (at the release, at contact) changes how it turns, never where it is pointing.
+                var axis = SIMD3<Float>(1, 0, 0), rate: Float = 14
+                if pitched, case let .pitch(pitch, _) = mode, let a = Baseball.PitchFlight.spinAxis(pitch.kind) {
+                    axis = SIMD3(Float(a.x), Float(a.y), Float(a.z))
+                    rate = Float(pitch.kind.spinRate)
+                }
+                let turn = simd_quatf(angle: Float(delta) * rate, axis: axis)
+                tomato.orientation = simd_normalize(turn * tomato.orientation)
             }
             let ground = Self.groundHeight(x: position.x, z: position.z)
             if pitched {
@@ -1196,7 +1200,7 @@ final class SpoonBallScene {
         /// A zone point on the plane, `lift` in front of it, never lower than a ball there could be drawn.
         func onPlane(_ p: Vec2, lift: Float, floor: Bool = false) -> SIMD3<Float> {
             let y = F.zoneY + Float(p.y) * F.zoneScale
-            return [Float(p.x) * F.zoneScale, floor ? max(y, F.pitchFloor(ballScale: ballSize)) : y, lift]
+            return [Float(p.x) * F.zoneScale, floor ? SpoonBallPitchPath.floored(y, ballScale: ballSize) : y, lift]
         }
         var aim: Vec2?
         if view.pitcher == client.me {

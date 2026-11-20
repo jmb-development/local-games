@@ -1,0 +1,337 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+// MARK: - Pitch flight (the same on every phone; platform-free, tested in BaseballPitchFlightTests)
+
+/// A released pitch flies like a real one: it leaves the pitcher's hand (`Baseball.releaseWorld`, beside and a
+/// little in front of the pitcher, at shoulder height) and from then on only a steady acceleration acts on it:
+/// gravity, plus the push of its own spin (`PitchKind.spinAcceleration`, the Magnus force, scaled by how well the
+/// wind-up went). With no drag the speed toward the plate is constant, so the path is a single parabola in 3D,
+/// written in closed form: smooth at every instant, no kinks, no snaps, no straightening out.
+///
+/// **The zone crossing is the single source of truth.** The path is solved backward from where the
+/// `PitchRecord` says the ball crosses the zone plane (`x`, `y` in zone units, at z = 0) and when (`flight`
+/// seconds after the release): `Baseball.PitchFlight.offset(after:)` is exactly zero there, so the ball every phone
+/// draws, the closing ring, `spoonOffset` and `contact` all agree on where the ball is at the plate.
+///
+/// The three pitches read out of the hand (world units, a pitch's gravity `PitchFlight.gravity`, 16, down), Good:
+/// - **Sizzler** (0.8 s, 21 units/s toward the plate): heavy backspin holds it up (12 of lift, net 4 down) with a
+///   touch of arm-side run; it leaves the hand nearly on the line to its spot and bends least (under half a unit of
+///   arc at halfway).
+/// - **Swirl** (1.0 s, 17 units/s): sidespin sweeps it 26 units/s^2 toward the third-base side, so it leaves the
+///   hand heading out toward first base and curls back across (over 3 units off the straight line at halfway).
+/// - **Simmer** (1.2 s, 14 units/s): little spin (net 12 down), so gravity has longer to work: it leaves the hand
+///   lofted, floats up (over 2 units over the straight line at halfway) and drops late, fading a little to the arm
+///   side.
+extension Baseball {
+    /// Where the pitcher lets go (world units): beside the pitcher on the first-base side at shoulder height, two
+    /// units in front of the mound's middle, on the release plane (`SpoonBallFraming.releaseZ`).
+    public static let releaseWorld = SIMD3<Double>(3.3, 6.2, Double(SpoonBallFraming.releaseZ))
+
+    /// The world point where `pitch` crosses the zone plane: its record's `x`, `y` (zone units) at z = 0.
+    public static func plateCrossing(_ pitch: PitchRecord) -> SIMD3<Double> {
+        let s = Double(SpoonBallFraming.zoneScale)
+        return SIMD3(pitch.x * s, Double(SpoonBallFraming.zoneY) + pitch.y * s, 0)
+    }
+
+    /// A released pitch's flight in the world, in closed form (see the comment above `releaseWorld`'s extension).
+    public struct PitchFlight: Sendable, Hashable {
+        /// The pull down on a pitch (world units per second squared): two thirds of a batted ball's
+        /// (`Baseball.gravity`). Pitches here are slow (a second or more from the hand), so full gravity would loop
+        /// them far over the zone like lobs; this keeps the arcs a real pitch's shape, and a Hanging Simmer's float
+        /// under the HUD's top row.
+        public static let gravity: Double = 16
+
+        /// Where it crosses the zone plane (world), its velocity there, and the steady acceleration on it.
+        public var plate: SIMD3<Double>
+        public var plateVelocity: SIMD3<Double>
+        public var acceleration: SIMD3<Double>
+        /// Seconds from the hand to the plate.
+        public var duration: Double
+
+        public init(_ pitch: PitchRecord) {
+            let t = pitch.flight
+            plate = Baseball.plateCrossing(pitch)
+            acceleration = SIMD3(0, -Self.gravity, 0) + pitch.kind.spinAcceleration * pitch.breakScale
+            duration = t
+            // From release + v0 t + a t^2 / 2 = plate, written from the plate end.
+            plateVelocity = (plate - Baseball.releaseWorld + acceleration * (0.5 * t * t)) / t
+        }
+
+        /// Displacement from the plate crossing `t` seconds after the release: exactly zero at `duration`.
+        public func offset(after t: Double) -> SIMD3<Double> { offset(fromPlate: t - duration) }
+
+        /// Displacement from the plate crossing `d` seconds from it (negative before): exactly zero at `d == 0`.
+        public func offset(fromPlate d: Double) -> SIMD3<Double> {
+            plateVelocity * d + acceleration * (0.5 * d * d)
+        }
+
+        public func position(after t: Double) -> SIMD3<Double> { plate + offset(after: t) }
+        public func velocity(after t: Double) -> SIMD3<Double> { plateVelocity + acceleration * (t - duration) }
+
+        public var releaseVelocity: SIMD3<Double> { velocity(after: 0) }
+        /// The speed it leaves the hand at (world units per second).
+        public var releaseSpeed: Double { (releaseVelocity * releaseVelocity).sum().squareRoot() }
+
+        /// How far the pitch is off the straight line from the hand to its spot halfway in (world units, x across
+        /// and y up): the bend a batter sees. Gravity's part is in `y`.
+        public var midwayBend: SIMD2<Double> {
+            let mid = position(after: duration / 2)
+            let chord = (Baseball.releaseWorld + plate) * 0.5
+            return SIMD2(mid.x - chord.x, mid.y - chord.y)
+        }
+
+        /// The ball's spin axis (a unit vector): the one whose Magnus push is the spin acceleration, for drawing
+        /// the tomato turning the way it breaks. Nil for a pitch with no spin push.
+        public static func spinAxis(_ kind: PitchKind) -> SIMD3<Double>? {
+            let a = kind.spinAcceleration
+            // a = w x v with v along +z: w is along z x a.
+            let w = SIMD3(-a.y, a.x, 0)
+            let length = (w * w).sum().squareRoot()
+            return length > 0 ? w / length : nil
+        }
+    }
+}
+
+extension Baseball.PitchKind {
+    /// The steady push of the ball's spin (world units per second squared; x toward first base, y up). The
+    /// Sizzler's backspin holds it up against gravity, the Swirl's sidespin sweeps it toward third base, the
+    /// Simmer's loose spin hardly lifts it and fades it a touch to the arm side.
+    public var spinAcceleration: SIMD3<Double> {
+        switch self {
+        case .sizzler: return SIMD3(2.5, 12, 0)
+        case .swirl: return SIMD3(-26, 4, 0)
+        case .simmer: return SIMD3(5, 4, 0)
+        }
+    }
+
+    /// How fast the tomato is drawn turning in flight (radians per second): a hard backspin on the Sizzler, a
+    /// lazy tumble on the Simmer.
+    public var spinRate: Double {
+        switch self {
+        case .sizzler: return 34
+        case .swirl: return 26
+        case .simmer: return 9
+        }
+    }
+}
+
+// MARK: - The drawn ball (drawing only: the rules never see it)
+
+/// The tomato on every phone from the wind-up to the mitt, one smooth curve (positions and velocities match at
+/// every joint): in the pitcher's hand drawn back and up during the wind-up (`handPath`), then whipped forward to
+/// leave the hand at the release with exactly the flight's own velocity; the flight (`Baseball.PitchFlight`); and,
+/// once past the plate, on along its own line into the oven mitt (`intoMitt`), where it stops (the catch).
+public enum SpoonBallPitchPath {
+    typealias F = SpoonBallFraming
+
+    /// Where the hand draws the ball back to during the wind-up, and when (a fraction of `Baseball.windup`, as the
+    /// pitcher piece rocks back): behind and above the resting `SpoonBallFraming.handSpot`, still beside the piece.
+    public static let cock = SIMD3<Float>(4.4, 6.6, -20.0)
+    public static let cockAt = 0.7
+
+    /// The pitch's drawn floor is reached smoothly over this much height either side of it (world units), so a
+    /// pitch in the dirt skims onto the plate's well without a kink. A pitch crossing this much above the floor or
+    /// more is drawn exactly where the rules say it crosses.
+    public static let floorBlend: Float = 0.3
+
+    /// The ball `time` seconds after the pitch view arrived (the pitch clock), drawn at ball scale `ballScale`.
+    public static func drawn(_ pitch: Baseball.PitchRecord, at time: Double,
+                             ballScale: Float = SpoonBallFraming.plateBallScale) -> SIMD3<Float> {
+        let flight = Baseball.PitchFlight(pitch)
+        if time < Baseball.windup { return handPath(flight, at: time) }
+        // Timed from the plate on the pitch clock, so the crossing is exact at `plateTime`.
+        let toPlate = time - pitch.plateTime
+        if toPlate <= 0 { return inFlight(pitch, flight, fromPlate: toPlate, ballScale: ballScale).position }
+        return intoMitt(pitch, flight, after: toPlate, ballScale: ballScale)
+    }
+
+    /// Where the drawn ball crosses the plate: the rules' crossing, unless it is in the dirt (then resting on the
+    /// plate's well).
+    public static func plate(_ pitch: Baseball.PitchRecord,
+                             ballScale: Float = SpoonBallFraming.plateBallScale) -> SIMD3<Float> {
+        inFlight(pitch, Baseball.PitchFlight(pitch), fromPlate: 0, ballScale: ballScale).position
+    }
+
+    /// The ring on the zone plane where a pitch crosses, exactly as the spoon ring is placed for that aim (Float
+    /// maths, the same as `SpoonBallFraming.aimWorld` without its lift).
+    static func crossing(_ pitch: Baseball.PitchRecord) -> SIMD3<Float> {
+        SIMD3(Float(pitch.x) * F.zoneScale, F.zoneY + Float(pitch.y) * F.zoneScale, 0)
+    }
+
+    /// The flight `toPlate` seconds from the plate (negative before it), as drawn: the crossing plus the flight's
+    /// offset from it (exactly zero at the plate), with the smooth floor; and its velocity.
+    static func inFlight(_ pitch: Baseball.PitchRecord, _ flight: Baseball.PitchFlight, fromPlate toPlate: Double,
+                         ballScale: Float) -> (position: SIMD3<Float>, velocity: SIMD3<Float>) {
+        let d = flight.offset(fromPlate: toPlate), v = flight.velocity(after: flight.duration + toPlate)
+        var p = crossing(pitch) + SIMD3<Float>(Float(d.x), Float(d.y), Float(d.z))
+        let (y, slope) = smoothFloor(p.y, floor: F.pitchFloor(ballScale: ballScale))
+        p.y = y
+        return (p, SIMD3(Float(v.x), Float(v.y) * slope, Float(v.z)))
+    }
+
+    /// `y` kept off the floor, eased onto it over `floorBlend` either side: unchanged above, the floor below, and
+    /// a parabola between that meets both with the same slope. Returns the height and its slope against `y`.
+    static func smoothFloor(_ y: Float, floor: Float) -> (Float, Float) {
+        let r = floorBlend
+        if y >= floor + r { return (y, 1) }
+        if y <= floor - r { return (floor, 0) }
+        let u = y - floor + r
+        return (floor + u * u / (4 * r), u / (2 * r))
+    }
+
+    /// In the pitcher's hand during the wind-up: from the resting spot, eased back to `cock` as the piece rocks
+    /// back, then whipped forward to the release, arriving there at the flight's own release velocity.
+    static func handPath(_ flight: Baseball.PitchFlight, at time: Double) -> SIMD3<Float> {
+        let back = Baseball.windup * cockAt
+        if time <= 0 { return F.handSpot }
+        if time <= back {
+            let u = Float(time / back)
+            return F.handSpot + (cock - F.handSpot) * (u * u * (3 - 2 * u))
+        }
+        let span = Baseball.windup - back
+        let s = Float(min((time - back) / span, 1))
+        let r = flight.position(after: 0), v = flight.releaseVelocity * span
+        let release = SIMD3<Float>(Float(r.x), Float(r.y), Float(r.z))
+        let tangent = SIMD3<Float>(Float(v.x), Float(v.y), Float(v.z))
+        // Cubic Hermite from rest at `cock` to the release with the release velocity.
+        let s2 = s * s, s3 = s2 * s
+        return cock * (2 * s3 - 3 * s2 + 1) + release * (-2 * s3 + 3 * s2) + tangent * (s3 - s2)
+    }
+
+    /// A height `y` on the zone plane as the ball there is drawn at ball scale `ballScale` (the same smooth floor),
+    /// for the rings and marks drawn at the ball.
+    public static func floored(_ y: Float, ballScale: Float = SpoonBallFraming.plateBallScale) -> Float {
+        smoothFloor(y, floor: F.pitchFloor(ballScale: ballScale)).0
+    }
+
+    // MARK: Into the mitt
+
+    /// How far either side of the plate's middle the crouching catcher's mitt reaches (world units, its middle).
+    public static let catcherReach: Float = 6.2
+
+    /// Where the pitch is heading as it crosses: the plate crossing (before any floor), its velocity there, the
+    /// seconds it takes on at that speed to reach the mitt's depth, and the side-to-side spot it reaches there.
+    static func heading(_ pitch: Baseball.PitchRecord, _ flight: Baseball.PitchFlight)
+        -> (plate: SIMD3<Float>, velocity: SIMD3<Float>, seconds: Float, x: Float) {
+        let v = flight.plateVelocity
+        let velocity = SIMD3<Float>(Float(v.x), Float(v.y), Float(v.z))
+        let plate = crossing(pitch)
+        let seconds = (pocketBase.z - plate.z) / max(velocity.z, 1)
+        return (plate, velocity, seconds, plate.x + velocity.x * seconds)
+    }
+
+    /// The mitt's pocket depth and height (the ball sits a little in front of and above the mitt's middle, as at
+    /// the end of `SpoonBallFraming.pastPlate`).
+    static var pocketBase: SIMD3<Float> { F.mittCatch(0) + SIMD3<Float>(0, 0.2, -0.3) }
+
+    /// Where the catcher's mitt goes for `pitch`: at the mitt's usual height and depth, across to where the pitch
+    /// is heading (so the ball keeps its line into the glove), as far as `catcherReach`.
+    public static func mitt(_ pitch: Baseball.PitchRecord) -> SIMD3<Float> {
+        let x = heading(pitch, Baseball.PitchFlight(pitch)).x
+        var m = F.mittCatch(0)
+        m.x = min(max(x, -catcherReach), catcherReach)
+        return m
+    }
+
+    /// Seconds from the plate to the catch for `pitch` (the ball then rests in the mitt): `SpoonBallFraming
+    /// .mittSeconds`, or less for a pitch fast enough to carry well past the mitt in that time.
+    public static func catchSeconds(_ pitch: Baseball.PitchRecord) -> Double {
+        Double(min(Float(F.mittSeconds), 2.9 * heading(pitch, Baseball.PitchFlight(pitch)).seconds))
+    }
+
+    /// Past the plate (`t` seconds after crossing): on along the flight's own line to the spot it is heading for at
+    /// the mitt's depth (the mitt goes there too, `mitt`, unless that is beyond the catcher's reach), leaving the
+    /// plate at the flight's velocity (no kink), never turning back sideways and never through the floor, then
+    /// held there (the catch). A cubic in time from the plate, with the floor applied after, as in flight.
+    static func intoMitt(_ pitch: Baseball.PitchRecord, _ flight: Baseball.PitchFlight, after t: Double,
+                         ballScale: Float) -> SIMD3<Float> {
+        let (plate, velocity, seconds, x) = heading(pitch, flight)
+        let end = SIMD3<Float>(x, pocketBase.y, pocketBase.z)
+        let span = min(Float(F.mittSeconds), 2.9 * seconds)
+        let s = min(max(Float(t) / span, 0), 1)
+        let s2 = s * s, s3 = s2 * s
+        // Side to side and in depth the tangents keep it monotone (start at most 2.9 times, end once the average).
+        var p = plate * (2 * s3 - 3 * s2 + 1) + velocity * span * (s3 - 2 * s2 + s) + end * (-2 * s3 + 3 * s2)
+            + (end - plate) * (s3 - s2)
+        p.y = smoothFloor(p.y, floor: F.pitchFloor(ballScale: ballScale)).0
+        return p
+    }
+}
+
+// MARK: - Pitching accuracy (the host's scatter)
+
+/// How far a pitch lands from where it was aimed, by how well the wind-up gauge was let go. The host draws the
+/// scatter from its own seeded RNG (`State.rng`), so every phone gets the same `PitchRecord`: a uniform direction
+/// and a distance between `spread` of the radius and the whole of it. The radius (zone units, times the pitch's
+/// `PitchKind.driftScale`) grows with how far the needle was from the Perfect band's centre and never shrinks:
+/// small anywhere in the Perfect band, rising across the Good band, then on with the miss: let go early (hanging)
+/// it grows by `perMiss`, and boiled over (wild) it sails at least `wild` off. Everything is capped at `cap`.
+///
+/// `easy` is today's game, kept small and forgiving for six-year-olds: a well-timed pitch goes where it was aimed,
+/// so the location the pitcher picks is the location they get. `pro` is the stricter table, to be folded into
+/// `SpoonBallDifficulty` (Easy/Pro) when that lands; nothing selects it yet.
+public struct SpoonBallPitchAccuracy: Sendable, Hashable {
+    /// Radius anywhere in the Perfect band.
+    public var perfect: Double
+    /// Radius at the Good band's edge (straight up from `perfect` across the band).
+    public var goodEdge: Double
+    /// More radius per unit of needle beyond the Good band (a hanging pitch).
+    public var perMiss: Double
+    /// A boiled-over pitch's least radius, and its growth per unit of needle beyond the Good band.
+    public var wild: Double
+    public var wildPerMiss: Double
+    /// The most any pitch scatters (before `driftScale`).
+    public var cap: Double
+    /// The least fraction of the radius a pitch lands off (and of a wild one).
+    public var spread: Double
+    public var wildSpread: Double
+
+    public init(perfect: Double, goodEdge: Double, perMiss: Double, wild: Double, wildPerMiss: Double, cap: Double,
+                spread: Double, wildSpread: Double) {
+        self.perfect = perfect
+        self.goodEdge = goodEdge
+        self.perMiss = perMiss
+        self.wild = wild
+        self.wildPerMiss = wildPerMiss
+        self.cap = cap
+        self.spread = spread
+        self.wildSpread = wildSpread
+    }
+
+    /// Easy (the default): a perfect release lands within 0.04 of the spot, a Good one within 0.22 (about half the
+    /// spoon ring), and even a boiled-over one rarely more than a ball's width outside the zone from the middle.
+    public static let easy = SpoonBallPitchAccuracy(perfect: 0.04, goodEdge: 0.22, perMiss: 1.0, wild: 0.9,
+                                                    wildPerMiss: 1.5, cap: 1.2, spread: 0.5, wildSpread: 0.8)
+    /// Pro: the same gauge and bands, but a Good release can miss by a whole spoon ring and a mistimed one by much
+    /// more.
+    public static let pro = SpoonBallPitchAccuracy(perfect: 0.06, goodEdge: 0.4, perMiss: 2.0, wild: 1.1,
+                                                   wildPerMiss: 2.5, cap: 1.6, spread: 0.55, wildSpread: 0.85)
+
+    /// The scatter radius (zone units) for letting go of `kind`'s gauge at `release`.
+    public func radius(release: Double, kind: Baseball.PitchKind) -> Double {
+        let off = abs(release - kind.sweetSpot)
+        let past = max(0, off - kind.goodBand)
+        var r: Double
+        if off <= kind.perfectBand {
+            r = perfect
+        } else if off <= kind.goodBand {
+            r = perfect + (goodEdge - perfect) * (off - kind.perfectBand) / (kind.goodBand - kind.perfectBand)
+        } else if release > kind.sweetSpot {
+            r = max(goodEdge, wild + wildPerMiss * past)
+        } else {
+            r = goodEdge + perMiss * past
+        }
+        return min(r, cap) * kind.driftScale
+    }
+
+    /// Where a pitch aimed at `centre` lands for letting go at `release`, drawn from `rng` (the host's).
+    public func scatter(_ centre: Vec2, release: Double, kind: Baseball.PitchKind, rng: inout GameRNG) -> Vec2 {
+        let wildPitch = Baseball.pitchGrade(release: release, kind: kind) == .wild
+        let angle = Double.random(in: 0..<(2 * .pi), using: &rng)
+        let least = wildPitch ? wildSpread : spread
+        let distance = radius(release: release, kind: kind) * Double.random(in: least...1, using: &rng)
+        return Vec2(centre.x + cos(angle) * distance, centre.y + sin(angle) * distance)
+    }
+}

@@ -19,8 +19,12 @@ final class BaseballMotionTests: XCTestCase {
             let mid = B.pitchPoint(p, at: B.windup + kind.flight / 2)
             XCTAssertEqual(mid.depth, 0.5, accuracy: 1e-9)
         }
+        // A Swirl leaves the hand heading out wide on the first-base side, past both its release and its spot,
+        // then sweeps back across onto the spot (its sidespin breaks toward third base).
         let swirl = B.PitchRecord(number: 1, kind: .swirl, x: 0.5, y: 0, aimX: 0, aimY: 0)
-        XCTAssertLessThan(B.pitchPoint(swirl, at: B.windup + 0.5).x, 0, "a Swirl sweeps out on the far side first")
+        XCTAssertGreaterThan(B.pitchPoint(swirl, at: B.windup + 0.3).x, B.releasePoint.x + 0.3,
+                             "a Swirl sweeps out wide first")
+        XCTAssertGreaterThan(B.pitchPoint(swirl, at: B.windup + 0.5).x, 0.5 + 0.8, "still well wide at halfway")
     }
 
     /// Over many swings: every kind of play happens, a good share hangs on a fielding tap, and the hit rate

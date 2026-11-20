@@ -15,30 +15,27 @@ extension Baseball {
         public var released: Bool
     }
 
-    /// Where the pitcher lets go, in zone units at depth 0: just above the top of the zone, a touch to the side.
-    public static let releasePoint = Vec2(0.3, 1.1)
+    /// Where the pitcher lets go (`releaseWorld`), in zone units at depth 0: beside the pitcher on the first-base
+    /// side, at shoulder height, above the top of the zone's middle.
+    public static var releasePoint: Vec2 {
+        let s = Double(SpoonBallFraming.zoneScale)
+        return Vec2(releaseWorld.x / s, (releaseWorld.y - Double(SpoonBallFraming.zoneY)) / s)
+    }
 
+    /// The pitch's flight (`PitchFlight`) in zone units: from the hand to the plate (depth 1, exactly the record's
+    /// `x`, `y`) and on a little past it (up to depth 1.3). Depth runs evenly in time (nothing slows the ball toward
+    /// the plate), so it is also `ringClosure`.
     public static func pitchPoint(_ pitch: PitchRecord, at time: Double) -> PitchPoint {
         let u = (time - windup) / pitch.flight
         guard u > 0 else {
             return PitchPoint(x: releasePoint.x, y: releasePoint.y, depth: 0, released: false)
         }
-        let clamped = min(u, 1.3)
-        let line = Vec2.lerp(releasePoint, Vec2(pitch.x, pitch.y), clamped)
-        let bulge = 4 * clamped * (1 - clamped)
-        var x = line.x, y = line.y
-        switch pitch.kind {
-        case .sizzler:
-            break
-        case .swirl:
-            // Sweeps out wide on the side away from its spot, then curls back onto it.
-            let side: Double = pitch.x >= 0 ? -1 : 1
-            x += side * 1.25 * pitch.breakScale * bulge
-        case .simmer:
-            // Floats up, then drops onto its spot late.
-            y += 0.9 * pitch.breakScale * bulge
-        }
-        return PitchPoint(x: x, y: y, depth: clamped, released: true)
+        // Timed from the plate on the pitch clock, so it is exactly on the record's spot at `plateTime`.
+        let toPlate = u >= 1.3 ? 0.3 * pitch.flight : time - pitch.plateTime
+        let d = PitchFlight(pitch).offset(fromPlate: toPlate)
+        let s = Double(SpoonBallFraming.zoneScale)
+        return PitchPoint(x: pitch.x + d.x / s, y: pitch.y + d.y / s, depth: 1 + toPlate / pitch.flight,
+                          released: true)
     }
 
     /// How far the timing ring has closed on the plate, `time` seconds after the pitch view arrived: 0 at the
