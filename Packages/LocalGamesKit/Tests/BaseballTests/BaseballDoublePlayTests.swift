@@ -72,10 +72,8 @@ final class BaseballDoublePlayTests: XCTestCase {
         var doublePlays = 0, groundOuts = 0
         for (play, chance, fielded) in doublePlayChances {
             let what = "\(play.launch) bases \(play.bases) outs \(play.outs)"
-            // The play is decided on the fielder's exact reach; the chance carries it rounded (0.1 m, 0.01 s).
-            let margin = B.turnMargin(fieldTime: chance.time, from: chance.point)
-            guard abs(margin) > 0.01 else { continue }
-            let turns = margin > 0
+            // Exactly, on every play: the host races the spot and time the chance carries.
+            let turns = B.turnMargin(fieldTime: chance.time, from: chance.point) > 0
             switch fielded.kind {
             case .doublePlay:
                 doublePlays += 1
@@ -101,6 +99,72 @@ final class BaseballDoublePlayTests: XCTestCase {
         XCTAssertGreaterThan(groundOuts, 50)
         let share = Double(doublePlays) / Double(doublePlays + groundOuts)
         XCTAssertTrue((0.4...0.8).contains(share), "double plays per chance \(share)")
+    }
+
+    /// Every real-flight grounder with a throw to pick, with any runners and outs: the race to the usual base
+    /// (`throwPlay`, what the throw pad and the computer fielder go by) is exactly the play the host decided, on
+    /// every play (the rules table's agree all but at the rounding edges).
+    func testTheRaceToTheUsualBaseIsTheHostsPlayOnEveryRealFlightGrounder() {
+        var checked = 0
+        for play in BaseballFlightTests.plays {
+            guard let contest = play.contest, contest.chance.hang == 0, contest.chance.foul != true,
+                  let targets = B.throwTargets(for: contest.fielded, bases: play.bases) else { continue }
+            let what = "\(play.launch) bases \(play.bases) outs \(play.outs)"
+            let pick = choice(targets.targets, auto: targets.auto)
+            let race = B.throwPlay(chance: contest.chance, choice: pick, to: targets.auto, bases: play.bases,
+                                   outs: play.outs)
+            var raced = contest.fielded
+            B.settle(&raced, runners: race.runners, bases: play.bases)
+            XCTAssertEqual(race.kind, contest.fielded.kind, what)
+            XCTAssertEqual(raced.runners, contest.fielded.runners, what)
+            checked += 1
+        }
+        XCTAssertGreaterThan(checked, 300)
+    }
+
+    /// Grounders right at the double-play cut-off: a sweep of 20,000 grounders found these seven, where the host
+    /// turned two from the fielder's exact reach and the race from the rounded chance didn't (56 of 142,656
+    /// chances). Now the host races the chance's own spot and time, so it, the throw pad and the computer fielder
+    /// agree on them all, with any runner on first and fewer than two outs.
+    func testAtTheCutOffTheHostAndTheThrowersAgree() {
+        let edges: [(speed: Double, launch: Double, spray: Double)] = [
+            (27.68135748451956, -0.1492455908546546, -16.136589372440888),
+            (41.186291812250076, 1.8940409262216207, -27.53840646327425),
+            (44.8961392642206, -19.21596669068797, -28.29228227460308),
+            (44.921651708657016, 5.93530320200837, 43.34627680647469),
+            (45.684138773562374, -15.636213596011975, 25.557291079432545),
+            (61.0722135358123, 1.6731994810641844, 40.436041380309334),
+            (63.02206521872467, -19.116580264312862, -38.369821745958035),
+        ]
+        var checked = 0
+        for edge in edges {
+            let ball = B.BattedBall(speed: edge.speed, launch: edge.launch, spray: edge.spray, isFoul: false, real: true)
+            for bases in [1, 3, 5, 7] {
+                for outs in [0, 1] {
+                    let what = "\(edge) bases \(bases) outs \(outs)"
+                    var rng = GameRNG(seed: 1)
+                    let play = B.flightPlay(ball, bases: bases, outs: outs, difficulty: .easy, rng: &rng)
+                    guard let contest = play.contest, contest.chance.hang == 0,
+                          let targets = B.throwTargets(for: contest.fielded, bases: bases) else {
+                        XCTFail("no grounder with a throw to pick, \(what)")
+                        continue
+                    }
+                    let chance = contest.chance
+                    let turns = B.turnMargin(fieldTime: chance.time, from: chance.point) > 0
+                    XCTAssertLessThan(abs(B.turnMargin(fieldTime: chance.time, from: chance.point)), 0.01,
+                                      "right at the cut-off, \(what)")
+                    XCTAssertEqual(contest.fielded.kind, turns ? .doublePlay : .groundOut, what)
+                    let pick = choice(targets.targets, auto: targets.auto)
+                    let race = B.throwPlay(chance: chance, choice: pick, to: targets.auto, bases: bases, outs: outs)
+                    XCTAssertEqual(race.kind, contest.fielded.kind, what)
+                    if turns {
+                        XCTAssertEqual(B.bestThrow(chance: chance, choice: pick, bases: bases, outs: outs), 2, what)
+                    }
+                    checked += 1
+                }
+            }
+        }
+        XCTAssertEqual(checked, 56)
     }
 
     /// A fielder's choice with real flight: a wide throw (the throw meter) on a real-flight grounder gets nobody,
