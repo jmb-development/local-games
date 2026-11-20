@@ -131,7 +131,7 @@ struct DuelAimPad: View {
         .onChange(of: touch) { old, new in onChange(old, new) }
         .accessibilityElement()
         .accessibilityLabel(Text("Aim and flick"))
-        .accessibilityHint(Text("Drag toward where the pea should go and hold to keep flicking. Activate to flick at the nearest rival."))
+        .accessibilityHint(Text("Drag toward where the pea should go and hold to keep flicking. Holding while falling slows your fall for a moment. Activate to flick at the nearest rival."))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onTap() }
     }

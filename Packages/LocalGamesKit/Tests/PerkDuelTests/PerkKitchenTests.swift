@@ -155,8 +155,8 @@ final class PerkKitchenTests: XCTestCase {
             simulate(&s, steps: 1) { state, _ in control(&state, 0, DuelInput(mx: 0, dodges: 1)) }
             if end == nil, !s.fighters[0].body.isRolling { end = s.fighters[0].body.pos.x }
         }
-        // 77 u at base (spec 2.4), 40% further.
-        XCTAssertEqual(end! - start, 77 * 1.4, accuracy: 6)
+        // 104 u at base (it was 77 before the playtest retune), 40% further.
+        XCTAssertEqual(end! - start, T.rollSpeed * T.rollTime * 1.4, accuracy: 6)
         let butters = s.patches.filter { $0.owner == 0 && $0.traits.contains(.butter) }
         XCTAssertEqual(butters.count, 3)
         XCTAssertTrue(butters.allSatisfy { $0.traits.contains(.slick) }, "butter keeps the owner's other traits")
