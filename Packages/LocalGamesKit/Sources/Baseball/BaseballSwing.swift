@@ -362,4 +362,20 @@ public enum SpoonBallSwing {
         guard let previous, !swung else { return target }
         return previous.lerp(to: target, 1 - exp(-max(delta, 0) * 24))
     }
+
+    /// The load the waiting batter is posed with, from the last frame's (`previous`) toward this frame's `target`
+    /// (the count-in, or my own hold) over `delta` seconds. As designed (`SpoonBallProportions.zoneFit` 0) it is
+    /// the target at once, exactly as it always was. Fitted, the load also moves the hands (forward to the swing's
+    /// depth) and the spoon's tilt (flatter over the shoulder), so it is never let jump: at most a whole load in
+    /// `loadEaseSeconds`, so a take (the pitch goes by unswung and the next aim begins with no load) eases the
+    /// spoon back off instead of snapping it, and my hold starting brings it on over a few frames. The count-in
+    /// itself loads more slowly than that (a whole load over half the fastest pitch's flight, 0.36 s for a Perfect Sizzler), so it is never
+    /// held back.
+    public static func easedLoad(_ previous: Float?, toward target: Float, delta: Double) -> Float {
+        guard let previous, SpoonBallProportions.fit != 0 else { return target }
+        let most = Float(max(delta, 0)) / loadEaseSeconds
+        return min(max(target, previous - most), previous + most)
+    }
+    /// Fitted, the least time a whole load takes to come on or ease off.
+    public static let loadEaseSeconds: Float = 0.3
 }

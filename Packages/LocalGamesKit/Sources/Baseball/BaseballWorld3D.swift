@@ -129,6 +129,9 @@ final class SpoonBallScene {
     /// snapped to the ring once a swing is under way (`SpoonBallSwing.easedAim`).
     private lazy var spoonPivot = Entity()
     private var poseAim: Vec2?
+    /// The load the waiting batter was last posed with (`SpoonBallSwing.easedLoad`): nil once the spoon is put
+    /// away or swinging, so the next wait starts from its own load.
+    private var poseLoad: Float?
     /// The catcher's oven mitt.
     private lazy var mitt = Entity()
     /// The chocolate wall's panels (they hop on a home run), and the hop in progress: which play, when it began
@@ -1011,6 +1014,7 @@ final class SpoonBallScene {
         Self.setEnabled(spoonPivot, showSpoon)
         guard showSpoon else {
             poseAim = nil
+            poseLoad = nil
             return
         }
         // The batter's mark token is never shown: a loose disc on the board beside the box read as a stray
@@ -1035,6 +1039,14 @@ final class SpoonBallScene {
                 // My own hold: back at once, further the more it has loaded.
                 load = max(load, 0.45 + 0.55 * Float(power))
             }
+        }
+        // Waiting, the load is eased (fitted, it moves the hands and the spoon's tilt, so a take never snaps them
+        // back); swinging, it plays no part.
+        if progress == nil {
+            load = SpoonBallSwing.easedLoad(poseLoad, toward: load, delta: delta)
+            poseLoad = load
+        } else {
+            poseLoad = nil
         }
         // The ring this phone knows (the middle of the zone when it doesn't know the aim yet): eased while I drag
         // (about 90 % of the way in a tenth of a second), but snapped once the swing is under way, since someone
