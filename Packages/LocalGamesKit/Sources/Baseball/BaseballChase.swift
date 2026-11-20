@@ -53,9 +53,10 @@ extension Baseball {
     /// The fixed step `steeredPosition` runs at (host, phones and bots alike).
     public static let chaseStep = 1.0 / 30
 
-    /// How far inside the outfield wall's inner face (`fenceDistance`) a fielder's middle always stays: the widest
-    /// piece's foot (`SpoonBallPieces.widestFoot`) and a little air, so no piece ever touches the chocolate.
-    public static let wallClearance = Double(SpoonBallPieces.widestFoot) + 0.4
+    /// How far inside the outfield wall's inner face (`fenceDistance`) a fielder's middle always stays: all a
+    /// piece spreads on the table (`SpoonBallPieces.footprint`: its team ring and its contact shadow, both wider
+    /// than its foot) and a little air, so neither the piece nor its ring ever touches the chocolate.
+    public static let wallClearance = Double(SpoonBallPieces.footprint) + 0.4
     /// The furthest a fielder stands from home plate (`insideWall`).
     public static var fielderLimit: Double { fenceDistance - wallClearance }
 
@@ -189,10 +190,12 @@ extension Baseball {
             let h = after - t
             let from = pos
             if steering {
-                if !pulled, t >= band - 1e-9, (glove - pos).length <= chasePull { pulled = true }
+                // Drawn onto the glove spot, or for a ball coming down at the wall the spot just inside it.
+                let spot = insideWall(glove)
+                if !pulled, t >= band - 1e-9, (spot - pos).length <= chasePull { pulled = true }
                 if pulled {
                     let left = chance.time - t
-                    pos = left <= h + 1e-9 ? glove : pos + (glove - pos) * (h / left)
+                    pos = left <= h + 1e-9 ? spot : pos + (spot - pos) * (h / left)
                 } else if let target {
                     let d = target - pos
                     let reach = speed * h

@@ -408,7 +408,7 @@ final class SpoonBallScene {
         let kind = SpoonBallPieces.kind(team: team)
         let foot = SpoonBallPieces.footRadius(kind)
         let e = SpoonBallLook.piece(team: team)
-        e.addChild(KitchenProps.contactShadow(radius: 1.45 * foot))
+        e.addChild(KitchenProps.contactShadow(radius: SpoonBallPieces.contactShadowScale * foot))
         if ringed { e.addChild(SpoonBallLook.teamRing(team: team)) }
         var token: Entity?
         if let mark {

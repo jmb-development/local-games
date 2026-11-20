@@ -135,11 +135,17 @@ final class BaseballChaseTests: XCTestCase {
     }
 
     /// The outfield wall: a fielder run at it from bearings across the outfield (and pushed along it) never gets
-    /// past its inner face less the widest piece's foot, slides along it without shaking, and a ball taken at the
-    /// wall is still caught from just inside it.
+    /// past its inner face less all the piece spreads on the table (its team ring), slides along it without
+    /// shaking, and a ball taken at the wall is still caught from just inside it.
     func testAFielderRunAtTheWallStopsAndSlidesAlongIt() {
-        let face = B.fenceDistance - Double(SpoonBallPieces.widestFoot)
+        let face = B.fenceDistance - Double(SpoonBallPieces.footprint)
         XCTAssertGreaterThanOrEqual(B.wallClearance, Double(SpoonBallPieces.widestFoot))
+        // The team ring's outer edge and the contact shadow are inside the footprint the wall keeps clear of.
+        let ring = SpoonBallPieces.teamRingRadius + SpoonBallPieces.teamRingEdge / 2
+        XCTAssertGreaterThanOrEqual(SpoonBallPieces.footprint, ring)
+        XCTAssertGreaterThanOrEqual(SpoonBallPieces.footprint,
+                                    SpoonBallPieces.contactShadowScale * SpoonBallPieces.widestFoot)
+        XCTAssertGreaterThan(B.wallClearance, Double(SpoonBallPieces.footprint))
         for bearing in stride(from: -44.0, through: 44.0, by: 8) {
             let glove = B.polar(B.fenceDistance - 0.5, bearing)
             let fielder = B.nearestFielder(to: glove, outfieldOnly: true).0
@@ -187,7 +193,7 @@ final class BaseballChaseTests: XCTestCase {
     /// Nobody steering: no fielder chasing a hit, catching at the wall or running to a home run ever stands in the
     /// wall.
     func testNoFielderEverStandsInTheWall() {
-        let face = B.fenceDistance - Double(SpoonBallPieces.widestFoot)
+        let face = B.fenceDistance - Double(SpoonBallPieces.footprint)
         var rng = GameRNG(seed: 21)
         var deep = 0
         for _ in 0..<4000 {
