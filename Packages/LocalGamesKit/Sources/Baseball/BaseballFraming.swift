@@ -1036,7 +1036,9 @@ public enum SpoonBallFraming {
     /// on the smallest phone, and in the pitching shot it is right of the bottom-left column.
     public static let batterSpot = SIMD3<Float>(-8.0, boardTop, 0.3)
     /// How far the batter is turned from facing the plate toward the camera behind it (radians about +y): side-on
-    /// to the plate, the spoon held across the body, the face and the cap still showing to the batting camera.
+    /// to the plate, the spoon held across the body. The head turns from there to look out at the pitcher
+    /// (`SpoonBallFigure.batting`), so the cap's brim points down the line of the pitch and the batting camera
+    /// sees the cap and the side of the face.
     public static let batterTurn: Float = -0.4
     /// How far behind the zone plane the batter's hands are (the spoon's pivot): half a unit, so the spoon (0.3
     /// deep at its bowl) lies behind the aim ring and its dot, never over them. The rest of the spoon's pose is
