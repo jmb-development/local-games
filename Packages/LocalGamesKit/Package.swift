@@ -57,7 +57,7 @@ targets += game("WhoSaidIt", [], exclude: ["README.md"])
 targets += game("PartyBoard", ["RealtimeKit"])
 targets += game("Bumper", ["RealtimeKit"])
 targets += game("PerkDuel", ["RealtimeKit"])
-targets += game("Baseball", ["RealtimeKit"])
+targets += game("Baseball", ["RealtimeKit"], exclude: ["CONTROLS-DESIGN.md"])
 targets += game("Football", ["RealtimeKit"])
 
 // MARK: Catalog — the list of every game the app offers.

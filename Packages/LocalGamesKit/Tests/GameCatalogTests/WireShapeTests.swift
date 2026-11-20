@@ -84,6 +84,10 @@ final class WireShapeTests: XCTestCase {
         XCTAssertTrue(paths.contains("public.h.ch.lo:num"))
         XCTAssertTrue(paths.contains("action.throwTo._0.b:num"))
         XCTAssertTrue(paths.contains("public.h.tt:num"))
+        // On the stick: the stick marks and a dive, and the dive's way on the chance.
+        XCTAssertTrue(paths.contains("action.chase._0.sx:num"))
+        XCTAssertTrue(paths.contains("action.field._0.dx:num"))
+        XCTAssertTrue(paths.contains("public.fc.lx:num") || paths.contains("public.h.ch.lx:num"))
         // Base running: the calls (Go, Back, the tag-up) and the running play, waiting, raced and settled.
         for path in ["action.run._0.g:num", "action.run._0.r:num", "action.run._0.s:num", "action.run._0.t:num",
                      "action.run._0.n:num",
