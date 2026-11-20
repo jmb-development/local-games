@@ -188,11 +188,29 @@ extension BaseballClient {
     /// going (nil: not at all): the fielder covering the steal carries on from where it was as the spoon met the
     /// ball and eases onto the play (`Baseball.stealCoverOffset`). Every phone, runner or not.
     public func stealCoverOffset(_ index: Int, at now: Double) -> Vec2? {
-        guard let view, view.phase == .play, view.steal == nil, view.run?.steal != nil, let steal = runDesk.steal,
+        guard let view, view.phase == .play, view.steal == nil, Self.stealWentIntoPlay(view), let steal = runDesk.steal,
               steal.pitch == view.pitchNumber, let pitch = view.pitch, let swing = view.swing,
               swing.pitch == pitch.number else { return nil }
         return Baseball.stealCoverOffset(index, steal: steal, pitch: pitch, swingTime: swing.time,
                                          playTime: motionTime(at: now))
+    }
+
+    /// Whether a steal this phone kept for the pitch went into the play: the ball is in play and the host has
+    /// cleared the steal, carried on in the running play (`RunPlay.steal`), or with no running play at all (a home
+    /// run, where everyone scores and nobody is thrown at).
+    static func stealWentIntoPlay(_ view: Baseball.PublicView) -> Bool {
+        if let run = view.run { return run.steal != nil }
+        return view.hit != nil || view.chance != nil
+    }
+
+    /// On a home run hit with stealers going (no running play), where the stealer from `start` was as the spoon met
+    /// the ball (bases along the path; nil: not a stealer, or nothing to carry). The trot never draws them behind
+    /// it: they stay there until it catches up (`max` with `Baseball.runner`), instead of jumping back to the bag.
+    public func stealTrotFloor(start: Int) -> Double? {
+        guard let view, view.phase == .play, view.steal == nil, view.run == nil, view.hit?.kind == .homeRun,
+              let steal = runDesk.steal, steal.has(start), steal.pitch == view.pitchNumber, let pitch = view.pitch,
+              let swing = view.swing, swing.pitch == pitch.number else { return nil }
+        return Baseball.stealSpot(steal, base: start, at: swing.time).s
     }
 
     /// One line on what is happening to my runners ("Tag up: wait for the catch", "Caught! Tap Go!", ...).
