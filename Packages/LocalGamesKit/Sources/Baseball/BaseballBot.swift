@@ -124,15 +124,19 @@ public struct BaseballBot: GameBot {
     var layoutWill: Double { skill.scaled(weakest: 0.1, strongest: 0.8) }
     /// Marks a second while it steers.
     static let botChaseRate = 4.0
-    /// Stealing: seconds into the pitch before it can send its runners, how far off (seconds) its read of the race
-    /// with the catcher's throw is, the margin it wants over an average throw, and the chance it goes when it reads
-    /// the steal as on. The weakest rarely go and read it badly (a coin flip on a close one); the strongest go on
-    /// most pitches where an average throw leaves them `stealMargin` to spare, about 4 in 5 safe against the
-    /// catcher's spread (`Baseball.stealThrowSpread`), and seldom on one that doesn't.
+    /// Stealing: seconds into the pitch before it means to send its runners; how slow off the mark it can be after
+    /// that (seconds, without allowing for it: the weakest often go after the pitcher has let go, a late jump that
+    /// is mostly thrown out); how far off (seconds) its read of the race with the catcher's throw is; the margin it
+    /// wants over an average throw; how much it minds the outs and the count (`stealSituation`); and the chance it
+    /// goes when it reads the steal as on. The weakest seldom go, and are thrown out more often than not; the
+    /// strongest go far more, on the pitches that leave them `stealMargin` to spare against an average throw, and
+    /// are nearly always safe. In between, both rise together (`testComputersStealBySkill`).
     var stealReaction: Double { skill.scaled(weakest: 0.45, strongest: 0.12) }
-    var stealJudgement: Double { skill.scaled(weakest: 0.5, strongest: 0.04) }
-    var stealMargin: Double { skill.scaled(weakest: 0, strongest: 0.05) }
-    var stealWill: Double { skill.scaled(weakest: 0.08, strongest: 0.6) }
+    var stealSlip: Double { 0.05 + 0.9 * (1 - skill.level) * (1 - skill.level) }
+    var stealJudgement: Double { 0.04 + 0.36 * (1 - skill.level) * (1 - skill.level) }
+    var stealMargin: Double { skill.scaled(weakest: 0, strongest: 0.06) }
+    var stealCaution: Double { skill.scaled(weakest: 0.2, strongest: 1) }
+    var stealWill: Double { 0.02 + 0.83 * pow(max(skill.level, 0), 1.5) }
 
     public mutating func act(_ ctx: BotContext<Baseball>) -> BotDecision<Baseball.Action> {
         let view = ctx.publicView
@@ -358,18 +362,34 @@ public struct BaseballBot: GameBot {
         return Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
     }
 
+    /// What the outs and the count add to the margin it wants (seconds), weighed by its `stealCaution` (the
+    /// weakest hardly notice): thrown out with two outs ends the inning, so it wants a surer steal; with two strikes
+    /// and fewer outs a strikeout and a throw-out are two outs on one pitch. (With two outs and two strikes a
+    /// strikeout ends the inning before any throw, so the strikes add nothing then.)
+    func stealSituation(_ view: Baseball.PublicView) -> Double {
+        var extra = 0.0
+        if view.outs >= Baseball.outsPerHalf - 1 {
+            extra = 0.08
+        } else if view.strikes >= Baseball.strikesForOut - 1 {
+            extra = 0.05
+        }
+        return extra * stealCaution
+    }
+
     /// Whether to steal on this pitch, and with whom, as soon as it has read the pitch (`stealReaction`): of
     /// everyone who can go (`Baseball.stealable`) and each runner who can go alone, the send whose lead runner has
     /// the most to spare against an average throw (the same race the host runs, `Baseball.stealRace`, from a Go
     /// that waits for the release); it goes if its read of that (off by its `stealJudgement`) leaves its
-    /// `stealMargin`, and it has the will. Draws only from its running stream.
-    private mutating func planSteal(_ view: Baseball.PublicView, pitch: Baseball.PitchRecord) -> (at: Double, runners: Int)? {
+    /// `stealMargin` and what the situation asks (`stealSituation`), and it has the will. The Go then lands up to
+    /// `stealSlip` later than it meant. Draws only from its running stream.
+    mutating func planSteal(_ view: Baseball.PublicView, pitch: Baseball.PitchRecord) -> (at: Double, runners: Int)? {
         let all = Baseball.stealable(0b1110, bases: view.bases)
         guard all != 0 else { return nil }
         let at = stealReaction + Double.random(in: 0...0.1, using: &runRng)
         let read = Self.gaussian(&runRng) * stealJudgement
         let will = Double.random(in: 0..<1, using: &runRng)
-        guard at < pitch.plateTime - 0.1 else { return nil }
+        let slip = Double.random(in: 0...stealSlip, using: &runRng)
+        guard at + slip < pitch.plateTime - 0.1 else { return nil }
         var sends = [all]
         for base in 1...3 where all & (1 << base) != 0 {
             let alone = Baseball.stealable(1 << base, bases: view.bases)
@@ -384,8 +404,8 @@ public struct BaseballBot: GameBot {
             let spare = ballAt + Baseball.runnerTie - Baseball.stealArrive(steal, base: lead)
             if best.map({ spare > $0.spare }) ?? true { best = (runners, spare) }
         }
-        guard let best, best.spare + read > stealMargin, will < stealWill else { return nil }
-        return (at, best.runners)
+        guard let best, best.spare + read > stealMargin + stealSituation(view), will < stealWill else { return nil }
+        return (at + slip, best.runners)
     }
 
     private mutating func chooseAim(_ view: Baseball.PublicView) -> Baseball.Aim {

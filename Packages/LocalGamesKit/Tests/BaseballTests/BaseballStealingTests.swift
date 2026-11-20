@@ -326,7 +326,7 @@ final class BaseballStealingTests: XCTestCase {
                   sim.state.chance != nil || sim.state.hit != nil else { continue }
             XCTAssertEqual(run.steal, 1 << 1)
             XCTAssertTrue(run.raced)
-            XCTAssertGreaterThan(B.runTrace(run, at: 0)[1].s, 1.5, "already on the way")
+            XCTAssertGreaterThan(B.runTrace(run, at: 0)[1].s, B.stealFrom(base: 1) + 0.2, "already on the way")
             var steps = 0
             while !sim.state.runDone, sim.state.phase == .play, steps < 1200 {
                 try sim.tick(B.dt)
@@ -461,7 +461,8 @@ final class BaseballStealingTests: XCTestCase {
         let first = B.stealSpot(steal, base: 2, at: B.windup + 0.3).s - B.stealFrom(base: 2)
         XCTAssertGreaterThan(first, 0)
         XCTAssertLessThan(first, 0.3 * B.runnerSpeed / 2)
-        let later = B.stealSpot(steal, base: 2, at: B.windup + 1.5).s - B.stealSpot(steal, base: 2, at: B.windup + 1.4).s
+        let stride = B.windup + 2 * B.stealGetaway
+        let later = B.stealSpot(steal, base: 2, at: stride + 0.2).s - B.stealSpot(steal, base: 2, at: stride + 0.1).s
         XCTAssertEqual(later, 0.1 * B.runnerSpeed, accuracy: 1e-9)
         XCTAssertEqual(B.stealSpot(steal, base: 2, at: B.stealArrive(steal, base: 2)).s, 3, accuracy: 1e-9)
         // The pad: waiting, then running.
@@ -481,54 +482,82 @@ final class BaseballStealingTests: XCTestCase {
                        B.stealArrive(B.Steal(pitch: 1, runners: 1 << 1, time: 0.7), base: 1), accuracy: 1e-9)
     }
 
-    /// A good jump (a Go in the wind-up) against an average throw, over a mix of pitches (each kind as often, and
-    /// grades as a pitcher lets go: 25% perfect, 45% good, 20% hanging, 10% wild): second is made most of the time
-    /// but not always, third less, home hardly ever. Against the catcher's spread too; and a late jump (a Go just
-    /// before the ball reaches the plate) is mostly thrown out at second.
-    func testAGoodJumpAgainstAnAverageThrow() {
-        let grades: [(B.PitchGrade, Double)] = [(.perfect, 0.25), (.good, 0.45), (.hanging, 0.2), (.wild, 0.1)]
-        func safeShare(base: Int, go: (B.PitchRecord) -> Double, releases: [(Double, Double)]) -> Double {
+    /// The pitches computer pitchers really throw, by skill: each kind and grade (and so how long it takes to reach
+    /// the plate), as often as they threw it in twelve whole games between computers of that skill. Played once a
+    /// run for each skill.
+    @MainActor
+    private func botPitches(level: Double) -> [(pitch: B.PitchRecord, count: Int)] {
+        if let known = Self.pitchesBySkill[level] { return known }
+        var counts: [B.PitchRecord: Int] = [:]
+        let games: ClosedRange<UInt64> = 1...12
+        for seed in games {
+            let arena = BotArena<Baseball>(skills: Array(repeating: BotSkill(level: level), count: 4), seed: seed)
+            var seen = Set<Int>()
+            while !arena.isOver, arena.now < 3600 {
+                _ = arena.step(until: arena.now + B.dt)
+                guard let p = arena.state.pitch, seen.insert(p.number).inserted else { continue }
+                let key = B.PitchRecord(number: 1, kind: p.kind, x: 0, y: 1.6, aimX: 0, aimY: 0, grade: p.grade)
+                counts[key, default: 0] += 1
+            }
+        }
+        let pitches = counts.map { (pitch: $0.key, count: $0.value) }.sorted { $0.pitch.plateTime < $1.pitch.plateTime }
+        Self.pitchesBySkill[level] = pitches
+        return pitches
+    }
+    @MainActor private static var pitchesBySkill: [Double: [(pitch: B.PitchRecord, count: Int)]] = [:]
+
+    /// A good jump (a Go early in the wind-up, 0.2 s) on the pitches computers really throw (`botPitches`), over
+    /// the catcher's spread: against weak pitching (mostly slow simmers) second is made about 7 times in 10, third
+    /// clearly less, home almost never; strong pitching still gives up second now and then. A late jump (a Go just
+    /// before the ball reaches the plate) is mostly thrown out. Prints the table.
+    @MainActor
+    func testAGoodJumpAgainstRealPitching() async {
+        // The catcher's spread: the sum of two even rolls, on a fine grid.
+        let releases = (-40...40).map { i -> (Double, Double) in
+            let u = Double(i) / 40
+            return (B.stealThrowRelease + B.stealThrowSpread * u, 1 - abs(u))
+        }
+        func safeShare(_ pitches: [(pitch: B.PitchRecord, count: Int)], base: Int,
+                       go: (B.PitchRecord) -> Double) -> Double {
             var safe = 0.0, all = 0.0
-            for kind in [B.PitchKind.sizzler, .swirl, .simmer] {
-                for (grade, weight) in grades {
-                    let pitch = B.PitchRecord(number: 1, kind: kind, x: 0, y: 1.6, aimX: 0, aimY: 0, grade: grade)
-                    for (release, w) in releases {
-                        var steal = B.Steal(pitch: 1, runners: 1 << base, time: go(pitch))
-                        steal.release = release
-                        let race = B.stealRace(steal, pitch: pitch, bases: 1 << (base - 1), outs: 0, strikeout: false)
-                        if race.ends[base] != 0 { safe += weight * w }
-                        all += weight * w
-                    }
+            for (pitch, count) in pitches {
+                for (release, w) in releases {
+                    var steal = B.Steal(pitch: 1, runners: 1 << base, time: go(pitch))
+                    steal.release = release
+                    let race = B.stealRace(steal, pitch: pitch, bases: 1 << (base - 1), outs: 0, strikeout: false)
+                    if race.ends[base] != 0 { safe += Double(count) * w }
+                    all += Double(count) * w
                 }
             }
             return safe / all
         }
-        let average = [(B.stealThrowRelease, 1.0)]
-        // The catcher's spread: the sum of two even rolls, on a fine grid.
-        let spread = (-40...40).map { i -> (Double, Double) in
-            let u = Double(i) / 40
-            return (B.stealThrowRelease + B.stealThrowSpread * u, 1 - abs(u))
-        }
         let good: (B.PitchRecord) -> Double = { _ in 0.2 }
         let late: (B.PitchRecord) -> Double = { $0.plateTime - 0.1 }
-        var lines: [String] = []
-        var shares: [Int: (Double, Double)] = [:]
-        for base in 1...3 {
-            let a = safeShare(base: base, go: good, releases: average)
-            let s = safeShare(base: base, go: good, releases: spread)
-            shares[base] = (a, s)
-            lines.append(String(format: "STEAL RACE to %d: average throw %.2f, any throw %.2f, late jump %.2f",
-                                base + 1, a, s, safeShare(base: base, go: late, releases: spread)))
+        var lines = ["STEAL RACE, a good jump (Go at 0.2 s), by the pitcher's skill: to 2nd / 3rd / home (late jump to 2nd)"]
+        var shares: [Double: [Double]] = [:]
+        for level in [0.0, 0.15, 0.5, 1.0] {
+            let pitches = botPitches(level: level)
+            XCTAssertGreaterThan(pitches.map(\.count).reduce(0, +), 300)
+            let row = (1...3).map { safeShare(pitches, base: $0, go: good) }
+            shares[level] = row
+            let lateShare = safeShare(pitches, base: 1, go: late)
+            lines.append(String(format: "  skill %.2f: %.2f / %.2f / %.2f  (late %.2f)", level, row[0], row[1], row[2],
+                                lateShare))
+            XCTAssertLessThan(lateShare, 0.1, "a late jump is mostly out at second (skill \(level))")
         }
         print(lines.joined(separator: "\n"))
-        let second = shares[1]!, third = shares[2]!, home = shares[3]!
-        XCTAssertTrue((0.65...0.75).contains(second.0), "second, average throw: \(second.0)")
-        XCTAssertTrue((0.6...0.8).contains(second.1), "second, any throw: \(second.1)")
-        XCTAssertTrue((0.2...0.5).contains(third.0), "third: \(third.0)")
-        XCTAssertLessThan(third.1, second.1 - 0.15)
-        XCTAssertLessThan(home.0, 0.1, "home hardly ever")
-        XCTAssertLessThan(home.1, 0.1)
-        XCTAssertLessThan(safeShare(base: 1, go: late, releases: spread), 0.3, "a late jump is mostly out at second")
+        for level in [0.0, 0.15] {
+            let row = shares[level]!
+            XCTAssertTrue((0.65...0.75).contains(row[0]), "weak pitching, second: \(row[0])")
+            XCTAssertLessThan(row[1], row[0] - 0.25, "third clearly less: \(row[1])")
+            XCTAssertGreaterThan(row[1], 0.15, "third still on: \(row[1])")
+            XCTAssertLessThan(row[2], 0.05, "home almost never: \(row[2])")
+        }
+        let strong = shares[1.0]!, middle = shares[0.5]!
+        XCTAssertTrue((0.2...0.5).contains(strong[0]), "strong pitching still beatable at second: \(strong[0])")
+        XCTAssertLessThan(strong[0], middle[0])
+        XCTAssertLessThan(middle[0], shares[0.0]![0])
+        XCTAssertLessThan(strong[2], 0.01)
     }
 
     /// Every phone draws the same throw from the pitch and the steal: the pitch into the mitt, the catcher up out
@@ -602,16 +631,101 @@ final class BaseballStealingTests: XCTestCase {
 
     // MARK: Computers
 
-    /// Computer runners steal by skill, and every steal they send is one the host takes: the weakest go rarely
-    /// and are thrown out often; the strongest go more and are seldom thrown out.
+    /// How computer runners of `level` decide on pitches from computer pitchers of the same skill
+    /// (`botPitches`): for each of `bots` computers (their own random streams), a decision on every pitch with a
+    /// runner on first in the situation given. Returns the share of pitches they go on and how often those steals
+    /// are safe, worked out over the catcher's spread (so no roll of the catcher's arm decides it).
+    @MainActor
+    private func plannedSteals(level: Double, pitches: [(pitch: B.PitchRecord, count: Int)], outs: Int = 0,
+                               strikes: Int = 0, bots: ClosedRange<UInt64> = 1...200) throws -> (tries: Double, safe: Double) {
+        var sim = Table(playerCount: 4, seed: 4)
+        sim.overrideState(B.initialState(players: sim.players, seed: 4, chase: true, running: true, stealing: true))
+        sim.state.bases = 0b001
+        sim.state.outs = outs
+        sim.state.strikes = strikes
+        try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: 0, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+        let by = try XCTUnwrap(B.stealBy(sim.state))
+        var chances = 0.0, tries = 0.0, safe = 0.0
+        for seed in bots {
+            var bot = BaseballBot(me: by, skill: BotSkill(level: level), seed: seed)
+            for (pitch, count) in pitches {
+                sim.state.pitch = pitch
+                let view = sim.publicView()
+                for _ in 0..<count {
+                    chances += 1
+                    guard let plan = bot.planSteal(view, pitch: pitch) else { continue }
+                    XCTAssertEqual(plan.runners, 1 << 1)
+                    tries += 1
+                    // Safe against how much of the catcher's spread (the sum of two even rolls, on a fine grid).
+                    var made = 0.0, all = 0.0
+                    for i in -20...20 {
+                        let u = Double(i) / 20
+                        var steal = B.Steal(pitch: pitch.number, runners: plan.runners, time: plan.at)
+                        steal.release = B.stealThrowRelease + B.stealThrowSpread * u
+                        let race = B.stealRace(steal, pitch: pitch, bases: 0b001, outs: outs, strikeout: false)
+                        if race.ends[1] != 0 { made += 1 - abs(u) }
+                        all += 1 - abs(u)
+                    }
+                    safe += made / all
+                }
+            }
+        }
+        return (tries / chances, safe / max(tries, 1))
+    }
+
+    /// Computer runners steal by skill, on the pitches computers of their skill really throw, over many computers
+    /// (each its own random stream, so no seed is picked to pass): the weaker they are, the less often they go and
+    /// the more often they are thrown out (the weakest more often than not); the strongest go most and are nearly
+    /// always safe, and a computer of middling skill is safe well above the break-even. They mind the situation:
+    /// with two outs (thrown out ends the inning) or two strikes (a strikeout and a throw-out) a strong computer
+    /// goes less and only when surer; the weakest hardly notice.
     @MainActor
     func testComputersStealBySkill() async throws {
+        var rows: [Double: (tries: Double, safe: Double)] = [:]
+        var lines = ["STEALS planned, a runner on first, no outs, no strikes (share of pitches tried, safe):"]
+        var pitchesBy: [Double: [(pitch: B.PitchRecord, count: Int)]] = [:]
+        for level in [0.0, 0.15, 0.5, 1.0] {
+            let pitches = botPitches(level: level)
+            pitchesBy[level] = pitches
+            let row = try plannedSteals(level: level, pitches: pitches)
+            rows[level] = row
+            lines.append(String(format: "  skill %.2f: tries %.3f, safe %.2f", level, row.tries, row.safe))
+        }
+        let strongTwoOuts = try plannedSteals(level: 1, pitches: pitchesBy[1]!, outs: 2)
+        let strongTwoStrikes = try plannedSteals(level: 1, pitches: pitchesBy[1]!, strikes: 2)
+        let weakTwoOuts = try plannedSteals(level: 0, pitches: pitchesBy[0]!, outs: 2)
+        lines.append(String(format: "  skill 1.00, two outs: tries %.3f, safe %.2f; two strikes: tries %.3f, safe %.2f",
+                            strongTwoOuts.tries, strongTwoOuts.safe, strongTwoStrikes.tries, strongTwoStrikes.safe))
+        lines.append(String(format: "  skill 0.00, two outs: tries %.3f, safe %.2f", weakTwoOuts.tries, weakTwoOuts.safe))
+        print(lines.joined(separator: "\n"))
+        let levels = [0.0, 0.15, 0.5, 1.0]
+        for (a, b) in zip(levels, levels.dropFirst()) {
+            XCTAssertLessThan(rows[a]!.tries, rows[b]!.tries, "skill \(b) goes more than \(a)")
+            XCTAssertLessThan(rows[a]!.safe, rows[b]!.safe, "skill \(b) is safe more than \(a)")
+        }
+        XCTAssertLessThan(rows[0]!.tries, 0.06, "the weakest seldom go")
+        XCTAssertLessThan(rows[0]!.safe, 0.5, "the weakest are thrown out more often than not")
+        XCTAssertGreaterThan(rows[0.5]!.safe, 0.72, "middling skill steals above the break-even")
+        XCTAssertGreaterThan(rows[1]!.safe, 0.9, "the strongest pick their spots")
+        XCTAssertGreaterThan(rows[1]!.tries, 2 * rows[0]!.tries, "the strongest go far more")
+        XCTAssertLessThan(strongTwoOuts.tries, rows[1]!.tries * 0.8, "two outs: a strong computer goes less")
+        XCTAssertGreaterThanOrEqual(strongTwoOuts.safe, rows[1]!.safe - 1e-9)
+        XCTAssertLessThan(strongTwoStrikes.tries, rows[1]!.tries * 0.9, "two strikes: a strong computer goes less")
+        XCTAssertGreaterThan(weakTwoOuts.tries, rows[0]!.tries * 0.7, "the weakest hardly notice")
+    }
+
+    /// In whole games between computers, every steal they send is one the host takes, and they do steal (the
+    /// weakest seldom). How often by skill, and how often safe, is `testComputersStealBySkill`'s to pin: a few
+    /// dozen games give only a handful of throws, too few to compare skills on whatever games are picked. Prints
+    /// tries and safe steals (of those the catcher threw on); `SPOONBALL_STEAL_GAMES_FROM` picks other games.
+    @MainActor
+    func testComputersStealInGames() async throws {
         guard B.baseRunning, B.baseStealing else { throw XCTSkip("stealing is off in this run") }
         /// Pitches it could steal on, pitches it went on, of those the ones the catcher threw on (nobody put the
         /// ball in play or fouled it), and of those the ones the lead runner made.
-        func steals(level: Double) -> (chances: Int, tries: Int, thrown: Int, safe: Int) {
+        func steals(level: Double, games: ClosedRange<UInt64>) -> (chances: Int, tries: Int, thrown: Int, safe: Int) {
             var chances = 0, tries = 0, thrown = 0, safe = 0
-            for seed in 1...40 as ClosedRange<UInt64> {
+            for seed in games {
                 let arena = BotArena<Baseball>(skills: Array(repeating: BotSkill(level: level), count: 4), seed: seed)
                 var offered = Set<Int>()
                 var went = Set<Int>()
@@ -634,17 +748,21 @@ final class BaseballStealingTests: XCTestCase {
             }
             return (chances, tries, thrown, safe)
         }
-        let weak = steals(level: 0), strong = steals(level: 1)
-        print("STEALS weak \(weak) strong \(strong)")
-        XCTAssertGreaterThan(weak.chances, 0)
-        XCTAssertGreaterThan(strong.thrown, 0, "the strongest steal")
-        let weakRate = Double(weak.tries) / Double(weak.chances), strongRate = Double(strong.tries) / Double(strong.chances)
-        XCTAssertLessThan(weakRate, 0.1, "the weakest rarely go")
-        XCTAssertGreaterThan(strongRate, 2 * weakRate, "the strongest go far more")
-        XCTAssertGreaterThan(Double(strong.safe) / Double(strong.thrown), 0.75, "the strongest mostly make it")
-        XCTAssertLessThan(weak.safe, weak.thrown, "the weakest are thrown out")
-        if weak.thrown > 0 {
-            XCTAssertGreaterThanOrEqual(Double(strong.safe) / Double(strong.thrown), Double(weak.safe) / Double(weak.thrown))
+        let first = Int(ProcessInfo.processInfo.environment["SPOONBALL_STEAL_GAMES_FROM"] ?? "") ?? 1
+        let games = UInt64(first)...UInt64(first + 39)
+        var lines = ["STEALS in games \(games) (chances, tries, thrown on, safe):"]
+        var rows: [Double: (chances: Int, tries: Int, thrown: Int, safe: Int)] = [:]
+        for level in [0.0, 1.0] {
+            let row = steals(level: level, games: games)
+            rows[level] = row
+            lines.append("  skill \(level): \(row.chances), \(row.tries), \(row.thrown), \(row.safe)")
         }
+        print(lines.joined(separator: "\n"))
+        let weak = rows[0]!, strong = rows[1]!
+        XCTAssertGreaterThan(weak.chances, 0)
+        XCTAssertGreaterThan(weak.tries, 0, "the weakest steal now and then")
+        XCTAssertGreaterThan(strong.tries, 0, "the strongest steal")
+        XCTAssertGreaterThan(weak.thrown + strong.thrown, 0, "and the catcher throws")
+        XCTAssertLessThan(Double(weak.tries) / Double(weak.chances), 0.04, "the weakest seldom go")
     }
 }

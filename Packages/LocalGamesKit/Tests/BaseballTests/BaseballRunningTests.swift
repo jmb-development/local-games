@@ -691,12 +691,16 @@ final class BaseballRunningTests: XCTestCase {
             try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime, height: p.y, power: 0.5)), as: sim[0])
             guard sim.state.phase == .play, let run = sim.state.run, sim.state.hit?.kind != .homeRun else { continue }
             XCTAssertEqual(run.steal, 1 << 1)
-            // Off on the release from a standing start: the stride's worth of running by the swing.
-            XCTAssertEqual(try XCTUnwrap(run.jump), p.plateTime - B.windup - B.stealGetaway, accuracy: 0.01)
+            // Off on the release from a standing start (speeding up over `2 * stealGetaway`): the stride's worth of
+            // running by the swing.
+            let running = p.plateTime - B.windup, ramp = 2 * B.stealGetaway
+            let stride = running < ramp ? running * running / (2 * ramp) : running - B.stealGetaway
+            XCTAssertEqual(try XCTUnwrap(run.jump), stride, accuracy: 0.01)
             XCTAssertTrue(run.raced, "decided by races from the start")
             XCTAssertNil(sim.state.steal)
             let start = B.runTrace(run, at: 0)
-            XCTAssertGreaterThan(start[1].s, 1.5, "already on the way")
+            XCTAssertGreaterThan(start[1].s, B.stealFrom(base: 1) + 0.2, "already on the way")
+            XCTAssertEqual(start[1].s, B.stealFrom(base: 1) + stride * B.runnerSpeed, accuracy: 0.01)
             XCTAssertGreaterThanOrEqual(start[1].target, 2)
             XCTAssertEqual(sim.state.bases, 1, "nothing on the board until the race is run")
             try playOut(&sim)

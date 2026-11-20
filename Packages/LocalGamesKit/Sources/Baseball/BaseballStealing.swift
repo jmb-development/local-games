@@ -49,29 +49,34 @@ extension Baseball {
         #endif
     }
 
-    /// Seconds from the ball reaching the catcher's mitt to it leaving the hand on a steal, on an average throw.
-    public static let stealThrowRelease = 0.35
+    /// Seconds from the ball reaching the catcher's mitt to it leaving the hand on a steal, on an average throw:
+    /// into the mitt, up out of the crouch with it, into the throwing hand and away (never quicker than half a
+    /// second, `stealThrowSpread`, so every phone draws the ball in the catcher's hand before the throw).
+    public static let stealThrowRelease = 0.6
 
     // MARK: The race (a choice for the playtest)
     //
     // A stealer can't leave before the pitch is let go (the end of the wind-up, `windup`): a Go during the wind-up
-    // leans them out and they go on the release; a Go after it goes at once. Tuned so that a good jump (a Go
-    // before the release) against an average throw (`stealThrowRelease`) makes second about 7 times in 10 over
-    // the pitches thrown, third about 4 in 10, and home hardly ever (`testAGoodJumpAgainstAnAverageThrow`). Before
-    // this, runners went the instant the Go landed, during the wind-up, and every steal was safe. The levers:
+    // leans them out and they go on the release; a Go after it goes at once. Tuned on the pitches computer
+    // pitchers really throw (`testAGoodJumpAgainstRealPitching`): a good jump (a Go early in the wind-up) against
+    // weak pitching (mostly slow simmers) makes second about 7 times in 10, third about 3 in 10 and home almost
+    // never; strong pitching (quick, perfect) still gives up second about 1 in 3. Before this, runners went the
+    // instant the Go landed, during the wind-up, and every steal was safe. The levers:
 
     /// How far off the bag a stealer leans out before going (bases): a quarter of the way, the lead-off at first and
     /// third (`leadOff`); at second they lean out to it from their eighth.
     public static let stealLead = 0.25
     /// A stealer goes from a standing start, up to full stride (`runnerSpeed`) over `2 * stealGetaway` seconds at an
     /// even pace of speeding up, so they reach the base `stealGetaway` later than a runner already in stride would.
-    public static let stealGetaway = 0.45
+    public static let stealGetaway = 0.77
     /// How hard the catcher throws on a steal (field units a second): a snap throw from the crouch, harder than a
     /// fielder's (`throwSpeed`).
-    public static let stealThrowSpeed = 60.0
+    public static let stealThrowSpeed = 65.0
     /// How much the catcher's release varies from steal to steal, either way of `stealThrowRelease` (seconds): rolled
     /// by the host as the runners go (`Steal.release`), the sum of two even rolls, so most throws are near average.
-    public static let stealThrowSpread = 0.15
+    public static let stealThrowSpread = 0.1
+    /// A steal of home: the catcher has the ball at the plate already, so it is only the tag (seconds).
+    public static let stealHomeTag = 0.15
     /// How far forward a stealer leans waiting for the release (radians).
     public static let stealLeanTilt = 0.35
 
@@ -163,9 +168,9 @@ extension Baseball {
     /// The catcher's release on `steal`, seconds after the catch.
     public static func stealRelease(_ steal: Steal) -> Double { steal.release ?? stealThrowRelease }
 
-    /// The catcher's throw to `base` on a steal (seconds; home is a step to the plate and the tag).
+    /// The catcher's throw to `base` on a steal (seconds; home is only the tag, `stealHomeTag`).
     public static func stealThrowFlight(to base: Int) -> Double {
-        max(0.3, (basePosition(base % 4) - fielderHomes[1]).length / stealThrowSpeed)
+        base % 4 == 0 ? stealHomeTag : (basePosition(base) - fielderHomes[1]).length / stealThrowSpeed
     }
 
     /// The least wait for the release a stealer leans out in standing (seconds). With less (a Go late in the
