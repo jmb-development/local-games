@@ -1,5 +1,6 @@
 import Foundation
 import GameCore
+import AppUI
 
 /// Display logic for the chess screen, kept free of SwiftUI so it is unit-tested on Linux.
 public enum ChessPresentation {
@@ -13,6 +14,19 @@ public enum ChessPresentation {
         var p = position(view)
         if let pending { p.play(pending) }
         return p
+    }
+
+    /// The widest the upright (portrait) chess column gets in a space of `width` × `height` points.
+    ///
+    /// The board is square and sized by the shorter side, but the status line, player bars (captured pieces), move
+    /// list and buttons span the column. On an iPad's square-ish frame (e.g. 1032 × 1032, or 1032 × 1376) the full
+    /// width would stretch them well past the board, so on a big space the column is held to about the board's
+    /// size: 72% of the height (the rest goes to the rows above and below the board), never under the readable
+    /// width. Below iPad sizes, and wherever that cap is wider than the space, the column is the whole width, so
+    /// phones are unchanged.
+    public static func columnWidth(width: Double, height: Double) -> Double {
+        guard ScreenLayout.isBig(width: width, height: height) else { return width }
+        return min(width, max(ScreenLayout.readableWidth, height * 0.72))
     }
 
     /// Pieces of `color` no longer on the board (taken by the other side), most valuable first.

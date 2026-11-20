@@ -79,6 +79,9 @@ struct ChessView: View {
                 }
                 .padding(.horizontal, AppTheme.Spacing.gutter)
                 .padding(.vertical, AppTheme.Spacing.xs)
+                // iPad: keep the bars, move list and buttons about as wide as the board (whole width on a phone).
+                .readableColumn(maxWidth: ChessPresentation.columnWidth(width: Double(geo.size.width),
+                                                                        height: Double(geo.size.height)))
             }
         }
         .background { AppBackground() }
