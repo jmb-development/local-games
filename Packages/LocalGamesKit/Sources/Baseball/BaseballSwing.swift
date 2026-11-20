@@ -45,8 +45,8 @@ public enum SpoonBallSwing {
     public static var handleEnd: Float { bowlCentre - bowlHalf.x + 0.35 }
     /// The bowl's far end.
     public static var tip: Float { bowlCentre + bowlHalf.x }
-    /// The whole spoon, knob to tip: 9.8, about 1.6 times a piece's height (a real wooden spoon is about three
-    /// times a salt shaker's, so this is a small one).
+    /// The whole spoon, knob to tip: 9.8, about 1.6 times a figure's height (a real wooden spoon is about three
+    /// times a toy figure's, so this is a small one).
     public static var length: Float { tip - butt + knobRadius }
     /// The farthest along the spoon a ring's middle may be at contact: on the bowl, short of its very end.
     public static var reach: Float { tip - 0.25 }

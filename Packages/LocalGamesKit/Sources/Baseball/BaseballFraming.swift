@@ -15,8 +15,8 @@ import simd
 /// cloth (`clothSide` 120, a diamond centred 65 out) on a walnut counter that ends at a tiled back wall
 /// (`backWallZ`); the outfield wall is a bar of chocolate, sixteen panels `wallHeight` tall on the rules' fence
 /// circle; home is a plate (`plateRadius`) and the strike zone a square cookie cutter standing across it (the
-/// plane z = 0, centred `zoneY` up, `zoneScale` world units per zone unit). The pieces are Kickabout's salt
-/// shakers and pepper mills, both `SpoonBallPieces.pieceHeight` (6) tall.
+/// plane z = 0, centred `zoneY` up, `zoneScale` world units per zone unit). The players are toy people
+/// (`SpoonBallFigure`), all `SpoonBallPieces.pieceHeight` (6) tall to the top of the cap.
 ///
 /// Three shot kinds, one per moment (`shotKind`), with a short critically damped move between them
 /// (`SpoonBallCamera`). Screens below are the smallest landscape phone, 667 x 375 pt (no insets), and an
@@ -940,7 +940,7 @@ public enum SpoonBallFraming {
 
     /// World units per real centimetre for kitchen props at true size.
     public static let figureUnit: Float = 1.7
-    /// The tallest piece's height (the pepper mill) and the widest foot (the salt shaker), `SpoonBallPieces`.
+    /// The figures' height (to the cap) and their reach round the feet, `SpoonBallPieces`.
     public static let figureHeight: Float = SpoonBallPieces.tallest
     public static let figureRadius: Float = SpoonBallPieces.widestFoot
     /// The cherry tomato's kit unit: a 2.2-wide ball, oversized so it reads at the far end of the field.
@@ -1030,13 +1030,13 @@ public enum SpoonBallFraming {
     // MARK: Batter and spoon
 
     /// The batter's feet: beside the plate on the third-base side, well clear of the zone (the cutter's edge is at
-    /// x = -3.33, a piece's foot reaches 2.4 from its centre), so the piece is a supporting one in the batting
+    /// x = -3.33, a figure reaches `figureRadius` round its feet), so the figure is a supporting one in the batting
     /// shot and the spoon (with a short step toward the plate, `SpoonBallSwing.maxStep`) does the reaching. At
     /// x = -8.0 its whole silhouette (foot ring and all) is right of the aim pad by 8 pt and left of the zone by 30
     /// on the smallest phone, and in the pitching shot it is right of the bottom-left column.
     public static let batterSpot = SIMD3<Float>(-8.0, boardTop, 0.3)
-    /// How far the batter is turned from facing the plate toward the camera behind it (radians about +y, so the
-    /// spout or crank still points at the plate and the painted chevron shows).
+    /// How far the batter is turned from facing the plate toward the camera behind it (radians about +y): side-on
+    /// to the plate, the spoon held across the body, the face and the cap still showing to the batting camera.
     public static let batterTurn: Float = -0.4
     /// How far behind the zone plane the batter's hands are (the spoon's pivot): half a unit, so the spoon (0.3
     /// deep at its bowl) lies behind the aim ring and its dot, never over them. The rest of the spoon's pose is

@@ -344,10 +344,24 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   Migrate `RaceTheme` / `KitchenMeshes` onto shared props so cookie, tomato and board match every game. Heaviest scene:
   `lite` materials allowed, no `glass` material, outlines only if frame time allows. HUD: place in heavy rounded
   `.largeTitle`, "LAP 2 / 3" eyebrow, minimap with mark-shaped dots.
-- **Spoon Ball.** Bread-board infield with flour lines on a blue gingham cloth, toast bases, a plate for home, a
-  cookie-cutter strike zone, a chocolate-bar wall, an oven mitt for the catcher. Wooden-spoon bat in `wood(.light)`,
-  tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required torso band. Backdrop moves to `wall`.
-  The spoon is rigid, one size (about 1.6 pieces long), and never scaled: at contact it crosses the aim ring
+- **Spoon Ball.** Bread-board infield with flour lines on a blue gingham cloth, small dinner plates for bases, a
+  bigger plate for home, a cookie-cutter strike zone, a chocolate-bar wall, an oven mitt for the catcher.
+  Wooden-spoon bat in `wood(.light)`, tomato ball in `glazedFood`. Teams Tomatoes / Basils (2d) with the required
+  torso band. Backdrop moves to `wall`.
+  - Owner exemption from the peg figurine: Spoon Ball's players are small chunky toy people
+    (`SpoonBallFigure`, built in `SpoonBallLook.figure`), because the game needs to show which way each player
+    faces, that the batter holds the spoon in both hands, where the glove is, and a throw; a peg or a salt shaker
+    shows none of that to a 6-year-old. Each is still a toy, not a character: rounded boxes and balls in the kit's
+    materials, about three heads tall, 6 units to the top of the cap. A cap in the team colour with a deep brim that
+    points where the figure looks, a skin head with two `rubber` dot eyes and no mouth, a team torso (the Basils
+    with the cream band), team sleeves and bare forearms, deep legs, `rubber` shoes (dropped on the low tier),
+    and a linen oven mitt with a blue cuff on each fielder's glove hand. Posed only by turning joint entities
+    (running from speed, reaching, throwing, the batter's grip, the catcher's crouch into the big mitt); meshes
+    and materials shared, nothing allocated per frame. About 19 to 20 draws a fielder, so the figures together are
+    near the ~250 budget: on device, check the frame time in the field shot with runners on.
+  - Readability at the smallest size (a deep fielder, about 34 pt tall on an SE): the brim sticks out past the
+    face by over 4 pt, the eyes are about 2.4 pt dots, the mitt about 8 by 6 pt (`BaseballFigureTests`).
+  The spoon is rigid, one size (about 1.6 figures long), and never scaled: at contact it crosses the aim ring
   wherever the rules allow it, by the batter's hands moving to the ring's height, a short step and a lean, and the
   bowl turning flat for a low ring, never by stretching (`SpoonBallSwing`). A remote swing snaps to its ring.
   Fielders (not pitcher or catcher) and runners stand in a thin team ring, team deep on a chalk edge, raised over
