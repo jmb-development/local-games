@@ -384,7 +384,8 @@ extension SpoonBallMoments {
 ///   circles and left of third base and its fielder, above the pitch chips.
 /// - **At the toy scale** (`SpoonBallFraming.toyShare`) the batting shot looks in low, so the pitcher's cap and
 ///   the ball in the hand stand up in the band (about 24 pt under the top row): every phone has the stacked
-///   corner card there (`battingPlace`), which covers nothing in that shot.
+///   corner card there (`battingPlace`), clear of the pitcher, the ball and the zone (it can sit over the
+///   third baseman, the left fielder and a runner on third).
 /// - **The home run** (the camera pulls back to the diamond for the trot): a compact banner along the top edge,
 ///   `homeRunSize`, in the top row between the app's circles and the scoreboard, so it ends 43 pt down, above
 ///   the whole diamond, the runners and the infielders in the field and infield shots.

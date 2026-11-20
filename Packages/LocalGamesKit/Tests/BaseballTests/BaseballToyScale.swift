@@ -1,21 +1,36 @@
 import XCTest
 @testable import Baseball
 
-/// The size the camera is designed for: the people at 0.4 (a base path about 11 figure-heights, as on a real field)
-/// and the zone fitted to the batter's knees and chest. The knobs (`SpoonBallProportions.figureScale`, `zoneFit`)
-/// stay at today's 1.0 and 0 until they are flipped, so the camera tests run every check at both: today's knobs
-/// in their own classes, and this setting through the test overrides (`trying`, `tryingZoneFit`) in the
+/// The size the camera is designed for and the knobs stand at: the people at 0.4 (a base path about 11
+/// figure-heights, as on a real field) and the zone fitted to the batter's knees and chest
+/// (`SpoonBallProportions.figureScale`, `zoneFit`). The camera tests run every check at both this and today's look
+/// (the people at 1.0, the zone as designed, which the knobs can still be set back to): today's in their own
+/// classes, through the test overrides (`SpoonBallToday`), and this setting, through the same overrides, in the
 /// subclasses below.
 enum SpoonBallToyScale {
     static let figure: Float = 0.4
     static let fit: Float = 1
 
-    /// Whether the overrides are set (a test can read it to tell the two runs apart).
-    static var isOn: Bool { SpoonBallProportions.trying != nil }
+    /// Whether the sizes in force are this setting's (a test can read it to tell the two runs apart).
+    static var isOn: Bool { SpoonBallProportions.figure == figure && SpoonBallProportions.fit == fit }
 
     static func setUp() {
         SpoonBallProportions.trying = figure
         SpoonBallProportions.tryingZoneFit = fit
+    }
+
+    static func tearDown() {
+        SpoonBallProportions.trying = nil
+        SpoonBallProportions.tryingZoneFit = nil
+    }
+}
+
+/// Today's look, the people at 1.0 and the zone as designed: what the camera tests' own classes run at, through
+/// the test overrides, whatever the knobs stand at.
+enum SpoonBallToday {
+    static func setUp() {
+        SpoonBallProportions.trying = 1
+        SpoonBallProportions.tryingZoneFit = 0
     }
 
     static func tearDown() {

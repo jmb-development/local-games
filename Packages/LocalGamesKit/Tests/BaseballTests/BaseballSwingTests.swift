@@ -14,6 +14,17 @@ class BaseballSwingTests: XCTestCase {
     typealias F = SpoonBallFraming
     typealias S = SpoonBallSwing
 
+    /// Today's look (`SpoonBallToday`); the toy scale's subclass sets its own.
+    override func setUp() {
+        super.setUp()
+        SpoonBallToday.setUp()
+    }
+
+    override func tearDown() {
+        SpoonBallToday.tearDown()
+        super.tearDown()
+    }
+
     /// Aims over the ring's whole range (zone units), a grid with the corners.
     private var aims: [Vec2] {
         let limit = B.batLimit

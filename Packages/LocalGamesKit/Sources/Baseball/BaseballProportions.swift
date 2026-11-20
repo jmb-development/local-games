@@ -14,11 +14,12 @@ import RealtimeKit
 /// the host's judging do not follow it, and the zone stays normalised.
 ///
 /// Every length here is written at today's size (1.0) and scaled through `person`, `above` or `about`, which give
-/// exactly the written value at 1.0. To shrink the people (about 0.4 puts a base path at about 11 figure-heights,
-/// as on a real field), change `figureScale`; nothing else.
+/// exactly the written value at 1.0. The people stand at 0.4 (a base path about 11 figure-heights, as on a real
+/// field), the size the camera is designed for (`SpoonBallFraming.toyShare`); 1.0 with the zone as designed
+/// (`zoneFit` 0) is the look the game was built with, kept exact.
 public enum SpoonBallProportions {
     /// The knob: how big the people are, 1.0 being the size they were designed at (6 units to the cap).
-    public static let figureScale: Float = 1.0
+    public static let figureScale: Float = 0.4
 
     /// Tests only: try the geometry at another scale (nil: `figureScale`). A plain global, so it is not safe for
     /// tests running in parallel (Swift Testing's default): only XCTest's serial runs may set it, and each sets it
@@ -32,8 +33,8 @@ public enum SpoonBallProportions {
     /// designed with (0: 4.6 above the feet, 3 each way, so hip to well over the cap on a 6-tall batter) to knees to
     /// chest (1, `SpoonBallFraming.fittedZone`). Aims, rings and pitches stay in zone units and everything drawn in
     /// the zone's own terms (the tomato, the cutter's band, the rings) goes with it, so it
-    /// changes drawing only, never a rule. Off until the camera is redesigned to frame the smaller zone.
-    public static let zoneFit: Float = 0
+    /// changes drawing only, never a rule. Fitted, as the camera's toy-scale shots are designed for.
+    public static let zoneFit: Float = 1
 
     /// Tests only: try another fit (nil: `zoneFit`). Not safe for parallel tests either (see `trying`).
     nonisolated(unsafe) static var tryingZoneFit: Float?
