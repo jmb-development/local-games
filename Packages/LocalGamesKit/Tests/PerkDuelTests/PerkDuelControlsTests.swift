@@ -107,6 +107,234 @@ final class PerkDuelControlsTests: XCTestCase {
                        "once held, the real push keeps it held")
     }
 
+    // MARK: Flicks of the left thumb
+
+    /// A left thumb on the move stick, sampled at 120 Hz as a drag gesture reports it.
+    private struct Thumb {
+        var flicks: DuelMoveFlicks
+        var origin: Vec2
+        var at: Vec2
+        var t: Double
+        var jumps = 0
+        var dashes: [Int] = []
+        var buttonHeld = false
+
+        init(_ p: Vec2, t: Double = 10) {
+            flicks = DuelMoveFlicks(downAt: t, at: p)
+            origin = p
+            at = p
+            self.t = t
+        }
+
+        /// Moves in a straight line to `p` (screen points) over `seconds`.
+        mutating func go(to p: Vec2, over seconds: Double) {
+            let n = max(1, Int((seconds * 120).rounded()))
+            let from = at
+            for k in 1...n {
+                let q = from + (p - from) * (Double(k) / Double(n))
+                t += seconds / Double(n)
+                origin = DuelStick.followedOrigin(origin: origin, touch: q)
+                at = q
+                let r = flicks.move(to: q, origin: origin, at: t, otherHeld: buttonHeld)
+                if r.jump { jumps += 1 }
+                if let d = r.dash { dashes.append(d) }
+            }
+        }
+
+        /// Holds still for `seconds` (a still thumb sends nothing).
+        mutating func rest(_ seconds: Double) { t += seconds }
+
+        var held: Bool { flicks.jumpHeld(at: t) }
+    }
+
+    func testAnUpwardFlickJumpsWhileRunning() {
+        // Running right: the thumb pushed right and held there, then flicked up a little, still leaning right.
+        var thumb = Thumb(o)
+        thumb.go(to: at(40, 0), over: 0.12)
+        thumb.rest(0.4)
+        XCTAssertEqual(thumb.jumps, 0)
+        thumb.go(to: at(46, -18), over: 0.06)
+        XCTAssertEqual(thumb.jumps, 1, "18 pt up in 0.06 s, 18 degrees off vertical")
+        XCTAssertEqual(thumb.flicks.steepHeld, false, "the stick itself is not pushed up steeply")
+        XCTAssertTrue(thumb.held)
+        thumb.rest(0.15)
+        XCTAssertTrue(thumb.held, "held for full height")
+        thumb.rest(0.6)
+        XCTAssertTrue(thumb.held, "held while the thumb stays up (glide)")
+        thumb.go(to: at(46, -12), over: 0.05)
+        XCTAssertTrue(thumb.held, "6 pt back down is not yet a release")
+        thumb.go(to: at(46, -8), over: 0.05)
+        XCTAssertFalse(thumb.held, "10 pt back down lets go")
+        XCTAssertEqual(thumb.jumps, 1)
+    }
+
+    func testAQuickFlickIsHeldForAFullJumpEvenIfTheThumbDropsAtOnce() {
+        var thumb = Thumb(o)
+        thumb.rest(0.3)
+        thumb.go(to: at(0, -20), over: 0.05)
+        XCTAssertEqual(thumb.jumps, 1)
+        thumb.go(to: at(0, 0), over: 0.05)
+        XCTAssertTrue(thumb.held, "within the minimum hold")
+        // Long enough that the rise is past the jump cut (`jumpCutSpeed`): letting go no longer shortens it.
+        XCTAssertGreaterThan(DuelMoveFlicks.jumpHoldMin, (T.jumpSpeed - T.jumpCutSpeed) / T.gravity)
+        thumb.rest(DuelMoveFlicks.jumpHoldMin)
+        XCTAssertFalse(thumb.held)
+    }
+
+    func testFlickAndLiftIsStillAFullJump() {
+        var thumb = Thumb(o)
+        thumb.rest(0.3)
+        thumb.go(to: at(0, -20), over: 0.04)
+        XCTAssertEqual(thumb.jumps, 1)
+        thumb.flicks.lift()
+        thumb.rest(0.05)
+        XCTAssertTrue(thumb.held, "the minimum hold outlasts the thumb")
+        thumb.rest(DuelMoveFlicks.jumpHoldMin)
+        XCTAssertFalse(thumb.held, "and then lets go")
+        // A steep push lets go the moment the thumb lifts.
+        var steep = Thumb(o)
+        steep.go(to: at(0, -40), over: 0.3)
+        steep.rest(0.3)
+        XCTAssertTrue(steep.held)
+        steep.flicks.lift()
+        XCTAssertFalse(steep.held)
+    }
+
+    func testTheFlickAngleLimit() {
+        func flick(degreesFromUp a: Double, rise: Double = 20) -> Int {
+            var thumb = Thumb(o)
+            thumb.rest(0.3)
+            let r = a * .pi / 180
+            thumb.go(to: at(rise * tan(r), -rise), over: 0.06)
+            return thumb.jumps
+        }
+        XCTAssertEqual(flick(degreesFromUp: 0), 1)
+        XCTAssertEqual(flick(degreesFromUp: 45), 1)
+        XCTAssertEqual(flick(degreesFromUp: 58), 1)
+        XCTAssertEqual(flick(degreesFromUp: 62), 0, "too flat: a run with the thumb a little raised")
+        XCTAssertEqual(flick(degreesFromUp: 0, rise: 14), 0, "too small")
+    }
+
+    func testRunningWithARaisedThumbNeverJumps() {
+        // A quick run start up and to the right (68 degrees off vertical), then a slow drift further up while
+        // running: the steep push is not steep, and nothing rises fast enough to be a flick.
+        var thumb = Thumb(o)
+        thumb.go(to: at(50, -20), over: 0.1)
+        thumb.rest(0.3)
+        thumb.go(to: at(50, -34), over: 1.0)
+        thumb.go(to: at(52, -30), over: 0.2)
+        thumb.go(to: at(48, -30), over: 0.3)
+        XCTAssertEqual(thumb.jumps, 0)
+        XCTAssertFalse(thumb.held)
+        XCTAssertEqual(thumb.dashes, [])
+    }
+
+    func testFlickEaseDownFlickIsTheAirJump() {
+        var thumb = Thumb(o)
+        thumb.rest(0.3)
+        thumb.go(to: at(10, -20), over: 0.05)
+        thumb.go(to: at(10, -24), over: 0.05)
+        XCTAssertEqual(thumb.jumps, 1)
+        // A little back down and a small rise: not past the release, so no second jump.
+        thumb.go(to: at(10, -19), over: 0.05)
+        thumb.go(to: at(10, -40), over: 0.06)
+        XCTAssertEqual(thumb.jumps, 1, "never re-armed")
+        // Down past the release, then up again.
+        thumb.go(to: at(10, -20), over: 0.1)
+        XCTAssertFalse(thumb.flicks.flickHeld(at: thumb.t + DuelMoveFlicks.jumpHoldMin))
+        thumb.rest(0.1)
+        thumb.go(to: at(10, -40), over: 0.06)
+        XCTAssertEqual(thumb.jumps, 2)
+    }
+
+    func testASteepFlickPressesOnce() {
+        // Straight up 34 pt fast: both the steep push (past -0.5) and a flick. One jump.
+        var thumb = Thumb(o)
+        thumb.rest(0.3)
+        thumb.go(to: at(0, -34), over: 0.05)
+        XCTAssertEqual(thumb.jumps, 1)
+        thumb.rest(0.5)
+        XCTAssertTrue(thumb.held)
+        // The steep push still re-arms above -0.3 and presses again past -0.5 (the air jump, as before).
+        thumb.go(to: at(0, -10), over: 0.1)
+        thumb.rest(0.3)
+        XCTAssertFalse(thumb.held)
+        thumb.go(to: at(0, -32), over: 0.2)
+        XCTAssertEqual(thumb.jumps, 2)
+    }
+
+    func testAFlickWhileTheJumpButtonIsHeldIsTheSameJump() {
+        var thumb = Thumb(o)
+        thumb.buttonHeld = true
+        thumb.rest(0.3)
+        thumb.go(to: at(0, -20), over: 0.05)
+        XCTAssertEqual(thumb.jumps, 0)
+    }
+
+    func testASidewaysFlickFromARestingThumbDashes() {
+        for way in [1.0, -1.0] {
+            var thumb = Thumb(o)
+            thumb.rest(0.2)
+            thumb.go(to: at(30 * way, 4), over: 0.06)
+            XCTAssertEqual(thumb.dashes, [Int(way)], "way \(way)")
+            XCTAssertEqual(thumb.jumps, 0)
+            thumb.go(to: at(56 * way, 4), over: 0.05)
+            XCTAssertEqual(thumb.dashes, [Int(way)], "one dash per flick")
+        }
+    }
+
+    func testStartingARunNeverDashes() {
+        // Touch down and slide at once, as fast as you like.
+        var quick = Thumb(o)
+        quick.go(to: at(50, 0), over: 0.05)
+        XCTAssertEqual(quick.dashes, [])
+        // Down, a short wait (under `settleTime`), then a fast slide.
+        var shortWait = Thumb(o)
+        shortWait.rest(0.1)
+        shortWait.go(to: at(50, 0), over: 0.06)
+        XCTAssertEqual(shortWait.dashes, [])
+        // Down, rest, then an ordinary slide into a run (30 pt in 0.25 s).
+        var slide = Thumb(o)
+        slide.rest(0.4)
+        slide.go(to: at(30, 0), over: 0.25)
+        XCTAssertEqual(slide.dashes, [])
+        // Resting jitter of a few points is still resting.
+        var jitter = Thumb(o)
+        jitter.go(to: at(3, 2), over: 0.05)
+        jitter.rest(0.1)
+        jitter.go(to: at(-2, 1), over: 0.05)
+        jitter.rest(0.1)
+        jitter.go(to: at(28, 1), over: 0.05)
+        XCTAssertEqual(jitter.dashes, [1])
+    }
+
+    func testTurningARunAroundIsNotADash() {
+        // Running right with the thumb held at the rim, then swung fast to the left: a turn.
+        var thumb = Thumb(o)
+        thumb.go(to: at(50, 0), over: 0.15)
+        thumb.rest(0.5)
+        thumb.go(to: at(-30, 0), over: 0.08)
+        XCTAssertEqual(thumb.dashes, [])
+        // Running right, a further fast flick right (past the rim, the stick trails): a dash right.
+        var on = Thumb(o)
+        on.go(to: at(56, 0), over: 0.15)
+        on.rest(0.5)
+        on.go(to: at(90, 0), over: 0.06)
+        XCTAssertEqual(on.dashes, [1])
+    }
+
+    func testADiagonalFlickIsOneOrTheOther() {
+        // 40 degrees above level: a jump; 25 degrees: a dash; never both.
+        for (deg, jumps, dashes) in [(40.0, 1, 0), (25.0, 0, 1), (50.0, 1, 0)] {
+            var thumb = Thumb(o)
+            thumb.rest(0.3)
+            let r = deg * .pi / 180
+            thumb.go(to: at(36 * cos(r), -36 * sin(r)), over: 0.06)
+            XCTAssertEqual(thumb.jumps, jumps, "\(deg)")
+            XCTAssertEqual(thumb.dashes.count, dashes, "\(deg)")
+        }
+    }
+
     func testAStickRollWaitsBrieflyForADirection() {
         XCTAssertFalse(DuelMoveTaps.rollGoes(move: .zero, pendingSince: 1, now: 1.02, lifted: false))
         XCTAssertTrue(DuelMoveTaps.rollGoes(move: Vec2(-0.5, 0), pendingSince: 1, now: 1.02, lifted: false))
