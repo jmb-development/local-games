@@ -400,13 +400,28 @@ public enum SpoonBallFraming {
     /// home on a fly deep enough to tag up on with a runner on third. It never misses one the host offers (it
     /// may see one the host then doesn't, a line drive or a third out, and only shows the bases a little early).
     static func throwBases(_ play: Play, _ chance: Baseball.FieldChance) -> Int {
-        func mask(_ bases: [Int]) -> Int { bases.reduce(0) { $0 | 1 << ($1 - 1) } }
-        if let choice = play.choice { return mask(choice.targets) }
-        if chance.hang == 0 {
-            let forced = Baseball.forcedBases(play.bases)
-            return forced.count > 1 ? mask(forced) : 0
+        if let choice = play.choice {
+            var targets = 0
+            for base in choice.targets { targets |= 1 << (base - 1) }
+            return targets
         }
-        return play.bases & 4 != 0 && chance.point.length > tagUpReach ? mask([2, 4]) : 0
+        if chance.hang == 0 {
+            let forced = forcedMask(play.bases)
+            return forced == 1 ? 0 : forced
+        }
+        return play.bases & 4 != 0 && chance.point.length > tagUpReach ? 0b1010 : 0
+    }
+
+    /// `Baseball.forcedBases` as a mask (bit `base - 1`), worked out without an array, as it is every frame: first,
+    /// and every base a runner is forced toward.
+    static func forcedMask(_ bases: Int) -> Int {
+        var forced = 1
+        for base in 1...3 {
+            let bit = 1 << (base - 1)
+            guard bases & bit != 0, forced & bit != 0 else { break }
+            forced |= bit << 1
+        }
+        return forced
     }
 
     /// The shortest fly a runner on third tags up on (`Baseball.fieldBall`: deeper than 62, rounded to a tenth).

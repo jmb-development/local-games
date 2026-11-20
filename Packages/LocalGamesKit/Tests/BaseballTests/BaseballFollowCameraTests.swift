@@ -762,6 +762,15 @@ final class BaseballFollowCameraTests: XCTestCase {
         }
     }
 
+    /// The camera works out the forced bases as a mask, with no array every frame: the same bases as the rules'
+    /// own `Baseball.forcedBases`, for every set of runners.
+    func testTheForcedBasesMaskMatchesTheRules() {
+        for bases in 0..<8 {
+            let mask = B.forcedBases(bases).reduce(0) { $0 | 1 << ($1 - 1) }
+            XCTAssertEqual(F.forcedMask(bases), mask, "bases \(bases)")
+        }
+    }
+
     // MARK: The solver
 
     /// `followFraming` keeps every point inside its box on the SE's aspect (and so on any wider phone), and with
