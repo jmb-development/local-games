@@ -279,4 +279,52 @@ final class BaseballFoulPopTests: XCTestCase {
                                  "lag \(lag): on past the glove")
         }
     }
+
+    /// A tap long before the ball comes down misses a foul pop-up at once on the host, but the call ("Foul ball")
+    /// shows only once the ball has reached the glove spot, as for a fair ball dropped, not while it is still on
+    /// its way up. A plain foul still calls at once.
+    func testAnEarlyMissIsCalledOnceTheBallGetsThere() throws {
+        let found = try XCTUnwrap(Self.foulInTheAir { ball in
+            B.flightFoulPlay(ball, quality: 1, bases: 0, outs: 0, difficulty: .easy).map { $0.chance.time > 1 } ?? false
+        }, "a foul pop-up with time for an early tap")
+        var state = found.state
+        let chance = try XCTUnwrap(state.chance)
+        let fielder = try XCTUnwrap(chance.by)
+        while B.phaseElapsed(state) < 0.5 - 1e-9 { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+        let early = B.phaseElapsed(state)
+        XCTAssertLessThan(early, chance.time - chance.window, "early")
+        _ = try B.reduce(&state, .action(.field(B.CatchAttempt(pitch: state.pitchNumber, time: early)), from: fielder))
+        let view = B.publicView(state)
+        XCTAssertEqual(view.foul, chance, "missed")
+        XCTAssertEqual(view.call, .foul)
+        XCTAssertEqual(B.callRevealTime(view), chance.time + 0.2, accuracy: 1e-9, "called once the ball gets there")
+        XCTAssertGreaterThan(B.callRevealTime(view), early)
+        let plain = try XCTUnwrap(Self.foulInTheAir { !Self.reachable($0) }, "a plain foul").state
+        XCTAssertEqual(B.callRevealTime(B.publicView(plain)), 0.2, "a plain foul calls at once")
+    }
+
+    /// A fielder who held their thumb in the wrong place and lifted in time is told to run to the shadow, and still
+    /// is once the host's miss arrives (it is still their play), as with a fair ball dropped.
+    func testRunToTheShadowStaysWhenTheMissArrives() throws {
+        let found = try XCTUnwrap(Self.foulInTheAir { ball in
+            B.flightFoulPlay(ball, quality: 1, bases: 0, outs: 0, difficulty: .easy)
+                .map { B.chaseBandOpens($0.chance) > 0.8 && !$0.chance.dive } ?? false
+        }, "a foul pop-up to run to")
+        var state = found.state
+        let chance = try XCTUnwrap(state.chance)
+        let phone = BaseballClient(me: try XCTUnwrap(chance.by))
+        phone.steeringEnabled = true
+        phone.receive(B.publicView(state), at: 0)
+        let home = B.fielderHomes[chance.fielder]
+        _ = phone.chaseDown(at: home + (home - chance.point).normalized * 11, now: 0.1)
+        _ = phone.chaseUp(now: chance.time)
+        XCTAssertEqual(phone.myCatchMade, false)
+        XCTAssertTrue(phone.missedTheSpot)
+        // The host never got the try; the window closes and the miss arrives.
+        while state.chance != nil { _ = try B.reduce(&state, .tick(elapsed: B.dt)) }
+        phone.receive(B.publicView(state), at: B.phaseElapsed(state))
+        XCTAssertNotNil(phone.view?.foul)
+        XCTAssertEqual(phone.myCatchMade, false, "still my try")
+        XCTAssertTrue(phone.missedTheSpot, "still run to the shadow")
+    }
 }

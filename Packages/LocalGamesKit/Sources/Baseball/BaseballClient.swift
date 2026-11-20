@@ -543,8 +543,8 @@ public final class BaseballClient {
 
     /// Whether my last try was in time but the fielder wasn't there (the hint says to run to the shadow).
     public var missedTheSpot: Bool {
-        guard myCatchMade == false, myCatchReached == false, let chance = view?.chance ?? view?.hit?.chance,
-              let attempt = myCatch else { return false }
+        guard myCatchMade == false, myCatchReached == false,
+              let chance = view?.chance ?? view?.hit?.chance ?? view?.foul, let attempt = myCatch else { return false }
         return abs(attempt.time - chance.time) <= Baseball.catchWindow(chance, route: drawnRoute)
     }
 

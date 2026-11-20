@@ -842,7 +842,7 @@ private struct CallSlot: View {
                             isCall: false, big: true)
             }
             if client.missedTheSpot {
-                let fly = (view.chance ?? view.hit?.chance).map { $0.hang > 0 } ?? true
+                let fly = (view.chance ?? view.hit?.chance ?? view.foul).map { $0.hang > 0 } ?? true
                 return Item(title: fly ? "Run to the shadow!" : "Run to the glove!", symbol: "figure.run", fill: nil,
                             isCall: false, big: true)
             }
@@ -926,14 +926,8 @@ private struct CallSlot: View {
 
     // MARK: The call
 
-    /// Seconds after the play began before the call shows (once the ball lands, is caught or fielded, or a throw
-    /// reaches its base).
-    private var revealTime: Double {
-        guard let hit = view.hit else { return view.chance == nil ? 0.2 : .infinity }
-        if let plan = Baseball.throwTimeline(hit) { return plan.arrive }
-        if let chance = hit.chance { return chance.time + 0.2 }
-        return hit.kind.isHit ? max(0.5, min(hit.hang, hit.fieldTime)) : max(0.5, hit.hang > 0 ? hit.hang : hit.fieldTime)
-    }
+    /// Seconds after the play began before the call shows (`Baseball.callRevealTime`).
+    private var revealTime: Double { Baseball.callRevealTime(view) }
 
     /// The clock the call is revealed on: the drawn play's after a throw (held back at the hand when the throw
     /// arrived late here, `BaseballClient.motionTime`), so the out or safe call shows as the ball gets there.
