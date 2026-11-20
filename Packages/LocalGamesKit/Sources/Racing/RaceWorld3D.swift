@@ -112,6 +112,13 @@ final class Race3DScene {
     private var eye: SIMD3<Float> = .zero
     private var lookTarget: SIMD3<Float> = [1, 0, 0]
     private var fov: Float = 84
+    /// Copies of every effect and item, drawn tiny in front of the camera for a few frames of the countdown so
+    /// RealityKit compiles their shaders then, not the first time each one shows up mid-race (`warmUp`).
+    private var warmer: Entity?
+    private var warmFrames = 0
+    private var warmed = false
+    /// Each marble's road height, by where it lies (marbles never move, so the road under one is found once).
+    private var marbleHeights: [Vec2: Float] = [:]
     /// Other racers' name cards are kept off the screen during the countdown and the camera's hand-off after Go.
     private var badgesAllowed = false
     /// The sky dome of the circuit on show (rebuilt with the circuit).
@@ -430,11 +437,15 @@ final class Race3DScene {
         // Marbles and flying items come from fixed pools: no allocation per frame, and an entity is only switched
         // on or off when that actually changes.
         let traps = view.traps ?? []
+        if marbleHeights.count > 4 * Self.poolSize { marbleHeights = [:] }
         for (i, marble) in marbles.enumerated() {
             let on = i < traps.count
             Self.setEnabled(marble, on)
             if on {
-                marble.position = Self.world(traps[i].position, y: 7 + Self.deckTop + Self.roadHeight(at: traps[i].position, course))
+                let spot = traps[i].position
+                let road = marbleHeights[spot] ?? Self.roadHeight(at: spot, course)
+                marbleHeights[spot] = road
+                marble.position = Self.world(spot, y: 7 + Self.deckTop + road)
                 // A slow wobble so the swirl catches the light (each marble its own phase).
                 marble.orientation = simd_quatf(angle: Float(time * 1.3) + Float(i) * 1.7, axis: [0, 1, 0])
             }
@@ -481,10 +492,14 @@ final class Race3DScene {
         camera.look(at: lookTarget, from: eye, relativeTo: nil)
         // The speed kick widens the view with speed, capped at +6 degrees vertically on this screen (none with
         // Reduce Motion on).
-        fov = Float(RaceFraming.fov(rig, speedFraction: (focus?.speed ?? 0) / RacePhysics.params.maxSpeed,
-                                    reduceMotion: UIAccessibility.isReduceMotionEnabled,
-                                    width: viewport.width, height: viewport.height))
+        // Eased (exact during the grid shot): a wall, a meatball or a boost changes speed in a single step, and an
+        // unsmoothed view would zoom by several degrees in one frame.
+        let wantFov = Float(RaceFraming.fov(rig, speedFraction: (focus?.speed ?? 0) / RacePhysics.params.maxSpeed,
+                                            reduceMotion: UIAccessibility.isReduceMotionEnabled,
+                                            width: viewport.width, height: viewport.height))
+        fov = countingDown ? wantFov : fov + (wantFov - fov) * min(1, dt * 6)
         camera.camera.fieldOfViewInDegrees = fov
+        warmUp(countingDown: countingDown, me: me)
 
         // No name cards while the lights count down and the camera swings in behind my kart.
         badgesAllowed = !countingDown && time >= RaceFraming.handOff * 0.8
@@ -494,6 +509,48 @@ final class Race3DScene {
         }
     }
 
+    /// During the countdown, draws one copy of every item and effect (and each rival's kart see-through, as it is
+    /// drawn when it passes right in front of the camera) a few centimetres across, just in front of the camera,
+    /// for a few frames. RealityKit compiles a material's shader the first time it draws it; without this, the
+    /// first boost, drift spark, cork, syrup, shield or see-through rival each stalls a frame mid-race.
+    private func warmUp(countingDown: Bool, me: PlayerID) {
+        if let warmer {
+            warmFrames += 1
+            if warmFrames >= 4 || !countingDown {
+                warmer.removeFromParent()
+                self.warmer = nil
+            }
+            return
+        }
+        guard countingDown, !warmed, let mine = cars[me] else { return }
+        warmed = true
+        warmFrames = 0
+        let group = Entity()
+        var copies: [Entity] = []
+        for pool in [marbles, corks, crumbEntities, marks] { if let first = pool.first { copies.append(first) } }
+        if let syrup = syrups.first { copies.append(syrup.root) }
+        copies += mine.flames + mine.rocketFlames + mine.sparks + [mine.shield, mine.syrup]
+        for (id, rig) in cars where id != me {
+            let ghost = rig.root.clone(recursive: true)
+            ghost.components.set(OpacityComponent(opacity: 0.5))
+            ghost.isEnabled = true
+            ghost.position = .zero
+            group.addChild(ghost)
+            if let badge = rig.badge { copies.append(badge) }
+        }
+        for source in copies {
+            let copy = source.clone(recursive: true)
+            copy.isEnabled = true
+            copy.position = .zero
+            group.addChild(copy)
+        }
+        // Inside the view (the camera looks down its -z), far past the near plane, and far too small to see.
+        group.position = [0, 0, -40]
+        group.scale = SIMD3(repeating: 0.004)
+        camera.addChild(group)
+        warmer = group
+    }
+
     // MARK: Building a circuit
 
     /// The road and everything a kart touches or a player must read straight away (built now), then the room,
@@ -501,6 +558,8 @@ final class Race3DScene {
     private func build(_ circuit: RaceCircuit, course: RaceCourse) {
         trackEntity?.removeFromParent()
         pending = []
+        warmed = false
+        marbleHeights = [:]
         steams = []
         lampState = -1
         let entity = Entity()

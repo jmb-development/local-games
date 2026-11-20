@@ -219,7 +219,7 @@ struct Scoreboard: View {
     }
 }
 
-/// A scrolling row of small perk badges (stacked perks show "x2").
+/// Small perk badges (stacked perks show "x2"), wrapping onto more rows when they don't fit across the card.
 struct PerkChips: View {
     let perks: [PerkDuel.Perk]
 
@@ -231,28 +231,27 @@ struct PerkChips: View {
     }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(Self.counted(perks)) { item in
-                    HStack(spacing: 3) {
-                        Image(systemName: item.perk.symbol)
-                        Text(item.count > 1 ? "\(item.perk.title) x\(item.count)" : item.perk.title)
-                    }
-                    .font(.caption2.weight(.bold))
-                    .fontDesign(.rounded)
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(Capsule().fill(AppTheme.Surface.oat))
-                    .overlay {
-                        if item.perk.rarity >= .rare {
-                            Capsule().strokeBorder(PerkStyle.rarityColor(item.perk.rarity), lineWidth: 1.5)
-                        }
+        ChipFlow(spacing: 4, lineSpacing: 4) {
+            ForEach(Self.counted(perks)) { item in
+                HStack(spacing: 3) {
+                    Image(systemName: item.perk.symbol)
+                    Text(item.count > 1 ? "\(item.perk.title) x\(item.count)" : item.perk.title)
+                }
+                .font(.caption2.weight(.bold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(AppTheme.Surface.oat))
+                .overlay {
+                    if item.perk.rarity >= .rare {
+                        Capsule().strokeBorder(PerkStyle.rarityColor(item.perk.rarity), lineWidth: 1.5)
                     }
                 }
+                .lineLimit(1)
             }
         }
-        .scrollClipDisabled()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Perks in pick order with a count per kind.

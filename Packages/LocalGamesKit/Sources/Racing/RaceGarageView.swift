@@ -265,47 +265,6 @@ private struct EdgeFadedScroller: ViewModifier {
     }
 }
 
-/// Lays chips out left to right, starting a new row when the next one would not fit (a chip wider than the row
-/// gets the row's width). Rows are as tall as their tallest chip.
-private struct ChipFlow: Layout {
-    var spacing: CGFloat
-    var lineSpacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(width: proposal.width ?? .infinity, subviews: subviews).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let frames = arrange(width: bounds.width, subviews: subviews).frames
-        for (subview, frame) in zip(subviews, frames) {
-            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
-                          anchor: .topLeading, proposal: ProposedViewSize(frame.size))
-        }
-    }
-
-    private func arrange(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], size: CGSize) {
-        var frames: [CGRect] = []
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
-        for subview in subviews {
-            var size = subview.sizeThatFits(.unspecified)
-            if size.width > width {
-                size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
-                size.width = min(size.width, width)
-            }
-            if x > 0 && x + size.width > width {
-                x = 0
-                y += rowHeight + lineSpacing
-                rowHeight = 0
-            }
-            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-            widest = max(widest, x - spacing)
-        }
-        return (frames, CGSize(width: widest, height: y + rowHeight))
-    }
-}
-
 /// Speed, pickup, grip and weight as short bars around a middle mark: longer than the mark is better than the
 /// standard kart, shorter is worse. Every kart has as much above the mark as below it. A grid, so the name column
 /// grows with Dynamic Type instead of truncating; about 142 pt wide and 64 pt tall at the default size.
