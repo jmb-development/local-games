@@ -414,11 +414,17 @@ class BaseballSwingTests: XCTestCase {
     /// the near piece framing its left side, cut by the edge and the top (`BaseballFramingTests`'
     /// `batterAtTheEdge`). The swing itself, from the tap through contact and the follow-through, is still wholly
     /// in the picture and clear of the HUD: what the batter needs to see, the spoon meeting the ball over the
-    /// plate. While aiming and loading the spoon is cocked up over the batter's back shoulder and goes out of
-    /// the top-left of the picture with the batter's cap: the hands stay in the picture, clear of the HUD, and
-    /// no part of the cocked spoon crosses the zone or the pitcher, so it never hides the pitch or the ring. The
-    /// batter's piece stays clear of the zone, with a good part of it (40 pt or more) showing right of the aim
-    /// pad, which sits over the edge it is cut by.
+    /// plate. While aiming and loading the spoon is cocked up over the batter's back shoulder and may go out of
+    /// the top of the picture with the batter's cap, and under the top row's left end (the app chrome and the
+    /// turn strip's end) there; that is the only exemption: the hands are checked as ever, and every point of the
+    /// cocked spoon stays inside the sides and above the bottom, clear of the scoreboard and the controls, and
+    /// left of the zone, so it never hides the pitch or the ring.
+    ///
+    /// The batter's piece stays clear of the zone, with a good part of it (40 pt or more) showing right of the
+    /// resting aim stick. Every point of its outline (foot ring, shoulders, cap) stays clear of the scoreboard,
+    /// the call slot and the Swing disc; the left-edge HUD the piece is cut by (the app chrome, the resting
+    /// stick and its label) may sit over it, as the frame's edge does, and the turn strip's end may cover only
+    /// the very top of the cap (the ring at its full height), which the top edge is already cutting.
     func testTheSpoonAndTheBatterStayInTheBattingShot() throws {
         let toy = SpoonBallToyScale.isOn
         for layout in layouts {
@@ -443,17 +449,19 @@ class BaseballSwingTests: XCTestCase {
                         for (name, p) in points {
                             let what = "\(name) of the \(kind)'s spoon at \(aim), \(load), \(String(describing: progress)) on \(w)"
                             let s = try XCTUnwrap(F.batting.project(p, width: w, height: h), what)
-                            if toy && progress == nil && name != "hands" {
-                                // Cocked: out of the top-left with the batter's cap, never over the zone.
+                            // Cocked (toy scale, aiming or loading): may leave by the top edge only, and pass under
+                            // the top row's left end there; never over the zone.
+                            let cocked = toy && progress == nil && name != "hands"
+                            if cocked {
                                 XCTAssertLessThan(CGFloat(s.x), zone.minX, "\(what) clear of the zone at \(s)")
-                                continue
                             }
                             XCTAssertGreaterThan(s.x, Float(layout.leading) + 4, what)
                             XCTAssertLessThan(s.x, w - Float(layout.trailing) - 4, what)
-                            XCTAssertGreaterThan(s.y, 4, what)
+                            if !cocked { XCTAssertGreaterThan(s.y, 4, what) }
                             XCTAssertLessThan(s.y, floor - 4, what)
                             let point = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
                             for (rect, hudName) in hud {
+                                if cocked && (hudName == "chrome" || hudName == "turn strip") { continue }
                                 XCTAssertFalse(rect.contains(point), "\(what) under the \(hudName) at \(s)")
                             }
                         }
@@ -463,7 +471,24 @@ class BaseballSwingTests: XCTestCase {
                     let piece = try silhouette(feet: pose.feet, kind: kind, width: w, height: h)
                     XCTAssertLessThan(piece.maxX, zone.minX - 12, "the batter clear of the zone at \(aim) on \(w)")
                     if toy {
+                        // Cut by the left edge: a good part showing right of the resting stick, and every point
+                        // of the outline clear of the HUD but the left-edge pieces over that edge (and the turn
+                        // strip's end over the cap's very top).
                         XCTAssertGreaterThan(piece.maxX, layout.aimPad.maxX + 40, "showing right of the aim pad at \(aim) on \(w)")
+                        let foot = SpoonBallPieces.footRadius(kind), top = SpoonBallPieces.height(kind)
+                        for k in 0..<24 {
+                            let a = Float(k) / 24 * 2 * .pi
+                            for (y, r) in [(Float(0), foot), (0.8 * top, 0.8 * foot), (top, 0.35 * foot)] {
+                                let s = try XCTUnwrap(F.batting.project(pose.feet + [r * cos(a), y, r * sin(a)],
+                                                                        width: w, height: h))
+                                let point = CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))
+                                for (rect, hudName) in hud where rect.contains(point) {
+                                    if ["chrome", "aim pad", "aim label"].contains(hudName) { continue }
+                                    if hudName == "turn strip" && y == top { continue }
+                                    XCTFail("the batter's outline under the \(hudName) at \(s), \(aim) on \(w)")
+                                }
+                            }
+                        }
                         continue
                     }
                     XCTAssertGreaterThan(piece.minX, layout.aimPad.maxX + 8, "right of the aim pad at \(aim) on \(w)")
