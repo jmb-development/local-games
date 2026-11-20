@@ -86,6 +86,20 @@ extension Baseball {
         return (met ?? gloveHeight) + 0.2 * abs(sin(max(0, after) * 9))
     }
 
+    /// Seconds after the play began before its call shows on the phones: once the ball lands, is caught or
+    /// fielded, or a throw reaches its base; just after the ball reaches the glove spot for a fielding chance
+    /// settled either way, a foul pop-up nobody caught (`PublicView.foul`) included, so a try that missed early
+    /// doesn't call the ball foul while it is still on its way up; never while a chance is open.
+    public static func callRevealTime(_ view: PublicView) -> Double {
+        guard let hit = view.hit else {
+            if let foul = view.foul { return foul.time + 0.2 }
+            return view.chance == nil ? 0.2 : .infinity
+        }
+        if let plan = throwTimeline(hit) { return plan.arrive }
+        if let chance = hit.chance { return chance.time + 0.2 }
+        return hit.kind.isHit ? max(0.5, min(hit.hang, hit.fieldTime)) : max(0.5, hit.hang > 0 ? hit.hang : hit.fieldTime)
+    }
+
     /// Height of a fielder's glove (field units) where a fielding chance meets the ball.
     public static let gloveHeight = 1.2
 
