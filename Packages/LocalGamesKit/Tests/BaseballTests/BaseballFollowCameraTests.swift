@@ -11,7 +11,7 @@ import simd
 /// the moment the pick opens) and the runners; it never jumps, even when a late call holds the play and it then
 /// catches up. Every check runs real plays from the host (`Table`) through `BaseballClient`, with the camera stepped
 /// at 60 frames a second exactly as the scene steps it.
-final class BaseballFollowCameraTests: XCTestCase {
+class BaseballFollowCameraTests: XCTestCase {
     typealias B = Baseball
     typealias F = SpoonBallFraming
 
@@ -69,10 +69,10 @@ final class BaseballFollowCameraTests: XCTestCase {
         var y: Double, early: Double, over: Double, power: Double
         var rng: GameRNG
 
-        init(seed: UInt64, chase: Bool = Baseball.chaseFielding) {
+        init(seed: UInt64, chase: Bool = Baseball.chaseFielding, flight: Bool = BaseballFollowCameraTests.flight) {
             rng = GameRNG(seed: seed &* 6007 &+ 17)
             sim = Table(playerCount: 4, seed: seed)
-            sim.overrideState(Baseball.initialState(players: sim.players, seed: seed, chase: chase))
+            sim.overrideState(Baseball.initialState(players: sim.players, seed: seed, chase: chase, flight: flight))
             sim.state.bases = Int.random(in: 0...7, using: &rng)
             sim.state.outs = Int.random(in: 0...1, using: &rng)
             y = Double.random(in: -0.8...0.8, using: &rng)
@@ -141,10 +141,22 @@ final class BaseballFollowCameraTests: XCTestCase {
     /// Seeds per lag: the two worst lags on fewer plays (they cover the same kinds of ball).
     static func seeds(_ lag: Double) -> ClosedRange<UInt64> { lag < 0.4 ? 1...700 : 1...400 }
 
-    /// The plays at each lag, steering on, then the same seeds with steering off.
-    static let plays: [Double: [HostPlay]] = Dictionary(uniqueKeysWithValues: lags.map { lag in
-        (lag, steering.flatMap { chase in seeds(lag).compactMap { try? hostPlay(seed: $0, lag: lag, chase: chase) } })
-    })
+    /// Real batted-ball flight in the plays (`Baseball.initialState(flight:)`): this build's setting, which a
+    /// subclass can turn off for a run (`BaseballFollowCameraFlightOffTests`), so the camera is checked on both
+    /// kinds of flight.
+    nonisolated(unsafe) static var flight = Baseball.realFlight
+
+    /// The plays at each lag, steering on, then the same seeds with steering off (worked out once for each
+    /// flight setting).
+    static var plays: [Double: [HostPlay]] {
+        if let cached = playsCache[flight] { return cached }
+        let made = Dictionary(uniqueKeysWithValues: lags.map { lag in
+            (lag, steering.flatMap { chase in seeds(lag).compactMap { try? hostPlay(seed: $0, lag: lag, chase: chase) } })
+        })
+        playsCache[flight] = made
+        return made
+    }
+    nonisolated(unsafe) static var playsCache: [Bool: [Double: [HostPlay]]] = [:]
 
     // MARK: Watching a play
 
@@ -214,10 +226,21 @@ final class BaseballFollowCameraTests: XCTestCase {
     }
 
     /// Every play at every lag, watched on the fielder's phone (who taps, and picks any throw) and on a batting
-    /// player's phone (worked out once, shared by the tests).
-    static let watched: [(play: HostPlay, me: PlayerID, frames: [Frame])] = lags.flatMap { lag in
-        (plays[lag] ?? []).flatMap { play in [play.fielder, play.watcher].map { (play, $0, watch(play, as: $0)) } }
+    /// player's phone (worked out once for the sizes in force, shared by the tests: today's knobs, then the toy
+    /// scale, `BaseballFollowCameraToyScaleTests`).
+    static var watched: [(play: HostPlay, me: PlayerID, frames: [Frame])] {
+        let sizes = SizesInForce()
+        if let cached = watchedCache, cached.sizes == sizes { return cached.watched }
+        let all = lags.flatMap { lag in
+            (plays[lag] ?? []).flatMap { play in [play.fielder, play.watcher].map { (play, $0, watch(play, as: $0)) } }
+        }
+        watchedCache = (sizes, all)
+        return all
     }
+    struct SizesInForce: Equatable {
+        var figure = SpoonBallProportions.figure, fit = SpoonBallProportions.fit, flight = BaseballFollowCameraTests.flight
+    }
+    nonisolated(unsafe) static var watchedCache: (sizes: SizesInForce, watched: [(play: HostPlay, me: PlayerID, frames: [Frame])])?
 
     static func everyWatch(_ body: (HostPlay, PlayerID, [Frame]) throws -> Void) rethrows {
         for (play, me, frames) in watched { try body(play, me, frames) }
@@ -354,7 +377,7 @@ final class BaseballFollowCameraTests: XCTestCase {
     func testTheCatchShowsTheFieldAroundIt() throws {
         let size = Self.screens[0]
         var deep: [Float] = [], tagUps: [Float] = [], other: [Float] = [], across: [Float] = []
-        var balls: Float = .infinity, leastTall: Float = .infinity, leastShare: Float = .infinity, leastDrawn: Float = .infinity
+        var balls: Float = .infinity, deepTall: Float = .infinity, leastTall: Float = .infinity, leastShare: Float = .infinity, leastDrawn: Float = .infinity
         func tall(_ shot: F.Shot, _ at: Vec2) throws -> Float {
             let feet = try XCTUnwrap(shot.project(F.world(at, height: 0), width: size.x, height: size.y))
             let head = try XCTUnwrap(shot.project(F.world(at, height: F.figureHeight), width: size.x, height: size.y))
@@ -363,7 +386,11 @@ final class BaseballFollowCameraTests: XCTestCase {
         try Self.everyWatch { play, me, watched in
             guard let chance = play.chance, let f = watched.first(where: { $0.motionTime >= chance.time }) else { return }
             let chased = F.chases(chance)
-            let reference = try tall(chased ? F.chase(at: chance.point) : F.field, chance.point)
+            // A deep fly the camera sees a tag-up throw coming from (a runner on third) is followed at today's reach
+            // at every scale (`SpoonBallFraming.tagUpNearest`), so its reference is the chase shot at today's reach.
+            let tagUpComing = chased && play.views[0].view.bases & 4 != 0 && chance.point.length > F.tagUpReach
+            let reference = try tall(chased ? F.chase(at: chance.point, scale: tagUpComing ? 1 : F.chaseScale) : F.field,
+                                     chance.point)
             let at = "\(play.name) lag \(play.lag) \(me == play.fielder ? "fielder" : "watcher")"
             // Through the window: the fielder where they are drawn, against the reference shot at the glove spot.
             // By the play clock, which the tap window runs on.
@@ -374,7 +401,6 @@ final class BaseballFollowCameraTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(now, reference, "\(at): the fielder at \(g.playTime - chance.time) s from the glove")
             }
             // On the drawn clock, until the call is drawn and a moment after (a predicted tag-up excepted).
-            let tagUpComing = chased && play.views[0].view.bases & 4 != 0 && chance.point.length > F.tagUpReach
             let arrived = play.views.first { $0.view.hit != nil || $0.view.throwChoice != nil }?.at ?? .infinity
             let mine = me == play.fielder && (play.tap == .onTime || play.tap == .lateCatch) ? play.tapAt : .infinity
             let drawn = min(arrived, mine) + Self.calledHold
@@ -385,7 +411,13 @@ final class BaseballFollowCameraTests: XCTestCase {
             }
             let new = try tall(f.shot, chance.point)
             let ratio = new / reference
-            if chased { XCTAssertLessThanOrEqual(ratio, Self.pieceGrowth, "\(at): the fielder at the catch") }
+            if chased {
+                XCTAssertLessThanOrEqual(ratio, Self.pieceGrowth, "\(at): the fielder at the catch")
+                if !tagUpComing {
+                    XCTAssertGreaterThanOrEqual(new, Self.fielderAtCatch, "\(at): the fielder at the catch reads")
+                    deepTall = min(deepTall, new)
+                }
+            }
             let glove = F.world(chance.point, height: 0)
             let (depth, _) = try XCTUnwrap(f.shot.depthAndPoint(glove, width: size.x, height: size.y))
             let wide = 2 * depth * tan(f.shot.fieldOfView / 2 * .pi / 180) * size.x / size.y
@@ -413,7 +445,7 @@ final class BaseballFollowCameraTests: XCTestCase {
                      deep.min() ?? 0, deep.max() ?? 0, median(deep), tagUps.min() ?? 0, tagUps.max() ?? 0,
                      other.min() ?? 0, other.max() ?? 0, median(other), leastTall, leastShare,
                      across.min() ?? 0, across.max() ?? 0, median(across)))
-        print("Ball at the glove on the SE: at least \(balls) pt across")
+        print("Ball at the glove on the SE: at least \(balls) pt across; a deep catch's fielder at least \(deepTall) pt")
         print("Fielder until the call is drawn on the SE: at least \(leastDrawn) of its reference shot")
     }
 
@@ -422,10 +454,17 @@ final class BaseballFollowCameraTests: XCTestCase {
 
     /// The most a fielder at a catch may grow over the shot it replaced (the chase shot for a deep catch, the
     /// field shot otherwise): the field reads bigger, the pieces stay about the size the game was built for.
-    static let pieceGrowth: Float = 1.3
+    /// At the toy scale the moving camera comes further in than the chase shot (`followScale` against
+    /// `chaseScale`), and this goes up by that much (1.85): the pieces are 0.4 as tall, and are meant to read bigger.
+    static var pieceGrowth: Float { 1.3 * F.chaseScale / F.followScale }
+    /// The least a deep catch's fielder stands on the SE at the catch, in points: 32 today (34 measured), 24 at
+    /// the toy scale (24 to 29 measured, a tag-up's aside: `SpoonBallFraming.tagUpNearest`).
+    static var fielderAtCatch: Float { F.toyShare > 0 ? 24 : 32 }
     /// The least ground across the SE's frame at the glove's depth at a deep catch with no throw to come (field
     /// units; the base paths are 27): half as much again as the 49 of the camera this replaced, and a little more.
-    static let fieldAcross: Float = 75
+    /// At the toy scale the camera comes in to `followScale` of its reach for pieces 0.4 as tall, and this with it
+    /// (35).
+    static var fieldAcross: Float { 75 * F.followScale }
 
     /// Every moving shot keeps the tabletop grammar: 35 to 55 degrees down, a field of view of 38 to 45 (once it
     /// has eased out of the shot the pitch was watched in, which is exempt).
@@ -484,6 +523,12 @@ final class BaseballFollowCameraTests: XCTestCase {
             var last: Motion?
             var lastTurn = -Double.infinity
             for k in 1..<watched.count {
+                // At the toy scale the camera cuts out of the plate-side shot once the ball is in play
+                // (`SpoonBallFraming.cutsAtContact`): a new picture, not a move; the limits hold from there.
+                if F.cutsAtContact, watched[k - 1].aim.kind.behindPlate > 0, watched[k].aim.kind.behindPlate == 0 {
+                    last = nil
+                    continue
+                }
                 guard let m = Self.motion(from: watched[k - 1].shot, to: watched[k].shot) else {
                     XCTFail("\(play.name): the camera passed what it looked at")
                     failures += 1
@@ -804,15 +849,17 @@ final class BaseballFollowCameraTests: XCTestCase {
     /// back down, as it did when it headed for the whole field first); and from the swing until half a second
     /// after the play has arrived the eye never comes down and then goes back up by a visible amount (3 units
     /// either way); nor, over the 1.3 s from the swing, does it come down from the highest it has been by more than
-    /// it does with no lag at all (the play's own camera; 1 unit to spare): however late the play arrives, my
-    /// own guess at it never rises past where the camera then settles. A foul (timing well off) holds the batting
-    /// shot throughout.
+    /// it does with no lag at all (the same swing's own play camera; 1 unit to spare): however late the play arrives,
+    /// my own guess at it never rises past where the camera then settles. A foul (timing well off) holds the
+    /// batting shot throughout.
     func testTheBattersCameraMovesOneWayThroughContact() throws {
         var checked = 0, fouls = 0
         var over: Float = -.infinity, worstSettle: Float = -.infinity
         for seed in 1...300 as ClosedRange<UInt64> {
-            var noLag: Float?
-            for (trip, edge) in [(0.0, nil), (0.15, nil), (0.3, nil), (0.5, nil), (0.3, -0.96), (0.3, 0.96)] as [(Double, Double?)] {
+            // The same swing with no lag, for each timing: an edge swing makes another contact, so it is held to its own.
+            var noLag: [Double?: Float] = [:]
+            for (trip, edge) in [(0.0, nil), (0.15, nil), (0.3, nil), (0.5, nil), (0.0, -0.96), (0.3, -0.96), (0.0, 0.96), (0.3, 0.96)]
+                    as [(Double, Double?)] {
                 guard let camera = try Self.battersCamera(seed: seed, trip: trip, edge: edge) else { continue }
                 let at = "seed \(seed) trip \(trip) \(String(describing: camera.kind))"
                 // The furthest the eye comes down from the highest it has been, from the swing on.
@@ -821,8 +868,8 @@ final class BaseballFollowCameraTests: XCTestCase {
                     peak = max(peak, y)
                     settle = max(settle, peak - y)
                 }
-                if trip == 0, edge == nil { noLag = settle }
-                if let noLag, !camera.foul {
+                if trip == 0 { noLag[edge] = settle }
+                if let noLag = noLag[edge], !camera.foul {
                     worstSettle = max(worstSettle, settle - noLag)
                     XCTAssertLessThanOrEqual(settle, noLag + 1, "\(at): comes down \(settle) from its highest (\(noLag) with no lag)")
                 }
@@ -860,6 +907,113 @@ final class BaseballFollowCameraTests: XCTestCase {
         XCTAssertGreaterThan(checked, 400)
         XCTAssertGreaterThan(fouls, 10)
         print("Batter's camera through contact: \(checked) hits, \(fouls) fouls; as the play arrives the eye is at most \(over) above where it wants to be; it comes down from its highest at most \(worstSettle) more than with no lag")
+    }
+
+    // MARK: Foul pop-ups
+
+    /// A foul pop-up a fielder can reach (real flight), from a dozen matches, played out with the fielder's tap on
+    /// the moment (a catch) and with nobody tapping (the miss, drawn on past the glove until the next pitch), every
+    /// view reaching the phones half a usual round trip late: on the fielder's phone and a batting player's, from
+    /// the moment the camera has left the shot the pitch was watched in until the glove, the ball and the fielder
+    /// are in the picture, the glove spot with them at the glove, and the picture moves within the limits a child's
+    /// eye follows (`testThePictureNeverJumpsOrWobbles`) all the way to the next pitch (the cut at contact aside).
+    /// They come down just outside the lines by first and third (about 30 out, 30 up), so the follow shot, looking
+    /// out from `followPivot` behind the plate, is already turned well round toward that line (about 20 to 25
+    /// degrees) when the ball meets the glove, inside `followMaxBearing`.
+    func testAFoulPopUpIsFollowed() throws {
+        var pops = 0, frames = 0, turn: ClosedRange<Float>?
+        for start in stride(from: UInt64(1), to: 6000, by: 500) {
+            guard let found = try BaseballFoulPopTests.foulInTheAir(seeds: start...(start + 499), BaseballFoulPopTests.reachable)
+            else { continue }
+            let chance = try XCTUnwrap(found.state.chance)
+            let fielder = try XCTUnwrap(chance.by)
+            let half = found.state.half
+            let watcher = try XCTUnwrap(found.state.teams[half].first { $0 != found.state.batter })
+            pops += 1
+            for catches in [true, false] {
+                let lag = 0.3, d = lag / 2
+                var state = found.state
+                var views: [(at: Double, view: B.PublicView)] = [(d, B.publicView(state))]
+                var t = 0.0, sent = false
+                while t < 8, state.phase == .play {
+                    if catches, !sent, t >= chance.time + lag - 1e-9, state.chance != nil {
+                        _ = try B.reduce(&state, .action(.field(B.CatchAttempt(pitch: state.pitchNumber, time: chance.time)),
+                                                         from: fielder))
+                        sent = true
+                    } else {
+                        _ = try B.reduce(&state, .tick(elapsed: B.dt))
+                        t += B.dt
+                    }
+                    let view = B.publicView(state)
+                    if view != views.last?.view { views.append((t + d, view)) }
+                }
+                XCTAssertEqual(state.outs > found.state.outs, catches, "seed range \(start): caught only on the tap")
+                for me in [fielder, watcher] {
+                    let client = BaseballClient(me: me)
+                    var pending = views
+                    var rig: SpoonBallCamera?
+                    var lastAim: F.CameraAim?
+                    var tapped = false, glove = false
+                    var now = 0.0
+                    let at = "foul pop \(start) \(catches ? "caught" : "missed") \(me == fielder ? "fielder" : "watcher")"
+                    while now <= t + lag + 0.5 {
+                        while let next = pending.first, next.at <= now + 1e-9 {
+                            client.receive(next.view, at: next.at)
+                            pending.removeFirst()
+                        }
+                        if catches, me == fielder, !tapped, client.view?.chance != nil,
+                           client.playTime(at: now) >= chance.time - 1e-9 {
+                            _ = client.field(at: now)
+                            tapped = true
+                        }
+                        guard client.view != nil else { now += Self.dt; continue }
+                        let aim = F.aim(for: client, at: now)
+                        let before = rig?.shot
+                        if rig == nil { rig = SpoonBallCamera(aim) } else { rig?.follow(aim, dt: Self.dt) }
+                        let shot = rig!.shot
+                        // At the toy scale the camera cuts out of the plate-side shot once the ball is in play
+                        // (`SpoonBallFraming.cutsAtContact`): a new picture, not a move.
+                        let cut = F.cutsAtContact && (lastAim?.kind.behindPlate ?? 0) > 0 && aim.kind.behindPlate == 0
+                        lastAim = aim
+                        if let before, let view = client.view, view.phase == .play, !cut,
+                           !SpoonBallCamera.turnsRound(from: before, to: shot) {
+                            let m = try XCTUnwrap(Self.motion(from: before, to: shot), "\(at): passed what it looked at")
+                            XCTAssertLessThanOrEqual(simd_length(m.slide), Self.maxSlide, "\(at) at \(now)")
+                            XCTAssertLessThanOrEqual(abs(m.zoom), Self.maxZoom, "\(at) at \(now)")
+                        }
+                        let playTime = client.playTime(at: now)
+                        if let view = client.view, view.phase == .play, view.chance != nil, playTime >= F.leaveSeconds,
+                           playTime <= chance.time {
+                            let ball = try XCTUnwrap(BaseballFoulPopTests.drawnFoulBall(client, at: now))
+                            let runner = B.fielderPosition(chance.fielder, hit: nil, chance: chance, choice: nil,
+                                                           held: client.heldUntil, at: client.motionTime(at: now))
+                            var points = [F.world(ball.position, height: F.ballRadius + F.drawnHeight(ball.height)),
+                                          F.world(runner, height: 0), F.world(runner, height: F.figureHeight)]
+                            if !glove, playTime >= chance.time - Self.dt {
+                                points.append(F.world(chance.point, height: 0))
+                                glove = true
+                                // Turned out toward the line the ball went over, looking out past the fielder.
+                                let ahead = shot.look - shot.eye
+                                let degrees = atan2(ahead.x, -ahead.z) * 180 / .pi * (chance.point.x < 0 ? -1 : 1)
+                                XCTAssertGreaterThan(degrees, 10, "\(at): turned toward the line at the glove")
+                                turn = min(turn?.lowerBound ?? degrees, degrees)...max(turn?.upperBound ?? degrees, degrees)
+                            }
+                            for size in Self.screens {
+                                for p in points {
+                                    XCTAssertTrue(Self.onScreen(shot.project(p, width: size.x, height: size.y), size),
+                                                  "\(at): \(p) in the picture at \(playTime) s on \(size)")
+                                }
+                            }
+                            frames += 1
+                        }
+                        now += Self.dt
+                    }
+                    XCTAssertTrue(glove, "\(at): watched to the glove")
+                }
+            }
+        }
+        XCTAssertGreaterThan(pops, 8)
+        print("Foul pop-ups: \(pops), \(frames) frames watched to the glove, the camera turned \(turn.map { "\($0)" } ?? "-") degrees toward the line at the glove")
     }
 
 
