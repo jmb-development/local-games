@@ -30,6 +30,9 @@ public.c:str
 public.df:str
 public.f:num
 public.fb:str
+public.fc.bl.la:num
+public.fc.bl.sp:num
+public.fc.bl.v:num
 public.fc.by:str
 public.fc.d:num
 public.fc.df:str
@@ -40,6 +43,9 @@ public.fc.t:num
 public.fc.w:num
 public.fc.x:num
 public.fc.y:num
+public.h.ch.bl.la:num
+public.h.ch.bl.sp:num
+public.h.ch.bl.v:num
 public.h.ch.by:str
 public.h.ch.d:num
 public.h.ch.df:str
@@ -60,6 +66,7 @@ public.h.fy:num
 public.h.ht:num
 public.h.k:str
 public.h.la:num
+public.h.rf:num
 public.h.rn[]:num
 public.h.rs:num
 public.h.rt[].n:num

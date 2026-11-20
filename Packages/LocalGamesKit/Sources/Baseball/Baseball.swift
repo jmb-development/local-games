@@ -440,6 +440,10 @@ public enum Baseball: GameDefinition {
         public var throwChoice: ThrowChoice?
         /// Run-to-the-ball fielding is on in this match (`Baseball.chaseFielding` on the host that started it).
         public var chaseOn = false
+        /// Real batted-ball flight is on in this match (`Baseball.realFlight` on the host that started it): the ball
+        /// off the spoon flies, bounces and rolls (`BallFlight`) and the fielders' reach decides the play
+        /// (`flightPlay`). Off: the rules table decides it, exactly as before.
+        public var realFlightOn = false
         /// Computer players (a child on a side fields ahead of a computer teammate).
         public var bots: Set<PlayerID> = []
         /// Who runs the fielder on every fielding chance this half (`chooseFieldBy`); copied into `FieldChance.by`.
@@ -592,18 +596,21 @@ public enum Baseball: GameDefinition {
     // MARK: Setup
 
     public static func initialState(players: [PlayerInfo], seed: UInt64) -> State {
-        initialState(players: players, seed: seed, chase: chaseFielding, roles: defenseRoles)
+        initialState(players: players, seed: seed, chase: chaseFielding, roles: defenseRoles, flight: realFlight)
     }
 
     /// The match with run-to-the-ball fielding and defense roles on or off (`chaseFielding` and `defenseRoles` in
-    /// this build; tests pick, and roles are off unless asked for).
-    static func initialState(players: [PlayerInfo], seed: UInt64, chase: Bool, roles: Bool = false) -> State {
+    /// this build; tests pick, and roles are off unless asked for), and real batted-ball flight on or off
+    /// (`realFlight` in this build; tests pick).
+    static func initialState(players: [PlayerInfo], seed: UInt64, chase: Bool, roles: Bool = false,
+                             flight: Bool = realFlight) -> State {
         let ids = players.map(\.id)
         let teams = [ids.enumerated().filter { $0.offset % 2 == 0 }.map(\.element),
                      ids.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)]
         var state = State(rng: GameRNG(seed: seed), players: ids, teams: teams)
         state.chaseOn = chase
         state.rolesOn = roles
+        state.realFlightOn = flight
         state.bots = Set(players.filter(\.isBot).map(\.id))
         if teams.contains(where: \.isEmpty) {
             state.finished = true
@@ -894,16 +901,28 @@ public enum Baseball: GameDefinition {
             return callStrike(&state, swinging: true)
         }
         state.contactQuality = contact.quality
-        let ball = battedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng)
+        // Real flight (`flightPlay`) or the rules table (`fieldBall`, `fieldingChance`), drawing on the RNG in the
+        // same order as ever when it is off.
+        let real = state.realFlightOn
+        let ball = real ? flightBattedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng)
+            : battedBall(contact, pitch: pitch, difficulty: state.difficulty, rng: &state.rng)
         if ball.isFoul {
             state.call = .foul
             if state.strikes < strikesForOut - 1 { state.strikes += 1 }
             beginPhase(&state, .play, seconds: callSeconds + 0.3)
             return []
         }
-        let auto = fieldBall(ball, bases: state.bases, outs: state.outs, rng: &state.rng)
-        if let contest = fieldingChance(ball, auto: auto, bases: state.bases, outs: state.outs,
-                                        difficulty: state.difficulty, rng: &state.rng) {
+        let auto: HitRecord
+        let play: (chance: FieldChance, fielded: HitRecord, missed: HitRecord)?
+        if real {
+            (auto, play) = flightPlay(ball, bases: state.bases, outs: state.outs, difficulty: state.difficulty,
+                                      rng: &state.rng)
+        } else {
+            auto = fieldBall(ball, bases: state.bases, outs: state.outs, rng: &state.rng)
+            play = fieldingChance(ball, auto: auto, bases: state.bases, outs: state.outs,
+                                  difficulty: state.difficulty, rng: &state.rng)
+        }
+        if let contest = play {
             // A fielder can get there: the play waits for the fielding side's tap (or the window to close).
             state.call = .inPlay
             state.hit = nil

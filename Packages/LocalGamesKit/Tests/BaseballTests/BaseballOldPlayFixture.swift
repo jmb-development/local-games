@@ -8,14 +8,16 @@ import GameCore
 /// (`FieldChance.by`) when there is one, and nobody steers: `sawRoute` is called with the settled play's route,
 /// which must stay empty (the fielder auto-runs exactly as before). `chase`: steering on in the match (off is
 /// what an App Store build plays while the gate is off). `roles`: defense roles on in the match
-/// (`Baseball.defenseRoles`).
+/// (`Baseball.defenseRoles`). `flight`: real batted-ball flight, off (the rules table these plays were recorded
+/// on, and what an App Store build plays while that gate is off).
 enum OldPlays {
-    static func run(seed: UInt64, chase: Bool = Baseball.chaseFielding, roles: Bool = false,
+    static func run(seed: UInt64, chase: Bool = Baseball.chaseFielding, roles: Bool = false, flight: Bool = false,
                     sawThrowChoice: () -> Void = {},
                     sawRoute: ([Baseball.ChaseMark]?, PlayerID?) -> Void = { _, _ in }) throws -> String? {
         var rng = GameRNG(seed: seed &* 7919 &+ 3)
         var sim = Table(playerCount: 4, seed: seed)
-        sim.overrideState(Baseball.initialState(players: sim.players, seed: seed, chase: chase, roles: roles))
+        sim.overrideState(Baseball.initialState(players: sim.players, seed: seed, chase: chase, roles: roles,
+                                                flight: flight))
         let bases = Int.random(in: 1...7, using: &rng)
         let outs = Int.random(in: 0...2, using: &rng)
         sim.state.bases = bases

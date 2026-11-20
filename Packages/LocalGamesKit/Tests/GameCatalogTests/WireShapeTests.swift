@@ -74,7 +74,7 @@ final class WireShapeTests: XCTestCase {
         }
     }
 
-    /// The scripted plays send what they are there for: Spoon Ball's lay-out, pending and settled.
+    /// The scripted plays send what they are there for: Spoon Ball's lay-out, pending and settled, and a throw pick.
     func testScriptedPlaysSendWhatTheyAreFor() throws {
         var paths = Set<String>()
         for (data, root) in try XCTUnwrap(WireShapeScripts.plays["baseball"])() {
@@ -82,6 +82,8 @@ final class WireShapeTests: XCTestCase {
         }
         XCTAssertTrue(paths.contains("public.fc.lo:num"), "\(paths.sorted())")
         XCTAssertTrue(paths.contains("public.h.ch.lo:num"))
+        XCTAssertTrue(paths.contains("action.throwTo._0.b:num"))
+        XCTAssertTrue(paths.contains("public.h.tt:num"))
     }
 
     func testShapeFoldsPlayerIdsAndNumbers() throws {

@@ -13,14 +13,15 @@ final class BaseballChaseTests: XCTestCase {
     // MARK: Finding plays
 
     /// A table with a fielding chance open (the swing just made it), from the first seed and swing that gives one
-    /// matching `want`. `chase`: steering on in this match; `difficulty`: the match's level.
-    private func chanceTable(players: Int = 2, chase: Bool = true, seeds: ClosedRange<UInt64> = 1...600,
-                             difficulty: SpoonBallDifficulty = .easy,
+    /// matching `want`. `chase`: steering on in this match; `difficulty`: the match's level; `flight`: real
+    /// batted-ball flight in this match (`Baseball.initialState(flight:)`).
+    private func chanceTable(players: Int = 2, chase: Bool = true, flight: Bool = Baseball.realFlight,
+                             seeds: ClosedRange<UInt64> = 1...600, difficulty: SpoonBallDifficulty = .easy,
                              _ want: (B.FieldChance) -> Bool = { _ in true }) throws -> (Table, B.FieldChance) {
         for seed in seeds {
             var rng = GameRNG(seed: seed &* 31 &+ 7)
             var sim = Table(playerCount: players, seed: seed)
-            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: chase))
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: chase, flight: flight))
             sim.state.difficulty = difficulty
             sim.state.bases = Int.random(in: 0...7, using: &rng)
             let y = Double.random(in: -0.8...0.8, using: &rng)
@@ -825,30 +826,37 @@ final class BaseballChaseTests: XCTestCase {
     /// on its edge), and the host takes it as a catch, every time: across hundreds of chances, for a fielder run
     /// to the ball and for one held short who dives for it.
     func testALiftJustBeforeTheWindowWaitsForIt() throws {
-        let (caught, dives, fresh) = try liftsInTheGrace(.easy)
-        print("Spoon Ball grace tries: \(caught), every one caught, \(dives) dives, \(fresh) fresh touches")
-        XCTAssertGreaterThan(caught, 200)
-        XCTAssertGreaterThan(dives, 20)
-        XCTAssertGreaterThan(fresh, 50)
+        // The rules table's plays, then real flight's (fewer long chances a swing: more swings).
+        for (flight, last) in [(false, 2000), (true, 3000)] as [(Bool, UInt64)] {
+            let (caught, dives, fresh) = try liftsInTheGrace(.easy, flight: flight, last: last)
+            print("Spoon Ball grace tries: \(caught), every one caught, \(dives) dives, \(fresh) fresh touches")
+            XCTAssertGreaterThan(caught, 200)
+            XCTAssertGreaterThan(dives, 20)
+            XCTAssertGreaterThan(fresh, 50)
+        }
     }
 
     /// The same on Pro, where the grace is shorter (`Tuning.earlyTapGrace`): the band opens when the phone stops
     /// calling a tap too early, so a lift or touch anywhere in Pro's band, its very first moments included, waits
     /// for the window and the host takes it as the phone judged it.
     func testOnProALiftAnywhereInTheBandIsJudgedAlike() throws {
-        let (caught, dives, fresh) = try liftsInTheGrace(.pro)
-        print("Spoon Ball Pro grace tries: \(caught), every one caught, \(dives) dives, \(fresh) fresh touches")
-        XCTAssertGreaterThan(caught, 200)
-        XCTAssertGreaterThan(dives, 20)
-        XCTAssertGreaterThan(fresh, 50)
+        for (flight, last) in [(false, 2000), (true, 3000)] as [(Bool, UInt64)] {
+            let (caught, dives, fresh) = try liftsInTheGrace(.pro, flight: flight, last: last)
+            print("Spoon Ball Pro grace tries: \(caught), every one caught, \(dives) dives, \(fresh) fresh touches")
+            XCTAssertGreaterThan(caught, 200)
+            XCTAssertGreaterThan(dives, 20)
+            XCTAssertGreaterThan(fresh, 50)
+        }
     }
 
-    /// Runs `testALiftJustBeforeTheWindowWaitsForIt` at `difficulty`: (tries caught, of them dives, fresh touches).
-    private func liftsInTheGrace(_ difficulty: SpoonBallDifficulty) throws -> (Int, Int, Int) {
+    /// Runs `testALiftJustBeforeTheWindowWaitsForIt` at `difficulty`, with real flight on or off, over seeds
+    /// `1...last`: (tries caught, of them dives, fresh touches).
+    private func liftsInTheGrace(_ difficulty: SpoonBallDifficulty, flight: Bool,
+                                 last: UInt64) throws -> (Int, Int, Int) {
         var rng = GameRNG(seed: 99)
         var caught = 0, dives = 0, fresh = 0
-        for seed in 1...2000 as ClosedRange<UInt64> {
-            guard var (sim, chance) = try? chanceTable(seeds: seed...seed, difficulty: difficulty,
+        for seed in 1...last {
+            guard var (sim, chance) = try? chanceTable(flight: flight, seeds: seed...seed, difficulty: difficulty,
                                                        { B.chaseBandOpens($0) > 0.8 }) else {
                 continue
             }
@@ -1165,26 +1173,30 @@ final class BaseballChaseTests: XCTestCase {
     /// weaker one reacts later, aims further off and sometimes just lets the fielder run) and catches more. Dives
     /// are left out: a bot mostly leaves those to the fielder (`BaseballBot.chaseDive`, checked below).
     func testBotsReachTheBallMoreOftenWithSkill() throws {
-        var rates: [Double] = []
-        var catches: [Double] = []
-        for skill in [BotSkill.easy, .expert] {
-            var reached = 0, fielded = 0, plays = 0
-            for seed in 1...500 as ClosedRange<UInt64> {
-                guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.6 && !$0.dive })
-                else { continue }
-                let r = try botField(&sim, chance: chance, skill: skill, seed: seed)
-                plays += 1
-                if r.reached { reached += 1 }
-                if r.fielded { fielded += 1 }
+        // The rules table's plays, then real flight's (fewer long chances a swing: more swings).
+        for (flight, last) in [(false, 500), (true, 900)] as [(Bool, UInt64)] {
+            var rates: [Double] = []
+            var catches: [Double] = []
+            for skill in [BotSkill.easy, .expert] {
+                var reached = 0, fielded = 0, plays = 0
+                for seed in 1...last {
+                    guard var (sim, chance) = try? chanceTable(flight: flight, seeds: seed...seed,
+                                                               { B.chaseBandOpens($0) > 0.6 && !$0.dive })
+                    else { continue }
+                    let r = try botField(&sim, chance: chance, skill: skill, seed: seed)
+                    plays += 1
+                    if r.reached { reached += 1 }
+                    if r.fielded { fielded += 1 }
+                }
+                XCTAssertGreaterThan(plays, 60)
+                rates.append(Double(reached) / Double(plays))
+                catches.append(Double(fielded) / Double(plays))
+                print("Spoon Ball bot \(skill.level): ran there \(reached)/\(plays), fielded \(fielded)/\(plays)")
             }
-            XCTAssertGreaterThan(plays, 60)
-            rates.append(Double(reached) / Double(plays))
-            catches.append(Double(fielded) / Double(plays))
-            print("Spoon Ball bot \(skill.level): ran there \(reached)/\(plays), fielded \(fielded)/\(plays)")
+            XCTAssertGreaterThan(rates[1], rates[0] + 0.1, "an expert gets there itself more often")
+            XCTAssertGreaterThan(catches[1], catches[0])
+            XCTAssertGreaterThan(rates[0], 0.4, "a weak bot still runs to plenty of balls")
         }
-        XCTAssertGreaterThan(rates[1], rates[0] + 0.1, "an expert gets there itself more often")
-        XCTAssertGreaterThan(catches[1], catches[0])
-        XCTAssertGreaterThan(rates[0], 0.4, "a weak bot still runs to plenty of balls")
     }
 
     /// Steering gives a weak computer fielder no extra catches (it leaves dives to the fielder and aims loosely),
@@ -1213,93 +1225,96 @@ final class BaseballChaseTests: XCTestCase {
     /// late mark's correction has blended out, the other phone's fielder is within a unit of where the host has
     /// it, and it never jumps; the steering phone's own fielder answers at once and stays within a unit too.
     func testRemoteFieldersAreWithinAUnitAfterTheBlend() throws {
-        let lag = try XCTUnwrap(SimulatedLag.faceTime.settings)
-        var worstSettled = 0.0, worstOwn = 0.0, worstStep = 0.0, frames = 0
-        for seed in 1...40 as ClosedRange<UInt64> {
-            guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 1.0 })
-            else { continue }
-            let by = try XCTUnwrap(chance.by), batter = try XCTUnwrap(sim.state.batter)
-            var rng = GameRNG(seed: seed &+ 99)
-            func delay() -> Double { lag.latency + Double.random(in: 0...lag.jitter, using: &rng) }
-            let runner = BaseballClient(me: by), watcher = BaseballClient(me: batter)
-            runner.steeringEnabled = true
-            // Messages in flight, in order per direction: (arrival, view or action).
-            var toRunner: [(Double, B.PublicView)] = [], toWatcher: [(Double, B.PublicView)] = []
-            var toHost: [(Double, B.Action)] = []
-            var host = 0.0
-            var lastView = sim.publicView()
-            func post(_ view: B.PublicView) {
-                toRunner.append((max(toRunner.last?.0 ?? 0, host + delay()), view))
-                toWatcher.append((max(toWatcher.last?.0 ?? 0, host + delay()), view))
-            }
-            post(lastView)
-            var changedAt = -1.0
-            var lastDrawn: Vec2?
-            var owns: [(Double, Vec2)] = [], settled: [(Double, Vec2)] = []
-            let frame = 1.0 / 60
-            var t = 0.0
-            // The thumb: down a little after the ball is struck, 9 units off the spot, sliding onto it.
-            let start = chance.point + Vec2(9, -4)
-            while sim.state.chance != nil, sim.state.throwChoice == nil, t < chance.time + 1.5 {
-                t += frame
-                while host + B.dt <= t {
-                    host += B.dt
-                    try sim.tick(B.dt)
+        // The rules table's plays, then real flight's (fewer long chances a swing: more swings).
+        for (flight, last) in [(false, 40), (true, 300)] as [(Bool, UInt64)] {
+            let lag = try XCTUnwrap(SimulatedLag.faceTime.settings)
+            var worstSettled = 0.0, worstOwn = 0.0, worstStep = 0.0, frames = 0
+            for seed in 1...last {
+                guard var (sim, chance) = try? chanceTable(flight: flight, seeds: seed...seed, { B.chaseBandOpens($0) > 1.0 })
+                else { continue }
+                let by = try XCTUnwrap(chance.by), batter = try XCTUnwrap(sim.state.batter)
+                var rng = GameRNG(seed: seed &+ 99)
+                func delay() -> Double { lag.latency + Double.random(in: 0...lag.jitter, using: &rng) }
+                let runner = BaseballClient(me: by), watcher = BaseballClient(me: batter)
+                runner.steeringEnabled = true
+                // Messages in flight, in order per direction: (arrival, view or action).
+                var toRunner: [(Double, B.PublicView)] = [], toWatcher: [(Double, B.PublicView)] = []
+                var toHost: [(Double, B.Action)] = []
+                var host = 0.0
+                var lastView = sim.publicView()
+                func post(_ view: B.PublicView) {
+                    toRunner.append((max(toRunner.last?.0 ?? 0, host + delay()), view))
+                    toWatcher.append((max(toWatcher.last?.0 ?? 0, host + delay()), view))
                 }
-                while let first = toHost.first, first.0 <= t {
-                    toHost.removeFirst()
-                    try sim.send(first.1, as: by)
-                }
-                let view = sim.publicView()
-                if view != lastView {
-                    lastView = view
-                    post(view)
-                }
-                while let first = toRunner.first, first.0 <= t { toRunner.removeFirst(); runner.receive(first.1, at: t) }
-                while let first = toWatcher.first, first.0 <= t {
-                    toWatcher.removeFirst()
-                    if first.1.route != watcher.view?.route { changedAt = t }
-                    watcher.receive(first.1, at: t)
-                }
-                // The runner's thumb.
-                if runner.view?.chance != nil {
-                    let clock = runner.playTime(at: t)
-                    let u = min(1, max(0, (clock - 0.25) / max(0.3, B.chaseBandOpens(chance) - 0.6)))
-                    let thumb = Vec2.lerp(start, chance.point, u)
-                    let action = clock < 0.25 ? nil
-                        : runner.chaseHeld ? runner.chaseMove(to: thumb, now: t) : runner.chaseDown(at: thumb, now: t)
-                    if let action { toHost.append((max(toHost.last?.0 ?? 0, t + delay()), action)) }
-                    if clock >= chance.time, let lift = runner.chaseUp(now: t) {
-                        toHost.append((max(toHost.last?.0 ?? 0, t + delay()), lift))
+                post(lastView)
+                var changedAt = -1.0
+                var lastDrawn: Vec2?
+                var owns: [(Double, Vec2)] = [], settled: [(Double, Vec2)] = []
+                let frame = 1.0 / 60
+                var t = 0.0
+                // The thumb: down a little after the ball is struck, 9 units off the spot, sliding onto it.
+                let start = chance.point + Vec2(9, -4)
+                while sim.state.chance != nil, sim.state.throwChoice == nil, t < chance.time + 1.5 {
+                    t += frame
+                    while host + B.dt <= t {
+                        host += B.dt
+                        try sim.tick(B.dt)
+                    }
+                    while let first = toHost.first, first.0 <= t {
+                        toHost.removeFirst()
+                        try sim.send(first.1, as: by)
+                    }
+                    let view = sim.publicView()
+                    if view != lastView {
+                        lastView = view
+                        post(view)
+                    }
+                    while let first = toRunner.first, first.0 <= t { toRunner.removeFirst(); runner.receive(first.1, at: t) }
+                    while let first = toWatcher.first, first.0 <= t {
+                        toWatcher.removeFirst()
+                        if first.1.route != watcher.view?.route { changedAt = t }
+                        watcher.receive(first.1, at: t)
+                    }
+                    // The runner's thumb.
+                    if runner.view?.chance != nil {
+                        let clock = runner.playTime(at: t)
+                        let u = min(1, max(0, (clock - 0.25) / max(0.3, B.chaseBandOpens(chance) - 0.6)))
+                        let thumb = Vec2.lerp(start, chance.point, u)
+                        let action = clock < 0.25 ? nil
+                            : runner.chaseHeld ? runner.chaseMove(to: thumb, now: t) : runner.chaseDown(at: thumb, now: t)
+                        if let action { toHost.append((max(toHost.last?.0 ?? 0, t + delay()), action)) }
+                        if clock >= chance.time, let lift = runner.chaseUp(now: t) {
+                            toHost.append((max(toHost.last?.0 ?? 0, t + delay()), lift))
+                        }
+                    }
+                    // Both phones draw the fielder (checked against the host's final route below, at each phone's clock).
+                    guard watcher.view?.chance != nil, runner.view?.chance != nil else { continue }
+                    let drawn = watcher.fielderSpot(chance.fielder, hit: nil, chance: watcher.view?.chance, choice: nil,
+                                                    held: 0, now: t)
+                    let own = runner.fielderSpot(chance.fielder, hit: nil, chance: runner.view?.chance, choice: nil,
+                                                 held: 0, now: t)
+                    if let lastDrawn { worstStep = max(worstStep, (drawn - lastDrawn).length) }
+                    lastDrawn = drawn
+                    owns.append((runner.playTime(at: t), own))
+                    if changedAt >= 0, t - changedAt >= 2 * BaseballClient.remoteCorrectionTime {
+                        settled.append((watcher.playTime(at: t), drawn))
                     }
                 }
-                // Both phones draw the fielder (checked against the host's final route below, at each phone's clock).
-                guard watcher.view?.chance != nil, runner.view?.chance != nil else { continue }
-                let drawn = watcher.fielderSpot(chance.fielder, hit: nil, chance: watcher.view?.chance, choice: nil,
-                                                held: 0, now: t)
-                let own = runner.fielderSpot(chance.fielder, hit: nil, chance: runner.view?.chance, choice: nil,
-                                             held: 0, now: t)
-                if let lastDrawn { worstStep = max(worstStep, (drawn - lastDrawn).length) }
-                lastDrawn = drawn
-                owns.append((runner.playTime(at: t), own))
-                if changedAt >= 0, t - changedAt >= 2 * BaseballClient.remoteCorrectionTime {
-                    settled.append((watcher.playTime(at: t), drawn))
+                let route = sim.state.hit?.route ?? sim.state.route
+                XCTAssertFalse(route.isEmpty, "seed \(seed): the host got the run")
+                func truth(_ clock: Double) -> Vec2 {
+                    B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: clock)
                 }
+                for (clock, p) in owns { worstOwn = max(worstOwn, (p - truth(clock)).length) }
+                for (clock, p) in settled { worstSettled = max(worstSettled, (p - truth(clock)).length) }
+                frames += settled.count
             }
-            let route = sim.state.hit?.route ?? sim.state.route
-            XCTAssertFalse(route.isEmpty, "seed \(seed): the host got the run")
-            func truth(_ clock: Double) -> Vec2 {
-                B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: clock)
-            }
-            for (clock, p) in owns { worstOwn = max(worstOwn, (p - truth(clock)).length) }
-            for (clock, p) in settled { worstSettled = max(worstSettled, (p - truth(clock)).length) }
-            frames += settled.count
+            print("Spoon Ball chase lag: settled \(worstSettled), own \(worstOwn), step \(worstStep) over \(frames) frames")
+            XCTAssertGreaterThan(frames, 100)
+            XCTAssertLessThan(worstSettled, 1, "the other phone's fielder is where the host has it once blended")
+            XCTAssertLessThan(worstOwn, 1, "my own fielder is where the host will have it")
+            XCTAssertLessThan(worstStep, 0.6, "no jumps: a fielder runs at most about 30 units a second")
         }
-        print("Spoon Ball chase lag: settled \(worstSettled), own \(worstOwn), step \(worstStep) over \(frames) frames")
-        XCTAssertGreaterThan(frames, 100)
-        XCTAssertLessThan(worstSettled, 1, "the other phone's fielder is where the host has it once blended")
-        XCTAssertLessThan(worstOwn, 1, "my own fielder is where the host will have it")
-        XCTAssertLessThan(worstStep, 0.6, "no jumps: a fielder runs at most about 30 units a second")
     }
 
     // MARK: Whole games

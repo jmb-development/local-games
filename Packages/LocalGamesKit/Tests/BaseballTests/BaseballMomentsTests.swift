@@ -168,19 +168,22 @@ final class BaseballMomentsTests: XCTestCase {
         Double(((n &+ salt) &* 2_654_435_761) & 0xFFFF) / 65_536
     }
 
-    /// Plays a whole game with computer players and feeds every public view to `phones`.
+    /// Plays a whole game with computer players and feeds every public view to `phones`. `flight`: real flight
+    /// on or off (`Baseball.realFlight` as the build has it unless a test pins it).
     @MainActor
-    func play(skills: [BotSkill], seed: UInt64, phones: (BotArena<B>) -> [Phone]) throws -> (BotArena<B>, [Phone]) {
-        let (arena, all, _) = try playCounting(skills: skills, seed: seed, phones: phones)
+    func play(skills: [BotSkill], seed: UInt64, flight: Bool = B.realFlight,
+              phones: (BotArena<B>) -> [Phone]) throws -> (BotArena<B>, [Phone]) {
+        let (arena, all, _) = try playCounting(skills: skills, seed: seed, flight: flight, phones: phones)
         return (arena, all)
     }
 
     /// `play`, also returning the runs the host added on each play with a hit (by pitch number): its score after
     /// the play less its score at the last step outside a play.
     @MainActor
-    func playCounting(skills: [BotSkill], seed: UInt64, phones: (BotArena<B>) -> [Phone]) throws
+    func playCounting(skills: [BotSkill], seed: UInt64, flight: Bool = B.realFlight,
+                      phones: (BotArena<B>) -> [Phone]) throws
         -> (BotArena<B>, [Phone], [Int: (hit: B.HitRecord, counted: Int)]) {
-        let arena = BotArena<B>(skills: skills, seed: seed)
+        let arena = BotArena<B>(skills: skills, seed: seed) { $0.realFlightOn = flight }
         let all = phones(arena)
         var last = arena.publicView()
         var before = arena.state.runs
@@ -208,7 +211,9 @@ final class BaseballMomentsTests: XCTestCase {
     /// Over whole games: on every phone each now-batting, home run and inning card appears exactly once, at the
     /// moment its view arrived there (the home run's from its play's clock), never while input is live, and never
     /// longer than its time; phones on a laggy call see the same cards a lag later; a phone that loses views
-    /// skips cards rather than doubling or sticking them; and the trot ends at home on every phone.
+    /// skips cards rather than doubling or sticking them; and the trot ends at home on every phone. Pinned to the
+    /// rules table's plays (real flight off), the games it was written for; `testEachMomentShowsOnceWithRealFlight`
+    /// plays the same with real flight.
     @MainActor
     func testEachMomentShowsOnceAtTheRightTimeOnEveryPhone() async throws {
         var homers = 0, innings = 0, atBats = 0, trots = 0
@@ -216,7 +221,7 @@ final class BaseballMomentsTests: XCTestCase {
         for (skills, seed) in [([BotSkill.expert, .expert], UInt64(3)), ([.expert, .hard, .expert, .medium], 8),
                                ([.hard, .expert, .easy], 21), ([.expert, .expert, .expert, .expert], 12),
                                ([.expert, .expert], 30)] {
-            let (arena, phones) = try play(skills: skills, seed: seed) { arena in
+            let (arena, phones) = try play(skills: skills, seed: seed, flight: false) { arena in
                 [Phone(name: "on time", me: arena.ids[0], lag: { _ in 0 }),
                  Phone(name: "laggy", me: arena.ids[1], lag: { 0.15 + 0.25 * Self.spread($0, 7) }),
                  Phone(name: "lossy", me: arena.ids[0], lag: { 0.3 + 0.2 * Self.spread($0, 3) },
@@ -277,6 +282,95 @@ final class BaseballMomentsTests: XCTestCase {
         XCTAssertGreaterThan(innings, 6)
         XCTAssertGreaterThan(aiming[.pitcherCorner] ?? 0, 0, "now-batting cards seen on the pitcher's own phone")
         XCTAssertGreaterThan(aiming[.band] ?? 0, 0, "and on the batting shot")
+    }
+
+    /// `testEachMomentShowsOnceAtTheRightTimeOnEveryPhone` with real flight: the same checks on every phone,
+    /// except that the lossy phone's now-batting cards are held to the rule the cards follow rather than to a
+    /// count. A half's first batter gets no now-batting card because the inning card just named them
+    /// (`SpoonBallMoments`); a phone that lost the inning card's view never saw that, so it introduces the batter
+    /// instead. So every now-batting card the lossy phone shows is one the on-time phone showed too, or the first
+    /// at-bat of a half whose inning card it lost, and no more than that.
+    @MainActor
+    func testEachMomentShowsOnceWithRealFlight() async throws {
+        var homers = 0, innings = 0, atBats = 0, trots = 0, introducedAgain = 0
+        for (skills, seed) in [([BotSkill.expert, .expert], UInt64(3)), ([.expert, .hard, .expert, .medium], 8),
+                               ([.hard, .expert, .easy], 21), ([.expert, .expert, .expert, .expert], 12),
+                               ([.expert, .expert], 30)] {
+            let (arena, phones) = try play(skills: skills, seed: seed, flight: true) { arena in
+                [Phone(name: "on time", me: arena.ids[0], lag: { _ in 0 }),
+                 Phone(name: "laggy", me: arena.ids[1], lag: { 0.15 + 0.25 * Self.spread($0, 7) }),
+                 Phone(name: "lossy", me: arena.ids[0], lag: { 0.3 + 0.2 * Self.spread($0, 3) },
+                       drops: { Self.spread($0, 11) < 0.12 })]
+            }
+            let state = arena.state
+            XCTAssertTrue(state.realFlightOn)
+            // Every at-bat but each half's first after a switch of sides, whose batter the inning card names.
+            let switches = 2 * (state.inning - 1) + state.half
+            let expected: [M.Kind: Int] = [
+                .nowBatting: state.battingOrder.reduce(0, +) - switches,
+                .homeRun: state.stats.values.reduce(0) { $0 + $1.homeRuns },
+                .inningChange: switches,
+            ]
+            homers += expected[.homeRun]!
+            innings += expected[.inningChange]!
+            atBats += expected[.nowBatting]!
+            for phone in phones {
+                XCTAssertEqual(phone.problems, [], "\(skills) seed \(seed)")
+                for (id, record) in phone.seen {
+                    XCTAssertEqual(record.runs, 1, "\(phone.name): \(id) came up \(record.runs) times")
+                    XCTAssertLessThanOrEqual(record.last - record.first, record.moment.duration, "\(phone.name): \(id)")
+                    let start = try XCTUnwrap(phone.starts[id], "\(phone.name): \(id) with no view starting it")
+                    if record.moment.card.kind == .homeRun {
+                        let play = try XCTUnwrap(phone.homerPlays[id])
+                        let lands = play.playStart + play.hit.hang + M.homeRunDelay
+                        XCTAssertEqual(record.moment.start, min(lands, record.moment.end - M.homeRunShortest),
+                                       accuracy: 1e-9)
+                        XCTAssertGreaterThanOrEqual(record.moment.start, start, "\(phone.name): after the play arrived")
+                    } else {
+                        XCTAssertEqual(record.moment.start, start, accuracy: 1e-9, "\(phone.name): \(id)")
+                    }
+                    XCTAssertLessThan(record.first - record.moment.start, 0.05, "\(phone.name): \(id)")
+                }
+                let counts = Dictionary(grouping: phone.seen.values, by: { $0.moment.card.kind }).mapValues(\.count)
+                for kind in M.Kind.allCases where phone.name != "lossy" {
+                    XCTAssertEqual(counts[kind] ?? 0, expected[kind]!, "\(kind) on the \(phone.name) phone, seed \(seed)")
+                }
+            }
+            // The lossy phone: never a card the game didn't have, and a half's first batter only for a lost inning
+            // card.
+            let (onTime, laggy, lossy) = (phones[0], phones[1], phones[2])
+            func ids(_ phone: Phone, _ kind: M.Kind) -> Set<String> {
+                Set(phone.seen.filter { $0.value.moment.card.kind == kind }.keys)
+            }
+            XCTAssertTrue(ids(lossy, .homeRun).isSubset(of: ids(onTime, .homeRun)), "seed \(seed)")
+            XCTAssertTrue(ids(lossy, .inningChange).isSubset(of: ids(onTime, .inningChange)), "seed \(seed)")
+            let lostInnings = ids(onTime, .inningChange).subtracting(ids(lossy, .inningChange))
+            for id in ids(lossy, .nowBatting).subtracting(ids(onTime, .nowBatting)) {
+                // "bat-<inning>-<half>-<outs>-<runs 0>-<runs 1>-<bases>-<batter>": the half's first at-bat.
+                let parts = id.split(separator: "-")
+                XCTAssertTrue(parts.count >= 8 && parts[3] == "0" && parts[6] == "0", "\(id): not a half's first at-bat")
+                XCTAssertTrue(parts.count >= 3 && lostInnings.contains("inning-\(parts[1])-\(parts[2])"),
+                              "\(id) introduced on the lossy phone though its inning card showed there, seed \(seed)")
+                introducedAgain += 1
+            }
+            for kind in [M.Kind.homeRun, .inningChange] {
+                XCTAssertLessThanOrEqual(ids(lossy, kind).count, expected[kind]!, "\(kind) on the lossy phone")
+            }
+            XCTAssertLessThanOrEqual(ids(lossy, .nowBatting).count, expected[.nowBatting]! + lostInnings.count,
+                                     "now batting on the lossy phone")
+            for (id, record) in onTime.seen {
+                let other = try XCTUnwrap(laggy.seen[id], id)
+                XCTAssertEqual(other.moment.start - record.moment.start, 0.275, accuracy: 0.126, id)
+                XCTAssertEqual(other.moment.card, record.moment.card, id)
+            }
+            trots += phones[0].trotsFinished
+            XCTAssertEqual(phones[0].trotsFinished, expected[.homeRun]!)
+            XCTAssertEqual(phones[1].trotsFinished, expected[.homeRun]!)
+        }
+        print("Spoon Ball moments, real flight: \(atBats) now batting, \(homers) home runs, \(innings) inning cards, "
+              + "\(trots) trots, \(introducedAgain) first batters introduced after a lost inning card")
+        XCTAssertGreaterThan(homers, 0, "the games include home runs")
+        XCTAssertGreaterThan(innings, 6)
     }
 
     // MARK: One card at a time

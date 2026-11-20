@@ -39,8 +39,9 @@ public final class BaseballClient {
     public private(set) var mySwingAt: Double?
     public private(set) var myContact: Baseball.Contact?
     /// My contact's preview (`myPreview`) fielded as the host would field it, without the host's spread or its
-    /// coin flips (`Baseball.fieldBall`, `Baseball.fieldingChance`): what the camera follows on my own phone
-    /// before the host's play arrives. Worked out once, at the swing (nil: a miss or a foul).
+    /// coin flips (`Baseball.fieldBall`, `Baseball.fieldingChance`; with real flight, `Baseball.flightPlay`): what
+    /// the camera follows on my own phone before the host's play arrives. Worked out once, at the swing (nil: a
+    /// miss or a foul).
     public private(set) var myGuess: Guess?
 
     /// A guess at the play my contact makes: a fielding chance (the play waits on a tap) or, with none, the
@@ -392,9 +393,13 @@ public final class BaseballClient {
         mySwingAt = now
         myContact = Baseball.contact(pitch: pitch, swing: swing, difficulty: level)
         myGuess = nil
-        if let contact = myContact, let view {
-            let preview = Baseball.ballPreview(contact, pitch: pitch, difficulty: level)
-            if !preview.isFoul {
+        if myContact != nil, let view, let preview = myPreview {
+            if !preview.isFoul, preview.real {
+                // Real flight: the play `flightPlay` makes of the preview (no spread, so no coin flips either).
+                var rng = GameRNG(seed: 1)
+                let play = Baseball.flightPlay(preview, bases: view.bases, outs: view.outs, difficulty: level, rng: &rng)
+                myGuess = Guess(chance: play.contest?.chance, hit: play.contest == nil ? play.auto : nil)
+            } else if !preview.isFoul {
                 var rng = GameRNG(seed: 1)
                 let auto = Baseball.fieldBall(preview, bases: view.bases, outs: view.outs, rng: &rng)
                 if let contest = Baseball.fieldingChance(preview, auto: auto, bases: view.bases, outs: view.outs,
@@ -416,9 +421,11 @@ public final class BaseballClient {
     }
 
     /// Where my contact is sending the ball (before the host's small spread), for the instant flight off the spoon.
+    /// With real flight (`realFlightEnabled`) it is the flight the host will fly, before its spread.
     public var myPreview: Baseball.BattedBall? {
         guard let contact = myContact, let pitch = view?.pitch else { return nil }
-        return Baseball.ballPreview(contact, pitch: pitch, difficulty: level)
+        return realFlightEnabled ? Baseball.flightPreview(contact, pitch: pitch, difficulty: level)
+            : Baseball.ballPreview(contact, pitch: pitch, difficulty: level)
     }
 
     /// The match's level (`SpoonBallDifficulty`), from the latest view: the same numbers the host judges by.
@@ -430,6 +437,10 @@ public final class BaseballClient {
         guard let contact = myContact, let pitch = view?.pitch, pitch.number == mySwing?.pitch else { return nil }
         return Baseball.contactReadout(contact, pitch: pitch, difficulty: level)
     }
+
+    /// Whether this phone's own hit leaves the spoon on real flight before the host's play arrives (this build's
+    /// `Baseball.realFlight`; the host's play, when it comes, says how it was decided and is drawn that way).
+    public var realFlightEnabled = Baseball.realFlight
 
     /// Once the pitch has gone by on this screen without a swing, tell the host (it would also time out).
     public func takeIfPassed(at now: Double) -> Baseball.Action? {
