@@ -111,7 +111,10 @@ final class BaseballChaseTests: XCTestCase {
     func testRunningToTheShadowGetsThere() {
         var steered = 0
         for chance in chances() where B.chaseBandOpens(chance) > 0.6 {
-            let route = [B.ChaseMark(pitch: 1, seq: 1, time: 0.2, target: chance.point)]
+            // A thumb held on the shadow from 0.2 s, sent 8 times a second until the band opens.
+            let route = stride(from: 0.2, to: B.chaseBandOpens(chance), by: 1 / B.chaseSendRate).enumerated().map {
+                B.ChaseMark(pitch: 1, seq: $0.offset + 1, time: $0.element, target: chance.point)
+            }
             let trace = B.chaseTrace(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
             XCTAssertTrue(B.chaseReaches(route: route, chance: chance), "\(chance)")
             XCTAssertEqual((trace.position - chance.point).length, 0, accuracy: 1e-6)
@@ -216,8 +219,13 @@ final class BaseballChaseTests: XCTestCase {
         var (sim, chance) = try chanceTable(seeds: 1...4000) { $0.dive && B.chaseBandOpens($0) > 0.7 }
         let by = try XCTUnwrap(chance.by)
         XCTAssertEqual(chance.window, B.diveWindow, accuracy: 1e-9)
-        try tick(&sim, to: 0.15)
-        try sim.send(mark(sim, 1, 0.1, chance.point), as: by)
+        // A thumb held on the spot from 0.1 s until the band opens, 8 marks a second.
+        var seq = 0
+        for time in stride(from: 0.1, to: B.chaseBandOpens(chance) - 0.01, by: 1 / B.chaseSendRate) {
+            try tick(&sim, to: time + 0.05)
+            seq += 1
+            try sim.send(mark(sim, seq, time, chance.point), as: by)
+        }
         XCTAssertTrue(B.hustledDive(route: sim.state.route, chance: chance))
         XCTAssertEqual(B.catchWindow(chance, route: sim.state.route), B.flyWindow, accuracy: 1e-9)
         // Late for a dive, in time for a fly ball: the host waits for it and it is a catch.
@@ -386,8 +394,8 @@ final class BaseballChaseTests: XCTestCase {
 
     func testABaseTakesOnlyAFreshTouchAfterItOpens() throws {
         var found: (Table, B.FieldChance)?
-        for seeds in [1...600, 601...3000] as [ClosedRange<UInt64>] {
-            if let f = try? chanceTable(players: 2, seeds: seeds, { $0.hang == 0 && B.chaseBandOpens($0) > 0.4 }) {
+        for seed in 1...3000 as ClosedRange<UInt64> {
+            if let f = try? chanceTable(players: 2, seeds: seed...seed, { $0.hang == 0 && B.chaseBandOpens($0) > 0.2 }) {
                 var probe = f.0
                 try tick(&probe, to: f.1.time)
                 try probe.send(.field(B.CatchAttempt(pitch: probe.state.pitchNumber, time: f.1.time)), as: f.1.by!)
@@ -479,9 +487,14 @@ final class BaseballChaseTests: XCTestCase {
         }
         let route = sim.state.hit?.route ?? sim.state.route
         let fielded = sim.state.hit?.fielded ?? (sim.state.throwChoice != nil)
-        return (B.chaseReaches(route: route, chance: chance), fielded)
+        let trace = B.chaseTrace(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
+        // Ran there itself: steering as the band opened and close enough to be drawn onto the spot.
+        let ran = trace.bandSteering == true && (trace.bandGap ?? .infinity) <= B.chasePull
+        return (ran && B.chaseReaches(route: route, chance: chance), fielded)
     }
 
+    /// The bot running the fielder steers it to the ball, and a stronger one gets there itself more often (a
+    /// weaker one reacts later, aims further off and sometimes just lets the fielder run) and catches more.
     func testBotsReachTheBallMoreOftenWithSkill() throws {
         var rates: [Double] = []
         var catches: [Double] = []
@@ -498,11 +511,11 @@ final class BaseballChaseTests: XCTestCase {
             XCTAssertGreaterThan(plays, 60)
             rates.append(Double(reached) / Double(plays))
             catches.append(Double(fielded) / Double(plays))
-            print("Spoon Ball bot \(skill.level): reached \(reached)/\(plays), fielded \(fielded)/\(plays)")
+            print("Spoon Ball bot \(skill.level): ran there \(reached)/\(plays), fielded \(fielded)/\(plays)")
         }
-        XCTAssertGreaterThan(rates[1], rates[0], "an expert gets there more often")
+        XCTAssertGreaterThan(rates[1], rates[0] + 0.1, "an expert gets there itself more often")
         XCTAssertGreaterThan(catches[1], catches[0])
-        XCTAssertGreaterThan(rates[0], 0.6, "a weak bot still gets to most balls")
+        XCTAssertGreaterThan(rates[0], 0.4, "a weak bot still runs to plenty of balls")
     }
 
     // MARK: Lag
@@ -534,6 +547,7 @@ final class BaseballChaseTests: XCTestCase {
             post(lastView)
             var changedAt = -1.0
             var lastDrawn: Vec2?
+            var owns: [(Double, Vec2)] = [], settled: [(Double, Vec2)] = []
             let frame = 1.0 / 60
             var t = 0.0
             // The thumb: down a little after the ball is struck, 9 units off the spot, sliding onto it.
@@ -571,24 +585,27 @@ final class BaseballChaseTests: XCTestCase {
                         toHost.append((max(toHost.last?.0 ?? 0, t + delay()), lift))
                     }
                 }
-                // Both phones draw the fielder; the host's final route is the truth at each phone's clock.
+                // Both phones draw the fielder (checked against the host's final route below, at each phone's clock).
                 guard watcher.view?.chance != nil, runner.view?.chance != nil else { continue }
-                let truth = { (clock: Double) in
-                    B.steeredPosition(route: sim.state.route, fielder: chance.fielder, chance: chance, at: clock)
-                }
                 let drawn = watcher.fielderSpot(chance.fielder, hit: nil, chance: watcher.view?.chance, choice: nil,
                                                 held: 0, now: t)
                 let own = runner.fielderSpot(chance.fielder, hit: nil, chance: runner.view?.chance, choice: nil,
                                              held: 0, now: t)
                 if let lastDrawn { worstStep = max(worstStep, (drawn - lastDrawn).length) }
                 lastDrawn = drawn
-                worstOwn = max(worstOwn, (own - truth(runner.playTime(at: t))).length)
+                owns.append((runner.playTime(at: t), own))
                 if changedAt >= 0, t - changedAt >= 2 * BaseballClient.remoteCorrectionTime {
-                    worstSettled = max(worstSettled, (drawn - truth(watcher.playTime(at: t))).length)
-                    frames += 1
+                    settled.append((watcher.playTime(at: t), drawn))
                 }
             }
-            XCTAssertFalse(sim.state.route.isEmpty, "seed \(seed): the host got the run")
+            let route = sim.state.hit?.route ?? sim.state.route
+            XCTAssertFalse(route.isEmpty, "seed \(seed): the host got the run")
+            func truth(_ clock: Double) -> Vec2 {
+                B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: clock)
+            }
+            for (clock, p) in owns { worstOwn = max(worstOwn, (p - truth(clock)).length) }
+            for (clock, p) in settled { worstSettled = max(worstSettled, (p - truth(clock)).length) }
+            frames += settled.count
         }
         print("Spoon Ball chase lag: settled \(worstSettled), own \(worstOwn), step \(worstStep) over \(frames) frames")
         XCTAssertGreaterThan(frames, 100)
