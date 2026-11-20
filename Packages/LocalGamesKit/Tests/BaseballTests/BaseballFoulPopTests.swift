@@ -200,4 +200,83 @@ final class BaseballFoulPopTests: XCTestCase {
         XCTAssertGreaterThan(reached, 20)
         XCTAssertGreaterThan(dropped, 20)
     }
+
+    // MARK: Drawn
+
+    /// The ball a phone draws during a foul pop-up's play, as the 3D scene picks it (`ballMode`): the open chance
+    /// on the play clock (`openChanceBall`), then the missed foul on the drawn play's clock (`missedFoulBall` at
+    /// `motionTime`). nil outside it.
+    static func drawnFoulBall(_ phone: BaseballClient, at now: Double) -> (position: Vec2, height: Double)? {
+        guard let view = phone.view, view.phase == .play, view.hit == nil else { return nil }
+        if let chance = view.chance {
+            return B.openChanceBall(chance, choice: view.throwChoice, at: phone.playTime(at: now))
+        }
+        if let foul = view.foul { return B.missedFoulBall(foul, at: phone.motionTime(at: now)) }
+        return nil
+    }
+
+    /// One phone watching a foul pop-up's play that nobody taps, every host view reaching it `lag` after the host
+    /// sent it (the play begins at the swing): the ball it draws and the shot it frames, frame by frame at 60 a
+    /// second, and the frame the miss arrived (its index).
+    typealias Frame = (now: Double, ball: (position: Vec2, height: Double), shot: SpoonBallFraming.ShotKind)
+    static func watchAMissedFoulPop(lag: Double) throws -> (chance: B.FieldChance, frames: [Frame], arrival: Int?) {
+        let found = try XCTUnwrap(foulInTheAir { reachable($0) }, "a reachable foul pop-up")
+        var state = found.state
+        let chance = try XCTUnwrap(state.chance)
+        let phone = BaseballClient(me: try XCTUnwrap(state.pitcher))
+        var queue: [(at: Double, view: B.PublicView)] = [(lag, B.publicView(state))]
+        var hostTime = 0.0, now = 0.0
+        var frames: [Frame] = []
+        var arrival: Int?
+        while now < 10 {
+            while hostTime < now + 1, state.phase == .play {
+                _ = try B.reduce(&state, .tick(elapsed: B.dt))
+                hostTime += B.dt
+                queue.append((hostTime + lag, B.publicView(state)))
+            }
+            let open = phone.view?.chance != nil
+            while let first = queue.first, first.at <= now + 1e-9 {
+                phone.receive(first.view, at: now)
+                queue.removeFirst()
+            }
+            if let ball = drawnFoulBall(phone, at: now) {
+                if open, phone.view?.foul != nil { arrival = frames.count }
+                frames.append((now, ball, SpoonBallFraming.shotKind(for: phone, at: now)))
+            } else if !frames.isEmpty {
+                break
+            }
+            now += 1.0 / 60
+        }
+        return (chance, frames, arrival)
+    }
+
+    /// Nobody taps (the usual case with young fielders): the miss reaches a phone well after the ball got to the
+    /// glove spot (the window, the grace and the link). The drawn ball stays where it was held at the glove when
+    /// the miss arrives, then goes on along its flight from there, catching the play up smoothly, as a fair ball
+    /// dropped does, never leaping along the flight to where it is by then. The play's clock carries on through
+    /// the call going from in play to foul.
+    func testAMissedFoulPopCarriesOnFromTheGlove() throws {
+        for lag in [0.05, 0.45] {
+            let watched = try Self.watchAMissedFoulPop(lag: lag)
+            let chance = watched.chance, frames = watched.frames
+            let k = try XCTUnwrap(watched.arrival, "lag \(lag): the miss arrived while the play was drawn")
+            XCTAssertGreaterThan(frames[k].now - lag, chance.time + chance.window, "lag \(lag): the miss came late")
+            let before = frames[k - 1].ball, at = frames[k].ball
+            XCTAssertEqual(before.position, chance.point, "lag \(lag): held at the glove")
+            XCTAssertEqual(at.position, chance.point, "lag \(lag): still at the glove when the miss arrives")
+            XCTAssertLessThanOrEqual(abs(at.height - before.height), 0.2 + 1e-9, "lag \(lag): the juggle settles")
+            XCTAssertEqual(frames[k].shot, frames[k - 1].shot, "lag \(lag): the camera holds on the drop")
+            // Then on, never more than a stride a frame (the flight at its pace and a little more while it
+            // catches up), and well on its way down past the glove by the end.
+            for i in 1..<frames.count where i != k {
+                let step = (frames[i].ball.position - frames[i - 1].ball.position).length
+                XCTAssertLessThanOrEqual(step, 1.5, "lag \(lag) at \(frames[i].now)")
+                XCTAssertLessThanOrEqual(abs(frames[i].ball.height - frames[i - 1].ball.height), 1.5,
+                                         "lag \(lag) at \(frames[i].now)")
+            }
+            XCTAssertGreaterThan(frames.count - k, 10, "lag \(lag): drawn on after the miss")
+            XCTAssertGreaterThan((frames[frames.count - 1].ball.position - chance.point).length, 1,
+                                 "lag \(lag): on past the glove")
+        }
+    }
 }

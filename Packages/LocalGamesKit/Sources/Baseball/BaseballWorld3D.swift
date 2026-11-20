@@ -1158,7 +1158,8 @@ final class SpoonBallScene {
             if let chance {
                 return .chance(chance, choice: view.throwChoice, time: playTime, contact: contact, lead: before)
             }
-            if let foul = view.foul { return .missedFoul(foul, time: playTime, contact: contact, lead: before) }
+            // Carried on from the glove like a fair ball dropped (`motionTime`, `BaseballClient.settleAnchor`).
+            if let foul = view.foul { return .missedFoul(foul, time: motionTime, contact: contact, lead: before) }
             if view.call == .foul {
                 let early = (view.swing?.time ?? pitch.plateTime) < pitch.plateTime
                 return .foul(contact, side: early ? -1 : 1, time: playTime)
@@ -1240,13 +1241,13 @@ final class SpoonBallScene {
         case let .chance(chance, choice, time, contact, lead):
             let t = time - ago
             guard t >= 0 else { return nil }
+            // To the glove, then at the glove waiting for the call (a little juggle), or lifted into the hand for
+            // the throw (`Baseball.openChanceBall`).
+            let (p, h) = Baseball.openChanceBall(chance, choice: choice, at: t)
             if t <= chance.time {
-                let (p, h) = Baseball.ballToGlove(chance, at: t)
                 return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
             }
-            // At the glove, waiting for the call (a little juggle), or lifted into the hand for the throw.
-            return Self.inPlay(chance.point, Baseball.ballAfterGlove(chance, choice: choice, at: t), t: t,
-                               contact: contact)
+            return Self.inPlay(p, h, t: t, contact: contact)
         case let .missedFoul(chance, time, contact, lead):
             let t = time - ago
             guard t >= 0 else { return nil }
