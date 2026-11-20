@@ -767,8 +767,9 @@ extension Baseball {
             guard margin > 0 else { return nil }
             var grounder = record
             grounder.hang = 0
-            if onFirst && outs < 2 && margin > doublePlayMargin {
-                // A quick play with a runner on first and fewer than two outs turns two.
+            if onFirst && outs < 2 && turnMargin(fieldTime: reach.time, from: reach.point) > 0 {
+                // A quick play with a runner on first and fewer than two outs turns two: the relay through second
+                // beats the batter.
                 return finish(grounder, .doublePlay, fielder: reach.fielder, at: reach.point, time: reach.time,
                               runners: [0, 0, 3, outs == 0 ? 4 : 3])
             }
