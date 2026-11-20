@@ -1,0 +1,350 @@
+import XCTest
+import GameCore
+import RealtimeKit
+#if canImport(simd)
+import simd
+#endif
+@testable import Baseball
+
+/// Spoon Ball's toy people (`SpoonBallFigure`): six tall like the pieces they replace, the cap's brim pointing
+/// where they look, the mitt on the glove hand, both hands on the spoon through every swing, limbs that never
+/// stretch, a run that alternates its legs, and a catcher whose hand is in the big oven mitt wherever it goes.
+final class BaseballFigureTests: XCTestCase {
+    typealias B = Baseball
+    typealias F = SpoonBallFraming
+    typealias S = SpoonBallSwing
+    typealias Fig = SpoonBallFigure
+
+    /// A spread of drives: standing, running through a stride, crouching, leaning, twisting, looking round,
+    /// reaching with the mitt and throwing, both glove hands.
+    private var drives: [Fig.Drive] {
+        var all: [Fig.Drive] = [Fig.Drive()]
+        for side in [Fig.Side.left, .right] {
+            for k in 0..<12 {
+                var d = Fig.Drive()
+                d.gloveSide = side
+                d.run = 1
+                d.stride = Float(k) / 12 * 2 * .pi
+                all.append(d)
+                var r = Fig.Drive()
+                r.gloveSide = side
+                r.twist = Float(k - 6) * 0.15
+                r.look = Float(6 - k) * 0.12
+                r.lean = Float(k) * 0.05
+                r.crouch = Float(k) * 0.08
+                let a = Float(k) / 12 * 2 * .pi
+                r.glove = SIMD3(1.5 * cos(a), 1 + Float(k) * 0.4, 1.5 * sin(a))
+                r.hand = Fig.throwHand(Float(k) / 11, side: side.other)
+                all.append(r)
+            }
+        }
+        return all
+    }
+
+    /// Aims over the ring's whole range, and every moment of a swing.
+    private var aims: [Vec2] {
+        let limit = B.batLimit
+        var all: [Vec2] = []
+        for i in 0...10 {
+            for j in 0...10 { all.append(Vec2(-limit + 2 * limit * Double(i) / 10, -limit + 2 * limit * Double(j) / 10)) }
+        }
+        return all
+    }
+
+    private var moments: [(load: Float, progress: Double?)] {
+        var all: [(Float, Double?)] = [(0, nil), (0.3, nil), (0.6, nil), (1, nil)]
+        for k in 0...24 { all.append((0, S.atTap + (1.1 - S.atTap) * Double(k) / 24)) }
+        return all
+    }
+
+    // MARK: Size
+
+    /// The figure stands exactly the pieces' height (6) to the top of its cap, its soles on the table, and its
+    /// arms, shoes and mitt inside the reach the framing is worked out with.
+    func testTheFigureIsSixTall() {
+        let standing = Fig.standing
+        XCTAssertEqual(standing.capTop.y, SpoonBallPieces.pieceHeight, accuracy: 0.01)
+        XCTAssertEqual(Fig.height, 6)
+        for sole in [standing.soleLeft, standing.soleRight] {
+            XCTAssertEqual(sole.y, 0, accuracy: 0.02, "standing on the table")
+        }
+        for hand in [standing.handLeft, standing.handRight] {
+            XCTAssertLessThan(simd_length(SIMD2(hand.x, hand.z)) + Fig.handRadius, SpoonBallPieces.footRadius(.tomatoes))
+        }
+        let mitt = standing.mitt
+        XCTAssertLessThan(simd_length(SIMD2(mitt.x, mitt.z)) + Fig.mittHalf.z, SpoonBallPieces.footRadius(.tomatoes) + 0.1)
+        XCTAssertLessThan(Fig.shoe.x / 2 + Fig.shoeAhead, SpoonBallPieces.footRadius(.tomatoes))
+        // Nothing a figure does lifts it past its height or sinks a shoe into the table.
+        for drive in drives {
+            let p = Fig.pose(drive)
+            XCTAssertLessThanOrEqual(p.capTop.y, SpoonBallPieces.pieceHeight + 0.01)
+            XCTAssertGreaterThan(min(p.soleLeft.y, p.soleRight.y), -0.05)
+        }
+        // A toy: a big head (about a third of its height with the cap) on a short body.
+        XCTAssertGreaterThan(Fig.headTop + Fig.headRadius - Fig.headUp, Fig.height * 0.3)
+    }
+
+    // MARK: Facing
+
+    /// Which way a figure faces reads from its cap: the brim points exactly the way the face (and the eyes) look,
+    /// however the chest twists and leans and the head turns; standing, that is the figure's own +X, the way the
+    /// scene turns it to face.
+    func testTheBrimPointsWhereTheFigureFaces() {
+        let standing = Fig.standing
+        XCTAssertEqual(simd_distance(standing.facing, [1, 0, 0]), 0, accuracy: 1e-5)
+        for drive in drives {
+            let p = Fig.pose(drive)
+            let brim = p.brimTip - p.headCentre
+            let flatBrim = simd_normalize(SIMD2(brim.x, brim.z)), flatFace = simd_normalize(SIMD2(p.facing.x, p.facing.z))
+            XCTAssertGreaterThan(simd_dot(flatBrim, flatFace), 0.999, "the brim along the face")
+            XCTAssertGreaterThan(simd_length(SIMD2(brim.x, brim.z)), Fig.headRadius + 0.3, "sticking well out")
+            // The facing turns with the chest's twist plus the head's turn.
+            let yaw = atan2(-flatFace.y, flatFace.x)
+            var expected = drive.twist + drive.look
+            while expected > .pi { expected -= 2 * .pi }
+            while expected < -.pi { expected += 2 * .pi }
+            XCTAssertEqual(yaw, expected, accuracy: 0.02)
+            // The eyes are on the face side, under the brim.
+            for z in [-Fig.eye.z, Fig.eye.z] {
+                let eye = p.head.point([Fig.eye.x, Fig.headUp + Fig.eye.y, z])
+                XCTAssertGreaterThan(simd_dot(eye - p.headCentre, p.facing), 0.7)
+                XCTAssertLessThan(eye.y, p.brimTip.y + 0.25)
+            }
+        }
+    }
+
+    // MARK: The mitt
+
+    /// The oven mitt is on the glove hand: its middle just past the hand's middle along the forearm, on the glove
+    /// side when the arms hang, with its face turned the way the arm reaches; and a catch raises it to the ball.
+    func testTheMittSitsOnTheGloveHand() {
+        for drive in drives {
+            let p = Fig.pose(drive)
+            XCTAssertLessThan(simd_distance(p.mitt, p.gloveHand), 0.45, "on the hand")
+            let along = simd_normalize(p.gloveHand - p.gloveFore.position)
+            XCTAssertGreaterThan(simd_dot(p.mitt - p.gloveFore.position, along), Fig.foreArm, "past the wrist, over the hand")
+        }
+        for side in [Fig.Side.left, .right] {
+            var d = Fig.Drive()
+            d.gloveSide = side
+            let p = Fig.pose(d)
+            XCTAssertEqual(p.mitt.z.sign, side == .left ? .minus : .plus, "on the \(side) side")
+            XCTAssertLessThan(p.mitt.y, Fig.hipY, "hanging at the side")
+            // A ball arriving: the mitt goes up to meet it.
+            let ball = SIMD3<Float>(1.6, 4.6, side.sign * 0.4)
+            d.glove = Fig.gloveTarget(ball: ball, weight: 1, side: side)
+            let reaching = Fig.pose(d)
+            XCTAssertLessThan(simd_distance(reaching.gloveHand, ball), 0.05, "the hand at the ball")
+            XCTAssertGreaterThan(reaching.mitt.y, p.mitt.y + 2, "raised")
+            XCTAssertGreaterThan(simd_dot(reaching.mittFacing, [1, 0, 0]), 0.3, "its face forward")
+        }
+        XCTAssertEqual(Fig.reachWeight(distance: 20), 0)
+        XCTAssertEqual(Fig.reachWeight(distance: 1), 1)
+        XCTAssertLessThan(Fig.reachWeight(distance: 6), Fig.reachWeight(distance: 4))
+    }
+
+    // MARK: Rigid limbs
+
+    /// Arms and legs are solved, never stretched: every bone keeps its length in every pose, the batter's
+    /// included.
+    func testTheLimbsNeverStretch() {
+        var all = drives
+        for aim in [Vec2(-1.6, -1.6), Vec2(0, 0), Vec2(1.6, 1.6), Vec2(1.6, -1.6)] {
+            for (load, progress) in moments {
+                all.append(Fig.batting(S.pose(aim: aim, kind: .tomatoes, load: load, progress: progress)))
+            }
+        }
+        all.append(Fig.catcher(mitt: F.mittRest, spot: F.catcherSpot).drive)
+        for drive in all {
+            let p = Fig.pose(drive)
+            XCTAssertEqual(simd_distance(p.upperLeft.position, p.foreLeft.position), Fig.upperArm, accuracy: 1e-3)
+            XCTAssertEqual(simd_distance(p.upperRight.position, p.foreRight.position), Fig.upperArm, accuracy: 1e-3)
+            XCTAssertEqual(simd_distance(p.foreLeft.position, p.handLeft), Fig.foreArm, accuracy: 1e-3)
+            XCTAssertEqual(simd_distance(p.foreRight.position, p.handRight), Fig.foreArm, accuracy: 1e-3)
+            XCTAssertEqual(simd_distance(p.thighLeft.position, p.shinLeft.position), Fig.thigh, accuracy: 1e-3)
+            XCTAssertEqual(simd_distance(p.thighRight.position, p.shinRight.position), Fig.thigh, accuracy: 1e-3)
+            // Each bone's joint turns its -Y down the bone (the scene hangs the part there).
+            XCTAssertLessThan(simd_distance(p.upperLeft.point([0, -Fig.upperArm, 0]), p.foreLeft.position), 1e-3)
+            XCTAssertLessThan(simd_distance(p.foreRight.point([0, -Fig.foreArm, 0]), p.handRight), 1e-3)
+            XCTAssertLessThan(simd_distance(p.thighLeft.point([0, -Fig.thigh, 0]), p.shinLeft.position), 1e-3)
+            for q in [p.chest.rotation, p.head.rotation, p.upperLeft.rotation, p.shinRight.rotation] {
+                XCTAssertEqual(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w, 1, accuracy: 1e-4, "a pure turn")
+            }
+            // Shoulders stay on the body: at most `shoulderGive` from where the chest puts them.
+            for (joint, sign) in [(p.upperLeft, Float(-1)), (p.upperRight, 1)] {
+                let socket = p.chest.point([0, Fig.shoulderUp, sign * Fig.shoulderHalf])
+                XCTAssertLessThan(simd_distance(joint.position, socket), Fig.shoulderGive + 1e-3)
+            }
+        }
+    }
+
+    // MARK: The batter
+
+    /// The batter holds the spoon in both hands, on the handle at its grip, for every aim the rules allow and every
+    /// moment of the swing: aiming, loading, the release, contact and the follow-through.
+    func testTheBatterHoldsTheSpoonInBothHands() {
+        for kind in SpoonBallPieces.Kind.allCases {
+            for aim in aims {
+                for (load, progress) in moments {
+                    let pose = S.pose(aim: aim, kind: kind, load: load, progress: progress)
+                    let drive = Fig.batting(pose)
+                    let what = "\(aim), load \(load), swing \(String(describing: progress))"
+                    XCTAssertLessThan(Fig.gripGap(drive), Fig.gripTolerance, what)
+                    // The grips are on the handle, between the knob and the bowl.
+                    XCTAssertGreaterThan(Fig.rearGrip, S.butt + S.knobRadius)
+                    XCTAssertLessThan(Fig.leadGrip, S.handleEnd)
+                    // And the batter's body frame puts them back where the spoon is.
+                    let lead = Fig.batterBody(pose).act(drive.grip!.lead) + pose.feet
+                    XCTAssertLessThan(simd_distance(lead, pose.point(along: Fig.leadGrip)), 1e-4, what)
+                    // The head looks out toward the pitcher's side of the plate (front toward -Z).
+                    let p = Fig.pose(drive)
+                    XCTAssertGreaterThan(-p.facing.z, 0.4, "looking out at the pitcher: \(what)")
+                }
+            }
+        }
+    }
+
+    /// The swing visibly brings the spoon round through the zone: cocked back over the batter's shoulder (the bowl
+    /// behind the hands, toward the catcher), level across the plate through the ring at contact (the bowl far
+    /// side of the hands, over the plate), and on round in the follow-through; and the batter's chest turns with
+    /// it, back while loaded and round through the swing.
+    func testTheSpoonComesRoundThroughTheZone() {
+        let edge = 1 + B.ballRadius
+        for x in [-edge, 0, edge] {
+            for y in [-edge, 0, edge] {
+                let aim = Vec2(x, y)
+                let cocked = S.pose(aim: aim, kind: .tomatoes, load: 1, progress: nil)
+                let contact = S.pose(aim: aim, kind: .tomatoes, load: 0, progress: Double(S.contact))
+                let through = S.pose(aim: aim, kind: .tomatoes, load: 0, progress: 1)
+                XCTAssertGreaterThan(cocked.bowl.z, cocked.hands.z + 2, "cocked back toward the catcher at \(aim)")
+                XCTAssertGreaterThan(contact.bowl.x, contact.hands.x + 5, "across the plate at \(aim)")
+                XCTAssertGreaterThan(contact.bowl.x, -F.zoneScale, "over the plate")
+                XCTAssertLessThan(through.bowl.z, contact.bowl.z - 2, "on round toward the pitcher at \(aim)")
+                // Mid-swing the bowl crosses the zone's plane, in the zone's width.
+                var crossed = false
+                var last = S.pose(aim: aim, kind: .tomatoes, load: 0, progress: S.atTap)
+                var t = S.atTap
+                while t < 1 {
+                    t += 0.01
+                    let pose = S.pose(aim: aim, kind: .tomatoes, load: 0, progress: t)
+                    if (last.bowl.z - F.spoonHandsZ) * (pose.bowl.z - F.spoonHandsZ) <= 0,
+                       abs(pose.bowl.x) < F.zoneOuter + S.bowlHalf.x + 1 {
+                        crossed = true
+                    }
+                    last = pose
+                }
+                XCTAssertTrue(crossed, "through the zone at \(aim)")
+                // The chest: turned back while cocked, round toward the pitcher after contact.
+                let tc = Fig.batting(cocked).twist, tk = Fig.batting(contact).twist, tt = Fig.batting(through).twist
+                // (Less down in the deep crouch for a low ring, where both arms must still reach across.)
+                XCTAssertLessThan(tc, tk - (y < 0 ? 0.15 : 0.3), "turned back, loaded, at \(aim)")
+                XCTAssertLessThan(tk, tt, "round through the swing at \(aim)")
+            }
+        }
+    }
+
+    // MARK: Running
+
+    /// A running figure runs: its legs alternate (one ahead while the other is behind, the forward one lifted),
+    /// each arm swings against its leg, the hips bob, and it leans into the run; standing still, nothing swings.
+    func testARunAlternatesTheLegs() {
+        XCTAssertEqual(Fig.running(speed: 0), 0)
+        XCTAssertEqual(Fig.running(speed: Float(B.fielderSpeed)), 1, "a fielder's sprint is a full run")
+        var ahead = (left: false, right: false)
+        for k in 0..<16 {
+            var d = Fig.Drive()
+            d.run = 1
+            d.stride = Float(k) / 16 * 2 * .pi
+            let p = Fig.pose(d)
+            let left = p.shinLeft.point([0, -Fig.shin, 0]), right = p.shinRight.point([0, -Fig.shin, 0])
+            XCTAssertLessThan(left.x * right.x, 0.01, "one foot ahead, one behind")
+            if left.x > 0.3 { ahead.left = true }
+            if right.x > 0.3 { ahead.right = true }
+            // The arm on a side swings against the leg on that side.
+            if abs(left.x) > 0.3 { XCTAssertLessThan(left.x * p.handLeft.x, 0, "arms against legs") }
+            XCTAssertLessThan(p.chest.position.y, Fig.hipY + 1e-4)
+            XCTAssertGreaterThan(simd_dot(p.chest.rotation.act([0, 1, 0]), [1, 0, 0]), 0.15, "leaning into it")
+        }
+        XCTAssertTrue(ahead.left && ahead.right, "both legs take a turn")
+        // The stride moves with the ground covered and wraps.
+        let s = Fig.advance(stride: 0, speed: Fig.strideLength, delta: 0.25)
+        XCTAssertEqual(s, .pi / 2, accuracy: 1e-4, "a quarter cycle for a quarter stride")
+        XCTAssertLessThan(Fig.advance(stride: 6, speed: 7, delta: 1), 2 * .pi)
+        // Standing, nothing moves however the stride is left.
+        var still = Fig.Drive()
+        still.stride = 1.3
+        XCTAssertEqual(Fig.pose(still), Fig.standing)
+    }
+
+    // MARK: Throwing
+
+    /// A throw: the arm draws back behind the shoulder, comes through ahead and high, and follows through down
+    /// across the body; the chest turns with it. The watch starts one only when a held ball leaves the hand.
+    func testTheThrowingArmComesThrough() {
+        for side in [Fig.Side.left, .right] {
+            let back = Fig.throwHand(0.2, side: side), through = Fig.throwHand(0.45, side: side)
+            let follow = Fig.throwHand(0.7, side: side)
+            XCTAssertLessThan(back.x, -0.5, "drawn back")
+            XCTAssertGreaterThan(back.y, Fig.hipY + Fig.shoulderUp, "up over the shoulder")
+            XCTAssertGreaterThan(through.x, 1.2, "through ahead")
+            XCTAssertLessThan(follow.y, through.y - 1, "and down")
+            XCTAssertEqual(follow.z.sign, side == .left ? .plus : .minus, "across the body")
+            XCTAssertLessThan(simd_distance(Fig.throwHand(1, side: side), Fig.throwHand(0, side: side)), 1e-5, "back at rest")
+            XCTAssertLessThan(Fig.throwTwist(0.2, side: side) * Fig.throwTwist(0.5, side: side), 0, "turned away, then round")
+            XCTAssertEqual(Fig.throwTwist(1, side: side), 0, accuracy: 1e-5)
+        }
+        let frame: Float = 1 / 60
+        // Held, then thrown.
+        var watch = Fig.BallWatch()
+        for _ in 0..<20 { XCTAssertNil(watch.update(distance: 0.5, delta: frame)) }
+        let started = watch.update(distance: 3, delta: frame)
+        XCTAssertNotNil(started)
+        var last = started ?? 0
+        var frames = 0
+        while let p = watch.update(distance: 10, delta: frame) {
+            XCTAssertGreaterThan(p, last)
+            last = p
+            frames += 1
+        }
+        XCTAssertEqual(Float(frames) * frame, Fig.throwSeconds, accuracy: 2 * frame)
+        // A ball rolling past is not a throw.
+        var passing = Fig.BallWatch()
+        for d in stride(from: Float(6), through: 1.5, by: -1.5) { XCTAssertNil(passing.update(distance: d, delta: frame)) }
+        XCTAssertNil(passing.update(distance: 3, delta: frame), "not held long enough")
+        var empty = Fig.BallWatch()
+        XCTAssertNil(empty.update(distance: nil, delta: frame))
+    }
+
+    // MARK: The catcher
+
+    /// The catcher crouches exactly `catcherHeight` tall (under the zone in the batting shot), smaller than the
+    /// others because no full-size figure crouches that low; and wherever the big oven mitt goes (at rest, under
+    /// any pitch, out to the catcher's furthest reach) the catcher's right hand is in its cuff, by shuffling across
+    /// and leaning in, lunging forward only as much as that needs. At rest, it crouches on its spot.
+    func testTheCatchersHandIsInTheMitt() {
+        let crouch = Fig.pose({ var d = Fig.Drive(); d.crouch = Fig.catcherSink; d.lean = Fig.catcherLean; return d }())
+        XCTAssertEqual(crouch.capTop.y * Fig.catcherScale, F.catcherHeight, accuracy: 1e-3)
+        XCTAssertGreaterThan(Fig.catcherScale, 0.7, "still a figure, not a doll")
+        XCTAssertLessThan(Fig.catcherScale, 1)
+        var spots = [F.mittRest]
+        for x in stride(from: -SpoonBallPitchPath.catcherReach, through: SpoonBallPitchPath.catcherReach, by: 0.4) {
+            var m = F.mittCatch(0)
+            m.x = x
+            spots.append(m)
+        }
+        for mitt in spots {
+            let (feet, drive) = Fig.catcher(mitt: mitt, spot: F.catcherSpot)
+            let p = Fig.pose(drive)
+            XCTAssertLessThan(simd_distance(p.handRight, drive.glove!), Fig.catcherTolerance, "in the mitt at \(mitt)")
+            XCTAssertEqual(feet.y, F.catcherSpot.y)
+            XCTAssertLessThanOrEqual(F.catcherSpot.z - feet.z, Fig.catcherLunge + 1e-4)
+            XCTAssertLessThanOrEqual(p.capTop.y * Fig.catcherScale, F.catcherHeight + 1e-3, "never taller")
+            XCTAssertGreaterThan(p.facing.x, 0.5, "facing the pitcher")
+            // The hand, back in the world, is at the cuff.
+            let world = Quat(angle: Fig.catcherYaw, axis: [0, 1, 0]).act(p.handRight * Fig.catcherScale) + feet
+            XCTAssertLessThan(simd_distance(world, mitt + Fig.catcherCuff), Fig.catcherTolerance * Fig.catcherScale + 1e-4)
+        }
+        let rest = Fig.catcher(mitt: F.mittRest, spot: F.catcherSpot)
+        XCTAssertLessThan(simd_distance(rest.feet, F.catcherSpot), 1e-4, "on the spot at rest")
+    }
+}

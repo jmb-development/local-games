@@ -53,7 +53,7 @@ final class BaseballSwingTests: XCTestCase {
         return all
     }
 
-    private let kinds: [SpoonBallPieces.Kind] = [.saltShaker, .pepperMill]
+    private let kinds = SpoonBallPieces.Kind.allCases
 
     /// A rotation of `angle` about the unit `axis` (Rodrigues), as three columns, and two of them multiplied.
     struct Matrix {
@@ -388,10 +388,9 @@ final class BaseballSwingTests: XCTestCase {
         }
     }
 
-    /// The top of a piece's foot (world units over its feet).
+    /// The top of the figure's shoes (world units over its feet): the hands never go lower, even in a crouch.
     private func footTop(_ kind: SpoonBallPieces.Kind) -> Float {
-        let foot = kind == .saltShaker ? SpoonBallPieces.saltFoot : SpoonBallPieces.millFoot
-        return foot.map(\.y).max()! * SpoonBallPieces.scale(kind)
+        SpoonBallFigure.ankleY + SpoonBallFigure.shoe.y / 2
     }
 
     /// The batter's piece on screen in the batting shot (its foot ring, shoulder and cap).

@@ -72,10 +72,9 @@ public enum SpoonBallSwing {
     /// The hands' height range in the world: down to the line's floor (a crouch, the hands just over the foot),
     /// up to the piece's cap.
     public static var handsLow: Float { lineFloor }
-    public static let handsHigh: Float = 6.3
-    /// The step toward the plate for a ring on the far side, at most: as far as keeps the piece's foot
-    /// (fully shuffled) `footClear` short of the cookie cutter's edge: about 1 for a salt shaker, 1.6 for the
-    /// pepper mill (on its narrower foot).
+    public static let handsHigh: Float = 5.0
+    /// The step toward the plate for a ring on the far side, at most: as far as keeps the figure's reach
+    /// (fully shuffled) `footClear` short of the cookie cutter's edge: about 1.7.
     public static func maxStep(_ kind: SpoonBallPieces.Kind) -> Float {
         -F.zoneOuter - footClear - (F.batterSpot.x + 0.2 + SpoonBallPieces.footRadius(kind))
     }
@@ -90,15 +89,13 @@ public enum SpoonBallSwing {
         F.aimRadii(power: 1, difficulty: difficulty) * 0.7
     }
     /// The lean in toward the plate for a ring still out of reach after the step, at most (radians).
-    public static let maxLean: Float = 0.3
+    public static let maxLean: Float = 0.36
     /// The lean back from a ring close beside the hands, at most (radians).
     public static let maxLeanBack: Float = 0.2
     /// Below this the bowl starts to turn flat for a low ring; flat at `lineFloor`.
     public static let scoopFrom: Float = 2.8
     /// The highest the spoon's tip rises in the follow-through (world units).
     public static let followCeiling: Float = 12
-    /// How far out from the piece's side the hands are (beyond its body at that height).
-    public static let handsOut: Float = 0.2
     /// How the swing itself leans the piece in (radians at progress `p`).
     static func swingLean(_ p: Float) -> Float { 0.12 * sin(p * .pi) }
 
@@ -159,11 +156,10 @@ public enum SpoonBallSwing {
     /// (turned `batterTurn` about +y), so the lean is straight toward the plate.
     public static var leanAxis: SIMD3<Float> { SIMD3(sin(-F.batterTurn), 0, cos(-F.batterTurn)) }
 
-    /// The piece's radius at height `h` above its feet (the body, or the cap above it).
+    /// How far toward the plate from the batter's feet the hands are at height `h` above them: where the figure
+    /// holds the spoon out in front of it (`SpoonBallFigure.handsAhead`), within both arms' reach.
     static func sideRadius(_ kind: SpoonBallPieces.Kind, at h: Float) -> Float {
-        if let r = SpoonBallPieces.bodyRadius(kind, at: h) { return r }
-        // Above the body: the cap (the salt's steel collar, the mill's wooden cap).
-        return (kind == .saltShaker ? 11.2 : 10.9) * SpoonBallPieces.scale(kind)
+        SpoonBallFigure.handsAhead(at: h)
     }
 
     /// Where the spoon's line must pass at contact for a ring at `aim`: the ring's middle, or straight above it
@@ -196,7 +192,7 @@ public enum SpoonBallSwing {
         let feet0 = F.batterSpot + SIMD3(F.batterShuffle(aim: aim), 0, 0)
         let y = min(max(t.y, handsLow), handsHigh)
         let up = y - feet0.y
-        let side = sideRadius(kind, at: up) + handsOut
+        let side = sideRadius(kind, at: up)
         let base = swingLean(contact)
         func hands(step: Float, lean: Float) -> SIMD3<Float> {
             SIMD3(feet0.x + step + side, y, F.spoonHandsZ) + leaned(up, lean)

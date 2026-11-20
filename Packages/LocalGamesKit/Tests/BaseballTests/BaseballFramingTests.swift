@@ -93,26 +93,27 @@ final class BaseballFramingTests: XCTestCase {
         }
     }
 
-    /// The pieces are toys against the board: both kinds the same height, a foot well under a third of the way
+    /// The pieces are toys against the board: both kits the same height, a reach well under a third of the way
     /// between bases (under a fifth), and still readable in the deep outfield of the field shot on the smallest
-    /// phone (over 21 pt tall). They read apart by silhouette, not size: the mill is the slimmer of the two.
+    /// phone (over 21 pt tall). Both teams are the same figure: they read apart by colour and the Basils' cream
+    /// band, never by size. (The shakers this replaced read apart by silhouette, salt against mill.)
     func testThePiecesAreToySizedAndStillRead() throws {
         let size: SIMD2<Float> = [667, 375]
-        let salt = SpoonBallPieces.height(.saltShaker), foot = SpoonBallPieces.footRadius(.saltShaker)
+        let height = SpoonBallPieces.height(.tomatoes), foot = SpoonBallPieces.footRadius(.tomatoes)
         for i in 6...8 {
             let feet = fieldPoint(B.fielderHomes[i], F.placematTop)
-            let top = try XCTUnwrap(F.project(feet + [0, salt, 0], width: size.x, height: size.y))
+            let top = try XCTUnwrap(F.project(feet + [0, height, 0], width: size.x, height: size.y))
             let front = try XCTUnwrap(F.project(feet + [0, 0, foot], width: size.x, height: size.y))
             XCTAssertGreaterThan(front.y - top.y, 21, "outfielder \(i)")
         }
-        XCTAssertEqual(SpoonBallPieces.kind(team: 0), .saltShaker, "Tomatoes")
-        XCTAssertEqual(SpoonBallPieces.kind(team: 1), .pepperMill, "Basils")
-        XCTAssertEqual(SpoonBallPieces.height(.pepperMill), SpoonBallPieces.height(.saltShaker), accuracy: 1e-4, "same height")
+        XCTAssertEqual(SpoonBallPieces.kind(team: 0), .tomatoes)
+        XCTAssertEqual(SpoonBallPieces.kind(team: 1), .basils)
+        XCTAssertFalse(SpoonBallPieces.Kind.tomatoes.hasBand, "Tomatoes solid")
+        XCTAssertTrue(SpoonBallPieces.Kind.basils.hasBand, "Basils banded (the non-colour cue)")
+        XCTAssertEqual(SpoonBallPieces.height(.basils), SpoonBallPieces.height(.tomatoes), accuracy: 1e-4, "same height")
         XCTAssertEqual(F.figureHeight, SpoonBallPieces.pieceHeight, accuracy: 1e-4)
-        XCTAssertLessThan(2 * F.figureRadius, Float(B.baseDistance) / 5, "a foot under a fifth of the base path")
+        XCTAssertLessThan(2 * F.figureRadius, Float(B.baseDistance) / 5, "a reach under a fifth of the base path")
         XCTAssertLessThan(F.figureHeight, Float(B.baseDistance) / 4)
-        XCTAssertLessThan(SpoonBallPieces.footRadius(.pepperMill), SpoonBallPieces.footRadius(.saltShaker) - 0.4,
-                          "they differ by silhouette")
     }
 
     // MARK: The close shots (a pitch being aimed and thrown)

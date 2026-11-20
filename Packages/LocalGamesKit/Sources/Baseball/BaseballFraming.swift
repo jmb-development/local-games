@@ -1057,7 +1057,7 @@ public enum SpoonBallFraming {
     public static var catcherSpot: SIMD3<Float> { world(Baseball.fielderHomes[1], height: boardTop) }
     /// The catcher's oven mitt (its middle; it is 1.6 wide and 2.0 tall): at rest beside the plate, and where it
     /// slides to under a pitch crossing at world x (a pitch let go by, or missed, ends up in it).
-    public static let mittRest = SIMD3<Float>(3.4, 1.7, 3.0)
+    public static let mittRest = SIMD3<Float>(1.5, 2.0, 3.6)
     public static let mittHalf = SIMD2<Float>(0.8, 1.0)
     public static func mittCatch(_ x: Float) -> SIMD3<Float> {
         SIMD3(min(max(x, -2.6), 2.6), 1.7, 2.6)
