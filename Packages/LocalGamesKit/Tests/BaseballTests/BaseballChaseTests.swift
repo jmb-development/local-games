@@ -191,6 +191,11 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertThrowsError(try sim.send(.chase(B.ChaseMark(pitch: sim.state.pitchNumber + 1, seq: 4, time: elapsed,
                                                              target: glove)), as: by))
         XCTAssertThrowsError(try sim.send(mark(sim, 4, elapsed, Vec2(500, 0)), as: by), "off the table")
+        // Absurd numbers are turned away (a mark numbered Int.max would leave nothing to count on from).
+        for seq in [0, -1, B.maxChaseSeq + 1, Int.max] {
+            XCTAssertThrowsError(try sim.send(mark(sim, seq, elapsed, glove), as: by), "seq \(seq)")
+        }
+        XCTAssertEqual(sim.state.route.count, 3)
         // Everyone sees the route while the chance is open, and it round-trips.
         let view = sim.publicView()
         XCTAssertEqual(view.route, sim.state.route)
@@ -274,6 +279,19 @@ final class BaseballChaseTests: XCTestCase {
         try tick(&quiet, to: late)
         try quiet.send(.field(B.CatchAttempt(pitch: quiet.state.pitchNumber, time: late)), as: by)
         XCTAssertEqual(quiet.state.hit?.fielded, false)
+    }
+
+    /// The highest mark number allowed, then the runner leaves: the lift the host adds is still in order (no
+    /// overflow from a number near Int.max, which is turned away).
+    func testTheLiftAddedForALeaverIsNumberedSafely() throws {
+        var (sim, chance) = try chanceTable(players: 4) { B.chaseBandOpens($0) > 1.0 }
+        let by = try XCTUnwrap(chance.by)
+        try tick(&sim, to: 0.4)
+        XCTAssertThrowsError(try sim.send(mark(sim, Int.max, 0.3, chance.point), as: by))
+        try sim.send(mark(sim, B.maxChaseSeq, 0.3, chance.point + Vec2(5, 0)), as: by)
+        try sim.playerLeft(by)
+        XCTAssertEqual(sim.state.route.map(\.seq), [B.maxChaseSeq, B.maxChaseSeq + 1])
+        XCTAssertNil(sim.state.route.last?.target)
     }
 
     func testTheFielderRunsOnByThemselvesWhenThePlayerLeaves() throws {

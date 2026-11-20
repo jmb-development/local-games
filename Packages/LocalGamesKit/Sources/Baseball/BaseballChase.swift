@@ -45,6 +45,9 @@ extension Baseball {
     /// (field units) or more, besides touch-down and lift.
     public static let chaseSendRate = 8.0
     public static let chaseSendDistance = 1.5
+    /// The highest mark number the host takes (a phone counts from 1 each play, a few dozen at most), so a
+    /// mark's number can always be counted on from.
+    public static let maxChaseSeq = 100_000
     /// Furthest from home plate (field units, either axis) a steering target may be.
     public static let chaseFieldLimit = 140.0
     /// The fixed step `steeredPosition` runs at (host, phones and bots alike).
@@ -253,7 +256,9 @@ extension Baseball {
             throw GameError("That run didn't line up with the ball")
         }
         guard elapsed - mark.time <= maxSwingLag else { throw GameError("That run arrived too late") }
-        guard (mark.x == nil) == (mark.y == nil) else { throw GameError("That run didn't make sense") }
+        guard (mark.x == nil) == (mark.y == nil), (1...maxChaseSeq).contains(mark.seq) else {
+            throw GameError("That run didn't make sense")
+        }
         if let x = mark.x, let y = mark.y {
             guard x.isFinite, y.isFinite, abs(x) <= chaseFieldLimit, abs(y) <= chaseFieldLimit else {
                 throw GameError("That run is off the table")
@@ -284,7 +289,9 @@ extension Baseball {
         state.chance = chance
         let time = phaseElapsed(state)
         if let last = state.route.last, last.target != nil, time < chaseBandOpens(chance) {
-            state.route.append(ChaseMark(pitch: state.pitchNumber, seq: last.seq + 1, time: max(time, last.time)))
+            // `validateChase` keeps every kept seq at most `maxChaseSeq`, so this can't overflow.
+            state.route.append(ChaseMark(pitch: state.pitchNumber, seq: min(last.seq, maxChaseSeq) + 1,
+                                         time: max(time, last.time)))
         }
     }
 }
