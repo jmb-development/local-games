@@ -341,7 +341,12 @@ public struct DuelMoveFlicks: Equatable, Sendable {
             restOrigin = origin
         }
         if var f = flight {
-            let dx = point.x - f.from.x, dy = point.y - f.from.y
+            // Sideways distance from where the thumb really sat behind the flick (the rest spot or past it).
+            let behind = samples.dropLast().map(\.p.x)
+            let right = point.x - min(f.from.x, behind.min() ?? f.from.x)
+            let left = point.x - max(f.from.x, behind.max() ?? f.from.x)
+            let dx = right >= Self.dashDistance ? right : left <= -Self.dashDistance ? left : point.x - f.from.x
+            let dy = point.y - f.from.y
             if now - f.at > Self.dashWindow {
                 flight = nil
             } else if f.settled, !f.dashed, !out.jump, abs(dx) >= Self.dashDistance, abs(dy) <= Self.dashSlant * abs(dx) {
