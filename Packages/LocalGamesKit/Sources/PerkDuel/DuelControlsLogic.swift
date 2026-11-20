@@ -46,6 +46,19 @@ public enum DuelStick {
         return min(max((touch.y - origin.y) / travel, -1), 1)
     }
 
+    /// A press needs a push this much steeper than it is wide (about 51 degrees or more above level), so running
+    /// on a slightly raised thumb never jumps.
+    public static let jumpSteepness = 0.8
+
+    /// The vertical push the jump gesture reads: the real one once the jump is held, otherwise 0 unless the push
+    /// is steep enough (`jumpSteepness`).
+    public static func jumpPush(origin: Vec2, touch: Vec2, held: Bool) -> Double {
+        let v = vertical(origin: origin, touch: touch)
+        guard !held, v < 0 else { return v }
+        let dx = abs(touch.x - origin.x) / travel
+        return -v > jumpSteepness * dx ? v : 0
+    }
+
     /// The jump gesture: `held` while the stick is beyond `jumpOff`, `pressed` on the step it first passes `jumpOn`
     /// after re-arming.
     public static func jumpState(wasHeld: Bool, vertical: Double) -> (held: Bool, pressed: Bool) {
@@ -104,6 +117,16 @@ public struct DuelMoveTaps: Equatable, Sendable {
     public static let tapTime = 0.22, tapMove = 14.0
     /// The second touch must land within this long of the tap's lift.
     public static let window = 0.3
+    /// The roll waits this long (seconds) for the second touch to pick a direction; it goes as soon as the stick
+    /// is pushed past `PerkDuel.Tuning.stickDirection`, or when the thumb lifts.
+    public static let aimWait = 0.08
+
+    /// Whether a pending roll should go now: the stick `move` picks a way, the wait is over, or the thumb is up.
+    public static func rollGoes(move: Vec2, pendingSince: Double, now: Double, lifted: Bool) -> Bool {
+        if lifted || !now.isFinite || !pendingSince.isFinite { return true }
+        let push = PerkDuel.Tuning.stickDirection
+        return abs(move.x) > push || abs(move.y) > push || now - pendingSince >= aimWait
+    }
 
     /// When the last tap lifted.
     public var tapLiftedAt: Double?
