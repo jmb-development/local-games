@@ -19,7 +19,7 @@ import RealtimeKit
 /// Camera: the shots in `SpoonBallFraming` (worked out there). While a pitch is aimed and thrown, the batter and
 /// everyone watching see the strike-zone view: behind the plate, over the crouching catcher, straight out at the
 /// pitcher through the cutter; the pitcher's own phone has a raised view from behind the plate; once the ball is
-/// in play, the camera follows the ball and the fielder going for it, low and close, then eases out to the diamond
+/// in play, the camera follows the ball and the fielder going for it, low, then eases out to the diamond
 /// or the whole field for the throw and the runners (`SpoonBallFraming.aim`). Moves are a critically damped
 /// glide (`SpoonBallCamera`); under Reduce Motion the fixed shots only (the high field shot, the chase shot on a
 /// deep catch, the diamond for a throw), cut to.

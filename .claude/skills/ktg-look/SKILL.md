@@ -32,8 +32,9 @@ restyling another game. What it gets right:
   25 (18 for the Racing chase camera). One exemption: Spoon Ball's batting shot is a behind-the-plate strike-zone
   view about 22 degrees down (`SpoonBallFraming.batting`), because the owner asked for it by name.
 - Owner exemption from item 5 (a fixed camera showing the whole play area): Spoon Ball's ball-in-play camera
-  follows the ball and the fielder going for it, close in, so catches and pick-ups feel real; the owner asked for
-  it (the whole field need not be on screen when the camera readjusts well). Its limits: it keeps
+  follows the ball and the fielder going for it, so catches and pick-ups feel real; the owner asked for
+  it (the whole field need not be on screen when the camera readjusts well), with the scale coming from a field
+  that feels big, not from bigger pieces: they read about the size they do in the chase shot. Its limits: it keeps
   the tabletop grammar (elevation at least 35 degrees, field of view 38 to 45), every move is a short eased one
   (no cuts mid-play, no jolts), and under Reduce Motion it falls back to the fixed shots, cut to
   (`SpoonBallFraming.aim`, checked by `BaseballFollowCameraTests`).

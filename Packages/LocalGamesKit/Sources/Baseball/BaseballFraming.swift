@@ -68,8 +68,10 @@ import simd
 /// them. Otherwise, once the ball is in play the camera follows it: 35 degrees down, field of view 42, looking out
 /// from behind home toward the ball and the fielder going for it, as close as keeps both (now and `followLead`
 /// ahead) inside a box on the SE's screen (`Framer`), and no closer than `followNearest` once they meet at the
-/// glove, so a deep catch reads about twice as big as in the chase shot (a fielder about 65 pt tall on the SE,
-/// was 30). It eases out of the batting shot (`leaveSeconds`), and every move away from a catch or a pick-up is
+/// glove: about as far as the old chase shot, so the pieces read the size they did there (a fielder about 34 pt
+/// tall on the SE at a deep catch, was 30) and the picture takes in a wide stretch of the field round the play
+/// (about 96 units across at the glove, median; the base paths are 27): the field reads big, not the pieces. It
+/// eases out of the batting shot (`leaveSeconds`), and every move away from a catch or a pick-up is
 /// an eased one (`pullSeconds`), only as far as it needs: on a deep fly with a tag-up to come, out to the catch
 /// and the bases the throw can go to (`throwFraming`), starting before the ball arrives and done before the pick
 /// can open, on every phone (predicted from the bases until the call comes); on a quick play where a throw choice
@@ -289,8 +291,8 @@ public enum SpoonBallFraming {
     }
 
     /// The camera this phone wants now. Before contact it is the shot kind's own fixed shot (the batting view, the
-    /// pitcher's view). Once the ball is in play the camera follows it: low and close behind the ball and the
-    /// fielder going for it (`Framer`), arriving close on the glove for the catch or the pick-up, then easing back
+    /// pitcher's view). Once the ball is in play the camera follows it: low behind the ball and the fielder going
+    /// for it (`Framer`), arriving on the glove for the catch or the pick-up with the field round it, then easing back
     /// out for what comes next, over `pullSeconds` or so and only as far as it needs: the bases a quick play's
     /// throw can go to (in the picture all along, `throwFraming`), the catch and the bases a tag-up throw can
     /// go to (`throwFraming`, out of the catch before the pick can open), the fielder and the bases the runners use
@@ -333,7 +335,7 @@ public enum SpoonBallFraming {
     /// How far the batter's own camera goes toward its guess of the play (`myPreview`, before the host's spread)
     /// before the play itself arrives: short of all the way, so a guess that was too far out never has to come
     /// back in; the rest of the way it goes on in the same direction once the play is there.
-    public static let predictionShare: Double = 0.75
+    public static let predictionShare: Double = 0.6
 
     /// What the moving camera goes by: the play (settled, or a fielding chance and any throw choice still open),
     /// the bases occupied when the ball was hit, the play clock (`BaseballClient.playTime`, which only runs
@@ -493,7 +495,7 @@ public enum SpoonBallFraming {
     }
 
     /// The moving shot for a fielding chance at drawn time `time`: the ball and the fielder going for it, closing
-    /// in on the glove ring. A ball to the deep outfield (`chases`) is followed low and close; a quick play
+    /// in on the glove ring. A ball to the deep outfield (`chases`) is followed low; a quick play
     /// anywhere else a little less close, with first base in the picture for a ball on the ground (the throw).
     static func chanceFraming(_ chance: Baseball.FieldChance, hit: Baseball.HitRecord?, at time: Double) -> Shot {
         let chased = chases(chance)
@@ -552,7 +554,7 @@ public enum SpoonBallFraming {
         return mix(runFraming(hit, at: min(time, start)), runnersFraming(hit), ease((time - start) / pullSeconds))
     }
 
-    /// A settled play's ball and the fielder running it down, at drawn time `time`: low and close for a ball in
+    /// A settled play's ball and the fielder running it down, at drawn time `time`: low for a ball in
     /// the outfield, a little less close in the infield (with first base for a ball on the ground).
     static func runFraming(_ hit: Baseball.HitRecord, at time: Double) -> Shot {
         let subject = Followed(ball: { trackedBall(hit: hit, chance: nil, at: $0) },
@@ -684,21 +686,21 @@ public enum SpoonBallFraming {
     }
 
     /// The glove ring round a fielding chance's spot (`SpoonBallScene` draws it this size).
-    public static let gloveRingRadius: Float = 2.6
+    public static let gloveRingRadius: Float = 3.6
     /// Room kept round the ball, and round each base the moving camera keeps in the picture.
     static let ballMargin: Float = 1.2
     static let baseMargin: Float = 3.5
 
     /// The moving camera's angle and reach. 35 degrees down (the tabletop grammar's lowest), field of view 42,
     /// and as close as `followNearest` to the glove spot once the ball and the fielder have come together: the eye
-    /// is then about 21 up and 30 back (the old chase shot's was 49 up and 55 back), so the fielder stands about
-    /// twice as tall on screen at the catch. A play in the infield looks down a little more steeply and comes no
-    /// closer than `infieldFollowNearest`, as it keeps bases in the picture too.
+    /// is then about 41 up and 59 back (the old chase shot's was 49 up and 55 back), so the fielder stands 1.1 to
+    /// 1.2 times as tall on screen at the catch as there, with plenty of field round them. A play in the infield
+    /// looks down a little more steeply and comes no closer than `infieldFollowNearest`.
     public static let followElevation: Float = 35
     public static let followFieldOfView: Float = 42
-    public static let followNearest: Float = 36
+    public static let followNearest: Float = 72
     public static let infieldFollowElevation: Float = 40
-    public static let infieldFollowNearest: Float = 44
+    public static let infieldFollowNearest: Float = 70
     /// A home run is followed from a little further back, so the wall it clears is in the picture too.
     public static let homeRunNearest: Float = 52
     /// How far ahead (seconds) the camera frames the ball and the fielder, so they never run out of the picture

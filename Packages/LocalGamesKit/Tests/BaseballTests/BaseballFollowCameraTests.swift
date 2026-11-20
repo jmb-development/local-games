@@ -7,7 +7,7 @@ import simd
 @testable import Baseball
 
 /// The moving camera once the ball is in play (`SpoonBallFraming.aim`): it follows the ball and the fielder going
-/// for it, low and close, so a catch or a pick-up reads big; it eases out for the throw (the bases on screen from
+/// for it, low, with the field round them, so a catch or a pick-up reads big; it eases out for the throw (the bases on screen from
 /// the moment the pick opens) and the runners; it never jumps, even when a late call holds the play and it then
 /// catches up. Every check runs real plays from the host (`Table`) through `BaseballClient`, with the camera stepped
 /// at 60 frames a second exactly as the scene steps it.
@@ -308,13 +308,16 @@ final class BaseballFollowCameraTests: XCTestCase {
         print("Glove ring at the catch on the SE: at least \(smallest) pt across")
     }
 
-    /// The scale is bigger: at the catch, a fielder at the glove spot stands at least 1.75 times as tall on screen
-    /// as in the old chase shot (`chase(at:)`, still the Reduce Motion shot) on a deep fly (within 15 % of it on a
-    /// fly a runner on third can tag up on, where the camera is already easing out to home), and never smaller than
-    /// in the old field shot on any other chance (usually a good deal bigger).
-    func testTheCatchReadsBiggerThanBefore() throws {
+    /// The field reads big, not the pieces: at the catch, a fielder at the glove spot stands about as tall on
+    /// screen as in the old chase shot (`chase(at:)`, still the Reduce Motion shot), 1.0 to 1.3 times on a deep fly
+    /// (a fly a runner on third can tag up on, where the camera is already easing out to home, a little less) and
+    /// never smaller than in the old field shot on any other chance; the ball at the glove at least as big as in the
+    /// old field shot; and the picture takes in a good stretch of the field round the catch: the ground across the frame at the glove's depth spans at least `fieldAcross` (the
+    /// camera this replaced, with fielders twice the chase shot's size, showed about 49).
+    func testTheCatchShowsTheFieldAroundIt() throws {
         let size = Self.screens[0]
-        var deep: [(old: Float, new: Float)] = [], other: [(old: Float, new: Float)] = []
+        var deep: [Float] = [], tagUps: [Float] = [], other: [Float] = [], across: [Float] = []
+        var balls: Float = .infinity
         func tall(_ shot: F.Shot, _ at: Vec2) throws -> Float {
             let feet = try XCTUnwrap(shot.project(F.world(at, height: 0), width: size.x, height: size.y))
             let head = try XCTUnwrap(shot.project(F.world(at, height: F.figureHeight), width: size.x, height: size.y))
@@ -323,25 +326,51 @@ final class BaseballFollowCameraTests: XCTestCase {
         try Self.everyWatch { play, _, watched in
             guard let chance = play.chance, let f = watched.first(where: { $0.motionTime >= chance.time }) else { return }
             let chased = F.chases(chance)
-            let old = try tall(chased ? F.chase(at: chance.point) : F.field, chance.point)
             let new = try tall(f.shot, chance.point)
-            // A deep fly a runner on third can tag up on: the camera is already easing out to home as it comes down.
+            let glove = F.world(chance.point, height: 0)
+            let (depth, _) = try XCTUnwrap(f.shot.depthAndPoint(glove, width: size.x, height: size.y))
+            let wide = 2 * depth * tan(f.shot.fieldOfView / 2 * .pi / 180) * size.x / size.y
+            across.append(wide)
+            // The ball (drawn `ballRadius` round) at the glove reads at least as big as in the old field shot.
+            func ball(_ shot: F.Shot) throws -> Float {
+                let (z, _) = try XCTUnwrap(shot.depthAndPoint(glove + [0, F.ballRadius, 0], width: size.x, height: size.y))
+                return 2 * F.ballRadius / (z * tan(shot.fieldOfView / 2 * .pi / 180)) * size.y / 2
+            }
+            let ballNow = try ball(f.shot), ballThen = try ball(F.field)
+            balls = min(balls, ballNow)
+            XCTAssertGreaterThanOrEqual(ballNow, ballThen, "seed \(play.seed): the ball at the glove")
             let tagUp = play.views[0].view.bases & 4 != 0 && chance.point.length > F.tagUpReach
-            if chased, tagUp {
-                XCTAssertGreaterThan(new, 0.85 * old, "seed \(play.seed) lag \(play.lag): a tag-up catch reads about as big")
-            } else if chased {
-                deep.append((old, new))
-                XCTAssertGreaterThan(new, 1.75 * old, "seed \(play.seed) lag \(play.lag): the deep catch reads at least 1.75 times as big")
+            if chased {
+                let ratio = new / (try tall(F.chase(at: chance.point), chance.point))
+                if tagUp {
+                    tagUps.append(ratio)
+                    XCTAssertGreaterThan(ratio, Self.tagUpScale.lowerBound, "seed \(play.seed) lag \(play.lag): a tag-up catch \(ratio)")
+                    XCTAssertLessThan(ratio, Self.tagUpScale.upperBound, "seed \(play.seed) lag \(play.lag): a tag-up catch \(ratio)")
+                } else {
+                    deep.append(ratio)
+                    XCTAssertGreaterThan(ratio, Self.deepScale.lowerBound, "seed \(play.seed) lag \(play.lag): the deep catch \(ratio)")
+                    XCTAssertLessThan(ratio, Self.deepScale.upperBound, "seed \(play.seed) lag \(play.lag): the deep catch \(ratio)")
+                    XCTAssertGreaterThan(wide, Self.fieldAcross, "seed \(play.seed) lag \(play.lag): the field round the catch")
+                }
             } else {
-                other.append((old, new))
-                XCTAssertGreaterThan(new, 0.99 * old, "seed \(play.seed): never smaller than the old field shot")
+                let ratio = new / (try tall(F.field, chance.point))
+                other.append(ratio)
+                XCTAssertGreaterThan(ratio, 0.99, "seed \(play.seed): never smaller than the old field shot")
             }
         }
         func median(_ v: [Float]) -> Float { v.sorted()[v.count / 2] }
-        XCTAssertGreaterThan(median(other.map { $0.new / $0.old }), 1.15, "infield chances come in closer too")
-        print(String(format: "Fielder at the catch on the SE: deep flies %.0f pt (was %.0f in the chase shot), other chances %.0f pt (was %.0f in the field shot)",
-                     median(deep.map(\.new)), median(deep.map(\.old)), median(other.map(\.new)), median(other.map(\.old))))
+        print(String(format: "Fielder at the catch on the SE: deep flies %.2f to %.2f (median %.2f) of the chase shot, tag-ups %.2f to %.2f, other chances %.2f to %.2f of the field shot (median %.2f); ground across %.0f to %.0f (median %.0f)",
+                     deep.min() ?? 0, deep.max() ?? 0, median(deep), tagUps.min() ?? 0, tagUps.max() ?? 0,
+                     other.min() ?? 0, other.max() ?? 0, median(other), across.min() ?? 0, across.max() ?? 0, median(across)))
+        print("Ball at the glove on the SE: at least \(balls) pt across")
     }
+
+    /// The fielder at a deep catch, as a share of their height in the old chase shot, and on a tag-up fly.
+    static let deepScale: ClosedRange<Float> = 1.0...1.3
+    static let tagUpScale: ClosedRange<Float> = 0.75...1.3
+    /// The least ground across the SE's frame at the glove's depth at a deep catch (field units; the base paths
+    /// are 27).
+    static let fieldAcross: Float = 75
 
     /// Every moving shot keeps the tabletop grammar: 35 to 55 degrees down, a field of view of 38 to 45 (once it
     /// has eased out of the batting shot, which is exempt).

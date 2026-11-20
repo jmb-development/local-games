@@ -301,7 +301,8 @@ normal maps. Tile with `textureCoordinateTransform.scale`. One textured cloth pl
 ### 8d. Camera, background, haze
 
 - **Tabletop** grammar (Spoon Ball, Kickabout, any 3D board): vertical FOV 38-45°, elevation 35-55°, never below 25°.
-  - Owner exemption: Spoon Ball's camera follows the ball in play (the ball and the fielder going for it, close in)
+  - Owner exemption: Spoon Ball's camera follows the ball in play (the ball and the fielder going for it, pieces at
+    about their chase-shot size with plenty of field round them: a big field, not big pieces)
     rather than holding the whole field, because the owner asked for it so catches and fielding feel real
     (`SpoonBallFraming.aim`). Limits: elevation at least 35° and FOV 38-45° throughout, only short eased moves (no
     mid-play cuts or jolts), and Reduce Motion falls back to the fixed shots, cut to.
