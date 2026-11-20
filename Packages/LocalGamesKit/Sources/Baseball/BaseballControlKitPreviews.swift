@@ -77,7 +77,7 @@ private struct StickDemo: View {
 /// Hold the button: the ring loads over 1.4 s; let go in the window.
 private struct HoldButtonDemo: View {
     @State private var start: Date?
-    @State private var result = "Hold, let go in the green"
+    @State private var result = "Hold, let go in the gold"
     static let window = 0.62...0.8
 
     var body: some View {
@@ -319,7 +319,7 @@ private func sampleStroke(to end: CGPoint, from start: CGPoint, bend: CGFloat, n
             Specimen(title: "Hint pills") {
                 VStack(alignment: .leading, spacing: 10) {
                     SpoonBallKit.HintPill(text: "Drag to aim", systemImage: "scope")
-                    SpoonBallKit.HintPill(text: "Let go in the green", systemImage: "hand.raised.fill",
+                    SpoonBallKit.HintPill(text: "Let go in the gold", systemImage: "hand.raised.fill",
                                           tint: SpoonBallKit.Palette.perfect)
                     SpoonBallKit.HintPill(text: "Go 2nd!", systemImage: "figure.run", tint: KitTint.tomatoes)
                 }
@@ -406,7 +406,7 @@ private struct KitScreen<Content: View>: View {
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 18) {
-                SpoonBallKit.HintPill(text: "Strike 1", systemImage: "circle.fill", tint: SpoonBallKit.Palette.over)
+                SpoonBallKit.HintPill(text: "Strike 1", systemImage: "circle.fill")
                 SpoonBallKit.ActionButton("Let go", systemImage: "hand.tap.fill", tint: KitTint.tomatoes, progress: 0.55,
                                           window: 0.62...0.8, showsPressed: true, onPress: {}, onRelease: {})
                     .padding(14)

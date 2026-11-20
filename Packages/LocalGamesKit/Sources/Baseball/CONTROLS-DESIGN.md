@@ -5,9 +5,11 @@ screens below, are in `BaseballControlKitPreviews.swift` (open either in Xcode, 
 
 **The idea.** Two thumbs, one job each, and the field stays the star. Everything is round. Every piece sits on the
 same soft cream plate with a chalk edge, and stays quiet until a thumb is on it. The thing you press is painted
-in your team's colour. Timing always uses the same three colours: butter for good, sage for perfect, tomato for
-too much, each with a second cue besides colour (a chalk edge, a star, a check, a bigger knob). Labels are large and
-rounded, between subheadline and title 3, never the 12 pt HUD caption, because the players are 6 to 8. Today's
+in your team's colour. Timing always uses the same three colours, picked to sit apart from both teams (Tomatoes
+red, Basils green): sky blue for good, gold with a chalk edge for perfect, plum for too much. Each also has a second
+cue besides colour: a chalk edge, a bigger knob, a check or a cross. Team colours never go on a timing element
+(meter zones, timing rings, the gesture target). Labels are large and rounded: headline for hints and meter
+captions, up to title 3 on the bases, never the 12 pt HUD caption, because the players are 6 to 8. Today's
 boxes go: the square aim pad, the bread board, the thermometer, the rounded-rectangle Go/Back and the rotated-square
 runner buttons.
 
@@ -15,13 +17,13 @@ runner buttons.
 
 | Piece | What it is | Size |
 |---|---|---|
-| `ThumbStickFace` / `ThumbStick` | Base ring with chevrons and a glazed knob. At rest: cream knob. Held: knob in the team colour, plus an arc on the rim showing the lean. Disabled: faded. `Face` only draws (use it for a floating stick); `ThumbStick` handles its own touches through a `Binding<CGPoint>` | 148 pt base |
-| `ActionButton` | Round disc with a symbol and one word. Primary is painted, secondary sits on the plate. Fires on tap, or on press and release. Optional `TimingRing` with a sage window | 108 / 76 pt |
+| `ThumbStickFace` / `ThumbStick` | Base ring with chevrons and a glazed knob. At rest: cream knob. Held: knob in the team colour, plus an arc on the rim showing the lean. Disabled: faded. `Face` only draws (use it for a floating stick); `ThumbStick` handles its own touches through a `Binding<CGPoint>`, and always ends with `onRelease` (lifted, cancelled by the system, or disabled under the thumb) | 148 pt base |
+| `ActionButton` | Round disc with a symbol and one word. Primary is painted, secondary sits on the plate. Fires on tap, or on press and release (a hold always gets its release, even on a system cancel). Optional `TimingRing`: neutral ink progress, gold window | 108 / 76 pt |
 | `HoldMeter` | Hold-and-release meter: `.arc` (240 degrees, with a caption in the middle), `.bar` or `.column`. `Zones.pitch(kind)` uses the host's bands | 168 x 112 arc |
-| `BasePicker` | Four round bases on a round plate, joined by chalk base paths, with an optional "All" in the middle. Each base is `empty`, `live`, `best` (halo + star), `selected` (check) or `done` | 72 pt bases (58 for runners) |
+| `BasePicker` | Four round bases on a round plate, joined by chalk base paths, with an optional "All" in the middle (the bases move out to keep the halo clear of it). Each base is `empty`, `live`, `best` (butter halo + star), `selected` (check) or `done` | 72 pt bases (58 for runners) |
 | `PitchChip` | Pill with a badge, a name and a blurb. When picked it's painted with an outline ring | 54 pt tall |
 | `GestureTrail` | Fading stroke with a chalk edge, a fingertip, an optional dashed guide, and a target that shows waiting, hit or missed | caller's frame |
-| `HintPill` | A short instruction on the plate | 34 pt tall |
+| `HintPill` | A short instruction on the plate, in headline type | 40 pt tall |
 
 Every touch target is at least 44 pt. VoiceOver gets labels, values and named actions: stick nudges, the meter's
 zone in words, and the selected trait on picks. Dynamic Type works where there's room to grow; fixed discs cap
@@ -38,11 +40,11 @@ Reduce Transparency.
 | Pitching hint row ("Press where to pitch"...) | `HintPill` | above the right thumb |
 | Aim clock (kitchen timer) | unchanged; a `TimingRing` round the number fits later | top of right cluster |
 | Zone bread board (press, hold, let go) | hold mode: `ThumbStick` (aim; holding winds up). draw mode: `GestureTrail` over the field | right thumb |
-| Heat gauge (thermometer) | `HoldMeter(.arc, zones: .pitch(kind))` | over the right thumb |
+| Heat gauge (thermometer) | `HoldMeter(value:zones:style:)` with `zones: .pitch(kind), style: .arc` | over the right thumb |
 | Catch disc (tap anywhere) | `ActionButton` "Catch" + timing ring; the tap-anywhere layer can stay under it | right thumb |
 | Chase Run / Catch / Dive disc | `ThumbStickFace` (floating, moves the fielder) + `ActionButton` Catch (primary) + Dive (secondary) | left / right |
 | Throw pad (1st, 2nd, 3rd, Home) | `BasePicker`, the best throw as `.best` | right thumb |
-| Throw meter ring | `HoldMeter(.column)` beside the picker (a hold on a base needs a press/release hook on the picker: a small follow-up) | right thumb |
+| Throw meter ring | `HoldMeter` with `style: .column` beside the picker (a hold on a base needs a press/release hook on the picker: a small follow-up) | right thumb |
 | Runner diamond + All | `BasePicker` with `centre: "All"`, 58 pt bases | left thumb |
 | Go / Back | `ActionButton` Go (primary) + Back (secondary) | right thumb |
 | Runner headline ("Go at the catch") | `HintPill` | over the left thumb |
@@ -127,11 +129,15 @@ RUNNING
   arrangement against `BaseballFramingTests`.
 - Fielding joystick: use `ThumbStickFace` at the touch-down point for a floating stick. Use `ThumbStick` for a
   fixed one. Value is in the unit disc, y down.
-- Batting aim stick: `ThumbStick` with a `Binding` into the aim. Swing: `ActionButton(onPress:onRelease:)` with
-  `progress` set to the load.
-- Hold-and-release pitching: `HoldMeter(.arc, zones: .pitch(kind))`, with the needle from the client on each
-  frame. Draw-the-pitch: record the drag points with times and feed `GestureTrail` from a `TimelineView`.
-- A hold that ends without a release (the view goes away mid-hold) is the caller's to clean up, as it is today.
+- Batting aim stick: `ThumbStick(value: $aim, tint: team, label: "Aim")`. Swing:
+  `ActionButton("Swing", systemImage: "hand.tap.fill", tint: team, progress: load, window: sweet,
+  onPress: startLoad, onRelease: swing)`.
+- Hold-and-release pitching: `HoldMeter(value: needle, zones: .pitch(kind), style: .arc, isHolding: winding,
+  caption: "Let go!")`, with the needle from the client on each frame. Draw-the-pitch: record the drag points
+  with times and feed `GestureTrail` from a `TimelineView`.
+- Ends are covered: `ThumbStick` calls `onRelease` and a hold `ActionButton` calls its release whether the thumb
+  lifts, the system cancels the touch, the control is disabled under the thumb, or it leaves the screen. A tap
+  that was cancelled or disabled before the lift does not fire.
 - Why frosted rather than glass: docs/ART_DIRECTION.md 5a/5b say clear glass washes out over the light kitchen.
   So the plate is a thin material under a 72% cream wash (solid cream under Reduce Transparency): translucent
   enough to feel light, opaque enough for a 6-year-old to read.

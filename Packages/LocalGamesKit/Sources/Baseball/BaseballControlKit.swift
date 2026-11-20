@@ -1,4 +1,5 @@
 #if os(iOS)
+import Foundation
 import SwiftUI
 import AppUI
 
@@ -10,9 +11,9 @@ import AppUI
 //
 // The look, in one breath: soft round shapes on a frosted cream plate with a chalk edge (solid crockery under
 // Reduce Transparency, as docs/ART_DIRECTION.md 5b asks), one accent per role (the team's control colour for the
-// thing you press; butter, sage and tomato only for timing: good, perfect, too much), large rounded labels a
-// six-year-old can read, SF Symbols, and short springs that turn into plain fades under Reduce Motion. Quiet at
-// rest so the field stays the star; it lights up under a thumb.
+// thing you press; sky blue, gold and plum only for timing: good, perfect, too much, never near a team colour),
+// large rounded labels a six-year-old can read, SF Symbols, and short springs that turn into plain fades under
+// Reduce Motion. Quiet at rest so the field stays the star; it lights up under a thumb.
 //
 // Every piece is namespaced in `SpoonBallKit`, so the control rewrites in flight can adopt it one piece at a time
 // without a name clash.
@@ -42,20 +43,27 @@ enum SpoonBallKit {
         /// A pitch chip's least height.
         static let chipHeight: CGFloat = 54
         /// The hint pill's least height.
-        static let hintHeight: CGFloat = 34
+        static let hintHeight: CGFloat = 40
         /// The hold meter's track thickness.
         static let meterTrack: CGFloat = 14
     }
 
     /// The kit's colours: one accent per role. The thing you press takes the caller's tint (the team's control
-    /// colour, `TeamStyle.control`); timing always reads the same everywhere.
+    /// colour, `TeamStyle.control`); timing always reads the same everywhere and never uses a team's colour or
+    /// anything near one. The Tomatoes are red and the Basils green, so timing is sky blue (good), gold with a
+    /// chalk edge (perfect) and plum (too much): apart from both teams and from each other in lightness too, and
+    /// each has a second cue besides colour (the chalk edge, a bigger knob, a check or a cross).
     enum Palette {
-        /// Good timing.
-        static let good = AppTheme.Accent.butter
-        /// Perfect timing, the sweet spot.
-        static let perfect = AppTheme.Accent.sage
-        /// Too much: a pitch boiling over, a late swing.
-        static let over = AppTheme.Accent.tomato
+        /// Good timing: sky blue.
+        static let good = HexColor(0x7FB2E8).color
+        /// Perfect timing, the sweet spot: bright gold, always with a chalk edge. Labels on it are ink.
+        static let perfect = HexColor(0xF5B800).color
+        /// Too much (a pitch boiling over, a late swing, a missed target): plum. Labels on it are chalk.
+        static let over = HexColor(0x7A4A9E).color
+        /// A timing ring's progress: neutral ink, so the ring never wears a team's colour.
+        static let progress = AppTheme.Ink.primary.opacity(0.7)
+        /// The "best" pick (the best throw): the app's butter highlight, the current-turn colour.
+        static let best = AppTheme.Accent.butter
         /// Chalk edges and lines (the world's white).
         static let chalk = KitchenPalette.chalk.color
         /// Ink for labels on the plate.
@@ -153,8 +161,9 @@ extension SpoonBallKit {
     /// The look of a thumb stick, drawing only (no touch): a frosted base ring with faint direction chevrons and a
     /// glazed knob. At rest the knob is cream and the stick a little quiet; under a thumb the knob is painted in
     /// `tint`, swells a touch, the chevrons fade back and a short arc of the tint lights the rim on the side it
-    /// leans (the direction hint); disabled (`.disabled(true)`) it fades and the knob goes oat. Use it as is for a floating stick (place it where the thumb went down, in your own touch
-    /// layer), or use `ThumbStick` for a fixed one that takes its own touches.
+    /// leans (the direction hint); disabled (`.disabled(true)`) it fades and the knob goes oat. Use it as is for a
+    /// floating stick (place it where the thumb went down, in your own touch layer), or use `ThumbStick` for a
+    /// fixed one that takes its own touches.
     ///
     ///     SpoonBallKit.ThumbStickFace(value: stick, isActive: touching, tint: team.control.color)
     struct ThumbStickFace: View {
@@ -232,6 +241,8 @@ extension SpoonBallKit {
                     .opacity(isActive ? 0.25 : 0.55)
                     .rotationEffect(.degrees(degrees + 90))
                     .offset(x: reach * CGFloat(cos(radians)), y: reach * CGFloat(sin(radians)))
+                    // Decoration: `ThumbStick` (or the caller's touch layer) speaks for the stick.
+                    .accessibilityHidden(true)
             }
         }
 
@@ -248,6 +259,7 @@ extension SpoonBallKit {
             .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
             .frame(width: diameter, height: diameter)
             .opacity(isActive && isEnabled && lean > 0.15 ? Double(lean) : 0)
+            .accessibilityHidden(true)
         }
 
         /// The chevrons' directions, in degrees from +x (y down, so 270 is up).
@@ -293,6 +305,11 @@ extension SpoonBallKit {
         var label: String = "Move"
         /// The thumb lifted (after `value` is back at the centre).
         var onRelease: (() -> Void)? = nil
+        /// A thumb is down on the stick. Gesture state, so the system resets it when it cancels the touch
+        /// (Notification Center, a call, the view going away: `onEnded` does not run then); the `onChange` of it
+        /// is the one place a touch ends, cancelled or lifted.
+        @GestureState private var touching = false
+        /// The stick is steering (a thumb went down while it was enabled) and has not been released yet.
         @State private var active = false
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -302,27 +319,24 @@ extension SpoonBallKit {
                 .contentShape(Circle())
                 .gesture(
                     DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .updating($touching) { _, down, _ in down = true }
                         .onChanged { drag in
                             guard isEnabled else { return }
                             active = true
                             value = Self.unit(drag.location, diameter: diameter, hint: hint)
                         }
-                        .onEnded { _ in
-                            guard active else { return }
-                            withAnimation(SpoonBallKit.spring(reduceMotion: reduceMotion)) {
-                                active = false
-                                value = .zero
-                            }
-                            onRelease?()
-                        }
                 )
-                .sensoryFeedback(.impact(weight: .light), trigger: active) { _, now in now }
-                .onChange(of: isEnabled) { _, enabled in
-                    if !enabled {
-                        active = false
-                        value = .zero
-                    }
+                // Lifted or cancelled: back to the centre, and `onRelease`.
+                .onChange(of: touching) { _, down in
+                    if !down { release() }
                 }
+                // Disabled under a thumb: the same release, so the game hears it.
+                .onChange(of: isEnabled) { _, enabled in
+                    if !enabled { release() }
+                }
+                // Taken off screen under a thumb: no gesture end will come.
+                .onDisappear { release() }
+                .sensoryFeedback(.impact(weight: .light), trigger: active) { _, now in now }
                 .accessibilityElement()
                 .accessibilityLabel(Text(label))
                 .accessibilityValue(Text(ThumbStickFace.describe(value)))
@@ -334,6 +348,16 @@ extension SpoonBallKit {
                     value = .zero
                     onRelease?()
                 }
+        }
+
+        /// Springs the knob back to the centre and calls `onRelease`, once per steer.
+        private func release() {
+            guard active else { return }
+            withAnimation(SpoonBallKit.spring(reduceMotion: reduceMotion)) {
+                active = false
+                value = .zero
+            }
+            onRelease?()
         }
 
         /// A touch at `location` (in the stick's own frame) as a stick value in the unit disc.
@@ -354,12 +378,15 @@ extension SpoonBallKit {
     /// symbol in the tint (Dive, Back). Pressed, it sinks a little and darkens, with a chalk ring inside its edge
     /// and a light tap; disabled (`.disabled(true)`) it is an oat disc with quiet ink.
     ///
-    /// Two ways to trigger it: `action` on a tap (fires on lift, if the thumb is still on the button), or
-    /// `onPress` and `onRelease` for a hold (fires as the thumb goes down and as it lifts, wherever it lifts).
+    /// Two ways to trigger it: `action` on a tap (fires on lift, if the thumb is still on the button and the
+    /// button still enabled), or `onPress` and `onRelease` for a hold (fires as the thumb goes down and as it
+    /// lifts, wherever it lifts). A hold always gets its `onRelease`: when the touch is cancelled by the system
+    /// (Notification Center, a call, the view going away) and when the button is disabled mid-hold. A cancelled
+    /// tap fires nothing.
     ///
-    /// With `progress` a timing ring runs round the outside, clockwise from the top (0 ... 1), with the `window`
-    /// (the timing sweet spot) marked in sage on a chalk edge; the ring's head turns sage and swells while it is
-    /// inside the window, so the cue is never colour alone.
+    /// With `progress` a timing ring runs round the outside, clockwise from the top (0 ... 1), in neutral ink,
+    /// with the `window` (the timing sweet spot) marked in gold on a chalk edge; the ring's head turns gold and
+    /// swells while it is inside the window, so the cue is never colour alone. The ring never takes the team tint.
     ///
     ///     SpoonBallKit.ActionButton("Catch", systemImage: "hand.raised.fill", tint: team, action: catchBall)
     ///     SpoonBallKit.ActionButton("Swing", systemImage: "hand.tap.fill", tint: team, progress: load,
@@ -382,11 +409,14 @@ extension SpoonBallKit {
         let size: CGFloat?
         let progress: Double?
         let window: ClosedRange<Double>?
-        let ringTint: Color
         let hint: String?
         /// Draws the pressed look whatever the touch says: a teaching ghost, a demo, previews.
         let showsPressed: Bool
         private let trigger: Trigger
+        /// A thumb is down on the button. Gesture state, so the system resets it when it cancels the touch
+        /// (`onEnded` does not run then); `onChange` of it finishes a press that never ended.
+        @GestureState private var touching = false
+        /// A press has started (`onPress` sent, for a hold) and has not been finished yet.
         @State private var pressed = false
         @State private var presses = 0
         @Environment(\.isEnabled) private var isEnabled
@@ -394,8 +424,8 @@ extension SpoonBallKit {
 
         /// A tap button: `action` on lift.
         init(_ title: String, systemImage: String, emphasis: Emphasis = .primary, tint: Color, size: CGFloat? = nil,
-             progress: Double? = nil, window: ClosedRange<Double>? = nil, ringTint: Color = SpoonBallKit.Palette.good,
-             hint: String? = nil, showsPressed: Bool = false, action: @escaping () -> Void) {
+             progress: Double? = nil, window: ClosedRange<Double>? = nil, hint: String? = nil,
+             showsPressed: Bool = false, action: @escaping () -> Void) {
             self.title = title
             self.systemImage = systemImage
             self.emphasis = emphasis
@@ -403,17 +433,16 @@ extension SpoonBallKit {
             self.size = size
             self.progress = progress
             self.window = window
-            self.ringTint = ringTint
             self.hint = hint
             self.showsPressed = showsPressed
             self.trigger = .tap(action)
         }
 
-        /// A hold button: `onPress` as the thumb goes down, `onRelease` as it lifts.
+        /// A hold button: `onPress` as the thumb goes down, `onRelease` as it lifts (or the touch is cancelled,
+        /// or the button is disabled mid-hold).
         init(_ title: String, systemImage: String, emphasis: Emphasis = .primary, tint: Color, size: CGFloat? = nil,
-             progress: Double? = nil, window: ClosedRange<Double>? = nil, ringTint: Color = SpoonBallKit.Palette.good,
-             hint: String? = nil, showsPressed: Bool = false, onPress: @escaping () -> Void,
-             onRelease: @escaping () -> Void) {
+             progress: Double? = nil, window: ClosedRange<Double>? = nil, hint: String? = nil,
+             showsPressed: Bool = false, onPress: @escaping () -> Void, onRelease: @escaping () -> Void) {
             self.title = title
             self.systemImage = systemImage
             self.emphasis = emphasis
@@ -421,7 +450,6 @@ extension SpoonBallKit {
             self.size = size
             self.progress = progress
             self.window = window
-            self.ringTint = ringTint
             self.hint = hint
             self.showsPressed = showsPressed
             self.trigger = .hold(press: onPress, release: onRelease)
@@ -438,12 +466,24 @@ extension SpoonBallKit {
             face(d)
                 .overlay {
                     if let progress {
-                        TimingRing(progress: progress, window: window, tint: ringTint)
+                        TimingRing(progress: progress, window: window)
                             .padding(-(Metrics.ringGap + Metrics.ringWidth))
                     }
                 }
                 .contentShape(Circle())
                 .gesture(touch(d))
+                // The touch went away without an end (a system cancel): finish the press, with no tap. Deferred a
+                // turn of the run loop, so a normal lift's `onEnded` (which may fire the tap) always goes first,
+                // whichever order SwiftUI delivers the two in; `finishPress` then finds nothing left to do.
+                .onChange(of: touching) { _, down in
+                    if !down { DispatchQueue.main.async { finishPress(fire: false) } }
+                }
+                // Disabled mid-press: a hold still gets its release; a tap is dropped.
+                .onChange(of: isEnabled) { _, enabled in
+                    if !enabled { finishPress(fire: false) }
+                }
+                // Taken off screen mid-press: a hold still gets its release.
+                .onDisappear { finishPress(fire: false) }
                 .sensoryFeedback(.impact(weight: .light), trigger: presses)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text(title))
@@ -501,6 +541,7 @@ extension SpoonBallKit {
 
         private func touch(_ d: CGFloat) -> some Gesture {
             DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                .updating($touching) { _, down, _ in down = true }
                 .onChanged { _ in
                     guard isEnabled, !pressed else { return }
                     pressed = true
@@ -508,17 +549,24 @@ extension SpoonBallKit {
                     if case .hold(let press, _) = trigger { press() }
                 }
                 .onEnded { drag in
-                    guard pressed else { return }
-                    pressed = false
-                    switch trigger {
-                    case .tap(let action):
-                        // A tap counts if the thumb lifts on the button (a little slack round its edge).
-                        let dx = drag.location.x - d / 2, dy = drag.location.y - d / 2
-                        if (dx * dx + dy * dy).squareRoot() <= d / 2 + 20 { action() }
-                    case .hold(_, let release):
-                        release()
-                    }
+                    // A tap counts if the thumb lifts on the button (a little slack round its edge).
+                    let dx = drag.location.x - d / 2, dy = drag.location.y - d / 2
+                    finishPress(fire: (dx * dx + dy * dy).squareRoot() <= d / 2 + 20)
                 }
+        }
+
+        /// Ends a press that started, once: a hold sends its release whatever happened; a tap fires only when
+        /// `fire` (it lifted on the button) and the button is still enabled.
+        private func finishPress(fire: Bool) {
+            guard pressed else { return }
+            pressed = false
+            switch trigger {
+            case .tap(let action):
+                guard fire, isEnabled else { return }
+                action()
+            case .hold(_, let release):
+                release()
+            }
         }
 
         private func activate() {
@@ -533,12 +581,12 @@ extension SpoonBallKit {
         }
     }
 
-    /// The timing ring round an action button: an oat track with a chalk edge, the window in sage, the progress in
-    /// `tint` running clockwise from the top, and a head that turns sage and swells inside the window.
+    /// The timing ring round an action button: an oat track with a chalk edge, the window in gold between chalk
+    /// edges, the progress in neutral ink running clockwise from the top, and a head that turns gold and swells
+    /// inside the window. Timing colours only: never a team's.
     struct TimingRing: View {
         let progress: Double
         let window: ClosedRange<Double>?
-        let tint: Color
 
         var body: some View {
             Canvas { ctx, size in
@@ -557,11 +605,23 @@ extension SpoonBallKit {
                 ctx.stroke(full, with: .color(SpoonBallKit.Palette.chalk.opacity(0.9)), lineWidth: lw + 3)
                 ctx.stroke(full, with: .color(SpoonBallKit.Palette.track), lineWidth: lw)
                 if let window {
-                    let w = arc(max(window.lowerBound, 0), min(window.upperBound, 1))
-                    ctx.stroke(w, with: .color(SpoonBallKit.Palette.perfect), style: StrokeStyle(lineWidth: lw, lineCap: .butt))
+                    let lo = max(window.lowerBound, 0), hi = min(window.upperBound, 1)
+                    ctx.stroke(arc(lo, hi), with: .color(SpoonBallKit.Palette.perfect),
+                               style: StrokeStyle(lineWidth: lw, lineCap: .butt))
+                    // The window's chalk edges (its outline, so it is not colour alone).
+                    for edge in [lo, hi] {
+                        let a = Angle.degrees(-90 + 360 * edge).radians
+                        var tick = Path()
+                        tick.move(to: CGPoint(x: centre.x + (radius - lw / 2 - 1) * CGFloat(cos(a)),
+                                              y: centre.y + (radius - lw / 2 - 1) * CGFloat(sin(a))))
+                        tick.addLine(to: CGPoint(x: centre.x + (radius + lw / 2 + 1) * CGFloat(cos(a)),
+                                                 y: centre.y + (radius + lw / 2 + 1) * CGFloat(sin(a))))
+                        ctx.stroke(tick, with: .color(SpoonBallKit.Palette.chalk),
+                                   style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    }
                 }
                 if p > 0.003 {
-                    ctx.stroke(arc(0, p), with: .color(tint),
+                    ctx.stroke(arc(0, p), with: .color(SpoonBallKit.Palette.progress),
                                style: StrokeStyle(lineWidth: lw * 0.55, lineCap: .round))
                     let inside = window?.contains(p) ?? false
                     let a = Angle.degrees(-90 + 360 * p).radians
@@ -589,15 +649,15 @@ extension SpoonBallKit {
 
 extension SpoonBallKit {
     /// A hold-and-release meter: while the thumb is down the needle climbs from 0 to 1; let go in the sweet spot.
-    /// The track shows the zones (the building stretch in oat, good in butter, perfect in sage with a chalk edge,
-    /// boiling over in tomato) and the needle is a chalk knob with an ink edge that turns sage and swells in the
+    /// The track shows the zones (the building stretch in oat, good in sky blue, perfect in gold with chalk edges,
+    /// boiling over in plum) and the needle is a chalk knob with an ink edge that turns gold and swells in the
     /// perfect zone, so the cue is never colour alone. Three shapes: an `.arc` gauge (240 degrees, the pitching
     /// meter beside the thumb), a `.bar` (left to right) and a `.column` (bottom to top, a throw meter beside a
     /// button). The caller owns the clock: pass the needle each frame (a `TimelineView`). Size it with a frame:
     /// an arc wants about 3:2 (168 x 112), a bar about 200 x 34, a column about 34 x 160.
     ///
     ///     SpoonBallKit.HoldMeter(value: needle, zones: .pitch(kind), style: .arc, isHolding: winding,
-    ///                            caption: winding ? "Let go in the green" : "Hold to throw")
+    ///                            caption: winding ? "Let go in the gold" : "Hold to throw")
     struct HoldMeter: View {
         enum Style: Sendable, Hashable {
             case arc
@@ -681,7 +741,7 @@ extension SpoonBallKit {
                     GeometryReader { geo in
                         let arc = Self.arcGeometry(geo.size)
                         Text(caption)
-                            .font(.subheadline.weight(.heavy))
+                            .font(.headline.weight(.heavy))
                             .fontDesign(.rounded)
                             .foregroundStyle(SpoonBallKit.Palette.ink)
                             .lineLimit(1)
@@ -837,7 +897,8 @@ extension SpoonBallKit {
     /// - `.selected`: picked: painted in the tint with a check badge.
     /// - `.done`: was in play, not now (scored, out, thrown past): faint, takes no touch.
     ///
-    /// The picker's size is the caller's (`SpoonBallKit.BasePicker.side(buttonSide:)` says how big it draws).
+    /// The picker's size is the caller's (`SpoonBallKit.BasePicker.side(buttonSide:hasCentre:)` says how big it
+    /// draws).
     ///
     ///     SpoonBallKit.BasePicker(bases: [.init(.first, look: .live), .init(.second, look: .best), ...],
     ///                             tint: team, onPick: { throwTo($0.base) })
@@ -918,21 +979,34 @@ extension SpoonBallKit {
         let onPick: (Spot) -> Void
         var onCentre: (() -> Void)? = nil
 
-        /// The plate's diameter for bases of `buttonSide`.
-        static func side(buttonSide: CGFloat) -> CGFloat {
+        /// The plate's diameter for bases of `buttonSide`, with or without the middle button.
+        static func side(buttonSide: CGFloat, hasCentre: Bool = false) -> CGFloat {
             let b = max(buttonSide, Metrics.smallestBase)
-            return 2 * spread(b) + b + 2 * platePadding
+            return 2 * spread(b, hasCentre: hasCentre) + b + 2 * platePadding
         }
 
-        /// From the centre to each base's centre.
-        static func spread(_ buttonSide: CGFloat) -> CGFloat { buttonSide * 0.98 }
+        /// From the centre to each base's centre: far enough that a base's `.best` halo (`haloReach` out from
+        /// its edge) keeps a clear `centreGap` from the middle button, when there is one.
+        static func spread(_ buttonSide: CGFloat, hasCentre: Bool = false) -> CGFloat {
+            let plain = buttonSide * 0.98
+            guard hasCentre else { return plain }
+            return max(plain, buttonSide / 2 + haloReach + centreSide(buttonSide) / 2 + centreGap)
+        }
+
+        /// The middle button's diameter for bases of `buttonSide`.
+        static func centreSide(_ buttonSide: CGFloat) -> CGFloat { max(Metrics.minTouchCentre, buttonSide * 0.66) }
+
+        /// How far the `.best` halo reaches out past a base's edge, and the clear gap kept from it to the middle
+        /// button. The plate's padding covers the halo at the rim.
+        static let haloReach: CGFloat = 7
+        static let centreGap: CGFloat = 5
         static let platePadding: CGFloat = 8
 
         var body: some View {
             let b = max(buttonSide, Metrics.smallestBase)
-            let total = Self.side(buttonSide: b)
+            let total = Self.side(buttonSide: b, hasCentre: centre != nil)
             let half = total / 2
-            let spread = Self.spread(b)
+            let spread = Self.spread(b, hasCentre: centre != nil)
             func spotPoint(_ spot: Spot) -> CGPoint {
                 CGPoint(x: half + spot.direction.x * spread, y: half + spot.direction.y * spread)
             }
@@ -961,7 +1035,7 @@ extension SpoonBallKit {
                 }
                 .accessibilityHidden(true)
                 if let centre {
-                    CentreButton(centre: centre, tint: tint, side: max(Metrics.minTouchCentre, b * 0.66)) {
+                    CentreButton(centre: centre, tint: tint, side: Self.centreSide(b)) {
                         onCentre?()
                     }
                     .position(x: half, y: half)
@@ -1018,7 +1092,7 @@ extension SpoonBallKit {
                 }
                 .overlay {
                     if base.look == .best {
-                        Circle().strokeBorder(SpoonBallKit.Palette.good, lineWidth: 4).padding(-7)
+                        Circle().strokeBorder(SpoonBallKit.Palette.best, lineWidth: 4).padding(-BasePicker.haloReach)
                     }
                 }
                 .overlay(alignment: .topTrailing) { badge }
@@ -1043,7 +1117,7 @@ extension SpoonBallKit {
                     .font(.system(size: d * 0.5, weight: .heavy))
                     .foregroundStyle(base.look == .best ? AppTheme.Ink.onFill : tint)
                     .frame(width: d, height: d)
-                    .background(base.look == .best ? SpoonBallKit.Palette.good : SpoonBallKit.Palette.chalk, in: Circle())
+                    .background(base.look == .best ? SpoonBallKit.Palette.best : SpoonBallKit.Palette.chalk, in: Circle())
                     .overlay { Circle().strokeBorder(AppTheme.Shadow.warm.opacity(0.25), lineWidth: 1) }
                     .offset(x: d * 0.18, y: -d * 0.18)
                     .transition(.scale.combined(with: .opacity))
@@ -1180,7 +1254,7 @@ extension SpoonBallKit {
 extension SpoonBallKit {
     /// The trail of a drawn gesture (draw-the-pitch): a stroke in the tint on a chalk edge that thins and fades
     /// out behind the fingertip, a chalk tip under the finger, an optional dashed guide to trace, and an optional
-    /// target ring at the end: a dashed chalk ring while waiting, a sage disc with a check when hit, a tomato
+    /// target ring at the end: a dashed chalk ring while waiting, a gold disc with a check when hit, a plum
     /// ring with a cross when missed (shape and colour both say it). Drawing only: the caller's gesture records
     /// the points (with their times) and a `TimelineView` passes `now`, so the tail fades with the clock.
     ///
@@ -1225,7 +1299,7 @@ extension SpoonBallKit {
                     drawTrail(&ctx)
                 }
                 if let target {
-                    TargetMark(look: targetLook, radius: targetRadius, tint: tint)
+                    TargetMark(look: targetLook, radius: targetRadius)
                         .position(target)
                 }
             }
@@ -1270,11 +1344,11 @@ extension SpoonBallKit {
         }
     }
 
-    /// The end of a drawn gesture: where it should finish.
+    /// The end of a drawn gesture: where it should finish. Timing colours only, never the team tint: chalk and
+    /// ink while waiting, gold with a check on a hit, plum with a cross on a miss.
     private struct TargetMark: View {
         let look: GestureTrail.TargetLook
         let radius: CGFloat
-        let tint: Color
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         var body: some View {
@@ -1282,19 +1356,19 @@ extension SpoonBallKit {
             ZStack {
                 switch look {
                 case .waiting:
-                    Circle().fill(tint.opacity(0.16))
+                    Circle().fill(SpoonBallKit.Palette.chalk.opacity(0.3))
                     Circle().strokeBorder(SpoonBallKit.Palette.chalk,
                                           style: StrokeStyle(lineWidth: 3.5, lineCap: .round, dash: [7, 6]))
-                    Circle().fill(SpoonBallKit.Palette.chalk).frame(width: 10, height: 10)
-                        .overlay { Circle().strokeBorder(tint, lineWidth: 2) }
+                    Circle().fill(SpoonBallKit.Palette.chalk).frame(width: 12, height: 12)
+                        .overlay { Circle().strokeBorder(AppTheme.Ink.onFill, lineWidth: 2) }
                 case .hit:
                     Circle().fill(SpoonBallKit.Palette.perfect)
                     Circle().strokeBorder(SpoonBallKit.Palette.chalk, lineWidth: 3)
                     Image(systemName: "checkmark")
                         .font(.system(size: radius * 0.8, weight: .heavy))
-                        .foregroundStyle(AppTheme.Label.onSage)
+                        .foregroundStyle(AppTheme.Ink.onFill)
                 case .missed:
-                    Circle().fill(SpoonBallKit.Palette.chalk.opacity(0.5))
+                    Circle().fill(SpoonBallKit.Palette.chalk.opacity(0.85))
                     Circle().strokeBorder(SpoonBallKit.Palette.over, lineWidth: 3.5)
                     Image(systemName: "xmark")
                         .font(.system(size: radius * 0.7, weight: .heavy))
@@ -1312,7 +1386,7 @@ extension SpoonBallKit {
 
 extension SpoonBallKit {
     /// A short instruction on the frosted plate, for the top of a control or the top of the screen ("Drag to
-    /// aim", "Let go in the green", "Go 2nd!"). Bigger than the HUD caption, for young readers; grows with
+    /// aim", "Let go in the gold", "Go 2nd!"). Headline type, for young readers; grows with
     /// Dynamic Type to accessibility 1. With `tint`, the symbol takes it.
     struct HintPill: View {
         let text: String
@@ -1328,7 +1402,7 @@ extension SpoonBallKit {
                 Text(text)
                     .foregroundStyle(SpoonBallKit.Palette.ink)
             }
-            .font(.subheadline.weight(.heavy))
+            .font(.headline.weight(.heavy))
             .fontDesign(.rounded)
             .lineLimit(1)
             .minimumScaleFactor(0.75)
