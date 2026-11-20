@@ -867,14 +867,18 @@ extension Baseball {
         return first ? reopenRun(&state) : widenThrow(&state)
     }
 
-    /// A throw being picked takes in every base a runner now heads for.
+    /// A throw being picked takes in every base a runner now heads for, and the throw made if nobody picks goes
+    /// to the best of those bases (never one nobody is running to any more).
     static func widenThrow(_ state: inout State) -> [GameEffect] {
         guard var choice = state.throwChoice, let run = state.run else { return [] }
-        let more = racedTargets(run, clock: runClock(state)).filter { !choice.targets.contains($0) }
-        if !more.isEmpty {
-            choice.targets = (choice.targets + more).sorted()
-            state.throwChoice = choice
+        let clock = runClock(state)
+        let heading = racedTargets(run, clock: clock)
+        let more = heading.filter { !choice.targets.contains($0) }
+        if !more.isEmpty { choice.targets = (choice.targets + more).sorted() }
+        if run.raced, !heading.isEmpty, let chance = state.chance {
+            choice.auto = bestRaceThrow(run, clock: clock, from: chance.point, targets: heading, outs: state.outs)
         }
+        if choice != state.throwChoice { state.throwChoice = choice }
         return []
     }
 
