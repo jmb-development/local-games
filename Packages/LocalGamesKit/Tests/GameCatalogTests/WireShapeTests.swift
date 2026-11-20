@@ -22,7 +22,7 @@ final class WireShapeTests: XCTestCase {
     static let seconds: TimeInterval = 45
     /// Games whose rarer messages only come up in a longer run with computer players on every seat (nobody idle):
     /// Spoon Ball needs both sides batting and fielding for a while before a fielded throw (the throw choice, the
-    /// pick, and a hit record with its throw) is in the recording.
+    /// pick, and a hit record with its throw) is in the recording. Games are played back to back until the time is up.
     static let longerRuns: [String: TimeInterval] = ["baseball": 900]
 
     @MainActor
@@ -87,9 +87,25 @@ final class WireShapeTests: XCTestCase {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("WireShapes")
     }
 
+    /// One game seeded 7, or for a longer run, games back to back (seeds 7, 8, ...) until its time is up, so a
+    /// rare message doesn't hang on how one game happens to go.
     @MainActor
     static func shape(of game: AnyGame) throws -> Set<String> {
         var shape = Set<String>()
+        let length = longerRuns[game.id] ?? seconds
+        var played: TimeInterval = 0
+        var seed: UInt64 = 7
+        repeat {
+            played += max(1, try play(game, seed: seed, for: length - played, into: &shape))
+            seed += 1
+        } while longerRuns[game.id] != nil && played < length
+        return shape
+    }
+
+    /// Plays one game for up to `length` seconds, adding what crossed the wire to `shape`; returns how long it ran.
+    @MainActor
+    static func play(_ game: AnyGame, seed: UInt64, for length: TimeInterval, into shape: inout Set<String>) throws
+        -> TimeInterval {
         func add(_ data: Data, _ root: String) throws { shape.formUnion(try paths(of: data, root: root)) }
 
         let support = game.info.botSupport
@@ -97,7 +113,7 @@ final class WireShapeTests: XCTestCase {
         var players = [PlayerInfo].sample(count)
         let everySeat = longerRuns[game.id] != nil
         if support != nil { for i in players.indices where i > 0 || everySeat { players[i].isBot = true } }
-        let host = game.makeHostRuntime(players: players, seed: 7)
+        let host = game.makeHostRuntime(players: players, seed: seed)
         let clock = ManualBotClock()
         var outbox: [(PlayerID, Data)] = []
         var bots: [PlayerID: any BotRuntime] = [:]
@@ -152,7 +168,6 @@ final class WireShapeTests: XCTestCase {
         for bot in bots.values { bot.start() }
         try drain()
         let step = game.info.tickRate.map { 1 / $0 } ?? 0.25
-        let length = longerRuns[game.id] ?? seconds
         while clock.now < length, host.result == nil {
             clock.advance(by: step)
             if game.info.tickRate != nil {
@@ -167,7 +182,7 @@ final class WireShapeTests: XCTestCase {
             try drain()
         }
         for bot in bots.values { bot.stop() }
-        return shape
+        return clock.now
     }
 
     // MARK: - Shapes
