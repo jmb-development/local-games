@@ -456,7 +456,7 @@ final class BaseballFlightTests: XCTestCase {
                     t = ((t + 0.01) * 100).rounded() / 100
                 }
                 if let landing = flight.landing, landing.time <= firstContact {
-                    let at = (landing.time * 100).rounded(.down) / 100
+                    let at = (landing.time * 100 + B.gridSlack).rounded(.down) / 100
                     let q = flight.position(at: at)
                     let ball = Vec2(q.x, q.y)
                     if at >= B.fieldReady, q.z <= B.catchHeight, ball.length < B.fenceDistance {

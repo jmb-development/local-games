@@ -696,7 +696,7 @@ extension Baseball {
 
         // Dropping in just out of reach: a fielder who can get within a dive of where it lands may dive for it.
         if inAir, let landing = flight.landing, landing.time <= firstContact {
-            let at = (landing.time * 100).rounded(.down) / 100
+            let at = (landing.time * 100 + gridSlack).rounded(.down) / 100
             if at >= fieldReady, let dive = firstReach(flight, starts: homeStarts, from: at, until: at, extra: diveRange) {
                 let chance = chanceAt(dive, window: diveWindow, hang: dive.time, dive: true)
                 var caught = record
