@@ -426,80 +426,205 @@ struct FieldingControls: View {
     }
 }
 
-/// Running to the ball (the chance is mine to run, `BaseballClient.steersChance`): one thumb anywhere on the field.
-/// Held, the fielder runs to the spot under it (aimed through the camera, every frame, `chaseTick`); lifted before
-/// the circle, the fielder runs on by itself; held into the circle ("Let go!"), lifting it is the catch; down fresh
-/// inside the circle, the touch itself is the catch (a beat early, it waits for the circle). Before the circle a
-/// touch never spends the catch. Laid out on
-/// the whole screen, like the 3D view, so the spot is the one under the thumb; the top HUD band stays clear.
-struct ChaseControls: View {
+/// Running the fielder on the stick (the chance is mine to run, `BaseballClient.steersChance`). Left half: a
+/// floating stick that appears where the thumb lands (`SpoonBallStick`); the fielder runs the way it is pushed, as
+/// seen on screen (up is away from the camera). Right half: Catch, timed as the ball arrives (a ring closes onto the
+/// Catch disc and it lights while a press is in time, `BaseballClient.catchCue`, on both levels), with the Dive disc
+/// beside it (it dives the way the stick points, or at the ball). The top HUD band stays clear.
+struct StickFieldingControls: View {
     let client: BaseballClient
     let clock: SystemClock
     let tint: HexColor
-    /// Sends what a touch came to (a steering mark or the catch).
+    /// Sends what a touch came to (a steering mark, the catch or the dive).
     let onAction: (Baseball.Action) -> Void
     /// VoiceOver: the catch as a plain tap (the fielder runs there by itself).
     let onAccessibleCatch: () -> Void
-    @State private var down = false
+    /// Where the thumb landed on the stick's half and where it is now (points in that half), while it is down.
+    @State private var stickOrigin: CGPoint?
+    @State private var stickPoint: CGPoint?
+    @State private var catchDown = false
+    @State private var diveDown = false
+    @State private var catchTaps = 0
+    @State private var diveTaps = 0
+    /// VoiceOver keeps the fielder running to the ball by themselves (the stick never opens the run).
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            // The whole screen (like the 3D view, so the spot is the one under the thumb), less the top band.
-            GeometryReader { geo in
-                let size = SIMD2<Float>(Float(geo.size.width), Float(geo.size.height))
-                Rectangle()
-                    .fill(.clear)
-                    .contentShape(.rect)
-                    .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
-                    .gesture(
-                        DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                            .onChanged { value in
-                                guard !clock.isPaused else { return }   // paused: touches don't count
-                                let point = SIMD2<Float>(Float(value.location.x), Float(value.location.y))
-                                let now = clock.now()
-                                if !down {
-                                    down = true
-                                    send(client.chaseTouchDown(point, size: size, now: now))
-                                } else {
-                                    send(client.chaseTouchMoved(point, size: size, now: now))
-                                }
-                            }
-                            .onEnded { _ in
-                                down = false
-                                guard !clock.isPaused else { return }
-                                send(client.chaseUp(now: clock.now()))
-                            }
-                    )
-                    .accessibilityElement()
-                    .accessibilityLabel(Text("Catch"))
-                    .accessibilityHint(Text("Tap when the closing ring meets the ring at the fielder"))
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { onAccessibleCatch() }
+            HStack(spacing: 0) {
+                stickZone
+                catchZone
             }
-            .ignoresSafeArea()
-            // The disc says what a touch does now: run, then catch (a bounce as the catch window opens; a touch in
-            // the beat before it waits for it, `BaseballClient.tryOrWait`).
-            TimelineView(.animation(minimumInterval: 1 / 15)) { _ in
+            .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
+            // The discs say what the right thumb does now; only Dive takes a touch of its own (Catch is the whole
+            // right half under it).
+            TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
                 let now = clock.now()
-                let band = client.chaseWindowIsOpen(at: now)
-                let dive = band && client.showsDive(at: now)
-                ActionDisc(title: dive ? "Dive" : band ? "Catch" : "Run",
-                           symbol: dive ? "figure.fall" : band ? "hand.raised.fill" : "figure.run",
-                           tint: tint, isLive: true, taps: band ? 1 : 0)
+                let cue = client.catchCue(at: now)
+                let band = client.chaseBandIsOpen(at: now)
+                let urgent = client.showsDive(at: now)
+                HStack(alignment: .bottom, spacing: AppTheme.Spacing.s) {
+                    diveDisc(live: band, urgent: urgent)
+                    catchDisc(cue: cue)
+                }
+                // A light tick as the window opens: press now.
+                .sensoryFeedback(trigger: cue?.live ?? false) { _, live in
+                    live ? SensoryFeedback.impact(weight: .light, intensity: 0.8) : nil
+                }
             }
             .padding(AppTheme.Spacing.m)
             .spoonBallThumbReach(.bottomTrailing)
         }
         .defersSystemGestures(on: .bottom)
-        .onDisappear {
-            // The layer went (the catch, or the play ended under a held thumb): nothing is held any more.
-            if down, !clock.isPaused { send(client.chaseUp(now: clock.now())) }
-            down = false
+        .onAppear {
+            // The run is the stick's from now (on Pro the fielder stands until it is pushed).
+            if !voiceOverEnabled, !clock.isPaused { send(client.stickOpened(now: clock.now())) }
         }
+        .onDisappear {
+            // The layer went (the try, or the play ended under a held thumb): nothing is held any more.
+            stickOrigin = nil
+            stickPoint = nil
+            if !clock.isPaused { send(client.stickReleased(now: clock.now())) }
+        }
+    }
+
+    /// The left half: the floating stick.
+    private var stickZone: some View {
+        Rectangle()
+            .fill(.clear)
+            .contentShape(.rect)
+            .overlay(alignment: .topLeading) { stickDrawing }
+            .gesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                    .onChanged { value in
+                        let origin = stickOrigin ?? value.startLocation
+                        stickOrigin = origin
+                        stickPoint = value.location
+                        guard !clock.isPaused else { return }   // paused: touches don't count
+                        let stick = SpoonBallStick.vector(from: Vec2(origin), to: Vec2(value.location))
+                        send(client.stickMoved(stick, now: clock.now()))
+                    }
+                    .onEnded { _ in
+                        stickOrigin = nil
+                        stickPoint = nil
+                        guard !clock.isPaused else { return }
+                        send(client.stickReleased(now: clock.now()))
+                    }
+            )
+            .accessibilityHidden(true)
+    }
+
+    /// The stick under the thumb: its ring where the thumb landed and the knob under the thumb (never past the ring).
+    @ViewBuilder private var stickDrawing: some View {
+        if let origin = stickOrigin, let point = stickPoint {
+            let radius = CGFloat(SpoonBallStick.radius)
+            let knob = SpoonBallStick.knob(from: Vec2(origin), to: Vec2(point))
+            ZStack {
+                Circle()
+                    .fill(AppTheme.Surface.oat.opacity(0.35))
+                    .overlay(Circle().strokeBorder(AppTheme.Surface.oat.opacity(0.9), lineWidth: 3))
+                    .frame(width: radius * 2, height: radius * 2)
+                    .position(origin)
+                Circle()
+                    .fill(tint.color)
+                    .overlay(Circle().strokeBorder(AppTheme.Surface.oat, lineWidth: 2))
+                    .frame(width: 46, height: 46)
+                    .position(knob.cgPoint)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// The right half: Catch, the moment the thumb goes down.
+    private var catchZone: some View {
+        Rectangle()
+            .fill(.clear)
+            .contentShape(.rect)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !catchDown else { return }
+                        catchDown = true
+                        guard !clock.isPaused else { return }
+                        catchTaps += 1
+                        send(client.catchPress(at: clock.now()))
+                    }
+                    .onEnded { _ in catchDown = false }
+            )
+            .accessibilityElement()
+            .accessibilityLabel(Text("Catch"))
+            .accessibilityHint(Text("Tap as the ball arrives"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onAccessibleCatch() }
+    }
+
+    /// The Catch disc with its timing ring: closing onto the disc as the ball comes in, a butter band round it as
+    /// wide as the window, the disc lit while a press is in time.
+    private func catchDisc(cue: Baseball.CatchCue?) -> some View {
+        let size = AppTheme.HUD.mainActionSize
+        let closing = CGFloat(cue?.closing ?? 1)
+        let live = cue?.live ?? false
+        return ActionDisc(title: "Catch", symbol: "hand.raised.fill", tint: tint, isLive: live, taps: catchTaps)
+            .overlay {
+                if let cue {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(AppTheme.Accent.butter.opacity(0.45),
+                                          lineWidth: max(4, size * CGFloat(cue.window) * 0.6))
+                            .frame(width: size + 16, height: size + 16)
+                        Circle()
+                            .strokeBorder(live ? AppTheme.Accent.butter : AppTheme.Surface.oat, lineWidth: 4)
+                            .frame(width: size + 16 + closing * size * 0.9, height: size + 16 + closing * size * 0.9)
+                            .opacity(cue.closing >= 1 ? 0 : 1)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+    }
+
+    /// The Dive disc: live once the catch band is open, painted bright when the run is coming up just short.
+    /// Drawn at four fifths of the Catch disc and laid out at that size too, so its touch circle is exactly the
+    /// disc drawn (and never reaches over the Catch half beside it).
+    private func diveDisc(live: Bool, urgent: Bool) -> some View {
+        let size = AppTheme.HUD.mainActionSize * 0.8
+        return ActionDisc(title: "Dive", symbol: "figure.fall",
+                          tint: urgent ? DesignTokens.Accent.butter.light : tint, isLive: live, taps: diveTaps)
+            .scaleEffect(0.8)
+            .frame(width: size, height: size)
+            .overlay {
+                Circle()
+                    .fill(.clear)
+                    .contentShape(Circle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { _ in
+                                guard !diveDown else { return }
+                                diveDown = true
+                                dive()
+                            }
+                            .onEnded { _ in diveDown = false }
+                    )
+                    .accessibilityElement()
+                    .accessibilityLabel(Text("Dive"))
+                    .accessibilityHint(Text("Dives for the ball"))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { dive() }
+            }
+    }
+
+    private func dive() {
+        guard !clock.isPaused else { return }
+        diveTaps += 1
+        send(client.divePress(at: clock.now()))
     }
 
     private func send(_ action: Baseball.Action?) {
         if let action { onAction(action) }
+    }
+
+    /// Sends a press's actions in order (a stick mark still waiting for its slot, then the try).
+    private func send(_ actions: [Baseball.Action]) {
+        for action in actions { onAction(action) }
     }
 }
 
