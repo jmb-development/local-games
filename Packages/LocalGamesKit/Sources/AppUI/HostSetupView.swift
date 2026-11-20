@@ -92,6 +92,9 @@ struct HostSetupView: View {
             .foregroundStyle(AppTheme.Ink.secondary)
         }
         .scrollContentBackground(.hidden)
+        // On an iPad the form sits in a readable centred column (the backdrop still fills the window). No change on
+        // a phone, which is narrower than the column.
+        .readableColumn()
         .background { AppBackground() }
         .tint(AppTheme.accent)
         .navigationTitle("Host a game")
@@ -117,6 +120,8 @@ struct HostSetupView: View {
             }
             .padding(.horizontal, AppTheme.Spacing.gutter)
             .padding(.vertical, AppTheme.Spacing.xs)
+            // The buttons stay in the form's column on an iPad rather than stretching edge to edge.
+            .readableColumn()
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: chosenGameID)

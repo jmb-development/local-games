@@ -163,6 +163,8 @@ private struct JoiningView: View {
                 .buttonStyle(.capsuleSecondary)
         }
         .padding(AppTheme.Spacing.xl)
+        // On an iPad the lines wrap in a readable centred column. No change on a phone.
+        .readableColumn()
         .setDownEntrance()
     }
 
@@ -264,6 +266,8 @@ private struct StartingView: View {
             }
         }
         .padding(AppTheme.Spacing.xl)
+        // A long game title wraps in a readable centred column on an iPad. No change on a phone.
+        .readableColumn()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { AppBackground() }
     }
@@ -350,6 +354,8 @@ private struct DisconnectedView: View {
             .padding(.top, AppTheme.Spacing.xs)
         }
         .padding(AppTheme.Spacing.xl)
+        // On an iPad the lines wrap in a readable centred column. No change on a phone.
+        .readableColumn()
     }
 }
 #endif

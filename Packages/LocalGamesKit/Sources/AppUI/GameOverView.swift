@@ -209,10 +209,14 @@ struct GameOverView: View {
             }
             .padding(.horizontal, AppTheme.Spacing.gutter)
             .padding(.vertical, AppTheme.Spacing.xs)
+            // On an iPad the buttons stay about as wide as the standings cards (520) rather than stretching edge
+            // to edge. No change on a phone.
+            .readableColumn(maxWidth: ScreenLayout.sheetWidth)
         } else {
             WaitingCapsule(text: "Waiting for \(session.lobby.host?.name ?? "the host") to start the next round\u{2026}")
                 .padding(.horizontal, AppTheme.Spacing.gutter)
                 .padding(.vertical, AppTheme.Spacing.xs)
+                .readableColumn(maxWidth: ScreenLayout.sheetWidth)
         }
     }
 

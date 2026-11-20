@@ -21,17 +21,25 @@ struct HomeView: View {
     @Environment(SharePlayController.self) private var sharePlay: SharePlayController?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Home's measured width. On an iPad it is wider than the readable column, and `sideInset` centres the content.
+    @State private var screenWidth: CGFloat = 0
 
     /// `UserDefaults` key for the dismissed intro card.
     static let introDismissedKey = "home.togetherIntroDismissed"
 
     private var isInCall: Bool { sharePlay?.isInCall == true }
 
+    /// Extra side margin added to every gutter on Home, so the header, cards and grid sit in a readable centred column
+    /// on an iPad while the hero wash and the sideways rows (Featured, chips) still reach the window's edges. Zero on
+    /// a phone, which is narrower than the column.
+    private var sideInset: CGFloat { CGFloat(ScreenLayout.columnInset(width: Double(screenWidth))) }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
                     HomeHeader(profile: model.profile, isInCall: isInCall) { editingProfile = true }
+                        .padding(.horizontal, sideInset)
                     // A game this phone was in a moment ago (the app was closed or lost the host): one tap back in.
                     if let offer = model.rejoinOffer {
                         RejoinCard(record: offer,
@@ -42,13 +50,13 @@ struct HomeView: View {
                                            model.dismissRejoinOffer()
                                        }
                                    })
-                            .padding(.horizontal, AppTheme.Spacing.gutter)
+                            .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
                             .transition(.opacity)
                     }
                     // FaceTime shows up only while on a call; off a call, the intro explains how to play together.
                     if let sharePlay, sharePlay.isInCall {
                         SharePlayCard(controller: sharePlay)
-                            .padding(.horizontal, AppTheme.Spacing.gutter)
+                            .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     } else if !introDismissed {
                         TogetherIntroCard(hasComputerGames: !model.botGames.isEmpty) {
@@ -56,7 +64,7 @@ struct HomeView: View {
                                 introDismissed = true
                             }
                         }
-                        .padding(.horizontal, AppTheme.Spacing.gutter)
+                        .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
                         .transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                     }
                 }
@@ -67,7 +75,7 @@ struct HomeView: View {
                 if let featured = featuredGames, !featured.isEmpty {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                         SectionHeading(section: .featured, count: featured.count)
-                            .padding(.horizontal, AppTheme.Spacing.l)
+                            .padding(.horizontal, AppTheme.Spacing.l + sideInset)
                         featuredRow(featured)
                     }
                 }
@@ -76,9 +84,9 @@ struct HomeView: View {
                         Text("All games")
                             .textRole(.eyebrow)
                             .accessibilityAddTraits(.isHeader)
-                            .padding(.horizontal, AppTheme.Spacing.l)
+                            .padding(.horizontal, AppTheme.Spacing.l + sideInset)
                         CategoryChips(categories: model.categories, showsComputerChip: !model.botGames.isEmpty,
-                                      filter: $model.filter)
+                                      filter: $model.filter, sideInset: sideInset)
                     }
                     gameGrid
                 }
@@ -89,6 +97,7 @@ struct HomeView: View {
                        value: model.rejoinOffer)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { screenWidth = $0 }
         .background { AppBackground() }
         // Titled so the back button on Host and Join reads "KTG", but the title itself stays hidden:
         // the header already says where you are.
@@ -167,8 +176,11 @@ struct HomeView: View {
         action?()
     }
 
+    /// Two cards side by side on a phone, three in an iPad's wider column, one at accessibility text sizes.
     private var columns: [GridItem] {
-        let count = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        let columnWidth = ScreenLayout.columnWidth(width: Double(screenWidth))
+        let count = ScreenLayout.homeColumns(contentWidth: columnWidth,
+                                             accessibilityText: dynamicTypeSize.isAccessibilitySize)
         return Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.s), count: count)
     }
 
@@ -192,27 +204,28 @@ struct HomeView: View {
             ForEach(model.homeSections.filter { $0.section != .featured }) { entry in
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                     SectionHeading(section: entry.section, count: entry.games.count)
-                        .padding(.horizontal, AppTheme.Spacing.l)
+                        .padding(.horizontal, AppTheme.Spacing.l + sideInset)
                     LazyVGrid(columns: columns, spacing: AppTheme.Spacing.s) {
                         ForEach(entry.games) { game in card(for: game, featured: false) }
                     }
-                    .padding(.horizontal, AppTheme.Spacing.gutter)
+                    .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
                 }
             }
             if model.labsAvailable {
                 ExperimentalToggle(isOn: $model.showsExperimentalGames)
-                    .padding(.horizontal, AppTheme.Spacing.gutter)
+                    .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
             }
             if model.showsExperimentalGames {
                 SimulatedLagPicker(lag: $model.simulatedLag)
-                    .padding(.horizontal, AppTheme.Spacing.gutter)
+                    .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
             }
         }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion),
                    value: model.showsExperimentalGames)
     }
 
-    /// The front door: big cards in a paged row, peeking the next one so it reads as scrollable.
+    /// The front door: big cards in a paged row, peeking the next one so it reads as scrollable. On an iPad the row
+    /// still scrolls across the whole window, but starts and ends at the readable column's edges.
     private func featuredRow(_ games: [AnyGame]) -> some View {
         ScrollView(.horizontal) {
             // A plain HStack (six cards): a lazy stack could rebuild a card scrolled far away and replay its entrance.
@@ -224,7 +237,7 @@ struct HomeView: View {
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
             // Room for the cards' shadows, which the scroll view would otherwise cut off.
             .padding(.vertical, AppTheme.Spacing.xs)
         }
@@ -250,7 +263,7 @@ struct HomeView: View {
             LazyVGrid(columns: columns, spacing: AppTheme.Spacing.s) {
                 ForEach(games) { game in card(for: game, featured: false) }
             }
-            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
         }
     }
 
@@ -302,7 +315,8 @@ struct HomeView: View {
 
     private static func playersText(_ n: Int) -> String { n == 1 ? "Just me" : "\(n) players" }
 
-    /// Host (the one tinted action) and Join, on glass, floating over the games.
+    /// Host (the one tinted action) and Join, on glass, floating over the games. On an iPad the buttons stay in the
+    /// readable column, lined up with the grid, rather than stretching edge to edge.
     private var actionBar: some View {
         GlassEffectContainer(spacing: AppTheme.Spacing.s) {
             ViewThatFits(in: .horizontal) {
@@ -310,7 +324,7 @@ struct HomeView: View {
                 VStack(spacing: AppTheme.Spacing.xs) { actionButtons }
             }
         }
-        .padding(.horizontal, AppTheme.Spacing.gutter)
+        .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
         .padding(.vertical, AppTheme.Spacing.xs)
     }
 
@@ -582,6 +596,9 @@ private struct CategoryChips: View {
     let categories: [GameCategory]
     let showsComputerChip: Bool
     @Binding var filter: CatalogFilter
+    /// Extra side margin (Home's readable column on an iPad; zero on a phone): the chips start in line with the
+    /// column but still scroll across the whole window.
+    var sideInset: CGFloat = 0
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -605,7 +622,7 @@ private struct CategoryChips: View {
                     }
                 }
             }
-            .padding(.horizontal, AppTheme.Spacing.gutter)
+            .padding(.horizontal, AppTheme.Spacing.gutter + sideInset)
         }
         .scrollIndicators(.hidden)
         // No edge effect or clipping strip: they drew a lighter band across Home behind the chips.

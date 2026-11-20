@@ -81,6 +81,8 @@ struct ComputerSetupSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            // A readable column when the sheet is wide (an iPad); no change on a phone.
+            .readableColumn(maxWidth: ScreenLayout.sheetWidth)
             .background { AppBackground() }
             .tint(AppTheme.accent)
             .navigationTitle("vs Computer")
@@ -99,6 +101,8 @@ struct ComputerSetupSheet: View {
                 .buttonStyle(.bigPrimary)
                 .padding(.horizontal, AppTheme.Spacing.gutter)
                 .padding(.vertical, AppTheme.Spacing.xs)
+                // In the list's column on a wide sheet, not stretched edge to edge.
+                .readableColumn(maxWidth: ScreenLayout.sheetWidth)
             }
             .sensoryFeedback(.selection, trigger: difficulty)
             .sensoryFeedback(.selection, trigger: opponents)

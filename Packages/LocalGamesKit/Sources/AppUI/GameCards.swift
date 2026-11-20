@@ -219,6 +219,9 @@ struct RulesSheet: View {
                     RulesContent(info: info)
                 }
                 .padding(AppTheme.Spacing.l)
+                // A sheet can be wide on an iPad (or full screen in a big Stage Manager window): keep the rules in a
+                // readable column. No change on a phone.
+                .readableColumn(maxWidth: ScreenLayout.sheetWidth)
             }
             .background { AppBackground() }
             .navigationTitle("How to play")
@@ -282,6 +285,8 @@ struct GameDetailSheet: View {
                 }
                 .padding(.horizontal, AppTheme.Spacing.l)
                 .padding(.bottom, AppTheme.Spacing.l)
+                // A readable column when the sheet is wide (an iPad); no change on a phone.
+                .readableColumn(maxWidth: ScreenLayout.sheetWidth)
             }
             .background { AppBackground() }
             .scrollEdgeEffectStyle(.soft, for: .bottom)
@@ -351,6 +356,8 @@ struct GameDetailSheet: View {
         }
         .padding(.horizontal, AppTheme.Spacing.gutter)
         .padding(.vertical, AppTheme.Spacing.xs)
+        // The buttons stay in the content's column on a wide sheet rather than stretching edge to edge.
+        .readableColumn(maxWidth: ScreenLayout.sheetWidth)
     }
 
     @ViewBuilder

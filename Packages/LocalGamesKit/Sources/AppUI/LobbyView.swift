@@ -98,6 +98,9 @@ struct LobbyView: View {
         .listSectionSpacing(AppTheme.Spacing.m)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
+        // On an iPad the lobby sits in a readable centred column (the backdrop still fills the window). No change
+        // on a phone, which is narrower than the column.
+        .readableColumn()
         .background { AppBackground() }
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: lobby.players)
         .navigationTitle(lobby.sessionName)
@@ -353,6 +356,8 @@ struct LobbyView: View {
         .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: host?.startBlockedReason)
         .padding(.horizontal, AppTheme.Spacing.gutter)
         .padding(.vertical, AppTheme.Spacing.xs)
+        // Start stays in the lobby's column on an iPad rather than stretching edge to edge.
+        .readableColumn()
         .sensoryFeedback(trigger: host?.canStart == true) { old, new in !old && new ? SensoryFeedback.selection : nil }
     }
 }
@@ -757,6 +762,8 @@ struct GamePickerSheet: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
+            // A readable column when the sheet is wide (an iPad); no change on a phone.
+            .readableColumn(maxWidth: ScreenLayout.sheetWidth)
             .background { AppBackground() }
             .navigationTitle("Pick a game")
             .navigationBarTitleDisplayMode(.inline)

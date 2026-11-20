@@ -175,6 +175,8 @@ private struct JoinBrowserContent: View {
                 }
             }
             .padding(AppTheme.Spacing.gutter)
+            // On an iPad the list of games sits in a readable centred column. No change on a phone.
+            .readableColumn()
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.setDown, reduceMotion: reduceMotion), value: hosts)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: searchIsSlow)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: help)
@@ -256,6 +258,8 @@ private struct JoinBrowserContent: View {
             .hudGlass()
             .padding(.horizontal, AppTheme.Spacing.gutter)
             .padding(.vertical, AppTheme.Spacing.xs)
+            // In the list's column on an iPad, not stretched across the window.
+            .readableColumn()
             .transition(.opacity.combined(with: .offset(y: 8)))
         }
     }
