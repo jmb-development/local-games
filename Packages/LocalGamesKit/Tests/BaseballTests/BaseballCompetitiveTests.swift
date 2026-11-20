@@ -239,6 +239,30 @@ final class BaseballCompetitiveTests: XCTestCase {
         XCTAssertGreaterThan(checked, 3)
     }
 
+    /// The half being played when a team left shows its runs, 0 included, not "X"; a match left before its first
+    /// pitch has nothing to show.
+    func testTheHalfInProgressShowsItsRuns() throws {
+        var t = Table(playerCount: 2, seed: 5)
+        let pitcher = try XCTUnwrap(t.state.pitcher), batter = try XCTUnwrap(t.state.batter)
+        try t.send(.pitch(Baseball.Aim(kind: .simmer, x: 0, y: 0, accuracy: 1)), as: pitcher)
+        XCTAssertEqual(t.state.half, 0)
+        XCTAssertEqual(t.state.halfRuns, 0)
+        try t.playerLeft(batter)
+        let result = try XCTUnwrap(t.result)
+        let line = Baseball.lineScore(t.state)
+        XCTAssertEqual(line[0][0], 0, "the top of the first was under way")
+        XCTAssertNil(line[1][0], "the bottom never started")
+        let runs = result.tables[0].rows
+        XCTAssertEqual(runs[0].cells.first, "0")
+        XCTAssertEqual(runs[1].cells.first, "X")
+        try checkBoxScore(result, state: t.state, label: "left in the first")
+
+        var early = Table(playerCount: 2, seed: 5)
+        try early.playerLeft(try XCTUnwrap(early.state.batter))
+        let none = Baseball.lineScore(early.state)
+        XCTAssertTrue(none.allSatisfy { $0.allSatisfy { $0 == nil } }, "no pitch, nothing played")
+    }
+
     private func checkBoxScore(_ result: GameResult, state: Baseball.State, label: String) throws {
         let line = Baseball.lineScore(state)
         XCTAssertEqual(line.count, 2)

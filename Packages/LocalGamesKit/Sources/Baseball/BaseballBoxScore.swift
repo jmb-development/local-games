@@ -6,16 +6,18 @@ import GameCore
 extension Baseball {
     /// Runs in each half-inning, `[team][inning - 1]`, for every inning played (at least `innings`): the closed
     /// halves from `State.line`; the half under way when the game ended (a team left) with the runs it had
-    /// scored; nil for a half not played (the bottom of the last inning when the home side was already ahead).
-    /// Each team's numbers add up to its runs on the scoreboard.
+    /// scored, 0 included, once the match had started (a pitch was thrown); nil for a half not played (the bottom
+    /// of the last inning when the home side was already ahead, or every half of a match left before its first
+    /// pitch). Each team's numbers add up to its runs on the scoreboard.
     public static func lineScore(_ state: State) -> [[Int?]] {
         let count = max(innings, state.inning)
         let open = 2 * (state.inning - 1) + state.half
+        let started = state.pitchNumber > 0 || !state.line.isEmpty
         return (0..<2).map { team in
             (0..<count).map { inning in
                 let index = 2 * inning + team
                 if index < state.line.count { return state.line[index] }
-                if index == open, index == state.line.count, state.halfRuns > 0 { return state.halfRuns }
+                if index == open, index == state.line.count, started { return state.halfRuns }
                 return nil
             }
         }
