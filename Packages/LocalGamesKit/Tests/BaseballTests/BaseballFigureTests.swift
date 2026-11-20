@@ -67,22 +67,26 @@ final class BaseballFigureTests: XCTestCase {
     /// The figure stands exactly the pieces' height (6) to the top of its cap, its soles on the table, and its
     /// arms, shoes and mitt inside the reach the framing is worked out with.
     func testTheFigureIsSixTall() {
+        // Poses are in the figure's own units; the piece's world sizes are brought into them (divided by the
+        // people's scale, exactly 1 today).
+        let k = SpoonBallProportions.figure
+        let pieceHeight = SpoonBallPieces.pieceHeight / k, footRadius = SpoonBallPieces.footRadius(.tomatoes) / k
         let standing = Fig.standing
-        XCTAssertEqual(standing.capTop.y, SpoonBallPieces.pieceHeight, accuracy: 0.01)
+        XCTAssertEqual(standing.capTop.y, pieceHeight, accuracy: 0.01)
         XCTAssertEqual(Fig.height, 6)
         for sole in [standing.soleLeft, standing.soleRight] {
             XCTAssertEqual(sole.y, 0, accuracy: 0.02, "standing on the table")
         }
         for hand in [standing.handLeft, standing.handRight] {
-            XCTAssertLessThan(simd_length(SIMD2(hand.x, hand.z)) + Fig.handRadius, SpoonBallPieces.footRadius(.tomatoes))
+            XCTAssertLessThan(simd_length(SIMD2(hand.x, hand.z)) + Fig.handRadius, footRadius)
         }
         let mitt = standing.mitt
-        XCTAssertLessThan(simd_length(SIMD2(mitt.x, mitt.z)) + Fig.mittHalf.z, SpoonBallPieces.footRadius(.tomatoes) + 0.1)
-        XCTAssertLessThan(Fig.shoe.x / 2 + Fig.shoeAhead, SpoonBallPieces.footRadius(.tomatoes))
+        XCTAssertLessThan(simd_length(SIMD2(mitt.x, mitt.z)) + Fig.mittHalf.z, footRadius + 0.1)
+        XCTAssertLessThan(Fig.shoe.x / 2 + Fig.shoeAhead, footRadius)
         // Nothing a figure does lifts it past its height or sinks a shoe into the table.
         for drive in drives {
             let p = Fig.pose(drive)
-            XCTAssertLessThanOrEqual(p.capTop.y, SpoonBallPieces.pieceHeight + 0.01)
+            XCTAssertLessThanOrEqual(p.capTop.y, pieceHeight + 0.01)
             XCTAssertGreaterThan(min(p.soleLeft.y, p.soleRight.y), -0.05)
         }
         // A toy: a big head (about a third of its height with the cap) on a short body.
@@ -219,9 +223,11 @@ final class BaseballFigureTests: XCTestCase {
             XCTAssertGreaterThan(reaching.mitt.y, p.mitt.y + 2, "raised")
             XCTAssertGreaterThan(simd_dot(reaching.mittFacing, [1, 0, 0]), 0.3, "its face forward")
         }
-        XCTAssertEqual(Fig.reachWeight(distance: 20), 0)
-        XCTAssertEqual(Fig.reachWeight(distance: 1), 1)
-        XCTAssertLessThan(Fig.reachWeight(distance: 6), Fig.reachWeight(distance: 4))
+        // World distances at the people's size (`reachWeight` takes the world's; exactly today's at scale 1).
+        let person: (Float) -> Float = { SpoonBallProportions.person($0) }
+        XCTAssertEqual(Fig.reachWeight(distance: person(20)), 0)
+        XCTAssertEqual(Fig.reachWeight(distance: person(1)), 1)
+        XCTAssertLessThan(Fig.reachWeight(distance: person(6)), Fig.reachWeight(distance: person(4)))
     }
 
     // MARK: Rigid limbs
@@ -284,7 +290,8 @@ final class BaseballFigureTests: XCTestCase {
                     XCTAssertLessThan(max(Fig.leadGrip, Fig.rearGrip), S.handleEnd)
                     XCTAssertLessThan(Fig.leadGrip, Fig.rearGrip)
                     // And the batter's body frame puts them back where the spoon is.
-                    let lead = Fig.batterBody(pose).act(drive.grip!.lead) + pose.feet
+                    // (The grip is in the figure's units, drawn at the people's size.)
+                    let lead = Fig.batterBody(pose).act(drive.grip!.lead * SpoonBallProportions.figure) + pose.feet
                     XCTAssertLessThan(simd_distance(lead, pose.point(along: Fig.leadGrip)), 1e-4, what)
                     // The head looks out toward the pitcher's side of the plate (front toward -Z).
                     let p = Fig.pose(drive)
@@ -306,10 +313,11 @@ final class BaseballFigureTests: XCTestCase {
                 let cocked = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 1, progress: nil)
                 let contact = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: Double(S.contact))
                 let through = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: 1)
-                XCTAssertGreaterThan(cocked.bowl.z, cocked.hands.z + 2, "cocked back toward the catcher at \(aim)")
-                XCTAssertGreaterThan(contact.bowl.x, contact.hands.x + 5, "across the plate at \(aim)")
+                // On the spoon's own scale (`SpoonBallSwing.spoonUnit`: today's, unless the zone is fitted).
+                XCTAssertGreaterThan(cocked.bowl.z, cocked.hands.z + 2 * S.spoonUnit, "cocked back toward the catcher at \(aim)")
+                XCTAssertGreaterThan(contact.bowl.x, contact.hands.x + 5 * S.spoonUnit, "across the plate at \(aim)")
                 XCTAssertGreaterThan(contact.bowl.x, -F.zoneScale, "over the plate")
-                XCTAssertLessThan(through.bowl.z, contact.bowl.z - 2, "on round toward the pitcher at \(aim)")
+                XCTAssertLessThan(through.bowl.z, contact.bowl.z - 2 * S.spoonUnit, "on round toward the pitcher at \(aim)")
                 // Mid-swing the bowl crosses the zone's plane, in the zone's width.
                 var crossed = false
                 var last = S.pose(aim: aim, kind: .tomatoes, difficulty: .easy, load: 0, progress: S.atTap)
@@ -430,13 +438,15 @@ final class BaseballFigureTests: XCTestCase {
     func testTheCatchersHandIsInTheMitt() {
         let crouch = Fig.pose({ var d = Fig.Drive(); d.crouch = Fig.catcherSink; d.lean = Fig.catcherLean; return d }())
         XCTAssertEqual(crouch.capTop.y * Fig.catcherScale, F.catcherHeight, accuracy: 1e-3)
-        XCTAssertGreaterThan(Fig.catcherScale, 0.7, "still a figure, not a doll")
-        XCTAssertLessThan(Fig.catcherScale, 1)
+        // Against the other people's size (`SpoonBallProportions.figure`, 1 today), which it grows to.
+        let full = SpoonBallProportions.figure
+        XCTAssertGreaterThan(Fig.catcherScale, 0.7 * full, "still a figure, not a doll")
+        XCTAssertLessThan(Fig.catcherScale, full)
         // Out fielding, the catcher grows smoothly to full size as it leaves the plate.
         XCTAssertEqual(Fig.catcherScale(away: 0), Fig.catcherScale)
         XCTAssertEqual(Fig.catcherScale(away: Fig.catcherHome), Fig.catcherScale)
-        XCTAssertEqual(Fig.catcherScale(away: Fig.catcherHome + Fig.catcherGrows), 1)
-        XCTAssertEqual(Fig.catcherScale(away: 40), 1)
+        XCTAssertEqual(Fig.catcherScale(away: Fig.catcherHome + Fig.catcherGrows), full)
+        XCTAssertEqual(Fig.catcherScale(away: 40), full)
         var last = Fig.catcherScale
         for k in 0...60 {
             let scale = Fig.catcherScale(away: Float(k) * 0.05)
@@ -498,12 +508,14 @@ final class BaseballFigureTests: XCTestCase {
     func testAFielderHasTheBallInTheMitt() {
         for side in [Fig.Side.left, .right] {
             for yaw in stride(from: Float(-3), through: 3, by: 1) {
-                for height in [F.ballRadius, F.ballRadius + Float(B.gloveHeight) * F.flightHeightScale, 3.4] {
+                // (A high one at the people's size; the figure placed at it, as the scene places it.)
+                for height in [F.ballRadius, F.ballRadius + Float(B.gloveHeight) * F.flightHeightScale,
+                               SpoonBallProportions.person(3.4)] {
                     let spot = SIMD3<Float>(10, F.boardTop, -20)
                     let ball = spot + [0, height, 0]
                     let feet = Fig.steppedBack(feet: spot, ball: ball, yaw: yaw)
                     XCTAssertEqual(simd_distance(feet, spot), Fig.fieldAhead, accuracy: 1e-4)
-                    let place = Fig.Placement(feet: feet, yaw: yaw)
+                    let place = Fig.Placement(feet: feet, yaw: yaw, scale: SpoonBallProportions.figure)
                     XCTAssertEqual(simd_distance(simd_normalize((ball - feet) * [1, 0, 1]), place.forward), 0, accuracy: 0.05)
                     let local = place.local(ball)
                     let weight = Fig.reachWeight(distance: simd_distance(ball, place.world([0, Fig.hipY + Fig.shoulderUp, 0])))

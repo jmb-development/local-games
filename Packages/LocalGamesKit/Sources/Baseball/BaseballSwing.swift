@@ -29,31 +29,44 @@ import simd
 public enum SpoonBallSwing {
     typealias F = SpoonBallFraming
 
-    // MARK: The spoon (world units along the spoon, from the hands; sized to the batter, `SpoonBallProportions`)
+    // MARK: The spoon (world units along the spoon, from the hands)
 
     private static func person(_ length: Float) -> Float { SpoonBallProportions.person(length) }
+    /// A length of the spoon itself, written at today's size: sized to the zone it swings through
+    /// (`SpoonBallFraming.zoneUnit`), which is the batter's own size unless the zone is fitted to the batter
+    /// (`SpoonBallProportions.zoneFit`). Fitted, the spoon is a bat's length against the zone (about 0.6 of the
+    /// batter's height), its bowl the size it is today against the ball and the plate. The end the hands hold (the
+    /// butt behind them, the grip) stays sized to the hands.
+    private static func spoon(_ length: Float) -> Float { length * spoonUnit }
+    /// The spoon's scale against today's (`SpoonBallFraming.zoneUnit`): what its own sizes, and the shape of a
+    /// pose's margins, are measured in.
+    public static var spoonUnit: Float { F.zoneUnit }
+    /// Today's value at no fit, `fitted` with the zone fitted (exactly `today` at `zoneFit` 0).
+    private static func fitting(_ today: Float, _ fitted: Float) -> Float {
+        today + (fitted - today) * SpoonBallProportions.fit
+    }
 
     /// The handle's knob, behind the hands.
     public static var butt: Float { person(-0.45) }
     /// The handle's radius and the knob's.
-    public static var handleRadius: Float { person(0.2) }
-    public static var knobRadius: Float { person(0.24) }
+    public static var handleRadius: Float { spoon(0.2) }
+    public static var knobRadius: Float { spoon(0.24) }
     /// The hands' grip, a slightly fatter ball at the pivot.
     public static var gripRadius: Float { person(0.27) }
     /// The middle of the bowl, and the bowl's half-length, half-width (its face) and half-depth.
-    public static var bowlCentre: Float { person(7.8) }
-    public static var bowlHalf: SIMD3<Float> { SpoonBallProportions.person(SIMD3<Float>(1.3, 0.9, 0.3)) }
+    public static var bowlCentre: Float { spoon(7.8) }
+    public static var bowlHalf: SIMD3<Float> { SIMD3<Float>(1.3, 0.9, 0.3) * F.zoneUnit }
     /// Where the handle ends, a little inside the bowl so the two read as one piece.
-    public static var handleEnd: Float { bowlCentre - bowlHalf.x + person(0.35) }
+    public static var handleEnd: Float { bowlCentre - bowlHalf.x + spoon(0.35) }
     /// The bowl's far end.
     public static var tip: Float { bowlCentre + bowlHalf.x }
     /// The whole spoon, knob to tip: 9.8, about 1.6 times a figure's height (a real wooden spoon is about three
     /// times a toy figure's, so this is a small one).
     public static var length: Float { tip - butt + knobRadius }
     /// The farthest along the spoon a ring's middle may be at contact: on the bowl, short of its very end.
-    public static var reach: Float { tip - person(0.25) }
+    public static var reach: Float { tip - spoon(0.25) }
     /// Where along the spoon the batter lines a far ring up (a little inside `reach`).
-    static var aimReach: Float { reach - person(0.2) }
+    static var aimReach: Float { reach - spoon(0.2) }
 
     // MARK: Timing (drawing only: the rules time the swing from the tap)
 
@@ -70,23 +83,30 @@ public enum SpoonBallSwing {
     public static let cockedTilt: Float = 1.2
     /// The lowest the spoon's line goes at contact: just over the plate's rim with the bowl turned flat, through
     /// any ball drawn at the lowest a pitch is ever drawn (`SpoonBallFraming.pitchFloor`).
-    public static var lineFloor: Float { F.plateRimTop + bowlHalf.z + person(0.06) }
+    public static var lineFloor: Float { F.plateRimTop + bowlHalf.z + spoon(0.06) }
     /// The hands' height range in the world: down to the line's floor (a crouch, the hands just over the foot),
-    /// up to the piece's cap.
-    public static var handsLow: Float { lineFloor }
+    /// up to the piece's cap. With the zone fitted (and the floor down by the plate), never lower than they go
+    /// today (`lowestHands` over the board): a ring under that is met with the spoon tipped down to it.
+    public static var handsLow: Float {
+        fitting(lineFloor, max(lineFloor, SpoonBallProportions.above(F.boardTop, lowestHands)))
+    }
+    static let lowestHands: Float = 1.2
     public static var handsHigh: Float { SpoonBallProportions.above(F.boardTop, 5.0) }
     /// The step toward the plate for a ring on the far side, at most: as far as keeps the figure's reach
     /// (fully shuffled) `footClear` short of the cookie cutter's edge: about 1.7.
     public static func maxStep(_ kind: SpoonBallPieces.Kind) -> Float {
         -F.zoneOuter - footClear - (F.batterSpot.x + person(0.2) + SpoonBallPieces.footRadius(kind))
     }
-    public static var footClear: Float { person(1.05) }
+    public static var footClear: Float { fitting(person(1.05), person(fittedFootClear)) }
+    /// With the zone fitted the batter stands in close, as a real one does: the reach round its feet this far
+    /// (a person's size) short of the cutter's edge, so the bat-length spoon still covers the whole zone.
+    static let fittedFootClear: Float = 0.4
     /// The steepest the spoon's line is at contact when a flatter line still crosses the ring (radians), the
     /// least run it reckons the slope over (so a ring right beside the hands does not stand the spoon on end), and
     /// the part of the ring it must cross: seven tenths of the smallest ring (the one of a full-power swing) at the
     /// match's level.
     public static let maxTilt: Float = 0.6
-    public static var minRun: Float { person(3) }
+    public static var minRun: Float { spoon(3) }
     public static func targetHalf(difficulty: SpoonBallDifficulty) -> SIMD2<Float> {
         F.aimRadii(power: 1, difficulty: difficulty) * 0.7
     }
@@ -95,7 +115,8 @@ public enum SpoonBallSwing {
     /// The lean back from a ring close beside the hands, at most (radians).
     public static let maxLeanBack: Float = 0.2
     /// Below this the bowl starts to turn flat for a low ring; flat at `lineFloor`.
-    public static var scoopFrom: Float { SpoonBallProportions.above(F.boardTop, 2.8) }
+    /// (Fitted: from four tenths of the zone up from its bottom, as today.)
+    public static var scoopFrom: Float { fitting(SpoonBallProportions.above(F.boardTop, 2.8), F.zoneY - 0.6 * F.zoneScale) }
     /// The highest the spoon's tip rises in the follow-through (world units).
     public static var followCeiling: Float { SpoonBallProportions.above(F.boardTop, 12) }
     /// How the swing itself leans the piece in (radians at progress `p`).
@@ -289,7 +310,8 @@ public enum SpoonBallSwing {
             swing = swingLean(p)
         } else {
             up = min(max(line.up, readyHandsUp), handsHigh - line.feet.y)
-            upright = SIMD3(line.feet.x + sideRadius(kind, at: up), line.feet.y + up, F.spoonHandsZ)
+            upright = SIMD3(line.feet.x + sideRadius(kind, at: up), line.feet.y + up,
+                            fitting(F.spoonHandsZ, line.feet.z + person(readyHandsBack)))
         }
         // Waiting, cocked back and in the follow-through, the tip never rises past `followCeiling` (under the
         // HUD's top row): only the contact line itself may be steeper (for a high ring right beside the batter),
@@ -313,6 +335,9 @@ public enum SpoonBallSwing {
     /// up and back over the rear shoulder and leans away from the zone even for the farthest ring, and the
     /// count-in still draws it on back.
     public static let readyCock: Float = 0.8
+    /// With the zone fitted (and the spoon a bat's length), the hands wait back by the rear shoulder, this far
+    /// behind the feet toward the catcher, so the short spoon still stands up and back over that shoulder.
+    static let readyHandsBack: Float = 0.7
     /// How high above the feet the hands are held in the ready stance: just under the shoulders.
     public static var readyHandsUp: Float { person(SpoonBallFigure.hipY + SpoonBallFigure.shoulderUp - 0.5) }
 

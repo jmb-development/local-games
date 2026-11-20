@@ -75,7 +75,9 @@ final class BaseballPitchFlightTests: XCTestCase {
     func testTheFlightIsGravityPlusSpin() {
         for pitch in pitches {
             let flight = B.PitchFlight(pitch)
-            let expected = SIMD3<Double>(0, -B.PitchFlight.gravity, 0) + pitch.kind.spinAcceleration * pitch.breakScale
+            // Sized with the zone (`SpoonBallFraming.zoneUnit`, 1 today), so a pitch's shape in zone units holds.
+            let expected = (SIMD3<Double>(0, -B.PitchFlight.gravity, 0) + pitch.kind.spinAcceleration * pitch.breakScale)
+                * Double(F.zoneUnit)
             XCTAssertEqual(flight.acceleration, expected)
             XCTAssertEqual(flight.acceleration.z, 0, "nothing slows it toward the plate")
             for k in 0...10 {
@@ -173,23 +175,28 @@ final class BaseballPitchFlightTests: XCTestCase {
         // Swirl starts out wide, the Simmer lofted), and the fastball is fastest overall too.
         XCTAssertGreaterThan(sizzler.releaseVelocity.z, swirl.releaseVelocity.z * 1.2)
         XCTAssertGreaterThan(swirl.releaseVelocity.z, simmer.releaseVelocity.z * 1.15)
-        XCTAssertGreaterThan(sizzler.releaseVelocity.z, 20)
-        XCTAssertLessThan(simmer.releaseVelocity.z, 15)
+        // Speeds toward the plate are the hand's depth over the host's flight time: in units of that depth (17
+        // today, so exactly 20 and 15), since the hand moves with the pitcher's size about the mound.
+        let depth = -B.releaseWorld.z / 17
+        XCTAssertGreaterThan(sizzler.releaseVelocity.z, 20 * depth)
+        XCTAssertLessThan(simmer.releaseVelocity.z, 15 * depth)
         XCTAssertGreaterThan(sizzler.releaseSpeed, max(swirl.releaseSpeed, simmer.releaseSpeed))
-        // Break, halfway in, off the straight line from the hand to the spot.
-        XCTAssertLessThan(abs(sizzler.midwayBend.x), 0.3)
-        XCTAssertLessThan(abs(sizzler.midwayBend.y), 1.1, "the Sizzler's backspin keeps it on a flat line")
-        XCTAssertGreaterThan(abs(swirl.midwayBend.x), 3, "the Swirl sweeps a ball's width and more")
+        // Break, halfway in, off the straight line from the hand to the spot: in the zone's own units (a zone
+        // half-width is 3 at today's size), since a pitch's break is sized with the zone.
+        let zone = Double(F.zoneScale) / 3
+        XCTAssertLessThan(abs(sizzler.midwayBend.x), 0.3 * zone)
+        XCTAssertLessThan(abs(sizzler.midwayBend.y), 1.1 * zone, "the Sizzler's backspin keeps it on a flat line")
+        XCTAssertGreaterThan(abs(swirl.midwayBend.x), 3 * zone, "the Swirl sweeps a ball's width and more")
         XCTAssertGreaterThan(abs(swirl.midwayBend.x), 8 * abs(sizzler.midwayBend.x))
-        XCTAssertGreaterThan(simmer.midwayBend.y, 2, "the Simmer floats over its line (two thirds of a zone) and drops late")
+        XCTAssertGreaterThan(simmer.midwayBend.y, 2 * zone, "the Simmer floats over its line (two thirds of a zone) and drops late")
         XCTAssertGreaterThan(simmer.midwayBend.y, 5 * sizzler.midwayBend.y)
-        XCTAssertLessThan(simmer.acceleration.y, sizzler.acceleration.y - 6, "and drops harder")
+        XCTAssertLessThan(simmer.acceleration.y, sizzler.acceleration.y - 6 * zone, "and drops harder")
         // Out of the hand: the Swirl heads out to the first-base side (it breaks back toward third), the Simmer
         // is lofted, the Sizzler leaves nearly on its line.
         let toSpot = B.plateCrossing(B.PitchRecord(number: 1, kind: .swirl, x: 0, y: 0, aimX: 0, aimY: 0)) - B.releaseWorld
         XCTAssertLessThan(toSpot.x, 0)
         XCTAssertGreaterThan(swirl.releaseVelocity.x, 5, "the Swirl starts out wide")
-        XCTAssertLessThan(swirl.acceleration.x, -20, "and sweeps back across")
+        XCTAssertLessThan(swirl.acceleration.x, -20 * zone, "and sweeps back across")
         XCTAssertGreaterThan(simmer.releaseVelocity.y / simmer.releaseVelocity.z, 0.35, "lofted")
         XCTAssertLessThan(sizzler.releaseVelocity.y / sizzler.releaseVelocity.z, simmer.releaseVelocity.y / simmer.releaseVelocity.z / 3)
         // The grade still shapes it: a perfect Swirl bends more than a good one, a hanging one hardly at all.
@@ -344,9 +351,11 @@ final class BaseballPitchFlightTests: XCTestCase {
             let mitt = Path.mitt(pitch)
             XCTAssertLessThanOrEqual(abs(mitt.x), Path.catcherReach)
             let rest = Path.drawn(pitch, at: pitch.plateTime + end + 0.2)
-            XCTAssertEqual(rest.z, mitt.z - 0.3, accuracy: 1e-4)
+            // The pocket is a person's size into the mitt (`pocketBase`; exactly today's 0.2 up, 0.3 in at scale 1).
+            let pocket = SpoonBallProportions.person(SIMD3<Float>(0, 0.2, -0.3))
+            XCTAssertEqual(rest.z, mitt.z + pocket.z, accuracy: 1e-4)
             if abs(rest.x) <= Path.catcherReach {
-                XCTAssertLessThan(length(rest - (mitt + SIMD3(0, 0.2, -0.3))), 1e-4, "\(name): in the pocket")
+                XCTAssertLessThan(length(rest - (mitt + pocket)), 1e-4, "\(name): in the pocket")
             } else {
                 XCTAssertEqual(mitt.x, rest.x.sign == .minus ? -Path.catcherReach : Path.catcherReach,
                                "\(name): the mitt stretches as far as it goes")
