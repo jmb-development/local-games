@@ -167,10 +167,14 @@ public struct DuelMoveTaps: Equatable, Sendable {
 public struct DuelMoveFlicks: Equatable, Sendable {
     /// How far back (seconds) a flick is measured.
     public static let window = 0.1
-    /// Points the thumb must rise within `window` to jump.
-    public static let jumpRise = 16.0
-    /// The most a jump flick may lean from straight up (radians, 60 degrees).
-    public static let jumpTilt = 60.0 * .pi / 180
+    /// Points the thumb must rise within `window` to jump (only rise above the stick's centre counts, so coming
+    /// back up from a push down never jumps).
+    public static let jumpRise = 18.0
+    /// A flick must end at least this far above the stick's centre.
+    public static let jumpAbove = 8.0
+    /// The most a jump flick may lean from straight up (radians, 50 degrees): a quick run start a little above
+    /// level stays a run.
+    public static let jumpTilt = 50.0 * .pi / 180
     /// A flicked jump is held at least this long (seconds). Longer than the rise takes to drop below
     /// `Tuning.jumpCutSpeed` (0.18 s), so a flick is always a full-height jump.
     public static let jumpHoldMin = 0.2
@@ -183,8 +187,14 @@ public struct DuelMoveFlicks: Equatable, Sendable {
     public static let dashSlant = 0.55
     /// The thumb must have rested this long (seconds) within `settleRadius` points before a dash flick.
     public static let settleTime = 0.15, settleRadius = 6.0
-    /// A dash flick may start with the stick leaning against it by at most this share of `DuelStick.travel`.
-    public static let dashLean = 0.35
+    /// A dash flick may start with the stick leaning against it by at most this share of `DuelStick.travel`
+    /// (more than that is a run being turned round).
+    public static let dashLean = 0.1
+    /// From a stick that isn't already leaning the dash's way by `dashFromRun` of travel (standing, or barely
+    /// moving), the flick must cover `dashDistance` within `dashQuick` seconds of leaving its rest: a real flick,
+    /// not the push that starts a run.
+    public static let dashFromRun = 0.3
+    public static let dashQuick = 0.04
 
     /// What one new thumb position pressed.
     public struct Presses: Equatable, Sendable {
@@ -234,6 +244,16 @@ public struct DuelMoveFlicks: Equatable, Sendable {
         restPoint = point
         restSince = downAt
         restOrigin = point
+    }
+
+    /// A new touch that keeps what is left of the last touch's flicked jump (its minimum hold), so putting the
+    /// thumb straight back down never cuts a flicked jump short.
+    public init(downAt: Double, at point: Vec2, after previous: DuelMoveFlicks?) {
+        self.init(downAt: downAt, at: point)
+        if let previous, previous.pressWasFlick, let at = previous.pressedAt {
+            pressedAt = at
+            pressWasFlick = true
+        }
     }
 
     /// Whether a flicked jump is still held at `now`.
@@ -291,8 +311,10 @@ public struct DuelMoveFlicks: Equatable, Sendable {
             if !blocked, !flickHeld(at: now) { press(flick: false) }
         } else if !otherHeld, rearmed, !blocked, let low = samples.max(by: { $0.p.y < $1.p.y }) {
             // The flick: a quick rise, not leaning too far.
-            let rise = low.p.y - point.y, side = abs(point.x - low.p.x)
-            if rise >= Self.jumpRise, side <= tan(Self.jumpTilt) * rise { press(flick: true) }
+            let rise = min(low.p.y, origin.y) - point.y, side = abs(point.x - low.p.x)
+            if rise >= Self.jumpRise, point.y - origin.y <= -Self.jumpAbove, side <= tan(Self.jumpTilt) * rise {
+                press(flick: true)
+            }
         }
 
         // The dash: a quick sideways move away from a spot the thumb had settled on.
@@ -311,7 +333,8 @@ public struct DuelMoveFlicks: Equatable, Sendable {
             } else if f.settled, !f.dashed, !out.jump, abs(dx) >= Self.dashDistance, abs(dy) <= Self.dashSlant * abs(dx) {
                 let way = dx > 0 ? 1 : -1
                 let lean = (f.from.x - f.origin.x) * Double(way)
-                if lean >= -Self.dashLean * DuelStick.travel {
+                let quick = lean >= Self.dashFromRun * DuelStick.travel || now - f.at <= Self.dashQuick + 1e-9
+                if lean >= -Self.dashLean * DuelStick.travel, quick {
                     out.dash = way
                 }
                 f.dashed = true
