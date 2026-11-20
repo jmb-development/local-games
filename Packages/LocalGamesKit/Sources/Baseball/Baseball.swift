@@ -353,14 +353,26 @@ public enum Baseball: GameDefinition {
     }
 
     /// A fielder's tap on a fielding chance, measured on their phone: `time` seconds after the play view arrived.
+    /// With the stick (`BaseballStick.swift`), a try can be a dive: `dx`, `dy` the way it dives (field units, unit
+    /// length, on 2 places; `Baseball.diveCatches`). nil (left out of the message): an ordinary try, as ever.
     public struct CatchAttempt: Codable, Sendable, Hashable {
         public var pitch: Int
         public var time: Double
-        enum CodingKeys: String, CodingKey { case pitch = "n", time = "t" }
+        public var dx: Double?
+        public var dy: Double?
+        enum CodingKeys: String, CodingKey { case pitch = "n", time = "t", dx, dy }
 
-        public init(pitch: Int, time: Double) {
+        public init(pitch: Int, time: Double, dive: Vec2? = nil) {
             self.pitch = pitch
             self.time = Baseball.round(time, 3)
+            self.dx = dive.map { Baseball.round($0.x, 2) }
+            self.dy = dive.map { Baseball.round($0.y, 2) }
+        }
+
+        /// The way this try dives (nil: not a dive).
+        public var diveToward: Vec2? {
+            guard let dx, let dy else { return nil }
+            return Vec2(dx, dy)
         }
     }
 
@@ -700,6 +712,16 @@ public enum Baseball: GameDefinition {
                 return resolveTake(&state, pitch: pitch)
             case let .field(attempt):
                 let chance = try validateCatch(state, attempt, from: player)
+                if let toward = attempt.diveToward, !isTargetRoute(state.route) {
+                    // A dive on the stick: from its moment the fielder flies out that way (every phone draws it
+                    // from here); it takes the ball if it was in time and it covers the ball (`diveCatches`).
+                    state.chance?.layout = attempt.time
+                    state.chance?.layoutX = attempt.dx
+                    state.chance?.layoutY = attempt.dy
+                    return resolveCatch(&state, fielded: diveCatches(at: attempt.time, toward: toward, chance: chance,
+                                                                     route: state.route),
+                                        by: player, lag: phaseElapsed(state) - attempt.time)
+                }
                 // A steered fielder just out of reach lays out for it (every phone draws the dive from here).
                 if laysOut(route: state.route, chance: chance) {
                     let moment = layoutMoment(min(attempt.time, phaseElapsed(state)), chance: chance)
@@ -838,6 +860,12 @@ public enum Baseball: GameDefinition {
             throw GameError("That catch didn't line up with the ball")
         }
         guard elapsed - attempt.time <= maxSwingLag else { throw GameError("That catch arrived too late") }
+        if attempt.dx != nil || attempt.dy != nil {
+            // A dive: a way to go, about one long (it is sent on 2 places).
+            guard let toward = attempt.diveToward, toward.isFinite, abs(toward.length - 1) <= 0.05 else {
+                throw GameError("That dive didn't make sense")
+            }
+        }
         return chance
     }
 

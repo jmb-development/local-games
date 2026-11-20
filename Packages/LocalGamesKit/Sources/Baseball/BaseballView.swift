@@ -27,8 +27,8 @@ import SwiftUI
 /// zone. My controls: the aim pad bottom-left moves the spoon ring, and pressing and holding the Swing disc
 /// bottom-right loads the swing (let go to swing), when I bat; the pitch chips and zone pad when I pitch; tap
 /// anywhere to catch (bottom-right disc) when a ball comes to my side's glove (test builds, `Baseball.chaseFielding`:
-/// when I run the fielder, hold anywhere to run them to the spot under my thumb and let go in the circle to catch,
-/// `ChaseControls`; a teammate's phone cheers them on); after my catch, when a throw can get
+/// when I run the fielder, the left thumb is a stick that runs them and the right has Catch and Dive,
+/// `StickFieldingControls`; a teammate's phone cheers them on); after my catch, when a throw can get
 /// someone out, a four-button throw pad comes up under my right thumb, laid out like the diamond (second top,
 /// first right, third left, home bottom), with the best throw lit, and I tap a base on it (`ThrowPad`); the live
 /// bases are marked on the field for everyone (`ThrowMarkers`, never touchable). The batting layout's rectangles
@@ -167,8 +167,10 @@ struct SpoonBallView: View {
             }
             .transition(.opacity)
         } else if client.steersChance {
-            // The chance is mine to run (test builds, `Baseball.chaseFielding`): hold to steer, let go to catch.
-            ChaseControls(client: client, clock: clock, tint: tint, onAction: sendChase, onAccessibleCatch: field)
+            // The chance is mine to run (test builds, `Baseball.chaseFielding`): the stick under the left thumb,
+            // Catch and Dive under the right.
+            StickFieldingControls(client: client, clock: clock, tint: tint, onAction: sendChase,
+                                  onAccessibleCatch: field)
                 .transition(.opacity)
         } else if client.isFielding && view.phase == .play && view.chance != nil {
             FieldingControls(client: client, tint: tint, onCatch: field)
@@ -211,7 +213,7 @@ struct SpoonBallView: View {
         if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
     }
 
-    /// What a touch on the steering layer came to: a steering mark, or the catch (with its haptic).
+    /// What a touch on the stick layer came to: a steering mark, or the catch or dive (with its haptic).
     private func sendChase(_ action: Baseball.Action) {
         guard !clock.isPaused else { return }
         context.send(action)
@@ -847,9 +849,15 @@ private struct CallSlot: View {
         }
         // My catch, at once. In time but the fielder wasn't there: where to run next time.
         if view.phase == .play, let made = client.myCatchMade {
+            // On the stick, a little more about how it went: juggled but held, bobbled, or early or late.
+            let feel = client.usesStick ? client.myCatchFeel : nil
             if made {
-                return Item(title: "Got it", symbol: "checkmark.circle.fill", fill: DesignTokens.Accent.sage.light,
-                            isCall: false, big: true)
+                return Item(title: feel == .juggled ? "Juggled it, got it!" : "Got it", symbol: "checkmark.circle.fill",
+                            fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
+            }
+            if let feel, feel != .outOfReach {
+                let title = feel == .bobbled ? "Bobbled it!" : feel == .early ? "Too early" : "Too late"
+                return Item(title: title, symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
             }
             if client.missedTheSpot {
                 let fly = (view.chance ?? view.hit?.chance ?? view.foul).map { $0.hang > 0 } ?? true
@@ -883,10 +891,10 @@ private struct CallSlot: View {
                 let name = players.first(where: { $0.id == chaser })?.name ?? "team"
                 return Item(title: "Go, \(name)!", symbol: "figure.run", fill: nil, isCall: false, big: true)
             }
-            // Mine to run: hold to steer, then let go (or tap) in the circle.
+            // Mine to run: the stick, then Catch (or Dive) as the ball arrives.
             if client.steersChance {
                 let now = clock.now()
-                // Just out of reach: the try is a dive (a lift, or a tap with the thumb already up).
+                // Coming up just short of the ball: dive for it.
                 if client.showsDive(at: now) {
                     return Item(title: "Dive!", symbol: "figure.fall", fill: DesignTokens.Accent.butter.light,
                                 isCall: false, big: true)
@@ -896,7 +904,7 @@ private struct CallSlot: View {
                                 isCall: false, big: true)
                 }
                 if !client.chaseBandIsOpen(at: now) {
-                    return Item(title: chance.hang > 0 ? "Hold to run to the shadow" : "Hold to run to the glove",
+                    return Item(title: chance.hang > 0 ? "Run to the shadow" : "Run to the glove",
                                 symbol: "figure.run", fill: nil, isCall: false, big: false)
                 }
                 if !client.chaseWindowIsOpen(at: now) {

@@ -342,9 +342,13 @@ extension Baseball {
         /// A foul pop-up (real flight, `Baseball.flightFoulPlay`): caught, the batter is out; missed, it is a
         /// foul ball and the at-bat goes on. nil for a fair ball.
         public var foul: Bool?
+        /// A dive made on the stick (`Baseball.diveCatches`): the way it dived (field units, unit length), with
+        /// `layout` its moment. nil for every other try, and for a lay-out made the old way (toward the ball).
+        public var layoutX: Double?
+        public var layoutY: Double?
         enum CodingKeys: String, CodingKey {
             case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
-            case difficulty = "df", flight = "bl", foul = "fo"
+            case difficulty = "df", flight = "bl", foul = "fo", layoutX = "lx", layoutY = "ly"
         }
 
         public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,
@@ -365,6 +369,12 @@ extension Baseball {
 
         /// The sizes this chance is judged by (`difficulty`'s).
         public var tuning: SpoonBallDifficulty.Tuning { (difficulty ?? .easy).tuning }
+
+        /// The way a stick dive went (`layoutX`, `layoutY`; nil: none).
+        public var layoutToward: Vec2? {
+            guard let layoutX, let layoutY else { return nil }
+            return Vec2(layoutX, layoutY)
+        }
     }
 
     /// A ball in play and everything that happened, enough for every phone to animate it the same way.
