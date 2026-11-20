@@ -56,6 +56,9 @@ struct RejoinSearch: Equatable {
 
     private(set) var status: Status = .looking
     private(set) var failures = 0
+    /// True once `searchedLong` came, even if an invitation was out then: a later fall back to looking shows
+    /// "Can't find …" at once instead of waiting for a timer that already fired.
+    private(set) var timeRanOut = false
 
     /// True once `maxFailures` invitations failed: no more until Try again.
     var gaveUp: Bool { failures >= Self.maxFailures }
@@ -80,19 +83,22 @@ struct RejoinSearch: Equatable {
         return true
     }
 
-    /// The moment to retry came, but the game is no longer listed nearby: back to looking.
+    /// The moment to retry came, but the game is no longer listed nearby: back to looking, or straight to
+    /// "Can't find …" if the search already ran out of time.
     mutating func hostMissing() {
-        if status == .joining { status = .looking }
+        if status == .joining { status = timeRanOut ? .notFound : .looking }
     }
 
-    /// Looked for a while (`RejoinView.notFoundDelay`) without getting in.
+    /// Looked for a while (`RejoinView.notFoundDelay`) without getting in. Remembered when an invitation is out.
     mutating func searchedLong() {
+        timeRanOut = true
         if status == .looking { status = .notFound }
     }
 
-    /// Try again: start over, with a fresh count of failures.
+    /// Try again: start over, with a fresh count of failures and a fresh search time.
     mutating func tryAgain() {
         failures = 0
+        timeRanOut = false
         status = .looking
     }
 }
