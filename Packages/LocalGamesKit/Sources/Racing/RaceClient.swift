@@ -330,7 +330,10 @@ public struct RaceFrame {
 /// triggering SwiftUI updates. Keep one per view in `@State`; feed it with the same clock for receive and frame.
 public final class RaceClient {
     public let me: PlayerID
-    public private(set) var buffer = SnapshotBuffer<Racing.PublicView>(capacity: 32, delay: 0.1, tickInterval: Racing.dt)
+    /// Rivals are drawn 0.15 s in the past: peer-to-peer Wi-Fi often delivers updates in bursts a tenth of a second
+    /// or more apart, and a shorter delay ran the buffer dry (rivals stopped, then hopped). Near my kart they are
+    /// drawn on my own timeline anyway (`bringRivalsToMyTime`), so contact is unaffected.
+    public private(set) var buffer = SnapshotBuffer<Racing.PublicView>(capacity: 32, delay: 0.15, tickInterval: Racing.dt)
     public private(set) var predictor = CarPredictor()
     public private(set) var trackID: RaceTrackID?
     public private(set) var track: Track?
@@ -600,7 +603,7 @@ public final class RaceClient {
     static let rivalBlendTime: Double = 0.25
 
     /// Draws rivals close to my kart where my kart actually meets them. My kart is predicted (where it is now) and
-    /// the snapshots show the others in the past, by a round trip plus the buffer's delay (about 0.3 s on a
+    /// the snapshots show the others in the past, by a round trip plus the buffer's delay (about 0.35 s on a
     /// FaceTime call, 60 units at racing speed), so a rival beside me was drawn well behind where my prediction
     /// bumps into it: I would be knocked by nothing, or drive through a kart that isn't really there. Near my kart
     /// a rival is drawn where my prediction pictures it now (`CarPredictor.rivalStates`); further off it is drawn
