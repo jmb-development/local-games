@@ -64,6 +64,11 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertEqual(made[1], 2)
         XCTAssertEqual(safe.state.outs, 0)
         XCTAssertEqual(safe.state.bases, 0b010, "on second, nobody on first (a ball, not a walk)")
+        // The call stays up until the throw is at the bag and a beat after, so every phone draws it through.
+        let takenAt = try XCTUnwrap(safe.state.pitch).plateTime + 0.05
+        let outAt = try XCTUnwrap(safe.state.steal?.outAt)
+        XCTAssertGreaterThan(outAt, takenAt + B.callSeconds - 0.3, "the throw lands late in the call")
+        XCTAssertGreaterThanOrEqual(takenAt + Double(safe.state.phaseSteps) * B.dt, outAt + B.stealTagSeconds - B.dt)
 
         // Out: off late on a quick pitch.
         var late = try pitched(bases: 0b001, kind: .sizzler, y: 1.6)

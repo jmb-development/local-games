@@ -922,8 +922,11 @@ public enum Baseball: GameDefinition {
     static func resolveTake(_ state: inout State, pitch: PitchRecord) -> [GameEffect] {
         guard state.steal != nil else { return callPitch(&state, pitch: pitch) }
         // Stealers: the catcher's throw first, then the call.
+        let at = phaseElapsed(state)
         let stolen = settleSteal(&state, foul: false, strikeout: pitch.isStrike && state.strikes + 1 >= strikesForOut)
-        return stolen + callPitch(&state, pitch: pitch)
+        let effects = stolen + callPitch(&state, pitch: pitch)
+        holdForStealThrow(&state, pitchClock: at)
+        return effects
     }
 
     /// The call on a pitch the batter let go: a strike, a ball or a walk.
@@ -981,8 +984,11 @@ public enum Baseball: GameDefinition {
         state.swing = swing
         guard let contact = contact(pitch: pitch, swing: swing, difficulty: state.difficulty) else {
             state.contactQuality = nil
+            let at = phaseElapsed(state)
             let stolen = settleSteal(&state, foul: false, strikeout: state.strikes + 1 >= strikesForOut)
-            return stolen + callStrike(&state, swinging: true)
+            let effects = stolen + callStrike(&state, swinging: true)
+            holdForStealThrow(&state, pitchClock: at)
+            return effects
         }
         state.contactQuality = contact.quality
         // Real flight (`flightPlay`) or the rules table (`fieldBall`, `fieldingChance`), drawing on the RNG in the

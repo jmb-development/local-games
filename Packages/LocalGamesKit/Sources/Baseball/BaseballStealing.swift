@@ -168,6 +168,17 @@ extension Baseball {
         return effects
     }
 
+    /// Seconds the call stays up after the catcher's throw reaches the bag, for the tag (or the slide) to be seen.
+    static let stealTagSeconds = 0.8
+
+    /// Keeps the call on a pitch with a throw up until the throw is at the bag and `stealTagSeconds` after, so every
+    /// phone draws it through. `pitchClock`: the pitch clock when the call began (the play clock's zero).
+    static func holdForStealThrow(_ state: inout State, pitchClock: Double) {
+        guard let outAt = state.steal?.outAt, state.phase == .play else { return }
+        let need = outAt + stealTagSeconds - pitchClock
+        state.phaseSteps = max(state.phaseSteps, Int((need * stepRate).rounded(.up)))
+    }
+
     /// The ball is in play with stealers running: they start the play already on their way, and the play is
     /// decided by races from the start.
     static func stealIntoPlay(_ state: inout State, swing: Swing) -> [GameEffect] {
