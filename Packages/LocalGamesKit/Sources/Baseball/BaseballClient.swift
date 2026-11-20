@@ -412,9 +412,38 @@ public final class BaseballClient {
         let route = drawnRoute
         myCatch = attempt
         myCatchAt = now
-        myCatchReached = Baseball.chaseReaches(route: route, chance: chance)
+        let laysOut = Baseball.laysOut(route: route, chance: chance)
+        myCatchReached = laysOut || Baseball.chaseReaches(route: route, chance: chance)
         myCatchMade = Baseball.catches(at: attempt.time, chance: chance, route: route)
+        // The dive is drawn here at once, as the host will record it.
+        myLayout = laysOut ? (view.pitchNumber, Baseball.layoutMoment(attempt.time, chance: chance)) : nil
         return .field(attempt)
+    }
+
+    /// My try laid out (`Baseball.laysOut`): the pitch and the moment, drawn here until the host's view carries it.
+    @ObservationIgnored private var myLayout: (pitch: Int, time: Double)?
+
+    /// `chance` as this phone draws it: with my own lay-out filled in before the host's view shows it.
+    public func drawnChance(_ chance: Baseball.FieldChance?) -> Baseball.FieldChance? {
+        guard var chance, chance.layout == nil, let mine = myLayout, mine.pitch == view?.pitchNumber else {
+            return chance
+        }
+        chance.layout = mine.time
+        return chance
+    }
+
+    /// "Dive!" shows instead of "Let go!" (or the tap's prompt): the window is open and my fielder is just out of
+    /// reach, so the try now lays out for the ball (`Baseball.laysOut`).
+    public func showsDive(at now: Double) -> Bool {
+        guard steersChance, chaseWindowIsOpen(at: now), let chance = view?.chance else { return false }
+        return Baseball.laysOut(route: drawnRoute, chance: chance)
+    }
+
+    /// The lay-out pose of fielder `index` at `now` (nil: not laid out), for the 3D view (`Baseball.layoutPose`).
+    public func layoutPose(_ index: Int, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
+                           now: Double) -> (down: Double, toward: Vec2)? {
+        guard let steered = drawnChance(chance) ?? hit?.chance, steered.fielder == index else { return nil }
+        return Baseball.layoutPose(route: drawnRoute, chance: steered, at: motionTime(at: now))
     }
 
     /// Whether my last try was in time but the fielder wasn't there (the hint says to run to the shadow).
@@ -665,6 +694,7 @@ public final class BaseballClient {
     }
 
     private func resetChase() {
+        myLayout = nil
         waitingTry = nil
         queuedMark = nil
         chaseHeld = false
@@ -689,6 +719,7 @@ public final class BaseballClient {
                             choice: Baseball.ThrowChoice?, held: Double, now: Double) -> Vec2 {
         let time = motionTime(at: now)
         let route = drawnRoute
+        let chance = drawnChance(chance)
         let raw = Baseball.fielderPosition(index, hit: hit, chance: chance, choice: choice, held: held, route: route,
                                            at: time)
         guard let steered = chance ?? hit?.chance, steered.fielder == index else { return raw }

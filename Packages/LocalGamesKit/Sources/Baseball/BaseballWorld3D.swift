@@ -84,6 +84,8 @@ final class SpoonBallScene {
     static let swingAtTap = SpoonBallSwing.atTap
     /// The ring on a fielding chance's glove spot, once closed.
     static let gloveRingRadius: Float = F.gloveRingRadius
+    /// The glove ring's size on a lay-out (its tighter timing).
+    static let layoutRingScale: Float = 0.7
     /// Fading beads behind the ball in flight: how many (tier-scaled) and how far apart in time.
     static let trailStep = 0.03
     private(set) lazy var root = Entity()
@@ -754,7 +756,12 @@ final class SpoonBallScene {
             let running = delta > 0 && Double(moved) / delta > 2
             var bob: Float = running ? abs(sin(Float(time) * 15)) * 0.5 : 0
             var lean: Float = running ? 0.14 : i == 1 ? 0.1 : 0
-            if let c = chance ?? hit?.chance, c.fielder == i, c.dive {
+            if let pose = client.layoutPose(i, hit: hit, chance: chance, now: now) {
+                // Laid out for it: the whole piece tilts toward the ball (the slide is in `p`).
+                Self.layOut(piece, pose: pose, at: p)
+                lean = 0
+                bob = 0
+            } else if let c = chance ?? hit?.chance, c.fielder == i, c.dive {
                 // A dive: stretch out through the moment the ball arrives, then lie there a beat.
                 let d = playTime - c.time
                 if d > -0.3 {
@@ -1322,10 +1329,14 @@ final class SpoonBallScene {
         if let glove, let c = gloveClosure {
             let w = F.world(glove.point, height: 0)
             let at = SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z)
+            // A lay-out's tighter timing (`Baseball.layoutWindow`) shows as a tighter circle once the run is fixed.
+            let tight = playTime >= Baseball.chaseBandOpens(glove)
+                && Baseball.laysOut(route: client.drawnRoute, chance: glove)
+            let base = Self.gloveRingRadius * (tight ? Self.layoutRingScale : 1)
             gloveRing.position = at
-            gloveRing.scale = [Self.gloveRingRadius, 1, Self.gloveRingRadius]
+            gloveRing.scale = [base, 1, base]
             gloveApproach.position = at
-            let r = F.ringRadius(closure: c, base: Self.gloveRingRadius)
+            let r = F.ringRadius(closure: c, base: base)
             gloveApproach.scale = [r, 1, r]
             gloveApproach.components.set(OpacityComponent(opacity: c <= 1 ? 0.4 + 0.6 * Float(c) : max(0, 1 - Float(c - 1) / 0.1)))
         }
@@ -1443,6 +1454,25 @@ final class SpoonBallScene {
     }
 
     /// Turns a figure (which faces +X) to look along the field direction `d`.
+    /// How far a piece that laid out leans over at full length (radians from upright).
+    static let layoutTilt: Float = 1.2
+
+    /// The lay-out pose (`Baseball.layoutPose`), kept to the piece's root entity alone so any figure that replaces
+    /// the shaker pieces dives the same way: facing the way it dived, tipped forward about its feet by `down` of
+    /// `layoutTilt` (never so far that its top reaches the outfield wall). The slide along the ground is in the
+    /// piece's position (`Baseball.layoutSlide`, inside the wall like every fielder's).
+    private static func layOut(_ piece: Piece, pose: (down: Double, toward: Vec2), at p: Vec2) {
+        var tilt = layoutTilt * Float(pose.down)
+        // Room ahead to the wall's inner face along the dive.
+        let along = p.x * pose.toward.x + p.y * pose.toward.y
+        let room = -along + (along * along - p.length * p.length + Baseball.fenceDistance * Baseball.fenceDistance)
+            .squareRoot()
+        let fits = Float(max(0, room - 0.3)) / max(piece.height, 0.1)
+        if fits < 1 { tilt = min(tilt, asin(fits)) }
+        face(piece.entity, along: pose.toward)
+        piece.entity.orientation = piece.entity.orientation * simd_quatf(angle: -tilt, axis: [0, 0, 1])
+    }
+
     static func face(_ entity: Entity, along d: Vec2) {
         guard d.length > 0.01 else { return }
         entity.orientation = simd_quatf(angle: Float(atan2(d.y, d.x)), axis: [0, 1, 0])

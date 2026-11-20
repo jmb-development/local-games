@@ -221,7 +221,7 @@ final class BaseballChaseTests: XCTestCase {
     /// No teleport: a fielder run straight away from the ball, lifted just before the circle, runs back no faster
     /// than they can run (nor does any other steered step, the pull included) and doesn't get there in time.
     func testRunningAwayThenLettingGoIsAMiss() {
-        var tried = 0
+        var tried = 0, beyond = 0
         for chance in chances() where B.chaseBandOpens(chance) > 0.8 {
             let home = B.fielderHomes[chance.fielder]
             let away = home - chance.point
@@ -243,13 +243,19 @@ final class BaseballChaseTests: XCTestCase {
             XCTAssertLessThanOrEqual(fastest, speed + 1e-6, "\(chance)")
             // Far enough out that running back at full speed can't make it: a miss, however well timed.
             let out = B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: lift)
-            if (out - chance.point).length - speed * (chance.time - lift) > B.fielderReach + 0.1 {
+            // (Out of reach, though near enough, they can still lay out for it: past that too, no try catches.)
+            let short = (out - chance.point).length - speed * (chance.time - lift)
+            if short > B.fielderReach + 0.1 {
                 XCTAssertFalse(B.chaseReaches(route: route, chance: chance), "\(chance)")
-                XCTAssertFalse(B.catches(at: chance.time, chance: chance, route: route))
                 tried += 1
+            }
+            if short > B.fielderReach + B.diveRange + 0.1 {
+                XCTAssertFalse(B.catches(at: chance.time, chance: chance, route: route))
+                beyond += 1
             }
         }
         XCTAssertGreaterThan(tried, 50)
+        XCTAssertGreaterThan(beyond, 50)
     }
 
     // MARK: Host rules
@@ -365,6 +371,185 @@ final class BaseballChaseTests: XCTestCase {
         try tick(&quiet, to: late)
         try quiet.send(.field(B.CatchAttempt(pitch: quiet.state.pitchNumber, time: late)), as: by)
         XCTAssertEqual(quiet.state.hit?.fielded, false)
+    }
+
+    // MARK: Laying out
+
+    /// A run that holds the thumb `offset` short of the glove spot (on the fielder's side) from 0.1 s until the band
+    /// opens, 8 marks a second.
+    private func shortRoute(_ chance: B.FieldChance, offset: Double, pitch: Int = 1) -> [B.ChaseMark] {
+        let home = B.fielderHomes[chance.fielder]
+        var back = home - chance.point
+        if back.length < 1e-6 { back = Vec2(0, -1) }
+        let target = chance.point + back * (offset / back.length)
+        return stride(from: 0.1, to: B.chaseBandOpens(chance) - 0.01, by: 1 / B.chaseSendRate).enumerated().map {
+            B.ChaseMark(pitch: pitch, seq: $0.offset + 1, time: $0.element, target: target)
+        }
+    }
+
+    /// The reach bound: a steered fielder within `fielderReach` takes the ball as ever; one further off but within
+    /// `fielderReach` plus `diveRange` lays out for it (a try in time catches it); any further and no try does.
+    /// An empty route never lays out (with steering off nothing changes).
+    func testALayOutReachesNoFurtherThanTheDiveRange() {
+        var reached = 0, laid = 0, beyond = 0
+        for chance in chances(count: 1500) where B.chaseBandOpens(chance) > 0.6 {
+            XCTAssertFalse(B.laysOut(route: [], chance: chance))
+            for offset in stride(from: 3.0, through: 15, by: 1.5) {
+                let route = shortRoute(chance, offset: offset)
+                let gap = B.chaseGap(route: route, chance: chance)
+                let lays = B.laysOut(route: route, chance: chance)
+                let onTime = B.catches(at: chance.time, chance: chance, route: route)
+                if gap <= B.fielderReach + 1e-6 {
+                    XCTAssertFalse(lays)
+                    XCTAssertTrue(onTime)
+                    reached += 1
+                } else if gap <= B.fielderReach + B.diveRange + 1e-6 {
+                    XCTAssertTrue(lays, "gap \(gap)")
+                    XCTAssertTrue(onTime, "a dive on time takes it")
+                    laid += 1
+                } else {
+                    XCTAssertFalse(lays)
+                    XCTAssertFalse(onTime, "gap \(gap): too far to dive")
+                    beyond += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(reached, 50)
+        XCTAssertGreaterThan(laid, 50)
+        XCTAssertGreaterThan(beyond, 50)
+    }
+
+    /// The lay-out's timing circle is tighter (`layoutWindow`): its window opens later, and a try late for it but
+    /// in time for the chance's own window misses. Drawn, the slide starts at the dive, never carries the fielder
+    /// past the wall and covers what their reach didn't (no more than `diveRange`); they are flat as the ball
+    /// arrives and up again `diveGetUp` after it.
+    func testALayOutHasTheTighterWindow() {
+        var checked = 0
+        for chance in chances(count: 1500) where B.chaseBandOpens(chance) > 0.6 && chance.window > B.layoutWindow {
+            let route = shortRoute(chance, offset: 9)
+            guard B.laysOut(route: route, chance: chance) else { continue }
+            XCTAssertEqual(B.catchWindow(chance, route: route), B.layoutWindow, accuracy: 1e-9)
+            XCTAssertEqual(B.chaseWindowOpens(chance, route: route), chance.time - B.layoutWindow, accuracy: 1e-9)
+            XCTAssertTrue(B.catches(at: chance.time + B.layoutWindow - 0.005, chance: chance, route: route))
+            XCTAssertTrue(B.catches(at: chance.time - B.layoutWindow + 0.005, chance: chance, route: route))
+            let late = chance.time + (B.layoutWindow + chance.window) / 2
+            XCTAssertFalse(B.catches(at: late, chance: chance, route: route), "late for a dive")
+            if B.chaseReaches(route: shortRoute(chance, offset: 0), chance: chance) {
+                XCTAssertTrue(B.catches(at: late, chance: chance, route: shortRoute(chance, offset: 0)),
+                              "the same try is in time standing there")
+            }
+            var laid = chance
+            laid.layout = B.layoutMoment(chance.time - 0.05, chance: chance)
+            let start = try! XCTUnwrap(laid.layout)
+            let end = B.steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
+            let slid = B.fielderPosition(chance.fielder, hit: nil, chance: laid, route: route, at: chance.time + 0.5)
+            XCTAssertLessThanOrEqual(slid.length, B.fielderLimit + 1e-9)
+            XCTAssertLessThanOrEqual((slid - end).length, B.diveRange + 1e-6)
+            XCTAssertGreaterThan((slid - end).length, 0.5, "a real slide")
+            XCTAssertEqual(B.fielderPosition(chance.fielder, hit: nil, chance: laid, route: route, at: start - 0.01),
+                           B.fielderPosition(chance.fielder, hit: nil, chance: chance, route: route, at: start - 0.01),
+                           "nothing before the dive")
+            XCTAssertEqual(B.layoutPose(route: route, chance: laid, at: start + B.layoutStretch)?.down ?? 0, 1,
+                           accuracy: 1e-9, "full length once stretched out")
+            XCTAssertGreaterThan(B.layoutPose(route: route, chance: laid, at: chance.time)?.down ?? 0, 0.2,
+                                 "well on the way down as the ball arrives")
+            XCTAssertNil(B.layoutPose(route: route, chance: laid, at: chance.time + B.diveGetUp + 0.01), "up again")
+            XCTAssertNil(B.layoutPose(route: route, chance: chance, at: chance.time), "no dive, no pose")
+            checked += 1
+        }
+        XCTAssertGreaterThan(checked, 30)
+    }
+
+    /// Phone and host agree on a dive: the phone says "Dive!" (not "Let go!") once the window opens, judges the
+    /// lift a catch and draws the lay-out at once; the host takes it and records the lay-out at the same moment,
+    /// and a throw choice opens only once the fielder is up (`diveGetUp`), so no base takes a touch before then.
+    func testAMadeDiveGetsUpBeforeTheThrow() throws {
+        var thrown = 0, outs = 0
+        for seed in 1...4000 as ClosedRange<UInt64> {
+            guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.8 }) else {
+                continue
+            }
+            let route = shortRoute(chance, offset: 9, pitch: sim.state.pitchNumber)
+            guard B.laysOut(route: route, chance: chance) else { continue }
+            let me = try XCTUnwrap(chance.by)
+            let phone = client(sim, me: me, at: 0)
+            for m in route {
+                try tick(&sim, to: m.time + 0.01)
+                try sim.send(.chase(m), as: me)
+            }
+            XCTAssertEqual(sim.state.route, route)
+            // The phone's thumb is down, and it has the host's run.
+            _ = phone.chaseDown(at: nil, now: 0.05)
+            phone.receive(sim.publicView(), at: B.chaseBandOpens(chance) - 0.005)
+            XCTAssertEqual(phone.drawnRoute, route)
+            let opens = B.chaseWindowOpens(chance, route: route)
+            XCTAssertFalse(phone.showsDive(at: opens - 0.02))
+            XCTAssertTrue(phone.showsDive(at: opens + 0.01))
+            let lift = chance.time - 0.03
+            let action = try XCTUnwrap(phone.chaseUp(now: lift))
+            XCTAssertEqual(phone.myCatchMade, true)
+            let drawn = try XCTUnwrap(phone.drawnChance(phone.view?.chance)?.layout)
+            try tick(&sim, to: lift + 0.05)
+            try sim.send(action, as: me)
+            if let choice = sim.state.throwChoice {
+                XCTAssertEqual(sim.state.chance?.layout, drawn, "the host records the dive where the phone drew it")
+                XCTAssertGreaterThanOrEqual(choice.opens, chance.time + B.diveGetUp - 1e-9)
+                phone.receive(sim.publicView(), at: lift + 0.06)
+                XCTAssertFalse(phone.canThrow(at: chance.time + B.diveGetUp - 0.1), "still getting up")
+                XCTAssertTrue(phone.canThrow(at: choice.opens + 0.01))
+                thrown += 1
+            } else {
+                XCTAssertEqual(sim.state.hit?.fielded, true)
+                XCTAssertEqual(sim.state.hit?.chance?.layout, drawn)
+                outs += 1
+            }
+            if thrown >= 4, outs >= 2 { break }
+        }
+        XCTAssertGreaterThan(thrown, 0)
+        XCTAssertGreaterThan(outs, 0)
+    }
+
+    /// A missed dive (late for the tight circle): the ball goes on past for the hit, the settled play keeps the
+    /// dive for drawing, and the fielder gets up and chases it from where they slid to, inside the wall.
+    func testAMissedDiveStaysAHit() throws {
+        var checked = 0
+        for seed in 1...4000 as ClosedRange<UInt64> {
+            guard var (sim, chance) = try? chanceTable(seeds: seed...seed, {
+                B.chaseBandOpens($0) > 0.8 && $0.window > B.layoutWindow + 0.04
+            }) else { continue }
+            let route = shortRoute(chance, offset: 9, pitch: sim.state.pitchNumber)
+            guard B.laysOut(route: route, chance: chance) else { continue }
+            let me = try XCTUnwrap(chance.by)
+            for m in route {
+                try tick(&sim, to: m.time + 0.01)
+                try sim.send(.chase(m), as: me)
+            }
+            let late = chance.time + B.layoutWindow + 0.03
+            try tick(&sim, to: late + 0.02)
+            XCTAssertNil(sim.state.hit)
+            try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: late)), as: me)
+            let hit = try XCTUnwrap(sim.state.hit)
+            XCTAssertEqual(hit.fielded, false)
+            XCTAssertTrue(hit.kind.isHit, "\(hit.kind)")
+            XCTAssertEqual(hit.chance?.layout, B.layoutMoment(late, chance: chance))
+            for t in stride(from: chance.time, through: hit.fieldTime + 1, by: 0.05) {
+                XCTAssertLessThanOrEqual(B.fielderPosition(chance.fielder, hit: hit, at: t).length,
+                                         B.fielderLimit + 1e-9)
+            }
+            // The ball doesn't stop in the glove.
+            XCTAssertGreaterThan((B.ballInPlay(hit, at: chance.time + 0.6).position - chance.point).length, 0.5)
+            checked += 1
+            if checked >= 4 { break }
+        }
+        XCTAssertGreaterThan(checked, 0)
+    }
+
+    /// Computers dive by skill: the strongest usually lay out, the weakest rarely.
+    func testBotsDiveBySkill() {
+        let weak = BaseballBot(me: PlayerID("w"), skill: BotSkill(level: 0), seed: 1).layoutWill
+        let strong = BaseballBot(me: PlayerID("s"), skill: BotSkill(level: 1), seed: 1).layoutWill
+        XCTAssertLessThanOrEqual(weak, 0.15)
+        XCTAssertGreaterThan(strong, 0.6)
     }
 
     /// The highest mark number allowed, then the runner leaves: the lift the host adds is still in order (no
@@ -974,7 +1159,9 @@ final class BaseballChaseTests: XCTestCase {
     func testTheRulesMentionRunningOnlyWithTheGateOn() {
         let on = B.rules(chase: true), off = B.rules(chase: false)
         XCTAssertTrue(on.contains("Hold to run your fielder to the ball, let go to catch"))
+        XCTAssertTrue(on.contains("Just out of reach, it says Dive: let go to dive for it."))
         XCTAssertFalse(off.contains("Hold to run"))
+        XCTAssertFalse(off.contains("Dive"))
         XCTAssertTrue(off.contains("Anyone on the fielding side taps once when it closes to catch it or field it. Miss, "
                                    + "and it drops for a hit. When a throw can get someone out, the bases you can throw "
                                    + "to light up: tap one."))

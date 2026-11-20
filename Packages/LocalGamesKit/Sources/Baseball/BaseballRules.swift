@@ -310,7 +310,9 @@ extension Baseball {
     /// began), how long either side of that moment a tap still counts, and how it travels there (`hang` > 0: in
     /// the air, landing at the glove after `hang` seconds; 0: along the ground). `dive`: the ball would drop in for
     /// a hit and the fielder dives for it (a short window). `by`: the player who runs this fielder and takes the
-    /// catch (`State.fieldBy`; nil: steering is off, and anyone on the fielding side may tap).
+    /// catch (`State.fieldBy`; nil: steering is off, and anyone on the fielding side may tap). `layout`: the
+    /// play-clock moment the steered fielder laid out for it (`Baseball.laysOut`; set by the host with the try, nil
+    /// otherwise and always with steering off), so every phone draws the dive and its get-up.
     public struct FieldChance: Codable, Sendable, Hashable {
         public var fielder: Int
         public var x: Double
@@ -320,8 +322,9 @@ extension Baseball {
         public var hang: Double
         public var dive: Bool
         public var by: PlayerID?
+        public var layout: Double?
         enum CodingKeys: String, CodingKey {
-            case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by
+            case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
         }
 
         public init(fielder: Int, x: Double, y: Double, time: Double, window: Double, hang: Double, dive: Bool,
@@ -762,7 +765,9 @@ extension Baseball {
     /// is in the glove, and on a catch the camera chases (`SpoonBallFraming.chases`) once the chase shot has
     /// shown it, as the camera pulls back to the bases, so the targets are on screen for the whole window.
     public static func throwOpens(_ chance: FieldChance, caughtAt elapsed: Double) -> Double {
-        max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0))
+        // A fielder who laid out for it gets up first (`diveGetUp`).
+        let up = chance.layout == nil ? 0 : chance.time + diveGetUp
+        return max(elapsed, chance.time + (SpoonBallFraming.chases(chance) ? SpoonBallFraming.chaseHold : 0), up)
     }
 
     /// The name of a base, for the targets and the call ("first" ... "home").

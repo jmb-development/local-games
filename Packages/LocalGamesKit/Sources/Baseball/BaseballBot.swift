@@ -50,6 +50,8 @@ public struct BaseballBot: GameBot {
     private var chanceArrived: TimeInterval = 0
     private var catchAt: TimeInterval = 0
     private var caught = false
+    /// The play its lay-out choice was made for (`layoutWill`).
+    private var layoutFor: Int?
     /// Running the fielder on that chance: whether it steers at all, when its next mark is due (play clock), how
     /// far off the glove spot its thumb sits, and its marks' count.
     private var chaseSteers = false
@@ -98,6 +100,9 @@ public struct BaseballBot: GameBot {
     /// the weakest, so a weak computer fielder catches no more than it did before steering, and only some of the
     /// time for the strongest, so the runs a game stay near what they were.
     var chaseDive: Double { skill.scaled(weakest: 0, strongest: 0.5) }
+    /// The chance it lays out when its steered fielder ends up just out of reach (`Baseball.laysOut`); otherwise
+    /// it lets the ball drop in. Weak computers rarely do.
+    var layoutWill: Double { skill.scaled(weakest: 0.1, strongest: 0.8) }
     /// Marks a second while it steers.
     static let botChaseRate = 4.0
 
@@ -152,6 +157,15 @@ public struct BaseballBot: GameBot {
             }
             if chance.by == me, let mark = chaseMark(view, chance: chance, now: ctx.now) {
                 return .play(.chase(mark))
+            }
+            // Once the run is fixed (the band open), a fielder just out of reach: dive for it, or let it drop.
+            if chance.by == me, !caught, layoutFor != view.pitchNumber,
+               ctx.now - chanceArrived >= Baseball.chaseBandOpens(chance) {
+                layoutFor = view.pitchNumber
+                if Baseball.laysOut(route: view.route ?? [], chance: chance),
+                   Double.random(in: 0..<1, using: &rng) >= layoutWill {
+                    caught = true
+                }
             }
             guard !caught, ctx.now - chanceArrived >= catchAt else { return .wait }
             caught = true

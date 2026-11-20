@@ -528,7 +528,8 @@ public enum Baseball: GameDefinition {
         let fielding = chase ? """
         Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. One player on \
         the fielding side runs the fielder for the whole half. Hold to run your fielder to the ball, let go to \
-        catch: let go when the rings meet. Miss, and it drops for a hit.
+        catch: let go when the rings meet. Just out of reach, it says Dive: let go to dive for it. Miss, and it \
+        drops for a hit.
         """ : """
         Fielding: when a fielder can get to the ball, a ring closes where it will reach the glove. Anyone on the \
         fielding side taps once when it closes to catch it or field it. Miss, and it drops for a hit.
@@ -610,6 +611,11 @@ public enum Baseball: GameDefinition {
                 return resolveTake(&state, pitch: pitch)
             case let .field(attempt):
                 let chance = try validateCatch(state, attempt, from: player)
+                // A steered fielder just out of reach lays out for it (every phone draws the dive from here).
+                if laysOut(route: state.route, chance: chance) {
+                    let moment = layoutMoment(min(attempt.time, phaseElapsed(state)), chance: chance)
+                    state.chance?.layout = moment
+                }
                 // In time, and the fielder there (an empty route: they always are, as before).
                 return resolveCatch(&state, fielded: catches(at: attempt.time, chance: chance, route: state.route),
                                     by: player, lag: phaseElapsed(state) - attempt.time)

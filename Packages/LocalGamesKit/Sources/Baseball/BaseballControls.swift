@@ -475,8 +475,11 @@ struct ChaseControls: View {
             // The disc says what a touch does now: run, then catch (a bounce as the catch window opens; a touch in
             // the beat before it waits for it, `BaseballClient.tryOrWait`).
             TimelineView(.animation(minimumInterval: 1 / 15)) { _ in
-                let band = client.chaseWindowIsOpen(at: clock.now())
-                ActionDisc(title: band ? "Catch" : "Run", symbol: band ? "hand.raised.fill" : "figure.run",
+                let now = clock.now()
+                let band = client.chaseWindowIsOpen(at: now)
+                let dive = band && client.showsDive(at: now)
+                ActionDisc(title: dive ? "Dive" : band ? "Catch" : "Run",
+                           symbol: dive ? "figure.fall" : band ? "hand.raised.fill" : "figure.run",
                            tint: tint, isLive: true, taps: band ? 1 : 0)
             }
             .padding(AppTheme.Spacing.m)

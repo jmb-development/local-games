@@ -785,6 +785,11 @@ private struct CallSlot: View {
             // Mine to run: hold to steer, then let go (or tap) in the circle.
             if client.steersChance {
                 let now = clock.now()
+                // Just out of reach: the try is a dive (a lift, or a tap with the thumb already up).
+                if client.showsDive(at: now) {
+                    return Item(title: "Dive!", symbol: "figure.fall", fill: DesignTokens.Accent.butter.light,
+                                isCall: false, big: true)
+                }
                 if client.showsLetGo(at: now) {
                     return Item(title: "Let go!", symbol: "hand.raised.fill", fill: DesignTokens.Accent.butter.light,
                                 isCall: false, big: true)

@@ -194,10 +194,15 @@ extension Baseball {
         let home = fielderHomes[index]
         if let chance = pending ?? hit?.chance, index == chance.fielder {
             let path = route ?? hit?.route ?? []
+            // A lay-out (`layoutSlide`) carries the fielder out along the ground toward the ball.
             let toGlove = steeredPosition(route: path, fielder: index, chance: chance, at: time)
+                + layoutSlide(route: path, chance: chance, at: time)
             guard let hit, time > chance.time, hit.fielder == index, hit.fielded == false else { return toGlove }
-            let u = (time - chance.time) / max(0.3, hit.fieldTime - chance.time)
+            // After a missed dive they scramble up before chasing the ball down.
+            let up = chance.layout == nil ? 0 : min(0.5, (hit.fieldTime - chance.time) / 2)
+            let u = (time - chance.time - up) / max(0.3, hit.fieldTime - chance.time - up)
             let from = steeredPosition(route: path, fielder: index, chance: chance, at: chance.time)
+                + layoutSlide(route: path, chance: chance, at: chance.time)
             return Vec2.lerp(from, Vec2(hit.fieldX, hit.fieldY), Easing.easeInOut(Easing.clamp01(u)))
         }
         if let choice = pendingChoice ?? hit?.choice, let chance = pending ?? hit?.chance,

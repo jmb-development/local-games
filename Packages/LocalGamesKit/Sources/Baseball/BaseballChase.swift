@@ -223,9 +223,79 @@ extension Baseball {
     /// Whether the fielder is within reach of the glove spot as the ball gets there (or, for a ball coming down
     /// at the wall, of the spot on their side of it where they stand to take it).
     public static func chaseReaches(route: [ChaseMark], chance: FieldChance) -> Bool {
+        chaseGap(route: route, chance: chance) <= fielderReach + 1e-6
+    }
+
+    /// How far the fielder is from the ball as it gets there (from the glove spot, or for a ball coming down at
+    /// the wall the spot on their side of it, whichever is nearer).
+    public static func chaseGap(route: [ChaseMark], chance: FieldChance) -> Double {
         let at = steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
-        return (at - chance.point).length <= fielderReach + 1e-6
-            || (at - insideWall(chance.point)).length <= fielderReach + 1e-6
+        return min((at - chance.point).length, (at - insideWall(chance.point)).length)
+    }
+
+    // MARK: Laying out
+
+    /// The timing circle for a lay-out (`laysOut`): tighter than any chance's own.
+    public static let layoutWindow = 0.15
+    /// Seconds from the ball reaching a fielder who laid out for it until they are up and can throw
+    /// (`throwOpens`).
+    public static let diveGetUp = 1.0
+    /// Seconds a lay-out takes to stretch full length (the body flies out, `layoutPose`).
+    public static let layoutStretch = 0.22
+
+    /// Whether a try on this run is a lay-out: the player steered (an empty route never is, so with steering off
+    /// nothing changes), and the fielder ends up just out of reach of the ball, within `fielderReach` plus
+    /// `diveRange`. Their try is then a dive, with `layoutWindow` for its timing; made, it takes the ball, missed,
+    /// the ball goes on past for the hit. Once the band is open the route is fixed, so this is settled by then and
+    /// every phone and the host agree on it.
+    public static func laysOut(route: [ChaseMark], chance: FieldChance) -> Bool {
+        guard !route.isEmpty else { return false }
+        let gap = chaseGap(route: route, chance: chance)
+        return gap > fielderReach + 1e-6 && gap <= fielderReach + diveRange + 1e-6
+    }
+
+    /// The moment a try at play-clock `time` lays out (`laysOut`), as the host records it in `FieldChance.layout`:
+    /// never before the band opened, never after the ball got there.
+    public static func layoutMoment(_ time: Double, chance: FieldChance) -> Double {
+        round(min(max(time, chaseBandOpens(chance), 0), chance.time), 3)
+    }
+
+    /// The lay-out drawn on the steered run: from `chance.layout`, the fielder flies out along the line to the
+    /// ball, covering the gap left over their reach (`chaseGap` less `fielderReach`, at most `diveRange`) over
+    /// `layoutStretch`, and lies there. Zero before the lay-out, and with none.
+    public static func layoutSlide(route: [ChaseMark], chance: FieldChance, at time: Double) -> Vec2 {
+        guard let start = chance.layout, time > start, !route.isEmpty else { return .zero }
+        let at = steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
+        let ball = (at - chance.point).length <= (at - insideWall(chance.point)).length ? chance.point
+            : insideWall(chance.point)
+        let d = ball - at
+        let gap = d.length
+        guard gap > 1e-9 else { return .zero }
+        let reach = min(max(0, gap - fielderReach), diveRange)
+        return d * (reach / gap * Easing.easeOut(Easing.clamp01((time - start) / layoutStretch)))
+    }
+
+    /// The lay-out pose at play-clock `time` (nil: not laid out): how far down (0 upright, 1 full length
+    /// `layoutStretch` after the try, held past the ball, then up again by `diveGetUp` after it) and the way they dived (field units,
+    /// unit length), for the 3D view to tilt the piece.
+    public static func layoutPose(route: [ChaseMark], chance: FieldChance, at time: Double)
+        -> (down: Double, toward: Vec2)? {
+        guard let start = chance.layout, time >= start, !route.isEmpty else { return nil }
+        let at = steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
+        var toward = chance.point - at
+        if toward.length < 1e-6 { toward = chance.point }
+        guard toward.length > 1e-9 else { return nil }
+        let up = chance.time + diveGetUp
+        let rising = up - 0.45
+        let down: Double
+        if time < rising {
+            down = Easing.easeOut(Easing.clamp01((time - start) / layoutStretch))
+        } else if time < up {
+            down = 1 - Easing.easeInOut((time - rising) / 0.45)
+        } else {
+            return nil
+        }
+        return (down, toward * (1 / toward.length))
     }
 
     /// A dive the player ran down themselves: steering when the band opened, already within `chasePull` of the
@@ -236,14 +306,19 @@ extension Baseball {
         return trace.bandSteering == true && (trace.bandGap ?? .infinity) <= chasePull
     }
 
-    /// The catch window for this chance after this run (`hustledDive` widens a dive's).
+    /// The catch window for this chance after this run (`hustledDive` widens a dive's; a lay-out, `laysOut`,
+    /// tightens it to `layoutWindow`).
     public static func catchWindow(_ chance: FieldChance, route: [ChaseMark]) -> Double {
-        hustledDive(route: route, chance: chance) ? max(chance.window, flyWindow) : chance.window
+        if hustledDive(route: route, chance: chance) { return max(chance.window, flyWindow) }
+        if laysOut(route: route, chance: chance) { return min(chance.window, layoutWindow) }
+        return chance.window
     }
 
-    /// Whether a try at play-clock `time` takes the ball: in the window, and the fielder there.
+    /// Whether a try at play-clock `time` takes the ball: in the window, and the fielder there (or near enough to
+    /// lay out for it, `laysOut`).
     public static func catches(at time: Double, chance: FieldChance, route: [ChaseMark]) -> Bool {
-        abs(time - chance.time) <= catchWindow(chance, route: route) && chaseReaches(route: route, chance: chance)
+        guard abs(time - chance.time) <= catchWindow(chance, route: route) else { return false }
+        return chaseReaches(route: route, chance: chance) || laysOut(route: route, chance: chance)
     }
 
     // MARK: Who fields
