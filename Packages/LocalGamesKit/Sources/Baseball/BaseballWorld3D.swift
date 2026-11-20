@@ -122,6 +122,9 @@ final class SpoonBallScene {
     /// Whether the catcher is crouched behind the plate (posed with the big mitt) rather than out fielding.
     private var catcherHome = true
     private var runners: [Piece] = []
+    /// Base running: a butter ring on each base a runner is heading for (`RunnerSpot.target`), so the player
+    /// running them sees where everyone is going.
+    private var runTargets: [Entity] = []
     private var batter = Piece(entity: Entity(), body: Entity(), look: -1)
 
     /// The spoon, pivoting at the batter's hands: one rigid piece (`SpoonBallLook.spoon`), only ever moved and
@@ -467,6 +470,12 @@ final class SpoonBallScene {
             root.addChild(r.entity)
             runners.append(r)
         }
+        for _ in 0..<4 {
+            let ring = Self.flatRing(radius: 2.6, width: 0.7, colour: KitchenPalette.butter, opacity: 0.9, lift: 0.06)
+            ring.isEnabled = false
+            root.addChild(ring)
+            runTargets.append(ring)
+        }
         batter = Self.piece(team: 0, mark: nil)
         batter.entity.position = F.batterSpot
         root.addChild(batter.entity)
@@ -734,7 +743,8 @@ final class SpoonBallScene {
                        pitchTime: pitchTime, ball: ballPosition, delta: delta)
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
-        updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime, held: held, delta: delta)
+        updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime, held: held, delta: delta,
+                      raced: client.runnerSpots(at: now), pitchTime: pitchTime)
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime, delta: delta)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
         updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
@@ -922,7 +932,8 @@ final class SpoonBallScene {
     /// Runners on their bases, breaking for the next one while a fielding chance is open, or running the
     /// settled play out (an out fades away).
     private func updateRunners(view: Baseball.PublicView, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
-                               playTime: Double, held: Double, delta: Double) {
+                               playTime: Double, held: Double, delta: Double,
+                               raced: [Baseball.RunnerSpot]? = nil, pitchTime: Double = 0) {
         var used = 0
         // The batter is still in the box finishing the swing for a moment before running.
         let batterRuns = playTime >= 0.35
@@ -950,7 +961,15 @@ final class SpoonBallScene {
                                      look: 0))
             runners[k].figure = figure
         }
-        if let hit {
+        var targets = Set<Int>()
+        if let raced {
+            // Base running: where the runners are in the running play (the same on every phone), each heading for
+            // a lit base.
+            for spot in raced {
+                place(spot.s, visible: !spot.out && (spot.start != 0 || batterRuns))
+                if !spot.out, spot.moving || spot.holding { targets.insert(spot.target) }
+            }
+        } else if let hit {
             // On a home run they jog the bases with a small hop in each stride (none under Reduce Motion).
             let jog = hit.kind == .homeRun && !UIAccessibility.isReduceMotionEnabled
             for start in 0..<4 {
@@ -966,6 +985,21 @@ final class SpoonBallScene {
             for base in 1...3 where view.hasRunner(on: base) {
                 place(Baseball.pendingRunner(start: base, at: playTime), visible: true)
             }
+        } else if let steal = view.steal, view.phase == .pitch || view.phase == .play {
+            // Stealing (`Baseball.Steal`): the stealers run on the pitch clock (out where the ball beat them);
+            // everyone else leads off as usual.
+            var stealers = 0
+            for base in 1...3 where steal.has(base) {
+                let spot = Baseball.stealSpot(steal, base: base, at: pitchTime)
+                place(spot.s, visible: !spot.out)
+                if !spot.out { targets.insert(base + 1) }
+                let end = steal.ends?[base] ?? base
+                if (1...3).contains(end) { stealers |= 1 << (end - 1) }
+                if steal.ends == nil { stealers |= 1 << (base - 1) }
+            }
+            for base in 1...3 where view.hasRunner(on: base) && stealers & (1 << (base - 1)) == 0 {
+                place(Double(base) + Baseball.leadOff(base: base), visible: true)
+            }
         } else if view.phase != .switchSides && view.phase != .over {
             for base in 1...3 where view.hasRunner(on: base) {
                 // Off the bag toward the next one, beside (not in front of) the fielder there.
@@ -975,6 +1009,11 @@ final class SpoonBallScene {
         for i in used..<runners.count {
             Self.setEnabled(runners[i].entity, false)
             runners[i].figure?.stood = nil
+        }
+        for (i, ring) in runTargets.enumerated() {
+            let base = i + 1
+            Self.setEnabled(ring, targets.contains(base))
+            if targets.contains(base) { ring.position = Self.ground(Baseball.basePosition(base % 4)) }
         }
     }
 
