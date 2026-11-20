@@ -30,6 +30,9 @@ public struct BaseballBot: GameBot {
     public let me: PlayerID
     public let skill: BotSkill
     private var rng: GameRNG
+    /// Running the runners draws from its own stream, so a game where it never changes a play goes exactly as it
+    /// would with base running off (pitches, swings and fielding draw the same numbers either way).
+    private var runRng: GameRNG
 
     /// The aim phase being planned (keyed by the last pitch number) and when to throw.
     private var aimFor: Int?
@@ -64,10 +67,20 @@ public struct BaseballBot: GameBot {
     private var pickAt: TimeInterval = 0
     private var pickBase: Int?
 
+    /// The play being run (base running): when its view arrived, when it next looks at its runners, the calls it
+    /// has made (one each way per runner a play), and each runner's misjudgement this play.
+    private var playFor: Int?
+    private var playArrived: TimeInterval = 0
+    private var nextRunLook: TimeInterval = 0
+    private var runMade: Set<Int> = []
+    private var runSeq = 0
+    private var runError: [Int: Double] = [:]
+
     public init(me: PlayerID, skill: BotSkill, seed: UInt64) {
         self.me = me
         self.skill = skill
         self.rng = GameRNG(seed: seed)
+        self.runRng = GameRNG(seed: seed &* 0x9E37_79B9_7F4A_7C15 &+ 0x5EED)
     }
 
     // MARK: Skill knobs
@@ -139,6 +152,17 @@ public struct BaseballBot: GameBot {
             done = true
             return .play(.take(pitch.number))
         case .play:
+            if playFor != view.pitchNumber {
+                playFor = view.pitchNumber
+                playArrived = ctx.now
+                runMade = []
+                runSeq = 0
+                runError = [:]
+                nextRunLook = -1
+            }
+            if let run = view.run, run.by == me, let call = runCall(view, run: run, now: ctx.now) {
+                return .play(.run(call))
+            }
             if let choice = view.throwChoice, choice.thrower == me, let chance = view.chance {
                 return pickThrow(view, choice: choice, chance: chance, now: ctx.now)
             }
@@ -204,6 +228,76 @@ public struct BaseballBot: GameBot {
         return Baseball.ChaseMark(pitch: view.pitchNumber, seq: chaseSeq, time: t, target: target)
     }
 
+    /// Running the runners (base running): after a reaction delay it looks at them every `runLook` seconds. A
+    /// runner it could send on goes when the race there looks safe by `runDaring` (by its own reckoning, off by
+    /// up to `runJudgement`); one heading for a base where the throw looks sure to beat them comes back. On a fly it
+    /// waits for the catch, then tags up the same way. One Go and one Back per runner a play, so it never dithers.
+    private mutating func runCall(_ view: Baseball.PublicView, run: Baseball.RunPlay,
+                                  now: TimeInterval) -> Baseball.RunCall? {
+        let t = now - playArrived
+        if nextRunLook < 0 { nextRunLook = runReaction + Double.random(in: 0...0.2, using: &runRng) }
+        guard t >= nextRunLook else { return nil }
+        nextRunLook = t + Self.runLook
+        if let closes = run.closes, t >= closes - 0.15 { return nil }
+        if view.hit?.relay != nil { return nil }
+        // Where the ball is and when it leaves the fielder's hand.
+        let point: Vec2
+        let release: Double
+        if let chance = view.chance {
+            // Still in the air (or on its way to the glove): only a fly matters, and only once it's caught.
+            guard view.throwChoice != nil || run.planAt != nil else { return nil }
+            point = chance.point
+            release = chance.time + Baseball.throwRelease
+        } else if let hit = view.hit {
+            if let chance = hit.chance, run.caught {
+                point = chance.point
+                release = chance.time + Baseball.throwRelease
+            } else {
+                point = Vec2(hit.fieldX, hit.fieldY)
+                release = hit.fieldTime + Baseball.throwRelease
+            }
+        } else {
+            return nil
+        }
+        let clock = Baseball.RunClock(release: release)
+        let traceClock = view.throwChoice != nil ? clock : Baseball.RunClock()
+        let spots = Baseball.runTrace(run, clock: traceClock, at: traceClock.race(t))
+        // The lead runner first: a runner behind can only go where the one ahead has left.
+        for spot in spots.reversed() where !spot.out && spot.target < 4 {
+            if runError[spot.start] == nil { runError[spot.start] = Self.gaussian(&runRng) * runJudgement }
+            let error = runError[spot.start] ?? 0
+            if !runMade.contains(spot.start * 2 + 1) {
+                let call = Baseball.RunCall(pitch: view.pitchNumber, seq: runSeq + 1, runner: spot.start, go: true, time: t)
+                if Baseball.runChoice(run, clock: traceClock, runner: spot.start, go: true, pitch: view.pitchNumber,
+                                      at: t) != nil,
+                   let margin = Baseball.runMargin(run, extra: [call], clock: clock, from: point, runner: spot.start),
+                   margin + error > runDaring {
+                    runMade.insert(spot.start * 2 + 1)
+                    runSeq += 1
+                    return call
+                }
+            }
+            if !runMade.contains(spot.start * 2), spot.moving,
+               let margin = Baseball.runMargin(run, clock: clock, from: point, runner: spot.start),
+               margin + error < -runDaring - 0.4,
+               Baseball.runChoice(run, clock: traceClock, runner: spot.start, go: false, pitch: view.pitchNumber,
+                                  at: t) != nil {
+                runMade.insert(spot.start * 2)
+                runSeq += 1
+                return Baseball.RunCall(pitch: view.pitchNumber, seq: runSeq, runner: spot.start, go: false, time: t)
+            }
+        }
+        return nil
+    }
+
+    /// Running the runners: seconds before it first looks, how wrong it may judge a race (seconds), and the time to
+    /// spare it wants before it sends a runner.
+    var runReaction: Double { skill.scaled(weakest: 0.8, strongest: 0.3) }
+    var runJudgement: Double { skill.scaled(weakest: 0.6, strongest: 0.15) }
+    var runDaring: Double { skill.scaled(weakest: 0.35, strongest: 0.2) }
+    /// How often it looks at its runners.
+    static let runLook = 0.3
+
     /// The throw: planned once per play, sent when its think time is up (never after the window closes).
     private mutating func pickThrow(_ view: Baseball.PublicView, choice: Baseball.ThrowChoice,
                                     chance: Baseball.FieldChance, now: TimeInterval) -> BotDecision<Baseball.Action> {
@@ -212,14 +306,20 @@ public struct BaseballBot: GameBot {
             let think = throwThink + Double.random(in: -0.15...0.15, using: &rng)
             pickAt = min(choice.opens + max(0.2, think), choice.lastPick - 0.15)
             if Double.random(in: 0..<1, using: &rng) < throwSense {
-                pickBase = Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
+                if let run = view.run, run.raced {
+                    pickBase = Baseball.bestRaceThrow(run, clock: Baseball.RunClock(release: chance.time + Baseball.throwRelease),
+                                                      from: chance.point, targets: choice.targets, outs: view.outs)
+                } else {
+                    pickBase = Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
+                }
             } else if Double.random(in: 0..<1, using: &rng) < 0.5 {
                 pickBase = choice.targets.randomElement(using: &rng)
             } else {
                 pickBase = nil
             }
         }
-        let t = now - chanceArrived
+        // A raced hit's throw comes without a catch of its own: its clock is the play's.
+        let t = now - (view.run?.raced == true ? playArrived : chanceArrived)
         guard let base = pickBase, t >= pickAt else { return .wait }
         pickBase = nil
         return .play(.throwTo(Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: t)))
@@ -284,7 +384,9 @@ public struct BaseballBot: GameBot {
     }
 
     /// Roughly normal noise with unit spread (sum of uniforms).
-    private mutating func gaussian() -> Double {
+    private mutating func gaussian() -> Double { Self.gaussian(&rng) }
+
+    private static func gaussian(_ rng: inout GameRNG) -> Double {
         var sum = 0.0
         for _ in 0..<4 { sum += Double.random(in: -1...1, using: &rng) }
         return sum * 0.866

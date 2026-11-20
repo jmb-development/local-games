@@ -406,11 +406,14 @@ extension Baseball {
         public var wide: Bool? = nil
         /// Decided and drawn by real flight (`BallFlight` of `speed`, `launch` and `spray`); nil: the rules table.
         public var realFlight: Bool? = nil
+        /// A play decided by base running's races (`Baseball.race`): whether the ball went on from second to first
+        /// for the batter. Nil on every other play (which says so from the throw choice, as before).
+        public var relay: Bool? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
             case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd"
-            case realFlight = "rf"
+            case realFlight = "rf", relay = "rl"
         }
 
         /// Outs made on the play.
@@ -418,7 +421,8 @@ extension Baseball {
 
         /// A double play turned at second: the ball goes on from second to first for the batter.
         public var relaysToFirst: Bool {
-            throwTo == 2 && choice?.isTagUp == false && runners.first == 0
+            if let relay { return relay }
+            return throwTo == 2 && choice?.isTagUp == false && runners.first == 0
         }
 
         /// Seconds the play is shown before the next pitch (from the moment the ball left the spoon). A play with
