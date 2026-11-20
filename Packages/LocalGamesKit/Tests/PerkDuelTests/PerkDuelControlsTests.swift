@@ -157,6 +157,23 @@ final class PerkDuelControlsTests: XCTestCase {
         XCTAssertFalse(DuelAimTouch.leading([a, b])!.dragged)
     }
 
+    func testAThumbOnJumpOnlyAimsOnceItSlidesPastTheRim() {
+        // Holding Jump for height while the thumb rolls a little must not start flicking.
+        var jump = DuelAimTouch(downAt: 2, at: o, arming: DuelStick.buttonArm)
+        jump.move(to: o + Vec2(18, -4))
+        XCTAssertFalse(jump.dragged, "18 pt is past the pad's threshold but still on the button")
+        XCTAssertNil(jump.aimed)
+        jump.move(to: o + Vec2(26, -12))
+        XCTAssertTrue(jump.dragged, "past the rim it aims")
+        // Once aiming, easing back toward where it landed keeps aiming, as on the pad.
+        jump.move(to: o + Vec2(4, 0))
+        XCTAssertTrue(jump.dragged)
+        // The pad itself still aims from its own threshold.
+        var pad = DuelAimTouch(downAt: 1, at: o)
+        pad.move(to: o + Vec2(18, -4))
+        XCTAssertTrue(pad.dragged)
+    }
+
     // MARK: Aim assist and auto-flick
 
     private let me = Vec2(100, floorY - 14)
@@ -249,7 +266,7 @@ final class PerkDuelControlsTests: XCTestCase {
         check(l.moveZone, 0, 52, 300, 375, "move zone")
         check(l.aimZone, 300, 52, 667, 375, "aim zone")
         check(l.jump, 479, 289, 547, 357, "jump")
-        check(l.roll, 508, 225, 570, 287, "roll")
+        check(l.roll, 517, 226, 573, 282, "roll")
         check(l.score, 213.5, 6, 453.5, 42, "score")
         check(l.notice, 173.5, 48, 493.5, 72, "notice")
         check(l.toggles, 571, 4, 659, 48, "toggles")
@@ -258,8 +275,12 @@ final class PerkDuelControlsTests: XCTestCase {
         XCTAssertEqual(l.aimRest, Vec2(619, 323))
         XCTAssertEqual(l.score.min.x - l.chrome.max.x, 121.5, accuracy: 0.01)
         XCTAssertEqual(l.toggles.min.x - l.score.max.x, 117.5, accuracy: 0.01)
-        // Jump and Roll sit inside the aim zone and do not overlap each other: Roll above Jump.
+        // Jump and Roll sit inside the aim zone, Roll above Jump, with room between the discs: both act the moment
+        // a thumb lands, so a thumb aimed at one must not land on the other.
         XCTAssertTrue(l.jump.min.x >= l.aimZone.min.x && l.roll.max.y < l.jump.min.y)
+        let gap = ((l.roll.min + l.roll.max) * 0.5).distance(to: (l.jump.min + l.jump.max) * 0.5)
+            - (DuelControlsLayout.rollSize + DuelControlsLayout.jumpSize) / 2
+        XCTAssertGreaterThanOrEqual(gap, 12)
         // The aim hint is in the corner, outside both buttons; Jump's right edge is 46 pt clear of its left edge.
         XCTAssertGreaterThan(l.aimRest.x, l.roll.max.x)
         XCTAssertGreaterThan(l.aimRest.x, l.jump.max.x)
@@ -274,13 +295,63 @@ final class PerkDuelControlsTests: XCTestCase {
         XCTAssertEqual(l.jump.max.y, 393 - 21 - 52 + 34, accuracy: 1e-9)
         XCTAssertEqual(l.moveRest, Vec2(59 + 84, 393 - 21 - 60))
         XCTAssertEqual(l.aimRest, Vec2(852 - 59 - 48, 393 - 21 - 52))
-        XCTAssertEqual(l.roll.min.y, 393 - 21 - 150, accuracy: 1e-9)
+        XCTAssertEqual(l.roll.min.y, 393 - 21 - 149, accuracy: 1e-9)
         XCTAssertEqual(l.chrome.min.x, 59)
         XCTAssertEqual(l.moveZone.min.x, 0, "a thumb may land in the inset")
         XCTAssertEqual(l.moveZone.max.x, 59 + 0.45 * (852 - 118), accuracy: 1e-9)
         XCTAssertEqual(l.aimZone.max.x, 852)
         XCTAssertEqual((l.score.min.x + l.score.max.x) / 2, 426, accuracy: 1e-9)
         XCTAssertEqual((l.notice.min.x + l.notice.max.x) / 2, 426, accuracy: 1e-9)
+    }
+
+    func testThePeasGaugeCountsWholePipsAndRefillsWhileReloading() {
+        XCTAssertEqual(DuelAmmoGauge(ammo: 5, magazine: 5, reload: nil),
+                       DuelAmmoGauge.make(pips: 5, filled: 5, reloading: false))
+        XCTAssertEqual(DuelAmmoGauge(ammo: 2, magazine: 5, reload: nil).filled, 2)
+        XCTAssertEqual(DuelAmmoGauge(ammo: 0, magazine: 5, reload: nil).filled, 0)
+        // Reloading: pips refill one at a time, left to right.
+        XCTAssertEqual(DuelAmmoGauge(ammo: 0, magazine: 5, reload: 0.1).filled, 0)
+        XCTAssertEqual(DuelAmmoGauge(ammo: 0, magazine: 5, reload: 0.45).filled, 2)
+        XCTAssertTrue(DuelAmmoGauge(ammo: 0, magazine: 5, reload: 0.45).reloading)
+        // A big bowl: eight pips as a share, and the number beside them.
+        // A part-full bowl reloading by itself still shows the peas it has, and tops up from there.
+        XCTAssertEqual(DuelAmmoGauge(ammo: 3, magazine: 5, reload: 0).filled, 3)
+        XCTAssertEqual(DuelAmmoGauge(ammo: 3, magazine: 5, reload: 0.5).filled, 4)
+        XCTAssertEqual(DuelAmmoGauge(ammo: 3, magazine: 5, reload: 1).filled, 5)
+        // One pea left in a big bowl still shows a pip.
+        XCTAssertEqual(DuelAmmoGauge(ammo: 1, magazine: 12, reload: nil).filled, 1)
+        XCTAssertEqual(DuelAmmoGauge(ammo: 0, magazine: 12, reload: 0.5).number, 6, "the number counts up while reloading")
+        let big = DuelAmmoGauge(ammo: 9, magazine: 12, reload: nil)
+        XCTAssertEqual(big.pips, 8)
+        XCTAssertEqual(big.filled, 6)
+        XCTAssertEqual(big.number, 9)
+        XCTAssertNil(DuelAmmoGauge(ammo: 5, magazine: 5, reload: nil).number)
+    }
+
+    func testThePeasGaugeSitsRoundTheAimHintClearOfTheButtons() {
+        for (screen, safe) in Self.phones {
+            let l = DuelControlsLayout(screen: screen, safe: safe)
+            let r = DuelAmmoGauge.pip / 2
+            for n in 1...DuelAmmoGauge.maxPips {
+                let pips = l.ammoPips(n)
+                XCTAssertEqual(pips.count, n)
+                for p in pips {
+                    XCTAssertEqual(p.distance(to: l.aimRest), DuelAmmoGauge.radius, accuracy: 1e-9)
+                    // Outside the resting hint, on the aim zone, and clear of both buttons.
+                    XCTAssertGreaterThan(p.distance(to: l.aimRest) - r, DuelControlsLayout.hintSize / 2 + 4)
+                    let pip = AABB(min: p - Vec2(r, r), max: p + Vec2(r, r))
+                    XCTAssertTrue(inside(pip, l.aimZone))
+                    for button in [l.roll, l.jump] {
+                        let c = (button.min + button.max) * 0.5
+                        XCTAssertGreaterThan(c.distance(to: p) - r - (button.max.x - button.min.x) / 2, 8, "\(n) pips on \(screen)")
+                    }
+                    XCTAssertTrue(inside(pip, l.ammoBox))
+                }
+                // Neighbours never touch.
+                for (a, b) in zip(pips, pips.dropFirst()) { XCTAssertGreaterThan(a.distance(to: b), DuelAmmoGauge.pip + 3) }
+            }
+        }
+        XCTAssertEqual(DuelControlsLayout(screen: Vec2(667, 375), safe: ScreenInsets()).ammoPips(0), [])
     }
 
     func testRestingControlsStayInTheCameraThumbCorners() {
@@ -337,7 +408,7 @@ final class PerkDuelControlsTests: XCTestCase {
     func testTheNoticesLowPlaceIsClearOfTheRestingControls() {
         for (screen, safe) in Self.phones {
             let l = DuelControlsLayout(screen: screen, safe: safe)
-            for box in l.restingControls where box != l.roll {
+            for box in l.restingControls {
                 XCTAssertFalse(overlaps(box, AABB(min: Vec2(l.noticeLow.min.x + 30, l.noticeLow.min.y),
                                                   max: Vec2(l.noticeLow.max.x - 30, l.noticeLow.max.y))),
                                "\(box) on \(screen)")

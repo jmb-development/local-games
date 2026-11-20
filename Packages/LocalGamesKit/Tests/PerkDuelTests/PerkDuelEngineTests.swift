@@ -12,15 +12,16 @@ final class PerkDuelEngineTests: XCTestCase {
         stand(&s, 1, x: 420, y: practiceFloor)
         var firstAt: Int?
         var flicks: [Int] = []
-        simulate(&s, steps: 40) { state, k in
+        simulate(&s, steps: 50) { state, k in
             control(&state, 0, DuelInput(aim: Vec2(0.2, -1).normalized, fire: true))
             if state.fighters[0].flickCount > flicks.count { flicks.append(k) }
             if firstAt == nil, state.fighters[0].flickCount == 1 { firstAt = k }
         }
-        // 0.10 s (3 steps) after touch-down, then every 0.35 s (11 steps at 30 Hz).
+        // 0.10 s (3 steps) after touch-down, then every 0.65 s (20 steps at 30 Hz): about one and a half a second.
         XCTAssertEqual(firstAt, 4)
         XCTAssertGreaterThanOrEqual(flicks.count, 3)
-        XCTAssertEqual(flicks[1] - flicks[0], 11)
+        XCTAssertEqual(flicks[1] - flicks[0], 20)
+        XCTAssertEqual(flicks[1] - flicks[0], Int((T.fireInterval * 30).rounded(.up)))
         XCTAssertEqual(s.fighters[0].ammo, T.magazine - s.fighters[0].flickCount)
         XCTAssertEqual(s.fighters[0].aim.x, Vec2(0.2, -1).normalized.x, accuracy: 1e-9)
         XCTAssertEqual(s.fighters[0].power, 1, accuracy: 1e-9)

@@ -25,10 +25,11 @@ final class DuelThumbs {
     var buttonJump = false
     /// The aim thumb on the aim pad, while it is down.
     var aim: DuelAimTouch?
-    /// A thumb that landed on Jump or Roll and is sliding on to aim, while it is down.
-    var buttonAim: DuelAimTouch?
-    /// Whichever of the two aims now (`DuelAimTouch.leading`).
-    var aiming: DuelAimTouch? { DuelAimTouch.leading([aim, buttonAim]) }
+    /// A thumb that landed on Jump, and one that landed on Roll, sliding on to aim, while each is down.
+    var jumpAim: DuelAimTouch?
+    var rollAim: DuelAimTouch?
+    /// Whichever aims now (`DuelAimTouch.leading`).
+    var aiming: DuelAimTouch? { DuelAimTouch.leading([aim, jumpAim, rollAim]) }
 }
 
 /// The HUD's view of the newest snapshot: only what the controls and the score capsule show, so the screen
@@ -40,6 +41,8 @@ struct DuelHUDState: Equatable {
     var alive = false
     /// Roll recharge 1...0 in twentieths (nil: ready).
     var rollWait: Double?
+    /// My peas, in whole pips (nil: not standing in a round).
+    var ammo: DuelAmmoGauge?
     var score: DuelScoreBar?
     var countdown = 0
     /// The kettle started in the last 2.5 s.
@@ -57,12 +60,15 @@ struct DuelHUDState: Equatable {
         let mine = view.fighter(me)
         alive = mine?.alive ?? false
         rollWait = mine?.dodgeWait.map { ($0 * 20).rounded(.up) / 20 }
+        if let mine, mine.alive {
+            ammo = DuelAmmoGauge(ammo: mine.ammo, magazine: mine.magazine, reload: mine.reload)
+        }
         score = DuelScoreBar(view: view, me: me, players: players)
         countdown = view.phase == .countdown ? Int(view.phaseTime.rounded(.up)) : 0
         let t = view.roundTime, kettle = PerkDuel.Tuning.kettleStart
         kettleNotice = view.phase == .combat && t >= kettle && t < kettle + 2.5
         if let mine {
-            // Health only: peas change with every flick and would re-render the screen each time.
+            // Health only: the aim pad says my peas.
             let state = mine.alive ? "\(mine.hp) health" : "out this round"
             summary = "\(view.mapName), round \(view.round). You have \(mine.wins) round wins, \(state)."
         } else {
@@ -96,8 +102,8 @@ private struct DuelSnapshotPump: View {
 /// Four HUD groups, nothing over the middle: the app's chrome top-leading; the score capsule top-centre with one
 /// short notice line under it; the move stick in the left 45% below the top band; and the aim pad in the rest with
 /// Roll and Jump bottom-trailing. At rest the sticks are small hints low in the corners; the full ring opens where a
-/// thumb lands. Health and peas are drawn on the figures. Positions come from `DuelControlsLayout`, in full-screen
-/// points.
+/// thumb lands. Health is a bar under each figure; my peas are an arc of pips over the aim hint (`DuelAmmoArc`).
+/// Positions come from `DuelControlsLayout`, in full-screen points.
 ///
 /// One way to play, no switches, laid out like most phone shooters: the left thumb only moves (run, and push down
 /// to drop through planks); the right thumb aims and flicks, with Jump and Roll as big buttons in an arc round it.
@@ -174,6 +180,7 @@ struct PerkDuelView: View {
             }
         }
         .onChange(of: hud.canAct) { _, now in if !now { releaseThumbs() } }
+        .onChange(of: hud.canAim) { _, now in if !now { releaseThumbs() } }
         .onChange(of: hud.isOut) { _, now in outNotice = now }
         .task(id: knocksSeen) {
             guard knockText != nil else { return }
@@ -210,24 +217,34 @@ struct PerkDuelView: View {
             // Thumb zones first, so the buttons over them take the touch (spec 3.3).
             zone(layout.moveZone) { _ in
                 DuelMoveStick(rest: local(layout.moveRest, in: layout.moveZone), tint: myTint, covered: hud.cover.moveHint,
-                              now: { [clock] in clock.now() }, onChange: moveChanged)
+                              onChange: moveChanged)
             }
             .allowsHitTesting(hud.canAct)
             zone(layout.aimZone) { _ in
                 DuelAimPad(rest: local(layout.aimRest, in: layout.aimZone), tint: myTint, mark: myMark, covered: hud.cover.aimHint,
-                           now: { [clock] in clock.now() }, onChange: aimChanged, onTap: tapFlick)
+                           peas: hud.ammo?.spoken, now: { [clock] in clock.now() }, onChange: aimChanged, onTap: tapFlick)
             }
             .allowsHitTesting(hud.canAim)
 
             if showButtons {
-                DuelRollButton(wait: hud.rollWait, tint: myTint, ringTint: myMark, isEnabled: hud.canAct,
-                               now: { [clock] in clock.now() }, action: roll, onAim: buttonAimChanged)
+                DuelRollButton(wait: hud.rollWait, tint: myTint, ringTint: myMark, isEnabled: hud.canAct, canAim: hud.canAim,
+                               now: { [clock] in clock.now() }, action: roll,
+                               onAim: { thumbs.rollAim = $1; pushInput() })
                     .position(center(layout.roll))
                     .transition(.opacity)
-                DuelJumpButton(tint: myTint, mark: myMark, isEnabled: hud.canAct, now: { [clock] in clock.now() },
-                               onPress: jump, onHeld: { thumbs.buttonJump = $0; pushInput() }, onAim: buttonAimChanged)
+                DuelJumpButton(tint: myTint, mark: myMark, isEnabled: hud.canAct, canAim: hud.canAim,
+                               now: { [clock] in clock.now() }, onPress: jump,
+                               onHeld: { thumbs.buttonJump = $0; pushInput() },
+                               onAim: { thumbs.jumpAim = $1; pushInput() })
                     .position(center(layout.jump))
                     .transition(.opacity)
+                if let ammo = hud.ammo {
+                    zone(layout.aimZone) { _ in
+                        DuelAmmoArc(gauge: ammo, pips: layout.ammoPips(ammo.pips).map { local($0, in: layout.aimZone) },
+                                    covered: hud.cover.aimHint)
+                    }
+                    .transition(.opacity)
+                }
             }
 
             if let score = hud.score {
@@ -321,12 +338,6 @@ struct PerkDuelView: View {
         pushInput()
     }
 
-    /// A thumb that pressed Jump or Roll, sliding on to aim (nil once it lifts).
-    private func buttonAimChanged(_ old: DuelAimTouch?, _ new: DuelAimTouch?) {
-        thumbs.buttonAim = new
-        pushInput()
-    }
-
     /// One auto-aimed flick, for VoiceOver's activate on the aim pad only.
     private func tapFlick() {
         guard hud.canAct else { return }
@@ -347,9 +358,13 @@ struct PerkDuelView: View {
         pushInput()
     }
 
+    /// Lets go of every thumb the input carries. Runs when acting stops (round over, knocked out): Jump and Roll leave
+    /// the screen then, and a removed button may never report its thumb lifting, so its aim is dropped here too.
     private func releaseThumbs() {
         thumbs.move = .zero
         thumbs.buttonJump = false
+        thumbs.jumpAim = nil
+        thumbs.rollAim = nil
         pushInput()
     }
 

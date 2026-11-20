@@ -31,8 +31,8 @@ final class PerkDuelRulesTests: XCTestCase {
             XCTAssertEqual(out.vel.y, min(direction.y * impulse, -T.knockGroundLift * impulse), accuracy: 1e-6, "lift at \(hp)")
             XCTAssertEqual(out.stun, T.hitstun, accuracy: 1e-9)
         }
-        XCTAssertEqual(expectedImpulse(hpAfter: 82), 250 * 1.18, accuracy: 1e-9)
-        XCTAssertGreaterThan(knockSpeed(hp: 20).vel.x, 1.5 * knockSpeed(hp: 100).vel.x)
+        XCTAssertEqual(expectedImpulse(hpAfter: 82), 200 * 1.09, accuracy: 1e-9)
+        XCTAssertGreaterThan(knockSpeed(hp: 20).vel.x, 1.3 * knockSpeed(hp: 100).vel.x, "nearly out shoves a third further")
     }
 
     func testTheKettleMultipliesKnockback() {

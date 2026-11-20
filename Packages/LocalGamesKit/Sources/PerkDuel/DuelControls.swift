@@ -13,16 +13,11 @@ import RealtimeKit
 struct DuelMoveTouch: Equatable {
     var origin: Vec2
     var location: Vec2
-    /// When the thumb came down (the input loop's clock) and the furthest it has strayed from where it landed.
-    var downAt = 0.0
-    var start: Vec2 = .zero
-    var strayed = 0.0
 
     func moved(to point: Vec2) -> DuelMoveTouch {
         var next = self
         next.origin = DuelStick.followedOrigin(origin: origin, touch: point)
         next.location = point
-        next.strayed = max(strayed, point.distance(to: start))
         return next
     }
 
@@ -39,8 +34,6 @@ struct DuelMoveStick: View {
     let tint: Color
     /// A figure is under the resting hint: it fades further.
     var covered = false
-    /// The clock the input loop reads.
-    let now: () -> Double
     let onChange: (_ old: DuelMoveTouch?, _ new: DuelMoveTouch?) -> Void
     @GestureState private var touch: DuelMoveTouch? = nil
 
@@ -61,7 +54,7 @@ struct DuelMoveStick: View {
                     let point = Vec2(drag.location)
                     if state == nil {
                         let start = Vec2(drag.startLocation)
-                        state = DuelMoveTouch(origin: start, location: start, downAt: now(), start: start)
+                        state = DuelMoveTouch(origin: start, location: start)
                     }
                     state = state?.moved(to: point)
                 }
@@ -85,6 +78,8 @@ struct DuelAimPad: View {
     let mark: Color
     /// A figure is under the resting hint: it fades further.
     var covered = false
+    /// My peas, said with the pad (the gauge over it is hidden from VoiceOver).
+    var peas: String? = nil
     /// The clock the input loop reads, so a touch's age is measured on one timeline.
     let now: () -> Double
     let onChange: (_ old: DuelAimTouch?, _ new: DuelAimTouch?) -> Void
@@ -119,6 +114,7 @@ struct DuelAimPad: View {
         .onChange(of: touch) { old, new in onChange(old, new) }
         .accessibilityElement()
         .accessibilityLabel(Text("Aim and flick"))
+        .accessibilityValue(Text(peas ?? ""))
         .accessibilityHint(Text("Drag toward where the pea should go and hold to keep flicking. Holding while falling slows your fall for a moment. Activate to flick at the nearest rival."))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { onTap() }
@@ -178,6 +174,9 @@ private struct DragThroughButton<Label: View>: View {
     let tint: Color
     let mark: Color
     let isEnabled: Bool
+    /// Still takes the thumb while not enabled, to aim only (the countdown: no jumps or rolls yet, but the
+    /// notice says to press Jump and slide).
+    var aimsWhenDisabled = false
     let now: () -> Double
     let onPress: () -> Void
     var onHeld: (Bool) -> Void = { _ in }
@@ -203,10 +202,12 @@ private struct DragThroughButton<Label: View>: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .updating($touch) { drag, state, _ in
-                        if state == nil { state = DuelAimTouch(downAt: now(), at: Vec2(drag.startLocation)) }
+                        if state == nil {
+                            state = DuelAimTouch(downAt: now(), at: Vec2(drag.startLocation), arming: DuelStick.buttonArm)
+                        }
                         state?.move(to: Vec2(drag.location))
                     },
-                isEnabled: isEnabled
+                isEnabled: isEnabled || aimsWhenDisabled
             )
             .overlay {
                 // The aim ring and arrow once the thumb slides on, centred where it landed (may reach far outside
@@ -227,9 +228,9 @@ private struct DragThroughButton<Label: View>: View {
                 .accessibilityHidden(true)
             }
             .onChange(of: touch) { old, new in
-                if old == nil, new != nil {
-                    onPress()
+                if old == nil, new != nil, isEnabled {
                     onHeld(true)
+                    onPress()
                 }
                 if old != nil, new == nil { onHeld(false) }
                 onAim(old, new)
@@ -237,11 +238,54 @@ private struct DragThroughButton<Label: View>: View {
             .onChange(of: isEnabled) { _, enabled in if !enabled { onHeld(false) } }
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)
+            .accessibilityRespondsToUserInteraction(isEnabled)
             .accessibilityAction { if isEnabled { onPress() } }
     }
 }
 
-/// Roll: a 62 pt disc painted in my deep colour while a roll is ready, cream with a ring sweeping round while it
+/// My peas by the right thumb (`DuelAmmoGauge`): butter-yellow pips in an arc over the aim hint, hollow once spent,
+/// refilling left to right while reloading. Placed in full-screen points by `DuelControlsLayout.ammoPips`. Never
+/// takes a touch; fades with the hint when a figure is under it.
+struct DuelAmmoArc: View {
+    let gauge: DuelAmmoGauge
+    /// Pip centres in this view's own points.
+    let pips: [CGPoint]
+    var covered = false
+
+    var body: some View {
+        let d = CGFloat(DuelAmmoGauge.pip)
+        ZStack {
+            ForEach(pips.indices, id: \.self) { k in
+                let full = k < gauge.filled
+                Circle()
+                    .fill(full ? KitchenPalette.butter.color : KitchenPalette.chalk.color.opacity(0.55))
+                    .overlay {
+                        Circle().strokeBorder(full ? KitchenPalette.contact.color.opacity(0.7) : KitchenPalette.contact.color.opacity(0.35),
+                                              lineWidth: full ? 1.2 : 1)
+                    }
+                    .frame(width: d, height: d)
+                    .position(pips[k])
+            }
+            if let number = gauge.number, let last = pips.last {
+                Text("\(number)")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(KitchenPalette.contact.color)
+                    .padding(.horizontal, 4)
+                    .background(Capsule().fill(KitchenPalette.chalk.color.opacity(0.85)))
+                    .position(x: last.x, y: last.y - d - 4)
+            }
+        }
+        .opacity(covered ? 0.35 : (gauge.reloading ? 0.8 : 1))
+        .animation(AppTheme.Motion.state, value: gauge.filled)
+        .allowsHitTesting(false)
+        // Said with the aim pad instead (`DuelAmmoGauge.spoken`): this view fills the aim zone, so as an element of
+        // its own it would sit over Jump and Roll for touch exploration.
+        .accessibilityHidden(true)
+    }
+}
+
+/// Roll: a 56 pt disc painted in my deep colour while a roll is ready, cream with a ring sweeping round while it
 /// recharges. Rolls the moment the thumb lands; sliding on aims. ("wind", not "figure.roll": that symbol is a
 /// wheelchair user.)
 struct DuelRollButton: View {
@@ -252,6 +296,8 @@ struct DuelRollButton: View {
     /// My colour on cards, for the recharge ring and the aim arrow.
     let ringTint: Color
     let isEnabled: Bool
+    /// Takes the thumb to aim even while it can't roll (the countdown).
+    var canAim = false
     let now: () -> Double
     let action: () -> Void
     let onAim: (_ old: DuelAimTouch?, _ new: DuelAimTouch?) -> Void
@@ -259,7 +305,8 @@ struct DuelRollButton: View {
     var body: some View {
         let ready = wait == nil && isEnabled
         DragThroughButton(style: HUDControlButtonStyle(fill: ready ? tint : nil, size: DuelControlsLayout.rollSize, surface: .solid),
-                          tint: tint, mark: ringTint, isEnabled: isEnabled, now: now, onPress: action, onAim: onAim) {
+                          tint: tint, mark: ringTint, isEnabled: isEnabled, aimsWhenDisabled: canAim, now: now, onPress: action,
+                          onAim: onAim) {
             Image(systemName: "wind")
                 .overlay {
                     if let wait {
@@ -286,6 +333,8 @@ struct DuelJumpButton: View {
     let tint: Color
     let mark: Color
     let isEnabled: Bool
+    /// Takes the thumb to aim even while it can't jump (the countdown).
+    var canAim = false
     let now: () -> Double
     let onPress: () -> Void
     let onHeld: (Bool) -> Void
@@ -293,7 +342,8 @@ struct DuelJumpButton: View {
 
     var body: some View {
         DragThroughButton(style: HUDControlButtonStyle(size: DuelControlsLayout.jumpSize, surface: .solid), tint: tint, mark: mark,
-                          isEnabled: isEnabled, now: now, onPress: onPress, onHeld: onHeld, onAim: onAim) {
+                          isEnabled: isEnabled, aimsWhenDisabled: canAim, now: now, onPress: onPress, onHeld: onHeld,
+                          onAim: onAim) {
             Image(systemName: "arrow.up")
         }
         .accessibilityLabel(Text("Jump"))
