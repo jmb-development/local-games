@@ -1024,7 +1024,9 @@ extension Baseball {
     /// A raced play with no throw to make: everyone reaches the base they are heading for.
     static func settleRaced(_ state: inout State) -> [GameEffect] {
         guard let run = state.run, var record = state.ifFielded ?? state.hit else { return [] }
-        let now = phaseElapsed(state)
+        // A catch tapped a moment early is still the catch: the runners are walked at least to it (`planAt`), so the
+        // batter is out on it and nobody is left sharing a base.
+        let now = max(phaseElapsed(state), run.planAt ?? 0)
         let outcome = race(run, clock: RunClock(), from: nil, to: nil, outs: state.outs, at: now)
         let batterTarget = runTrace(run, at: now).first { $0.start == 0 }?.target ?? 1
         record.kind = racedKind(record, ends: outcome.ends, batterTarget: batterTarget)

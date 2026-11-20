@@ -538,6 +538,140 @@ final class BaseballRunningRulesTests: XCTestCase {
                       "the sides switch")
     }
 
+    // MARK: An early-tapped catch is the catch
+
+    /// Taps the catch `early` seconds before the ball reaches the glove (inside the window): the host takes it there
+    /// and then. Returns the throw being picked, if there is one.
+    private func catchEarly(_ sim: inout Table, by: Double = 0.14) throws -> B.ThrowChoice? {
+        let chance = try XCTUnwrap(sim.state.chance)
+        let early = min(by, chance.window * 0.9)
+        try tick(&sim, to: chance.time - early)
+        let fielder = chance.by ?? sim.state.teams[1 - sim.state.half][0]
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: B.phaseElapsed(sim.state))), as: fielder)
+        XCTAssertNotEqual(sim.state.chance, chance, "the catch is taken")
+        return sim.state.throwChoice
+    }
+
+    /// Two out, a runner on first sent on as a fly goes up, and the catch tapped a moment early: it is still the
+    /// third out. The batter is out, nobody scores, nobody shares a base.
+    func testAnEarlyTappedThirdOutCatchPutsTheBatterOut() throws {
+        var sim = try ballInPlay(bases: 0b001, outs: 2) { sim in
+            sim.state.chance.map { $0.hang > 0.8 && $0.time > 1.0 && $0.window >= 0.1 } == true
+                && sim.state.ifFielded?.kind == .flyOut
+        }
+        let by = try XCTUnwrap(sim.state.run?.by)
+        try tick(&sim, to: 0.2)
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 1, go: true, time: 0.2)), as: by)
+        let runs = sim.state.runs
+        XCTAssertNil(try catchEarly(&sim))
+        XCTAssertTrue(sim.state.runDone)
+        XCTAssertEqual(sim.state.hit?.runners.first, 0, "the batter is out on the catch")
+        XCTAssertEqual(sim.state.outs, B.outsPerHalf)
+        XCTAssertEqual(sim.state.runs, runs)
+    }
+
+    /// Nobody on, the batter sent on for second as a fly goes up, and the catch tapped a moment early: there is no
+    /// throw to make (nobody else is running), and the batter is out.
+    func testAnEarlyTappedCatchWithNoThrowPutsTheBatterOut() throws {
+        var sim = try ballInPlay(bases: 0) { sim in
+            sim.state.chance.map { $0.hang > 0.8 && $0.time > 1.0 && $0.window >= 0.1 } == true
+                && sim.state.ifFielded?.kind == .flyOut
+        }
+        let by = try XCTUnwrap(sim.state.run?.by)
+        try tick(&sim, to: 0.2)
+        try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 0, go: true, time: 0.2)), as: by)
+        XCTAssertEqual(sim.state.run?.raced, true)
+        XCTAssertNil(try catchEarly(&sim), "nobody to throw at")
+        XCTAssertTrue(sim.state.runDone)
+        XCTAssertEqual(sim.state.hit?.runners.first, 0, "the batter is out on the catch")
+        XCTAssertEqual(sim.state.outs, 1)
+        XCTAssertEqual(sim.state.bases, 0)
+    }
+
+    /// Many raced plays with random runners, outs, Go and Back calls, catches tapped anywhere in their window and
+    /// throws to random offered bases: a ball caught in the air always puts the batter out, no two runners end on
+    /// one base, the board agrees with the play, and no run scores on a play that makes the third out.
+    func testRacedPlaysKeepTheirPromisesWithAnyTapTiming() throws {
+        var rng = GameRNG(seed: 77)
+        var caughtInAir = 0, plays = 0
+        for seed in 1...1500 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: true))
+            let bases = Int.random(in: 0...7, using: &rng)
+            let outs = Int.random(in: 0...2, using: &rng)
+            sim.state.bases = bases
+            sim.state.outs = outs
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            let late = Double.random(in: -0.1...0.1, using: &rng)
+            while B.phaseElapsed(sim.state) < p.plateTime + max(late, 0) + 0.02 { try sim.tick(B.dt) }
+            try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + late,
+                                        height: p.y + Double.random(in: -0.35...0.35, using: &rng),
+                                        power: Double.random(in: 0.2...1, using: &rng))),
+                         as: try XCTUnwrap(sim.state.batter))
+            guard sim.state.phase == .play, let run = sim.state.run, let by = run.by, sim.state.chance != nil else {
+                continue
+            }
+            let runsBefore = sim.state.runs.reduce(0, +)
+            // A call or two while the ball is out there.
+            var seq = 0
+            for _ in 0..<Int.random(in: 1...3, using: &rng) {
+                guard let chance = sim.state.chance else { break }
+                let at = Double.random(in: 0.1...max(0.15, chance.time - 0.1), using: &rng)
+                guard at > B.phaseElapsed(sim.state) else { continue }
+                try tick(&sim, to: at)
+                seq += 1
+                let call = B.RunCall(pitch: sim.state.pitchNumber, seq: seq, runners: Int.random(in: 1...15, using: &rng),
+                                     go: Bool.random(using: &rng), time: B.phaseElapsed(sim.state))
+                try? sim.send(.run(call), as: by)
+            }
+            guard sim.state.run?.raced == true, let chance = sim.state.chance else { continue }
+            plays += 1
+            // The catch, tapped anywhere in its window (or not at all).
+            if Double.random(in: 0..<1, using: &rng) < 0.85 {
+                let off = Double.random(in: -0.9...0.9, using: &rng) * chance.window
+                try tick(&sim, to: max(B.phaseElapsed(sim.state), chance.time + off))
+                if sim.state.chance == chance {
+                    let fielder = chance.by ?? sim.state.teams[1 - sim.state.half][0]
+                    try? sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: B.phaseElapsed(sim.state))),
+                                  as: fielder)
+                }
+            }
+            var steps = 0
+            while !sim.state.runDone, sim.state.phase == .play, steps < 1500 {
+                try sim.tick(B.dt)
+                if let choice = sim.state.throwChoice, B.phaseElapsed(sim.state) >= choice.opens + 0.05 {
+                    let base = choice.targets.randomElement(using: &rng) ?? choice.auto
+                    try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: base,
+                                                         time: B.phaseElapsed(sim.state))), as: choice.thrower)
+                }
+                steps += 1
+            }
+            XCTAssertTrue(sim.state.runDone, "seed \(seed): the play settles")
+            guard let hit = sim.state.hit else { continue }
+            let starts = (0...3).filter { $0 == 0 || bases & (1 << ($0 - 1)) != 0 }
+            let ends = starts.map { hit.runners[$0] }
+            if hit.fielded == true, (hit.chance?.hang ?? 0) > 0 {
+                caughtInAir += 1
+                XCTAssertEqual(hit.runners[0], 0, "seed \(seed): caught in the air, the batter is out: \(hit.runners)")
+            }
+            let stand = ends.filter { (1...3).contains($0) }
+            XCTAssertEqual(Set(stand).count, stand.count, "seed \(seed): two on a base: \(hit.runners)")
+            let made = ends.filter { $0 == 0 }.count
+            if outs + made >= B.outsPerHalf {
+                XCTAssertEqual(sim.state.runs.reduce(0, +), runsBefore, "seed \(seed): a run on the third out")
+            } else {
+                XCTAssertEqual(sim.state.outs, outs + made, "seed \(seed)")
+                XCTAssertEqual(sim.state.runs.reduce(0, +), runsBefore + ends.filter { $0 == 4 }.count, "seed \(seed)")
+                XCTAssertEqual(sim.state.bases, stand.reduce(0) { $0 | 1 << ($1 - 1) }, "seed \(seed)")
+            }
+        }
+        print("RACED plays \(plays) caught in the air \(caughtInAir)")
+        XCTAssertGreaterThan(plays, 200)
+        XCTAssertGreaterThan(caughtInAir, 30)
+    }
+
     // MARK: Foul pop-ups (real flight)
 
     /// A table with base running and real flight on, `bases` on, and a foul pop-up a fielder can get under.
