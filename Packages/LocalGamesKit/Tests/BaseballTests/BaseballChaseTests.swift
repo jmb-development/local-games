@@ -635,7 +635,8 @@ final class BaseballChaseTests: XCTestCase {
     /// Drives one bot as the fielder through a chance on `sim` until the play settles. Returns (reached, fielded).
     private func botField(_ sim: inout Table, chance: B.FieldChance, skill: BotSkill, seed: UInt64) throws
         -> (reached: Bool, fielded: Bool) {
-        let me = try XCTUnwrap(chance.by)
+        // With steering off nobody is named, and the pitcher's bot taps, as before.
+        let me = try XCTUnwrap(chance.by ?? sim.state.pitcher)
         var bot = BaseballBot(me: me, skill: skill, seed: seed)
         var now = 0.0
         var steps = 0
@@ -657,14 +658,15 @@ final class BaseballChaseTests: XCTestCase {
     }
 
     /// The bot running the fielder steers it to the ball, and a stronger one gets there itself more often (a
-    /// weaker one reacts later, aims further off and sometimes just lets the fielder run) and catches more.
+    /// weaker one reacts later, aims further off and sometimes just lets the fielder run) and catches more. Dives
+    /// are left out: a bot mostly leaves those to the fielder (`BaseballBot.chaseDive`, checked below).
     func testBotsReachTheBallMoreOftenWithSkill() throws {
         var rates: [Double] = []
         var catches: [Double] = []
         for skill in [BotSkill.easy, .expert] {
             var reached = 0, fielded = 0, plays = 0
             for seed in 1...500 as ClosedRange<UInt64> {
-                guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.6 })
+                guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.6 && !$0.dive })
                 else { continue }
                 let r = try botField(&sim, chance: chance, skill: skill, seed: seed)
                 plays += 1
@@ -679,6 +681,25 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertGreaterThan(rates[1], rates[0] + 0.1, "an expert gets there itself more often")
         XCTAssertGreaterThan(catches[1], catches[0])
         XCTAssertGreaterThan(rates[0], 0.4, "a weak bot still runs to plenty of balls")
+    }
+
+    /// Steering gives a weak computer fielder no extra catches (it leaves dives to the fielder and aims loosely),
+    /// and a strong one only a few: the same plays with steering off and on.
+    func testSteeringGivesWeakBotsNoExtraCatches() throws {
+        for (skill, allowed) in [(BotSkill.easy, 0.0), (BotSkill(level: 0), 0.0), (.expert, 0.05)] {
+            var on = 0, off = 0, plays = 0
+            for seed in 1...500 as ClosedRange<UInt64> {
+                guard var (steered, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.3 }),
+                      var (plain, same) = try? chanceTable(chase: false, seeds: seed...seed, { _ in true }),
+                      same.point == chance.point, same.time == chance.time else { continue }
+                plays += 1
+                if try botField(&steered, chance: chance, skill: skill, seed: seed).fielded { on += 1 }
+                if try botField(&plain, chance: same, skill: skill, seed: seed).fielded { off += 1 }
+            }
+            XCTAssertGreaterThan(plays, 100)
+            print("Spoon Ball bot \(skill.level) fielded: steering off \(off)/\(plays), on \(on)/\(plays)")
+            XCTAssertLessThanOrEqual(Double(on - off) / Double(plays), allowed, "skill \(skill.level)")
+        }
     }
 
     // MARK: Lag

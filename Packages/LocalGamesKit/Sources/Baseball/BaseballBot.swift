@@ -94,6 +94,10 @@ public struct BaseballBot: GameBot {
     var chaseReaction: Double { skill.scaled(weakest: 0.6, strongest: 0.15) }
     var chaseAimError: Double { skill.scaled(weakest: 4, strongest: 0.5) }
     var chaseSkip: Double { skill.scaled(weakest: 0.3, strongest: 0) }
+    /// The chance it runs a dive down itself (which earns a fly ball's window, `Baseball.hustledDive`): never for
+    /// the weakest, so a weak computer fielder catches no more than it did before steering, and only some of the
+    /// time for the strongest, so the runs a game stay near what they were.
+    var chaseDive: Double { skill.scaled(weakest: 0, strongest: 0.5) }
     /// Marks a second while it steers.
     static let botChaseRate = 4.0
 
@@ -160,10 +164,12 @@ public struct BaseballBot: GameBot {
     /// Running the fielder (when the host gave it this chance): after a reaction delay it holds its "thumb" a
     /// little off the glove spot (the error shrinks with skill) and moves it there `botChaseRate` times a second
     /// until the band opens, then keeps holding, so its catch tap is the lift. The weakest bots sometimes just let
-    /// the fielder run by itself.
+    /// the fielder run by itself, and a dive it mostly leaves to the fielder (`chaseDive`).
     private mutating func planChase(_ chance: Baseball.FieldChance) {
         chaseSeq = 0
-        chaseSteers = Double.random(in: 0..<1, using: &rng) >= chaseSkip
+        let steers = Double.random(in: 0..<1, using: &rng) >= chaseSkip
+        let runsDive = Double.random(in: 0..<1, using: &rng) < chaseDive
+        chaseSteers = steers && (!chance.dive || runsDive)
         nextChaseAt = max(0, chaseReaction + Double.random(in: -0.08...0.08, using: &rng))
         let error = chaseAimError * 0.7
         chaseError = Vec2(gaussian() * error, gaussian() * error)
