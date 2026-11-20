@@ -136,7 +136,16 @@ public struct BaseballBot: GameBot {
     var stealJudgement: Double { 0.04 + 0.36 * (1 - skill.level) * (1 - skill.level) }
     var stealMargin: Double { skill.scaled(weakest: 0, strongest: 0.06) }
     var stealCaution: Double { skill.scaled(weakest: 0.2, strongest: 1) }
-    var stealWill: Double { 0.02 + 0.83 * pow(max(skill.level, 0), 1.5) }
+    var stealWill: Double { 0.02 + 0.83 * pow(max(skill.level, 0), 2) }
+    /// Stealing third or home (`stealDeep`): the catcher's throw to third is the shortest and home is only a tag, so
+    /// it wants this much more to spare (seconds; a little even at the top, against a quick release) and, below the
+    /// top, keeps only `stealDeepWill` of its will. Below the top they go for third far less often than for second,
+    /// the weakest hardly ever, and from middling skill up a steal of third is safe above the break-even (about 7
+    /// in 10; `testComputersStealThirdBySkill`).
+    var stealDeepMargin: Double { skill.scaled(weakest: 0.5, strongest: 0.05) }
+    var stealDeepWill: Double { skill.scaled(weakest: 0.2, strongest: 1) }
+    /// The extra margin it wants for a send whose lead runner goes to `target` (2 second, 3 third, 4 home).
+    func stealDeep(_ target: Int) -> Double { target >= 3 ? stealDeepMargin : 0 }
 
     public mutating func act(_ ctx: BotContext<Baseball>) -> BotDecision<Baseball.Action> {
         let view = ctx.publicView
@@ -395,16 +404,18 @@ public struct BaseballBot: GameBot {
             let alone = Baseball.stealable(1 << base, bases: view.bases)
             if alone != 0, !sends.contains(alone) { sends.append(alone) }
         }
-        var best: (runners: Int, spare: Double)?
+        // The send with the most to spare over what it wants for its lead runner's base (`stealDeep`).
+        var best: (runners: Int, spare: Double, deep: Bool)?
         for runners in sends {
             guard let lead = (1...3).last(where: { runners & (1 << $0) != 0 }) else { continue }
             let steal = Baseball.Steal(pitch: pitch.number, runners: runners, time: at)
             guard let ballAt = Baseball.stealRace(steal, pitch: pitch, bases: view.bases, outs: view.outs,
                                                   strikeout: false).outAt else { continue }
-            let spare = ballAt + Baseball.runnerTie - Baseball.stealArrive(steal, base: lead)
-            if best.map({ spare > $0.spare }) ?? true { best = (runners, spare) }
+            let spare = ballAt + Baseball.runnerTie - Baseball.stealArrive(steal, base: lead) - stealDeep(lead + 1)
+            if best.map({ spare > $0.spare }) ?? true { best = (runners, spare, lead + 1 >= 3) }
         }
-        guard let best, best.spare + read > stealMargin + stealSituation(view), will < stealWill else { return nil }
+        guard let best, best.spare + read > stealMargin + stealSituation(view),
+              will < stealWill * (best.deep ? stealDeepWill : 1) else { return nil }
         return (at + slip, best.runners)
     }
 

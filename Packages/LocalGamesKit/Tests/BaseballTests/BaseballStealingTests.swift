@@ -189,6 +189,49 @@ final class BaseballStealingTests: XCTestCase {
         XCTAssertFalse(B.stealForced(3, bases: 0b101))
     }
 
+    /// Ball four with the bases loaded and every runner stealing: the walk forces the run home, so it is batted in
+    /// (an RBI for the batter), as it is with nobody stealing; the board ends the same either way. A steal of home
+    /// the walk doesn't force is still no RBI.
+    func testABasesLoadedWalkWithEveryoneStealingIsBattedIn() throws {
+        func ballFour(stealing: Bool) throws -> Table {
+            var sim = try pitched(bases: 0b111, kind: .sizzler, y: 1.6)
+            sim.state.balls = B.ballsForWalk - 1
+            if stealing {
+                let quick = try XCTUnwrap(sim.state.pitch)
+                try steal(&sim, runners: 0b1110, at: quick.plateTime - 0.1)
+                XCTAssertEqual(sim.state.steal?.runners, 0b1110)
+            }
+            try take(&sim)
+            XCTAssertEqual(sim.state.call, .walk)
+            return sim
+        }
+        let plain = try ballFour(stealing: false)
+        let stolen = try ballFour(stealing: true)
+        for sim in [plain, stolen] {
+            let batter = try XCTUnwrap(sim.state.batter)
+            XCTAssertEqual(sim.state.runs[sim.state.half], 1)
+            XCTAssertEqual(sim.state.halfRuns, 1)
+            XCTAssertEqual(sim.state.bases, 0b111)
+            XCTAssertEqual(sim.state.outs, 0)
+            XCTAssertEqual(sim.state.stats[batter]?.runsBattedIn, 1, "forced home by the walk: batted in")
+        }
+        XCTAssertEqual(stolen.state.steal?.ends?[3], 4)
+        XCTAssertNil(stolen.state.steal?.outAt, "nobody thrown at")
+        // First and third, both going, on ball four: first is forced, third isn't, and the runner from third beats
+        // a slow throw home: a stolen run, no RBI.
+        var corners = try pitched(bases: 0b101, kind: .simmer, y: 1.6)
+        corners.state.balls = B.ballsForWalk - 1
+        try steal(&corners, runners: (1 << 1) | (1 << 3), at: 0)
+        corners.state.steal?.release = 5
+        try take(&corners)
+        XCTAssertEqual(corners.state.call, .walk)
+        let batter = try XCTUnwrap(corners.state.batter)
+        XCTAssertEqual(corners.state.steal?.ends?[3], 4)
+        XCTAssertEqual(corners.state.halfRuns, 1)
+        XCTAssertEqual(corners.state.bases, 0b011)
+        XCTAssertEqual(corners.state.stats[batter]?.runsBattedIn ?? 0, 0, "a steal of home is not batted in")
+    }
+
     /// The race is decided on the time that goes on the wire (`Steal.outAt`, rounded to the millisecond), so a
     /// phone working it out again from the board always agrees with the host, right at the edge too.
     func testTheRaceIsDecidedOnTheTimeOnTheWire() {
@@ -704,5 +747,62 @@ final class BaseballStealingTests: XCTestCase {
             return
         }
         XCTFail("no ball in play found")
+    }
+
+    /// A home run hit while runners are stealing: there is no running play (everyone scores), and the steal ends
+    /// there all the same. The host clears it (so no phone draws the catcher popping up to throw, or a throw), the
+    /// rules are the home run's (every runner and the batter score), the fielder who was covering carries on into
+    /// the play from where it was, and a stealer's trot never pulls them back behind where they had got to.
+    func testAHomeRunEndsTheStealCleanly() throws {
+        var rng = GameRNG(seed: 91)
+        for seed in 1...4000 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: true, running: true, stealing: true,
+                                             flight: seed % 2 == 0))
+            sim.state.bases = 0b001
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: 0.6, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            let phone = BaseballClient(me: sim.players[0].id)
+            phone.receive(sim.publicView(), at: 0)
+            try steal(&sim, runners: 1 << 1, at: 0.1)
+            let going = try XCTUnwrap(sim.state.steal)
+            while B.phaseElapsed(sim.state) < p.plateTime + 0.02 { try sim.tick(B.dt) }
+            phone.receive(sim.publicView(), at: B.phaseElapsed(sim.state))
+            let runsBefore = sim.state.runs[sim.state.half]
+            let swing = B.Swing(pitch: p.number, time: p.plateTime + Double.random(in: -0.03...0.03, using: &rng),
+                                height: p.y + Double.random(in: -0.1...0.1, using: &rng),
+                                power: Double.random(in: 0.85...1, using: &rng))
+            try sim.send(.swing(swing), as: try XCTUnwrap(sim.state.batter))
+            guard sim.state.phase == .play, let hit = sim.state.hit, hit.kind == .homeRun else { continue }
+            XCTAssertNil(sim.state.run, "a home run has no running play")
+            XCTAssertNil(sim.state.steal, "the steal is over")
+            let inPlay = sim.publicView()
+            XCTAssertNil(inPlay.steal, "no phone draws a throw for it")
+            XCTAssertEqual(sim.state.runs[sim.state.half] - runsBefore, 2, "the runner and the batter score")
+            XCTAssertEqual(sim.state.bases, 0)
+            XCTAssertEqual(sim.state.outs, 0)
+            // Played out to the end: nothing is thrown, nobody is out, and the next pitch starts afresh.
+            while sim.state.phase == .play {
+                try sim.tick(B.dt)
+                XCTAssertNil(sim.state.steal)
+            }
+            XCTAssertEqual(sim.state.outs, 0)
+            XCTAssertEqual(sim.state.runs[sim.state.half] - runsBefore, 2)
+            // The phones: the cover carries on from where it was as the spoon met the ball, onto the play.
+            phone.receive(inPlay, at: 5)
+            let thrown = try XCTUnwrap(B.stealThrow(going, pitch: p))
+            let there = try XCTUnwrap(B.stealFielderSpot(thrown.coverer, steal: going, throw: thrown, at: swing.time))
+            let carry = try XCTUnwrap(phone.stealCoverOffset(thrown.coverer, at: 5), "the cover carries on")
+            XCTAssertEqual((B.fielderHomes[thrown.coverer] + carry - there).length, 0, accuracy: 1e-6)
+            XCTAssertNil(phone.stealCoverOffset(thrown.coverer, at: 5 + B.stealCoverCarry + 0.1))
+            // The stealer trots on from where they were, never back to the bag.
+            let floor = try XCTUnwrap(phone.stealTrotFloor(start: 1))
+            XCTAssertEqual(floor, B.stealSpot(going, base: 1, at: swing.time).s, accuracy: 1e-9)
+            XCTAssertGreaterThan(floor, B.stealFrom(base: 1), "they were on their way")
+            XCTAssertNil(phone.stealTrotFloor(start: 0), "the batter wasn't stealing")
+            XCTAssertNil(phone.stealTrotFloor(start: 2))
+            return
+        }
+        XCTFail("no home run found")
     }
 }

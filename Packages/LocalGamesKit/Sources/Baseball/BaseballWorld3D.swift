@@ -750,7 +750,8 @@ final class SpoonBallScene {
         updateMitt(view: view, hit: hit, chance: chance, playTime: playTime, pitchTime: pitchTime,
                    playStart: client.playStartOnPitchClock)
         updateRunners(view: view, hit: hit, chance: chance, playTime: motionTime, held: held, delta: delta,
-                      raced: client.runnerSpots(at: now), pitchTime: pitchTime)
+                      raced: client.runnerSpots(at: now), pitchTime: pitchTime,
+                      trotFloor: (0..<4).map { client.stealTrotFloor(start: $0) })
         updateBatter(client: client, view: view, now: now, playTime: playTime, pitchTime: pitchTime, delta: delta)
         updateZone(client: client, view: view, hit: hit, chance: chance, now: now, pitchTime: pitchTime)
         updateRings(client: client, view: view, hit: hit, chance: chance, now: now, playTime: playTime,
@@ -952,7 +953,8 @@ final class SpoonBallScene {
     /// settled play out (an out fades away).
     private func updateRunners(view: Baseball.PublicView, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
                                playTime: Double, held: Double, delta: Double,
-                               raced: [Baseball.RunnerSpot]? = nil, pitchTime: Double = 0) {
+                               raced: [Baseball.RunnerSpot]? = nil, pitchTime: Double = 0,
+                               trotFloor: [Double?] = []) {
         var used = 0
         // The batter is still in the box finishing the swing for a moment before running.
         let batterRuns = playTime >= 0.35
@@ -999,10 +1001,14 @@ final class SpoonBallScene {
             for start in 0..<4 {
                 let end = hit.runners[start]
                 guard end >= 0 else { continue }
-                let (s, out) = Baseball.runner(start: start, end: end, hit: hit, held: held, at: playTime)
+                let (trot, out) = Baseball.runner(start: start, end: end, hit: hit, held: held, at: playTime)
+                // A stealer when the ball went out stays where they had got to until the trot catches up
+                // (`BaseballClient.stealTrotFloor`), standing (no hop) while they wait.
+                let floor = trotFloor.indices.contains(start) ? trotFloor[start] : nil
+                let s = max(trot, floor ?? trot)
                 place(s, visible: !out && (start != 0 || batterRuns),
                       staysHome: Baseball.staysOnPlate(start: start, hit: hit),
-                      bob: jog ? Baseball.trotBob(start: start, hit: hit, at: playTime) : 0)
+                      bob: jog && s <= trot ? Baseball.trotBob(start: start, hit: hit, at: playTime) : 0)
             }
         } else if chance != nil {
             place(Baseball.pendingRunner(start: 0, at: playTime), visible: batterRuns)

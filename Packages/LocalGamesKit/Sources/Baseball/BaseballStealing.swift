@@ -249,7 +249,8 @@ extension Baseball {
 
     /// The pitch is over without the ball in play: a foul sends the stealers back; anything else is the catcher's
     /// throw (`stealRace`; on ball four, `walk`, only at a stealer the walk doesn't force), put on the board before
-    /// the call.
+    /// the call. A run the walk forces home (the bases loaded) is batted in, as it is with nobody stealing; a steal
+    /// of home is not.
     static func settleSteal(_ state: inout State, foul: Bool, strikeout: Bool, walk: Bool = false) -> [GameEffect] {
         guard var steal = state.steal, let pitch = state.pitch, steal.ends == nil else { return [] }
         if foul {
@@ -262,20 +263,24 @@ extension Baseball {
         steal.outAt = race.outAt
         state.steal = steal
         var bases = state.bases
-        var runs = 0
+        // Runs stolen, and runs the walk forced home (the runner from third with the bases loaded: batted in, as
+        // they would be without the steal).
+        var runs = 0, forcedRuns = 0
         for base in 1...3 where steal.has(base) {
             bases &= ~(1 << (base - 1))
         }
         for base in 1...3 where steal.has(base) {
             switch race.ends[base] {
             case 0: state.outs += 1
-            case 4: runs += 1
+            case 4:
+                if walk, stealForced(base, bases: state.bases) { forcedRuns += 1 } else { runs += 1 }
             case let end where (1...3).contains(end): bases |= 1 << (end - 1)
             default: break
             }
         }
         state.bases = bases
         var effects: [GameEffect] = []
+        if forcedRuns > 0, state.outs < outsPerHalf { effects += score(&state, forcedRuns, battedIn: true) }
         if runs > 0, state.outs < outsPerHalf { effects += score(&state, runs, battedIn: false) }
         if race.ends.contains(0) { effects.append(.haptic(.success, players: state.teams[1 - state.half])) }
         return effects
@@ -293,9 +298,15 @@ extension Baseball {
     }
 
     /// The ball is in play with stealers running: they start the play already on their way, and the play is
-    /// decided by races from the start.
+    /// decided by races from the start. A ball in play with no running play (a home run: everyone scores) ends the
+    /// steal there all the same, so no phone draws a throw for it (the catcher stays down, and the cover carries
+    /// on into the play from where it was, `BaseballClient.stealCoverOffset`).
     static func stealIntoPlay(_ state: inout State, swing: Swing) -> [GameEffect] {
-        guard let steal = state.steal, var run = state.run else { return [] }
+        guard let steal = state.steal else { return [] }
+        guard var run = state.run else {
+            state.steal = nil
+            return []
+        }
         run.steal = steal.runners
         // Seconds of full stride it took to get where they are (from their lean, `stealFrom`), and how much of the
         // lean they still had to go (a late Go), so the play picks them up where they were drawn.
