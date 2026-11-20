@@ -763,11 +763,15 @@ extension Baseball {
         /// An infielder (or the pitcher or catcher) fielding it at `reach` throws to first: the out (or two).
         func groundOut(_ reach: Reach) -> HitRecord? {
             guard reach.fielder <= 5 else { return nil }
-            let margin = forceMargin(fieldTime: reach.time, from: reach.point, to: 1)
+            // Raced from the glove spot and time as the chance carries them (`FieldChance` rounds them to 0.1 m
+            // and 0.01 s), the numbers the throw pad and the computer fielder race (`throwPlay`), so all of them
+            // agree on every play, right at the cut-offs too.
+            let time = round(reach.time, 2), glove = Vec2(round(reach.point.x, 1), round(reach.point.y, 1))
+            let margin = forceMargin(fieldTime: time, from: glove, to: 1)
             guard margin > 0 else { return nil }
             var grounder = record
             grounder.hang = 0
-            if onFirst && outs < 2 && turnMargin(fieldTime: reach.time, from: reach.point) > 0 {
+            if onFirst && outs < 2 && turnMargin(fieldTime: time, from: glove) > 0 {
                 // A quick play with a runner on first and fewer than two outs turns two: the relay through second
                 // beats the batter.
                 return finish(grounder, .doublePlay, fielder: reach.fielder, at: reach.point, time: reach.time,
