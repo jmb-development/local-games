@@ -272,6 +272,7 @@ final class BaseballCompetitiveTests: XCTestCase {
         XCTAssertEqual(easy.perfectSpot, Baseball.perfectSpot)
         XCTAssertEqual(easy.earlyTapGrace, 0.3)
         XCTAssertEqual(easy.earlyTapGrace, Baseball.earlyTapGrace)
+        XCTAssertEqual(easy.pitchAccuracy, .easy)
         // The window, bit for bit the formula it always was.
         for flight in [0.72, 0.8, 1.0, 1.18, 1.416] {
             for power in [0, 0.15, 0.5, 0.731, 1] {
@@ -297,6 +298,16 @@ final class BaseballCompetitiveTests: XCTestCase {
         XCTAssertLessThan(pro.perfectSpot, easy.perfectSpot)
         XCTAssertLessThan(pro.earlyTapGrace, easy.earlyTapGrace)
         XCTAssertLessThan(pro.assist, easy.assist)
+        XCTAssertEqual(pro.pitchAccuracy, .pro)
+        // The pitch scatter is never smaller on Pro, and larger once the release is off the sweet spot.
+        for kind in Baseball.PitchKind.allCases {
+            for k in 0...100 {
+                let release = Double(k) / 100
+                let e = easy.pitchAccuracy.radius(release: release, kind: kind)
+                let p = pro.pitchAccuracy.radius(release: release, kind: kind)
+                XCTAssertGreaterThan(p, e, "\(kind) at \(release)")
+            }
+        }
         // Modest: nothing is cut by more than a third.
         for (p, e) in [(pro.timing, easy.timing), (pro.catchWindow, easy.catchWindow), (pro.reach, easy.reach),
                        (pro.perfectSpot, easy.perfectSpot), (pro.earlyTapGrace, easy.earlyTapGrace),
@@ -352,6 +363,33 @@ final class BaseballCompetitiveTests: XCTestCase {
         let tap = 3 - 0.28 - 0.25
         XCTAssertFalse(Baseball.isTooEarlyToField(tap, chance: chance, difficulty: .easy))
         XCTAssertTrue(Baseball.isTooEarlyToField(tap, chance: chance, difficulty: .pro))
+    }
+
+    /// The host scatters a pitch with the match's level's table: the same pitch from the same seed lands where
+    /// that table puts it.
+    func testThePitchScatterFollowsTheLevel() throws {
+        let kind = Baseball.PitchKind.sizzler
+        let target = Vec2(0.3, -0.2)
+        var misses: [SpoonBallDifficulty: Double] = [:]
+        for level in SpoonBallDifficulty.allCases {
+            var total = 0.0
+            for seed in 1...60 as ClosedRange<UInt64> {
+                for release in [kind.sweetSpot + kind.goodBand * 0.9, kind.sweetSpot + kind.goodBand + 0.05] {
+                    var t = Table(playerCount: 2, seed: seed)
+                    t.state.difficulty = level
+                    var rng = t.state.rng
+                    let aim = BaseballClient.aim(kind: kind, target: target, release: release)
+                    try t.send(.pitch(aim), as: t[1])
+                    let pitch = try XCTUnwrap(t.state.pitch)
+                    let landed = level.tuning.pitchAccuracy.scatter(target, release: aim.release!, kind: kind, rng: &rng)
+                    XCTAssertEqual(pitch.x, Baseball.round(min(max(landed.x, -Baseball.pitchLimit), Baseball.pitchLimit), 2))
+                    XCTAssertEqual(pitch.y, Baseball.round(min(max(landed.y, -Baseball.pitchLimit), Baseball.pitchLimit), 2))
+                    total += hypot(pitch.x - target.x, pitch.y - target.y)
+                }
+            }
+            misses[level] = total
+        }
+        XCTAssertGreaterThan(misses[.pro]!, misses[.easy]!, "Pro pitches stray further")
     }
 
     @MainActor

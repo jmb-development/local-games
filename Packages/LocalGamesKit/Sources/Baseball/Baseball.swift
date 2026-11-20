@@ -603,7 +603,7 @@ public enum Baseball: GameDefinition {
             switch action {
             case let .pitch(aim):
                 try validatePitch(state, aim, from: player)
-                return throwPitch(&state, aim)
+                return throwPitch(&state, aim, accuracy: state.difficulty.tuning.pitchAccuracy)
             case let .swing(swing):
                 let pitch = try validateBatterAction(state, pitchNumber: swing.pitch, from: player)
                 try validateSwing(state, swing, pitch: pitch)

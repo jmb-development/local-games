@@ -7,11 +7,11 @@ import GameCore
 ///
 /// **Easy** (the default) is the game as it always played: every number in its `Tuning` is today's, and a
 /// multiplier of exactly 1 leaves every result bit for bit as before. **Pro** is the same game with smaller help:
-/// tighter swing and catch timing, a smaller spoon ring and less forgiveness.
+/// tighter swing and catch timing, a smaller spoon ring, a wider pitch scatter and less forgiveness.
 ///
 /// **One table for every assist.** All of Pro's numbers live in `Tuning` below. Anything that helps a young
 /// player (the swing timing window, the catch windows, the spoon ring's reach, the off-centre Perfect allowance,
-/// the ignored nervous tap) reads its size from here, and later work should too: the fielders' run-to-ball
+/// the ignored nervous tap, the pitch scatter) reads its size from here, and later work should too: the fielders' run-to-ball
 /// steering pull, the pitch aim help and base-running help read `Tuning.assist` (1 on Easy, smaller on Pro) or
 /// add their own field to `Tuning`, so the two levels stay defined in one place.
 public enum SpoonBallDifficulty: String, Codable, Sendable, Hashable, CaseIterable {
@@ -48,14 +48,18 @@ public enum SpoonBallDifficulty: String, Codable, Sendable, Hashable, CaseIterab
         /// One scale for help that is not timing or reach: the fielders' steering pull toward the ball, the pitch
         /// aim help, base-running help. 1 on Easy; work that adds such help multiplies it by this.
         public var assist: Double
+        /// How far a pitch lands from where it was aimed, by how well the wind-up gauge was let go (the host's
+        /// scatter in `Baseball.throwPitch`).
+        public var pitchAccuracy: SpoonBallPitchAccuracy
 
         /// Today's numbers.
         public static let easy = Tuning(timing: 1, catchWindow: 1, reach: 1, perfectSpot: Baseball.perfectSpot,
-                                        earlyTapGrace: Baseball.earlyTapGrace, assist: 1)
+                                        earlyTapGrace: Baseball.earlyTapGrace, assist: 1, pitchAccuracy: .easy)
         /// Modestly harder in every way: a fifth off the swing and catch windows, 15 % off the spoon ring, a
-        /// smaller Perfect spot, a shorter allowance for a nervous early tap, and 70 % of any other help.
+        /// smaller Perfect spot, a shorter allowance for a nervous early tap, the wider Pro pitch scatter, and 70 %
+        /// of any other help.
         public static let pro = Tuning(timing: 0.8, catchWindow: 0.8, reach: 0.85, perfectSpot: 0.35,
-                                       earlyTapGrace: 0.2, assist: 0.7)
+                                       earlyTapGrace: 0.2, assist: 0.7, pitchAccuracy: .pro)
     }
 
     // MARK: Lobby setting
