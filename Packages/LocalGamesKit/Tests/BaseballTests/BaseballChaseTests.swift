@@ -776,43 +776,78 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertFalse(phone.missedTheSpot)
     }
 
-    /// Doing what the prompt says never loses the ball: a lift (or a fresh touch) in the beat between the band
-    /// opening and the window opening waits for the window and is made then, and the host takes it as a catch.
+    /// Doing what the prompt says never loses the ball: a lift (or a fresh touch) anywhere in the beat between the
+    /// band opening and the window opening waits for the window and is made just inside it (`heldTryTime`, never
+    /// on its edge), and the host takes it as a catch, every time: across hundreds of chances, for a fielder run
+    /// to the ball and for one held short who dives for it.
     func testALiftJustBeforeTheWindowWaitsForIt() throws {
-        for fresh in [false, true] {
-            var (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 }
+        var rng = GameRNG(seed: 99)
+        var caught = 0, dives = 0, fresh = 0
+        for seed in 1...2000 as ClosedRange<UInt64> {
+            guard var (sim, chance) = try? chanceTable(seeds: seed...seed, { B.chaseBandOpens($0) > 0.8 }) else {
+                continue
+            }
             let me = try XCTUnwrap(chance.by)
             let phone = client(sim, me: me, at: 0)
             let band = B.chaseBandOpens(chance)
-            if fresh {
-                _ = phone.chaseDown(at: chance.point, now: 0.1)
-                _ = phone.chaseUp(now: 0.3)
-                XCTAssertNil(phone.chaseDown(at: chance.point, now: band + 0.05), "a touch in the grace waits")
-            } else {
-                _ = phone.chaseDown(at: chance.point, now: 0.1)
-                XCTAssertNil(phone.chaseUp(now: band + 0.05), "a lift in the grace waits")
+            // To the glove spot, or (every third chance) held 9 short of it on the fielder's side.
+            let short = seed % 3 == 0
+            var back = B.fielderHomes[chance.fielder] - chance.point
+            if back.length < 1e-6 { back = Vec2(0, -1) }
+            let target = short ? chance.point + back * (9 / back.length) : chance.point
+            // A fresh touch: the thumb came up a beat before the band (the fielder runs on by itself).
+            let touch = Double.random(in: 0..<1, using: &rng) < 0.5
+            _ = phone.chaseDown(at: target, now: 0.1)
+            var lifted = false
+            for t in stride(from: 0.15, to: band, by: 0.025) {
+                if touch, !lifted, t >= band - 0.04 {
+                    _ = phone.chaseUp(now: t)
+                    lifted = true
+                } else if !lifted, t < band - 0.05 {
+                    _ = phone.chaseMove(to: target, now: t)
+                }
+                _ = phone.chaseTick(now: t)
             }
-            let window = B.chaseWindowOpens(chance, route: phone.drawnRoute)
-            XCTAssertGreaterThan(window, band + 0.05)
+            let route = phone.drawnRoute
+            guard B.chaseReaches(route: route, chance: chance) || B.laysOut(route: route, chance: chance) else { continue }
+            let opens = B.chaseWindowOpens(chance, route: route)
+            let held = B.heldTryTime(chance, route: route)
+            XCTAssertGreaterThan(held, opens)
+            XCTAssertLessThanOrEqual(held, opens + B.heldTryInset + 0.001)
+            // The try, somewhere in the grace.
+            let at = Double.random(in: (band + 0.002)...(opens - 0.002), using: &rng)
+            if touch {
+                XCTAssertNil(phone.chaseDown(at: chance.point, now: at), "a touch in the grace waits")
+                fresh += 1
+            } else {
+                XCTAssertNil(phone.chaseUp(now: at), "a lift in the grace waits")
+            }
             XCTAssertNil(phone.myCatch)
-            XCTAssertEqual(try XCTUnwrap(phone.waitingTry), window, accuracy: 1e-9)
-            XCTAssertNil(phone.chaseTick(now: window - 0.01), "not before the window")
-            let action = try XCTUnwrap(phone.chaseTick(now: window + 0.015))
+            XCTAssertEqual(try XCTUnwrap(phone.waitingTry), held, accuracy: 1e-12)
+            XCTAssertNil(phone.chaseTick(now: opens - 0.001), "not before the window")
+            let action = try XCTUnwrap(phone.chaseTick(now: held + 1 / 60))
             guard case let .field(attempt) = action else { return XCTFail("\(action)") }
-            XCTAssertEqual(attempt.time, window, accuracy: 1e-9, "made as if lifted as the window opened")
-            XCTAssertEqual(phone.myCatchMade, true)
+            XCTAssertEqual(attempt.time, held, "made as if lifted just inside the window")
+            XCTAssertEqual(phone.myCatchMade, true, "seed \(seed)")
             XCTAssertNil(phone.waitingTry)
-            XCTAssertNil(phone.chaseTick(now: window + 0.05), "once")
-            // The host agrees.
+            XCTAssertNil(phone.chaseTick(now: held + 0.05), "once")
+            // The host has the same run and takes the same try.
             for m in phone.drawnRoute {
                 try tick(&sim, to: m.time)
                 try sim.send(.chase(m), as: me)
             }
-            try tick(&sim, to: window + 0.02)
+            XCTAssertEqual(sim.state.route, route)
+            try tick(&sim, to: held + 0.02)
             try sim.send(action, as: me)
             try tick(&sim, to: chance.time + chance.window + 1)
-            XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil, "fresh \(fresh)")
+            XCTAssertTrue(sim.state.hit?.fielded == true || sim.state.throwChoice != nil, "seed \(seed)")
+            caught += 1
+            if B.laysOut(route: route, chance: chance) { dives += 1 }
         }
+        print("Spoon Ball grace tries: \(caught), every one caught, \(dives) dives, \(fresh) fresh touches")
+        XCTAssertGreaterThan(caught, 200)
+        XCTAssertGreaterThan(dives, 20)
+        XCTAssertGreaterThan(fresh, 50)
     }
 
     /// A thumb drumming on the screen at 60 touches a second still sends at most 8 marks a second, and the last

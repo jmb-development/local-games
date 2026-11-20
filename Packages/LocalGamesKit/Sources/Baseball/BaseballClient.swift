@@ -502,19 +502,20 @@ public final class BaseballClient {
     /// "Let go!" shows: my thumb is down and the window is open, so lifting it now is the catch.
     public func showsLetGo(at now: Double) -> Bool { steersChance && chaseHeld && chaseWindowIsOpen(at: now) }
 
-    /// A try made in the grace just before the window (a lift or a touch a beat early), waiting to be made at the
-    /// moment the window opens (play-clock seconds; `chaseTick` makes it).
+    /// A try made in the grace just before the window (a lift or a touch a beat early), waiting to be made as the
+    /// window opens (`Baseball.heldTryTime`, just inside it; play-clock seconds; `chaseTick` makes it).
     public private(set) var waitingTry: Double?
 
-    /// The try for the ball once the band is open: now if the window is open, otherwise it waits for the window to
-    /// open and is made then, as if the thumb had lifted at that moment (the host sees an ordinary try in time).
+    /// The try for the ball once the band is open: now if the window is well open, otherwise it waits for it
+    /// and is made just inside it (`Baseball.heldTryTime`), as if the thumb had lifted then (the host sees an
+    /// ordinary try in time, never one on the window's edge).
     private func tryOrWait(at now: Double) -> Baseball.Action? {
         guard canField, let chance = view?.chance else { return nil }
-        let opens = Baseball.chaseWindowOpens(chance, route: drawnRoute)
-        guard playTime(at: now) < opens else { return tryCatch(at: now) }
+        let held = Baseball.heldTryTime(chance, route: drawnRoute)
+        guard playTime(at: now) < held else { return tryCatch(at: now) }
         chaseHeld = false
         chaseTouch = nil
-        waitingTry = opens
+        waitingTry = held
         return nil
     }
 

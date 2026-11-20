@@ -77,6 +77,16 @@ extension Baseball {
         chance.time - catchWindow(chance, route: route)
     }
 
+    /// How far inside the window a try held from the grace before it is made (`heldTryTime`).
+    public static let heldTryInset = 0.01
+
+    /// When a try made in the grace before the window (a lift or a touch a beat early) is made: `heldTryInset`
+    /// inside the window, on a whole millisecond (a `CatchAttempt`'s own rounding leaves it there), so it is
+    /// always in time, on the phone and the host alike, never on the window's very edge.
+    public static func heldTryTime(_ chance: FieldChance, route: [ChaseMark]) -> Double {
+        round(chaseWindowOpens(chance, route: route) + heldTryInset, 3)
+    }
+
     /// When the auto-run reaches the glove spot (a beat before the ball, as fielders always have).
     public static func autoArrival(_ chance: FieldChance) -> Double { max(0.3, chance.time - 0.08) }
 
