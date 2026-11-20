@@ -41,9 +41,9 @@ final class BaseballStealingTests: XCTestCase {
 
     // MARK: The gate
 
-    func testTheGateIsOffInAppStoreBuildsAndOnInTestBuilds() {
-        XCTAssertFalse(B.baseStealingInAppStoreBuilds, "the owner decides after the playtest")
-        XCTAssertFalse(B.baseStealingOn(testBuild: false), "an App Store build plays as before")
+    func testTheGateIsOnInEveryBuild() {
+        XCTAssertTrue(B.baseStealingInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
+        XCTAssertTrue(B.baseStealingOn(testBuild: false), "App Store builds steal too")
         XCTAssertTrue(B.baseStealingOn(testBuild: true), "Xcode and Labs builds steal")
         XCTAssertTrue(B.rules(chase: true, running: true, stealing: true).contains("Steal"))
         XCTAssertFalse(B.rules(chase: true, running: true, stealing: false).contains("Steal"))

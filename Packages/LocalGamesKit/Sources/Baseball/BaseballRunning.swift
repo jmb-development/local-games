@@ -35,7 +35,7 @@ extension Baseball {
     /// The one switch for shipping base running in App Store builds. Off: an App Store build's host opens no
     /// running play (`State.run` stays nil, nothing new goes on the wire) and turns calls away, so the game plays
     /// exactly as before. Xcode (DEBUG) and Labs builds always have it.
-    public static let baseRunningInAppStoreBuilds = false
+    public static let baseRunningInAppStoreBuilds = true
 
     /// Whether a build runs the runners: every test build, and App Store builds once `baseRunningInAppStoreBuilds`
     /// is on.
