@@ -683,6 +683,74 @@ final class BaseballRunningRulesTests: XCTestCase {
                        old.arrive + B.relayPivot + B.throwFlight(from: B.basePosition(2), to: 1), accuracy: 1e-9)
     }
 
+    /// The bases loaded, one out, a raced grounder thrown to second, with real flight and with the rules table. When
+    /// the relay is late (real flight: `turnsTwo` says no) the batter is safe, that is only the second out, and the
+    /// runner from third, forced home, scores: the run counts, with runners left on first and third. When it turns
+    /// two the half is over, the runner from third is still forced home (never left on third with the runner from
+    /// second) and nothing counts. (The rules table's raced relay, its quick pivot, turned two on every one here.)
+    func testARacedBasesLoadedDoublePlayWithOneOutCountsTheForcedRunWhenTheRelayIsLate() throws {
+        var late = [false: 0, true: 0], turned = [false: 0, true: 0]
+        var rng = GameRNG(seed: 63)
+        for flight in [false, true] {
+            for seed in 1...4000 as ClosedRange<UInt64> where late[flight]! < 4 || turned[flight]! < 4 {
+                var sim = Table(playerCount: 4, seed: seed)
+                sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: true,
+                                                 flight: flight))
+                sim.state.bases = 0b111
+                sim.state.outs = 1
+                let y = Double.random(in: -0.8...0.8, using: &rng)
+                let swingLate = Double.random(in: -0.1...0.1, using: &rng)
+                let over = Double.random(in: -0.35...0.35, using: &rng)
+                let power = Double.random(in: 0.2...1, using: &rng)
+                let side = Double.random(in: -0.15...0.15, using: &rng)
+                let kind: B.PitchKind = [.simmer, .swirl].randomElement(using: &rng)!
+                try sim.send(.pitch(B.Aim(kind: kind, x: 0, y: y, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+                let p = try XCTUnwrap(sim.state.pitch)
+                while B.phaseElapsed(sim.state) < p.plateTime + max(swingLate, 0) + 0.02 { try sim.tick(B.dt) }
+                try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + swingLate, height: p.y + over,
+                                            power: power, x: p.x + side)), as: try XCTUnwrap(sim.state.batter))
+                guard sim.state.phase == .play, let chance = sim.state.chance, chance.hang == 0, chance.foul != true,
+                      [.groundOut, .doublePlay].contains(sim.state.ifFielded?.kind),
+                      let by = sim.state.run?.by else { continue }
+                // The runner on second sent home and held up again at third, the base they're forced to: the play
+                // is raced with everyone running for the old play's bases.
+                try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 1, runner: 2, go: true,
+                                            time: B.phaseElapsed(sim.state))), as: by)
+                try sim.tick(B.dt)
+                try sim.send(.run(B.RunCall(pitch: sim.state.pitchNumber, seq: 2, runner: 2, go: false,
+                                            time: B.phaseElapsed(sim.state))), as: by)
+                guard sim.state.run?.raced == true, let choice = try fieldIt(&sim), choice.targets.contains(2) else {
+                    continue
+                }
+                let runs = sim.state.runs.reduce(0, +)
+                try tick(&sim, to: choice.opens + 0.05)
+                try sim.send(.throwTo(B.ThrowAttempt(pitch: sim.state.pitchNumber, base: 2, time: choice.opens + 0.05)),
+                             as: choice.thrower)
+                let ends = try settleAndCheck(&sim, bases: 0b111, outs: 1, runs: runs)
+                guard ends[1] == 0 else { continue }
+                let what = "seed \(seed) flight \(flight): \(ends)"
+                XCTAssertEqual(ends[3], 4, "the runner from third is forced home, \(what)")
+                XCTAssertEqual(ends[2], 3, "the runner from second is forced to third, \(what)")
+                if ends[0] == 0 {
+                    turned[flight]! += 1
+                    XCTAssertEqual(sim.state.hit?.kind, .doublePlay, what)
+                    XCTAssertEqual(sim.state.runs.reduce(0, +), runs, "the third out: no run, \(what)")
+                } else {
+                    late[flight]! += 1
+                    XCTAssertEqual(ends[0], 1, "the batter beats the relay, \(what)")
+                    XCTAssertEqual(sim.state.outs, 2, what)
+                    XCTAssertEqual(sim.state.runs.reduce(0, +), runs + 1, "the forced run counts, \(what)")
+                    XCTAssertEqual(sim.state.hit?.counted, 1, what)
+                    XCTAssertEqual(sim.state.bases, 0b101, "first and third, \(what)")
+                }
+            }
+        }
+        print("RACED LOADED late \(late) turned \(turned)")
+        XCTAssertGreaterThan(late[true]!, 0, "real flight: a late relay")
+        XCTAssertGreaterThan(turned[true]!, 0, "real flight: two turned")
+        XCTAssertGreaterThan(turned[false]!, 0, "the rules table: two turned")
+    }
+
     // MARK: An early-tapped catch is the catch
 
     /// Taps the catch `early` seconds before the ball reaches the glove (inside the window): the host takes it there
