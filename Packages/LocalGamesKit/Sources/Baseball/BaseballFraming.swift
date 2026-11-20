@@ -435,8 +435,8 @@ public enum SpoonBallFraming {
         // A catch that can open a throw choice. A quick play's force: followed with the bases the throw can go to
         // in the picture all along, so the targets are on screen, clear of the HUD, the moment the pick opens,
         // and nothing has to sweep out to them. A deep fly's tag-up: followed close, then eased out to the catch
-        // and those bases over `tagUpPullSeconds` from just before the glove (on the play clock, which only runs
-        // forward, so a late call never brings it back in), done before the earliest the pick opens. Off the
+        // and those bases over `tagUpPullSeconds` from the glove (on the play clock, which only runs
+        // forward, so a late call never brings it back in), on screen by the earliest the pick opens. Off the
         // glove, the camera eases on to follow the ball (`hitFraming`).
         if targets != 0 {
             var shot = throwFraming(chance, targets: targets, bases: play.bases, route: play.route, at: play.time,
@@ -480,13 +480,18 @@ public enum SpoonBallFraming {
     public static let chanceHoldOnMiss: Double = 0.3
     /// Seconds over which the camera eases out of a catch, a pick-up or a home run to what comes next.
     public static let pullSeconds: Double = 1.0
-    /// A deep catch with a tag-up throw to come: the ease out starts this long after the ball reaches the glove
-    /// (before it: it keeps the glove, the ball and the fielder in the picture throughout, and starts slowly) and
-    /// takes `tagUpPullSeconds` (slowly enough for `SpoonBallCamera.maxZoom`), so it is done, and the camera has
-    /// nearly caught up with it, before the earliest the pick opens (`Baseball.throwOpens`: `chaseHold` after the
-    /// glove).
-    public static let tagUpPullFrom: Double = -0.9
-    public static let tagUpPullSeconds: Double = 1.2
+    /// A deep catch with a tag-up throw to come: the ease out starts as the ball reaches the glove, so the fielder
+    /// reads at least as big as in the chase shot until the catch's window has closed (the spring is still
+    /// setting off), and takes `tagUpPullSeconds`, so the camera, held to `SpoonBallCamera.maxZoom`, has the
+    /// bases a throw can go to on screen by the earliest the pick opens (`Baseball.throwOpens`: `chaseHold` after
+    /// the glove). The tightest timing in the camera: a much slower pull leaves home off the bottom of the screen
+    /// as the pick opens, a much quicker one shrinks the fielder before the window closes.
+    public static let tagUpPullFrom: Double = 0
+    public static let tagUpPullSeconds: Double = 0.38
+    /// Where a tag-up's throw targets may sit (`throwFraming`, chased): `targetBox` with a taller margin at the
+    /// bottom (SE y up to 262), so home, which comes in from below the screen as the camera eases out of the
+    /// catch, is wholly on screen before the camera has quite arrived.
+    static let tagUpTargetBox = Framer.Box(left: 0.2, right: 0.84, top: 0.5, bottom: 0.4)
 
     /// Smootherstep of `x` clamped to 0 ... 1: no jolt as an ease starts or ends.
     static func ease(_ x: Double) -> Double {
@@ -551,6 +556,7 @@ public enum SpoonBallFraming {
                                at: min(time, chance.time))
         let focus = Vec2.lerp(subject.focus, middle * (1 / max(count, 1)), 0.5)
         var framer = Framer(focus: focus, elevation: chased ? followElevation : infieldFollowElevation)
+        if chased { framer.targets = Framer.Extent(tagUpTargetBox, tangent: framer.tangent) }
         subject.add(to: &framer)
         framer.addGloveRing(chance.point)
         for base in 1...3 where bases & 1 << (base - 1) != 0 {
@@ -1253,7 +1259,7 @@ public struct SpoonBallCamera: Sendable {
     public static let maxSlide: Float = 8
     /// The most it zooms in a sixtieth of a second (log of the change in size of what it looks at: under double
     /// or half over half a second).
-    public static let maxZoom: Float = 0.85 * log(2) / 30
+    public static let maxZoom: Float = 0.95 * log(2) / 30
     /// The most the slide and the zoom change from one sixtieth of a second to the next (a move takes at least 6
     /// frames to get going or to stop: no jolt).
     public static let maxSlideChange: Float = maxSlide / 6
