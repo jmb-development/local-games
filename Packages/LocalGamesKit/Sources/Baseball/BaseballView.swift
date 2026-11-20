@@ -29,8 +29,9 @@ import SwiftUI
 /// anywhere to catch (bottom-right disc) when a ball comes to my side's glove (test builds, `Baseball.chaseFielding`:
 /// when I run the fielder, hold anywhere to run them to the spot under my thumb and let go in the circle to catch,
 /// `ChaseControls`; a teammate's phone cheers them on); after my catch, when a throw can get
-/// someone out, the live bases light up as rings over the field and I tap one to throw there (`ThrowTargets`;
-/// everyone else sees the same rings, unlit for tapping). The batting layout's rectangles
+/// someone out, a four-button throw pad comes up under my right thumb, laid out like the diamond (second top,
+/// first right, third left, home bottom), with the best throw lit, and I tap a base on it (`ThrowPad`); the live
+/// bases are marked on the field for everyone (`ThrowMarkers`, never touchable). The batting layout's rectangles
 /// come from `SpoonBallLayout`. Before my first pitch of a match a ghost fingertip slides over the aim pad
 /// (moving the real ring) and the Swing disc shows a ghost hold; any touch ends it.
 ///
@@ -46,6 +47,8 @@ struct SpoonBallView: View {
     @State private var whiffs = 0
     @State private var thrown = 0
     @State private var catches = 0
+    /// The throw meter's hold on the pad (`Baseball.throwMeter`; unused while it is off).
+    @State private var throwMeter = SpoonBallThrowMeter()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if DEBUG
     @State private var demo = SpoonBallDemoDriver()
@@ -94,6 +97,10 @@ struct SpoonBallView: View {
                 }
                 #endif
                 if let take = client.takeIfPassed(at: clock.now()) { context.send(take) }
+                // A thumb still holding a throw on the meter as the pick closes: it throws for them.
+                if Baseball.throwMeter, let held = throwMeter.releaseIfDue(client: client, at: clock.now()) {
+                    sendThrow(held)
+                }
                 // A still thumb steering the fielder aims again as the camera glides under it.
                 if let mark = client.chaseTick(now: clock.now()) { context.send(mark) }
                 if let wild = client.throwIfBoiledOver(at: clock.now()) {
@@ -126,9 +133,16 @@ struct SpoonBallView: View {
                              onRelease: throwPitch, onAccessibleThrow: accessibleThrow)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if view.phase == .play, let choice = view.throwChoice {
-            // A throw being picked: the live bases light up on every phone; only the thrower's can be tapped.
-            ThrowTargets(client: client, clock: clock, choice: choice, tint: tint, onThrow: throwBall)
-                .transition(.opacity)
+            // A throw being picked: the live bases are marked on the field on every phone (never touchable), and
+            // the thrower picks on the throw pad under the right thumb (`ThrowPad`).
+            ZStack {
+                ThrowMarkers(client: client, clock: clock, choice: choice, tint: tint)
+                if client.showsThrowPad {
+                    ThrowPad(client: client, clock: clock, tint: tint, onThrow: throwBall,
+                             meter: Baseball.throwMeter ? $throwMeter : nil, onMeterThrow: sendThrow)
+                }
+            }
+            .transition(.opacity)
         } else if client.steersChance {
             // The chance is mine to run (test builds, `Baseball.chaseFielding`): hold to steer, let go to catch.
             ChaseControls(client: client, clock: clock, tint: tint, onAction: sendChase, onAccessibleCatch: field)
@@ -178,8 +192,18 @@ struct SpoonBallView: View {
         if client.myCatchMade == true { catches += 1 } else { whiffs += 1 }
     }
 
+    /// A pad button's throw: a tap or a touch-down, or VoiceOver's activate (with the meter on, a release in the
+    /// middle of the green, no hold needed).
     private func throwBall(_ base: Int) {
-        guard let action = client.throwTo(base: base, at: clock.now()) else { return }
+        let green = Baseball.throwMeterGreen
+        throwMeter.cancel()
+        guard let action = client.pressThrowPad(base, at: clock.now(),
+                                                release: Baseball.throwMeter ? (green.lowerBound + green.upperBound) / 2 : nil)
+        else { return }
+        sendThrow(action)
+    }
+
+    private func sendThrow(_ action: Baseball.Action) {
         context.send(action)
         thrown += 1
     }
@@ -770,7 +794,8 @@ private struct CallSlot: View {
                             fill: DesignTokens.Accent.sage.light, isCall: false, big: true)
             }
             if client.canThrow(at: clock.now()) {
-                return Item(title: "Tap a base to throw", symbol: "hand.tap.fill",
+                return Item(title: Baseball.throwMeter ? "Hold a base, let go in the green" : "Throw! Tap a base",
+                            symbol: "hand.tap.fill",
                             fill: DesignTokens.Accent.butter.light, isCall: false, big: true)
             }
         }

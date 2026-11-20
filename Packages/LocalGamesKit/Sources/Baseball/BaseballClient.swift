@@ -797,9 +797,11 @@ public final class BaseballClient {
 
     /// Throws to `base` now: the action to send (once per play), or nil when it isn't mine to throw, the window
     /// has closed or there is no play at that base.
-    public func throwTo(base: Int, at now: Double) -> Baseball.Action? {
+    /// `release`: the throw meter's needle as the thumb let go (`Baseball.throwMeter`; nil without it).
+    public func throwTo(base: Int, at now: Double, release: Double? = nil) -> Baseball.Action? {
         guard canThrow(at: now), let view, let choice = view.throwChoice, choice.targets.contains(base) else { return nil }
-        let attempt = Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: playTime(at: now))
+        let attempt = Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: playTime(at: now),
+                                            release: release)
         myThrow = attempt
         return .throwTo(attempt)
     }

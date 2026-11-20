@@ -1355,8 +1355,13 @@ final class BaseballChaseTests: XCTestCase {
         XCTAssertFalse(off.contains("Hold to run"))
         XCTAssertFalse(off.contains("Dive"))
         XCTAssertTrue(off.contains("Anyone on the fielding side taps once when it closes to catch it or field it. Miss, "
-                                   + "and it drops for a hit. When a throw can get someone out, the bases you can throw "
-                                   + "to light up: tap one."))
+                                   + "and it drops for a hit. When a throw can get someone out, a throw pad comes up "
+                                   + "under your right thumb"))
+        // Either way the base is picked on the throw pad (no longer by tapping rings on the field).
+        for text in [on, off] {
+            XCTAssertTrue(text.contains("second at the top, first on the right, third on the left, home at the bottom"))
+            XCTAssertFalse(text.contains("light up: tap one"))
+        }
         XCTAssertEqual(B.info.rules, B.rules(chase: B.chaseFielding))
     }
 
