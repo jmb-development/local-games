@@ -324,7 +324,12 @@ public final class DuelClient {
                 view.fighters[k].vy = body.vel.y
                 view.fighters[k].flags = Self.flags(view.fighters[k].flags ?? 0, from: body)
             }
-            if let aim, aim.lengthSquared > 1e-6 { view.fighters[k].aim = aim.angle }
+            if let aim, aim.lengthSquared > 1e-6 {
+                view.fighters[k].aim = aim.angle
+            } else if !fire {
+                // The host turns a resting spoon with the figure; do it now rather than a round trip later.
+                view.fighters[k].aim = PerkDuel.restingAim(Vec2(angle: view.fighters[k].aim), facing: myBody?.facing ?? view.fighters[k].facing).angle
+            }
             view.fighters[k].ammo = max(0, view.fighters[k].ammo - pendingVolleys)
         }
 

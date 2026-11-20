@@ -78,15 +78,15 @@ final class PerkDuelMovementTests: XCTestCase {
         return events
     }
 
-    func testCoyoteJumpWorksAtPointOneSecondsAndNotAtPointOneFour() throws {
-        // Three steps after leaving is 0.10 s: still a ground jump (the air jump is untouched).
+    func testCoyoteJumpWorksAtPointOneThreeSecondsAndNotAtPointOneSeven() throws {
+        // Four steps after leaving is 0.133 s: still a ground jump (the air jump is untouched).
         XCTAssertTrue(jumpAfterWalkingOff(late: 1).contains(.jumped))
-        XCTAssertTrue(jumpAfterWalkingOff(late: 3).contains(.jumped))
-        // Four steps is 0.133 s: too late, so it is the air jump.
-        let late = jumpAfterWalkingOff(late: 4)
+        XCTAssertTrue(jumpAfterWalkingOff(late: 4).contains(.jumped))
+        // Five steps is 0.167 s: too late, so it is the air jump.
+        let late = jumpAfterWalkingOff(late: 5)
         XCTAssertFalse(late.contains(.jumped))
         XCTAssertTrue(late.contains(.airJumped))
-        XCTAssertFalse(jumpAfterWalkingOff(late: 5).contains(.jumped))
+        XCTAssertFalse(jumpAfterWalkingOff(late: 6).contains(.jumped))
     }
 
     func testCoyoteJumpKeepsTheAirJump() throws {
@@ -122,10 +122,10 @@ final class PerkDuelMovementTests: XCTestCase {
     func testAJumpPressedJustBeforeLandingStillJumps() throws {
         XCTAssertTrue(bufferedJump(early: 0))
         XCTAssertTrue(bufferedJump(early: 2))
-        // 0.12 s is four steps: the press step and the three after it.
-        XCTAssertTrue(bufferedJump(early: 3))
-        XCTAssertFalse(bufferedJump(early: 4))
-        XCTAssertFalse(bufferedJump(early: 6))
+        // 0.15 s is five steps: the press step and the four after it.
+        XCTAssertTrue(bufferedJump(early: 4))
+        XCTAssertFalse(bufferedJump(early: 5))
+        XCTAssertFalse(bufferedJump(early: 7))
     }
 
     func testBufferedJumpGoesOffOnTheLandingStepAtFullHeight() throws {

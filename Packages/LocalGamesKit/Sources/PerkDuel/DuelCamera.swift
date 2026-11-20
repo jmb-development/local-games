@@ -104,6 +104,26 @@ public struct DuelCamera: Hashable, Sendable {
     public static func maxScale(screenHeight: Double) -> Double { 1.5 * screenHeight / 375 }
     public static func minScale(screenHeight: Double) -> Double { 0.5 * screenHeight / 375 }
 
+    /// How far ahead of a running figure the camera also keeps in frame: its speed times `leadTime`, at most
+    /// `leadMax` world units, only past `leadMinSpeed`. So the player sees where they are heading, not only where
+    /// they are.
+    public static let leadTime: Double = 0.35
+    public static let leadMax: Double = 90
+    public static let leadMinSpeed: Double = 40
+
+    /// The look-ahead point for a figure at `position` moving at `velocity` (sideways only), kept inside `bounds`;
+    /// nil when it is not running.
+    public static func leadPoint(position: Vec2, velocity: Vec2, bounds: AABB?) -> Vec2? {
+        guard position.isFinite, velocity.isFinite, abs(velocity.x) > leadMinSpeed else { return nil }
+        var x = position.x + min(max(velocity.x * leadTime, -leadMax), leadMax)
+        var y = position.y
+        if let bounds {
+            x = min(max(x, bounds.min.x), bounds.max.x)
+            y = min(max(y, bounds.min.y), bounds.max.y)
+        }
+        return Vec2(x, y)
+    }
+
     // MARK: Solving
 
     /// What `place` found: the camera, and whether every tracked point clears the frame and both thumbs.

@@ -22,15 +22,15 @@ extension PerkDuel {
         public static let runSpeed: Double = 150
         public static let groundAccel: Double = 1400
         public static let groundFriction: Double = 1800
-        public static let airAccel: Double = 850
+        public static let airAccel: Double = 1000
         public static let gravity: Double = 1500
         public static let jumpSpeed: Double = 465
         /// Letting go of jump while rising faster than this clamps the rise to it.
         public static let jumpCutSpeed: Double = 190
         public static let airJumps = 1
         public static let airJumpSpeed: Double = 400
-        public static let coyoteTime: Double = 0.10
-        public static let jumpBuffer: Double = 0.12
+        public static let coyoteTime: Double = 0.13
+        public static let jumpBuffer: Double = 0.15
         public static let maxFall: Double = 640
         /// Gravity multiplier while the stick is held down in the air.
         public static let fastFallMul: Double = 1.5
