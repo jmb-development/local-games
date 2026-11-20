@@ -56,12 +56,14 @@ public final class BotArena<G: BotPlayable> {
 
     /// A match with these players and seats (players without a seat are `.idle`). `botSeed` seeds the bots
     /// (defaults to a value derived from `seed`). `settings`: lobby picks (`GameSetting`), resolved as the host
-    /// resolves them.
+    /// resolves them. `setUp` adjusts the starting state before anyone sees it (say, a game setting a test pins).
     public init(players: [PlayerInfo], seats: [PlayerID: Seat], seed: UInt64 = 1, botSeed: UInt64? = nil,
-                settings: GameSettingValues = [:]) {
+                settings: GameSettingValues = [:], setUp: (inout G.State) -> Void = { _ in }) {
         self.players = players
-        self.state = G.initialState(players: players, seed: seed,
-                                    settings: GameSetting.resolve(settings, for: G.settings))
+        var start = G.initialState(players: players, seed: seed,
+                                   settings: GameSetting.resolve(settings, for: G.settings))
+        setUp(&start)
+        self.state = start
         if let rate = G.info.tickRate, rate > 0 {
             tickInterval = 1 / rate
             nextGameTick = 1 / rate
@@ -95,12 +97,12 @@ public final class BotArena<G: BotPlayable> {
     /// Every seat is the game's own bot, with `skills[i]` for seat `i` (players are `[PlayerInfo].sample`, marked
     /// as bots).
     public convenience init(skills: [BotSkill], seed: UInt64 = 1, botSeed: UInt64? = nil,
-                            settings: GameSettingValues = [:]) {
+                            settings: GameSettingValues = [:], setUp: (inout G.State) -> Void = { _ in }) {
         var players = [PlayerInfo].sample(skills.count)
         for i in players.indices { players[i].isBot = true }
         var seats: [PlayerID: Seat] = [:]
         for (p, s) in zip(players, skills) { seats[p.id] = .bot(s) }
-        self.init(players: players, seats: seats, seed: seed, botSeed: botSeed, settings: settings)
+        self.init(players: players, seats: seats, seed: seed, botSeed: botSeed, settings: settings, setUp: setUp)
     }
 
     public var ids: [PlayerID] { players.map(\.id) }

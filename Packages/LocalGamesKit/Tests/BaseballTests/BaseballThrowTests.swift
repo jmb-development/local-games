@@ -613,11 +613,14 @@ final class BaseballThrowTests: XCTestCase {
         XCTAssertLessThan(expert.think, easy.think, "a strong bot throws sooner")
     }
 
-    /// Bots play whole games with throw choices and never have a pick turned away.
+    /// Bots play whole games with throw choices and never have a pick turned away: at least four games, and more
+    /// (up to 24) until throw choices have come up, since how often they come depends on how the plays fall.
     @MainActor
     func testBotGamesThrowWithoutRejections() async throws {
         var thrown = 0
-        for seed in 1...4 as ClosedRange<UInt64> {
+        var seed: UInt64 = 0
+        while seed < 4 || (thrown == 0 && seed < 24) {
+            seed += 1
             let arena = BotArena<Baseball>(skills: [.expert, .medium, .hard, .easy], seed: seed)
             var seen = Set<Int>()
             while arena.result == nil, arena.now < 3600 {

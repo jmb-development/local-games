@@ -196,7 +196,7 @@ final class BaseballFollowCameraTests: XCTestCase {
             } else {
                 ballField = (Vec2(0, 0), 1)
             }
-            let ball = F.world(ballField.0, height: F.ballRadius + Float(max(ballField.1, 0)) * F.flightHeightScale)
+            let ball = F.world(ballField.0, height: F.ballRadius + F.drawnHeight(ballField.1))
             var fielder: Vec2?
             if let c = chance ?? hit?.chance {
                 // The chance's fielder until the ball reaches the glove; after a miss, whoever runs it down.

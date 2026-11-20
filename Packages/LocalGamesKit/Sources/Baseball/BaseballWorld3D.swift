@@ -1166,10 +1166,10 @@ final class SpoonBallScene {
     /// point over its first 0.3 s so the ball leaves the spoon where the spoon met it.
     private static func inPlay(_ p: Vec2, _ h: Double, t: Double, contact: SIMD3<Float>) -> SIMD3<Float> {
         let w = F.world(p, height: 0)
-        var point = SIMD3<Float>(w.x, groundHeight(x: w.x, z: w.z) + F.ballRadius + Float(max(h, 0)) * F.flightHeightScale, w.z)
+        var point = SIMD3<Float>(w.x, groundHeight(x: w.x, z: w.z) + F.ballRadius + F.drawnHeight(h), w.z)
         let blend = max(0, 1 - Float(t) / 0.3)
         if blend > 0 {
-            let start = SIMD3<Float>(0, groundHeight(x: 0, z: 0) + F.ballRadius + F.flightHeightScale, 0)
+            let start = SIMD3<Float>(0, groundHeight(x: 0, z: 0) + F.ballRadius + F.drawnHeight(1), 0)
             point += (contact - start) * blend * blend
         }
         return point
@@ -1519,11 +1519,11 @@ final class SpoonBallScene {
         if let hit, hit.kind == .homeRun {
             if wallHop?.pitch != view.pitchNumber,
                Baseball.ballInPlay(hit, at: playTime).position.length >= Baseball.fenceDistance {
-                wallHop = (view.pitchNumber, playTime, F.wallPanel(forBearing: hit.spray))
+                wallHop = (view.pitchNumber, playTime, F.wallPanel(forBearing: Baseball.wallCrossingBearing(hit)))
             }
             let age = playTime - hit.hang
             if age >= 0, age < 0.45 {
-                let w = F.world(Baseball.polar(hit.distance, hit.spray), height: 0)
+                let w = F.world(Baseball.landingSpot(hit), height: 0)
                 caught = (SIMD3<Float>(w.x, Self.groundHeight(x: w.x, z: w.z), w.z), age)
                 landingScale = 1.8
             }
