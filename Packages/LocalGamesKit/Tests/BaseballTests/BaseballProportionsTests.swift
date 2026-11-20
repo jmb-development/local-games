@@ -222,7 +222,9 @@ final class BaseballProportionsTests: XCTestCase {
         let today = shares()
         at(small) {
             for (now, then) in zip(shares(), today) { XCTAssertEqual(now, then, accuracy: 1e-5) }
-            // The release point in zone units is where it is today, beside the pitcher: same side, same height.
+            // The release point in zone units stays on the same side of the zone, beside the pitcher. Its height
+            // in zone units does move (about 0.53 to 1.07 at 0.4): the mound's top is a rules surface and doesn't
+            // scale, so the shrunk pitcher's hand is higher above the shrunk zone. Only the side is held.
             SpoonBallProportions.trying = nil
             let release = B.releasePoint
             SpoonBallProportions.trying = small

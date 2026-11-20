@@ -750,8 +750,9 @@ public enum SpoonBallFigure {
         }
         return 0
     }
-    /// The air a laid-out figure keeps from the wall (world units).
-    public static let wallAir: Float = 0.3
+    /// The air a laid-out figure keeps from the wall (world units), on top of the reach measured to its limit (the
+    /// shrug and the mitt's far corner): a real margin, so nothing ever touches the wall.
+    public static let wallAir: Float = 0.1
 
     /// Whether laid-out `pose`, tipped `tip` forward at `p` diving `toward` at `scale`, stays `wallAir` inside the
     /// wall: its glove arm's whole reach round the shoulder (whichever way it aims for a ball, the mitt's far edge
@@ -767,8 +768,10 @@ public enum SpoonBallFigure {
             let flat = feet + (ahead * (q.x * c + q.y * s) + right * q.z) * scale
             return simd_length(flat) + radius * scale <= limit
         }
+        // Measured generously: from the unshrugged shoulder, so the shrug's `shoulderGive` goes on the reach, and
+        // out to the mitt's far corner, not just its widest half.
         let shoulder = pose.gloveSide == .left ? pose.upperLeft.position : pose.upperRight.position
-        let arm = upperArm + simd_length(mittCentre) + max(mittHalf.x, max(mittHalf.y, mittHalf.z))
+        let arm = shoulderGive + upperArm + simd_length(mittCentre) + simd_length(mittHalf)
         return inside(shoulder, arm) && inside(pose.capTop, crownHalf.x) && inside(pose.brimTip, 0)
             && inside(pose.headCentre, headRadius) && inside(pose.handLeft, 0.3) && inside(pose.handRight, 0.3)
     }

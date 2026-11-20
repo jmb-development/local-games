@@ -20,7 +20,9 @@ public enum SpoonBallProportions {
     /// The knob: how big the people are, 1.0 being the size they were designed at (6 units to the cap).
     public static let figureScale: Float = 1.0
 
-    /// Tests only: try the geometry at another scale (nil: `figureScale`).
+    /// Tests only: try the geometry at another scale (nil: `figureScale`). A plain global, so it is not safe for
+    /// tests running in parallel (Swift Testing's default): only XCTest's serial runs may set it, and each sets it
+    /// back to nil when done.
     nonisolated(unsafe) static var trying: Float?
 
     /// The scale in force.
