@@ -53,6 +53,20 @@ extension Baseball {
     /// The fixed step `steeredPosition` runs at (host, phones and bots alike).
     public static let chaseStep = 1.0 / 30
 
+    /// How far inside the outfield wall's inner face (`fenceDistance`) a fielder's middle always stays: the widest
+    /// piece's foot (`SpoonBallPieces.widestFoot`) and a little air, so no piece ever touches the chocolate.
+    public static let wallClearance = Double(SpoonBallPieces.widestFoot) + 0.4
+    /// The furthest a fielder stands from home plate (`insideWall`).
+    public static var fielderLimit: Double { fenceDistance - wallClearance }
+
+    /// `p` kept inside the wall: a point further out than `fielderLimit` comes straight in to it. Applied after
+    /// every step of a run, it lets a fielder pushed at the wall slide along it (only the outward part of a step
+    /// is taken away), never stick or shake.
+    public static func insideWall(_ p: Vec2) -> Vec2 {
+        let r = p.length
+        return r > fielderLimit ? p * (fielderLimit / r) : p
+    }
+
     /// When the catch band opens: from here on a touch is a try for the ball, and steering is locked.
     public static func chaseBandOpens(_ chance: FieldChance) -> Double {
         chance.time - chance.window - earlyTapGrace
@@ -121,7 +135,8 @@ extension Baseball {
     /// themselves from wherever they are, easing in to arrive when the auto-run would. Once the band is open, a
     /// steered fielder within `chasePull` of the glove is drawn toward it to arrive as the ball does. Once a
     /// player has steered, no step is ever faster than `chaseSpeed` (the lift's run back and the pull included),
-    /// so a fielder run off the wrong way may not get back in time, and then the ball isn't caught.
+    /// so a fielder run off the wrong way may not get back in time, and then the ball isn't caught. A steered
+    /// fielder (and their target) is always kept inside the outfield wall (`insideWall`), sliding along it.
     public static func chaseTrace(route: [ChaseMark], fielder: Int, chance: FieldChance, at time: Double) -> ChaseTrace {
         let glove = chance.point
         guard !route.isEmpty else {
@@ -148,7 +163,7 @@ extension Baseball {
                 next += 1
                 if let goal = mark.target {
                     let d = goal - pos
-                    target = d.length > chaseLeash ? pos + d * (chaseLeash / d.length) : goal
+                    target = insideWall(d.length > chaseLeash ? pos + d * (chaseLeash / d.length) : goal)
                     steering = true
                 } else if steering {
                     steering = false
@@ -184,6 +199,7 @@ extension Baseball {
                 let moved = pos - from
                 let reach = speed * h
                 if moved.length > reach { pos = from + moved * (reach / moved.length) }
+                pos = insideWall(pos)
             }
             t = after
             step += 1
@@ -204,10 +220,12 @@ extension Baseball {
         chaseTrace(route: route, fielder: fielder, chance: chance, at: time).position
     }
 
-    /// Whether the fielder is within reach of the glove spot as the ball gets there.
+    /// Whether the fielder is within reach of the glove spot as the ball gets there (or, for a ball coming down
+    /// at the wall, of the spot on their side of it where they stand to take it).
     public static func chaseReaches(route: [ChaseMark], chance: FieldChance) -> Bool {
-        (steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time) - chance.point).length
-            <= fielderReach + 1e-6
+        let at = steeredPosition(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
+        return (at - chance.point).length <= fielderReach + 1e-6
+            || (at - insideWall(chance.point)).length <= fielderReach + 1e-6
     }
 
     /// A dive the player ran down themselves: steering when the band opened, already within `chasePull` of the

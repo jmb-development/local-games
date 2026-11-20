@@ -89,8 +89,8 @@ final class BaseballChaseTests: XCTestCase {
         }
     }
 
-    /// No marks: exactly the fielder motion from before steering, for every chance and moment (and so the old
-    /// outcomes: the fielder always reaches the glove).
+    /// No marks: exactly the fielder run from before steering, for every chance and moment (and so the old
+    /// outcomes: the fielder always reaches the glove), drawn kept inside the outfield wall.
     func testAnEmptyRouteIsTodaysRun() {
         for chance in chances() {
             let home = B.fielderHomes[chance.fielder]
@@ -98,16 +98,17 @@ final class BaseballChaseTests: XCTestCase {
             for time in stride(from: 0.0, through: chance.time + 1, by: 0.05) {
                 let old = Vec2.lerp(home, chance.point, Easing.easeInOut(Easing.clamp01(time / arrive)))
                 XCTAssertEqual(B.steeredPosition(route: [], fielder: chance.fielder, chance: chance, at: time), old)
-                XCTAssertEqual(B.fielderPosition(chance.fielder, hit: nil, chance: chance, at: time), old)
-                XCTAssertEqual(B.fielderPosition(chance.fielder, hit: nil, chance: chance, route: [], at: time), old)
+                XCTAssertEqual(B.fielderPosition(chance.fielder, hit: nil, chance: chance, at: time), B.insideWall(old))
+                XCTAssertEqual(B.fielderPosition(chance.fielder, hit: nil, chance: chance, route: [], at: time),
+                               B.insideWall(old))
             }
             XCTAssertTrue(B.chaseReaches(route: [], chance: chance))
             XCTAssertEqual(B.catchWindow(chance, route: []), chance.window)
         }
     }
 
-    /// Steering toward the glove spot and holding gets the fielder there (drawn on by the pull), never later than
-    /// the auto-run would; a hustled fielder is faster than the auto-run.
+    /// Steering toward the glove spot and holding gets the fielder there (drawn on by the pull, stopped by the
+    /// wall), never later than the auto-run would; a hustled fielder is faster than the auto-run.
     func testRunningToTheShadowGetsThere() {
         var steered = 0
         for chance in chances() where B.chaseBandOpens(chance) > 0.6 {
@@ -117,7 +118,8 @@ final class BaseballChaseTests: XCTestCase {
             }
             let trace = B.chaseTrace(route: route, fielder: chance.fielder, chance: chance, at: chance.time)
             XCTAssertTrue(B.chaseReaches(route: route, chance: chance), "\(chance)")
-            XCTAssertEqual((trace.position - chance.point).length, 0, accuracy: 1e-6)
+            // At the glove spot, or (for a ball dropping at the wall) just inside the wall in front of it.
+            XCTAssertEqual((trace.position - B.insideWall(chance.point)).length, 0, accuracy: 1e-6)
             XCTAssertGreaterThan(B.chaseSpeed(fielder: chance.fielder, chance: chance), B.fielderSpeed)
             steered += 1
         }
@@ -130,6 +132,90 @@ final class BaseballChaseTests: XCTestCase {
         let route = [B.ChaseMark(pitch: 1, seq: 1, time: 0, target: Vec2(0, -60))]
         let p = B.steeredPosition(route: route, fielder: 7, chance: chance, at: 2.5)
         XCTAssertEqual((p - B.fielderHomes[7]).length, B.chaseLeash, accuracy: 1e-6)
+    }
+
+    /// The outfield wall: a fielder run at it from bearings across the outfield (and pushed along it) never gets
+    /// past its inner face less the widest piece's foot, slides along it without shaking, and a ball taken at the
+    /// wall is still caught from just inside it.
+    func testAFielderRunAtTheWallStopsAndSlidesAlongIt() {
+        let face = B.fenceDistance - Double(SpoonBallPieces.widestFoot)
+        XCTAssertGreaterThanOrEqual(B.wallClearance, Double(SpoonBallPieces.widestFoot))
+        for bearing in stride(from: -44.0, through: 44.0, by: 8) {
+            let glove = B.polar(B.fenceDistance - 0.5, bearing)
+            let fielder = B.nearestFielder(to: glove, outfieldOnly: true).0
+            let chance = B.FieldChance(fielder: fielder, x: glove.x, y: glove.y, time: 5, window: B.flyWindow, hang: 5,
+                                       dive: false)
+            // Straight at the wall, then sweeping sideways along it far beyond it, 8 marks a second.
+            var route: [B.ChaseMark] = []
+            for (k, t) in stride(from: 0.1, to: B.chaseBandOpens(chance), by: 1 / B.chaseSendRate).enumerated() {
+                let sweep = t < 2 ? bearing : bearing + (t - 2) * 6
+                route.append(B.ChaseMark(pitch: 1, seq: k + 1, time: t, target: B.polar(130, sweep)))
+            }
+            var lastAngle: Double?
+            var wiggles = 0
+            var lastStep: Double?
+            for step in 0...Int(chance.time / B.chaseStep) {
+                let t = Double(step) * B.chaseStep
+                let p = B.steeredPosition(route: route, fielder: fielder, chance: chance, at: t)
+                let drawn = B.fielderPosition(fielder, hit: nil, chance: chance, route: route, at: t)
+                XCTAssertLessThanOrEqual(p.length, face, "bearing \(bearing) at \(t)")
+                XCTAssertLessThanOrEqual(drawn.length, face)
+                // Along the wall the angle only ever moves one way (no back-and-forth) while the target sweeps.
+                if t > 2.5, abs(p.length - B.fielderLimit) < 1e-6 {
+                    let angle = atan2(p.y, p.x)
+                    if let last = lastAngle {
+                        let d = angle - last
+                        if let prev = lastStep, d * prev < -1e-12 { wiggles += 1 }
+                        if abs(d) > 1e-12 { lastStep = d }
+                    }
+                    lastAngle = angle
+                }
+            }
+            XCTAssertEqual(wiggles, 0, "bearing \(bearing)")
+        }
+        // A fly coming down right at the wall, run to and held there: still a catch, from just inside it.
+        let glove = B.polar(B.fenceDistance - 0.3, 10)
+        let fielder = B.nearestFielder(to: glove, outfieldOnly: true).0
+        let chance = B.FieldChance(fielder: fielder, x: glove.x, y: glove.y, time: 5, window: B.flyWindow, hang: 5,
+                                   dive: false)
+        let route = stride(from: 0.1, to: B.chaseBandOpens(chance), by: 1 / B.chaseSendRate).enumerated().map {
+            B.ChaseMark(pitch: 1, seq: $0.offset + 1, time: $0.element, target: B.polar(120, 10))
+        }
+        XCTAssertTrue(B.chaseReaches(route: route, chance: chance))
+    }
+
+    /// Nobody steering: no fielder chasing a hit, catching at the wall or running to a home run ever stands in the
+    /// wall.
+    func testNoFielderEverStandsInTheWall() {
+        let face = B.fenceDistance - Double(SpoonBallPieces.widestFoot)
+        var rng = GameRNG(seed: 21)
+        var deep = 0
+        for _ in 0..<4000 {
+            let y = Double.random(in: -1...1, using: &rng)
+            let pitch = B.PitchRecord(number: 1, kind: .swirl, x: 0, y: y, aimX: 0, aimY: y)
+            let swing = B.Swing(pitch: 1, time: pitch.plateTime + Double.random(in: -0.15...0.15, using: &rng),
+                                height: y + Double.random(in: -0.3...0.1, using: &rng), power: 1)
+            guard let contact = B.contact(pitch: pitch, swing: swing) else { continue }
+            let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
+            guard !ball.isFoul else { continue }
+            let auto = B.fieldBall(ball, bases: 0, outs: 0, rng: &rng)
+            var hits = [auto]
+            if let contest = B.fieldingChance(ball, auto: auto, bases: 0, outs: 0, rng: &rng) {
+                var missed = contest.missed
+                missed.chance = contest.chance
+                missed.fielded = false
+                hits.append(missed)
+            }
+            for hit in hits {
+                if Vec2(hit.fieldX, hit.fieldY).length > B.fielderLimit { deep += 1 }
+                for index in B.fielderHomes.indices {
+                    for t in stride(from: 0.0, through: hit.duration + 1, by: 0.1) {
+                        XCTAssertLessThanOrEqual(B.fielderPosition(index, hit: hit, at: t).length, face + 1e-9)
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(deep, 10, "plenty of plays end at the wall")
     }
 
     /// No teleport: a fielder run straight away from the ball, lifted just before the circle, runs back no faster

@@ -183,6 +183,14 @@ extension Baseball {
     public static func fielderPosition(_ index: Int, hit: HitRecord?, chance pending: FieldChance? = nil,
                                        choice pendingChoice: ThrowChoice? = nil, held: Double = 0,
                                        route: [ChaseMark]? = nil, at time: Double) -> Vec2 {
+        // Never into the outfield wall: a ball taken or stopped at the wall is played from just inside it.
+        insideWall(fielderRun(index, hit: hit, chance: pending, choice: pendingChoice, held: held, route: route,
+                              at: time))
+    }
+
+    private static func fielderRun(_ index: Int, hit: HitRecord?, chance pending: FieldChance?,
+                                   choice pendingChoice: ThrowChoice?, held: Double, route: [ChaseMark]?,
+                                   at time: Double) -> Vec2 {
         let home = fielderHomes[index]
         if let chance = pending ?? hit?.chance, index == chance.fielder {
             let path = route ?? hit?.route ?? []
