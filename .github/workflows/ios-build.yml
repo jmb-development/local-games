@@ -1,0 +1,62 @@
+# Builds the KTG app for the iOS Simulator on a GitHub-hosted Mac, and optionally takes simulator screenshots
+# (iPad 13-inch and iPhone) of the home screen, a lobby and each 1.0 game.
+#
+# It never runs by itself on ordinary pushes, so it costs no macOS minutes unless asked for:
+#   - Actions tab > "iOS build" > Run workflow (after this file is on main), or
+#   - push a commit to a claude/* branch whose message contains [ios-ci] (add [screenshots] for screenshots too).
+# Nothing here signs, archives or uploads anything to TestFlight or App Store Connect.
+name: iOS build
+
+on:
+  workflow_dispatch:
+    inputs:
+      screenshots:
+        description: "Also take simulator screenshots (iPad 13-inch and iPhone)"
+        type: boolean
+        default: false
+  push:
+    branches: ["claude/**"]
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ios-ci]')
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XCODE=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+      - name: Build for iOS Simulator (Debug, iPhone and iPad)
+        run: |
+          set -o pipefail
+          xcodebuild -project App/LocalGames.xcodeproj -scheme LocalGames -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | grep -E "error:|warning: .*(iPad|orientation)|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7
+      - name: Screenshots
+        if: (github.event_name == 'workflow_dispatch' && inputs.screenshots) || contains(github.event.head_commit.message, '[screenshots]')
+        run: scripts/ci-screenshots.sh build/Build/Products/Debug-iphonesimulator/LocalGames.app screenshots
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
+          retention-days: 7
