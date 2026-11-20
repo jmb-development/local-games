@@ -4,7 +4,7 @@ import UIKit
 import AppUI
 
 /// How Table Kickabout's board becomes a Warm Kitchen world (docs/ART_DIRECTION.md): a small glazed-tile court in
-/// a dark wooden frame on a butcher-block counter, two kitchen sieves lying on their sides for goals (the rim in
+/// a dark wooden frame on a butcher-block counter, two wire fry baskets lying on their sides for goals (the frame in
 /// the defending team's colour, a steel mesh for the net), and a row of jars, a utensil crock and crockery along a
 /// tiled backsplash behind the far touchline, where they can never stand between the camera and the play.
 ///
@@ -20,7 +20,7 @@ enum FootballLook {
     static let grout = HexColor(0x6F9768)
     /// The wooden frame round the court.
     static let frame = KitchenPalette.woodDark
-    /// The sieve mesh.
+    /// The fry basket mesh.
     static let mesh = KitchenPalette.steel
     /// The backsplash: cream tiles with warm grout.
     static let splash = KitchenPalette.ceramic
@@ -45,7 +45,7 @@ enum FootballLook {
         tiled("splash", texture: splashTexture(), fallback: splash, roughness: 0.35, clearcoat: 0.6)
     }
 
-    /// The sieve's mesh: an unlit steel grid with clear holes, seen from both sides. Unlit, so it reads as a crisp
+    /// The fry basket's mesh: an unlit steel grid with clear holes, seen from both sides. Unlit, so it reads as a crisp
     /// net from any angle; the rim carries the lighting.
     static func net() -> any RealityKit.Material {
         if let hit = cache["net"] { return hit }
@@ -94,7 +94,7 @@ enum FootballLook {
     /// One repeat of the court: a light band then a dark band (left to right), each 2 x 4 tiles, with a grout
     /// line along two edges of every tile and a faint glaze highlight in one corner.
     private static func courtTexture() -> TextureResource? {
-        KitchenTextures.cached("kickabout-court-\(tileLight.rgb)-\(tileDark.rgb)") { ctx, s in
+        KitchenTextures.cached("kickabout-court-v2-\(tileLight.rgb)-\(tileDark.rgb)") { ctx, s in
             let tile = s / 4
             for col in 0..<4 {
                 for row in 0..<4 {
@@ -107,6 +107,15 @@ enum FootballLook {
                     ctx.fill(rect)
                     ctx.setFillColor(KitchenPalette.chalk.uiColor(alpha: 0.07).cgColor)
                     ctx.fill(CGRect(x: rect.minX + tile * 0.12, y: rect.minY + tile * 0.55, width: tile * 0.3, height: tile * 0.3))
+                    // A bevel, so each tile reads as raised from its grout: a lit edge toward the key light (up and
+                    // left on the board) and a shaded edge opposite, on every tier.
+                    let bevel = tile * 0.045
+                    ctx.setFillColor(KitchenPalette.chalk.uiColor(alpha: 0.16).cgColor)
+                    ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: tile, height: bevel))
+                    ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: bevel, height: tile))
+                    ctx.setFillColor(grout.uiColor(alpha: 0.35).cgColor)
+                    ctx.fill(CGRect(x: rect.minX, y: rect.maxY - bevel, width: tile, height: bevel))
+                    ctx.fill(CGRect(x: rect.maxX - bevel, y: rect.minY, width: bevel, height: tile))
                 }
             }
             let line = max(2, s * 0.012)
@@ -142,11 +151,13 @@ enum FootballLook {
         }
     }
 
-    /// The sieve mesh across the whole basket (u around, v from the rim to the bottom): `columns` x `rows`
-    /// cells, so the holes come out roughly square on the bowl. Clear holes, steel wires.
+    /// The fry basket's wire mesh: square cells (`netCells` each way per texture), clear holes, steel wires. Its
+    /// panels map world units / `netRepeat`, so every cell is 4 units square.
+    static let netCells = 24
+    static let netRepeat: Float = 96
     private static func netTexture() -> TextureResource? {
         if let hit = netTextureCache { return hit }
-        let columns = 36, rows = 9
+        let columns = netCells, rows = netCells
         guard let image = KitchenTextures.image(size: 512, draw: { ctx, s in
             ctx.clear(CGRect(x: 0, y: 0, width: s, height: s))
             let wire = max(2.5, s * 0.006)
@@ -195,66 +206,90 @@ enum FootballLook {
 
     // MARK: The goal
 
-    /// Depth of the sieve's basket behind its rim.
-    static let basketDepth: Float = 66
+    /// Depth of the fry basket behind its mouth.
+    static let basketDepth: Float = 46
 
-    /// A kitchen sieve lying on its side for the goal at the +x end, in its holder's frame: the rim (in the
-    /// defending team's enamel) standing in the YZ plane just behind the board's end, the mesh basket bulging
-    /// out along +x, and the handle reaching up and back. Turn the holder half a turn for the -x end. Returns
-    /// the whole goal and the basket (which billows when a goal goes in).
-    static func sieve(team: Int, mouthBehind: Float) -> (goal: Entity, basket: Entity) {
+    /// A wire fry basket lying on its side for the goal at the +x end, in its holder's frame: a square frame in the
+    /// defending team's enamel (two posts and a bar) standing just behind the goal line, wide and low, the wire
+    /// mesh box (back, roof, sides) running out along +x, and the long handle reaching up and back from the roof.
+    /// Turn the holder half a turn for the -x end. Returns the whole goal and the basket (which billows when a
+    /// goal goes in).
+    static func fryBasket(team: Int, mouthBehind: Float) -> (goal: Entity, basket: Entity) {
         let style = TeamColor.kickabout[min(max(team, 0), 1)]
         let goal = Entity()
-        goal.name = "goalSieve"
-        let r = Float(Football.goalRadius), h = Float(Football.goalCenterHeight)
+        goal.name = "goalBasket"
         let enamel = KitchenMaterial.enamel(tint: style.bright)
+        let post: Float = 3.5
+        // The posts stand just outside the mouth and the bar just over it, so the ball's path through matches
+        // the rules (`FootballPhysics.inMouth`).
+        let half = Float(Football.goalHalfWidth) + post
+        let top = Float(Football.goalHeight) + post
 
-        // The rim: a torus in the XY plane turned to face along x.
-        let rim = KitchenProps.model(KitchenMeshes.torus(major: r + 3, minor: 4, segments: 56, sides: 12), enamel, name: "rim")
-        rim.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
-        rim.position = [mouthBehind, h, 0]
-        goal.addChild(rim)
+        for side in [-1, 1] as [Float] {
+            let p = KitchenProps.model(.generateCylinder(height: top + post, radius: post), enamel, name: "post")
+            p.position = [mouthBehind, (top + post) / 2, side * half]
+            goal.addChild(p)
+        }
+        let bar = KitchenProps.model(.generateBox(width: 2 * post, height: 2 * post, depth: 2 * half + 2 * post,
+                                                  cornerRadius: post), enamel, name: "bar")
+        bar.position = [mouthBehind, top, 0]
+        goal.addChild(bar)
 
-        // The basket: a lathe bowl around local +Y, turned so +Y points along +x (out of the board).
+        // The basket: four mesh panels, origin on the mouth so it billows outward.
         let basket = Entity()
         basket.name = "basket"
-        basket.position = [mouthBehind, h, 0]
-        var profile: [SIMD2<Float>] = []
-        let steps = 10
-        for k in 0...steps {
-            let a = Float(k) / Float(steps) * .pi / 2
-            profile.append(SIMD2<Float>((r + 1) * cos(a), basketDepth * sin(a)))
+        basket.position = [mouthBehind, 0, 0]
+        let mesh = net(), d = basketDepth, h = top
+        // The back, facing the board (turned so its +Z face looks along -x).
+        if let back = wall(width: 2 * half, bottom: 0, top: h, uvRepeat: netRepeat) {
+            let e = KitchenProps.model(back, mesh, name: "back")
+            e.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 1, 0])
+            e.position = [d, 0, 0]
+            basket.addChild(e)
         }
-        let bowl = KitchenProps.model(KitchenMeshes.lathe(profile: profile, segments: 36), net(), name: "mesh")
-        bowl.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 0, 1])
-        basket.addChild(bowl)
-        // A steel band where the mesh meets the rim, and a small foot at the bottom of the bowl.
-        let band = KitchenProps.model(KitchenMeshes.torus(major: r + 1, minor: 1.6, segments: 48, sides: 8),
-                                      KitchenMaterial.steel, name: "band")
-        band.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
-        band.position = [3, 0, 0]
-        basket.addChild(band)
+        // The sides, each facing in.
+        for side in [-1, 1] as [Float] {
+            if let wallMesh = wall(width: d, bottom: 0, top: h, uvRepeat: netRepeat) {
+                let e = KitchenProps.model(wallMesh, mesh, name: "side")
+                if side > 0 { e.orientation = simd_quatf(angle: .pi, axis: [0, 1, 0]) }
+                e.position = [d / 2, 0, side * half]
+                basket.addChild(e)
+            }
+        }
+        // The roof.
+        if let roof = floor(min: [0, -half], max: [d, half], y: h, uvRepeat: netRepeat) {
+            basket.addChild(KitchenProps.model(roof, mesh, name: "roof"))
+        }
+        // Steel rails round the back edge and along the roof, like a real basket's wire frame.
+        let rail: Float = 1.4
+        for (size, at) in [(SIMD3<Float>(2 * rail, 2 * rail, 2 * half), SIMD3<Float>(d, h, 0)),
+                           (SIMD3<Float>(2 * rail, h, 2 * rail), SIMD3<Float>(d, h / 2, half)),
+                           (SIMD3<Float>(2 * rail, h, 2 * rail), SIMD3<Float>(d, h / 2, -half)),
+                           (SIMD3<Float>(d, 2 * rail, 2 * rail), SIMD3<Float>(d / 2, h, half)),
+                           (SIMD3<Float>(d, 2 * rail, 2 * rail), SIMD3<Float>(d / 2, h, -half))] {
+            let e = KitchenProps.model(.generateBox(size: size, cornerRadius: rail * 0.9), KitchenMaterial.steel,
+                                       name: "rail")
+            e.position = at
+            basket.addChild(e)
+        }
         goal.addChild(basket)
 
-        // The handle: from the top of the rim, up and back, ending in a hanging loop.
-        let tilt: Float = 0.62
-        let length: Float = 84
-        let handle = KitchenProps.model(.generateBox(width: length, height: 6, depth: 11, cornerRadius: 3), enamel, name: "handle")
+        // The handle: from the middle of the roof's back edge, up and back, ending in a hanging loop.
+        let tilt: Float = 0.5
+        let length: Float = 78
+        let handle = KitchenProps.model(.generateBox(width: length, height: 6, depth: 11, cornerRadius: 3), enamel,
+                                        name: "handle")
         handle.orientation = simd_quatf(angle: tilt, axis: [0, 0, 1])
-        let top = SIMD3<Float>(mouthBehind + 2, h + r + 2, 0)
-        handle.position = top + SIMD3<Float>(cos(tilt), sin(tilt), 0) * (length / 2)
+        let root = SIMD3<Float>(mouthBehind + d - 4, h + 2, 0)
+        handle.position = root + SIMD3<Float>(cos(tilt), sin(tilt), 0) * (length / 2)
         goal.addChild(handle)
         let loop = KitchenProps.model(KitchenMeshes.torus(major: 5, minor: 1.8, segments: 20, sides: 8),
                                       KitchenMaterial.steel, name: "loop")
-        loop.position = top + SIMD3<Float>(cos(tilt), sin(tilt), 0) * (length + 4)
+        loop.position = root + SIMD3<Float>(cos(tilt), sin(tilt), 0) * (length + 4)
         goal.addChild(loop)
-        // A small hook on the far side of the rim that rests on the counter.
-        let hook = KitchenProps.model(.generateBox(width: 16, height: 4, depth: 9, cornerRadius: 2), enamel, name: "hook")
-        hook.position = [mouthBehind + 6, h - r - 3, 0]
-        goal.addChild(hook)
 
         KitchenProps.castsShadows(goal, false)
-        rim.components.set(DynamicLightShadowComponent(castsShadow: true))
+        bar.components.set(DynamicLightShadowComponent(castsShadow: true))
         handle.components.set(DynamicLightShadowComponent(castsShadow: true))
         return (goal, basket)
     }
