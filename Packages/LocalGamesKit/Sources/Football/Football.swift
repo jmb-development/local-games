@@ -53,7 +53,7 @@ public enum Football: GameDefinition {
     /// Half the board's width: the side walls are at y = ±halfWidth.
     public static let halfWidth: Double = 235
     /// Half the width of a goal's mouth, post to post (the goal is a wire fry basket lying on its side: a wide,
-    /// low rectangle, not the tall round sieve it used to be).
+    /// low rectangle).
     public static let goalHalfWidth: Double = 50
     /// Height of the mouth: the board up to the underside of the crossbar.
     public static let goalHeight: Double = 54

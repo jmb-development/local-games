@@ -107,7 +107,7 @@ Replaces `SpoonBallScene.Palette`, `FootballWorld3D.Palette`, `Race3DScene.Palet
 | `chalk` | #FBF8F2 | `contact` | #3A2618 |
 
 No #FFFFFF or #000000 in any world: white is `chalk`, black is `rubber`. Props never use a player hex at full
-saturation; glazes are pastel so a mug never reads as a piece (Kickabout goals are sieves).
+saturation; glazes are pastel so a mug never reads as a piece (Kickabout goals are fry baskets).
 
 ## 3. Typography
 
@@ -334,7 +334,7 @@ sphere, cone and the existing `ring()`.
 
 Rules: one hero colour per prop at most; everything else cream, wood or steel. Silhouette rule: recognisable as a
 solid 32 pt silhouette, at most 3 primitives per readable part, no detail under 6% of object height. Optional outline
-(inverted hull, scale 1.03-1.04, `rubber` unlit, `faceCulling = .front`) for figures, karts, ball and goal sieves only,
+(inverted hull, scale 1.03-1.04, `rubber` unlit, `faceCulling = .front`) for figures, karts, ball and goal baskets only,
 off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
 
 ## 9. Per-game notes
@@ -391,8 +391,8 @@ off by default, capped ~120 extra entities. Budget ~250 draw calls per scene.
   raised over every flour and chalk line (`SpoonBallLayers`). The team deeps keep a clear lightness step (1.6:1); Basils
   controls use a darker green (`TeamStyle.controlFill`) so their white labels reach 4.5:1.
 - **Table Kickabout.** Chopping-board pitch (`wood`, chalk lines) on gingham cloth (replaces cool #D6E3F7 table and
-  #E6EDFA backdrop). Goals are kitchen sieves on their side: team-coloured rim and handle, see-through steel mesh net. Mint / Mustard figurines, mark-shaped
-  ground markers. Goal: the sieve net billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
+  #E6EDFA backdrop). Goals are wire fry baskets on their side, wide and low: team-coloured frame and handle, see-through steel mesh. Mint / Mustard figurines, mark-shaped
+  ground markers. Goal: the basket billows and settles, cream card with "Goal" in serif `.largeTitle` and scorer avatar,
   `setDown`, clears after 1.4 s; `heavy` for the conceding side's own player only, `medium` for scorers.
 - **Splat Pack** (2D `DuelCanvas`). Tablecloth arena in `KitchenPalette` (linen + 10% gingham). Pellets and players
   drawn with `toyFill`. Splats use player bright colour at 0.85 with soft edges; never cover marks or names. Perk
