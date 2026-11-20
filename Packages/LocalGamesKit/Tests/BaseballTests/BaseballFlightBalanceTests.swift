@@ -24,38 +24,50 @@ final class BaseballFlightBalanceTests: XCTestCase {
         return max(0.1, 2 * (rate * (1 - rate) * (1 / n + 1 / m)).squareRoot())
     }
 
-    func testRealFlightKeepsTheBalance() throws {
-        for skill in [0.0, 0.15, 1.0] {
-            let off = try BalanceRun.measure(skill: skill, flight: false, games: games)
-            let on = try BalanceRun.measure(skill: skill, flight: true, games: games)
-            print("Spoon Ball balance skill \(skill) flight off: \(off)")
-            print("Spoon Ball balance skill \(skill) flight on:  \(on)")
-            print("Spoon Ball balance skill \(skill) double-play band \(String(format: "%.3f", Self.doublePlayBand(on, off)))")
-            let label = "skill \(skill)"
-            XCTAssertEqual(on.runsPerGame / off.runsPerGame, 1, accuracy: 0.2, "runs a game, \(label)")
-            XCTAssertEqual(on.homeRunShare, off.homeRunShare, accuracy: 0.02, "home runs a ball in play, \(label)")
-            XCTAssertEqual(on.hitShare, off.hitShare, accuracy: 0.05, "hits a ball in play, \(label)")
-            XCTAssertEqual(on.foulShare, off.foulShare, accuracy: 0.03, "fouls a contact, \(label)")
-            XCTAssertEqual(on.catchRate, off.catchRate, accuracy: 0.05, "chances taken, \(label)")
-            XCTAssertEqual(on.chancesPerBall, off.chancesPerBall, accuracy: 0.15, "chances a ball in play, \(label)")
-            // About as many grounders with a runner on first turn two as with the rules table (within
-            // `doublePlayBand`, 0.1 over 300 games: 0.56, 0.58 and 0.97 against 0.54, 0.58 and 0.91 when this was
-            // written; 0.77, 0.79 and 0.99 before the relay), and the others are ground outs or force outs. Enough
-            // chances on both sides for the rates to mean something, in proportion to the games played (over 300:
-            // more than 100 with real flight, more than 30 with the rules table; there were 200 to 315, and 58 to
-            // 255).
-            XCTAssertGreaterThan(on.doublePlayChances, games / 3, label)
-            XCTAssertGreaterThan(off.doublePlayChances, games / 10, label)
-            XCTAssertEqual(on.doublePlayRate, off.doublePlayRate, accuracy: Self.doublePlayBand(on, off),
-                           "double plays a chance, \(label)")
-            XCTAssertGreaterThan(on.groundOutsAdvancing + on.forceOuts, 0, label)
-            // Every kind of hit still happens.
-            XCTAssertGreaterThan(on.singles, 0, label)
-            XCTAssertGreaterThan(on.doubles, 0, label)
-            XCTAssertGreaterThan(on.triples, 0, label)
-            XCTAssertGreaterThan(on.homeRuns, 0, label)
-        }
-        // The youngest players (computers at the bottom of the range) still get plenty of hits and home runs.
+    // One test per skill, and one for the youngest players, so `swift test --parallel` plays them side by side: the
+    // same games from the same seeds as when they were one test, every band as it was. Fewer games won't do: over
+    // 300 games the runs and hits bands at skills 0 and 0.15 already have little room to spare on some seed ranges
+    // (seeds 1 to 300 leave 10% of the hits band at skill 0), and over 200 or 150 a third or more of seed ranges
+    // fail one.
+    func testRealFlightKeepsTheBalanceAtTheBottomOfTheRange() throws { try checkTheBalance(skill: 0) }
+
+    func testRealFlightKeepsTheBalanceLowInTheRange() throws { try checkTheBalance(skill: 0.15) }
+
+    func testRealFlightKeepsTheBalanceAtTheTopOfTheRange() throws { try checkTheBalance(skill: 1) }
+
+    func checkTheBalance(skill: Double) throws {
+        let off = try BalanceRun.measure(skill: skill, flight: false, games: games)
+        let on = try BalanceRun.measure(skill: skill, flight: true, games: games)
+        print("Spoon Ball balance skill \(skill) flight off: \(off)")
+        print("Spoon Ball balance skill \(skill) flight on:  \(on)")
+        print("Spoon Ball balance skill \(skill) double-play band \(String(format: "%.3f", Self.doublePlayBand(on, off)))")
+        let label = "skill \(skill)"
+        XCTAssertEqual(on.runsPerGame / off.runsPerGame, 1, accuracy: 0.2, "runs a game, \(label)")
+        XCTAssertEqual(on.homeRunShare, off.homeRunShare, accuracy: 0.02, "home runs a ball in play, \(label)")
+        XCTAssertEqual(on.hitShare, off.hitShare, accuracy: 0.05, "hits a ball in play, \(label)")
+        XCTAssertEqual(on.foulShare, off.foulShare, accuracy: 0.03, "fouls a contact, \(label)")
+        XCTAssertEqual(on.catchRate, off.catchRate, accuracy: 0.05, "chances taken, \(label)")
+        XCTAssertEqual(on.chancesPerBall, off.chancesPerBall, accuracy: 0.15, "chances a ball in play, \(label)")
+        // About as many grounders with a runner on first turn two as with the rules table (within
+        // `doublePlayBand`, 0.1 over 300 games: 0.56, 0.58 and 0.97 against 0.54, 0.58 and 0.91 when this was
+        // written; 0.77, 0.79 and 0.99 before the relay), and the others are ground outs or force outs. Enough
+        // chances on both sides for the rates to mean something, in proportion to the games played (over 300:
+        // more than 100 with real flight, more than 30 with the rules table; there were 200 to 315, and 58 to
+        // 255).
+        XCTAssertGreaterThan(on.doublePlayChances, games / 3, label)
+        XCTAssertGreaterThan(off.doublePlayChances, games / 10, label)
+        XCTAssertEqual(on.doublePlayRate, off.doublePlayRate, accuracy: Self.doublePlayBand(on, off),
+                       "double plays a chance, \(label)")
+        XCTAssertGreaterThan(on.groundOutsAdvancing + on.forceOuts, 0, label)
+        // Every kind of hit still happens.
+        XCTAssertGreaterThan(on.singles, 0, label)
+        XCTAssertGreaterThan(on.doubles, 0, label)
+        XCTAssertGreaterThan(on.triples, 0, label)
+        XCTAssertGreaterThan(on.homeRuns, 0, label)
+    }
+
+    /// The youngest players (computers at the bottom of the range) still get plenty of hits and home runs.
+    func testTheYoungestStillGetHitsAndHomeRuns() throws {
         let kids = try BalanceRun.measure(skill: 0, flight: true, games: games, firstSeed: 1000)
         XCTAssertGreaterThan(kids.hitShare, 0.35)
         XCTAssertGreaterThan(kids.homeRunsPerGame, 0.5)

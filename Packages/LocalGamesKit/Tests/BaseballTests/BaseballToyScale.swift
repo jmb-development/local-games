@@ -6,7 +6,8 @@ import XCTest
 /// (`SpoonBallProportions.figureScale`, `zoneFit`). The camera tests run every check at both this and today's look
 /// (the people at 1.0, the zone as designed, which the knobs can still be set back to): today's in their own
 /// classes, through the test overrides (`SpoonBallToday`), and this setting, through the same overrides, in the
-/// subclasses below.
+/// subclasses below. The follow-camera checks run at both, and on both flights, in one class
+/// (`BaseballFollowCameraTests.Look`).
 enum SpoonBallToyScale {
     static let figure: Float = 0.4
     static let fit: Float = 1
@@ -97,73 +98,6 @@ final class BaseballFramingToyScaleTests: BaseballFramingTests {
     override func testAPadTouchAimsAtTheSameSideOfTheScreen() throws { try super.testAPadTouchAimsAtTheSameSideOfTheScreen() }
     override func testABallCallKeepsTheCloseShot() throws { try super.testABallCallKeepsTheCloseShot() }
     override func testTheCameraGlidesAndSettles() { super.testTheCameraGlidesAndSettles() }
-}
-
-/// Every follow-camera check at the toy scale.
-class BaseballFollowCameraToyScaleTests: BaseballFollowCameraTests {
-    override func setUp() {
-        super.setUp()
-        SpoonBallToyScale.setUp()
-    }
-
-    override func tearDown() {
-        SpoonBallToyScale.tearDown()
-        super.tearDown()
-    }
-
-    // Linux finds only the tests a class declares itself, so each inherited test is declared again here.
-    override func testThePlaysCoverEveryKindOfBall() { super.testThePlaysCoverEveryKindOfBall() }
-    override func testTheBallAndTheChasingFielderStayInThePicture() { super.testTheBallAndTheChasingFielderStayInThePicture() }
-    override func testTheGloveRingReadsAtTheCatch() throws { try super.testTheGloveRingReadsAtTheCatch() }
-    override func testTheCatchShowsTheFieldAroundIt() throws { try super.testTheCatchShowsTheFieldAroundIt() }
-    override func testTheMovingCameraKeepsTheTabletopGrammar() { super.testTheMovingCameraKeepsTheTabletopGrammar() }
-    override func testThePictureNeverJumpsOrWobbles() { super.testThePictureNeverJumpsOrWobbles() }
-    override func testALateCallHoldsTheCameraOnTheCatch() throws { try super.testALateCallHoldsTheCameraOnTheCatch() }
-    override func testThePullClockOnlyRunsForwardOnTheCatchersPhone() throws { try super.testThePullClockOnlyRunsForwardOnTheCatchersPhone() }
-    override func testTheCameraNeverGoesBackToTheCatch() { super.testTheCameraNeverGoesBackToTheCatch() }
-    override func testTheBasesAreOnScreenThroughEveryThrowWindow() throws { try super.testTheBasesAreOnScreenThroughEveryThrowWindow() }
-    override func testAHomeRunIsFollowedOutWithTheTrotInThePicture() throws { try super.testAHomeRunIsFollowedOutWithTheTrotInThePicture() }
-    override func testTheHomeRunBannerIsClearOfTheTrot() throws { try super.testTheHomeRunBannerIsClearOfTheTrot() }
-    override func testTheBattersCameraMovesOneWayThroughContact() throws { try super.testTheBattersCameraMovesOneWayThroughContact() }
-    override func testReduceMotionKeepsTheFixedShots() throws { try super.testReduceMotionKeepsTheFixedShots() }
-    override func testTheCameraIsDeterministic() throws { try super.testTheCameraIsDeterministic() }
-    override func testTheForcedBasesMaskMatchesTheRules() { super.testTheForcedBasesMaskMatchesTheRules() }
-    override func testTheFollowFramingKeepsItsPointsInItsBox() throws { try super.testTheFollowFramingKeepsItsPointsInItsBox() }
-    override func testAFoulPopUpIsFollowed() throws { try super.testAFoulPopUpIsFollowed() }
-}
-
-/// Every follow-camera check at the toy scale on plays with real batted-ball flight off (the old flight, as App
-/// Store builds play while `Baseball.realFlightInAppStoreBuilds` is off), so the shots work with both.
-final class BaseballFollowCameraFlightOffTests: BaseballFollowCameraToyScaleTests {
-    override func setUp() {
-        super.setUp()
-        BaseballFollowCameraTests.flight = false
-    }
-
-    override func tearDown() {
-        BaseballFollowCameraTests.flight = Baseball.realFlight
-        super.tearDown()
-    }
-
-    // Linux finds only the tests a class declares itself, so each inherited test is declared again here.
-    override func testThePlaysCoverEveryKindOfBall() { super.testThePlaysCoverEveryKindOfBall() }
-    override func testTheBallAndTheChasingFielderStayInThePicture() { super.testTheBallAndTheChasingFielderStayInThePicture() }
-    override func testTheGloveRingReadsAtTheCatch() throws { try super.testTheGloveRingReadsAtTheCatch() }
-    override func testTheCatchShowsTheFieldAroundIt() throws { try super.testTheCatchShowsTheFieldAroundIt() }
-    override func testTheMovingCameraKeepsTheTabletopGrammar() { super.testTheMovingCameraKeepsTheTabletopGrammar() }
-    override func testThePictureNeverJumpsOrWobbles() { super.testThePictureNeverJumpsOrWobbles() }
-    override func testALateCallHoldsTheCameraOnTheCatch() throws { try super.testALateCallHoldsTheCameraOnTheCatch() }
-    override func testThePullClockOnlyRunsForwardOnTheCatchersPhone() throws { try super.testThePullClockOnlyRunsForwardOnTheCatchersPhone() }
-    override func testTheCameraNeverGoesBackToTheCatch() { super.testTheCameraNeverGoesBackToTheCatch() }
-    override func testTheBasesAreOnScreenThroughEveryThrowWindow() throws { try super.testTheBasesAreOnScreenThroughEveryThrowWindow() }
-    override func testAHomeRunIsFollowedOutWithTheTrotInThePicture() throws { try super.testAHomeRunIsFollowedOutWithTheTrotInThePicture() }
-    override func testTheHomeRunBannerIsClearOfTheTrot() throws { try super.testTheHomeRunBannerIsClearOfTheTrot() }
-    override func testTheBattersCameraMovesOneWayThroughContact() throws { try super.testTheBattersCameraMovesOneWayThroughContact() }
-    override func testReduceMotionKeepsTheFixedShots() throws { try super.testReduceMotionKeepsTheFixedShots() }
-    override func testTheCameraIsDeterministic() throws { try super.testTheCameraIsDeterministic() }
-    override func testTheForcedBasesMaskMatchesTheRules() { super.testTheForcedBasesMaskMatchesTheRules() }
-    override func testTheFollowFramingKeepsItsPointsInItsBox() throws { try super.testTheFollowFramingKeepsItsPointsInItsBox() }
-    override func testAFoulPopUpIsFollowed() throws { try super.testAFoulPopUpIsFollowed() }
 }
 
 /// Every swing check at the toy scale: the spoon and the batter in the batting shot as it is designed there.
