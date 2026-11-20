@@ -64,17 +64,22 @@ public final class OrientationController {
     /// The orientation currently applied.
     public private(set) var current: GameOrientation = .portrait
 
-    /// The interface orientations the app allows right now.
+    /// The interface orientations the app allows right now. An iPad allows every orientation all the time: it is
+    /// never rotated for the player (it may be in a Stage Manager or Split View window, where iPadOS ignores
+    /// orientation locks anyway); games letterbox instead (`ScreenLayout.gameFrame`).
     public var supportedMask: UIInterfaceOrientationMask {
-        current.isLandscape ? .landscape : .portrait
+        if DeviceKind.current == .pad { return .all }
+        return current.isLandscape ? .landscape : .portrait
     }
 
     private init() {}
 
-    /// Allows only `orientation` and asks iOS to rotate there. Does nothing when it is already applied.
+    /// Allows only `orientation` and asks iOS to rotate there. Does nothing when it is already applied, and only
+    /// records it on an iPad.
     public func apply(_ orientation: GameOrientation) {
         guard orientation != current else { return }
         current = orientation
+        guard DeviceKind.current == .phone else { return }
         let mask = supportedMask
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
             for window in scene.windows {
@@ -90,7 +95,8 @@ public final class OrientationController {
 }
 
 /// Install in the app target so iOS asks KTG which orientations are allowed (Info.plist lists portrait and both
-/// landscapes; this narrows it to portrait except while a game asks for landscape):
+/// landscapes for iPhone, all four for iPad; on an iPhone this narrows it to portrait except while a game asks for
+/// landscape):
 ///
 ///     @UIApplicationDelegateAdaptor(GameOrientationAppDelegate.self) private var orientationDelegate
 @MainActor
@@ -101,12 +107,16 @@ public final class GameOrientationAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// A small pill asking the player to turn the phone, shown only when iOS could not rotate for us.
+/// A small pill asking the player to turn the phone, shown only when iOS could not rotate for us; on an iPad, under a
+/// landscape game letterboxed in an upright window.
 struct RotateHint: View {
     let orientation: GameOrientation
+    var device: DeviceKind = .phone
+
+    private var deviceName: String { device == .pad ? "iPad" : "phone" }
 
     var body: some View {
-        Label(orientation.isLandscape ? "Turn your phone sideways" : "Turn your phone upright",
+        Label(orientation.isLandscape ? "Turn your \(deviceName) sideways" : "Turn your \(deviceName) upright",
               systemImage: orientation.isLandscape ? "rotate.right" : "rotate.left")
             .font(.headline)
             .fontDesign(.rounded)

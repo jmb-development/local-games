@@ -122,10 +122,9 @@ struct LobbyView: View {
         .sheet(isPresented: $showingRules) {
             if let game = session.selectedGame { RulesSheet(info: game.info) }
         }
-        .confirmationDialog("Remove \(kickTarget?.name ?? "player")?",
-                            isPresented: Binding(get: { kickTarget != nil }, set: { if !$0 { kickTarget = nil } }),
-                            titleVisibility: .visible, presenting: kickTarget) { player in
-            Button("Remove \(player.name)", role: .destructive) { host?.kick(player.id) }
+        .confirmationDialog(kickTitle, isPresented: kickBinding, titleVisibility: .visible,
+                            presenting: kickTarget) { (player: PlayerInfo) in
+            kickButton(for: player)
         }
         .onAppear { if hostsNearby { probe.start() } }
         .onDisappear { probe.stop() }
@@ -146,6 +145,17 @@ struct LobbyView: View {
     }
 
     private var humanCount: Int { lobby.players.filter { !$0.isBot }.count }
+
+    // The remove-player confirmation's pieces, kept out of `body` so it type-checks quickly.
+    private var kickTitle: String { "Remove \(kickTarget?.name ?? "player")?" }
+
+    private var kickBinding: Binding<Bool> {
+        Binding(get: { kickTarget != nil }, set: { if !$0 { kickTarget = nil } })
+    }
+
+    private func kickButton(for player: PlayerInfo) -> some View {
+        Button("Remove \(player.name)", role: .destructive) { host?.kick(player.id) }
+    }
 
     /// The host alone has nobody to end it for, so it is just closing.
     private var leaveTitle: String {
