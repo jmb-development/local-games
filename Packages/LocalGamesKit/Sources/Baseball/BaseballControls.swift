@@ -59,13 +59,14 @@ private struct ActionDisc: View {
     }
 }
 
-/// Batting, two thumbs. Bottom-left is the aim pad (`BattingAimPad`): a small picture of the strike zone with the
-/// spoon ring on it; touch or drag on it and the ring on the zone in the 3D view goes there at once. (The rest of
-/// the left half still moves the ring by a relative drag, as a fallback for a thumb that lands off the pad.)
-/// Bottom-right is the Swing disc: the thumb going down starts loading the swing (the meter round the disc fills,
-/// and the spoon ring shrinks as the power grows), and the thumb lifting swings, timed by the release, with the
-/// power loaded so far. A quick tap still swings, lightly, with the biggest ring. The controls stay up through a
-/// ball, strike or foul call, so nothing comes and goes between pitches. Places and sizes: `SpoonBallLayout`.
+/// Batting, two thumbs. The left half is the aim stick (`SpoonBallAimStick`): a floating stick that appears where
+/// the left thumb lands and moves the spoon ring on the zone in the 3D view the way it is pushed, as fast as it is
+/// pushed; let go, the ring stays where it is. At rest the stick is drawn faintly bottom-left, where the thumb
+/// usually lands (`RestingAimStick`, in `SpoonBallLayout.aimPad`), with the "Push to aim" label over it while I am
+/// learning. Bottom-right is the Swing disc: the thumb going down starts loading the swing (the meter round the disc
+/// fills, and the spoon ring shrinks as the power grows), and the thumb lifting swings, timed by the release, with
+/// the power loaded so far. A quick tap still swings, lightly, with the biggest ring. The controls stay up through
+/// a ball, strike or foul call, so nothing comes and goes between pitches. Places and sizes: `SpoonBallLayout`.
 struct BattingControls: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -78,15 +79,14 @@ struct BattingControls: View {
     let onAccessibleSwing: () -> Void
     @State private var pressed = false
     @State private var swings = 0
-    @State private var dragStart: Vec2?
-
-    /// Points of thumb travel that move the ring across its whole range (both ways) in the fallback drag.
-    static let dragSpan: Double = 240
+    /// Where the left thumb landed on the stick's half and where it is now (points in that half), while it is down.
+    @State private var stickOrigin: CGPoint?
+    @State private var stickPoint: CGPoint?
 
     var body: some View {
         GeometryReader { geo in
             HStack(spacing: 0) {
-                aimSurface
+                stickSurface
                     .frame(width: geo.size.width / 2)
                 swingSurface
             }
@@ -94,7 +94,7 @@ struct BattingControls: View {
         .overlay(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: SpoonBallLayout.padLabelGap) {
                 if client.showsAimHint {
-                    Text("Drag to aim")
+                    Text("Push to aim")
                         .textRole(.hudCaption)
                         .foregroundStyle(AppTheme.Ink.primary)
                         .lineLimit(1)
@@ -102,16 +102,17 @@ struct BattingControls: View {
                         .frame(height: SpoonBallLayout.padLabelSize.height)
                         .hudSolid()
                         .transition(.opacity)
-                        .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-                BattingAimPad(client: client, clock: clock, view: view)
+                RestingAimStick(client: client, clock: clock, tint: tint, hidden: stickOrigin != nil)
                     .frame(width: SpoonBallLayout.padSide, height: SpoonBallLayout.padSide)
             }
             .padding(.leading, SpoonBallLayout.sideMargin)
             .padding(.bottom, SpoonBallLayout.padBottom)
             .animation(AppTheme.Motion.state, value: client.showsAimHint)
             .spoonBallThumbReach(.bottomLeading)
+            // Drawn only: a thumb landing on it lands on the stick's half under it.
+            .allowsHitTesting(false)
         }
         .overlay(alignment: .bottomTrailing) {
             SwingDisc(client: client, clock: clock, tint: tint, swings: swings)
@@ -124,7 +125,20 @@ struct BattingControls: View {
         .onChange(of: client.chargeStart == nil) { _, idle in
             if idle { pressed = false }
         }
+        // Paused (`BaseballClient.releaseHeldInputs` let the stick go): stop drawing it under the thumb.
+        .onChange(of: client.aimStick == nil) { _, up in
+            if up {
+                stickOrigin = nil
+                stickPoint = nil
+            }
+        }
         .sensoryFeedback(.selection, trigger: client.chargeStart != nil)
+        .onDisappear {
+            // The controls went under a held thumb: the stick lets go and the ring stays where it is.
+            stickOrigin = nil
+            stickPoint = nil
+            if client.aimStick != nil { client.aimStickReleased(at: clock.now()) }
+        }
     }
 
     /// The right half: thumb down loads, thumb up swings.
@@ -154,88 +168,65 @@ struct BattingControls: View {
             .accessibilityAction { onAccessibleSwing() }
     }
 
-    /// The left half, under the pad: drag to move the spoon ring (relative, from wherever it was).
-    private var aimSurface: some View {
+    /// The left half: the floating aim stick. It appears where the thumb lands and moves the spoon ring the way it
+    /// is pushed (`BaseballClient.aimStickMoved`); the view's loop moves the ring on between touches
+    /// (`BaseballClient.stepAimStick`).
+    private var stickSurface: some View {
         Rectangle()
             .fill(.clear)
             .contentShape(.rect)
+            .overlay(alignment: .topLeading) { stickDrawing }
             .gesture(
-                DragGesture(minimumDistance: 0)
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .onChanged { value in
-                        let start = dragStart ?? client.batAim
-                        if dragStart == nil {
-                            dragStart = start
-                            client.cancelGhost()
-                        }
-                        client.moveAim(from: start, dx: Double(value.translation.width),
-                                       dy: Double(value.translation.height), span: Self.dragSpan)
+                        guard !clock.isPaused else { return }   // paused: touches don't count
+                        let origin = stickOrigin ?? value.startLocation
+                        stickOrigin = origin
+                        stickPoint = value.location
+                        let stick = SpoonBallAimStick.vector(from: Vec2(origin), to: Vec2(value.location))
+                        client.aimStickMoved(stick, at: clock.now())
                     }
-                    .onEnded { _ in dragStart = nil }
+                    .onEnded { _ in
+                        stickOrigin = nil
+                        stickPoint = nil
+                        client.aimStickReleased(at: clock.now())
+                    }
             )
             .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
-            .accessibilityHidden(true)
-    }
-}
-
-/// The batter's aim pad: the strike zone as the camera sees it (a linen square with its 3 x 3 grid, drawn like the
-/// pitcher's pad), spanning the spoon ring's whole range, with the spoon ring on it at its live size and a centre
-/// dot. A touch anywhere on it puts the ring there at once; dragging moves it; lifting leaves it. After a pitch
-/// has crossed, a tomato dot shows where, joined to the ring by a line when the swing missed or the pitch was
-/// taken. During the first-pitch teaching ghost a chalk fingertip slides over it.
-private struct BattingAimPad: View {
-    let client: BaseballClient
-    let clock: SystemClock
-    let view: Baseball.PublicView
-
-    var body: some View {
-        let touching = client.aimTouching
-        // Per frame only while something on the pad changes with time: the ring shrinking as a swing loads, the
-        // pitch crossing, the ghost. Otherwise it redraws when the aim does.
-        let live = client.chargeStart != nil || view.phase != .aim || (client.ghostStart != nil && !client.ghostDone)
-        GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height)
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: !live)) { _ in
-                Canvas { ctx, _ in
-                    draw(&ctx, side: side, now: clock.now())
-                }
+            .accessibilityElement()
+            .accessibilityLabel(Text("Spoon ring"))
+            .accessibilityValue(Text(aimDescription))
+            // VoiceOver: swipe up or down adjusts the height; the actions rotor moves it sideways or back.
+            .accessibilityHint(Text("Swipe up or down to swing higher or lower. Use the actions to move left, move right, or go back to the middle."))
+            .accessibilityAdjustableAction { direction in
+                let step = direction == .increment ? 0.25 : -0.25
+                client.setAim(Vec2(client.batAim.x, client.batAim.y + step))
             }
-            .frame(width: side, height: side)
-            // At the edge of the aim range the oval is centred on the pad's edge: keep it inside the tile.
-            .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-            .contentShape(.rect)
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if !client.aimTouching {
-                            client.cancelGhost()
-                            client.aimTouching = true
-                        }
-                        client.setAim(BaseballClient.aimPoint(x: Double(value.location.x), y: Double(value.location.y),
-                                                              side: Double(side)))
-                    }
-                    .onEnded { _ in client.aimTouching = false }
-            )
+            .accessibilityAction(named: Text("Move left")) { client.setAim(Vec2(client.batAim.x - 0.25, client.batAim.y)) }
+            .accessibilityAction(named: Text("Move right")) { client.setAim(Vec2(client.batAim.x + 0.25, client.batAim.y)) }
+            .accessibilityAction(named: Text("Back to the middle")) { client.setAim(.zero) }
+    }
+
+    /// The stick under the thumb: its ring where the thumb landed and the knob under the thumb (never past the
+    /// ring), as the fielding stick draws it.
+    @ViewBuilder private var stickDrawing: some View {
+        if let origin = stickOrigin, let point = stickPoint {
+            let radius = CGFloat(SpoonBallAimStick.radius)
+            let knob = SpoonBallAimStick.knob(from: Vec2(origin), to: Vec2(point))
+            ZStack {
+                Circle()
+                    .fill(AppTheme.Surface.oat.opacity(0.35))
+                    .overlay(Circle().strokeBorder(AppTheme.Surface.oat.opacity(0.9), lineWidth: 3))
+                    .frame(width: radius * 2, height: radius * 2)
+                    .position(origin)
+                Circle()
+                    .fill(tint.color)
+                    .overlay(Circle().strokeBorder(AppTheme.Surface.oat, lineWidth: 2))
+                    .frame(width: SpoonBallAimStick.knobSize, height: SpoonBallAimStick.knobSize)
+                    .position(knob.cgPoint)
+            }
+            .allowsHitTesting(false)
         }
-        .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous)
-                .strokeBorder(AppTheme.Accent.butter, lineWidth: 3)
-                .opacity(touching ? 1 : 0)
-                .allowsHitTesting(false)
-        }
-        .animation(AppTheme.Motion.state, value: touching)
-        .onDisappear { client.aimTouching = false }
-        .accessibilityElement()
-        .accessibilityLabel(Text("Spoon ring"))
-        .accessibilityValue(Text(aimDescription))
-        .accessibilityHint(Text("Drag on the pad to move where you swing"))
-        .accessibilityAdjustableAction { direction in
-            let step = direction == .increment ? 0.25 : -0.25
-            client.setAim(Vec2(client.batAim.x, client.batAim.y + step))
-        }
-        .accessibilityAction(named: Text("Move left")) { client.setAim(Vec2(client.batAim.x - 0.25, client.batAim.y)) }
-        .accessibilityAction(named: Text("Move right")) { client.setAim(Vec2(client.batAim.x + 0.25, client.batAim.y)) }
-        .accessibilityAction(named: Text("Back to the middle")) { client.setAim(.zero) }
     }
 
     private var aimDescription: String {
@@ -244,76 +235,56 @@ private struct BattingAimPad: View {
         let side = a.x > 0.4 ? ", right" : a.x < -0.4 ? ", left" : ""
         return height + side
     }
+}
 
-    private func point(_ v: Vec2, side: CGFloat) -> CGPoint {
-        let p = SpoonBallLayout.padPoint(v, side: Double(side))
-        return CGPoint(x: p.x, y: p.y)
-    }
+/// The aim stick at rest, drawn faintly where the left thumb usually lands (`SpoonBallLayout.aimPad`): its ring and
+/// its knob, so there is plainly a stick to push. While the first-pitch teaching ghost slides the ring, a chalk
+/// fingertip pushes the knob the way the ring is going (`SpoonBallAimStick.ghostPush`). Hidden while a thumb is on
+/// the stick (it is drawn under the thumb then). Drawn only: touches pass through to the stick's half.
+private struct RestingAimStick: View {
+    let client: BaseballClient
+    let clock: SystemClock
+    let tint: HexColor
+    let hidden: Bool
 
-    private func draw(_ ctx: inout GraphicsContext, side: CGFloat, now: Double) {
-        // The strike zone and its 3x3 grid, as on the pitcher's pad.
-        let zoneEdge = 1 + Baseball.ballRadius
-        let topLeft = point(Vec2(-zoneEdge, zoneEdge), side: side)
-        let bottomRight = point(Vec2(zoneEdge, -zoneEdge), side: side)
-        let zone = CGRect(x: topLeft.x, y: topLeft.y, width: bottomRight.x - topLeft.x, height: bottomRight.y - topLeft.y)
-        ctx.fill(Path(roundedRect: zone, cornerRadius: 6), with: .color(KitchenPalette.linen.color))
-        ctx.stroke(Path(roundedRect: zone, cornerRadius: 6), with: .color(AppTheme.Ink.primary.opacity(0.6)), lineWidth: 2.5)
-        var grid = Path()
-        for i in 1...2 {
-            let fx = zone.minX + zone.width * CGFloat(i) / 3
-            let fy = zone.minY + zone.height * CGFloat(i) / 3
-            grid.move(to: CGPoint(x: fx, y: zone.minY))
-            grid.addLine(to: CGPoint(x: fx, y: zone.maxY))
-            grid.move(to: CGPoint(x: zone.minX, y: fy))
-            grid.addLine(to: CGPoint(x: zone.maxX, y: fy))
+    var body: some View {
+        // Per frame only while the ghost plays; otherwise it is still.
+        let ghosting = client.ghostStart != nil && !client.ghostDone
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: !ghosting)) { _ in
+            let t = client.ghostTime(at: clock.now())
+            let sliding = t.map { $0 < SpoonBallAimDemo.ghostAimSeconds } ?? false
+            let push = t.map { SpoonBallAimStick.ghostPush(at: $0) } ?? .zero
+            GeometryReader { geo in
+                let side = min(geo.size.width, geo.size.height)
+                let radius = side / 2
+                let knob = CGPoint(x: radius + CGFloat(push.x) * radius, y: radius - CGFloat(push.y) * radius)
+                let knobSize = SpoonBallAimStick.knobSize
+                ZStack {
+                    Circle()
+                        .fill(AppTheme.Surface.oat.opacity(0.25))
+                        .overlay(Circle().strokeBorder(AppTheme.Surface.oat.opacity(0.7), lineWidth: 3))
+                        .frame(width: side, height: side)
+                        .position(x: radius, y: radius)
+                    Circle()
+                        .fill(tint.color.opacity(0.7))
+                        .overlay(Circle().strokeBorder(AppTheme.Surface.oat.opacity(0.9), lineWidth: 2))
+                        .frame(width: knobSize, height: knobSize)
+                        .position(knob)
+                    if sliding {
+                        // The teaching ghost's fingertip on the knob.
+                        Circle()
+                            .fill(KitchenPalette.chalk.color.opacity(0.5))
+                            .overlay(Circle().strokeBorder(AppTheme.Ink.primary.opacity(0.5), lineWidth: 1.5))
+                            .frame(width: 28, height: 28)
+                            .position(knob)
+                    }
+                }
+            }
         }
-        ctx.stroke(grid, with: .color(AppTheme.Ink.primary.opacity(0.3)), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-
-        // The spoon ring: where the swing I sent was aimed, or my live aim at the power loaded so far.
-        var aim = client.batAim
-        var power = client.livePower(at: now)
-        if let swing = client.mySwing {
-            aim = Vec2(swing.x ?? aim.x, swing.height)
-            power = swing.power
-        }
-        let centre = point(aim, side: side)
-        let reach = Baseball.reachScale(power: power) * view.level.tuning.reach / (2 * Baseball.batLimit) * Double(side)
-        let rx = CGFloat(Baseball.reachWidth * reach), ry = CGFloat(Baseball.reachHeight * reach)
-        let oval = Path(ellipseIn: CGRect(x: centre.x - rx, y: centre.y - ry, width: 2 * rx, height: 2 * ry))
-
-        // Where the pitch crossed, once it has (not while a ball I hit is on its way out), and the line to it.
-        var crossing: CGPoint?
-        if let pitch = view.pitch, view.phase == .pitch || view.phase == .play, client.myContact == nil,
-           view.phase == .play || client.pitchTime(at: now) >= pitch.plateTime {
-            crossing = point(Vec2(pitch.x, pitch.y), side: side)
-        }
-        if let crossing, view.phase == .play || client.mySwing != nil {
-            var line = Path()
-            line.move(to: centre)
-            line.addLine(to: crossing)
-            ctx.stroke(line, with: .color(AppTheme.Ink.primary.opacity(0.55)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-        }
-
-        ctx.fill(oval, with: .color(AppTheme.Accent.butter.opacity(0.85)))
-        ctx.stroke(oval, with: .color(AppTheme.Ink.primary.opacity(0.8)), lineWidth: 1.5)
-        let dotRadius: CGFloat = client.aimTouching ? 4 : 3
-        let dot = Path(ellipseIn: CGRect(x: centre.x - dotRadius, y: centre.y - dotRadius, width: 2 * dotRadius,
-                                         height: 2 * dotRadius))
-        ctx.fill(dot, with: .color(KitchenPalette.chalk.color))
-        ctx.stroke(dot, with: .color(AppTheme.Ink.primary), lineWidth: 1.5)
-
-        if let crossing {
-            let mark = Path(ellipseIn: CGRect(x: crossing.x - 4, y: crossing.y - 4, width: 8, height: 8))
-            ctx.fill(mark, with: .color(KitchenPalette.tomato.color))
-            ctx.stroke(mark, with: .color(AppTheme.Ink.primary.opacity(0.8)), lineWidth: 1)
-        }
-
-        // The teaching ghost: a chalk fingertip riding the ring's middle while it slides.
-        if let t = client.ghostTime(at: now), t < SpoonBallAimDemo.ghostAimSeconds {
-            let tip = Path(ellipseIn: CGRect(x: centre.x - 14, y: centre.y - 14, width: 28, height: 28))
-            ctx.fill(tip, with: .color(KitchenPalette.chalk.color.opacity(0.5)))
-            ctx.stroke(tip, with: .color(AppTheme.Ink.primary.opacity(0.5)), lineWidth: 1.5)
-        }
+        .opacity(hidden ? 0 : 1)
+        .animation(AppTheme.Motion.state, value: hidden)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

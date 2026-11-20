@@ -49,7 +49,7 @@ public struct FootballInputSender: Sendable {
         if let last = lastStick {
             let pressed = b.map { n in
                 lastButtons.map { $0.pass != n.pass || $0.tackle != n.tackle || $0.swap != n.swap
-                    || $0.shots != n.shots || $0.isHeld != n.isHeld } ?? true
+                    || $0.shots != n.shots || $0.isHeld != n.isHeld || $0.lobs != n.lobs || $0.slides != n.slides } ?? true
             } ?? false
             urgent = pressed || (last == .zero) != (wire == .zero)
         } else {
@@ -142,11 +142,10 @@ public enum FootballAimPad {
         return (min(max(u, -m), m), min(max(v, -m), m))
     }
 
-    /// True when that aim would go in (ignoring the shot's wildness).
+    /// True when that aim would go in (ignoring the shot's wildness): between the posts and under the bar (an aim
+    /// below the board just skims along it).
     public static func isOnTarget(u: Double, v: Double) -> Bool {
-        let r = Football.goalRadius - Football.ballRadius
-        let floorV = (Football.ballRadius - Football.goalCenterHeight) / r   // the board cuts the mouth
-        return u * u + v * v < 1 && v > floorV - 0.001
+        abs(u) < 1 && v < 1
     }
 }
 
@@ -218,8 +217,9 @@ public struct FigurePredictor {
     public private(set) var stateTime: Double = 0
     public private(set) var offset: Vec2 = .zero
     public private(set) var motion: Motion = .free
-    /// A lunge this phone started (local time, heading), replayed in every re-prediction while it is recent.
-    public private(set) var lunge: (start: Double, heading: Double)?
+    /// A lunge this phone started (local time, heading, a slide or a standing tackle), replayed in every
+    /// re-prediction while it is recent.
+    public private(set) var lunge: (start: Double, heading: Double, sliding: Bool)?
     private var lastDecay: Double?
     private var carrying = false
     private var scale: Double = 1
@@ -265,14 +265,17 @@ public struct FigurePredictor {
     }
 
     /// Real seconds a lunge lasts at the current time scale.
-    private var lungeDuration: Double { Football.lungeSeconds / max(scale, 0.05) }
+    private func lungeDuration(sliding: Bool) -> Double {
+        (sliding ? Football.slideSeconds : Football.lungeSeconds) / max(scale, 0.05)
+    }
+    private var lungeDuration: Double { lungeDuration(sliding: lunge?.sliding ?? false) }
 
-    /// Starts a lunge now (the Tackle press), heading `heading`. Ignored unless free to move.
-    public mutating func startLunge(heading: Double, at time: Double) {
+    /// Starts a lunge now (the Tackle or Slide press), heading `heading`. Ignored unless free to move.
+    public mutating func startLunge(heading: Double, sliding: Bool = false, at time: Double) {
         guard isActive, motion == .free, heading.isFinite else { return }
         // A second tap while the last lunge (or its cooldown) runs: the host ignores it, so this phone does too.
         if let l = lunge, time - l.start < lungeDuration + Football.tackleCooldownSeconds / max(scale, 0.05) { return }
-        lunge = (time, heading)
+        lunge = (time, heading, sliding)
     }
 
     private func simulate(_ p: inout Vec2, _ v: inout Vec2, _ facing: inout Double, _ stamina: inout Double?,
@@ -288,7 +291,7 @@ public struct FigurePredictor {
             let resting = stamina != nil && stick(at: t).length < FootballPhysics.steerThreshold
             if let l = lunge, t >= l.start - 1e-9, t < l.start + lungeDuration {
                 facing = l.heading
-                v = Vec2(angle: l.heading) * Football.lungeSpeed
+                v = Vec2(angle: l.heading) * FootballPhysics.lungeSpeed(sliding: l.sliding)
                 p += v * h
                 FootballPhysics.keepOnBoard(&p, &v)
                 if t + step >= l.start + lungeDuration { v *= 0.3 }
@@ -312,7 +315,7 @@ public struct FigurePredictor {
     /// A snapshot of my figurine (index `figure`) arrived at `time`: re-predict from it.
     public mutating func reconcile(figure: Int, position server: Vec2, velocity serverVelocity: Vec2, facing serverFacing: Double,
                                    carrying: Bool, scale: Double, motion: Motion = .free, stamina serverStamina: Double? = nil,
-                                   winded serverWinded: Bool = false, at time: Double) {
+                                   winded serverWinded: Bool = false, sliding serverSliding: Bool = false, at time: Double) {
         if self.figure != figure { reset() }
         self.figure = figure
         self.carrying = carrying
@@ -323,7 +326,7 @@ public struct FigurePredictor {
         var st = serverStamina.map { min(max($0, 0), 1) }, wd = serverWinded
         if motion == .lunge, lunge == nil {
             // The host lunged without a local press (an older phone, or a late press): carry on its lunge.
-            lunge = (time - rtt, serverFacing)
+            lunge = (time - rtt, serverFacing, serverSliding)
         }
         simulate(&p, &v, &f, &st, &wd, from: time - rtt, to: time)
         if let old = position {
@@ -445,7 +448,7 @@ public struct FootballFrame {
 /// press counts and input sending. A plain class so the 3D scene can read it every rendered frame without
 /// SwiftUI updates.
 public final class FootballClient {
-    public enum Press: Sendable { case pass, tackle, swap }
+    public enum Press: Sendable { case pass, lob, tackle, slide, swap }
 
     /// A loose ball within `nearBall` of my figurine is drawn fully in my (predicted) time; beyond
     /// `nearBall + nearBallBlend` it is drawn interpolated like everything else.
@@ -516,7 +519,7 @@ public final class FootballClient {
             let motion: FigurePredictor.Motion = fig.isLunging ? .lunge : (fig.isStunned || fig.isAiming ? .planted : .free)
             predictor.reconcile(figure: f, position: fig.position, velocity: fig.velocity, facing: fig.facing,
                                 carrying: view.ball.owner == f, scale: view.scale, motion: motion,
-                                stamina: priv.stamina, winded: priv.winded == true, at: time)
+                                stamina: priv.stamina, winded: priv.winded == true, sliding: fig.isSliding, at: time)
         } else {
             predictor.reset()
         }
@@ -537,15 +540,21 @@ public final class FootballClient {
     public func press(_ kind: Press, at time: Double) -> Football.Action? {
         switch kind {
         case .pass: buttons.pass += 1
+        case .lob: buttons.lob = buttons.lobs + 1
         case .tackle:
             buttons.tackle += 1
             startLocalLunge(at: time)
+        case .slide:
+            buttons.slide = buttons.slides + 1
+            startLocalLunge(sliding: true, at: time)
         case .swap: buttons.swap += 1
         }
         guard !hostReadsButtons else { return nil }
         switch kind {
         case .pass: return .pass
+        case .lob: return .lob
         case .tackle: return .tackle
+        case .slide: return .slide
         case .swap: return .switchPlayer
         }
     }
@@ -595,13 +604,14 @@ public final class FootballClient {
     public func tackleWait(at time: Double) -> Double {
         guard let wait = tackleIn else { return 0 }
         let left = wait - (time - tackleInAt)
-        let full = Football.lungeSeconds + Football.whiffStunSeconds
+        let full = predictor.lunge?.sliding == true ? Football.slideSeconds + Football.slideMissSeconds
+            : Football.lungeSeconds + Football.whiffStunSeconds
         return min(max(left / full, 0), 1)
     }
 
     /// My lunge starts on this phone at once, toward the stick (or where I face), bending toward a nearby
     /// opposing carrier like the host's.
-    private func startLocalLunge(at time: Double) {
+    private func startLocalLunge(sliding: Bool = false, at time: Double) {
         guard let latest = buffer.latestSnapshot, latest.phase == .play, tackleIn == nil,
               let f = latest.figure(controlledBy: me), latest.ball.owner != f, predictor.isActive,
               predictor.figure == f, let drawn = predictor.position else { return }
@@ -610,15 +620,15 @@ public final class FootballClient {
         if let o = latest.ball.owner, Football.team(ofFigure: o) != Football.team(ofFigure: f), o < latest.figures.count {
             let carrier = latest.figures[o]
             if let assisted = FootballPhysics.assistedLunge(from: drawn, aim: heading, carrier: carrier.position,
-                                                            carrierVelocity: carrier.velocity) {
+                                                            carrierVelocity: carrier.velocity, slide: sliding) {
                 heading = assisted
             }
-        } else if latest.ball.owner == nil, latest.ball.isShot,
+        } else if !sliding, latest.ball.owner == nil, latest.ball.isShot,
                   let dive = FootballPhysics.assistedDive(from: drawn, aim: heading, ball: latest.ball.position,
                                                           z: latest.ball.z, velocity: latest.ball.velocity) {
             heading = dive
         }
-        predictor.startLunge(heading: heading, at: time)
+        predictor.startLunge(heading: heading, sliding: sliding, at: time)
     }
 
     public func frame(at time: Double) -> FootballFrame? {
@@ -646,6 +656,8 @@ public final class FootballClient {
                 view.figures[f].facing = drawn.facing
                 if predictor.isLunging(at: time) {
                     view.figures[f].flags = ((view.figures[f].flags ?? 0) | 2) & ~1
+                    // My own slide shows as a slide straight away, not a snapshot later.
+                    if predictor.lunge?.sliding == true { view.figures[f].flags = (view.figures[f].flags ?? 0) | 32 }
                 }
                 predicted = f
             }

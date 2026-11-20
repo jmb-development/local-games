@@ -29,7 +29,7 @@ extension Baseball {
     /// The one switch for shipping stealing in App Store builds. Off: an App Store build's host never offers a
     /// steal (`stealBy` stays nil, nothing new goes on the wire) and turns steal calls away, so the game plays
     /// exactly as before. Xcode (DEBUG) and Labs builds always have it.
-    public static let baseStealingInAppStoreBuilds = false
+    public static let baseStealingInAppStoreBuilds = true
 
     /// Whether a build offers stealing: every test build, and App Store builds once `baseStealingInAppStoreBuilds`
     /// is on.

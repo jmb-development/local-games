@@ -1,5 +1,6 @@
 import XCTest
 import AppUI
+import RealtimeKit
 @testable import Football
 
 /// The broadcast camera and the thumb controls on an iPad held sideways (the game frame is 4:3 to about 1.52:1):
@@ -42,9 +43,9 @@ final class FootballPadFramingTests: XCTestCase {
             // A point on the near touchline lands as far across the screen (as a share of its half-width) as on
             // a 1.75:1 screen (about a 16:9 phone): the iPad sees the same stretch of the board, not less.
             for x in [-200.0, 120, 240] {
-                let q = FootballFraming.project(x: x, height: 0, y: Football.halfWidth, cameraX: 0, focusZ: 0,
+                let q = FootballFraming.project(x: x, height: 0, y: Football.halfWidth, cameraX: 0, focusZ: 100,
                                                 fov: fitted, width: p.w, screenHeight: p.h)
-                let r = FootballFraming.project(x: x, height: 0, y: Football.halfWidth, cameraX: 0, focusZ: 0,
+                let r = FootballFraming.project(x: x, height: 0, y: Football.halfWidth, cameraX: 0, focusZ: 100,
                                                 width: 375 * FootballFraming.narrowestAspect, screenHeight: 375)
                 guard let q, let r else { return XCTFail("behind the camera") }
                 XCTAssertEqual((q.x - p.w / 2) / (p.w / 2), (r.x - 375 * FootballFraming.narrowestAspect / 2) / (375 * FootballFraming.narrowestAspect / 2), accuracy: 0.002, "\(p.w) x \(p.h)")
@@ -66,9 +67,10 @@ final class FootballPadFramingTests: XCTestCase {
                                                     bottomInset: p.bottom + up)
             for bx in stride(from: -reach.x, through: reach.x, by: 10) {
                 for by in stride(from: -reach.y, through: reach.y, by: 10) {
-                    let cx = FootballFraming.cameraX(ballX: bx), fz = FootballFraming.focusZ(ballY: by)
+                  for me in [nil, Vec2(-300, -150), Vec2(0, 0), Vec2(300, 200)] as [Vec2?] {
+                    let f = FootballFraming.focus(me: me, ball: Vec2(bx, by))
                     for h in [Football.ballRadius, 47] {
-                        guard let q = FootballFraming.project(x: bx, height: h, y: by, cameraX: cx, focusZ: fz, fov: fov,
+                        guard let q = FootballFraming.project(x: bx, height: h, y: by, cameraX: f.x, focusZ: f.z, fov: fov,
                                                               width: p.w, screenHeight: p.h) else {
                             return XCTFail("behind the camera")
                         }
@@ -77,6 +79,7 @@ final class FootballPadFramingTests: XCTestCase {
                                            "\(p.w): ball at (\(bx), \(by)) lands at (\(q.x), \(q.y))")
                         }
                     }
+                  }
                 }
             }
         }

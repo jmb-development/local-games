@@ -576,7 +576,7 @@ final class BaseballFigureTests: XCTestCase {
     /// through the whole wind-up to the release, for every pitch, rocking back and forward as it goes; then the arm
     /// comes on through ahead of the chest and down across the body.
     func testThePitchersHandHasTheBallThroughTheWindup() {
-        let moundTop = F.boardTop + 0.9 * 1.2   // `SpoonBallScene.moundTop`
+        let moundTop = F.moundTop   // `SpoonBallMound`
         let feet = F.world(B.fielderHomes[0], height: moundTop) + [Fig.pitcherStep, 0, 0]
         var worst: Float = 0
         for kind in B.PitchKind.allCases {

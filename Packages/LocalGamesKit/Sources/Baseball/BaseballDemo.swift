@@ -2,9 +2,10 @@ import Foundation
 import GameCore
 import RealtimeKit
 
-/// Scripted hands for the batter: the first-pitch teaching ghost (a fingertip that slides over the aim pad, then
-/// a hold on the Swing disc), and a four-step loop for screenshot sessions (`-LGDebugSpoonBallDemo`, DEBUG builds
-/// only) that aims, holds and lets go through the same client calls the pad and the disc make. Pure and
+/// Scripted hands for the batter: the first-pitch teaching ghost (a fingertip that pushes the resting aim stick
+/// as it slides the ring, `SpoonBallAimStick.ghostPush`, then a hold on the Swing disc), and a four-step loop for
+/// screenshot sessions (`-LGDebugSpoonBallDemo`, DEBUG builds only) that aims, holds and lets go through the same
+/// client calls the stick and the disc make. Pure and
 /// platform-free, so it is unit-tested.
 public enum SpoonBallAimDemo {
     // MARK: The teaching ghost

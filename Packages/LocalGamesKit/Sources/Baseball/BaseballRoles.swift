@@ -25,7 +25,7 @@ extension Baseball {
     /// fielder (`PublicView.fielder` stays nil, so the wire is as before) and its phones show no job, so the game
     /// plays and looks exactly as before. Xcode (DEBUG) and Labs (`KTG_LABS`) builds
     /// always have it.
-    public static let defenseRolesInAppStoreBuilds = false
+    public static let defenseRolesInAppStoreBuilds = true
 
     /// Whether a build splits defense roles: every test build, and App Store builds once
     /// `defenseRolesInAppStoreBuilds` is on.

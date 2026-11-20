@@ -26,9 +26,11 @@ public struct FigureAnimator: Sendable {
         public var diving = false
         public var aiming = false
         public var stunned = false
+        /// In a slide tackle, or still on the floor after one.
+        public var sliding = false
 
         public init(position: Vec2, velocity: Vec2, facing: Double, sprinting: Bool = false, lunging: Bool = false,
-                    diving: Bool = false, aiming: Bool = false, stunned: Bool = false) {
+                    diving: Bool = false, aiming: Bool = false, stunned: Bool = false, sliding: Bool = false) {
             self.position = position
             self.velocity = velocity
             self.facing = facing
@@ -37,12 +39,13 @@ public struct FigureAnimator: Sendable {
             self.diving = diving
             self.aiming = aiming
             self.stunned = stunned
+            self.sliding = sliding
         }
 
         public init(_ view: Football.FigureView) {
             self.init(position: view.position, velocity: view.velocity, facing: view.facing,
                       sprinting: view.isSprinting, lunging: view.isLunging, diving: view.isDiving,
-                      aiming: view.isAiming, stunned: view.isStunned)
+                      aiming: view.isAiming, stunned: view.isStunned, sliding: view.isSliding)
         }
     }
 
@@ -81,6 +84,9 @@ public struct FigureAnimator: Sendable {
     public static let sprintLean: Double = 0.06
     public static let lungeLean: Double = 0.5
     public static let diveLean: Double = 1.2
+    /// A slide tackle: the piece tips back onto its heel, feet first along the board, and stays down until it
+    /// gets up.
+    public static let slideLean: Double = -1.05
     public static let aimLean: Double = -0.13
     /// Running pace for the stride (scene units per second; sprinting reaches about 1.3 of it).
     public static let pace: Double = 230
@@ -172,6 +178,9 @@ public struct FigureAnimator: Sendable {
         let stiff: Bool
         if input.diving {
             pitchTarget = Self.diveLean
+            stiff = true
+        } else if input.sliding {
+            pitchTarget = Self.slideLean
             stiff = true
         } else if input.lunging {
             pitchTarget = Self.lungeLean

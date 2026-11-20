@@ -70,7 +70,7 @@ public struct FootballBot: GameBot {
             let mate = Football.teammate(of: f)
             if view.ball.owner == f {
                 if intent.pass {
-                    extra.append(.pass)
+                    extra.append(intent.lob ? .lob : .pass)
                 } else if let shot = intent.shot {
                     extra.append(.shootStart)
                     charging = (now, Double(shot.hold) * Football.dt, shot.u, shot.v)
@@ -78,7 +78,7 @@ public struct FootballBot: GameBot {
                 }
             } else {
                 if intent.tackle, !mine.isBusy, now - lastTackle > 0.6 {
-                    extra.append(.tackle)
+                    extra.append(intent.slide ? .slide : .tackle)
                     lastTackle = now
                 } else if intent.wantsSwitch, view.figures[mate].controller == nil, !view.figures[mate].isBusy,
                           now - lastSwitch > 1.2 {

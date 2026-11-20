@@ -1492,9 +1492,9 @@ final class BaseballChaseTests: XCTestCase {
                                              stealing: B.baseRunning && B.baseStealing))
     }
 
-    func testTheGateIsOffInAppStoreBuilds() throws {
-        XCTAssertFalse(B.chaseInAppStoreBuilds, "the owner decides after the playtest")
-        XCTAssertFalse(B.chaseFieldingOn(testBuild: false), "an App Store build plays as before")
+    func testTheGateIsOnInEveryBuild() throws {
+        XCTAssertTrue(B.chaseInAppStoreBuilds, "the owner put it in 1.0 (Nov 20)")
+        XCTAssertTrue(B.chaseFieldingOn(testBuild: false), "App Store builds steer too")
         XCTAssertTrue(B.chaseFieldingOn(testBuild: true), "Xcode and Labs builds steer")
         // This test build steers.
         XCTAssertTrue(B.chaseFielding)

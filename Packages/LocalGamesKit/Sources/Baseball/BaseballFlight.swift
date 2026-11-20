@@ -42,7 +42,7 @@ extension Baseball {
     /// decides every ball in play from the rules table (`fieldBall`, `fieldingChance`) and every phone draws it
     /// as before. Xcode (DEBUG) and Labs (`KTG_LABS`) builds always have it. Turning it on for everyone is this
     /// one line.
-    public static let realFlightInAppStoreBuilds = false
+    public static let realFlightInAppStoreBuilds = true
 
     /// Whether a build plays real flight: every test build, and App Store builds once `realFlightInAppStoreBuilds`
     /// is on.
