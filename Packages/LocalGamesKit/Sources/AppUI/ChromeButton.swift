@@ -64,15 +64,41 @@ struct ChromeMenuCircle<Items: View>: View {
     }
 }
 
-/// A Leave (xmark) chrome circle for a toolbar's cancellation slot. The caller keeps its own confirm step.
-struct ChromeLeaveToolbarItem: ToolbarContent {
-    let action: () -> Void
+/// A Leave (xmark) chrome circle that asks before leaving. The confirmation is attached to the button itself, so
+/// on iOS 26 it opens as a popover pointing at the X rather than floating in the middle of the screen (where it
+/// pointed at whatever the game was showing).
+///
+///     ChromeLeaveButton(title: "Leave the game?", isPresented: $confirmingLeave) {
+///         Button("Leave", role: .destructive, action: leave)
+///         Button("Stay", role: .cancel) {}
+///     } message: {
+///         Text("The others can keep playing without you.")
+///     }
+struct ChromeLeaveButton<Actions: View, Message: View>: View {
+    let title: String
+    @Binding var isPresented: Bool
+    @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let message: () -> Message
+
+    var body: some View {
+        Button { isPresented = true } label: { ChromeCircleLabel(systemImage: "xmark") }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Leave")
+            .confirmationDialog(title, isPresented: $isPresented, titleVisibility: .visible,
+                                actions: actions, message: message)
+    }
+}
+
+/// `ChromeLeaveButton` in a toolbar's cancellation slot, its confirmation anchored to the X.
+struct ChromeLeaveToolbarItem<Actions: View, Message: View>: ToolbarContent {
+    let title: String
+    @Binding var isPresented: Bool
+    @ViewBuilder let actions: () -> Actions
+    @ViewBuilder let message: () -> Message
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button(action: action) { ChromeCircleLabel(systemImage: "xmark") }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Leave")
+            ChromeLeaveButton(title: title, isPresented: $isPresented, actions: actions, message: message)
         }
         .sharedBackgroundVisibility(.hidden)
     }

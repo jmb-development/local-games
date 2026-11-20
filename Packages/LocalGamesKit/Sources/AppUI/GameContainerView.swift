@@ -59,9 +59,14 @@ struct GameContainerView: View {
             // (`GameChrome.landscapeCorner`) and the away pill floats top-centre, so the game gets the full screen.
             .overlay(alignment: .topLeading) {
                 if isLandscape {
-                    LandscapeControls(onLeave: { confirmingLeave = true },
-                                      onRules: { showingRules = true },
-                                      onEndRound: host != nil && !isSolo ? { confirmingEndRound = true } : nil)
+                    LandscapeControls(onRules: { showingRules = true },
+                                      onEndRound: host != nil && !isSolo ? { confirmingEndRound = true } : nil) {
+                        ChromeLeaveButton(title: leaveTitle, isPresented: leaveBinding(landscape: true)) {
+                            leaveActions
+                        } message: {
+                            Text(leaveMessage)
+                        }
+                    }
                         .padding(.leading, GameChrome.cornerInset)
                         .padding(.top, GameChrome.cornerInset)
                         .transition(.opacity)
@@ -111,7 +116,11 @@ struct GameContainerView: View {
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: showingRotateHint)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ChromeLeaveToolbarItem { confirmingLeave = true }
+                ChromeLeaveToolbarItem(title: leaveTitle, isPresented: leaveBinding(landscape: false)) {
+                    leaveActions
+                } message: {
+                    Text(leaveMessage)
+                }
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 6) {
                         Image(systemName: game.info.symbol)
@@ -145,12 +154,6 @@ struct GameContainerView: View {
                 }
             }
             .sheet(isPresented: $showingRules) { RulesSheet(info: game.info) }
-            .confirmationDialog(leaveTitle, isPresented: $confirmingLeave, titleVisibility: .visible) {
-                Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { model.leaveSession() }
-                Button("Keep playing", role: .cancel) {}
-            } message: {
-                Text(leaveMessage)
-            }
             .confirmationDialog("End this round?", isPresented: $confirmingEndRound, titleVisibility: .visible) {
                 Button("End round", role: .destructive) { host?.returnToLobby() }
                 Button("Keep playing", role: .cancel) {}
@@ -163,6 +166,17 @@ struct GameContainerView: View {
             } message: {
                 Text(endForAwayMessage)
             }
+    }
+
+    /// The Leave confirmation hangs off whichever X is on screen (the toolbar's in portrait, the corner's in
+    /// landscape), so only that one presents it and its popover points at the X.
+    private func leaveBinding(landscape: Bool) -> Binding<Bool> {
+        Binding(get: { confirmingLeave && isLandscape == landscape }, set: { confirmingLeave = $0 })
+    }
+
+    @ViewBuilder private var leaveActions: some View {
+        Button(host != nil && !isSolo ? "End for everyone" : "Leave", role: .destructive) { model.leaveSession() }
+        Button("Keep playing", role: .cancel) {}
     }
 
     private var leaveTitle: String {
@@ -227,17 +241,17 @@ struct GameContainerView: View {
 /// The game container's controls in landscape: Leave, and a menu with How to play and (host) End this round, as two
 /// quiet 32 pt chrome circles (`ChromeCircleLabel`), each in a 44 pt hit target. Fits inside
 /// `GameChrome.landscapeCorner`; the same circles as the portrait toolbar.
-private struct LandscapeControls: View {
-    let onLeave: () -> Void
+private struct LandscapeControls<Leave: View>: View {
     let onRules: () -> Void
     let onEndRound: (() -> Void)?
+    /// The Leave circle, with its confirmation attached (`ChromeLeaveButton`).
+    @ViewBuilder let leave: () -> Leave
 
     var body: some View {
         // Small merge distance: the circles sit 12 pt apart and should stay two separate circles, not blend.
         GlassEffectContainer(spacing: AppTheme.Spacing.xxs) {
             HStack(spacing: 0) {
-                Button(action: onLeave) { ChromeCircleLabel(systemImage: "xmark") }
-                    .accessibilityLabel("Leave")
+                leave()
                 // Same 32 pt circle as Leave: the glass sits behind the menu (see `ChromeMenuCircle`).
                 ChromeMenuCircle(systemImage: "ellipsis") {
                     Button("How to play", systemImage: "questionmark.circle", action: onRules)
