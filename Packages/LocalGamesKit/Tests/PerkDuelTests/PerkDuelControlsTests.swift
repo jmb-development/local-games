@@ -17,8 +17,10 @@ final class PerkDuelControlsTests: XCTestCase {
         XCTAssertEqual(DuelStick.response(1), 1, accuracy: 1e-12)
         XCTAssertEqual(DuelStick.response(3), 1, accuracy: 1e-12, "longer pushes are clamped")
         XCTAssertEqual(DuelStick.response(.nan), 0)
-        // Half-way along the live range: 30% linear, 70% quadratic.
-        XCTAssertEqual(DuelStick.response(0.55), 0.3 * 0.5 + 0.7 * 0.25, accuracy: 1e-12)
+        XCTAssertEqual(DuelStick.response(0.85), 1, accuracy: 1e-12, "full strength before the rim")
+        // Half-way along the live range (0.1...0.85): 60% linear, 40% quadratic.
+        XCTAssertEqual(DuelStick.response(0.475), 0.6 * 0.5 + 0.4 * 0.25, accuracy: 1e-12)
+        XCTAssertGreaterThan(DuelStick.response(0.5), 0.4, "a half push already runs at a useful pace")
         var last = 0.0
         for k in 0...100 {
             let r = DuelStick.response(Double(k) / 100)
@@ -43,20 +45,20 @@ final class PerkDuelControlsTests: XCTestCase {
             held = s.held
             if s.pressed { presses += 1 }
         }
-        feed(-0.5)
-        XCTAssertEqual(presses, 0, "-0.5 is not past -0.55")
+        feed(-0.45)
+        XCTAssertEqual(presses, 0, "-0.45 is not past -0.5")
         XCTAssertFalse(held)
-        feed(-0.56)
+        feed(-0.51)
         XCTAssertEqual(presses, 1)
         XCTAssertTrue(held)
-        feed(-0.9); feed(-0.4)
+        feed(-0.9); feed(-0.35)
         XCTAssertEqual(presses, 1, "holding up does not press again")
-        XCTAssertTrue(held, "still held beyond -0.35")
+        XCTAssertTrue(held, "still held beyond -0.3")
         feed(-0.6)
-        XCTAssertEqual(presses, 1, "not re-armed until it comes back above -0.35")
-        feed(-0.34)
-        XCTAssertFalse(held, "released above -0.35")
-        feed(-0.56)
+        XCTAssertEqual(presses, 1, "not re-armed until it comes back above -0.3")
+        feed(-0.29)
+        XCTAssertFalse(held, "released above -0.3")
+        feed(-0.51)
         XCTAssertEqual(presses, 2, "re-armed")
         XCTAssertFalse(DuelStick.jumpState(wasHeld: false, vertical: .nan).pressed)
     }
@@ -76,6 +78,65 @@ final class PerkDuelControlsTests: XCTestCase {
             XCTAssertFalse(DuelStick.move(origin: o, touch: at(0, v * 56)).y > PerkDuel.Tuning.stickDown && v <= DuelStick.downOn)
         }
         XCTAssertEqual(DuelStick.move(origin: Vec2(.nan, 0), touch: o), .zero)
+    }
+
+    func testDoubleTapOnTheMoveSideRolls() {
+        var taps = DuelMoveTaps()
+        XCTAssertFalse(taps.touchDown(at: 10), "a first touch never rolls")
+        taps.lift(at: 10.1, downAt: 10, moved: 4, rolled: false)
+        XCTAssertTrue(taps.touchDown(at: 10.3), "tap, then down again within 0.3 s")
+        taps.lift(at: 10.35, downAt: 10.3, moved: 2, rolled: true)
+        XCTAssertFalse(taps.touchDown(at: 10.4), "the rolling touch starts no new double tap")
+
+        // Too slow, too far, held too long: no roll.
+        taps.lift(at: 20.1, downAt: 20, moved: 4, rolled: false)
+        XCTAssertFalse(taps.touchDown(at: 20.45))
+        taps.lift(at: 30.1, downAt: 30, moved: 20, rolled: false)
+        XCTAssertFalse(taps.touchDown(at: 30.2), "a push that ran is not a tap")
+        taps.lift(at: 40.5, downAt: 40, moved: 2, rolled: false)
+        XCTAssertFalse(taps.touchDown(at: 40.6), "a long press is not a tap")
+        taps.lift(at: .nan, downAt: 50, moved: 2, rolled: false)
+        XCTAssertFalse(taps.touchDown(at: 50.1))
+    }
+
+    func testRestingAimTurnsWithTheFigure() {
+        let up = Vec2(angle: -0.4)          // up and to the right
+        XCTAssertEqual(PerkDuel.restingAim(up, facing: 1), up)
+        let turned = PerkDuel.restingAim(up, facing: -1)
+        XCTAssertEqual(turned.x, -up.x, accuracy: 1e-12)
+        XCTAssertEqual(turned.y, up.y, accuracy: 1e-12, "the lift of the spoon is kept")
+        XCTAssertEqual(PerkDuel.restingAim(Vec2(0, -1), facing: -1), Vec2(0, -1), "straight up stays")
+        XCTAssertEqual(PerkDuel.restingAim(Vec2(-1, 0), facing: -1), Vec2(-1, 0))
+    }
+
+    func testTheSpoonTurnsWithTheRunUnlessAiming() {
+        var s = combatState(players: 2)
+        // Aim up-right, then let go and run left: the spoon swings round to the left, keeping its lift.
+        control(&s, 0, DuelInput(aim: Vec2(angle: -0.5), fire: false))
+        simulate(&s, steps: 2)
+        XCTAssertGreaterThan(s.fighters[0].aim.x, 0)
+        control(&s, 0, DuelInput(mx: -1))
+        simulate(&s, steps: 6) { st, _ in st.fighters[0].input = DuelInput(mx: -1) }
+        XCTAssertEqual(s.fighters[0].body.facing, -1)
+        XCTAssertLessThan(s.fighters[0].aim.x, 0, "the spoon points the way the figure runs")
+        XCTAssertEqual(s.fighters[0].aim.y, Vec2(angle: -0.5).y, accuracy: 1e-9)
+        // While the aim thumb is down the spoon stays on the aim, whichever way the figure runs.
+        simulate(&s, steps: 6) { st, _ in st.fighters[0].input = DuelInput(mx: -1, aim: Vec2(1, 0), fire: true) }
+        XCTAssertGreaterThan(s.fighters[0].aim.x, 0)
+    }
+
+    func testCameraLooksAheadOfARunner() {
+        let p = Vec2(100, 50)
+        XCTAssertNil(DuelCamera.leadPoint(position: p, velocity: Vec2(20, 0), bounds: nil), "walking pace: no lead")
+        XCTAssertEqual(DuelCamera.leadPoint(position: p, velocity: Vec2(150, -300), bounds: nil)?.x ?? 0, 152.5,
+                       accuracy: 1e-9)
+        XCTAssertEqual(DuelCamera.leadPoint(position: p, velocity: Vec2(150, 0), bounds: nil)?.y, 50, "sideways only")
+        XCTAssertEqual(DuelCamera.leadPoint(position: p, velocity: Vec2(-900, 0), bounds: nil)?.x ?? 0, 10,
+                       accuracy: 1e-9, "at most 90 u ahead")
+        let box = AABB(min: Vec2(60, 0), max: Vec2(400, 300))
+        XCTAssertEqual(DuelCamera.leadPoint(position: p, velocity: Vec2(-900, 0), bounds: box)?.x ?? 0, 60,
+                       accuracy: 1e-9, "never past the play area")
+        XCTAssertNil(DuelCamera.leadPoint(position: Vec2(.nan, 0), velocity: Vec2(200, 0), bounds: nil))
     }
 
     func testFollowedOriginTrailsPastTravel() {

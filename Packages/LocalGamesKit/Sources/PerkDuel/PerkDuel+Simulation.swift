@@ -399,6 +399,9 @@ extension PerkDuel {
         if a.lengthSquared > 1e-6 {
             f.aim = a.normalized
             f.power = min(max(a.length, Tuning.minPower), 1)
+        } else if !input.fire {
+            // Hands off the aim: the spoon turns with the figure, so it faces the way it runs.
+            f.aim = restingAim(f.aim, facing: f.body.facing)
         }
         // The first pea of a hold leaves a moment after touch-down, so a drag has time to form.
         if input.fire && !f.wasFiring { f.cooldown = max(f.cooldown, Tuning.firstFlickDelay) }
