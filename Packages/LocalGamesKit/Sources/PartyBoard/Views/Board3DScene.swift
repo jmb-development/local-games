@@ -494,8 +494,14 @@ final class Board3DScene {
         }
     }
 
-    /// A new board view appeared: `root` moves onto its `anchor` (already in that view's content) and `id` owns
-    /// the board from now on.
+    /// A board view appeared: it owns the board from now on, even before its RealityView has been made, so a late
+    /// `onDisappear` from the previous view can't detach it.
+    func claim(_ id: UUID) {
+        owner = id
+    }
+
+    /// A new board view's RealityView was made: `root` moves onto its `anchor` (already in that view's content) and
+    /// `id` owns the board from now on.
     func mount(on anchor: Entity, owner id: UUID) {
         owner = id
         self.anchor = anchor
@@ -529,6 +535,9 @@ final class Board3DScene {
 
     func update(delta: Double) {
         guard isSetUp else { return }
+        #if DEBUG
+        if let anchor, root.parent !== anchor { print("Board3DScene: the board was off its anchor; putting it back") }
+        #endif
         remount()
         let dt = min(max(delta, 0), 0.1)
         time += dt
@@ -1299,7 +1308,10 @@ struct Board3DView: View {
         .onChange(of: input, initial: true) { _, new in scene.apply(new) }
         .onChange(of: viewport, initial: true) { _, new in scene.setViewport(new) }
         .onChange(of: reduceMotion, initial: true) { _, new in scene.reduceMotion = new }
-        .onAppear { scene.onTapSpace = onTapSpace }
+        .onAppear {
+            scene.claim(owner)
+            scene.onTapSpace = onTapSpace
+        }
         .onDisappear { scene.detach(owner: owner) }
         .background(KitchenPalette.wall.color)
         .accessibilityElement()
