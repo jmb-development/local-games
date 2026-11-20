@@ -1488,7 +1488,8 @@ final class BaseballChaseTests: XCTestCase {
             XCTAssertTrue(text.contains("second at the top, first on the right, third on the left, home at the bottom"))
             XCTAssertFalse(text.contains("light up: tap one"))
         }
-        XCTAssertEqual(B.info.rules, B.rules(chase: B.chaseFielding, running: B.baseRunning))
+        XCTAssertEqual(B.info.rules, B.rules(chase: B.chaseFielding, running: B.baseRunning,
+                                             stealing: B.baseRunning && B.baseStealing))
     }
 
     func testTheGateIsOffInAppStoreBuilds() throws {

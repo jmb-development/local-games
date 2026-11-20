@@ -472,7 +472,8 @@ final class BaseballRolesTests: XCTestCase {
         XCTAssertTrue(old.contains("One player on the fielding side runs the fielder for the whole half. Hold to run"))
         XCTAssertEqual(B.rules(chase: false, roles: true), B.rules(chase: false, roles: false),
                        "without run-to-the-ball nobody runs the fielders, so nothing to say")
-        XCTAssertEqual(B.info.rules, B.rules(chase: B.chaseFielding, roles: B.defenseRoles, running: B.baseRunning))
+        XCTAssertEqual(B.info.rules, B.rules(chase: B.chaseFielding, roles: B.defenseRoles, running: B.baseRunning,
+                                             stealing: B.baseRunning && B.baseStealing))
     }
 
     func testTheGateIsOffInAppStoreBuilds() {
