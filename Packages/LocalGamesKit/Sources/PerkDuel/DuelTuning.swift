@@ -122,8 +122,8 @@ extension PerkDuel {
         /// A fall within this many steps of being hit is credited to the hitter (3 s).
         public static let fallCreditSteps = 90
         public static let kettleStart: Double = 25
-        /// Knockback grows by this share per second after the kettle boils.
-        public static let kettleRamp: Double = 0.08
+        /// Knockback grows by this share per second after the kettle boils (0.04: half again by the round cap).
+        public static let kettleRamp: Double = 0.04
         public static let roundCap: Double = 45
 
         public static let countdownSteps = 60
@@ -150,7 +150,8 @@ extension PerkDuel {
         public static let shotGravity: Double = 700
         public static let shotRadius: Double = 5
         public static let damage: Double = 18
-        public static let fireInterval: Double = 0.35
+        /// Seconds between peas: 0.65 is about one and a half a second.
+        public static let fireInterval: Double = 0.65
         public static let magazine = 5
         public static let reloadTime: Double = 1.3
         /// Not firing for this long with a part-full bowl starts a reload by itself.
@@ -168,15 +169,16 @@ extension PerkDuel {
         public static let maxContacts = 8
         /// Longest distance a pea moves between collision tests.
         public static let shotSubStep: Double = 6
-        public static let knockback: Double = 250
+        /// Shove of one pea before health and the kettle scale it.
+        public static let knockback: Double = 200
         /// The muzzle is `pos + muzzleOffset + aimDirection * muzzleReach`.
         public static let muzzleOffset = Vec2(0, -4)
         public static let muzzleReach: Double = 16
 
         // MARK: Hits (spec 4.3)
 
-        /// Extra knockback at zero health (1 = up to twice as far).
-        public static let lowHealthKnock: Double = 1.0
+        /// Extra knockback at zero health (0.5 = up to half again as far).
+        public static let lowHealthKnock: Double = 0.5
         public static let maxKnock: Double = 750
         /// Upward part added to every knockback direction before it is normalised.
         public static let knockLift: Double = 0.45

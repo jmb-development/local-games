@@ -147,7 +147,7 @@ final class PerkDuelLookTests: XCTestCase {
         XCTAssertTrue(tag.flipped)
         XCTAssertEqual(tag.y, 117.5)
         XCTAssertGreaterThanOrEqual(tag.y, DuelLabelLayout.topBand)
-        // My ammo pips (5 pt) at the same spot flip too; the band is measured from the safe top.
+        // A small label (5 pt) at the same spot flips too; the band is measured from the safe top.
         XCTAssertTrue(DuelLabelLayout.top(height: 5, above: headTop, below: 117.5, screen: small, safe: ScreenInsets()).flipped)
         let inset = ScreenInsets(top: 24, leading: 0, bottom: 0, trailing: 0)
         XCTAssertTrue(DuelLabelLayout.top(height: 15, above: 80, below: 140, screen: small, safe: inset).flipped)

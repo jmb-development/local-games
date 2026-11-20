@@ -23,6 +23,9 @@ public enum DuelStick {
     public static let downOn = 0.6
     /// Points the aim thumb must move before the drag aims; released sooner than `tapTime` without that is a tap.
     public static let aimThreshold = 14.0, tapTime = 0.18
+    /// A thumb that landed on Jump or Roll aims only once it has slid this far from where it landed (about the
+    /// button's rim), so a thumb rolling a little while it holds Jump never starts flicking.
+    public static let buttonArm = 28.0
 
     /// Strength (0...1) for a raw deflection `length` (0...1 of travel, longer is clamped).
     public static func response(_ length: Double) -> Double {
@@ -102,11 +105,16 @@ public struct DuelAimTouch: Equatable, Sendable {
     public var aimed: Vec2?
     /// True once this touch has passed the aim threshold.
     public var dragged = false
+    /// Where the thumb landed, and how far from there it must slide before it aims (0: the aim threshold alone).
+    public var start: Vec2
+    public var arming: Double
 
-    public init(downAt: Double, at point: Vec2) {
+    public init(downAt: Double, at point: Vec2, arming: Double = 0) {
         self.downAt = downAt
         origin = point
         location = point
+        start = point
+        self.arming = arming
     }
 
     /// The thumb moved to `point`.
@@ -114,6 +122,7 @@ public struct DuelAimTouch: Equatable, Sendable {
         guard point.isFinite else { return }
         origin = DuelStick.followedOrigin(origin: origin, touch: point)
         location = point
+        if !dragged && point.distance(to: start) < arming { return }
         if let a = DuelStick.aim(origin: origin, touch: point) {
             aimed = a
             dragged = true
@@ -270,23 +279,24 @@ extension PerkDuel {
 ///
 /// On 667 x 375 with no insets: move zone x 0 to 300, aim zone x 300 to 667, both from y 52; move hint centred
 /// (84, 315), box 58...110 x 289...341; aim hint centred (619, 323), box 593...645 x 297...349, in the corner;
-/// Jump x 479 to 547, y 289 to 357, level with it on its inner side; Roll x 508 to 570, y 225 to 287, above Jump
+/// Jump x 479 to 547, y 289 to 357, level with it on its inner side; Roll x 517 to 573, y 226 to 282, above Jump
 /// and in toward the corner; score x 213.5 to 453.5, y 6 to 42; notice x 173.5 to 493.5, y 48 to 72; toggles x 571
 /// to 659, y 4 to 48; chrome x 0 to 92, y 0 to 48. Jump's right edge is 46 pt left of the aim hint, and a full
 /// 140 pt ring opened on the aim hint (radius 70) stops 2 pt short of Jump (centres 106 pt apart, 70 + 34 = 104)
-/// and 3.4 pt short of Roll (centres 104.4 pt apart, 70 + 31 = 101).
+/// and 3.2 pt short of Roll (centres 101.2 pt apart, 70 + 28 = 98). Jump and Roll are 14 pt apart edge to edge,
+/// so a thumb aimed at one never lands on the other (both act the moment it lands).
 ///
 /// On 852 x 393 with 59 pt side insets and a 21 pt home indicator inset: the safe rect is x 59 to 793, y 0 to 372.
-/// Move hint (143, 312), aim hint (745, 320), Jump x 605 to 673, y 286 to 354, Roll x 634 to 696, y 222 to 284,
+/// Move hint (143, 312), aim hint (745, 320), Jump x 605 to 673, y 286 to 354, Roll x 643 to 699, y 223 to 279,
 /// score x 306 to 546, notice x 266 to 586.
 public struct DuelControlsLayout: Hashable, Sendable {
     /// Height of the top band (below the safe top) that no thumb zone reaches.
     public static let topBand = 52.0
     /// Share of the safe width the move zone takes.
     public static let moveShare = 0.45
-    /// Jump is the biggest button (the one pressed most), Roll a little smaller. Both are drag-through: a thumb
+    /// Jump is the biggest button (the one pressed most), Roll smaller. Both are drag-through: a thumb
     /// that lands on one presses it and then aims as it slides, as in most phone shooters.
-    public static let rollSize = 62.0, jumpSize = 68.0
+    public static let rollSize = 56.0, jumpSize = 68.0
     /// The resting hint of each floating stick.
     public static let hintSize = 52.0
     public static let scoreSize = Vec2(240, 36)
@@ -330,12 +340,12 @@ public struct DuelControlsLayout: Hashable, Sendable {
         // The aim stick rests in the bottom-trailing corner, where the right thumb sits and a shoot control is
         // expected. Jump and Roll arc round it toward the middle: Jump, the big one, level with it on its inner
         // side, Roll above Jump and in toward the corner. Both lie just outside the full ring a thumb opens on
-        // the hint, clear of each other, and inside the camera's trailing thumb corner (Roll's top is 150 pt above
+        // the hint, clear of each other, and inside the camera's trailing thumb corner (Roll's top is 149 pt above
         // the safe bottom, Jump's inner edge 188 pt in from the safe trailing edge).
         aimRest = Vec2(thumbRight - 48, thumbBottom - 52)
         func disc(_ c: Vec2, _ d: Double) -> AABB { AABB(min: c - Vec2(d / 2, d / 2), max: c + Vec2(d / 2, d / 2)) }
         jump = disc(Vec2(thumbRight - 154, thumbBottom - 52), Self.jumpSize)
-        roll = disc(Vec2(thumbRight - 128, thumbBottom - 119), Self.rollSize)
+        roll = disc(Vec2(thumbRight - 122, thumbBottom - 121), Self.rollSize)
         let mid = (left + right) / 2
         score = AABB(min: Vec2(mid - Self.scoreSize.x / 2, top + 6), max: Vec2(mid + Self.scoreSize.x / 2, top + 6 + Self.scoreSize.y))
         notice = AABB(min: Vec2(mid - Self.noticeSize.x / 2, score.max.y + 6),
@@ -379,9 +389,84 @@ public struct DuelControlsLayout: Hashable, Sendable {
         }
     }
 
-    /// Every resting thumb control: both hints, Roll and Jump. All lie inside `DuelCamera.keepOuts`.
+    /// Every resting thumb control: both hints, Roll and Jump, and the peas gauge over the aim hint. All lie inside
+    /// `DuelCamera.keepOuts`.
     public var restingControls: [AABB] {
-        [moveHint, aimHint, roll, jump]
+        [moveHint, aimHint, roll, jump, ammoBox]
+    }
+
+    /// Where each of `count` pea pips sits (`DuelAmmoGauge`): an arc round the aim hint's upper-left side (toward
+    /// Roll, away from the screen edge), `DuelAmmoGauge.radius` from its centre, `DuelAmmoGauge.spacing` degrees
+    /// apart and centred on `DuelAmmoGauge.facing`, first pip lowest on the left. On 667 x 375 five pips run from
+    /// (581, 311) round to (625, 283); a full eight stop 19 pt short of the screen edge.
+    public func ammoPips(_ count: Int) -> [Vec2] {
+        let n = min(max(count, 0), DuelAmmoGauge.maxPips)
+        guard n > 0 else { return [] }
+        let step = DuelAmmoGauge.spacing * .pi / 180
+        let first = DuelAmmoGauge.facing * .pi / 180 - step * Double(n - 1) / 2
+        return (0..<n).map { k in
+            let a = first + step * Double(k)
+            return aimRest + Vec2(cos(a), sin(a)) * DuelAmmoGauge.radius
+        }
+    }
+
+    /// The box any gauge takes (one to `DuelAmmoGauge.maxPips` pips), pips' edges included.
+    public var ammoBox: AABB {
+        let pips = (1...DuelAmmoGauge.maxPips).flatMap(ammoPips), r = DuelAmmoGauge.pip / 2
+        let lo = pips.reduce(Vec2(.infinity, .infinity)) { Vec2(min($0.x, $1.x), min($0.y, $1.y)) }
+        let hi = pips.reduce(Vec2(-.infinity, -.infinity)) { Vec2(max($0.x, $1.x), max($0.y, $1.y)) }
+        return AABB(min: lo - Vec2(r, r), max: hi + Vec2(r, r))
+    }
+}
+
+/// My peas, shown by the right thumb (spec 3.4): a short arc of round pips round the resting aim hint, so they read
+/// as a count and never as the health bar (a long bar in my colour under the feet). Pips are butter yellow; spent
+/// ones go hollow, and while reloading they refill left to right from what is left. Above `maxPips` the arc shows `maxPips` pips as a
+/// share, with the number beside them. Only whole pips change, so the HUD re-renders a few times a second at most.
+public struct DuelAmmoGauge: Hashable, Sendable {
+    /// Distance of each pip's centre from the aim hint's centre (the hint's own radius is 26).
+    public static let radius = 40.0
+    /// One pip's diameter, and the angle between neighbours (8 pips span 140 degrees).
+    public static let pip = 9.0, spacing = 20.0
+    /// The arc's middle, in degrees on screen (0 to the right, -90 straight up): up and a little toward the middle.
+    public static let facing = -122.0
+    public static let maxPips = 8
+
+    /// Pips drawn.
+    public var pips: Int
+    /// Pips shown full.
+    public var filled: Int
+    public var reloading: Bool
+    /// The bowl's size when it is bigger than `maxPips` (drawn as a number), else nil.
+    public var number: Int?
+
+    public init(ammo: Int, magazine: Int, reload: Double?) {
+        let size = max(magazine, 0)
+        pips = min(size, Self.maxPips)
+        reloading = reload != nil
+        // A reload tops up what is left (a part-full bowl reloads by itself after a pause, and its peas can still
+        // be flicked): the peas left, plus the share of the rest the reload has brought back.
+        let left = Double(min(max(ammo, 0), size))
+        let have = left + (reload.map { min(max($0, 0), 1) } ?? 0) * (Double(size) - left)
+        let shown = size > 0 ? Int((have * Double(pips) / Double(size) + 1e-9).rounded(.down)) : 0
+        filled = left > 0 ? max(1, shown) : shown
+        number = size > Self.maxPips ? Int(have.rounded(.down)) : nil
+    }
+
+    /// What VoiceOver says for it, with the aim pad.
+    public var spoken: String {
+        let count = number ?? filled
+        return reloading ? "\(count) peas, reloading" : (count == 1 ? "1 pea" : "\(count) peas")
+    }
+
+    /// A gauge with these whole pips (tests and previews).
+    static func make(pips: Int, filled: Int, reloading: Bool, number: Int? = nil) -> DuelAmmoGauge {
+        var g = DuelAmmoGauge(ammo: 0, magazine: 0, reload: nil)
+        g.pips = pips
+        g.filled = filled
+        g.reloading = reloading
+        g.number = number
+        return g
     }
 }
 

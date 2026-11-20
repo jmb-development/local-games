@@ -56,13 +56,6 @@ struct DuelArenaView: View {
                         .foregroundStyle(DuelInk.chalk)
                         .tag(DuelSymbol.mark(player.id))
                 }
-                ForEach(DuelRenderer.countRange, id: \.self) { n in
-                    Text(verbatim: "\(n)")
-                        .font(.system(size: 11, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(DuelInk.ink)
-                        .tag(DuelSymbol.count(n))
-                }
             }
         }
         .onAppear { renderer.prepare(view: client.latest, detail: detail) }
@@ -75,7 +68,6 @@ enum DuelSymbol: Hashable {
     case avatar(PlayerID)
     case name(PlayerID)
     case mark(PlayerID)
-    case count(Int)
 }
 
 /// A rival's name as a chalk pill (a canvas symbol, laid out once).
@@ -158,8 +150,6 @@ enum DuelInk {
 /// the main thread.
 final class DuelRenderer {
     static let avatarSymbolSize: CGFloat = 40
-    /// Ammo counts shown as numbers (above eight pips).
-    static let countRange = 9..<25
     static let seats = 16
 
     /// The timeline tick this frame is drawn for (see `DuelArenaView`).
