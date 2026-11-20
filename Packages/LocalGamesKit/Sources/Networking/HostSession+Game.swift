@@ -316,6 +316,27 @@ extension HostSession {
         apply(.action(data, from: pid), source: .peer(peer))
     }
 
+    /// What "Keep playing without them" would do to the running match; `nil` when nobody in it is away.
+    public var continueWithoutAwayOutcome: ContinueWithoutAwayOutcome? {
+        guard let m = match, !m.isFinished else { return nil }
+        let away = awayPlayers.intersection(m.active)
+        guard !away.isEmpty else { return nil }
+        let remaining = m.players.map(\.id).filter { m.active.contains($0) && !away.contains($0) }
+        return ContinueWithoutAwayOutcome(remaining: remaining, minPlayers: m.game.info.minPlayers)
+    }
+
+    /// After the host kept playing without the away players: a match left with fewer players than its game needs
+    /// ends now, the players still in it sharing the win (the game's own `.playerLeft` may already have ended it,
+    /// e.g. Chess hands the one left a forfeit win). Keeps what `continueWithoutAwayOutcome` promised.
+    func finishIfTooFewAfterContinuing() {
+        guard let m = match, !m.isFinished else { return }
+        let remaining = m.players.map(\.id).filter { m.active.contains($0) }
+        let outcome = ContinueWithoutAwayOutcome(remaining: remaining, minPlayers: m.game.info.minPlayers)
+        guard outcome.endsGame else { return }
+        let standings = m.players.map { PlayerStanding(playerID: $0.id, rank: m.active.contains($0.id) ? 1 : 2) }
+        finish(m, result: GameResult(standings: standings, headline: "Everyone else left"))
+    }
+
     func playerLeftMatch(_ pid: PlayerID) {
         guard let m = match, !m.isFinished, m.active.contains(pid) else { return }
         m.active.remove(pid)

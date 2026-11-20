@@ -343,12 +343,15 @@ public final class HostSession: PlaySession {
     public func dismissToast(_ id: Toast.ID) { feedback.dismiss(id) }
 
     /// "Keep playing without them": gives up every held seat now instead of waiting for `reconnectGrace`. The game
-    /// hears `.playerLeft` for each, as it would when the hold runs out, and a paused real-time game resumes.
+    /// hears `.playerLeft` for each, as it would when the hold runs out, and a paused real-time game resumes. When
+    /// that leaves fewer players than the game needs (`continueWithoutAwayOutcome.endsGame`, which the app shows as
+    /// "End the game" with a confirmation), the match ends with the players still in it winning.
     public func continueWithoutAwayPlayers() {
         guard !hasLeft else { return }
         pump.perform { [weak self] in
             guard let self, !self.hasLeft else { return }
             for pid in self.awayPlayers.sorted(by: { $0.rawValue < $1.rawValue }) { self.awayExpired(pid) }
+            self.finishIfTooFewAfterContinuing()
         }
     }
 

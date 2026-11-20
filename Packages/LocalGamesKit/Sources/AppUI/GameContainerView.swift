@@ -16,6 +16,8 @@ struct GameContainerView: View {
     @State private var showingRules = false
     @State private var confirmingLeave = false
     @State private var confirmingEndRound = false
+    /// The host chose "End the game" for a match too few players would be left in.
+    @State private var confirmingEndForAway = false
     /// What the game view declares with `.gameOrientation(_:)`; `nil` = portrait.
     @State private var declaredOrientation: GameOrientation?
     /// True when the screen is wider than tall (what iOS actually shows).
@@ -41,13 +43,13 @@ struct GameContainerView: View {
             // A real-time match waiting for someone: a card over the game (the chrome stays usable on top).
             .overlay {
                 if let names = pausedNames {
-                    PausedForAwayCard(names: names, onKeepPlaying: keepPlayingAction)
+                    PausedForAwayCard(names: names, keepPlaying: keepPlaying)
                         .transition(.opacity)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !isLandscape, let text = awayText {
-                    AwayPill(text: text, onKeepPlaying: keepPlayingAction)
+                    AwayPill(text: text, keepPlaying: keepPlaying)
                         .padding(.horizontal, AppTheme.Spacing.gutter)
                         .padding(.vertical, AppTheme.Spacing.xs)
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -67,7 +69,7 @@ struct GameContainerView: View {
             }
             .overlay(alignment: .top) {
                 if isLandscape, let text = awayText {
-                    AwayPill(text: text, onKeepPlaying: keepPlayingAction)
+                    AwayPill(text: text, keepPlaying: keepPlaying)
                         .padding(.top, AppTheme.Spacing.xs)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -153,6 +155,12 @@ struct GameContainerView: View {
             } message: {
                 Text("Everyone goes back to pick a game. Nobody wins this round.")
             }
+            .confirmationDialog(AwayCopy.endGameTitle, isPresented: $confirmingEndForAway, titleVisibility: .visible) {
+                Button("End the game", role: .destructive) { host?.continueWithoutAwayPlayers() }
+                Button("Keep waiting", role: .cancel) {}
+            } message: {
+                Text(endForAwayMessage)
+            }
     }
 
     private var leaveTitle: String {
@@ -170,26 +178,35 @@ struct GameContainerView: View {
     private var awayText: String? {
         let names = awayNames
         guard !names.isEmpty, !session.lobby.isMatchPaused else { return nil }
-        return "Waiting for \(Self.list(names)) to reconnect\u{2026}"
+        return "Waiting for \(AwayCopy.list(names)) to reconnect\u{2026}"
     }
 
     /// "Dad and Ava" while a real-time match is paused for them; `nil` otherwise.
     private var pausedNames: String? {
         let names = awayNames
         guard session.lobby.isMatchPaused, !names.isEmpty else { return nil }
-        return Self.list(names)
+        return AwayCopy.list(names)
     }
 
-    /// The host's "Keep playing without them"; `nil` on other phones.
-    private var keepPlayingAction: (() -> Void)? {
+    /// The host's "Keep playing without them", or "End the game" (with a confirmation) when too few players would
+    /// be left; `nil` on other phones.
+    private var keepPlaying: KeepPlayingButton? {
         guard let host else { return nil }
-        return { host.continueWithoutAwayPlayers() }
+        let endsGame = host.continueWithoutAwayOutcome?.endsGame == true
+        return KeepPlayingButton(title: AwayCopy.keepPlayingTitle(endsGame: endsGame), endsGame: endsGame) {
+            if host.continueWithoutAwayOutcome?.endsGame == true {
+                confirmingEndForAway = true
+            } else {
+                host.continueWithoutAwayPlayers()
+            }
+        }
     }
 
-    /// "Dad", "Dad and Ava", "Dad, Ava and Ben".
-    static func list(_ names: [String]) -> String {
-        guard names.count > 1 else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+    /// "Ben isn't back, and there aren't enough players to go on. You win."
+    private var endForAwayMessage: String {
+        let winners = host?.continueWithoutAwayOutcome?.winners ?? []
+        let names = winners.map { $0 == session.me.id ? "You" : (session.lobby.player($0)?.name ?? $0.rawValue) }
+        return AwayCopy.endGameMessage(away: awayNames, winners: names)
     }
 
     private var leaveMessage: String {
@@ -230,11 +247,21 @@ private struct LandscapeControls: View {
     }
 }
 
+/// The host's button on the away pill and the paused card.
+private struct KeepPlayingButton {
+    /// "Keep playing without them" or "End the game".
+    let title: String
+    /// True when pressing it ends the match (it asks first).
+    let endsGame: Bool
+    let action: () -> Void
+}
+
 /// A glass pill under the toolbar (top-centre in landscape) while a turn-based table waits for someone to come
-/// back. Play goes on meanwhile; the host also gets "Keep playing without them", for when it is that player's turn.
+/// back. Play goes on meanwhile; the host also gets "Keep playing without them" ("End the game" when too few would
+/// be left), for when it is that player's turn.
 private struct AwayPill: View {
     let text: String
-    let onKeepPlaying: (() -> Void)?
+    let keepPlaying: KeepPlayingButton?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -249,8 +276,8 @@ private struct AwayPill: View {
                     .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
             }
             .accessibilityElement(children: .combine)
-            if let onKeepPlaying {
-                Button("Keep playing without them", action: onKeepPlaying)
+            if let keepPlaying {
+                Button(keepPlaying.title, action: keepPlaying.action)
                     .buttonStyle(.capsuleSecondary)
             }
         }
@@ -270,7 +297,7 @@ private struct AwayPill: View {
 /// menu) stays above it, so anyone can still leave.
 private struct PausedForAwayCard: View {
     let names: String
-    let onKeepPlaying: (() -> Void)?
+    let keepPlaying: KeepPlayingButton?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -306,9 +333,9 @@ private struct PausedForAwayCard: View {
                 .textRole(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
-            if let onKeepPlaying {
-                Button(action: onKeepPlaying) {
-                    Label("Keep playing without them", systemImage: "play.fill")
+            if let keepPlaying {
+                Button(action: keepPlaying.action) {
+                    Label(keepPlaying.title, systemImage: keepPlaying.endsGame ? "flag.checkered" : "play.fill")
                 }
                 .buttonStyle(.bigPrimary)
             }
