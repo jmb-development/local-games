@@ -259,16 +259,25 @@ public enum SpoonBallSwing {
     /// The batter and the spoon for a ring at `aim`: `load` (0 ... 1) cocks the spoon back before the swing (the
     /// count-in as the pitch comes, or my own hold); `progress` is how far through the swing (nil before it; past
     /// 1 it holds the follow-through). At `progress == contact` the spoon lies along `contactLine` exactly.
+    ///
+    /// Before the swing the batter stands ready (`readyCock`): the hands up by the rear shoulder (`readyHandsUp`,
+    /// or the ring's height if that is higher), the spoon angled up and back over that shoulder, clear of the
+    /// zone, never lying across it. Loading draws it on back to fully cocked, so from the ready stance through the
+    /// count-in or my hold to the swing the spoon only ever moves one way; the swing (from the tap) brings it
+    /// round to the ring as it always did.
     public static func pose(aim: Vec2, kind: SpoonBallPieces.Kind, difficulty: SpoonBallDifficulty, load: Float,
                             progress: Double?) -> Pose {
         let line = contactLine(aim: aim, kind: kind, difficulty: difficulty)
         let l = min(max(load, 0), 1)
         let eased = l * l * (3 - 2 * l)
-        var cock = eased
-        var yaw = cockedYaw * eased
+        var cock = readyCock + (1 - readyCock) * eased
+        var yaw = cockedYaw * cock
         var follow: Float = 0
         var settle: Float = 0
         var swing: Float = -0.16 * eased
+        // Ready, the hands are up by the shoulder; the swing takes them to the ring's height.
+        var up = line.up
+        var upright = line.upright
         if let progress {
             let p = Float(min(max(progress, 0), 1))
             cock = max(0, 1 - p / contact)
@@ -276,11 +285,14 @@ public enum SpoonBallSwing {
             follow = p < 0.45 ? 0 : 0.7 * (p - 0.45) / 0.55
             settle = min(max((p - contact) / 0.2, 0), 1)
             swing = swingLean(p)
+        } else {
+            up = min(max(line.up, readyHandsUp), handsHigh - line.feet.y)
+            upright = SIMD3(line.feet.x + sideRadius(kind, at: up), line.feet.y + up, F.spoonHandsZ)
         }
         // Waiting, cocked back and in the follow-through, the tip never rises past `followCeiling` (under the
         // HUD's top row): only the contact line itself may be steeper (for a high ring right beside the batter),
         // rising to it as the swing comes round and settling back after.
-        let room = asin(min(max((followCeiling - line.hands.y) / tip, -1), 1))
+        let room = asin(min(max((followCeiling - (progress == nil ? upright.y : line.hands.y)) / tip, -1), 1))
         let held = min(line.tilt, room)
         let cocked = min(cockedTilt, room)
         let through = progress == nil ? held : line.tilt + (held - line.tilt) * settle
@@ -290,9 +302,17 @@ public enum SpoonBallSwing {
         // Drawing back, the piece straightens up out of its lean (in for a far ring, back from a near one), and
         // leans into it again as the spoon comes round to the ring.
         let lean = line.leanOut * (1 - cock) + swing
-        let hands = line.upright + leaned(line.up, lean)
+        let hands = upright + leaned(up, lean)
         return Pose(feet: line.feet, lean: lean, hands: hands, yaw: yaw, tilt: tilt, roll: line.roll * (1 - cock))
     }
+
+    /// How far back the spoon is cocked in the ready stance, before any load (0 lying along the contact line, 1
+    /// fully cocked over the shoulder): most of the way, past pointing straight back at the catcher, so it stands
+    /// up and back over the rear shoulder and leans away from the zone even for the farthest ring, and the
+    /// count-in still draws it on back.
+    public static let readyCock: Float = 0.8
+    /// How high above the feet the hands are held in the ready stance: just under the shoulders.
+    public static var readyHandsUp: Float { SpoonBallFigure.hipY + SpoonBallFigure.shoulderUp - 0.5 }
 
     /// How far hands `up` above the feet move when the piece leans by `lean` toward the plate.
     static func leaned(_ up: Float, _ lean: Float) -> SIMD3<Float> {

@@ -263,6 +263,43 @@ final class BaseballSwingTests: XCTestCase {
         }
     }
 
+    /// Before the swing the batter stands ready: the spoon up and back over the rear shoulder (its bowl above the
+    /// shoulder and further back toward the catcher), every part of it left of the zone's frame, never lying
+    /// across the zone, for every aim and however far it is loaded. Loading only draws it further back, a little
+    /// at a time, from the ready stance to fully cocked.
+    func testTheBatterWaitsInAReadyStance() {
+        typealias Fig = SpoonBallFigure
+        for kind in kinds {
+            for aim in aims {
+                var last: S.Pose?
+                for k in 0...50 {
+                    let load = Float(k) / 50
+                    let pose = S.pose(aim: aim, kind: kind, load: load, progress: nil)
+                    let what = "\(kind) at \(aim), load \(load)"
+                    let body = Fig.pose(Fig.batting(pose))
+                    let rear = pose.feet + Fig.batterBody(pose).act(body.upperRight.position)
+                    XCTAssertGreaterThan(pose.bowl.y - S.bowlHalf.x, rear.y + 1, "the bowl up over the shoulder: \(what)")
+                    XCTAssertGreaterThan(pose.bowl.z, rear.z + 1, "and back toward the catcher: \(what)")
+                    XCTAssertGreaterThan(pose.hands.y - pose.feet.y, Fig.hipY + Fig.shoulderUp * 0.5, "hands up: \(what)")
+                    var points = [pose.buttPoint, pose.hands, pose.tipPoint]
+                    for j in 1...8 { points.append(pose.point(along: S.tip * Float(j) / 8)) }
+                    for sign in [Float(-1), 1] {
+                        points.append(pose.drawn([S.bowlCentre, sign * S.bowlHalf.y, 0]))
+                        points.append(pose.drawn([S.bowlCentre, 0, sign * S.bowlHalf.z]))
+                    }
+                    for p in points {
+                        XCTAssertLessThan(p.x, -F.zoneOuter - 0.25, "clear of the zone's face: \(what)")
+                    }
+                    if let last {
+                        XCTAssertLessThan(simd_distance(pose.tipPoint, last.tipPoint), 0.3, "loading smoothly: \(what)")
+                        XCTAssertLessThanOrEqual(pose.yaw, last.yaw + 1e-5, "only ever further back: \(what)")
+                    }
+                    last = pose
+                }
+            }
+        }
+    }
+
     /// Smooth: the swing from the release on moves the tip a little each 60th of a second, and dragging the ring
     /// moves the batter and the spoon a little at a time (no jump, nothing shooting out).
     func testTheSpoonMovesSmoothly() {
