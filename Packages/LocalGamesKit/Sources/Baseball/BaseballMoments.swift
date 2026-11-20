@@ -7,18 +7,21 @@ import RealtimeKit
 /// (BaseballView) only draws what this says.
 ///
 /// - **Now batting** (`Card.nowBatting`): when a new batter steps up, at the start of the at-bat (the first aim
-///   view of it, count 0 and 0), a one-row card at the top names them with their team and, once they have one,
-///   their hits so far ("1 hit today"). It is gone the moment the pitch is thrown.
-/// - **Home run** (`Card.homeRun`): just after a home run comes down beyond the wall, a cream card with
-///   "Home run!" in serif, the batter and the runs, while the runners jog home (`Baseball.homeRunTrot`).
+///   view of it, count 0 and 0), a small card names them with their team and, once they have one, their hits so
+///   far ("1 hit today"). It is gone the moment the pitch is thrown. The half-inning's first batter, already
+///   named by the inning card just before, gets no card of their own.
+/// - **Home run** (`Card.homeRun`): just after a home run comes down beyond the wall, a compact cream banner along
+///   the top edge with "Home run!" in serif, the batter and the runs that counted, while the runners jog home
+///   (`Baseball.homeRunTrot`); the call slot leaves its own "Home run" out meanwhile (`takesOverCall`).
 /// - **Inning change** (`Card.inningChange`): between half-innings, a big card with the half ("Top 2"), the score
 ///   and the team batting now with its first batter.
 ///
-/// **Only in dead time.** Each card belongs to one phase where nobody is timing anything: the aim phase before
-/// the pitch is live (the pitcher's controls stay usable, as the card never takes touches and sits at the top,
-/// clear of the strike zone, the pitcher and every control), a settled home run (no fielding chance or throw
-/// choice opens on one), and the switch of sides. A card ends at its own time or the moment a view arrives that
-/// it doesn't belong to, whichever is first, so a card is never stuck.
+/// **Out of the way.** No card ever shows over timed input (the pitch on its way, a fielding chance, a throw
+/// choice: `input(in:)`). The home run and inning cards belong to phases where nobody is doing anything (a
+/// settled home run opens no chance or throw choice; the switch of sides). The now-batting card shows while the
+/// pitch is being aimed, so it never takes a touch and sits where it covers nothing the pitcher or the batter
+/// uses on their own phone's shot (`SpoonBallMomentLayout.nowBattingPlace`). A card ends at its own time or the
+/// moment a view arrives that it doesn't belong to, whichever is first, so a card is never stuck.
 ///
 /// **The same moment on every phone.** Everything is timed from when the view that starts it arrived on this
 /// phone, like the pitch and the play (`BaseballClient`): the inning and now-batting cards from their view's
@@ -121,26 +124,61 @@ public struct SpoonBallMoments: Sendable, Equatable {
     public private(set) var current: Moment?
     /// Every card already set up (each shows at most once).
     private var scheduled: Set<String> = []
-    /// The score before the play now showing (from the last view outside a play), so a home run card counts the
-    /// runs that actually scored when the run limit cut some off.
-    private var runsBefore: [Int]?
+    /// The score in the last view this phone saw, and the score just before the play now showing (the last view
+    /// before its first view of that play), so a play's runs are the score's change across it: the runs that
+    /// counted, after the run limit and the third-out rule (`runsCounted`).
+    private var lastScore: Score?
+    private var playBaseline: (pitch: Int, score: Score)?
+    /// The half-inning and batter the last inning card named ("2-0-p3"): that batter's first at-bat then needs no
+    /// now-batting card of its own straight after.
+    private var introduced: String?
+
+    private struct Score: Sendable, Equatable {
+        var inning: Int
+        var half: Int
+        var pitch: Int
+        var play: Bool
+        var runs: [Int]
+    }
 
     public init() {}
+
+    public static func == (a: SpoonBallMoments, b: SpoonBallMoments) -> Bool {
+        a.current == b.current && a.scheduled == b.scheduled && a.lastScore == b.lastScore
+            && a.playBaseline?.pitch == b.playBaseline?.pitch && a.playBaseline?.score == b.playBaseline?.score
+            && a.introduced == b.introduced
+    }
 
     /// A view arrived at `now` (local seconds). `playStart`: the current play's start on this phone's clock
     /// (`BaseballClient.playArrival`), used for the home run card.
     public mutating func receive(_ view: Baseball.PublicView, at now: Double, playStart: Double) {
         if let m = current, m.id != Self.identity(of: view) { current = nil }
-        if view.phase != .play { runsBefore = view.runs }
+        let score = Score(inning: view.inning, half: view.half, pitch: view.pitchNumber, play: view.phase == .play,
+                          runs: view.runs)
+        if score.play, playBaseline?.pitch != score.pitch || playBaseline?.score.half != score.half
+            || playBaseline?.score.inning != score.inning {
+            if let last = lastScore, !(last.play && last.pitch == score.pitch) {
+                playBaseline = (pitch: score.pitch, score: last)
+            } else {
+                playBaseline = nil
+            }
+        }
+        lastScore = score
         guard var next = Self.moment(for: view, at: now, playStart: playStart), !scheduled.contains(next.id) else {
             return
         }
-        if case let .homeRun(batter, team, runs) = next.card, let before = runsBefore, before.indices.contains(team),
-           view.runs.indices.contains(team) {
-            let counted = view.runs[team] - before[team]
-            next.card = .homeRun(batter: batter, team: team, runs: min(max(counted, 1), runs))
-        }
         scheduled.insert(next.id)
+        switch next.card {
+        case let .homeRun(batter, team, _):
+            next.card = .homeRun(batter: batter, team: team, runs: max(runsCounted(on: view) ?? 1, 1))
+        case let .nowBatting(batter, _, _):
+            // The inning card just named this batter as up first: one card, not the same name twice in a row.
+            if Self.isFirstAtBatOfHalf(view), introduced == "\(view.inning)-\(view.half)-\(batter.rawValue)" {
+                return
+            }
+        case let .inningChange(inning, half, _, batter):
+            introduced = batter.map { "\(inning)-\(half)-\($0.rawValue)" }
+        }
         current = next
     }
 
@@ -150,10 +188,74 @@ public struct SpoonBallMoments: Sendable, Equatable {
         return Shown(moment: m, age: now - m.start)
     }
 
-    /// Whether a card is set up and not yet over at `now` (so the overlay keeps redrawing).
+    /// Whether a card is set up and not yet over at `now`.
     public func isPending(at now: Double) -> Bool {
         guard let m = current else { return false }
         return now < m.end
+    }
+
+    /// The next time after `now` that what is drawn changes on its own (a card set up for later starts, or the
+    /// one showing ends), or nil when nothing will until another view arrives. The overlay redraws only while a
+    /// card shows and sleeps until this in between, so it isn't drawing 30 times a second for nothing.
+    public func nextChange(after now: Double) -> Double? {
+        guard let m = current else { return nil }
+        if now < m.start { return m.start }
+        if now < m.end { return m.end }
+        return nil
+    }
+
+    /// The home run whose confetti is falling at `now`: from the moment its card comes up for as long as its play
+    /// is still the view here (the pieces outlive the card; the next phase's view sweeps them away), or nil.
+    public func confetti(at now: Double) -> String? {
+        guard let m = current, m.card.kind == .homeRun, now >= m.start else { return nil }
+        return m.id
+    }
+
+    /// Whether the home run card speaks for `view`'s play, so the call slot leaves its own "Home run" out: one
+    /// card for the moment, never two saying it at once.
+    public func takesOverCall(for view: Baseball.PublicView) -> Bool {
+        guard let m = current, m.card.kind == .homeRun else { return false }
+        return m.id == Self.identity(of: view)
+    }
+
+    // MARK: Runs
+
+    /// The runs that counted on `view`'s play (nil: no settled play): the batting team's score change across it,
+    /// from the last view this phone saw before the play. It is what the scoreboard adds: the run limit cuts a
+    /// grand slam short (`Baseball.runLimit`), and runs on a play that makes the third out don't count. A phone
+    /// that saw nothing of this half-inning before the play works it out from the view alone
+    /// (`runsCounted(_:in:)`).
+    public func runsCounted(on view: Baseball.PublicView) -> Int? {
+        guard view.phase == .play, let hit = view.hit else { return nil }
+        let team = view.battingTeam
+        if let base = playBaseline, base.pitch == view.pitchNumber, base.score.inning == view.inning,
+           base.score.half == view.half, base.score.runs.indices.contains(team), view.runs.indices.contains(team) {
+            return min(max(view.runs[team] - base.score.runs[team], 0), hit.runs)
+        }
+        return Self.runsCounted(hit, in: view)
+    }
+
+    /// The runs that counted on `hit` from `view` alone: none on the third out; all of them while the half's runs
+    /// are under the limit (the limit didn't cut any); otherwise no more than the half has.
+    public static func runsCounted(_ hit: Baseball.HitRecord, in view: Baseball.PublicView) -> Int {
+        guard view.outs < Baseball.outsPerHalf else { return 0 }
+        let half = halfRuns(view)
+        return half < Baseball.runLimit ? hit.runs : min(hit.runs, half)
+    }
+
+    /// The batting team's runs this half-inning: its score less its closed halves on the line score.
+    public static func halfRuns(_ view: Baseball.PublicView) -> Int {
+        let team = view.battingTeam
+        guard view.runs.indices.contains(team) else { return 0 }
+        let index = 2 * (view.inning - 1) + view.half
+        let earlier = view.line.prefix(max(index, 0)).enumerated()
+            .reduce(0) { $0 + ($1.offset % 2 == team ? $1.element : 0) }
+        return max(view.runs[team] - earlier, 0)
+    }
+
+    /// The half-inning's first at-bat: nobody out, nobody on, no runs yet.
+    static func isFirstAtBatOfHalf(_ view: Baseball.PublicView) -> Bool {
+        view.outs == 0 && view.bases == 0 && halfRuns(view) == 0
     }
 
     // MARK: Which card
@@ -211,17 +313,32 @@ public struct SpoonBallMoments: Sendable, Equatable {
         }
     }
 
-    /// Whether a player may need to act in `view` with timing that a card must not cover: the pitch on its way
-    /// (the swing) and an open fielding chance or throw choice (the tap, the rings). The aim phase isn't: the
-    /// pitcher takes their time, and the now-batting card stays clear of their controls and takes no touches.
-    public static func isInputLive(_ view: Baseball.PublicView) -> Bool {
-        guard !view.finished else { return false }
+    /// What players may be doing in `view`, for the cards to keep out of the way.
+    public enum Input: Sendable, Hashable {
+        /// Nobody has anything to do: a card may go anywhere.
+        case none
+        /// The aim phase: the pitcher picks a pitch, a spot and winds up (the chips, the pad and the gauge, with
+        /// the zone and the pitcher to look at) and the batter moves the spoon ring on their pad, both in their own
+        /// time. A card may show only where it covers none of that on that phone's shot
+        /// (`SpoonBallMomentLayout.nowBattingPlace`), and it never takes a touch.
+        case aiming
+        /// Timing that a card must not cover at all: the pitch on its way (the swing), an open fielding chance (the
+        /// tap) or a throw choice (the rings).
+        case timed
+    }
+
+    public static func input(in view: Baseball.PublicView) -> Input {
+        guard !view.finished else { return .none }
         switch view.phase {
-        case .pitch: return true
-        case .play: return view.chance != nil || view.throwChoice != nil
-        case .aim, .switchSides, .over: return false
+        case .aim: return view.pitcher != nil || view.batter != nil ? .aiming : .none
+        case .pitch: return .timed
+        case .play: return view.chance != nil || view.throwChoice != nil ? .timed : .none
+        case .switchSides, .over: return .none
         }
     }
+
+    /// Whether anyone has live input in `view` (`input(in:)` is not `.none`).
+    public static func isInputLive(_ view: Baseball.PublicView) -> Bool { input(in: view) != .none }
 }
 
 // MARK: - Words
@@ -285,25 +402,69 @@ extension SpoonBallMoments {
 
 // MARK: - Where the cards sit
 
-/// Where the cards go on a landscape screen, in points (like `SpoonBallLayout`). The now-batting and home run
-/// cards hang from a band at the top, under the scoreboard (which ends `SpoonBallLayout.topMargin` + 42 = 46 pt
-/// down) and centred across the screen, so they are clear of the strike zone, the pitcher, the batter, the
-/// controls along the bottom and the call slot. On the 667 x 375 phone in the batting shot the zone's frame
-/// starts at y 182 and the pitcher's cap at about y 99 (`SpoonBallFraming`): the now-batting card, one row at most
-/// `nowBattingSize.height` (40) tall from `bandTop`, ends at y 90. The inning card is the one centred card;
-/// nothing is in play while the sides switch.
+/// Where the cards go on a landscape screen, in points (like `SpoonBallLayout`).
+///
+/// - **The batting shot** (everyone but the pitcher while a pitch is aimed): the now-batting card hangs from a band
+///   at the top, under the top row (the scoreboard ends `SpoonBallLayout.topMargin` + 42 = 46 pt down), centred, one
+///   row at most `nowBattingSize` (40 tall, so it ends at y 90). On the 667 x 375 phone the zone's frame starts at
+///   y 182 and the pitcher's cap at about y 99 (`SpoonBallFraming.batting`): clear of the zone, the pitcher, the
+///   batter's pad, the Swing disc and the call slot.
+/// - **The pitching shot** (the pitcher's own phone, with their chips, pad and gauge live): there the top of the
+///   screen is the infield (second base and the shortstop at y 25 to 65, the pitcher's cap at about 84), so the card
+///   is a small stacked one in the top-left corner instead, `pitcherCornerSize`, under the app's Leave and menu
+///   circles and left of third base and its fielder, above the pitch chips.
+/// - **The home run** (the camera pulls back to the diamond for the trot): a compact banner along the top edge,
+///   `homeRunSize`, in the top row between the app's circles and the scoreboard, so it ends 43 pt down, above
+///   the whole diamond, the runners and the infielders in the field and infield shots.
+/// - The inning card is the one centred card: nothing is in play while the sides switch.
 public enum SpoonBallMomentLayout {
+    /// Where the now-batting card goes on a phone.
+    public enum Place: Sendable, Hashable {
+        /// One row centred in the top band (the batting shot).
+        case band
+        /// Stacked in the top-left corner (the pitcher's own pitching shot).
+        case pitcherCorner
+    }
+
     /// The top of the card band (from the top of the safe area).
     public static let bandTop: CGFloat = 50
-    /// The now-batting card's largest size (one row; long names shrink to fit).
+    /// The now-batting card's largest size in the band (one row; a long name drops the hits, then shrinks).
     public static let nowBattingSize = CGSize(width: 340, height: 40)
-    /// The home run card's largest size (field shot only).
-    public static let homeRunSize = CGSize(width: 320, height: 104)
+    /// The pitcher's corner card: its top (from the top of the safe area) and its largest size.
+    public static let pitcherCornerTop: CGFloat = 54
+    public static let pitcherCornerSize = CGSize(width: 128, height: 110)
+    /// The home run banner's largest size, its top (level with the scoreboard's middle) and how far it keeps from
+    /// the safe area's sides: the app's Leave and menu circles and 8 pt on the leading side, the scoreboard, its
+    /// margin and 8 pt on the trailing side. It is centred in what is left.
+    public static let homeRunSize = CGSize(width: 300, height: 36)
+    public static let homeRunTop: CGFloat = SpoonBallLayout.topMargin + 3
+    public static let homeRunLeading: CGFloat = SpoonBallLayout.chromeSize.width + 8
+    public static let homeRunTrailing: CGFloat = SpoonBallLayout.sideMargin + SpoonBallLayout.scoreboardSize.width + 8
 
-    /// The now-batting card's rectangle on `layout`'s screen (its largest).
-    public static func nowBatting(in layout: SpoonBallLayout) -> CGRect {
-        let mid = layout.leading + (layout.size.width - layout.leading - layout.trailing) / 2
-        return CGRect(x: mid - nowBattingSize.width / 2, y: bandTop, width: nowBattingSize.width,
-                      height: nowBattingSize.height)
+    /// Where the now-batting card goes on `me`'s phone for `view`: the pitcher's corner while I pitch (my phone is
+    /// in the pitching shot), the band for everyone else (the batting shot), as `SpoonBallFraming.shotKind` picks.
+    public static func nowBattingPlace(_ view: Baseball.PublicView, me: PlayerID?) -> Place {
+        view.pitcher != nil && view.pitcher == me ? .pitcherCorner : .band
+    }
+
+    /// The now-batting card's rectangle on `layout`'s screen at `place` (its largest).
+    public static func nowBatting(in layout: SpoonBallLayout, place: Place = .band) -> CGRect {
+        switch place {
+        case .band:
+            let mid = layout.leading + (layout.size.width - layout.leading - layout.trailing) / 2
+            return CGRect(x: mid - nowBattingSize.width / 2, y: bandTop, width: nowBattingSize.width,
+                          height: nowBattingSize.height)
+        case .pitcherCorner:
+            return CGRect(x: layout.leading + SpoonBallLayout.sideMargin, y: pitcherCornerTop,
+                          width: pitcherCornerSize.width, height: pitcherCornerSize.height)
+        }
+    }
+
+    /// The home run banner's rectangle on `layout`'s screen (its largest).
+    public static func homeRun(in layout: SpoonBallLayout) -> CGRect {
+        let left = layout.leading + homeRunLeading
+        let right = layout.size.width - layout.trailing - homeRunTrailing
+        let width = min(homeRunSize.width, right - left)
+        return CGRect(x: (left + right - width) / 2, y: homeRunTop, width: width, height: homeRunSize.height)
     }
 }

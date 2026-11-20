@@ -14,6 +14,7 @@ final class BaseballMomentsTests: XCTestCase {
     typealias B = Baseball
     typealias M = SpoonBallMoments
     typealias F = SpoonBallFraming
+    typealias L = SpoonBallMomentLayout
 
     // MARK: A phone on the call
 
@@ -41,6 +42,13 @@ final class BaseballMomentsTests: XCTestCase {
         var problems: [String] = []
         /// Home runs whose trot was checked to the end, and samples of the trot.
         var trotsFinished = 0
+        /// Samples of a now-batting card while a pitch was being aimed, by where it was (the pitcher's corner or
+        /// the band), and what each place covers in each shot (worked out once).
+        var aimingCards: [L.Place: Int] = [:]
+        /// The runs this phone says counted on each play (by pitch number), as the call slot and the home run card
+        /// show them.
+        var counted: [Int: Int] = [:]
+        private var clear: [String: [String]] = [:]
         private var trot: (pitch: Int, s: [Double])?
 
         init(name: String, me: PlayerID, lag: @escaping (Int) -> Double, drops: @escaping (Int) -> Bool = { _ in false }) {
@@ -65,6 +73,10 @@ final class BaseballMomentsTests: XCTestCase {
                 sample(at: next.at)
                 finishTrot(at: next.at, next: next.view)
                 client.receive(next.view, at: next.at)
+                if next.view.phase == .play, next.view.hit != nil,
+                   let runs = client.moments.runsCounted(on: next.view) {
+                    counted[next.view.pitchNumber] = runs
+                }
                 note(next.view, at: next.at)
             }
             sample(at: t)
@@ -84,7 +96,22 @@ final class BaseballMomentsTests: XCTestCase {
             guard let view = client.view else { return }
             let shown = client.moment(at: t)
             if let shown {
-                if M.isInputLive(view) { problems.append("\(name): \(shown.id) over live input (\(view.phase)) at \(t)") }
+                switch M.input(in: view) {
+                case .timed:
+                    problems.append("\(name): \(shown.id) over timed input (\(view.phase)) at \(t)")
+                case .aiming:
+                    // The pitcher and the batter are aiming: only the now-batting card, and only where it covers
+                    // nothing either of them needs on this phone's own shot.
+                    let place = L.nowBattingPlace(view, me: client.me)
+                    let shot = F.shotKind(for: client, at: t)
+                    if shown.card.kind != .nowBatting { problems.append("\(name): \(shown.id) while aiming at \(t)") }
+                    let key = "\(place)-\(shot)"
+                    if clear[key] == nil { clear[key] = BaseballMomentsTests.aimingProblems(place: place, shot: shot) }
+                    for problem in clear[key] ?? [] { problems.append("\(name): \(problem) at \(t)") }
+                    aimingCards[place, default: 0] += 1
+                case .none:
+                    break
+                }
                 if shown.card.kind.phase != view.phase {
                     problems.append("\(name): \(shown.card.kind) card in \(view.phase) at \(t)")
                 }
@@ -144,12 +171,27 @@ final class BaseballMomentsTests: XCTestCase {
     /// Plays a whole game with computer players and feeds every public view to `phones`.
     @MainActor
     func play(skills: [BotSkill], seed: UInt64, phones: (BotArena<B>) -> [Phone]) throws -> (BotArena<B>, [Phone]) {
+        let (arena, all, _) = try playCounting(skills: skills, seed: seed, phones: phones)
+        return (arena, all)
+    }
+
+    /// `play`, also returning the runs the host added on each play with a hit (by pitch number): its score after
+    /// the play less its score at the last step outside a play.
+    @MainActor
+    func playCounting(skills: [BotSkill], seed: UInt64, phones: (BotArena<B>) -> [Phone]) throws
+        -> (BotArena<B>, [Phone], [Int: (hit: B.HitRecord, counted: Int)]) {
         let arena = BotArena<B>(skills: skills, seed: seed)
         let all = phones(arena)
         var last = arena.publicView()
+        var before = arena.state.runs
+        var truth: [Int: (hit: B.HitRecord, counted: Int)] = [:]
         for p in all { p.send(last, at: 0) }
         while arena.result == nil, arena.step(until: 3600) {
             let view = arena.publicView()
+            if arena.state.phase != .play { before = arena.state.runs }
+            if view.phase == .play, let hit = view.hit {
+                truth[view.pitchNumber] = (hit, view.runs[view.half] - before[view.half])
+            }
             if view != last {
                 last = view
                 for p in all { p.send(view, at: arena.now) }
@@ -158,7 +200,7 @@ final class BaseballMomentsTests: XCTestCase {
         }
         XCTAssertNotNil(arena.result)
         for p in all { p.advance(to: arena.now + 5) }
-        return (arena, all)
+        return (arena, all, truth)
     }
 
     // MARK: Whole games
@@ -170,6 +212,7 @@ final class BaseballMomentsTests: XCTestCase {
     @MainActor
     func testEachMomentShowsOnceAtTheRightTimeOnEveryPhone() async throws {
         var homers = 0, innings = 0, atBats = 0, trots = 0
+        var aiming: [L.Place: Int] = [:]
         for (skills, seed) in [([BotSkill.expert, .expert], UInt64(3)), ([.expert, .hard, .expert, .medium], 8),
                                ([.hard, .expert, .easy], 21), ([.expert, .expert, .expert, .expert], 12),
                                ([.expert, .expert], 30)] {
@@ -180,10 +223,12 @@ final class BaseballMomentsTests: XCTestCase {
                        drops: { Self.spread($0, 11) < 0.12 })]
             }
             let state = arena.state
+            // Every at-bat but each half's first after a switch of sides, whose batter the inning card names.
+            let switches = 2 * (state.inning - 1) + state.half
             let expected: [M.Kind: Int] = [
-                .nowBatting: state.battingOrder.reduce(0, +),
+                .nowBatting: state.battingOrder.reduce(0, +) - switches,
                 .homeRun: state.stats.values.reduce(0) { $0 + $1.homeRuns },
-                .inningChange: 2 * (state.inning - 1) + state.half,
+                .inningChange: switches,
             ]
             homers += expected[.homeRun]!
             innings += expected[.inningChange]!
@@ -222,6 +267,7 @@ final class BaseballMomentsTests: XCTestCase {
                 XCTAssertEqual(other.moment.start - record.moment.start, 0.275, accuracy: 0.126, id)
                 XCTAssertEqual(other.moment.card, record.moment.card, id)
             }
+            for phone in phones { for (place, n) in phone.aimingCards { aiming[place, default: 0] += n } }
             trots += phones[0].trotsFinished
             XCTAssertEqual(phones[0].trotsFinished, expected[.homeRun]!)
             XCTAssertEqual(phones[1].trotsFinished, expected[.homeRun]!)
@@ -229,6 +275,8 @@ final class BaseballMomentsTests: XCTestCase {
         print("Spoon Ball moments: \(atBats) now batting, \(homers) home runs, \(innings) inning cards, \(trots) trots")
         XCTAssertGreaterThan(homers, 0, "the games include home runs")
         XCTAssertGreaterThan(innings, 6)
+        XCTAssertGreaterThan(aiming[.pitcherCorner] ?? 0, 0, "now-batting cards seen on the pitcher's own phone")
+        XCTAssertGreaterThan(aiming[.band] ?? 0, 0, "and on the batting shot")
     }
 
     // MARK: One card at a time
@@ -337,26 +385,35 @@ final class BaseballMomentsTests: XCTestCase {
         XCTAssertEqual(late.card, .homeRun(batter: play.batter, team: 0, runs: 4), "no score before it: all four")
     }
 
-    /// Only dead time: a pitch on its way, an open fielding chance and a throw choice are live input.
-    func testInputIsLiveOnlyForThePitchTheChanceAndTheThrow() {
+    /// What players are doing: aiming (the pitcher with their chips and pad, the batter with theirs) in the aim
+    /// phase, which only the now-batting card shows in, and only where it covers none of it
+    /// (`testNowBattingCardIsClearOfThePitchAndTheControls`); timed input (the swing, the catch, the throw) that no
+    /// card shows over; and dead time.
+    func testInputIsLiveForTheAimThePitchTheChanceAndTheThrow() {
         let sim = GameSimulator<B>(playerCount: 2, seed: 1)
         var view = sim.publicView()
-        XCTAssertFalse(M.isInputLive(view), "aim: the pitcher takes their time")
+        XCTAssertEqual(view.phase, .aim)
+        XCTAssertEqual(M.input(in: view), .aiming, "the pitcher's chips and pad, the batter's ring")
+        XCTAssertTrue(M.isInputLive(view))
         view.phase = .pitch
-        XCTAssertTrue(M.isInputLive(view))
+        XCTAssertEqual(M.input(in: view), .timed)
         view.phase = .play
-        XCTAssertFalse(M.isInputLive(view))
+        XCTAssertEqual(M.input(in: view), .none)
         view.chance = B.FieldChance(fielder: 7, x: 0, y: 60, time: 2, window: 0.3, hang: 2, dive: false)
-        XCTAssertTrue(M.isInputLive(view))
+        XCTAssertEqual(M.input(in: view), .timed)
         XCTAssertNil(M.identity(of: view), "no card belongs to an open chance")
         view.phase = .switchSides
         view.chance = nil
-        XCTAssertFalse(M.isInputLive(view))
+        XCTAssertEqual(M.input(in: view), .none)
         for kind in M.Kind.allCases {
             var probe = view
             probe.phase = kind.phase
-            XCTAssertFalse(M.isInputLive(probe), "\(kind)'s phase is dead time")
+            XCTAssertNotEqual(M.input(in: probe), .timed, "\(kind)'s phase has no timed input")
+            XCTAssertEqual(M.input(in: probe) == .aiming, kind == .nowBatting, "\(kind)")
         }
+        view.finished = true
+        view.phase = .aim
+        XCTAssertEqual(M.input(in: view), .none)
     }
 
     // MARK: Words
@@ -441,32 +498,448 @@ final class BaseballMomentsTests: XCTestCase {
 
     // MARK: Where the now-batting card sits
 
-    /// The now-batting card hangs under the top row, clear of every control and the call slot, and above the
-    /// pitcher, the ball in the pitcher's hand and the strike zone in the batting shot, on the smallest phone and
-    /// on one with a Dynamic Island. (A high Simmer floats up into the band in flight, but the card is long gone by
-    /// then: it ends when the pitch view arrives, at the start of the 0.8 s wind-up.)
-    func testNowBattingCardIsClearOfThePitchAndTheControls() throws {
-        let layouts = [SpoonBallLayout(size: CGSize(width: 667, height: 375)),
-                       SpoonBallLayout(size: CGSize(width: 852, height: 393), leading: 59, trailing: 59, bottom: 21)]
+    /// The two phone shapes the framing tests use (iPhone SE, and an 852 x 393 phone with 59 pt Dynamic Island
+    /// insets and a 21 pt home bar), each with the app's Leave and menu circles and, for the pitching shot, the
+    /// pitcher's chips (bottom-left, with the aim clock) and pad and gauge (bottom-right), each with its margin as
+    /// `BaseballFramingTests` has them.
+    static let screens: [(layout: SpoonBallLayout, chrome: CGRect, chips: CGRect, pad: CGRect)] = [
+        (SpoonBallLayout(size: CGSize(width: 667, height: 375)), CGRect(x: 0, y: 0, width: 94, height: 50),
+         CGRect(x: 0, y: 175, width: 190, height: 200), CGRect(x: 470, y: 195, width: 197, height: 180)),
+        (SpoonBallLayout(size: CGSize(width: 852, height: 393), leading: 59, trailing: 59, bottom: 21),
+         CGRect(x: 0, y: 0, width: 153, height: 50), CGRect(x: 0, y: 170, width: 245, height: 223),
+         CGRect(x: 595, y: 195, width: 257, height: 198)),
+    ]
+
+    /// A piece's silhouette on screen as a box (its foot ring, its shoulder and its cap), as in the framing tests.
+    static func silhouette(_ shot: F.Shot, feet: SIMD3<Float>, height: Float = F.figureHeight,
+                           on size: SIMD2<Float>) -> CGRect? {
+        var xs: [Float] = [], ys: [Float] = []
+        let rings: [(Float, Float)] = [(0, F.figureRadius), (0.8 * height, 0.8 * F.figureRadius),
+                                       (height, 0.35 * F.figureRadius)]
+        for k in 0..<24 {
+            let a = Float(k) / 24 * 2 * .pi
+            for (h, r) in rings {
+                guard let p = shot.project(feet + [r * cos(a), h, r * sin(a)], width: size.x, height: size.y) else {
+                    return nil
+                }
+                xs.append(p.x)
+                ys.append(p.y)
+            }
+        }
+        return CGRect(x: CGFloat(xs.min()!), y: CGFloat(ys.min()!), width: CGFloat(xs.max()! - xs.min()!),
+                      height: CGFloat(ys.max()! - ys.min()!))
+    }
+
+    /// What the now-batting card at `place` would cover while a pitch is aimed, on a phone in `shot`, on both phone
+    /// shapes (empty: nothing). Batting shot: the top row, the batter's pad and its label, the call slot and the
+    /// Swing disc, and the pitcher, the ball in the hand and the top of the zone below it. Pitching shot (the
+    /// pitcher's own, with their controls live): the top row, the chips, the pad and gauge, and every piece on
+    /// screen (the pitcher, the ball, the zone, the batter, the catcher, the infielders and runners on every base).
+    static func aimingProblems(place: L.Place, shot: F.ShotKind) -> [String] {
+        var problems: [String] = []
         let moundTop = F.boardTop + 1.08
-        for layout in layouts {
-            let card = SpoonBallMomentLayout.nowBatting(in: layout)
+        let pitcher = F.world(B.fielderHomes[0], height: moundTop)
+        for screen in screens {
+            let layout = screen.layout
             let size = SIMD2<Float>(Float(layout.size.width), Float(layout.size.height))
+            let card = L.nowBatting(in: layout, place: place)
+            let on = "\(place) card in the \(shot) shot on \(Int(size.x)) x \(Int(size.y))"
+            if card.minX < layout.leading || card.maxX > layout.size.width - layout.trailing {
+                problems.append("\(on): off the safe area")
+            }
+            var rects: [(CGRect, String)] = [(screen.chrome, "chrome"),
+                                             (layout.scoreboard.insetBy(dx: -2, dy: -2), "scoreboard")]
+            var pieces: [(CGRect, String)] = []
+            var points: [(SIMD3<Float>, String)] = [(F.handSpot, "ball in hand"),
+                                                    (pitcher + [0, F.figureHeight, 0], "pitcher's head")]
+            let edge = F.zoneOuter
+            for (x, y) in [(-edge, edge), (edge, edge)] { points.append(([x, F.zoneY + y, 0], "zone top")) }
+            switch shot {
+            case .batting:
+                rects += layout.battingHUD.map { ($0.rect.insetBy(dx: -2, dy: -2), $0.name) }
+            case .pitching:
+                rects += [(screen.chips, "pitch chips"), (screen.pad, "pad")]
+                for (x, y) in [(-edge, -edge), (edge, -edge)] { points.append(([x, F.zoneY + y, 0], "zone bottom")) }
+                var feet: [(SIMD3<Float>, Float, String)] = [(pitcher, F.figureHeight, "pitcher"),
+                                                             (F.batterSpot, F.figureHeight, "batter"),
+                                                             (F.catcherSpot, F.catcherHeight, "catcher")]
+                for i in 2...5 { feet.append((F.world(B.fielderHomes[i], height: F.boardTop), F.figureHeight, "fielder \(i)")) }
+                for base in 1...3 {
+                    let spot = F.world(B.basePath(Double(base) + B.leadOff(base: base)), height: F.boardTop)
+                    feet.append((spot, F.figureHeight, "runner on \(base)"))
+                }
+                for (spot, height, what) in feet {
+                    if let box = silhouette(F.pitching, feet: spot, height: height, on: size) { pieces.append((box, what)) }
+                }
+            default:
+                problems.append("\(on): no card is drawn over this shot while aiming")
+            }
+            for (rect, what) in rects where card.intersects(rect) { problems.append("\(on): over the \(what)") }
+            for (box, what) in pieces where card.insetBy(dx: -4, dy: -4).intersects(box) {
+                problems.append("\(on): over the \(what) at \(box)")
+            }
+            for (p, what) in points {
+                guard let s = shot.shot.project(p, width: size.x, height: size.y) else { continue }
+                if card.insetBy(dx: -4, dy: -4).contains(CGPoint(x: CGFloat(s.x), y: CGFloat(s.y))) {
+                    problems.append("\(on): over the \(what) at \(s)")
+                }
+            }
+            if shot == .batting {
+                // The pitcher, the ball and the zone are below the band, not beside it.
+                for (p, what) in points {
+                    guard let s = shot.shot.project(p, width: size.x, height: size.y) else { continue }
+                    if CGFloat(s.y) <= card.maxY + 4 { problems.append("\(on): the \(what) not under the card") }
+                }
+            }
+        }
+        return problems
+    }
+
+    /// The now-batting card covers nothing anyone is aiming with or at: one row in the top band on every phone in
+    /// the batting shot (under the top row; the pitcher, the ball in the hand and the zone below it; the pad, the
+    /// call slot and the Swing disc beside it), and on the pitcher's own phone a small stacked card in the
+    /// top-left corner of the pitching shot, clear of their chips and pad and of every piece on the infield. (A
+    /// high Simmer floats up into the band in flight, but the card is long gone by then: it ends when the pitch
+    /// view arrives, at the start of the 0.8 s wind-up.) The band would cover the infield in the pitching shot,
+    /// which is why the pitcher's card goes in the corner.
+    func testNowBattingCardIsClearOfThePitchAndTheControls() throws {
+        XCTAssertEqual(Self.aimingProblems(place: .band, shot: .batting), [])
+        XCTAssertEqual(Self.aimingProblems(place: .pitcherCorner, shot: .pitching), [])
+        XCTAssertFalse(Self.aimingProblems(place: .band, shot: .pitching).isEmpty, "the band over the infield")
+        for screen in Self.screens {
+            XCTAssertGreaterThan(L.nowBatting(in: screen.layout).minY, screen.layout.scoreboard.maxY)
+        }
+        // Who gets which: the pitcher the corner, everyone else (the batter, the fielders, a watcher) the band.
+        let sim = GameSimulator<B>(playerCount: 4, seed: 3)
+        let view = sim.publicView()
+        let pitcher = try XCTUnwrap(view.pitcher), batter = try XCTUnwrap(view.batter)
+        XCTAssertEqual(L.nowBattingPlace(view, me: pitcher), .pitcherCorner)
+        XCTAssertEqual(L.nowBattingPlace(view, me: batter), .band)
+        XCTAssertEqual(L.nowBattingPlace(view, me: nil), .band)
+        for id in sim.ids {
+            let client = BaseballClient(me: id)
+            client.receive(view, at: 0)
+            let shot = F.shotKind(for: client, at: 0.1)
+            XCTAssertEqual(shot, L.nowBattingPlace(view, me: id) == .pitcherCorner ? .pitching : .batting)
+        }
+    }
+
+    /// The home run banner is a short strip along the top edge, between the app's circles and the scoreboard and
+    /// ending above y 45, so in the shots the camera pulls back to for the trot (the infield and the whole field)
+    /// it covers none of the diamond: no base, no runner anywhere on the base path, no infielder and not the
+    /// pitcher, on the smallest phone and on one with a Dynamic Island.
+    func testHomeRunBannerIsClearOfTheDiamond() throws {
+        let moundTop = F.boardTop + 1.08
+        for screen in Self.screens {
+            let layout = screen.layout
+            let size = SIMD2<Float>(Float(layout.size.width), Float(layout.size.height))
+            let card = L.homeRun(in: layout)
+            XCTAssertLessThanOrEqual(card.maxY, 45, "along the top edge on \(size)")
+            XCTAssertEqual(card.width, L.homeRunSize.width, "full width on \(size)")
             XCTAssertGreaterThanOrEqual(card.minX, layout.leading)
             XCTAssertLessThanOrEqual(card.maxX, layout.size.width - layout.trailing)
-            XCTAssertGreaterThan(card.minY, layout.scoreboard.maxY, "under the top row on \(size)")
-            for (rect, what) in layout.battingHUD {
-                XCTAssertFalse(card.intersects(rect.insetBy(dx: -2, dy: -2)), "over the \(what) on \(size)")
+            for (rect, what) in [(screen.chrome, "chrome"), (layout.scoreboard.insetBy(dx: -2, dy: -2), "scoreboard"),
+                                 (layout.column, "bottom-left column")] {
+                XCTAssertFalse(card.intersects(rect), "over the \(what) on \(size)")
             }
-            var points: [(String, SIMD3<Float>)] = [("ball in hand", F.handSpot)]
-            let pitcher = F.world(B.fielderHomes[0], height: moundTop)
-            points.append(("pitcher's head", pitcher + [0, F.figureHeight, 0]))
-            let edge = F.zoneOuter
-            for (x, y) in [(-edge, edge), (edge, edge)] { points.append(("zone top", [x, F.zoneY + y, 0])) }
-            for (what, p) in points {
-                let s = try XCTUnwrap(F.batting.project(p, width: size.x, height: size.y))
-                XCTAssertGreaterThan(CGFloat(s.y), card.maxY + 4, "\(what) under the card on \(size)")
+            for (name, shot) in [("infield", F.infield), ("field", F.field)] {
+                var pieces: [(SIMD3<Float>, Float, String)] = [
+                    (F.world(B.fielderHomes[0], height: moundTop), F.figureHeight, "pitcher"),
+                ]
+                for i in 2...5 {
+                    pieces.append((F.world(B.fielderHomes[i], height: F.boardTop), F.figureHeight, "fielder \(i)"))
+                }
+                for k in 0...16 {
+                    let s = Double(k) / 4
+                    pieces.append((F.world(B.basePath(s), height: F.boardTop), F.figureHeight, "runner at \(s)"))
+                }
+                for (feet, height, what) in pieces {
+                    let box = try XCTUnwrap(Self.silhouette(shot, feet: feet, height: height, on: size), what)
+                    XCTAssertFalse(card.insetBy(dx: -4, dy: -4).intersects(box),
+                                   "over the \(what) in the \(name) shot on \(size): \(box)")
+                }
+                for base in 0...3 {
+                    let p = try XCTUnwrap(shot.project(F.world(B.basePosition(base), height: F.boardTop),
+                                                       width: size.x, height: size.y))
+                    XCTAssertGreaterThan(CGFloat(p.y), card.maxY + 20, "base \(base) in the \(name) shot on \(size)")
+                }
             }
+        }
+    }
+
+    // MARK: Runs that count
+
+    /// A grand slam with the team three runs into the half and the run limit at five: two runs count. The home run
+    /// card, the call slot (`runsCounted`) and the scoreboard all say two, and the card speaks for the call, so
+    /// the call slot leaves its own "Home run" out while it is up.
+    func testACappedGrandSlamCountsTwoRunsEverywhere() throws {
+        XCTAssertEqual(B.runLimit, 5)
+        let sim = GameSimulator<B>(playerCount: 4, seed: 2)
+        var moments = M()
+        var pitch = sim.publicView()
+        pitch.phase = .pitch
+        pitch.runs = [3, 0]
+        pitch.bases = 0b111
+        moments.receive(pitch, at: 1, playStart: 0)
+        XCTAssertEqual(M.halfRuns(pitch), 3)
+        let hit = B.HitRecord(kind: .homeRun, speed: 60, launch: 30, spray: 0, hang: 2.4, distance: 110, fielder: 7,
+                              fieldX: 0, fieldY: 96, fieldTime: 2.4, runners: [4, 4, 4, 4], runs: 4)
+        var play = pitch
+        play.phase = .play
+        play.call = .inPlay
+        play.hit = hit
+        play.bases = 0
+        play.runs = [5, 0]
+        moments.receive(play, at: 2, playStart: 2)
+        XCTAssertEqual(moments.runsCounted(on: play), 2, "what the call slot says")
+        XCTAssertEqual(play.runs[0] - pitch.runs[0], 2, "what the scoreboard adds")
+        let card = try XCTUnwrap(moments.shown(at: 2 + hit.hang + M.homeRunDelay + 0.01))
+        XCTAssertEqual(card.card, .homeRun(batter: play.batter, team: 0, runs: 2))
+        XCTAssertEqual(M.text(for: card.card, me: nil, myTeam: nil) { _ in "Ava" }.detail, "2 runs")
+        XCTAssertTrue(moments.takesOverCall(for: play))
+        XCTAssertEqual(moments.runsCounted(on: play), 2, "the same again for a later view of the play")
+
+        // Under the limit every run counts; a play that makes the third out counts none.
+        var single = play
+        single.hit?.kind = .single
+        single.pitchNumber += 1
+        single.runs = [3, 0]
+        XCTAssertEqual(M.runsCounted(hit, in: single), 4)
+        single.outs = B.outsPerHalf
+        XCTAssertEqual(M.runsCounted(hit, in: single), 0)
+        XCTAssertFalse(moments.takesOverCall(for: single), "not another play's call")
+        // Closed halves on the line score don't count toward this half's limit.
+        var later = play
+        later.inning = 2
+        later.line = [3, 1]
+        later.runs = [7, 1]
+        XCTAssertEqual(M.halfRuns(later), 4)
+        XCTAssertEqual(M.runsCounted(hit, in: later), 4)
+    }
+
+    /// In real games with computer players: on every phone that saw the views before a play, the runs it says
+    /// counted are exactly the runs the host added, the run limit and the third-out rule included, and the games
+    /// include plays the limit cut short.
+    @MainActor
+    func testRunsCountedMatchTheHostInWholeGames() async throws {
+        var capped = 0, plays = 0
+        for (skills, seed) in [([BotSkill.expert, .easy], UInt64(1)), ([.easy, .expert], 11),
+                               ([.expert, .expert, .easy, .easy], 15), ([.expert, .medium], 5),
+                               ([.expert, .expert, .expert, .expert], 12)] {
+            let (_, phones, truth) = try playCounting(skills: skills, seed: seed) { arena in
+                [Phone(name: "on time", me: arena.ids[0], lag: { _ in 0 }),
+                 Phone(name: "laggy", me: arena.ids[1], lag: { 0.15 + 0.25 * Self.spread($0, 7) }),
+                 Phone(name: "lossy", me: arena.ids[0], lag: { 0.3 + 0.2 * Self.spread($0, 3) },
+                       drops: { Self.spread($0, 11) < 0.12 })]
+            }
+            for (pitch, record) in truth {
+                plays += 1
+                if record.counted < record.hit.runs { capped += 1 }
+                for phone in phones.prefix(2) {
+                    XCTAssertEqual(phone.counted[pitch], record.counted, "\(phone.name), pitch \(pitch), seed \(seed)")
+                }
+                if let lossy = phones[2].counted[pitch] {
+                    XCTAssertLessThanOrEqual(lossy, record.hit.runs, "pitch \(pitch), seed \(seed)")
+                }
+            }
+        }
+        print("Spoon Ball runs counted: \(plays) plays, \(capped) cut short by the run limit")
+        XCTAssertGreaterThan(capped, 0, "the games include a play the run limit cut short")
+    }
+
+    // MARK: A batter stepping in
+
+    /// The batter leaves mid at-bat (a ball already called): their teammate steps in at 0 and 0 and gets their own
+    /// card with their own hits, the first card gone at once. The pitcher leaving brings no card: it is still the
+    /// same at-bat.
+    func testANewBatterMidAtBatGetsTheirOwnCard() throws {
+        var sim = GameSimulator<B>(playerCount: 4, seed: 6)
+        var moments = M()
+        var now = 0.0
+        moments.receive(sim.publicView(), at: now, playStart: 0)
+        let first = try XCTUnwrap(sim.state.batter)
+        XCTAssertEqual(moments.shown(at: now + 0.1)?.card.kind, .nowBatting)
+        // A wild one, called a ball.
+        let pitcher = try XCTUnwrap(sim.state.pitcher)
+        try sim.send(.pitch(B.Aim(kind: .simmer, x: B.aimLimit, y: B.aimLimit, accuracy: 1)), as: pitcher)
+        var steps = 0
+        while !(sim.state.phase == .aim && sim.state.balls == 1), steps < 600 {
+            try sim.tick(B.dt)
+            now += B.dt
+            steps += 1
+            moments.receive(sim.publicView(), at: now, playStart: 0)
+        }
+        XCTAssertEqual(sim.state.balls, 1)
+        XCTAssertEqual(sim.state.batter, first)
+        XCTAssertNil(moments.shown(at: now + 0.01), "no card for the second pitch of an at-bat")
+
+        // The pitcher leaves: a new pitcher, the same at-bat and count, no card.
+        try sim.playerLeft(pitcher)
+        now += 0.5
+        moments.receive(sim.publicView(), at: now, playStart: 0)
+        XCTAssertNotEqual(sim.state.pitcher, pitcher)
+        XCTAssertEqual(sim.state.balls, 1)
+        XCTAssertNil(moments.shown(at: now + 0.01))
+
+        // The batter leaves: their teammate steps in, 0 and 0, with their own card and hits.
+        try sim.playerLeft(first)
+        now += 0.5
+        let view = sim.publicView()
+        let next = try XCTUnwrap(view.batter)
+        XCTAssertNotEqual(next, first)
+        XCTAssertEqual(view.phase, .aim)
+        XCTAssertEqual(view.balls, 0)
+        let hits = sim.state.stats[next]?.hits ?? 0
+        XCTAssertEqual(view.batterHits, hits, "the new batter's own hits")
+        moments.receive(view, at: now, playStart: 0)
+        let shown = try XCTUnwrap(moments.shown(at: now + 0.01))
+        XCTAssertEqual(shown.card, .nowBatting(batter: next, team: view.battingTeam, hits: hits))
+        XCTAssertEqual(shown.moment.start, now)
+        XCTAssertEqual(M.text(for: shown.card, me: next, myTeam: nil) { _ in "Ben" }.title, "Your turn to bat")
+    }
+
+    // MARK: Back to back
+
+    /// After the inning card has named the half's first batter, that batter's first at-bat brings no now-batting
+    /// card straight after (one card, not the same name twice in a row); the next batter gets theirs. A phone
+    /// that missed the inning card gets the now-batting card instead, and the game's first batter (no inning card
+    /// before them) gets theirs.
+    func testTheInningCardIntroducesTheFirstBatter() throws {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 4)
+        var aim = sim.publicView()
+        XCTAssertEqual(aim.inning, 1)
+        var opening = M()
+        opening.receive(aim, at: 0, playStart: 0)
+        XCTAssertEqual(opening.shown(at: 0.1)?.card.kind, .nowBatting, "the game's first batter")
+
+        aim.half = 1
+        aim.runs = [2, 0]
+        aim.line = [2]
+        var switching = aim
+        switching.phase = .switchSides
+        switching.phaseSeconds = B.switchSidesSeconds
+        var moments = M()
+        moments.receive(switching, at: 10, playStart: 0)
+        XCTAssertEqual(moments.shown(at: 10.1)?.card,
+                       .inningChange(inning: 1, half: 1, runs: [2, 0], batter: aim.batter))
+        moments.receive(aim, at: 12.4, playStart: 0)
+        XCTAssertNil(moments.shown(at: 12.5), "named already")
+        XCTAssertNil(moments.current)
+        var next = aim
+        next.outs = 1
+        moments.receive(next, at: 20, playStart: 0)
+        XCTAssertEqual(moments.shown(at: 20.1)?.card.kind, .nowBatting, "the next at-bat")
+
+        var missed = M()
+        missed.receive(aim, at: 12.4, playStart: 0)
+        XCTAssertEqual(missed.shown(at: 12.5)?.card.kind, .nowBatting, "no inning card here, so this one")
+    }
+
+    // MARK: The overlay's clock
+
+    /// The overlay only redraws while a card is up: it sleeps until the next card starts or the one up ends, and
+    /// nothing after. A home run's confetti starts with its card and keeps falling after it, until the play is
+    /// over here.
+    func testTheOverlaySleepsWhenNothingShowsAndConfettiOutlivesTheCard() throws {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 2)
+        var moments = M()
+        XCTAssertNil(moments.nextChange(after: 0))
+        var play = sim.publicView()
+        play.phase = .play
+        play.call = .inPlay
+        let hit = B.HitRecord(kind: .homeRun, speed: 60, launch: 30, spray: 0, hang: 2.0, distance: 110, fielder: 7,
+                              fieldX: 0, fieldY: 96, fieldTime: 2.0, runners: [4, -1, -1, -1], runs: 1)
+        play.hit = hit
+        play.runs = [1, 0]
+        moments.receive(play, at: 5, playStart: 5)
+        let m = try XCTUnwrap(moments.current)
+        XCTAssertEqual(moments.nextChange(after: 5), m.start, "asleep until the card")
+        XCTAssertNil(moments.shown(at: 5.1))
+        XCTAssertNil(moments.confetti(at: m.start - 0.01))
+        XCTAssertEqual(moments.nextChange(after: m.start + 0.1), m.end)
+        XCTAssertEqual(moments.confetti(at: m.start + 0.1), m.id)
+        XCTAssertNil(moments.nextChange(after: m.end), "nothing to redraw once the card is over")
+        XCTAssertNil(moments.shown(at: m.end + 0.5))
+        XCTAssertEqual(moments.confetti(at: m.end + 0.5), m.id, "the pieces still falling")
+        XCTAssertTrue(moments.takesOverCall(for: play))
+        var aim = play
+        aim.phase = .aim
+        aim.hit = nil
+        aim.call = nil
+        aim.pitchNumber += 1
+        aim.balls = 1
+        moments.receive(aim, at: 5 + hit.duration, playStart: 5)
+        XCTAssertNil(moments.confetti(at: 5 + hit.duration + 0.1), "swept away by the next phase")
+        XCTAssertNil(moments.nextChange(after: 5 + hit.duration))
+    }
+
+    // MARK: The batter's own phone
+
+    /// On the batter's own phone the play starts at their swing, before its view arrives. Their home run card is
+    /// timed from the swing like the rest of the play: it comes up after the ball lands, is gone before the play
+    /// ends on their clock, and the trot ends at home in time, however late the view comes back.
+    func testTheBattersOwnHomeRunIsTimedFromTheirSwing() throws {
+        for latency in [0.05, 0.15, 0.3] {
+            var sim = GameSimulator<B>(playerCount: 2, seed: 11)
+            let batter = BaseballClient(me: sim[0])
+            let pitcher = BaseballClient(me: sim[1])
+            let clock = ManualClock()
+            batter.receive(sim.publicView(), at: clock.now())
+            pitcher.receive(sim.publicView(), at: clock.now())
+            pitcher.resetAimIfNeeded()
+            pitcher.pitchKind = .simmer
+            pitcher.pressAim(Vec2(0.2, 0.1), at: clock.now())
+            let kind = B.PitchKind.simmer
+            _ = clock.advance(by: kind.chargeSeconds * pow(kind.sweetSpot, 1 / 1.5))
+            try sim.send(try XCTUnwrap(pitcher.throwPitch(at: clock.now())), as: sim[1])
+            for _ in 0..<Int(latency * B.stepRate) { try sim.tick(B.dt) }
+            _ = clock.advance(by: latency)
+            batter.receive(sim.publicView(), at: clock.now())
+            let pitch = try XCTUnwrap(sim.state.pitch)
+            while batter.pitchTime(at: clock.now()) < pitch.plateTime {
+                try sim.tick(B.dt)
+                _ = clock.advance(by: B.dt)
+            }
+            let swingAt = clock.now()
+            let swing = try XCTUnwrap(batter.swing(at: swingAt))
+            XCTAssertNotNil(batter.myContact)
+            for _ in 0..<Int(latency * B.stepRate) { try sim.tick(B.dt) }
+            _ = clock.advance(by: latency)
+            try sim.send(swing, as: sim[0])
+            _ = clock.advance(by: latency)
+            // The host's play, as a solo home run.
+            var play = sim.publicView()
+            XCTAssertEqual(play.phase, .play)
+            let hit = B.HitRecord(kind: .homeRun, speed: 60, launch: 30, spray: 0, hang: 1.6, distance: 110, fielder: 7,
+                                  fieldX: 0, fieldY: 96, fieldTime: 1.6, runners: [4, -1, -1, -1], runs: 1)
+            play.hit = hit
+            play.chance = nil
+            play.throwChoice = nil
+            play.call = .inPlay
+            play.runs[play.half] += 1
+            let arrived = clock.now()
+            batter.receive(play, at: arrived)
+            XCTAssertEqual(batter.playArrival, swingAt, "latency \(latency)")
+            let m = try XCTUnwrap(batter.moments.current, "latency \(latency)")
+            XCTAssertEqual(m.card, .homeRun(batter: sim[0], team: play.half, runs: 1))
+            XCTAssertEqual(m.start, swingAt + hit.hang + M.homeRunDelay, accuracy: 1e-9)
+            XCTAssertGreaterThan(m.start, arrived, "after the view came back")
+            XCTAssertLessThanOrEqual(m.end, swingAt + hit.duration - M.endMargin + 1e-9)
+            XCTAssertNotNil(batter.moment(at: m.start + 0.5))
+            // A watcher's card, timed from when the view reached them, comes up a little later.
+            let watcher = BaseballClient(me: sim[1])
+            watcher.receive(play, at: arrived + latency)
+            let theirs = try XCTUnwrap(watcher.moments.current)
+            XCTAssertEqual(theirs.start - m.start, arrived + latency - swingAt, accuracy: 1e-9)
+            // The trot: in order, and the batter is home by the time the play is due to end on this phone.
+            var last = -1.0
+            for k in 0...100 {
+                let t = hit.duration * Double(k) / 100
+                let s = B.runner(start: 0, end: 4, hit: hit, at: batter.motionTime(at: swingAt + t)).s
+                XCTAssertGreaterThanOrEqual(s, last - 1e-9)
+                last = s
+            }
+            XCTAssertEqual(B.runner(start: 0, end: 4, hit: hit, at: batter.motionTime(at: swingAt + hit.duration)).s, 4)
         }
     }
 

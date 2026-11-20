@@ -704,10 +704,14 @@ private struct CallSlot: View {
         }
     }
 
-    /// The call once it is revealed, otherwise the moment note; nothing between half-innings or at the end.
+    /// The call once it is revealed, otherwise the moment note; nothing between half-innings or at the end. A home
+    /// run's banner is its call (`SpoonBallMoments.takesOverCall`), so the slot is empty once it lands.
     private var current: Item? {
         guard view.phase == .aim || view.phase == .pitch || view.phase == .play else { return nil }
-        if view.phase == .play, revealClock >= revealTime, let call = call { return call }
+        if view.phase == .play, revealClock >= revealTime {
+            if client.moments.takesOverCall(for: view) { return nil }
+            if let call = call { return call }
+        }
         return moment
     }
 
@@ -815,7 +819,9 @@ private struct CallSlot: View {
                     sub = "Safe at \(Baseball.baseName(base))"
                 }
             }
-            if hit.runs > 0 { sub = hit.runs == 1 ? "1 run scores" : "\(hit.runs) runs score" }
+            // The runs that counted (the run limit can cut some), as the scoreboard and the home run card say.
+            let runs = client.moments.runsCounted(on: view) ?? hit.runs
+            if runs > 0 { sub = runs == 1 ? "1 run scores" : "\(runs) runs score" }
             let good = hit.kind.isHit || hit.kind == .fieldersChoice
             return item(title, sub, good ? batting : pitching, big: hit.kind == .homeRun)
         case nil: return nil
@@ -823,11 +829,18 @@ private struct CallSlot: View {
     }
 }
 
-/// The big moments, drawn from `SpoonBallMoments` on every frame while one is due (the timing, the words and
-/// which card all come from there): the now-batting card hanging at the top (`SpoonBallMomentLayout`), the home run
-/// card in the same band with paper confetti in the team's colours, and the inning card in the middle while the
-/// sides switch. Each fades and rises 12 pt in and fades out on its own clock (Reduce Motion: the fade only, no
-/// confetti), takes no touches, carries its VoiceOver line and is announced once.
+/// The big moments, drawn from `SpoonBallMoments` (the timing, the words and which card all come from there): the
+/// now-batting card in the top band, or in the pitcher's own top-left corner on their phone
+/// (`SpoonBallMomentLayout.nowBattingPlace`); the home run banner along the top edge between the app's circles and
+/// the scoreboard, with paper confetti in the team's colours; the inning card in the middle while the sides switch.
+/// Each fades and rises 12 pt in and fades out on its own clock (Reduce Motion: the fade only, no confetti), takes
+/// no touches, carries its VoiceOver line and is announced once.
+///
+/// It redraws every frame only while a card is up: otherwise its timeline is paused, and a task sleeps until the
+/// next card starts or the one up ends (`SpoonBallMoments.nextChange`) and wakes it, so nothing is drawn 30 times
+/// a second for nothing. The confetti is drawn outside the card, from the card's start for as long as the home
+/// run's play is the view here, so the pieces keep falling after the banner has gone; the next phase's view
+/// fades them out, and `ConfettiView` stops on its own once they are off screen.
 private struct SpoonBallMomentsOverlay: View {
     let view: Baseball.PublicView
     let client: BaseballClient
@@ -835,38 +848,55 @@ private struct SpoonBallMomentsOverlay: View {
     let me: PlayerID
     let players: [PlayerInfo]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Bumped when a card starts or ends, so `paused` and the confetti are looked at again.
+    @State private var wake = 0
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: !client.moments.isPending(at: clock.now()))) { _ in
-            let shown = client.moment(at: clock.now())
-            ZStack {
-                if let shown {
-                    let text = SpoonBallMoments.text(for: shown.card, me: me, myTeam: view.team(of: me),
-                                                     name: { name(of: $0) })
-                    placed(card(shown, text: text), kind: shown.card.kind)
-                        .opacity(shown.opacity)
-                        .offset(y: reduceMotion ? 0 : shown.rise)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text(text.voiceOver))
-                        .onAppear { announce(shown.id, text.voiceOver) }
-                        .onChange(of: shown.id) { _, id in announce(id, text.voiceOver) }
-                }
+        let _ = wake
+        let now = clock.now()
+        let confetti = client.moments.confetti(at: now)
+        ZStack {
+            if let confetti, case let .homeRun(_, team, _)? = client.moments.current?.card {
+                // A home run's paper confetti in the batting team's colours, butter and cream (`ConfettiView`
+                // draws nothing under Reduce Motion). The same seed on every phone.
+                ConfettiView(count: 24, seed: UInt64(clamping: view.pitchNumber),
+                             colors: [SpoonBallColors.style(team).bright.color, AppTheme.Accent.butter,
+                                      KitchenPalette.chalk.color])
+                    .id(confetti)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay {
-                // A home run's paper confetti in the batting team's colours, butter and cream (`ConfettiView` draws
-                // nothing under Reduce Motion). The same seed on every phone.
-                if let shown, shown.card.kind == .homeRun {
-                    ConfettiView(count: 24, seed: UInt64(clamping: view.pitchNumber),
-                                 colors: [SpoonBallColors.style(shown.card.team).bright.color, AppTheme.Accent.butter,
-                                          KitchenPalette.chalk.color])
-                        .id(shown.id)
-                        .ignoresSafeArea()
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: client.moment(at: now) == nil)) { _ in
+                let shown = client.moment(at: clock.now())
+                ZStack {
+                    if let shown {
+                        let text = SpoonBallMoments.text(for: shown.card, me: me, myTeam: view.team(of: me),
+                                                         name: name(of:))
+                        placed(card(shown, text: text), kind: shown.card.kind)
+                            .opacity(shown.opacity)
+                            .offset(y: reduceMotion ? 0 : shown.rise)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(Text(text.voiceOver))
+                            .onAppear { announce(shown.id, text.voiceOver) }
+                            .onChange(of: shown.id) { _, id in announce(id, text.voiceOver) }
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .animation(.easeOut(duration: 0.35), value: confetti)
         .allowsHitTesting(false)
+        .task(id: client.moments.current) {
+            // Sleep until the card starts, then until it ends; each wake redraws with the timeline let go or paused.
+            while let next = client.moments.nextChange(after: clock.now()) {
+                try? await Task.sleep(for: .seconds(max(next - clock.now(), 0) + 0.01))
+                if Task.isCancelled { return }
+                wake &+= 1
+            }
+        }
     }
+
+    private var place: SpoonBallMomentLayout.Place { SpoonBallMomentLayout.nowBattingPlace(view, me: me) }
 
     private func name(of id: PlayerID) -> String {
         players.first { $0.id == id }?.name ?? "Player"
@@ -882,17 +912,45 @@ private struct SpoonBallMomentsOverlay: View {
         AccessibilityNotification.Announcement(line).post()
     }
 
-    /// The top band for the now-batting and home run cards, the middle of the screen for the inning card.
+    /// Each card in its place (`SpoonBallMomentLayout`): the now-batting card centred in the top band or in the
+    /// pitcher's corner, the home run banner centred between the app's circles and the scoreboard, the inning
+    /// card in the middle of the screen.
     @ViewBuilder
     private func placed<Content: View>(_ content: Content, kind: SpoonBallMoments.Kind) -> some View {
-        if kind == .inningChange {
+        switch kind {
+        case .inningChange:
             content
-        } else {
+        case .homeRun:
             VStack(spacing: 0) {
                 content
+                    .frame(maxWidth: SpoonBallMomentLayout.homeRunSize.width,
+                           maxHeight: SpoonBallMomentLayout.homeRunSize.height)
+                    .frame(maxWidth: .infinity)
                 Spacer(minLength: 0)
             }
-            .padding(.top, SpoonBallMomentLayout.bandTop)
+            .padding(.top, SpoonBallMomentLayout.homeRunTop)
+            .padding(.leading, SpoonBallMomentLayout.homeRunLeading)
+            .padding(.trailing, SpoonBallMomentLayout.homeRunTrailing)
+        case .nowBatting:
+            if place == .pitcherCorner {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        content
+                            .frame(width: SpoonBallMomentLayout.pitcherCornerSize.width)
+                            .frame(maxHeight: SpoonBallMomentLayout.pitcherCornerSize.height)
+                        Spacer(minLength: 0)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, SpoonBallMomentLayout.pitcherCornerTop)
+                .padding(.leading, SpoonBallLayout.sideMargin)
+            } else {
+                VStack(spacing: 0) {
+                    content
+                    Spacer(minLength: 0)
+                }
+                .padding(.top, SpoonBallMomentLayout.bandTop)
+            }
         }
     }
 
@@ -900,7 +958,7 @@ private struct SpoonBallMomentsOverlay: View {
     private func card(_ shown: SpoonBallMoments.Shown, text: SpoonBallMoments.CardText) -> some View {
         switch shown.card {
         case let .nowBatting(batter, team, _):
-            NowBattingCard(text: text, player: player(batter), team: team)
+            NowBattingCard(text: text, player: player(batter), team: team, stacked: place == .pitcherCorner)
         case let .homeRun(batter, team, _):
             HomeRunCard(text: text, player: batter.flatMap { player($0) }, team: team)
         case let .inningChange(_, half, runs, batter):
@@ -909,42 +967,124 @@ private struct SpoonBallMomentsOverlay: View {
     }
 }
 
-/// "Now batting", the batter's avatar and name, their team mark and their hits so far, in one row on a solid
-/// capsule with a bar in the team's colour down its leading edge. At most `SpoonBallMomentLayout.nowBattingSize`:
-/// a long name shrinks rather than wraps.
+/// "Now batting", the batter's avatar and name, their team mark and their hits so far, with a bar in the team's
+/// colour down its leading edge. In the band, one row on a solid capsule at most
+/// `SpoonBallMomentLayout.nowBattingSize`: when a long name or large text leaves no room, the row drops the hits
+/// (VoiceOver still says them) rather than cut anything short. In the pitcher's corner (`stacked`), three short
+/// lines on a solid tile at most `pitcherCornerSize`, so the name and the hits each have a line of their own.
 private struct NowBattingCard: View {
     let text: SpoonBallMoments.CardText
     let player: PlayerInfo?
     let team: Int
+    var stacked = false
 
     var body: some View {
-        HStack(spacing: AppTheme.Spacing.xs) {
-            Text(text.title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.Ink.secondary)
-            if let player {
-                PlayerAvatarView(player: player, size: 28)
-                    .playerMark(colorIndex: player.colorIndex, avatarSize: 28)
-            }
-            if let name = text.name {
-                Text(name)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(AppTheme.Ink.primary)
-                    .layoutPriority(1)
-            }
-            TeamMark(team: team, size: 16)
-            if let detail = text.detail {
-                Text(detail)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(AppTheme.Ink.secondary)
+        Group {
+            if stacked {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(text.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(AppTheme.Ink.secondary)
+                    HStack(spacing: AppTheme.Spacing.xxs) {
+                        avatar(24)
+                        name(.headline.weight(.bold))
+                    }
+                    HStack(spacing: AppTheme.Spacing.xxs) {
+                        TeamMark(team: team, size: 14)
+                        if let detail = text.detail {
+                            Text(detail)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(AppTheme.Ink.secondary)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, AppTheme.Spacing.s)
+                .padding(.trailing, AppTheme.Spacing.xs)
+                .padding(.vertical, AppTheme.Spacing.xs)
+                .overlay(alignment: .leading) { bar.padding(.vertical, AppTheme.Spacing.s) }
+                .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    row(withHits: true)
+                    row(withHits: false)
+                }
+                .padding(.horizontal, AppTheme.Spacing.m)
+                .frame(height: SpoonBallMomentLayout.nowBattingSize.height)
+                .overlay(alignment: .leading) { bar.padding(.vertical, AppTheme.Spacing.xs) }
+                .hudSolid(in: Capsule())
+                .frame(maxWidth: SpoonBallMomentLayout.nowBattingSize.width)
             }
         }
         .fontDesign(.rounded)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(.horizontal, AppTheme.Spacing.m)
-        .frame(height: SpoonBallMomentLayout.nowBattingSize.height)
+    }
+
+    private func row(withHits: Bool) -> some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
+            Text(text.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AppTheme.Ink.secondary)
+            avatar(28)
+            name(.title3.weight(.bold))
+            TeamMark(team: team, size: 16)
+            if withHits, let detail = text.detail {
+                Text(detail)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AppTheme.Ink.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func avatar(_ size: CGFloat) -> some View {
+        if let player {
+            PlayerAvatarView(player: player, size: size)
+                .playerMark(colorIndex: player.colorIndex, avatarSize: size)
+        }
+    }
+
+    @ViewBuilder
+    private func name(_ font: Font) -> some View {
+        if let name = text.name {
+            Text(name)
+                .font(font)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .layoutPriority(1)
+        }
+    }
+
+    private var bar: some View {
+        Capsule()
+            .fill(SpoonBallColors.team(team))
+            .frame(width: 5)
+            .padding(.leading, 6)
+    }
+}
+
+/// The home run moment: a compact cream banner along the top edge (`SpoonBallMomentLayout.homeRun`), clear of the
+/// diamond the camera settles on for the trot: "Home run!" in serif, the batter's avatar, name and team mark and
+/// the runs that counted, with a bar in the team's colour down its leading edge. With no room for all of it the
+/// runs go first, then the name (VoiceOver still says everything).
+private struct HomeRunCard: View {
+    let text: SpoonBallMoments.CardText
+    let player: PlayerInfo?
+    let team: Int
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            row(name: true, runs: true)
+            row(name: true, runs: false)
+            row(name: false, runs: false)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+        .padding(.leading, AppTheme.Spacing.m)
+        .padding(.trailing, AppTheme.Spacing.s)
+        .frame(height: SpoonBallMomentLayout.homeRunSize.height)
         .overlay(alignment: .leading) {
             Capsule()
                 .fill(SpoonBallColors.team(team))
@@ -952,55 +1092,32 @@ private struct NowBattingCard: View {
                 .padding(.vertical, AppTheme.Spacing.xs)
                 .padding(.leading, 6)
         }
-        .hudSolid(in: Capsule())
-        .frame(maxWidth: SpoonBallMomentLayout.nowBattingSize.width)
+        .cardSurface(radius: SpoonBallMomentLayout.homeRunSize.height / 2, elevation: .lifted)
     }
-}
 
-/// The home run moment: a cream card with "Home run!" in serif, the batter's avatar, name and team mark and the
-/// runs that scored, under a band in the team's colour (like Kickabout's goal card).
-private struct HomeRunCard: View {
-    let text: SpoonBallMoments.CardText
-    let player: PlayerInfo?
-    let team: Int
-
-    var body: some View {
-        VStack(spacing: AppTheme.Spacing.xxs) {
+    private func row(name: Bool, runs: Bool) -> some View {
+        HStack(spacing: AppTheme.Spacing.xs) {
             Text(text.title)
-                .textRole(.displayLarge)
+                .font(.system(.title3, design: .serif).weight(.bold))
                 .foregroundStyle(AppTheme.Ink.primary)
-            HStack(spacing: AppTheme.Spacing.xs) {
-                if let player {
-                    PlayerAvatarView(player: player, size: 32)
-                        .playerMark(colorIndex: player.colorIndex, avatarSize: 32)
-                }
-                if let name = text.name {
-                    Text(name)
-                        .textRole(.cardTitle)
-                        .foregroundStyle(AppTheme.Ink.primary)
-                }
-                TeamMark(team: team, size: 16)
-                if let detail = text.detail {
-                    Text(detail)
-                        .textRole(.secondary)
-                }
+            if let player {
+                PlayerAvatarView(player: player, size: 24)
+                    .playerMark(colorIndex: player.colorIndex, avatarSize: 24)
+            }
+            if name, let who = text.name {
+                Text(who)
+                    .font(.headline.weight(.bold))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.primary)
+            }
+            TeamMark(team: team, size: 14)
+            if runs, let detail = text.detail {
+                Text(detail)
+                    .font(.subheadline.weight(.semibold))
+                    .fontDesign(.rounded)
+                    .foregroundStyle(AppTheme.Ink.secondary)
             }
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(.horizontal, AppTheme.Spacing.xl)
-        .padding(.top, AppTheme.Spacing.m)
-        .padding(.bottom, AppTheme.Spacing.s)
-        .overlay(alignment: .top) {
-            Capsule()
-                .fill(SpoonBallColors.team(team))
-                .frame(height: 5)
-                .padding(.horizontal, AppTheme.Spacing.xl)
-                .padding(.top, 6)
-        }
-        .cardSurface(radius: AppTheme.Radius.card, elevation: .lifted)
-        .frame(maxWidth: SpoonBallMomentLayout.homeRunSize.width)
     }
 }
 
