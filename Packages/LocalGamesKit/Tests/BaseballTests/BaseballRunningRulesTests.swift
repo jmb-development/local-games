@@ -756,6 +756,47 @@ final class BaseballRunningRulesTests: XCTestCase {
         XCTAssertEqual(ends[1], expected, "the runner from third: \(ends), home \(runnerHome), ball \(ballHome)")
     }
 
+    /// A steal and then a foul pop-up nobody catches: a dead ball, so the stealer is back on first and nobody is
+    /// drawn running, on the host or on any phone.
+    func testAMissedFoulPopEndsASteal() throws {
+        var rng = GameRNG(seed: 23)
+        for seed in 1...6000 as ClosedRange<UInt64> {
+            var sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(B.initialState(players: sim.players, seed: seed, chase: B.chaseFielding, running: true,
+                                             stealing: true, flight: true))
+            sim.state.bases = 0b001
+            let y = Double.random(in: -0.8...0.8, using: &rng)
+            try sim.send(.pitch(B.Aim(kind: .simmer, x: 0, y: y, accuracy: 1)), as: try XCTUnwrap(sim.state.pitcher))
+            let p = try XCTUnwrap(sim.state.pitch)
+            while B.phaseElapsed(sim.state) < 0.1 { try sim.tick(B.dt) }
+            let stealer = try XCTUnwrap(B.stealBy(sim.state))
+            try sim.send(.run(B.RunCall(pitch: p.number, seq: 1, runners: 1 << 1, go: true, time: 0.1)), as: stealer)
+            XCTAssertNotNil(sim.state.steal)
+            let early = Double.random(in: -0.15...0.15, using: &rng)
+            while B.phaseElapsed(sim.state) < p.plateTime + max(early, 0) + 0.02 { try sim.tick(B.dt) }
+            try sim.send(.swing(B.Swing(pitch: p.number, time: p.plateTime + early,
+                                        height: p.y - Double.random(in: 0...0.35, using: &rng),
+                                        power: Double.random(in: 0.2...1, using: &rng), x: p.x)),
+                         as: try XCTUnwrap(sim.state.batter))
+            guard sim.state.chance?.foul == true else { continue }
+            XCTAssertEqual(sim.state.run?.steal, 1 << 1, "the stealer is on the way")
+            var steps = 0
+            while sim.state.chance != nil, sim.state.phase == .play, steps < 900 {
+                try sim.tick(B.dt)
+                steps += 1
+            }
+            XCTAssertEqual(sim.state.call, .foul)
+            XCTAssertNil(sim.state.steal)
+            XCTAssertNil(sim.state.run)
+            let view = sim.publicView()
+            XCTAssertNil(view.steal, "nobody drawn stealing on a dead ball")
+            XCTAssertNil(view.run)
+            XCTAssertEqual(sim.state.bases, 0b001)
+            return
+        }
+        throw XCTSkip("no foul pop found")
+    }
+
     /// A foul pop-up nobody catches with runners on first and second, both sent on while it is up: it is a dead
     /// ball, so everyone goes back to their bag, nobody scores or is out, and the count gets its strike.
     func testAMissedFoulPopSendsTheRunnersBack() throws {

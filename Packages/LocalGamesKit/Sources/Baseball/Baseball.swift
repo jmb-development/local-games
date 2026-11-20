@@ -1081,8 +1081,10 @@ public enum Baseball: GameDefinition {
         state.chance = nil
         state.ifFielded = nil
         state.ifMissed = nil
-        // A dead ball: every runner goes back to their bag, whoever was sent on (base running), the board as it was.
+        // A dead ball: every runner goes back to their bag, whoever was sent on or stealing (base running), the
+        // board as it was.
         clearRun(&state)
+        state.steal = nil
         state.call = .foul
         if state.strikes < strikesForOut - 1 { state.strikes += 1 }
         // From the miss, or from the ball reaching the glove spot if the try came early.
