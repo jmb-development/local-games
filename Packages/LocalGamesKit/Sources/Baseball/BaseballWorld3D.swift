@@ -540,14 +540,17 @@ final class SpoonBallScene {
         return holder
     }
 
-    /// The strike zone: a square cookie cutter standing across the plate on its rim. Three layers: a dark edge
-    /// behind (it outlines the frame on the pale cloth), the cutter's lit cream enamel band (0.9 deep, so it has a
-    /// top, a side and a highlight: an object, not a drawn rectangle) and a chalk hairline on its front face (the
-    /// guaranteed read; butter at the moment to let go). A faint chalk pane fills it. Then the pitcher's target,
-    /// the crossing mark, the batter's spoon ring, the closing ring and the miss line.
+    /// The strike zone: a thin square frame standing across the plate on its rim, sized to the batter
+    /// (`SpoonBallProportions`). Three layers: a faint dark edge behind (it outlines the frame on the pale cloth),
+    /// a slim, shallow cream enamel band (a thin cutter's edge, not a glass box), and a chalk hairline on its front
+    /// face (the guaranteed read; butter at the moment to let go). A very faint chalk pane fills it. The drawn band
+    /// sits inside `cutterBand` from the zone's edge, so everything kept clear of `zoneOuter` is clear of it. Then
+    /// the pitcher's target, the crossing mark, the batter's spoon ring, the closing ring and the miss line.
     private func makeZone() {
-        let half = F.zoneScale, band = F.cutterBand
-        let mid = half + band / 2   // the band's centre line
+        let half = F.zoneScale, k = SpoonBallProportions.figure
+        let band = 0.15 * k            // the drawn band's face, inside `F.cutterBand`
+        let mid = half + band / 2      // the band's centre line
+        let deep = 0.12 * k            // how deep the band is behind its face
         /// Four bars `width` wide on the band's centre line, `depth` deep, at z.
         func bars(width: Float, depth: Float, z: Float, corner: Float = 0, _ material: any RealityKit.Material, into holder: Entity) {
             for (w, h, x, y) in [(2 * mid + width, width, 0, mid), (2 * mid + width, width, 0, -mid),
@@ -557,16 +560,19 @@ final class SpoonBallScene {
                 holder.addChild(e)
             }
         }
-        // The band stands from z = -0.8 to 0.1: its face just behind the zone plane's marks, its depth behind.
-        bars(width: 0.5, depth: 0.06, z: -0.82, KitchenMaterial.unlit(KitchenPalette.rubber, opacity: 0.7), into: zoneFrame)
-        bars(width: band, depth: 0.9, z: -0.35, corner: 0.1, KitchenMaterial.enamel(tint: KitchenPalette.ceramic), into: zoneFrame)
-        bars(width: 0.12, depth: 0.02, z: 0.11, KitchenMaterial.unlit(KitchenPalette.chalk), into: hairlineChalk)
-        bars(width: 0.14, depth: 0.02, z: 0.11, KitchenMaterial.unlit(KitchenPalette.butter), into: hairlineButter)
+        // The band's face at z = 0.1, just behind the zone plane's marks, its shallow depth behind; the faint dark
+        // edge just behind that.
+        bars(width: band + 0.08 * k, depth: 0.02, z: 0.1 - deep - 0.03,
+             KitchenMaterial.unlit(KitchenPalette.rubber, opacity: 0.4), into: zoneFrame)
+        bars(width: band, depth: deep, z: 0.1 - deep / 2, corner: 0.03 * k,
+             KitchenMaterial.enamel(tint: KitchenPalette.ceramic), into: zoneFrame)
+        bars(width: 0.08 * k, depth: 0.02, z: 0.11, KitchenMaterial.unlit(KitchenPalette.chalk), into: hairlineChalk)
+        bars(width: 0.1 * k, depth: 0.02, z: 0.11, KitchenMaterial.unlit(KitchenPalette.butter), into: hairlineButter)
         hairlineButter.isEnabled = false
         zoneFrame.addChild(hairlineChalk)
         zoneFrame.addChild(hairlineButter)
         let pane = ModelEntity(mesh: .generatePlane(width: 2 * half, height: 2 * half),
-                               materials: [KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.10)])
+                               materials: [KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.04)])
         pane.position = [0, 0, -0.05]
         zoneFrame.addChild(pane)
         zoneFrame.position = [0, F.zoneY, 0]
