@@ -157,6 +157,21 @@ public final class HostSession: PlaySession {
         }
     }
 
+    /// Picks `value` for the selected game's setting `settingID` (`GameSetting`, e.g. Spoon Ball's difficulty),
+    /// shared with everyone through the lobby and used from the next match. Ignored while playing, with no game
+    /// selected, or for a setting or choice the game doesn't have.
+    public func setGameSetting(_ settingID: String, to value: String) {
+        guard !hasLeft, phase.kind != .playing, let game = selectedGame,
+              let setting = game.settings.first(where: { $0.id == settingID }), setting.choice(value) != nil else { return }
+        let gameID = game.id
+        pump.perform { [weak self] in
+            guard let self, self.lobby.selectedGameID == gameID,
+                  self.lobby.gameSettings[gameID]?[settingID] != value else { return }
+            self.lobby.gameSettings[gameID, default: [:]][settingID] = value
+            self.publishLobby()
+        }
+    }
+
     /// Starts the selected game with everyone in the lobby. Returns false (and does nothing) if
     /// `startBlockedReason` is non-nil. `seed` is random unless given (tests).
     @discardableResult

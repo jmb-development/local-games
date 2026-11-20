@@ -22,12 +22,12 @@ final class BaseballFieldingFeelTests: XCTestCase {
             let late = Double.random(in: -0.2...0.2, using: &rng)
             let power = Double.random(in: 0.15...1, using: &rng)
             let swing = B.Swing(pitch: 1, time: pitch.plateTime + late, height: y, power: power)
-            guard let contact = B.contact(pitch: pitch, swing: swing) else { continue }
-            let ball = B.battedBall(contact, pitch: pitch, rng: &rng)
+            guard let contact = B.contact(pitch: pitch, swing: swing, difficulty: .easy) else { continue }
+            let ball = B.battedBall(contact, pitch: pitch, difficulty: .easy, rng: &rng)
             guard !ball.isFoul else { continue }
             let bases = Int.random(in: 0...7, using: &rng)
             let auto = B.fieldBall(ball, bases: bases, outs: 0, rng: &rng)
-            guard let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: 0, rng: &rng) else { continue }
+            guard let contest = B.fieldingChance(ball, auto: auto, bases: bases, outs: 0, difficulty: .easy, rng: &rng) else { continue }
             var fielded = contest.fielded, missed = contest.missed
             fielded.chance = contest.chance
             fielded.fielded = true

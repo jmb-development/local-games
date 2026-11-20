@@ -150,9 +150,9 @@ final class BaseballPitchFlightTests: XCTestCase {
             XCTAssertEqual(seen.x, pitch.x, accuracy: 1e-5)
             XCTAssertEqual(seen.y, pitch.y, accuracy: 1e-5)
             let swing = B.Swing(pitch: pitch.number, time: pitch.plateTime, height: seen.y, power: 0.5, x: seen.x)
-            let offset = B.spoonOffset(pitch: pitch, swing: swing)
+            let offset = B.spoonOffset(pitch: pitch, swing: swing, difficulty: .easy)
             XCTAssertEqual(offset.spot, 0, accuracy: 1e-4)
-            let contact = try XCTUnwrap(B.contact(pitch: pitch, swing: swing))
+            let contact = try XCTUnwrap(B.contact(pitch: pitch, swing: swing, difficulty: .easy))
             XCTAssertEqual(contact.grade, .perfect)
             // The spoon ring for that aim sits on the drawn ball (just in front of the cutter).
             let ring = F.aimWorld(seen)

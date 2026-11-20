@@ -155,8 +155,10 @@ final class SpoonBallScene {
     private lazy var spoonRing = Entity()
     private lazy var spoonRingOval = Entity()
     private lazy var spoonDot = Entity()
-    /// The thin chalk oval inside the spoon ring: the part that makes a Perfect.
-    private lazy var perfectOval = Entity()
+    /// The thin chalk oval inside the spoon ring: the part that makes a Perfect, one per level, each built at its
+    /// true radius (`SpoonBallFraming.perfectOvalRadius`) so the chalk line is the same width on both; the
+    /// match's level's is shown.
+    private var perfectOvals: [SpoonBallDifficulty: Entity] = [:]
     /// The batter's read: a ring on the zone plane at the ball's current spot that closes to the ball's size as
     /// it crosses (unit radius, scaled every frame; chalk, or butter at the moment to let go).
     private lazy var closingRing = Entity()
@@ -463,8 +465,10 @@ final class SpoonBallScene {
         batter.entity.position = F.batterSpot
         root.addChild(batter.entity)
 
-        // The wooden spoon, held at the hands (posed every frame by `SpoonBallSwing.pose`).
-        let rest = SpoonBallSwing.pose(aim: .zero, kind: SpoonBallPieces.kind(team: 0), load: 0, progress: nil)
+        // The wooden spoon, held at the hands (posed every frame by `SpoonBallSwing.pose`; the level only shapes the
+        // line through a ring at contact, so any does for the rest pose).
+        let rest = SpoonBallSwing.pose(aim: .zero, kind: SpoonBallPieces.kind(team: 0), difficulty: .easy, load: 0,
+                                       progress: nil)
         spoonPivot.position = rest.hands
         spoonPivot.addChild(SpoonBallLook.spoon())
         root.addChild(spoonPivot)
@@ -626,11 +630,14 @@ final class SpoonBallScene {
                                              upright: true, lift: 0))
         spoonRingOval.addChild(Self.flatRing(radius: 1, width: 0.14, colour: KitchenPalette.butter, opacity: 1,
                                              upright: true, lift: 0.01))
-        // The part of the ring that makes a Perfect (`Baseball.perfectSpot` of it): a thin chalk oval.
-        let spot = Float(Baseball.perfectSpot)
-        perfectOval = Self.flatRing(radius: spot, width: 0.07, colour: KitchenPalette.chalk, opacity: 0.9, upright: true,
-                                    lift: 0.012)
-        spoonRingOval.addChild(perfectOval)
+        // The part of the ring that makes a Perfect (`Tuning.perfectSpot` of it): a thin chalk oval per level.
+        for difficulty in SpoonBallDifficulty.allCases {
+            let oval = Self.flatRing(radius: F.perfectOvalRadius(difficulty), width: 0.07, colour: KitchenPalette.chalk,
+                                     opacity: 0.9, upright: true, lift: 0.012)
+            oval.isEnabled = difficulty == .easy
+            perfectOvals[difficulty] = oval
+            spoonRingOval.addChild(oval)
+        }
         spoonRing.addChild(spoonRingOval)
         let sweet = ModelEntity(mesh: .generateCylinder(height: 0.04, radius: 0.22),
                                 materials: [KitchenMaterial.unlit(KitchenPalette.butter)])
@@ -948,8 +955,8 @@ final class SpoonBallScene {
         let target = spoonAim(client: client, view: view, now: now)?.aim ?? .zero
         let aim = SpoonBallSwing.easedAim(poseAim, toward: target, delta: delta, swung: progress != nil)
         poseAim = aim
-        let pose = SpoonBallSwing.pose(aim: aim, kind: SpoonBallPieces.kind(team: view.battingTeam), load: load,
-                                       progress: progress)
+        let pose = SpoonBallSwing.pose(aim: aim, kind: SpoonBallPieces.kind(team: view.battingTeam), difficulty: view.level,
+                                       load: load, progress: progress)
         if simd_distance(batter.entity.position, pose.feet) > 0.0005 { batter.entity.position = pose.feet }
         batter.entity.orientation = simd_quatf(angle: F.batterTurn, axis: [0, 1, 0])
         // Leaning about the world's z (in the piece's turned frame), so the body and the hands go straight in.
@@ -1283,9 +1290,12 @@ final class SpoonBallScene {
         if let ring {
             let p = F.aimWorld(ring.aim)
             if simd_distance(spoonRing.position, p) > 0.0001 { spoonRing.position = p }
-            let r = F.aimRadii(power: ring.power)
+            // The rules' ring at the match's level (`SpoonBallDifficulty.Tuning.reach`), and inside it that level's
+            // Perfect oval.
+            let r = F.aimRadii(power: ring.power, difficulty: view.level)
             let scale = SIMD3<Float>(r.x, r.y, 1)
             if simd_distance(spoonRingOval.scale, scale) > 0.0001 { spoonRingOval.scale = scale }
+            for (difficulty, oval) in perfectOvals { Self.setEnabled(oval, difficulty == view.level) }
         }
 
         // Where I was against where it was: a chalk line from the ring's middle to the crossing mark, on a miss,
@@ -1311,7 +1321,7 @@ final class SpoonBallScene {
         if view.phase == .pitch, let pitch = view.pitch, client.mySwing == nil {
             let c = Baseball.ringClosure(pitch, at: pitchTime)
             if c >= F.closingRingFrom, c < 1.12 { closing = (Baseball.pitchPoint(pitch, at: pitchTime), c) }
-            if c >= 0 { glow = F.zoneGlow(closure: c, flight: pitch.flight) }
+            if c >= 0 { glow = F.zoneGlow(closure: c, flight: pitch.flight, difficulty: view.level) }
         }
         Self.setEnabled(closingRing, closing != nil)
         if let closing {
@@ -1384,7 +1394,8 @@ final class SpoonBallScene {
         var struck: (age: Double, butter: Bool)?
         if let age = contactAge(view: view, client: client, now: now, playTime: playTime), age < 0.45,
            let pitch = view.pitch {
-            let grade = client.myContact?.grade ?? view.swing.flatMap { Baseball.contact(pitch: pitch, swing: $0)?.grade }
+            let grade = client.myContact?.grade
+                ?? view.swing.flatMap { Baseball.contact(pitch: pitch, swing: $0, difficulty: view.level)?.grade }
             if grade == .perfect || grade == .good { struck = (age, grade == .perfect) }
         }
         Self.setEnabled(contactShock, struck != nil)

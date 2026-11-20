@@ -22,12 +22,15 @@ public struct LobbyState: Codable, Hashable, Sendable {
     /// The wire version of each game every human phone has (`GameInfo.wireVersion` by game id), by
     /// `PlayerID.rawValue`, from each `hello` (the host's own included). See `versionGap(for:)`.
     public var gameVersions: [String: [String: Int]]
+    /// The host's lobby picks (`GameSetting`) by game id, then setting id, so every phone shows them. Only what
+    /// the host picked; a game's defaults fill in the rest (`settings(for:)`).
+    public var gameSettings: [String: [String: String]]
 
     /// Creates a lobby snapshot.
     public init(sessionName: String, hostID: PlayerID, players: [PlayerInfo], selectedGameID: String? = nil,
                 maxPlayers: Int = PlayerPalette.count, isGameInProgress: Bool = false,
                 awayPlayerIDs: [String] = [], botSkills: [String: BotSkill] = [:],
-                gameVersions: [String: [String: Int]] = [:]) {
+                gameVersions: [String: [String: Int]] = [:], gameSettings: [String: [String: String]] = [:]) {
         self.sessionName = sessionName
         self.hostID = hostID
         self.players = players
@@ -37,15 +40,16 @@ public struct LobbyState: Codable, Hashable, Sendable {
         self.awayPlayerIDs = awayPlayerIDs
         self.botSkills = botSkills
         self.gameVersions = gameVersions
+        self.gameSettings = gameSettings
     }
 
     private enum CodingKeys: String, CodingKey {
         case sessionName, hostID, players, selectedGameID, maxPlayers, isGameInProgress, awayPlayerIDs, botSkills
-        case gameVersions
+        case gameVersions, gameSettings
     }
 
-    /// Decodes a snapshot; fields added later (`awayPlayerIDs`, `botSkills`) default to empty, so an older host's
-    /// lobby still decodes.
+    /// Decodes a snapshot; fields added later (`awayPlayerIDs`, `botSkills`, `gameVersions`, `gameSettings`)
+    /// default to empty, so an older host's lobby still decodes.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         sessionName = try c.decode(String.self, forKey: .sessionName)
@@ -57,6 +61,28 @@ public struct LobbyState: Codable, Hashable, Sendable {
         awayPlayerIDs = try c.decodeIfPresent([String].self, forKey: .awayPlayerIDs) ?? []
         botSkills = try c.decodeIfPresent([String: BotSkill].self, forKey: .botSkills) ?? [:]
         gameVersions = try c.decodeIfPresent([String: [String: Int]].self, forKey: .gameVersions) ?? [:]
+        gameSettings = try c.decodeIfPresent([String: [String: String]].self, forKey: .gameSettings) ?? [:]
+    }
+
+    /// Encodes a snapshot as it always was; `gameSettings` only once the host has picked something, so a lobby
+    /// with no picks sends what it did before settings existed.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(sessionName, forKey: .sessionName)
+        try c.encode(hostID, forKey: .hostID)
+        try c.encode(players, forKey: .players)
+        try c.encodeIfPresent(selectedGameID, forKey: .selectedGameID)
+        try c.encode(maxPlayers, forKey: .maxPlayers)
+        try c.encode(isGameInProgress, forKey: .isGameInProgress)
+        try c.encode(awayPlayerIDs, forKey: .awayPlayerIDs)
+        try c.encode(botSkills, forKey: .botSkills)
+        try c.encode(gameVersions, forKey: .gameVersions)
+        if !gameSettings.isEmpty { try c.encode(gameSettings, forKey: .gameSettings) }
+    }
+
+    /// The picks for `game`'s settings: the host's where valid, the defaults otherwise (every setting present).
+    public func settings(for game: AnyGame) -> GameSettingValues {
+        GameSetting.resolve(gameSettings[game.id] ?? [:], for: game.settings)
     }
 
     /// Players whose seat is being held while they reconnect, in seat order.

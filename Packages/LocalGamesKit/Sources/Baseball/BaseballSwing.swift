@@ -82,10 +82,13 @@ public enum SpoonBallSwing {
     public static let footClear: Float = 1.05
     /// The steepest the spoon's line is at contact when a flatter line still crosses the ring (radians), the
     /// least run it reckons the slope over (so a ring right beside the hands does not stand the spoon on end), and
-    /// the part of the ring it must cross: seven tenths of the smallest ring (the one of a full-power swing).
+    /// the part of the ring it must cross: seven tenths of the smallest ring (the one of a full-power swing) at the
+    /// match's level.
     public static let maxTilt: Float = 0.6
     public static let minRun: Float = 3
-    public static var targetHalf: SIMD2<Float> { F.aimRadii(power: 1) * 0.7 }
+    public static func targetHalf(difficulty: SpoonBallDifficulty) -> SIMD2<Float> {
+        F.aimRadii(power: 1, difficulty: difficulty) * 0.7
+    }
     /// The lean in toward the plate for a ring still out of reach after the step, at most (radians).
     public static let maxLean: Float = 0.3
     /// The lean back from a ring close beside the hands, at most (radians).
@@ -188,7 +191,7 @@ public enum SpoonBallSwing {
 
     /// Solves the contact for a ring at `aim`: hands to the target's height (within their range), then a step and
     /// a lean until the target is within `reach` along the spoon, then the tilt that puts the line through it.
-    public static func contactLine(aim: Vec2, kind: SpoonBallPieces.Kind) -> Contact {
+    public static func contactLine(aim: Vec2, kind: SpoonBallPieces.Kind, difficulty: SpoonBallDifficulty) -> Contact {
         let t = target(aim: aim)
         let feet0 = F.batterSpot + SIMD3(F.batterShuffle(aim: aim), 0, 0)
         let y = min(max(t.y, handsLow), handsHigh)
@@ -219,7 +222,7 @@ public enum SpoonBallSwing {
             leanOut = -maxLeanBack * u * u * (3 - 2 * u)
         }
         let h = hands(step: step, lean: base + leanOut)
-        let tilt = tiltThrough(t, from: SIMD2(h.x, h.y))
+        let tilt = tiltThrough(t, from: SIMD2(h.x, h.y), difficulty: difficulty)
         let u = min(max((scoopFrom - t.y) / (scoopFrom - lineFloor), 0), 1)
         let roll = Float.pi / 2 * u * u * (3 - 2 * u)
         return Contact(feet: feet0 + SIMD3(step, 0, 0), step: step, leanOut: leanOut,
@@ -230,11 +233,12 @@ public enum SpoonBallSwing {
     /// `t` itself when the ring is a fair way along (`minRun` or more) at a modest slope (`maxTilt` or less);
     /// otherwise the line nearest that which still crosses the middle of the ring (`targetHalf` round `t`), so a
     /// ring right beside the hands, or high above them, never stands the spoon up on end.
-    static func tiltThrough(_ t: SIMD2<Float>, from h: SIMD2<Float>) -> Float {
+    static func tiltThrough(_ t: SIMD2<Float>, from h: SIMD2<Float>, difficulty: SpoonBallDifficulty) -> Float {
         let preferred = min(max(atan2(t.y - h.y, max(t.x - h.x, minRun)), -maxTilt), maxTilt)
         // The two lines from the hands that touch the oval: in the oval's own unit circle, at the hands' angle
         // plus and minus acos(1 / distance). Every line between them (the side the middle is on) crosses it.
-        let a = targetHalf.x, b = targetHalf.y
+        let half = targetHalf(difficulty: difficulty)
+        let a = half.x, b = half.y
         let q = SIMD2((h.x - t.x) / a, (h.y - t.y) / b)
         let d = simd_length(q)
         guard d > 1.001 else { return preferred }
@@ -252,13 +256,16 @@ public enum SpoonBallSwing {
     }
 
     /// The step toward the plate for a ring at `aim` (world units along +x, 0 ... `maxStep(kind)`).
-    public static func step(aim: Vec2, kind: SpoonBallPieces.Kind) -> Float { contactLine(aim: aim, kind: kind).step }
+    public static func step(aim: Vec2, kind: SpoonBallPieces.Kind, difficulty: SpoonBallDifficulty) -> Float {
+        contactLine(aim: aim, kind: kind, difficulty: difficulty).step
+    }
 
     /// The batter and the spoon for a ring at `aim`: `load` (0 ... 1) cocks the spoon back before the swing (the
     /// count-in as the pitch comes, or my own hold); `progress` is how far through the swing (nil before it; past
     /// 1 it holds the follow-through). At `progress == contact` the spoon lies along `contactLine` exactly.
-    public static func pose(aim: Vec2, kind: SpoonBallPieces.Kind, load: Float, progress: Double?) -> Pose {
-        let line = contactLine(aim: aim, kind: kind)
+    public static func pose(aim: Vec2, kind: SpoonBallPieces.Kind, difficulty: SpoonBallDifficulty, load: Float,
+                            progress: Double?) -> Pose {
+        let line = contactLine(aim: aim, kind: kind, difficulty: difficulty)
         let l = min(max(load, 0), 1)
         let eased = l * l * (3 - 2 * l)
         var cock = eased

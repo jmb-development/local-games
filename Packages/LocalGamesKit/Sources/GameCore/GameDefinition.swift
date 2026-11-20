@@ -64,6 +64,13 @@ public protocol GameDefinition {
     /// `players` is in seat order (the lobby order). `seed` is random per match; put a `GameRNG(seed:)` in your state.
     static func initialState(players: [PlayerInfo], seed: UInt64) -> State
 
+    /// The choices the host makes in the lobby before a match (`GameSetting`). Default: none.
+    static var settings: [GameSetting] { get }
+
+    /// The first state with the host's lobby picks, already resolved against `settings` (every setting present
+    /// with a valid choice). Default: `initialState(players:seed:)`, ignoring them.
+    static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State
+
     /// Validate, then mutate. Throw `GameError` for illegal input without mutating.
     static func reduce(_ state: inout State, _ input: GameInput<Action>) throws -> [GameEffect]
 
@@ -87,6 +94,12 @@ public protocol GameDefinition {
 
 public extension GameDefinition {
     static func initialEffects(_ state: State) -> [GameEffect] { [] }
+
+    static var settings: [GameSetting] { [] }
+
+    static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
+        initialState(players: players, seed: seed)
+    }
 }
 
 public extension GameDefinition where LocalState == NoLocalState {

@@ -270,8 +270,8 @@ public enum SpoonBallPitchPath {
 /// it grows by `perMiss`, and boiled over (wild) it sails at least `wild` off. Everything is capped at `cap`.
 ///
 /// `easy` is today's game, kept small and forgiving for six-year-olds: a well-timed pitch goes where it was aimed,
-/// so the location the pitcher picks is the location they get. `pro` is the stricter table, to be folded into
-/// `SpoonBallDifficulty` (Easy/Pro) when that lands; nothing selects it yet.
+/// so the location the pitcher picks is the location they get. `pro` is the stricter table; the match's level picks
+/// one (`SpoonBallDifficulty.Tuning.pitchAccuracy`).
 public struct SpoonBallPitchAccuracy: Sendable, Hashable {
     /// Radius anywhere in the Perfect band.
     public var perfect: Double

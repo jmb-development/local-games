@@ -1,0 +1,60 @@
+import Foundation
+
+/// A choice the host makes in the lobby before a match, such as a game's difficulty. A game lists its settings in
+/// `GameDefinition.settings`; the lobby shows them for the selected game (the host picks, everyone else sees the
+/// pick), and the host hands the picks to `GameDefinition.initialState(players:seed:settings:)` when the match
+/// starts. Only the host's state ever reads them, so a game that wants every phone to agree puts the setting in
+/// its state and its public view.
+public struct GameSetting: Hashable, Sendable, Identifiable {
+    /// One of the setting's options.
+    public struct Choice: Hashable, Sendable, Identifiable {
+        /// Stable value sent in the lobby, e.g. "easy".
+        public var id: String
+        /// Short label for the picker, e.g. "Easy".
+        public var title: String
+        /// One plain sentence on what it changes, shown under the picker.
+        public var detail: String
+
+        public init(id: String, title: String, detail: String) {
+            self.id = id
+            self.title = title
+            self.detail = detail
+        }
+    }
+
+    /// Stable key, e.g. "difficulty".
+    public var id: String
+    /// Label for the picker, e.g. "Difficulty".
+    public var title: String
+    public var choices: [Choice]
+    /// The choice used when the host has not picked one (or picked one this build doesn't know).
+    public var defaultChoice: String
+
+    public init(id: String, title: String, choices: [Choice], defaultChoice: String) {
+        precondition(choices.contains { $0.id == defaultChoice }, "the default must be one of the choices")
+        self.id = id
+        self.title = title
+        self.choices = choices
+        self.defaultChoice = defaultChoice
+    }
+
+    /// The choice `values` holds for this setting when it is a valid one, otherwise the default.
+    public func value(in values: GameSettingValues) -> String {
+        if let v = values[id], choices.contains(where: { $0.id == v }) { return v }
+        return defaultChoice
+    }
+
+    /// The `Choice` for `value`, if it is one of this setting's.
+    public func choice(_ value: String) -> Choice? { choices.first { $0.id == value } }
+
+    /// `values` cut down to `settings`: every setting present with a valid choice (its default where `values` has
+    /// none or an unknown one), and nothing else.
+    public static func resolve(_ values: GameSettingValues, for settings: [GameSetting]) -> GameSettingValues {
+        var out: GameSettingValues = [:]
+        for setting in settings { out[setting.id] = setting.value(in: values) }
+        return out
+    }
+}
+
+/// A game's lobby settings as picked: the chosen `GameSetting.Choice.id` by `GameSetting.id`.
+public typealias GameSettingValues = [String: String]
