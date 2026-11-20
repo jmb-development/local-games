@@ -32,6 +32,19 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
                     HomeHeader(profile: model.profile, isInCall: isInCall) { editingProfile = true }
+                    // A game this phone was in a moment ago (the app was closed or lost the host): one tap back in.
+                    if let offer = model.rejoinOffer {
+                        RejoinCard(record: offer,
+                                   onRejoin: { model.path = [.rejoin] },
+                                   onDismiss: {
+                                       withAnimation(AppTheme.Motion.resolved(AppTheme.Motion.screen,
+                                                                              reduceMotion: reduceMotion)) {
+                                           model.dismissRejoinOffer()
+                                       }
+                                   })
+                            .padding(.horizontal, AppTheme.Spacing.gutter)
+                            .transition(.opacity)
+                    }
                     // FaceTime shows up only while on a call; off a call, the intro explains how to play together.
                     if let sharePlay, sharePlay.isInCall {
                         SharePlayCard(controller: sharePlay)
@@ -72,6 +85,8 @@ struct HomeView: View {
             }
             .padding(.bottom, AppTheme.Spacing.xl)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isInCall)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion),
+                       value: model.rejoinOffer)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .background { AppBackground() }

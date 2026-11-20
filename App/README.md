@@ -11,7 +11,7 @@ WindowGroup { RootView(games: GameCatalog.all) }
 | --- | --- |
 | `LocalGames.xcodeproj` | Xcode project (hand-written, classic groups). Open this. |
 | `LocalGames/LocalGamesApp.swift` | `@main` app entry point |
-| `LocalGames/Info.plist` | Display name, Local Network and Bluetooth texts, Bonjour services, portrait only |
+| `LocalGames/Info.plist` | Display name, Local Network usage text, Bonjour services, portrait only |
 | `LocalGames/Assets.xcassets` | App icon (`AppIcon.png`) and the teal accent color |
 | `LocalGames/LocalGames.entitlements` | `com.apple.developer.group-session` (the Group Activities capability, for SharePlay over FaceTime) |
 | `LocalGames/PrivacyInfo.xcprivacy` | Privacy manifest: no tracking, no data collected, and the reasons for the "required reason" APIs App Store Connect checks for (UserDefaults, system boot time) |
@@ -85,7 +85,7 @@ The first time you host or join a game, iOS asks:
 
 Tap **Allow** on every phone. If someone tapped *Don't Allow*, other players won't see them. To fix it, go to
 Settings > Privacy & Security > Local Network and turn on KTG. The same switch is also under
-Settings > Apps > KTG. If iOS asks about Bluetooth, allow that too.
+Settings > Apps > KTG.
 
 ## 4b. Testing Play over FaceTime (SharePlay)
 

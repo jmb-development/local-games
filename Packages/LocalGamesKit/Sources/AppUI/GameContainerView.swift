@@ -16,6 +16,8 @@ struct GameContainerView: View {
     @State private var showingRules = false
     @State private var confirmingLeave = false
     @State private var confirmingEndRound = false
+    /// The host chose "End the game" for a match too few players would be left in.
+    @State private var confirmingEndForAway = false
     /// What the game view declares with `.gameOrientation(_:)`; `nil` = portrait.
     @State private var declaredOrientation: GameOrientation?
     /// True when the screen is wider than tall (what iOS actually shows).
@@ -38,9 +40,16 @@ struct GameContainerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onPreferenceChange(GameOrientationPreferenceKey.self) { value in declaredOrientation = value }
             .background { AppBackground(subtle: true) }
+            // A real-time match waiting for someone: a card over the game (the chrome stays usable on top).
+            .overlay {
+                if let names = pausedNames {
+                    PausedForAwayCard(names: names, keepPlaying: keepPlaying)
+                        .transition(.opacity)
+                }
+            }
             .safeAreaInset(edge: .top, spacing: 0) {
                 if !isLandscape, let text = awayText {
-                    AwayPill(text: text)
+                    AwayPill(text: text, keepPlaying: keepPlaying)
                         .padding(.horizontal, AppTheme.Spacing.gutter)
                         .padding(.vertical, AppTheme.Spacing.xs)
                         .transition(.move(edge: .top).combined(with: .opacity))
@@ -60,7 +69,9 @@ struct GameContainerView: View {
             }
             .overlay(alignment: .top) {
                 if isLandscape, let text = awayText {
-                    AwayPill(text: text)
+                    AwayPill(text: text, keepPlaying: keepPlaying)
+                        .frame(maxWidth: 420)
+                        .padding(.horizontal, AppTheme.Spacing.gutter)
                         .padding(.top, AppTheme.Spacing.xs)
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
@@ -95,6 +106,7 @@ struct GameContainerView: View {
             .statusBarHidden(isLandscape)
             .persistentSystemOverlays(isLandscape ? .hidden : .automatic)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: awayText)
+            .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: pausedNames)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.screen, reduceMotion: reduceMotion), value: isLandscape)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: showingRotateHint)
             .navigationBarTitleDisplayMode(.inline)
@@ -145,6 +157,12 @@ struct GameContainerView: View {
             } message: {
                 Text("Everyone goes back to pick a game. Nobody wins this round.")
             }
+            .confirmationDialog(AwayCopy.endGameTitle, isPresented: $confirmingEndForAway, titleVisibility: .visible) {
+                Button("End the game", role: .destructive) { host?.continueWithoutAwayPlayers() }
+                Button("Keep waiting", role: .cancel) {}
+            } message: {
+                Text(endForAwayMessage)
+            }
     }
 
     private var leaveTitle: String {
@@ -152,17 +170,48 @@ struct GameContainerView: View {
         return host != nil ? "End the game for everyone?" : "Leave the game?"
     }
 
-    /// "Waiting for Dad to reconnect…" while someone's seat is held for them; `nil` when nobody is away.
-    private var awayText: String? {
-        let names = session.lobby.awayPlayers.filter { $0.id != session.me.id }.map(\.name)
-        guard !names.isEmpty else { return nil }
-        return "Waiting for \(Self.list(names)) to reconnect\u{2026}"
+    /// Who the table waits for, except this phone's player.
+    private var awayNames: [String] {
+        session.lobby.awayPlayers.filter { $0.id != session.me.id }.map(\.name)
     }
 
-    /// "Dad", "Dad and Ava", "Dad, Ava and Ben".
-    static func list(_ names: [String]) -> String {
-        guard names.count > 1 else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+    /// "Waiting for Dad to reconnect…" while someone's seat is held in a turn-based match (play goes on); `nil`
+    /// when nobody is away or the match is paused (the card says it then).
+    private var awayText: String? {
+        let names = awayNames
+        guard !names.isEmpty, !session.lobby.isMatchPaused else { return nil }
+        return "Waiting for \(AwayCopy.list(names)) to reconnect\u{2026}"
+    }
+
+    /// "Dad and Ava" while a real-time match is paused for them, or the host's name when it is paused because the
+    /// host's app went to the background; `nil` otherwise.
+    private var pausedNames: String? {
+        guard session.lobby.isMatchPaused else { return nil }
+        let names = awayNames
+        if !names.isEmpty { return AwayCopy.list(names) }
+        guard host == nil, let hostName = session.lobby.host?.name else { return nil }
+        return hostName
+    }
+
+    /// The host's "Keep playing without them", or "End the game" (with a confirmation) when too few players would
+    /// be left; `nil` on other phones.
+    private var keepPlaying: KeepPlayingButton? {
+        guard let host else { return nil }
+        let endsGame = host.continueWithoutAwayOutcome?.endsGame == true
+        return KeepPlayingButton(title: AwayCopy.keepPlayingTitle(endsGame: endsGame), endsGame: endsGame) {
+            if host.continueWithoutAwayOutcome?.endsGame == true {
+                confirmingEndForAway = true
+            } else {
+                host.continueWithoutAwayPlayers()
+            }
+        }
+    }
+
+    /// "Ben isn't back, and there aren't enough players to go on. You win."
+    private var endForAwayMessage: String {
+        let winners = host?.continueWithoutAwayOutcome?.winners ?? []
+        let names = winners.map { $0 == session.me.id ? "You" : (session.lobby.player($0)?.name ?? $0.rawValue) }
+        return AwayCopy.endGameMessage(away: awayNames, winners: names)
     }
 
     private var leaveMessage: String {
@@ -203,29 +252,113 @@ private struct LandscapeControls: View {
     }
 }
 
-/// A glass pill under the toolbar (top-centre in landscape) while the table waits for someone to come back.
+/// The host's button on the away pill and the paused card.
+private struct KeepPlayingButton {
+    /// "Keep playing without them" or "End the game".
+    let title: String
+    /// True when pressing it ends the match (it asks first).
+    let endsGame: Bool
+    let action: () -> Void
+}
+
+/// A glass pill under the toolbar (top-centre in landscape) while a turn-based table waits for someone to come
+/// back. Play goes on meanwhile; the host also gets "Keep playing without them" ("End the game" when too few would
+/// be left), for when it is that player's turn.
 private struct AwayPill: View {
     let text: String
+    let keepPlaying: KeepPlayingButton?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Label {
-            Text(text)
-                .id(text)
-                .transition(.opacity)
-        } icon: {
-            Image(systemName: "wifi.exclamationmark")
-                .foregroundStyle(AppTheme.Accent.terracotta)
-                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+        // Text over the button, both free to wrap, so nothing truncates at 375 pt portrait or with large text.
+        // On a rounded panel when there is a button; the plain status stays a capsule.
+        VStack(spacing: AppTheme.Spacing.xs) {
+            Label {
+                Text(text)
+                    .id(text)
+                    .transition(.opacity)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "wifi.exclamationmark")
+                    .foregroundStyle(AppTheme.Accent.terracotta)
+                    .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+            }
+            .accessibilityElement(children: .combine)
+            if let keepPlaying {
+                Button(action: keepPlaying.action) {
+                    Text(keepPlaying.title)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .buttonStyle(.capsuleSecondary)
+            }
         }
         .font(.subheadline.weight(.semibold))
         .fontDesign(.rounded)
         .foregroundStyle(AppTheme.Ink.primary)
         .padding(.horizontal, AppTheme.Spacing.m)
-        .padding(.vertical, AppTheme.Spacing.xs)
+        .padding(.vertical, keepPlaying == nil ? AppTheme.Spacing.xs : AppTheme.Spacing.s)
         .frame(minHeight: 44)
-        .hudGlass()
-        .accessibilityElement(children: .combine)
+        .hudGlass(in: RoundedRectangle(cornerRadius: keepPlaying == nil ? 22 : AppTheme.Radius.tile,
+                                       style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A real-time match paused because someone's phone dropped (`LobbyState.isMatchPaused`): a warm scrim and a card
+/// with "Waiting for Ben…". The host's card has the big "Keep playing without them". The game's own chrome (Leave,
+/// menu) stays above it, so anyone can still leave.
+private struct PausedForAwayCard: View {
+    let names: String
+    let keepPlaying: KeepPlayingButton?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        // In landscape (375 pt tall) with large text the card can be taller than the screen: scroll then.
+        ViewThatFits(in: .vertical) {
+            card
+            ScrollView { card }.scrollBounceBehavior(.basedOnSize)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(KitchenPalette.contact.color.opacity(0.35))   // a warm scrim, never black
+        .contentShape(.rect)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private var card: some View {
+        VStack(spacing: AppTheme.Spacing.m) {
+            Image(systemName: "pause.fill")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(AppTheme.Accent.terracotta)
+                .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                .frame(width: 64, height: 64)
+                .background(AppTheme.Surface.oat, in: .circle)
+                .accessibilityHidden(true)
+            Text("Waiting for \(names)\u{2026}")
+                .font(.title2.weight(.bold))
+                .fontDesign(.rounded)
+                .foregroundStyle(AppTheme.Ink.primary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("The game is paused until they're back.")
+                .textRole(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let keepPlaying {
+                Button(action: keepPlaying.action) {
+                    Label(keepPlaying.title, systemImage: keepPlaying.endsGame ? "flag.checkered" : "play.fill")
+                }
+                .buttonStyle(.bigPrimary)
+            }
+        }
+        .padding(AppTheme.Spacing.xl)
+        .frame(maxWidth: 380)
+        .cardSurface(radius: AppTheme.Radius.sheet, elevation: .lifted)
+        .padding(AppTheme.Spacing.m)
+        .frame(maxWidth: .infinity)
     }
 }
 #endif

@@ -9,6 +9,8 @@ public enum AppRoute: Hashable, Sendable {
     case hostSetup(gameID: String?)
     /// Browse for nearby hosts.
     case join
+    /// Find the host of the saved rejoin record (`AppModel.rejoinOffer`) and join it again.
+    case rejoin
 }
 
 /// The session currently on screen. Identifiable so it can drive `fullScreenCover(item:)`.
@@ -90,6 +92,10 @@ public final class AppModel {
     public private(set) var lastComputerOutcome: ComputerMatchOutcome?
     /// Bumps whenever a computer record is saved, so views showing records refresh.
     public private(set) var computerRecordsVersion = 0
+    /// A nearby game this phone was in a moment ago and may get back into ("Rejoin Ava's game?"): the saved
+    /// `RejoinRecord` while it is fresh and no session is on screen. Refreshed at launch, when a session closes and by
+    /// `refreshRejoinOffer()` (Home, coming back to the foreground).
+    public private(set) var rejoinOffer: RejoinRecord?
 
     @ObservationIgnored private let store: any ProfileStore
     @ObservationIgnored private let preferences: UserDefaults?
@@ -99,6 +105,8 @@ public final class AppModel {
     @ObservationIgnored private var computerMatch: (session: HostSession, difficulty: BotDifficulty, gain: Double)?
     @ObservationIgnored private let makeHostTransport: HostTransportFactory
     @ObservationIgnored private var nextSessionID = 1
+    @ObservationIgnored private let rejoinStore: any RejoinStore
+    @ObservationIgnored private let now: () -> Date
 
     /// Creates the model, loading (or creating and saving) the profile from `store`.
     /// - Parameter hostTransport: how hosted sessions get their transport; defaults to `MultipeerTransport` where
@@ -106,11 +114,14 @@ public final class AppModel {
     /// - Parameter computerRecords: where vs-computer levels and records live; in memory unless given (the app
     ///   passes a `UserDefaultsComputerRecordStore`).
     /// - Parameter labsAvailable: whether Labs exists in this build (`isTestBuild` unless given).
+    /// - Parameter rejoin: where the rejoin record lives; in `preferences` when given, else in memory.
+    /// - Parameter now: the wall clock, for the rejoin record's age (tests pass their own).
     /// - Parameter learnedHabits: where what computer players learned about the player lives; by default next to
     ///   `computerRecords` (the same `UserDefaults` when that is a `UserDefaultsComputerRecordStore`, else memory).
     public init(games: [AnyGame], store: any ProfileStore, computerRecords: (any ComputerRecordStore)? = nil,
                 learnedHabits: (any PlayerHabitStore)? = nil, hostTransport: HostTransportFactory? = nil,
-                preferences: UserDefaults? = nil, labsAvailable: Bool = AppModel.isTestBuild) {
+                preferences: UserDefaults? = nil, labsAvailable: Bool = AppModel.isTestBuild,
+                rejoin: (any RejoinStore)? = nil, now: @escaping () -> Date = { Date() }) {
         self.games = games
         self.store = store
         self.preferences = preferences
@@ -129,6 +140,9 @@ public final class AppModel {
         }
         self.profile = store.loadOrCreate()
         self.makeHostTransport = hostTransport ?? AppModel.defaultHostTransport
+        self.rejoinStore = rejoin ?? preferences.map { UserDefaultsRejoinStore(defaults: $0) } ?? InMemoryRejoinStore()
+        self.now = now
+        refreshRejoinOffer()
     }
 
     /// The player this device announces.
@@ -185,8 +199,16 @@ public final class AppModel {
     public func host(sessionName: String, gameID: String? = nil) -> HostSession {
         let name = PlayerProfile.sanitizedText(sessionName, maxLength: Self.maxSessionNameLength)
             ?? profile.defaultSessionName
-        let transport = withSimulatedLag(makeHostTransport(profile.name, name))
-        let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames)
+        let radio = makeHostTransport(profile.name, name)
+        // Fresh for this game and advertised, so a friend's phone that was closed mid-game finds this host again
+        // (`RejoinRecord`) without the host's lasting player id going out to everyone nearby.
+        let rejoinToken = HostSession.makeRejoinToken()
+        #if canImport(MultipeerConnectivity)
+        (radio as? MultipeerTransport)?.rejoinToken = rejoinToken
+        #endif
+        let transport = withSimulatedLag(radio)
+        let session = HostSession(transport: transport, me: me, sessionName: name, games: visibleGames,
+                                  rejoinToken: rejoinToken)
         if let gameID { session.selectGame(gameID) }
         learnHabits(in: session)
         present(session)
@@ -351,12 +373,65 @@ public final class AppModel {
         computerRecordsVersion += 1
     }
 
-    /// Joins the host at `host` over an already-connected (or connecting) `transport` and shows the lobby.
+    /// Joins the host at `host` over an already-connected (or connecting) `transport` and shows the lobby. From
+    /// the host's welcome on, a `RejoinRecord` is kept so the game can be found again if the app is closed.
+    /// `rejoining` is the record this join came from (`AppRoute.rejoin`): the host puts the player back into the
+    /// match if their seat is still held, else in the lobby with a note that the round went on without them.
     @discardableResult
-    public func join(transport: any Transport, host: PeerID) -> ClientSession {
-        let session = ClientSession(transport: withSimulatedLag(transport), me: me, games: games, host: host)
+    public func join(transport: any Transport, host: PeerID, rejoining: RejoinRecord? = nil) -> ClientSession {
+        let session = ClientSession(transport: withSimulatedLag(transport), me: me, games: games, host: host,
+                                    rejoiningMatchID: rejoining?.matchID)
         present(session)
+        session.onProgress = { [weak self] client in self?.recordProgress(of: client) }
+        recordProgress(of: session)   // an in-memory host may have answered already
         return session
+    }
+
+    // MARK: - Rejoining
+
+    /// Re-reads the saved rejoin record: offered while fresh and nothing is on screen; a stale one is forgotten.
+    public func refreshRejoinOffer() {
+        guard let record = rejoinStore.load() else {
+            if rejoinOffer != nil { rejoinOffer = nil }
+            return
+        }
+        guard record.isFresh(at: now()) else {
+            rejoinStore.clear()
+            if rejoinOffer != nil { rejoinOffer = nil }
+            return
+        }
+        let offer = activeSession == nil ? record : nil
+        if rejoinOffer != offer { rejoinOffer = offer }
+    }
+
+    /// "Not now" on the rejoin card: forgets the record.
+    public func dismissRejoinOffer() {
+        rejoinStore.clear()
+        rejoinOffer = nil
+    }
+
+    /// The app is going to the background, which is where every kill comes from: re-save the rejoin record with
+    /// the time now, so a phone closed deep into a long match (Chess can take half an hour) still gets "Rejoin" for
+    /// the next ten minutes.
+    public func sceneDidEnterBackground() {
+        guard let client = activeSession?.client else { return }
+        recordProgress(of: client)
+    }
+
+    /// Keeps the rejoin record in step with a joined session: saved (with the current match) while the session
+    /// lives, kept after a lost connection (that is when it is wanted), cleared by any other ending.
+    private func recordProgress(of client: ClientSession) {
+        guard activeSession?.session === client else { return }
+        if client.phase == .disconnected {
+            guard client.endReason == .lostConnection else {
+                rejoinStore.clear()
+                return
+            }
+        }
+        // Only a game that advertises a token can be found again (not FaceTime, not an older host).
+        guard client.hasJoined, let token = client.lobby.rejoinToken, !token.isEmpty else { return }
+        rejoinStore.save(RejoinRecord(rejoinToken: token, sessionName: client.lobby.sessionName,
+                                      matchID: client.currentMatchID, savedAt: now()))
     }
 
     /// `transport`, behind the simulated lag when it is on (`activeSimulatedLag`).
@@ -415,10 +490,12 @@ public final class AppModel {
         }
     }
 
-    /// Leaves the current session (ending it for everyone when hosting) and returns home.
+    /// Leaves the current session (ending it for everyone when hosting) and returns home. A proper Leave forgets
+    /// the rejoin record.
     public func leaveSession() {
         recordComputerForfeit()
         saveHostedHabitsOnLeave()
+        if activeSession?.client != nil { rejoinStore.clear() }
         closeSession()   // leaves first, then clears
     }
 
@@ -438,6 +515,7 @@ public final class AppModel {
         knownPlayers = [:]
         lastComputerOutcome = nil
         computerMatch = nil
+        refreshRejoinOffer()   // back home after a lost connection: offer to rejoin
     }
 
     /// Records players so they can still be named after they leave (call on lobby and phase changes).
@@ -454,6 +532,9 @@ public final class AppModel {
 
     private func present(_ session: any PlaySession) {
         activeSession?.session.leave()
+        // Starting something else: an older game is no longer one to rejoin (a join saves its own record).
+        rejoinStore.clear()
+        rejoinOffer = nil
         knownPlayers = [:]
         lastComputerOutcome = nil
         computerMatch = nil

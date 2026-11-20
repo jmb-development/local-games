@@ -451,6 +451,7 @@ struct ChaseControls: View {
                     .gesture(
                         DragGesture(minimumDistance: 0, coordinateSpace: .local)
                             .onChanged { value in
+                                guard !clock.isPaused else { return }   // paused: touches don't count
                                 let point = SIMD2<Float>(Float(value.location.x), Float(value.location.y))
                                 let now = clock.now()
                                 if !down {
@@ -462,6 +463,7 @@ struct ChaseControls: View {
                             }
                             .onEnded { _ in
                                 down = false
+                                guard !clock.isPaused else { return }
                                 send(client.chaseUp(now: clock.now()))
                             }
                     )
@@ -487,7 +489,7 @@ struct ChaseControls: View {
         .defersSystemGestures(on: .bottom)
         .onDisappear {
             // The layer went (the catch, or the play ended under a held thumb): nothing is held any more.
-            if down { send(client.chaseUp(now: clock.now())) }
+            if down, !clock.isPaused { send(client.chaseUp(now: clock.now())) }
             down = false
         }
     }
@@ -700,6 +702,7 @@ private struct AimPad: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
+                        guard !clock.isPaused else { return }   // paused: touches don't count
                         let p = zonePoint(value.location, side: side)
                         if !pressed {
                             pressed = true

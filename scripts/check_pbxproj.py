@@ -711,8 +711,10 @@ class Checker:
         }
         for key, want in expect.items():
             self.check(info.get(key) == want, f"Info.plist {key} == {want!r} (found {info.get(key)!r})")
-        self.check(isinstance(info.get("NSBluetoothAlwaysUsageDescription"), str)
-                   and len(info["NSBluetoothAlwaysUsageDescription"]) > 20, "Info.plist has NSBluetoothAlwaysUsageDescription")
+        # MultipeerConnectivity's Bluetooth needs no usage string; asking for Bluetooth the app never uses only
+        # adds a scary prompt and an App Review question. Add it back only together with CoreBluetooth code.
+        self.check("NSBluetoothAlwaysUsageDescription" not in info,
+                   "Info.plist has no NSBluetoothAlwaysUsageDescription (nothing uses CoreBluetooth)")
         self.check(os.path.isfile(os.path.join(self.source_root, "LocalGames/Assets.xcassets/LaunchBackground.colorset/Contents.json")),
                    "Assets.xcassets has the LaunchBackground color the launch screen names")
         self.check("UIDesignRequiresCompatibility" not in info, "Info.plist has no UIDesignRequiresCompatibility key")

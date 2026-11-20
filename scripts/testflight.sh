@@ -140,8 +140,11 @@ if "MultipeerConnectivity" in swift:
         missing = [s for s in want if s not in have]
         if missing:
             errors.append(f"Info.plist NSBonjourServices is missing {missing} (Multipeer service type {m.group(1)!r}).")
-    if "NSBluetoothAlwaysUsageDescription" not in info:
-        warnings.append("No NSBluetoothAlwaysUsageDescription; Multipeer can use Bluetooth.")
+# MultipeerConnectivity's Bluetooth needs no usage string; only CoreBluetooth does.
+if "NSBluetoothAlwaysUsageDescription" in info and "CoreBluetooth" not in swift:
+    warnings.append("NSBluetoothAlwaysUsageDescription is set but nothing uses CoreBluetooth.")
+elif "CoreBluetooth" in swift:
+    need_text("NSBluetoothAlwaysUsageDescription", "the app uses CoreBluetooth")
 # Accelerometer / gravity (CMMotionManager) needs no usage string; motion-activity and pedometer data do.
 if re.search(r"\bCM(MotionActivityManager|Pedometer|HeadphoneMotionManager)\b", swift):
     need_text("NSMotionUsageDescription", "the app reads motion-activity / pedometer data")

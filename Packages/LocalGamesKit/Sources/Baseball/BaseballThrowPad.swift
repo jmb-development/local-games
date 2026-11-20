@@ -305,7 +305,8 @@ struct ThrowPad: View {
             .onChanged { value in
                 // Only the moment the thumb comes down: a touch belongs to where it landed, and sliding onto
                 // another button later does nothing.
-                guard touch == nil else { return }
+                // Paused: touches don't count, not even toward the mash check.
+                guard touch == nil, !clock.isPaused else { return }
                 let now = clock.now()
                 let base = layout.base(atLocal: value.startLocation)
                 touch = PadTouch(base: base, began: now)
@@ -321,7 +322,7 @@ struct ThrowPad: View {
             .onEnded { value in
                 guard let down = touch else { return }
                 touch = nil
-                guard let base = down.base else { return }
+                guard !clock.isPaused, let base = down.base else { return }
                 switch mode {
                 case .tap:
                     // A tap: thrown on lift if the thumb is still on the button it came down on.

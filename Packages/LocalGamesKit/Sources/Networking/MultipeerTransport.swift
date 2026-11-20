@@ -1,4 +1,5 @@
 import Foundation
+import GameCore
 
 /// Constants for the MultipeerConnectivity service. Available on every platform so the app target and tests
 /// can check the Info.plist entries (`NSBonjourServices`, `NSLocalNetworkUsageDescription`).
@@ -9,6 +10,13 @@ public enum MultipeerService {
     public static let bonjourServices = ["_\(serviceType)._tcp", "_\(serviceType)._udp"]
     /// Discovery-info key carrying the host's session name.
     public static let sessionNameKey = "name"
+    /// Discovery-info key carrying the hosted game's rejoin token (`HostSession.rejoinToken`), so a phone
+    /// rejoining after a relaunch finds the same game although its radio identity (`PeerID`) is new on both sides
+    /// of a restart. A random token made fresh for each hosted game, never the host's lasting `PlayerID`: anyone
+    /// nearby can read discovery info, and it must not follow a child from one game to the next.
+    public static let rejoinTokenKey = "rejoin"
+    /// Longest rejoin token advertised; longer ones are left out rather than cut (a cut token never matches).
+    public static let maxRejoinTokenBytes = 64
     /// How long a client waits for a host to accept an invitation.
     public static let inviteTimeout: TimeInterval = 15
     /// `stopAfterFlushing()`: how long queued messages get before the session disconnects.
@@ -42,13 +50,16 @@ public struct DiscoveredHost: Identifiable, Hashable, Sendable {
     public let peer: PeerID
     /// The session name the host advertises.
     public let sessionName: String
+    /// The hosted game's rejoin token, if the host advertises it (`MultipeerService.rejoinTokenKey`).
+    public let rejoinToken: String?
     /// Identity for lists.
     public var id: PeerID { peer }
 
     /// Creates a discovered host.
-    public init(peer: PeerID, sessionName: String) {
+    public init(peer: PeerID, sessionName: String, rejoinToken: String? = nil) {
         self.peer = peer
         self.sessionName = sessionName
+        self.rejoinToken = rejoinToken
     }
 }
 
@@ -104,6 +115,9 @@ public final class MultipeerTransport: Transport {
     public private(set) var isRunning = false
     /// Event sink, called on the main actor.
     @ObservationIgnored public var onEvent: ((TransportEvent) -> Void)?
+    /// Host role: the game's rejoin token (`HostSession.rejoinToken`), advertised so a relaunched phone can find
+    /// this game again. Set before `start()`.
+    @ObservationIgnored public var rejoinToken: String?
 
     @ObservationIgnored private let mcPeer: MCPeerID
     @ObservationIgnored private let session: MCSession
@@ -142,18 +156,54 @@ public final class MultipeerTransport: Transport {
         lastError = nil
         switch role {
         case let .host(sessionName):
-            // Bonjour TXT entries are limited to 255 bytes; count bytes, not Characters (emoji are up to 25+).
-            let info = [MultipeerService.sessionNameKey:
-                            MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
-            let adv = MCNearbyServiceAdvertiser(peer: mcPeer, discoveryInfo: info, serviceType: MultipeerService.serviceType)
-            adv.delegate = proxy
-            adv.startAdvertisingPeer()
-            advertiser = adv
+            startAdvertising(sessionName: sessionName)
         case .client:
-            let b = MCNearbyServiceBrowser(peer: mcPeer, serviceType: MultipeerService.serviceType)
-            b.delegate = proxy
-            b.startBrowsingForPeers()
-            browser = b
+            startBrowsing()
+        }
+    }
+
+    private func startAdvertising(sessionName: String) {
+        // Bonjour TXT entries are limited to 255 bytes; count bytes, not Characters (emoji are up to 25+).
+        var info = [MultipeerService.sessionNameKey:
+                        MultipeerService.clamp(sessionName, maxUTF8Bytes: MultipeerService.maxSessionNameBytes)]
+        // Sent whole or not at all: a cut-off token would never match. Tokens are short, far inside a TXT entry.
+        if let rejoinToken, rejoinToken.utf8.count <= MultipeerService.maxRejoinTokenBytes {
+            info[MultipeerService.rejoinTokenKey] = rejoinToken
+        }
+        let adv = MCNearbyServiceAdvertiser(peer: mcPeer, discoveryInfo: info, serviceType: MultipeerService.serviceType)
+        adv.delegate = proxy
+        adv.startAdvertisingPeer()
+        advertiser = adv
+    }
+
+    private func startBrowsing() {
+        let b = MCNearbyServiceBrowser(peer: mcPeer, serviceType: MultipeerService.serviceType)
+        b.delegate = proxy
+        b.startBrowsingForPeers()
+        browser = b
+    }
+
+    /// Back from the background, where iOS may have stopped the advertiser or browser of a suspended app: starts a
+    /// fresh one. Links that are still up are untouched. A host always advertises again (its players look for it
+    /// by its unchanged `PeerID`); a client browses again only while it has no host or is getting back to one, and
+    /// a reconnecting client re-invites its host as soon as it shows up.
+    public func restartDiscovery() {
+        guard isRunning else { return }
+        switch role {
+        case let .host(sessionName):
+            advertiser?.stopAdvertisingPeer()
+            advertiser?.delegate = nil
+            advertiser = nil
+            lastError = nil   // a fresh try (e.g. back from turning Local Network on in Settings)
+            startAdvertising(sessionName: sessionName)
+        case .client:
+            guard reconnectTarget != nil || connectedPeers.isEmpty else { return }
+            browser?.stopBrowsingForPeers()
+            browser?.delegate = nil
+            browser = nil
+            lastError = nil
+            startBrowsing()
+            retryReconnect()
         }
     }
 
@@ -326,7 +376,8 @@ public final class MultipeerTransport: Transport {
         guard case .client = role, isRunning, mc != mcPeer else { return }
         let id = PeerID(mc.displayName)
         knownPeers[id] = mc
-        let host = DiscoveredHost(peer: id, sessionName: info?[MultipeerService.sessionNameKey] ?? id.displayName)
+        let host = DiscoveredHost(peer: id, sessionName: info?[MultipeerService.sessionNameKey] ?? id.displayName,
+                                  rejoinToken: info?[MultipeerService.rejoinTokenKey])
         if let i = discoveredHosts.firstIndex(where: { $0.peer == id }) {
             discoveredHosts[i] = host
         } else {

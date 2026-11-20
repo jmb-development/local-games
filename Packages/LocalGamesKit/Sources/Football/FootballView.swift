@@ -48,7 +48,9 @@ struct FootballMatchView: View {
     /// My shot charge on this phone: when Shoot went down, and the aim so far.
     @State private var charge: ChargeState?
     @State private var presses = 0
-    private let clock = SystemClock()
+    /// This match's game time: it stands still while the match is paused (a charge held through a pause shows
+    /// the power the host counted, and the Tackle wait carries on) and skips the paused time after.
+    private let clock: SystemClock
 
     struct ChargeState: Equatable {
         var started: Double
@@ -59,6 +61,7 @@ struct FootballMatchView: View {
     init(context: GameViewContext<Football>) {
         self.context = context
         _client = State(initialValue: FootballClient(me: context.me, isHost: context.isHost))
+        clock = SystemClock(timeline: context.timeline)
     }
 
     var body: some View {

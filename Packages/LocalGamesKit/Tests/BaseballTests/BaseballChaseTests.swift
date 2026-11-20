@@ -729,6 +729,42 @@ final class BaseballChaseTests: XCTestCase {
         return c
     }
 
+    /// The match pauses while my thumb steers the fielder: nothing goes out then, and the lift, as of the pause,
+    /// goes out once play resumes (game time stood still meanwhile), so the host stops steering to my last target
+    /// and the fielder runs on by itself. Inside the catch band a lift would be a try, so nothing is queued there.
+    func testAPauseWhileSteeringSendsTheLiftOnResume() throws {
+        var (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 }
+        let me = try XCTUnwrap(chance.by)
+        let phone = client(sim, me: me, at: 0)
+        guard case let .chase(first)? = phone.chaseDown(at: chance.point, now: 0.1) else { return XCTFail("a mark") }
+        XCTAssertNotNil(first.target)
+        try tick(&sim, to: 0.11)
+        try sim.send(.chase(first), as: me)
+
+        let pausedAt = 0.1 + 1 / B.chaseSendRate + 0.01
+        XCTAssertFalse(phone.chaseBandIsOpen(at: pausedAt))
+        phone.releaseHeldInputs(at: pausedAt)
+        XCTAssertFalse(phone.chaseHeld)
+        // Play resumes at the same game time; the view's loop ticks the chase straight away.
+        guard case let .chase(lift)? = phone.chaseTick(now: pausedAt) else { return XCTFail("the lift goes out") }
+        XCTAssertNil(lift.target, "a lift: the fielder runs on by itself")
+        XCTAssertEqual(lift.time, phone.playTime(at: pausedAt), accuracy: 1e-9, "as of the pause")
+        XCTAssertNil(phone.chaseTick(now: pausedAt + 1), "sent once")
+        try tick(&sim, to: pausedAt + 0.01)
+        try sim.send(.chase(lift), as: me)
+        XCTAssertNil(sim.state.route.last?.target, "the host stops steering to my last target")
+
+        // Paused with the thumb down inside the band: nothing is queued (that lift would be the catch).
+        let late = client(sim, me: me, at: 0)
+        _ = late.chaseDown(at: nil, now: 0.1)
+        XCTAssertTrue(late.chaseHeld)
+        let inBand = B.chaseBandOpens(chance) + 0.01
+        late.releaseHeldInputs(at: inBand)
+        XCTAssertFalse(late.chaseHeld)
+        XCTAssertNil(late.chaseTick(now: inBand))
+        XCTAssertNil(late.myCatch, "no try was made")
+    }
+
     func testNoEarlyTouchSpendsTheCatch() throws {
         let (sim, chance) = try chanceTable { B.chaseBandOpens($0) > 0.8 }
         let me = try XCTUnwrap(chance.by)

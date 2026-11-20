@@ -23,8 +23,17 @@ final class HostMatch {
     var habitWatchers: [PlayerID: AnyHabitWatcher] = [:]
     var tickLoop: Task<Void, Never>?
     var scheduledTick: Task<Void, Never>?
+    /// The delay the game asked for with its pending `.scheduleTick`; `nil` when none is pending.
     var scheduledTickDelay: TimeInterval?
     var scheduledTickGeneration = 0
+    /// When the pending scheduled tick's current wait began (it restarts after a pause).
+    var scheduledTickStart = ContinuousClock.now
+    /// How long the pending scheduled tick waited before the last pause; paused time does not count.
+    var scheduledTickWaited: TimeInterval = 0
+    /// True while the match's clocks are stopped (`HostSession.syncClocks`): no ticks, no scheduled tick fires.
+    var clockPaused = false
+    /// The clock the match's computer players think on, paused and resumed with the match's clocks.
+    var botClock: PausableBotClock?
     var isFinished = false
     /// Unreliable views only: when unchanged views were last re-sent, so an update lost on the radio heals.
     var lastUnreliableRefresh = ContinuousClock.now
@@ -65,13 +74,30 @@ extension HostSession {
     static let tickIntervalRange: ClosedRange<TimeInterval> = (1.0 / 120)...3600
     /// Upper bound for `.scheduleTick(after:)`; longer (or infinite) delays mean "effectively never".
     static let maxScheduledTickDelay: TimeInterval = 86_400
+    /// The longest gap a game is told about as it is. A longer gap than this (and than two tick intervals) means
+    /// the host was suspended or stalled: the game hears an ordinary step instead, so the gap counts as paused time.
+    nonisolated static let maxTickGap: TimeInterval = 0.5
+
+    /// What a real-time tick reports as `elapsed` after `measured` seconds, at a tick `interval`: the measured
+    /// time, unless the gap is so long (app suspended) that it must count as paused; then one ordinary interval.
+    nonisolated static func clampedTickElapsed(_ measured: TimeInterval, interval: TimeInterval) -> TimeInterval {
+        guard measured.isFinite, measured >= 0 else { return interval }
+        return measured > max(maxTickGap, interval * 2) ? interval : measured
+    }
+
+    /// What a scheduled tick reports as `elapsed` after `measured` seconds when `delay` was asked for: the measured
+    /// time, unless it overshot by more than `maxTickGap` (app suspended); then exactly the delay.
+    nonisolated static func clampedScheduledElapsed(_ measured: TimeInterval, delay: TimeInterval) -> TimeInterval {
+        guard measured.isFinite, measured >= 0 else { return delay }
+        return measured > delay + maxTickGap ? delay : measured
+    }
 
     // MARK: - Test / debug hooks
 
-    /// Applies a `.tick(elapsed:)` to the running match immediately (tests).
+    /// Applies a `.tick(elapsed:)` to the running match immediately (tests). Ignored while the clocks are paused.
     public func debugTick(elapsed: TimeInterval) {
         pump.perform { [weak self] in
-            guard let self, let m = self.match else { return }
+            guard let self, let m = self.match, !m.clockPaused else { return }
             self.apply(.tick(elapsed: elapsed), source: .system)
             self.tickBots(m, elapsed: elapsed)
         }
@@ -80,7 +106,14 @@ extension HostSession {
     /// The delay of the pending `.scheduleTick`, if one is waiting.
     public var debugPendingTick: TimeInterval? { match?.scheduledTickDelay }
 
-    /// Fires the pending scheduled tick now (with its scheduled delay as `elapsed`) instead of waiting.
+    /// True while the running match's clocks are stopped: no ticks, and a pending scheduled tick waits.
+    public var debugClocksPaused: Bool { match?.clockPaused ?? false }
+
+    /// The clock the running match's computer players think on (paused with the match's clocks).
+    public var debugBotClock: PausableBotClock? { match?.botClock }
+
+    /// Fires the pending scheduled tick now (with its scheduled delay as `elapsed`) instead of waiting. Does
+    /// nothing while the clocks are paused.
     public func debugFireScheduledTick() {
         guard let m = match, let delay = m.scheduledTickDelay else { return }
         let generation = m.scheduledTickGeneration
@@ -152,6 +185,68 @@ extension HostSession {
         }
         startTickLoop(m)
         for effect in runtime.initialEffects() { deliver(effect, match: m) }   // e.g. a first-phase timer
+        syncClocks()
+    }
+
+    // MARK: - Pausing the clocks
+
+    /// True when the running match's clocks should run: the host's app is in the foreground and no real-time
+    /// match is waiting for someone (`isHoldingForAway`).
+    var matchClocksShouldRun: Bool { !isInBackground && !isHoldingForAway }
+
+    /// True while a running real-time match waits for a player whose seat is held: paused, inputs ignored.
+    /// Turn-based matches go on.
+    var isHoldingForAway: Bool {
+        guard let m = match, !m.isFinished, m.game.info.tickRate != nil else { return false }
+        return !awayPlayers.isEmpty
+    }
+
+    /// True while a running real-time match is stopped for any reason: someone's seat is held, or the host's app
+    /// is in the background. Every phone pauses and inputs are ignored. Turn-based matches never pause.
+    var isRealtimeMatchPaused: Bool {
+        guard let m = match, !m.isFinished, m.game.info.tickRate != nil else { return false }
+        return !matchClocksShouldRun
+    }
+
+    /// Mirrors `isRealtimeMatchPaused` into the lobby and stops or restarts the clocks to match.
+    func syncPause() {
+        let paused = isRealtimeMatchPaused
+        if lobby.isMatchPaused != paused { lobby.isMatchPaused = paused }
+        syncClocks()
+    }
+
+    /// Stops or restarts the running match's clocks to match `matchClocksShouldRun`. Idempotent.
+    func syncClocks() {
+        guard let m = match, !m.isFinished else { return }
+        if matchClocksShouldRun { resumeClocks(m) } else { pauseClocks(m) }
+    }
+
+    /// Stops the tick loop and holds a pending scheduled tick, remembering how long it already waited.
+    private func pauseClocks(_ m: HostMatch) {
+        guard !m.clockPaused else { return }
+        m.clockPaused = true
+        m.localRuntime?.matchPaused()   // it measures the pause on its own game clock
+        m.botClock?.pause()             // and the bots theirs, so a play they saw begin keeps its timing
+        m.tickLoop?.cancel()
+        m.tickLoop = nil
+        if m.scheduledTickDelay != nil, let task = m.scheduledTick {
+            task.cancel()
+            m.scheduledTick = nil
+            m.scheduledTickWaited += (ContinuousClock.now - m.scheduledTickStart).timeInterval
+        }
+    }
+
+    /// Restarts the tick loop (its first tick reports one ordinary interval, never the pause) and the held
+    /// scheduled tick, which waits only for what was left of its delay.
+    private func resumeClocks(_ m: HostMatch) {
+        guard m.clockPaused else { return }
+        m.clockPaused = false
+        m.localRuntime?.matchResumed()
+        m.botClock?.resume()
+        startTickLoop(m)
+        if let delay = m.scheduledTickDelay, m.scheduledTick == nil {
+            armScheduledTick(m, wait: max(0, delay - m.scheduledTickWaited), generation: m.scheduledTickGeneration)
+        }
     }
 
     /// Stops and forgets the running match without announcing anything.
@@ -182,7 +277,10 @@ extension HostSession {
     /// Creates a runtime for every computer player in the match, fed from the views just computed.
     private func seatBots(_ m: HostMatch, seed: UInt64) {
         guard let pub = m.lastPublic else { return }
-        let clock = makeBotClock()
+        // Paused with the match (`pauseClocks`): a bot times its plays on `now`, which must skip a pause.
+        let clock = PausableBotClock(base: makeBotClock())
+        m.botClock = clock
+        if m.clockPaused { clock.pause() }
         if m.game.habitLearner != nil, let knownHabits, m.players.contains(where: \.isBot) {
             for p in m.players where !p.isBot && learnsHabitsOf.contains(p.id) {
                 if let known = knownHabits(m.game.id, p.id) { m.knownHabits[p.id] = known }
@@ -213,7 +311,7 @@ extension HostSession {
 
     /// Real-time games: lets every computer player act on this tick (after its views were delivered).
     func tickBots(_ m: HostMatch, elapsed: TimeInterval) {
-        guard match === m, !m.isFinished, m.game.info.tickRate != nil else { return }
+        guard match === m, !m.isFinished, !m.clockPaused, m.game.info.tickRate != nil else { return }
         for p in m.players where m.active.contains(p.id) { m.bots[p.id]?.tick(elapsed: elapsed) }
     }
 
@@ -237,6 +335,29 @@ extension HostSession {
         apply(.action(data, from: pid), source: .peer(peer))
     }
 
+    /// What "Keep playing without them" would do to the running match; `nil` when nobody in it is away.
+    public var continueWithoutAwayOutcome: ContinueWithoutAwayOutcome? {
+        guard let m = match, !m.isFinished else { return nil }
+        let away = awayPlayers.intersection(m.active)
+        guard !away.isEmpty else { return nil }
+        let remaining = m.players.map(\.id).filter { m.active.contains($0) && !away.contains($0) }
+        // What the game itself does on hearing them leave, in the order `continueWithoutAwayPlayers` tells it.
+        let leaving = away.sorted { $0.rawValue < $1.rawValue }
+        return ContinueWithoutAwayOutcome(seats: m.players.map(\.id), remaining: remaining,
+                                          minPlayers: m.game.info.minPlayers,
+                                          gameResult: m.runtime.resultIfPlayersLeave(leaving))
+    }
+
+    /// "End the game" (the host kept playing without the away players, and the match ends): ends it now with
+    /// exactly the result `continueWithoutAwayOutcome` showed, which is the game's own ending when it has one.
+    /// Returns true if it ended it.
+    @discardableResult
+    func finishBeforeContinuingIfTooFew() -> Bool {
+        guard let m = match, let result = continueWithoutAwayOutcome?.result else { return false }
+        finish(m, result: result)
+        return true
+    }
+
     func playerLeftMatch(_ pid: PlayerID) {
         guard let m = match, !m.isFinished, m.active.contains(pid) else { return }
         m.active.remove(pid)
@@ -244,16 +365,18 @@ extension HostSession {
         apply(.playerLeft(pid), source: .system)
         guard match === m, !m.isFinished else { return }
         // Nobody left to play with: end it rather than leave the host stuck.
-        let needed = m.game.info.minPlayers > 1 ? 2 : 1
-        if m.active.count < needed {
-            let standings = m.players.map { PlayerStanding(playerID: $0.id, rank: m.active.contains($0.id) ? 1 : 2) }
-            finish(m, result: GameResult(standings: standings, headline: "Everyone else left"))
+        if m.active.count < ContinueWithoutAwayOutcome.fewestToPlayOn(minPlayers: m.game.info.minPlayers) {
+            let remaining = m.players.map(\.id).filter { m.active.contains($0) }
+            finish(m, result: ContinueWithoutAwayOutcome.everyoneElseLeft(seats: m.players.map(\.id),
+                                                                         remaining: remaining))
         }
     }
 
     /// Runs one input through the reducer, then views, effects and the game-over check.
     func apply(_ input: GameInput<Data>, source: InputSource) {
         guard let m = match, !m.isFinished else { return }
+        if case .tick = input, m.clockPaused { return }   // a tick already queued when the clocks stopped
+        if case .action = input, isRealtimeMatchPaused { return }   // paused: inputs would be stale
         let effects: [GameEffect]
         do {
             effects = try m.runtime.apply(input)
@@ -405,25 +528,38 @@ extension HostSession {
         // `max` maps NaN to 0; the upper clamp keeps `Duration` from trapping on huge or infinite delays.
         let delay = min(max(0, after), Self.maxScheduledTickDelay)
         m.scheduledTickDelay = delay
+        m.scheduledTickWaited = 0
+        guard !m.clockPaused else { return }   // waits for `resumeClocks`
+        armScheduledTick(m, wait: delay, generation: generation)
+    }
+
+    /// Starts the wait for the pending scheduled tick. `elapsed` is what it waited in all, paused time excluded.
+    private func armScheduledTick(_ m: HostMatch, wait: TimeInterval, generation: Int) {
         let start = ContinuousClock.now
+        m.scheduledTickStart = start
         m.scheduledTick = Task { [weak self, weak m] in
-            try? await Task.sleep(for: .seconds(delay))
+            try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled, let self, let m else { return }
-            let elapsed = (ContinuousClock.now - start).timeInterval
+            let waited = m.scheduledTickWaited + (ContinuousClock.now - start).timeInterval
+            let elapsed = Self.clampedScheduledElapsed(waited, delay: m.scheduledTickDelay ?? wait)
             self.pump.perform { [weak self] in self?.fireScheduledTick(m, generation: generation, elapsed: elapsed) }
         }
     }
 
     func fireScheduledTick(_ m: HostMatch, generation: Int, elapsed: TimeInterval) {
-        guard match === m, !m.isFinished, m.scheduledTickGeneration == generation, m.scheduledTickDelay != nil else { return }
+        guard match === m, !m.isFinished, !m.clockPaused, m.scheduledTickGeneration == generation,
+              m.scheduledTickDelay != nil else { return }
         m.scheduledTickDelay = nil
         m.scheduledTick = nil
+        m.scheduledTickWaited = 0
         apply(.tick(elapsed: elapsed), source: .system)
     }
 
-    /// Real-time games: deliver `.tick` at `tickRate`, with the actually measured elapsed time.
+    /// Real-time games: deliver `.tick` at `tickRate`, with the actually measured elapsed time (a gap long enough
+    /// to mean the app was suspended reports one ordinary interval instead: `clampedTickElapsed`).
     private func startTickLoop(_ m: HostMatch) {
         guard let rate = m.game.info.tickRate, rate > 0 else { return }   // also rejects NaN
+        guard m.tickLoop == nil, !m.clockPaused else { return }
         let interval = min(max(1.0 / rate, Self.tickIntervalRange.lowerBound), Self.tickIntervalRange.upperBound)
         m.tickLoop = Task { [weak self, weak m] in
             let clock = ContinuousClock()
@@ -434,7 +570,7 @@ extension HostSession {
                 try? await Task.sleep(until: next, clock: .continuous)
                 guard !Task.isCancelled, let self, let m, self.match === m, !m.isFinished else { return }
                 let now = clock.now
-                let elapsed = (now - last).timeInterval
+                let elapsed = Self.clampedTickElapsed((now - last).timeInterval, interval: interval)
                 last = now
                 // After a long suspension (app backgrounded) don't fire a burst of catch-up ticks.
                 if (now - next).timeInterval > interval * 3 { next = now }
