@@ -161,17 +161,26 @@ final class BaseballThrowTests: XCTestCase {
     /// Nobody picks a base: the host settles every fielded ground ball and fly ball exactly as it did before the
     /// throw pick existed (`OldPlayFixture`, recorded on the old code from the same setups), and the board ends
     /// the same: outs and runs.
+    /// With steering on (test builds) and off (what an App Store build plays while the gate is off).
     func testNobodyPicksAndTheOldPlayHappens() throws {
-        var checked = 0, throwChoices = 0
-        for line in OldPlayFixture.lines.split(separator: "\n") {
-            let f = line.split(separator: " ").map(String.init)
-            let seed = try XCTUnwrap(UInt64(f[0]))
-            let now = try XCTUnwrap(try OldPlays.run(seed: seed, sawThrowChoice: { throwChoices += 1 }))
-            XCTAssertEqual(now, String(line), "seed \(seed)")
-            checked += 1
+        for chase in [true, false] {
+            var checked = 0, throwChoices = 0, steered = 0, run = 0
+            for line in OldPlayFixture.lines.split(separator: "\n") {
+                let f = line.split(separator: " ").map(String.init)
+                let seed = try XCTUnwrap(UInt64(f[0]))
+                let now = try XCTUnwrap(try OldPlays.run(seed: seed, chase: chase, sawThrowChoice: { throwChoices += 1 },
+                                                         sawRoute: { route, by in
+                                                             if route != nil { steered += 1 }
+                                                             if by != nil { run += 1 }
+                                                         }))
+                XCTAssertEqual(now, String(line), "seed \(seed), chase \(chase)")
+                checked += 1
+            }
+            XCTAssertEqual(checked, 656)
+            XCTAssertEqual(steered, 0, "nobody steered: every route is empty, and the auto-run is the old run")
+            XCTAssertEqual(run, chase ? 656 : 0, "each chance is run by the half's fielder when steering is on")
+            XCTAssertGreaterThan(throwChoices, 100, "plenty of them waited on a throw that nobody picked")
         }
-        XCTAssertEqual(checked, 656)
-        XCTAssertGreaterThan(throwChoices, 100, "plenty of them waited on a throw that nobody picked")
     }
 
     /// The race the host runs, sent to the usual base, says what the old play said (all but rounding at the
@@ -225,13 +234,21 @@ final class BaseballThrowTests: XCTestCase {
         throw XCTSkip("no grounder with runners found")
     }
 
+    /// The fielding side with the player who takes this chance first (the one running its fielder, when steering
+    /// is on; otherwise the side as seated), and their teammate second.
+    private func catcherFirst(_ state: B.State, _ chance: B.FieldChance) -> [PlayerID] {
+        let side = state.teams[1 - state.half]
+        guard let by = chance.by else { return side }
+        return [by] + side.filter { $0 != by }
+    }
+
     private func tick(_ sim: inout Table, to time: Double) throws {
         while B.phaseElapsed(sim.state) < time - 1e-9 { try sim.tick(B.dt) }
     }
 
     func testACatchOpensTheThrowForTheFielderWhoMadeIt() throws {
         var (sim, chance) = try grounderWithRunners()
-        let fielders = sim.state.teams[1 - sim.state.half]
+        let fielders = catcherFirst(sim.state, chance)
         XCTAssertEqual(fielders.count, 2)
         try tick(&sim, to: chance.time)
         let outs = sim.state.outs
@@ -257,7 +274,7 @@ final class BaseballThrowTests: XCTestCase {
 
     func testTheHostRejectsBadPicks() throws {
         var (sim, chance) = try grounderWithRunners()
-        let fielders = sim.state.teams[1 - sim.state.half]
+        let fielders = catcherFirst(sim.state, chance)
         try tick(&sim, to: chance.time)
         try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielders[0])
         let choice = try XCTUnwrap(sim.state.throwChoice)
@@ -292,7 +309,7 @@ final class BaseballThrowTests: XCTestCase {
 
     func testAPickSettlesThePlayOnTheSameClock() throws {
         var (sim, chance) = try grounderWithRunners()
-        let fielders = sim.state.teams[1 - sim.state.half]
+        let fielders = catcherFirst(sim.state, chance)
         try tick(&sim, to: chance.time)
         let start = sim.state.phaseStep, outs = sim.state.outs
         try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielders[0])
@@ -327,9 +344,9 @@ final class BaseballThrowTests: XCTestCase {
 
     func testNobodyPicksAndTheUsualThrowGoes() throws {
         var (sim, chance) = try grounderWithRunners()
-        let fielders = sim.state.teams[1 - sim.state.half]
+        let fielders = catcherFirst(sim.state, chance)
         try tick(&sim, to: chance.time)
-        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielders[1])
+        try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielders[0])
         let choice = try XCTUnwrap(sim.state.throwChoice)
         let record = try XCTUnwrap(sim.state.ifFielded)
         // The host waits through the window and the call's lag...
@@ -353,7 +370,7 @@ final class BaseballThrowTests: XCTestCase {
 
     func testTheThrowerLeavingStillEndsThePlay() throws {
         var (sim, chance) = try grounderWithRunners()
-        let fielders = sim.state.teams[1 - sim.state.half]
+        let fielders = catcherFirst(sim.state, chance)
         try tick(&sim, to: chance.time)
         try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielders[0])
         let choice = try XCTUnwrap(sim.state.throwChoice)
@@ -398,7 +415,7 @@ final class BaseballThrowTests: XCTestCase {
     /// play).
     func testATagUpThrowHomeIsSettledOnTheBoard() throws {
         var (sim, chance) = try throwSituation(bases: 5, outs: 0, tagUp: true)
-        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let fielder = catcherFirst(sim.state, chance)[0]
         let half = sim.state.half, runs = sim.state.runs[half]
         try tick(&sim, to: chance.time)
         try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)
@@ -435,7 +452,7 @@ final class BaseballThrowTests: XCTestCase {
     /// Bases loaded and two outs: a force at any base is the third out, the half ends and no run counts.
     func testABasesLoadedForceForTheThirdOutEndsTheHalfWithNoRun() throws {
         var (sim, chance) = try throwSituation(bases: 7, outs: 2, tagUp: false)
-        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let fielder = catcherFirst(sim.state, chance)[0]
         let half = sim.state.half, runs = sim.state.runs[half]
         try tick(&sim, to: chance.time)
         try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)
@@ -462,7 +479,7 @@ final class BaseballThrowTests: XCTestCase {
     /// (which measured that round trip on the catch tap) is still waiting for it.
     func testALastMomentPickFromALaggyPhoneStillCounts() throws {
         var (sim, chance) = try grounderWithRunners()
-        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let fielder = catcherFirst(sim.state, chance)[0]
         let trip = 0.5
         try tick(&sim, to: chance.time + trip)
         try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)
@@ -487,7 +504,7 @@ final class BaseballThrowTests: XCTestCase {
     /// showing it as its throw once the settled play arrives.
     func testAPickAfterTheUsualThrowIsTurnedAwayAndNotClaimed() throws {
         var (sim, chance) = try grounderWithRunners()
-        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let fielder = catcherFirst(sim.state, chance)[0]
         let phone = BaseballClient(me: fielder)
         phone.receive(sim.publicView(), at: 0)
         try tick(&sim, to: chance.time)
@@ -512,7 +529,7 @@ final class BaseballThrowTests: XCTestCase {
     /// teammate after them (not skipped, and not charged for the ball).
     func testTheBatterLeavingWhileTheThrowIsPickedKeepsTheirAtBat() throws {
         var (sim, chance) = try throwSituation(players: 6, bases: 3, outs: 0, tagUp: false)
-        let fielder = sim.state.teams[1 - sim.state.half][0]
+        let fielder = catcherFirst(sim.state, chance)[0]
         let batter = try XCTUnwrap(sim.state.batter)
         try tick(&sim, to: chance.time)
         try sim.send(.field(B.CatchAttempt(pitch: sim.state.pitchNumber, time: chance.time)), as: fielder)

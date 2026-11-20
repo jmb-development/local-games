@@ -178,16 +178,32 @@ extension Baseball {
     /// each base that is a target (`coverer`) and stays there; otherwise the first baseman covers the bag on a
     /// grounder. Everyone else stands at home. `held`: how far this phone had drawn the open choice when the
     /// settled play arrived (`BaseballClient.heldUntil`); the covering fielders never go back from there.
+    /// `route`: how the chance's fielder was steered (`steeredPosition`; nil: the settled `hit`'s own, or none),
+    /// so a steered fielder runs where the player sent them and chases a drop from where they ended up.
     public static func fielderPosition(_ index: Int, hit: HitRecord?, chance pending: FieldChance? = nil,
                                        choice pendingChoice: ThrowChoice? = nil, held: Double = 0,
-                                       at time: Double) -> Vec2 {
+                                       route: [ChaseMark]? = nil, at time: Double) -> Vec2 {
+        // Never into the outfield wall: a ball taken or stopped at the wall is played from just inside it.
+        insideWall(fielderRun(index, hit: hit, chance: pending, choice: pendingChoice, held: held, route: route,
+                              at: time))
+    }
+
+    private static func fielderRun(_ index: Int, hit: HitRecord?, chance pending: FieldChance?,
+                                   choice pendingChoice: ThrowChoice?, held: Double, route: [ChaseMark]?,
+                                   at time: Double) -> Vec2 {
         let home = fielderHomes[index]
         if let chance = pending ?? hit?.chance, index == chance.fielder {
-            let arrive = max(0.3, chance.time - 0.08)
-            let toGlove = Vec2.lerp(home, chance.point, Easing.easeInOut(Easing.clamp01(time / arrive)))
+            let path = route ?? hit?.route ?? []
+            // A lay-out (`layoutSlide`) carries the fielder out along the ground toward the ball.
+            let toGlove = steeredPosition(route: path, fielder: index, chance: chance, at: time)
+                + layoutSlide(route: path, chance: chance, at: time)
             guard let hit, time > chance.time, hit.fielder == index, hit.fielded == false else { return toGlove }
-            let u = (time - chance.time) / max(0.3, hit.fieldTime - chance.time)
-            return Vec2.lerp(chance.point, Vec2(hit.fieldX, hit.fieldY), Easing.easeInOut(Easing.clamp01(u)))
+            // After a missed dive they scramble up before chasing the ball down.
+            let up = chance.layout == nil ? 0 : min(0.5, (hit.fieldTime - chance.time) / 2)
+            let u = (time - chance.time - up) / max(0.3, hit.fieldTime - chance.time - up)
+            let from = steeredPosition(route: path, fielder: index, chance: chance, at: chance.time)
+                + layoutSlide(route: path, chance: chance, at: chance.time)
+            return Vec2.lerp(from, Vec2(hit.fieldX, hit.fieldY), Easing.easeInOut(Easing.clamp01(u)))
         }
         if let choice = pendingChoice ?? hit?.choice, let chance = pending ?? hit?.chance,
            let base = choice.targets.first(where: { coverer(of: $0, fielder: chance.fielder) == index }) {

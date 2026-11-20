@@ -20,6 +20,9 @@ final class BaseballFollowCameraTests: XCTestCase {
     static let dt = 1.0 / 60
     /// Round trips of the fielding tap: none, a usual one, and two bad ones.
     static let lags = [0.0, 0.3, 0.5, 0.8]
+    /// Every play is played with run-to-the-ball steering on (test builds) and off (App Store builds, while
+    /// `Baseball.chaseInAppStoreBuilds` is off), so both timings stay covered. Nobody steers in these plays.
+    static let steering = [true, false]
 
     // MARK: Plays from the host
 
@@ -42,6 +45,8 @@ final class BaseballFollowCameraTests: XCTestCase {
     struct HostPlay {
         var seed: UInt64
         var lag: Double
+        /// Run-to-the-ball steering on in this match (`Baseball.initialState(chase:)`).
+        var chase: Bool
         var views: [(at: Double, view: B.PublicView)]
         var fielder: PlayerID
         var watcher: PlayerID
@@ -53,6 +58,8 @@ final class BaseballFollowCameraTests: XCTestCase {
         var settledAt: Double
 
         var tapped: Bool { chance != nil && tap != .none }
+        /// The play in a failure message.
+        var name: String { "seed \(seed)" + (chase ? "" : " (steering off)") }
         var choice: B.ThrowChoice? { views.lazy.compactMap { $0.view.throwChoice }.first }
     }
 
@@ -62,9 +69,10 @@ final class BaseballFollowCameraTests: XCTestCase {
         var y: Double, early: Double, over: Double, power: Double
         var rng: GameRNG
 
-        init(seed: UInt64) {
+        init(seed: UInt64, chase: Bool = Baseball.chaseFielding) {
             rng = GameRNG(seed: seed &* 6007 &+ 17)
             sim = Table(playerCount: 4, seed: seed)
+            sim.overrideState(Baseball.initialState(players: sim.players, seed: seed, chase: chase))
             sim.state.bases = Int.random(in: 0...7, using: &rng)
             sim.state.outs = Int.random(in: 0...1, using: &rng)
             y = Double.random(in: -0.8...0.8, using: &rng)
@@ -74,8 +82,8 @@ final class BaseballFollowCameraTests: XCTestCase {
         }
     }
 
-    static func hostPlay(seed: UInt64, lag: Double) throws -> HostPlay? {
-        var bat = AtBat(seed: seed)
+    static func hostPlay(seed: UInt64, lag: Double, chase: Bool = true) throws -> HostPlay? {
+        var bat = AtBat(seed: seed, chase: chase)
         let roll = Double.random(in: 0...1, using: &bat.rng)
         let tap: Tap = roll < 0.25 ? .none : roll < 0.6 ? .onTime : roll < 0.8 ? .lateCatch : .lateMiss
         let pickAfter = Double.random(in: 0...1, using: &bat.rng) < 0.5 ? 0.25 : nil as Double?
@@ -88,7 +96,9 @@ final class BaseballFollowCameraTests: XCTestCase {
                      as: batter)
         let first = sim.publicView()
         guard first.phase == .play, first.hit != nil || first.chance != nil else { return nil }
-        let fielder = sim.state.teams[1 - sim.state.half][0]
+        // The player who takes the catch: the one running the fielder (`FieldChance.by`, with steering on in test
+        // builds; nobody steers here, so the fielder runs as ever), otherwise anyone on the fielding side.
+        let fielder = first.chance?.by ?? sim.state.teams[1 - sim.state.half][0]
         let watcher = sim.state.teams[sim.state.half][0]
         var views: [(Double, B.PublicView)] = [(0, first)]
         func record() {
@@ -124,15 +134,16 @@ final class BaseballFollowCameraTests: XCTestCase {
             steps += 1
         }
         guard let hit = sim.state.hit else { return nil }
-        return HostPlay(seed: seed, lag: lag, views: views, fielder: fielder, watcher: watcher, chance: chance,
+        return HostPlay(seed: seed, lag: lag, chase: chase, views: views, fielder: fielder, watcher: watcher, chance: chance,
                         tap: chance == nil ? .none : tap, tapAt: tapAt, hit: hit, settledAt: views.last?.0 ?? 0)
     }
 
     /// Seeds per lag: the two worst lags on fewer plays (they cover the same kinds of ball).
     static func seeds(_ lag: Double) -> ClosedRange<UInt64> { lag < 0.4 ? 1...700 : 1...400 }
 
+    /// The plays at each lag, steering on, then the same seeds with steering off.
     static let plays: [Double: [HostPlay]] = Dictionary(uniqueKeysWithValues: lags.map { lag in
-        (lag, seeds(lag).compactMap { try? hostPlay(seed: $0, lag: lag) })
+        (lag, steering.flatMap { chase in seeds(lag).compactMap { try? hostPlay(seed: $0, lag: lag, chase: chase) } })
     })
 
     // MARK: Watching a play
@@ -226,25 +237,27 @@ final class BaseballFollowCameraTests: XCTestCase {
 
     func testThePlaysCoverEveryKindOfBall() {
         for lag in Self.lags {
-            let plays = Self.plays[lag] ?? []
-            let k = Double(Self.seeds(lag).count) / 700
-            func atLeast(_ n: Int, _ what: String, _ match: (HostPlay) -> Bool) {
-                XCTAssertGreaterThan(plays.filter(match).count, Int(Double(n) * k), "\(what) at lag \(lag)")
-            }
-            atLeast(60, "deep flies") { $0.chance.map(F.chases) == true }
-            atLeast(100, "infield chances") { $0.chance.map(F.chases) == false }
-            atLeast(60, "ground balls") { $0.chance?.hang == 0 }
-            atLeast(20, "home runs") { $0.hit.kind == .homeRun }
-            atLeast(20, "clean hits") { $0.chance == nil && $0.hit.kind != .homeRun }
-            atLeast(10, "missed taps") { $0.tap != .none && $0.hit.fielded == false }
-            // The host waits `fieldGrace` (0.35 s) past the window for a tap: at 0.5 s only taps on the moment
-            // still get there, at 0.8 s none (every chance there is a miss, the drawn play held at the glove).
-            if lag <= 0.5 {
-                atLeast(20, "throw choices") { $0.choice != nil }
-                atLeast(3, "tag-ups") { $0.choice?.isTagUp == true }
-            }
-            if lag <= 0.3 {
-                atLeast(10, "late catches") { $0.tap == .lateCatch && $0.hit.fielded == true }
+            for chase in Self.steering {
+                let plays = (Self.plays[lag] ?? []).filter { $0.chase == chase }
+                let k = Double(Self.seeds(lag).count) / 700
+                func atLeast(_ n: Int, _ what: String, _ match: (HostPlay) -> Bool) {
+                    XCTAssertGreaterThan(plays.filter(match).count, Int(Double(n) * k), "\(what) at lag \(lag), steering \(chase)")
+                }
+                atLeast(60, "deep flies") { $0.chance.map(F.chases) == true }
+                atLeast(100, "infield chances") { $0.chance.map(F.chases) == false }
+                atLeast(60, "ground balls") { $0.chance?.hang == 0 }
+                atLeast(20, "home runs") { $0.hit.kind == .homeRun }
+                atLeast(20, "clean hits") { $0.chance == nil && $0.hit.kind != .homeRun }
+                atLeast(10, "missed taps") { $0.tap != .none && $0.hit.fielded == false }
+                // The host waits `fieldGrace` (0.35 s) past the window for a tap: at 0.5 s only taps on the moment
+                // still get there, at 0.8 s none (every chance there is a miss, the drawn play held at the glove).
+                if lag <= 0.5 {
+                    atLeast(20, "throw choices") { $0.choice != nil }
+                    atLeast(3, "tag-ups") { $0.choice?.isTagUp == true }
+                }
+                if lag <= 0.3 {
+                    atLeast(10, "late catches") { $0.tap == .lateCatch && $0.hit.fielded == true }
+                }
             }
         }
     }
@@ -274,7 +287,7 @@ final class BaseballFollowCameraTests: XCTestCase {
                 }
                 for size in Self.screens {
                     for (name, p) in points where !Self.onScreen(f.shot.project(p, width: size.x, height: size.y), size) {
-                        XCTFail("seed \(play.seed) lag \(play.lag) \(play.hit.kind): \(name) out of the picture at \(f.now) on \(size)")
+                        XCTFail("\(play.name) lag \(play.lag) \(play.hit.kind): \(name) out of the picture at \(f.now) on \(size)")
                         return
                     }
                 }
@@ -297,9 +310,9 @@ final class BaseballFollowCameraTests: XCTestCase {
                                  height: CGFloat(ys.max()! - ys.min()!))
                 XCTAssertTrue(Self.onScreen(SIMD2(Float(box.minX), Float(box.minY)), size)
                               && Self.onScreen(SIMD2(Float(box.maxX), Float(box.maxY)), size),
-                              "seed \(play.seed): ring \(box) off \(size)")
+                              "\(play.name): ring \(box) off \(size)")
                 for (rect, name) in Self.hud(size) {
-                    XCTAssertFalse(box.intersects(rect), "seed \(play.seed) lag \(play.lag): the glove ring under the \(name) on \(size)")
+                    XCTAssertFalse(box.intersects(rect), "\(play.name) lag \(play.lag): the glove ring under the \(name) on \(size)")
                 }
                 if size == Self.screens[0] { smallest = min(smallest, Float(box.width)) }
             }
@@ -338,24 +351,24 @@ final class BaseballFollowCameraTests: XCTestCase {
             }
             let ballNow = try ball(f.shot), ballThen = try ball(F.field)
             balls = min(balls, ballNow)
-            XCTAssertGreaterThanOrEqual(ballNow, ballThen, "seed \(play.seed): the ball at the glove")
+            XCTAssertGreaterThanOrEqual(ballNow, ballThen, "\(play.name): the ball at the glove")
             let tagUp = play.views[0].view.bases & 4 != 0 && chance.point.length > F.tagUpReach
             if chased {
                 let ratio = new / (try tall(F.chase(at: chance.point), chance.point))
                 if tagUp {
                     tagUps.append(ratio)
-                    XCTAssertGreaterThan(ratio, Self.tagUpScale.lowerBound, "seed \(play.seed) lag \(play.lag): a tag-up catch \(ratio)")
-                    XCTAssertLessThan(ratio, Self.tagUpScale.upperBound, "seed \(play.seed) lag \(play.lag): a tag-up catch \(ratio)")
+                    XCTAssertGreaterThan(ratio, Self.tagUpScale.lowerBound, "\(play.name) lag \(play.lag): a tag-up catch \(ratio)")
+                    XCTAssertLessThan(ratio, Self.tagUpScale.upperBound, "\(play.name) lag \(play.lag): a tag-up catch \(ratio)")
                 } else {
                     deep.append(ratio)
-                    XCTAssertGreaterThan(ratio, Self.deepScale.lowerBound, "seed \(play.seed) lag \(play.lag): the deep catch \(ratio)")
-                    XCTAssertLessThan(ratio, Self.deepScale.upperBound, "seed \(play.seed) lag \(play.lag): the deep catch \(ratio)")
-                    XCTAssertGreaterThan(wide, Self.fieldAcross, "seed \(play.seed) lag \(play.lag): the field round the catch")
+                    XCTAssertGreaterThan(ratio, Self.deepScale.lowerBound, "\(play.name) lag \(play.lag): the deep catch \(ratio)")
+                    XCTAssertLessThan(ratio, Self.deepScale.upperBound, "\(play.name) lag \(play.lag): the deep catch \(ratio)")
+                    XCTAssertGreaterThan(wide, Self.fieldAcross, "\(play.name) lag \(play.lag): the field round the catch")
                 }
             } else {
                 let ratio = new / (try tall(F.field, chance.point))
                 other.append(ratio)
-                XCTAssertGreaterThan(ratio, 0.99, "seed \(play.seed): never smaller than the old field shot")
+                XCTAssertGreaterThan(ratio, 0.99, "\(play.name): never smaller than the old field shot")
             }
         }
         func median(_ v: [Float]) -> Float { v.sorted()[v.count / 2] }
@@ -378,7 +391,7 @@ final class BaseballFollowCameraTests: XCTestCase {
         Self.everyWatch { play, _, watched in
             for f in watched where f.aim.kind != .batting && f.aim.kind != .pitching
                 && f.playTime >= F.leaveSeconds {
-                XCTAssertGreaterThanOrEqual(f.aim.shot.elevation, 34.99, "seed \(play.seed) at \(f.now)")
+                XCTAssertGreaterThanOrEqual(f.aim.shot.elevation, 34.99, "\(play.name) at \(f.now)")
                 XCTAssertLessThanOrEqual(f.aim.shot.elevation, 55)
                 XCTAssertGreaterThanOrEqual(f.aim.shot.fieldOfView, 38)
                 XCTAssertLessThanOrEqual(f.aim.shot.fieldOfView, 45)
@@ -430,11 +443,11 @@ final class BaseballFollowCameraTests: XCTestCase {
             var lastTurn = -Double.infinity
             for k in 1..<watched.count {
                 guard let m = Self.motion(from: watched[k - 1].shot, to: watched[k].shot) else {
-                    XCTFail("seed \(play.seed): the camera passed what it looked at")
+                    XCTFail("\(play.name): the camera passed what it looked at")
                     failures += 1
                     return
                 }
-                let at = "seed \(play.seed) lag \(play.lag) \(play.hit.kind) \(me == play.fielder ? "fielder" : "watcher") at \(watched[k].now)"
+                let at = "\(play.name) lag \(play.lag) \(play.hit.kind) \(me == play.fielder ? "fielder" : "watcher") at \(watched[k].now)"
                 let slide = simd_length(m.slide)
                 slides = max(slides, slide)
                 zooms = max(zooms, abs(m.zoom))
@@ -478,7 +491,7 @@ final class BaseballFollowCameraTests: XCTestCase {
             var moved = false
             for f in watched where f.inPlay && f.playTime >= max(chance.time, F.leaveSeconds) {
                 let d = simd_distance(f.aim.shot.eye, end.eye) + simd_distance(f.aim.shot.look, end.look)
-                XCTAssertLessThanOrEqual(d, gap + 1e-3, "seed \(play.seed) lag \(play.lag): back toward the catch at \(f.now)")
+                XCTAssertLessThanOrEqual(d, gap + 1e-3, "\(play.name) lag \(play.lag): back toward the catch at \(f.now)")
                 if d > gap + 1e-3 { return }
                 moved = moved || d < gap - 1e-3 && gap.isFinite
                 gap = d
@@ -503,7 +516,7 @@ final class BaseballFollowCameraTests: XCTestCase {
                 for size in Self.screens {
                     for base in choice.targets {
                         let p = try XCTUnwrap(F.throwTargetPoint(base, in: f.shot, width: size.x, height: size.y))
-                        let at = "seed \(play.seed) lag \(play.lag) \(B.baseName(base)) \(f.playTime - choice.opens) s after it opens on \(size)"
+                        let at = "\(play.name) lag \(play.lag) \(B.baseName(base)) \(f.playTime - choice.opens) s after it opens on \(size)"
                         let who = me == play.fielder ? "thrower" : "watcher"
                         XCTAssertTrue(Self.onScreen(p, size, inset: r), "\(who): \(at) at \(p)")
                         if size == Self.screens[0] { lowest = max(lowest, p.y) }
@@ -534,23 +547,23 @@ final class BaseballFollowCameraTests: XCTestCase {
             guard play.hit.kind == .homeRun else { return }
             homers += 1
             let flying = watched.filter { $0.now >= 0.5 && $0.motionTime <= play.hit.hang }
-            XCTAssertTrue(flying.allSatisfy { $0.aim.shot != F.trotShot }, "seed \(play.seed): follows the ball first")
+            XCTAssertTrue(flying.allSatisfy { $0.aim.shot != F.trotShot }, "\(play.name): follows the ball first")
             let wall = F.world(B.polar(B.fenceDistance, play.hit.spray), height: F.wallHeight)
             if let over = flying.first(where: { $0.ball.y > 0 && simd_length(SIMD2($0.ball.x, $0.ball.z)) >= Float(B.fenceDistance) }) {
                 XCTAssertTrue(Self.onScreen(over.shot.project(wall, width: 667, height: 375), [667, 375]),
-                              "seed \(play.seed): the wall it clears is in the picture")
+                              "\(play.name): the wall it clears is in the picture")
             }
             for f in watched where f.now >= 0.5 && f.inPlay {
                 for base in 1...4 {
                     let p = try XCTUnwrap(F.throwTargetPoint(base, in: f.shot, width: 667, height: 375))
-                    XCTAssertTrue(Self.onScreen(p, [667, 375], inset: 12), "seed \(play.seed): \(B.baseName(base)) off at \(f.now): \(p)")
+                    XCTAssertTrue(Self.onScreen(p, [667, 375], inset: 12), "\(play.name): \(B.baseName(base)) off at \(f.now): \(p)")
                 }
             }
             let settled = watched.filter { $0.motionTime >= play.hit.hang + F.homeRunLinger + F.pullSeconds + 0.4 && $0.inPlay }
-            XCTAssertFalse(settled.isEmpty, "seed \(play.seed): the trot is shown")
+            XCTAssertFalse(settled.isEmpty, "\(play.name): the trot is shown")
             for f in settled {
                 XCTAssertEqual(f.aim.shot, F.trotShot)
-                XCTAssertLessThan(simd_distance(f.shot.eye, F.trotShot.eye), 1, "seed \(play.seed) at \(f.now)")
+                XCTAssertLessThan(simd_distance(f.shot.eye, F.trotShot.eye), 1, "\(play.name) at \(f.now)")
             }
         }
         XCTAssertGreaterThan(homers, 40)
@@ -582,12 +595,12 @@ final class BaseballFollowCameraTests: XCTestCase {
                         for height in [F.boardTop, F.boardTop + F.figureHeight] {
                             let p = try XCTUnwrap(f.shot.project(F.world(at, height: height), width: size.x, height: size.y))
                             XCTAssertFalse(clear.contains(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))),
-                                           "seed \(play.seed): the banner over the base path at \(at) at \(f.now) on \(size)")
+                                           "\(play.name): the banner over the base path at \(at) at \(f.now) on \(size)")
                         }
                     }
                     for base in 1...4 {
                         let p = try XCTUnwrap(F.throwTargetPoint(base, in: f.shot, width: size.x, height: size.y))
-                        XCTAssertGreaterThan(CGFloat(p.y), banner.maxY + 20, "seed \(play.seed): \(B.baseName(base)) at \(f.now) on \(size)")
+                        XCTAssertGreaterThan(CGFloat(p.y), banner.maxY + 20, "\(play.name): \(B.baseName(base)) at \(f.now) on \(size)")
                         lowest = min(lowest, p.y - Float(banner.maxY))
                     }
                 }
@@ -714,19 +727,23 @@ final class BaseballFollowCameraTests: XCTestCase {
 
     /// Under Reduce Motion the camera wants only the fixed shots (`shotKind`), and the scene cuts to them.
     func testReduceMotionKeepsTheFixedShots() throws {
-        for play in (Self.plays[0.3] ?? []).prefix(150) {
-            for f in Self.watch(play, as: play.watcher, still: true) {
-                XCTAssertEqual(f.aim.shot, f.aim.kind.shot)
-                XCTAssertEqual(f.shot, f.aim.kind.shot, "a cut, never a move")
+        for chase in Self.steering {
+            for play in (Self.plays[0.3] ?? []).filter({ $0.chase == chase }).prefix(150) {
+                for f in Self.watch(play, as: play.watcher, still: true) {
+                    XCTAssertEqual(f.aim.shot, f.aim.kind.shot)
+                    XCTAssertEqual(f.shot, f.aim.kind.shot, "a cut, never a move")
+                }
             }
         }
     }
 
     /// The same play gives the same camera, frame for frame.
     func testTheCameraIsDeterministic() throws {
-        for play in (Self.plays[0.3] ?? []).prefix(40) {
-            let a = Self.watch(play, as: play.fielder), b = Self.watch(play, as: play.fielder)
-            XCTAssertEqual(a.map(\.shot), b.map(\.shot))
+        for chase in Self.steering {
+            for play in (Self.plays[0.3] ?? []).filter({ $0.chase == chase }).prefix(40) {
+                let a = Self.watch(play, as: play.fielder), b = Self.watch(play, as: play.fielder)
+                XCTAssertEqual(a.map(\.shot), b.map(\.shot))
+            }
         }
     }
 
