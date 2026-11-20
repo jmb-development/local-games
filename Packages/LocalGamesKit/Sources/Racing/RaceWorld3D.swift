@@ -256,23 +256,20 @@ final class Race3DScene {
         // Warm window key (the only shadow caster), cool fill and the generated image-based light.
         KitchenLighting.install(on: root, unit: 1, focus: .zero, span: Self.shadowSpan, cameraYaw: Self.lightYaw)
 
-        let marbleMesh = MeshResource.generateSphere(radius: 7)
-        let marbleMaterial = KitchenMaterial.enamel(tint: RaceLook.marble)
-        let corkMesh = MeshResource.generateCylinder(height: 16, radius: 5)
-        let corkMaterial = KitchenMaterial.matteFood(RaceLook.cork)
-        let dropMesh = MeshResource.generateSphere(radius: 8)
+        let marbleProto = Self.makeMarble()
+        let corkProto = Self.makeCork()
+        let dropProto = Self.makeSyrupDrop()
         let ringMesh = MeshResource.generateCylinder(height: 0.4, radius: 1)
-        let syrupMaterial = KitchenMaterial.glazedFood(KitchenPalette.syrup, opacity: 0.85)
         let ringMaterial = KitchenMaterial.unlit(KitchenPalette.syrup, opacity: 0.45)
         for _ in 0..<Self.poolSize {
-            let marble = ModelEntity(mesh: marbleMesh, materials: [marbleMaterial])
+            let marble = marbleProto.clone(recursive: true)
             marble.isEnabled = false
             root.addChild(marble)
             marbles.append(marble)
 
             let cork = Entity()
-            let body = ModelEntity(mesh: corkMesh, materials: [corkMaterial])
-            body.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])   // lying along +x
+            let body = corkProto.clone(recursive: true)
+            body.orientation = simd_quatf(angle: -.pi / 2, axis: [0, 0, 1])   // lying along +x, wide end forward
             body.position = [0, 6, 0]
             cork.addChild(body)
             cork.isEnabled = false
@@ -280,7 +277,7 @@ final class Race3DScene {
             corks.append(cork)
 
             let syrup = Entity()
-            let drop = ModelEntity(mesh: dropMesh, materials: [syrupMaterial])
+            let drop = dropProto.clone(recursive: true)
             let ring = ModelEntity(mesh: ringMesh, materials: [ringMaterial])
             ring.position = [0, Self.padY, 0]
             ring.components.set(DynamicLightShadowComponent(castsShadow: false))
@@ -434,7 +431,11 @@ final class Race3DScene {
         for (i, marble) in marbles.enumerated() {
             let on = i < traps.count
             Self.setEnabled(marble, on)
-            if on { marble.position = Self.world(traps[i].position, y: 7 + Self.deckTop + Self.roadHeight(at: traps[i].position, course)) }
+            if on {
+                marble.position = Self.world(traps[i].position, y: 7 + Self.deckTop + Self.roadHeight(at: traps[i].position, course))
+                // A slow wobble so the swirl catches the light (each marble its own phase).
+                marble.orientation = simd_quatf(angle: Float(time * 1.3) + Float(i) * 1.7, axis: [0, 1, 0])
+            }
         }
         var corkCount = 0, syrupCount = 0
         for shot in view.shots ?? [] {
@@ -1063,6 +1064,10 @@ final class Race3DScene {
         let steel = KitchenMaterial.steelBrushed
         let carrot = KitchenMaterial.matteFood(HexColor(0xE9782F))
         let cheese = KitchenMaterial.matteFood(HexColor(0xF2C45A))
+        let butterDeep = KitchenMaterial.glazedFood(KitchenPalette.butter.mixed(with: KitchenPalette.crust, amount: 0.25))
+        let bone = KitchenMaterial.matteFood(HexColor(0xEFE3CC))
+        let sauce = KitchenMaterial.glazedFood(KitchenPalette.tomato)
+        let parmesan = KitchenMaterial.matteFood(KitchenPalette.chalk)
 
         let box = MeshResource.generateBox(size: 1)
         let roundBox = MeshResource.generateBox(size: 1, cornerRadius: 0.12)
@@ -1108,23 +1113,48 @@ final class Race3DScene {
             part(m.box, m.woodDark, size: [2.4, lip, 2 * w], at: [l - 1.2, lip / 2, 0], in: e)
             part(m.sphere, m.wood, size: [30, 2.2, w + 4], at: [-l - 26, 0.6, 0], in: e)
         case .butter:
+            // A melting pat: a soft puddle with round, spreading edges, a firmer middle and glints on top. All of
+            // it stays low, since karts drive over it.
             part(m.roundBox, m.butter, size: [2 * l, 1.4, 2 * w], at: [0, 0.9, 0], in: e)
+            for k in 0..<4 {
+                let x = -l * 0.75 + Float(k) * l * 0.5
+                let side: Float = k.isMultiple(of: 2) ? 1 : -1
+                part(m.sphere, m.butter, size: [l * 0.32, 0.9, w * 0.35], at: [x, 0.7, side * w * 0.95], in: e)
+            }
+            part(m.sphere, m.butter, size: [l * 0.3, 0.9, w * 0.6], at: [-l, 0.7, 0], in: e)
+            part(m.sphere, m.butter, size: [l * 0.3, 0.9, w * 0.6], at: [l, 0.7, 0], in: e)
+            part(m.roundBox, m.butterDeep, size: [l * 0.9, 1.2, w * 0.9], at: [0, 1.9, 0], in: e)
             for k in 0..<3 {
-                part(m.box, m.butterShine, size: [l * 0.5, 0.3, 2], at: [-l * 0.5 + Float(k) * l * 0.5, 1.7, Float(k - 1) * w * 0.45], in: e)
+                part(m.box, m.butterShine, size: [l * 0.5, 0.3, 2], at: [-l * 0.5 + Float(k) * l * 0.5, 2.6, Float(k - 1) * w * 0.45], in: e)
             }
         case .steak:
-            part(m.roundBox, m.steak, size: [2 * l, 1.8, 2 * w], at: [0, 1.0, 0], in: e)
-            part(m.roundBox, m.fat, size: [2 * l, 1.9, 5], at: [0, 1.0, w - 2], in: e)
+            // A T-bone: a rounded cut with a rim of fat, the bone in a T across it, and grill marks.
+            part(m.roundBox, m.fat, size: [2 * l, 1.6, 2 * w], at: [0, 0.9, 0], in: e)
+            part(m.roundBox, m.steak, size: [2 * l - 3, 2.0, 2 * w - 4], at: [0, 1.3, -0.5], in: e)
+            part(m.roundBox, m.bone, size: [2 * l * 0.7, 1.4, 2.6], at: [0, 2.6, w * 0.25], in: e)
+            part(m.roundBox, m.bone, size: [2.6, 1.4, w * 1.1], at: [-l * 0.1, 2.6, -w * 0.25], in: e)
             for k in 0..<4 {
-                part(m.box, m.grill, size: [2.2, 0.3, 2 * w * 0.8], at: [-l * 0.6 + Float(k) * l * 0.4, 2.0, -2], in: e,
+                part(m.box, m.grill, size: [2.2, 0.3, 2 * w * 0.7], at: [-l * 0.6 + Float(k) * l * 0.4, 2.4, -2], in: e,
                      turn: simd_quatf(angle: 0.5, axis: [0, 1, 0]))
             }
         case .meatball:
             let r = Float(CourseFeature.meatballRadius)
             part(m.sphere, m.meatball, size: [r, r * 0.92, r], at: [0, r * 0.85, 0], in: e)
-            for k in 0..<4 {
-                let a = Float(k) * 1.7
-                part(m.box, m.herb, size: [2.4, 0.8, 1.6], at: [cos(a) * r * 0.55, r * 1.6, sin(a) * r * 0.55], in: e,
+            // Tomato sauce over the top with a drip down each side, grated cheese and basil.
+            part(m.sphere, m.sauce, size: [r * 0.82, r * 0.42, r * 0.82], at: [0, r * 1.45, 0], in: e)
+            for k in 0..<5 {
+                let a = Float(k) * 1.26 + 0.3
+                part(m.sphere, m.sauce, size: [r * 0.16, r * 0.34, r * 0.16],
+                     at: [cos(a) * r * 0.88, r * 1.12, sin(a) * r * 0.88], in: e)
+            }
+            for k in 0..<6 {
+                let a = Float(k) * 1.05
+                part(m.box, m.parmesan, size: [1.6, 0.6, 1.0], at: [cos(a) * r * 0.32, r * 1.84, sin(a) * r * 0.32], in: e,
+                     turn: simd_quatf(angle: a * 1.7, axis: [0, 1, 0]))
+            }
+            for k in 0..<3 {
+                let a = Float(k) * 2.1
+                part(m.box, m.herb, size: [3.0, 0.6, 1.8], at: [cos(a) * r * 0.2, r * 1.87, sin(a) * r * 0.2], in: e,
                      turn: simd_quatf(angle: a, axis: [0, 1, 0]))
             }
         case .hill:
@@ -1195,13 +1225,75 @@ final class Race3DScene {
         return b.entity(name: "pads")
     }
 
-    /// The gift-wrapped cubes, pink glaze with a cream ribbon (enabled and spun in `update`), cloned from one.
+    /// A glass marble: a blue glass ball with a cream swirl round it and a smaller one across, radius 7.
+    static func makeMarble() -> Entity {
+        var b = RaceBatch()
+        b.add("glass", KitchenMaterial.glazedFood(RaceLook.marble)) { $0.sphere(radius: 7, segments: 18, rings: 12) }
+        b.add("swirl", KitchenMaterial.enamel(tint: KitchenPalette.chalk)) { g in
+            g.torus(major: 6.6, minor: 0.9, segments: 24, sides: 6,
+                    place: RaceGeometry.Place(turn: simd_quatf(angle: 0.5, axis: [1, 0, 0])))
+            g.torus(major: 6.5, minor: 0.7, segments: 24, sides: 6,
+                    place: RaceGeometry.Place(turn: simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
+                                              * simd_quatf(angle: -0.7, axis: [1, 0, 0])))
+        }
+        return b.entity(name: "marble", shadows: true)
+    }
+
+    /// A wine cork along +Y, 17 long: tapered from 4.4 at the bottom to 5.5 at the top, with a stained top face
+    /// and a dark ring just under it.
+    static func makeCork() -> Entity {
+        var b = RaceBatch()
+        b.add("cork", KitchenMaterial.matteFood(RaceLook.cork)) {
+            $0.lathe([[0, -8.5], [4.4, -8.5], [4.4, -8.5], [5.5, 7.6], [5.5, 7.6], [0, 7.6]], segments: 20)
+        }
+        b.add("stain", KitchenMaterial.matteFood(RaceLook.corkStain)) { g in
+            g.cylinder(radius: 4.6, height: 0.6, segments: 20, place: RaceGeometry.Place(at: [0, 8.1, 0]))
+            g.cylinder(radius: 5.65, height: 1.4, segments: 20, caps: false, place: RaceGeometry.Place(at: [0, 6, 0]))
+        }
+        return b.entity(name: "cork", shadows: true)
+    }
+
+    /// A drop of syrup, point up, 20 tall with its widest part (radius 8) low down; centred like the old ball.
+    static func makeSyrupDrop() -> Entity {
+        var b = RaceBatch()
+        b.add("syrup", KitchenMaterial.glazedFood(KitchenPalette.syrup, opacity: 0.85)) {
+            $0.lathe([[0, -8], [4.6, -7.2], [7.4, -4.6], [8, -1.2], [6.6, 3], [3.6, 7.4], [0, 12]], segments: 20)
+        }
+        b.add("shine", KitchenMaterial.chalk(opacity: 0.7)) {
+            $0.sphere(radius: 1.6, segments: 10, rings: 6,
+                      place: RaceGeometry.Place(at: [-3.6, 1.5, 4.8], scale: [0.7, 1.4, 0.7]))
+        }
+        return b.entity(name: "syrupDrop")
+    }
+
+    /// The item tins: a round biscuit tin in tomato enamel with a cream band, a butter-yellow lid scattered with
+    /// sprinkles and a little knob (enabled, spun and bobbed in `update`), cloned from one. About the size of the
+    /// old cube (19 across, 15 tall), centred on its middle.
     static func makeBoxes(_ course: RaceCourse, in parent: Entity) -> [Entity] {
         var b = RaceBatch()
-        b.add("paper", KitchenMaterial.ceramic(tint: RaceLook.gift)) { $0.box([16, 16, 16], corner: 2) }
-        b.add("ribbon", KitchenMaterial.enamel(tint: KitchenPalette.chalk)) {
-            $0.box([16.6, 16.6, 3.5])
-            $0.box([3.5, 16.6, 16.6])
+        b.add("tin", KitchenMaterial.enamel(tint: RaceLook.tin)) {
+            $0.cylinder(radius: 9.2, height: 11, segments: 24, place: RaceGeometry.Place(at: [0, -1.5, 0]))
+        }
+        b.add("band", KitchenMaterial.enamel(tint: KitchenPalette.chalk)) {
+            $0.cylinder(radius: 9.45, height: 2.6, segments: 24, caps: false, place: RaceGeometry.Place(at: [0, -1.5, 0]))
+        }
+        b.add("lid", KitchenMaterial.enamel(tint: RaceLook.tinLid)) {
+            $0.cylinder(radius: 9.9, height: 3, segments: 24, place: RaceGeometry.Place(at: [0, 5.2, 0]))
+            // The knob on top.
+            $0.sphere(radius: 2.2, segments: 12, rings: 8,
+                      place: RaceGeometry.Place(at: [0, 7.2, 0], scale: [1, 0.7, 1]))
+        }
+        // Sprinkles round the lid, in the four glazes.
+        for (k, glaze) in KitchenPalette.glazes.enumerated() {
+            b.add("sprinkle\(k)", KitchenMaterial.enamel(tint: glaze)) { g in
+                for j in 0..<3 {
+                    let a = Float(k * 3 + j) * (2 * .pi / 12) + Float(j) * 0.35
+                    let r: Float = j == 1 ? 4.6 : 7.1
+                    g.box([2.6, 0.7, 0.9], corner: 0.3, segments: 1,
+                          place: RaceGeometry.Place(at: [cos(a) * r, 6.9, sin(a) * r],
+                                                    turn: simd_quatf(angle: a * 2.3, axis: [0, 1, 0])))
+                }
+            }
         }
         let proto = b.entity(name: "itemBox", shadows: true)
         return course.boxes.map { spot in
