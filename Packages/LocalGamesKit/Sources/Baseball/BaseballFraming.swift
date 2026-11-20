@@ -209,7 +209,7 @@ public enum SpoonBallFraming {
     /// the toy scale is not today's framing scaled down: in a person's terms the pitcher stands two and a half
     /// times as far off and the outfield is huge, and the fitted zone is a seventh of today's, so a smaller zone
     /// sits beside a batter twice as far out in the zone's terms. Each shot's toy design meets the same
-    /// requirements (`BaseballFramingToyScaleTests`, `BaseballFollowCameraToyScaleTests`), restated in sizes where
+    /// requirements (`BaseballFramingToyScaleTests`, `BaseballFollowCameraTests` at its toy-scale look), restated in sizes where
     /// a size can't carry over. `toyShare` goes from today's design (0, the people at 1.0) to the toy one (1, at
     /// 0.4 and smaller) as the knob turns.
     public static let toyFigure: Float = 0.4
