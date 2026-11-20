@@ -43,6 +43,44 @@ final class HostLifecycleTests: XCTestCase {
         }
     }
 
+    /// A brief trip to the background, before the radio drops: every phone hears that the real-time match is
+    /// paused, so none keeps playing (or sending inputs) against a host that stopped; the host ignores what still
+    /// arrives, and everything plays on when it is back. A turn-based match never pauses.
+    func testHostGoingToTheBackgroundPausesEveryPhoneInARealtimeMatch() async throws {
+        for lag in localPlayLagProfiles {
+            let t = LocalPlayTable(clients: 2, lag: lag)
+            let started = await t.start("fast-tally")
+            XCTAssertTrue(started, "\(lag)")
+            let phone = try XCTUnwrap(t.context(FastTally.self, t.clients[0]))
+
+            t.host.enterBackground()
+            XCTAssertTrue(t.host.lobby.isMatchPaused, "\(lag)")
+            let told = await waitUntil(timeout: t.timeout) {
+                t.clients.allSatisfy(\.lobby.isMatchPaused) && phone.isPaused
+            }
+            XCTAssertTrue(told, "\(lag): every phone pauses before the radio goes")
+            phone.send(.bump)
+            try await Task.sleep(for: .milliseconds(lag == .off ? 50 : 400))
+            let state = try GameCoding.decode(FastTally.State.self, from: XCTUnwrap(t.host.debugStateData()))
+            XCTAssertEqual(state.counts, [0, 0, 0], "\(lag): a late input is ignored, not queued")
+
+            t.host.returnToForeground()
+            XCTAssertFalse(t.host.lobby.isMatchPaused, "\(lag)")
+            let back = await waitUntil(timeout: t.timeout) { !phone.isPaused && phone.resumeCount == 1 }
+            XCTAssertTrue(back, "\(lag): and plays on when the host is back")
+            t.host.leave()
+        }
+
+        let t = LocalPlayTable(clients: 1, lag: .off)
+        let started = await t.start("tally")
+        XCTAssertTrue(started)
+        t.host.enterBackground()
+        await t.network.settle()
+        XCTAssertFalse(t.host.lobby.isMatchPaused, "turn-based matches never pause")
+        XCTAssertFalse(t.clients[0].lobby.isMatchPaused)
+        t.host.leave()
+    }
+
     func testClientsGiveUpAfterNinetySecondsWithoutTheHost() async throws {
         for lag in localPlayLagProfiles {
             let t = LocalPlayTable(clients: 2, lag: lag)

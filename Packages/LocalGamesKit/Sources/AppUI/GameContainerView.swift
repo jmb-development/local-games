@@ -183,11 +183,14 @@ struct GameContainerView: View {
         return "Waiting for \(AwayCopy.list(names)) to reconnect\u{2026}"
     }
 
-    /// "Dad and Ava" while a real-time match is paused for them; `nil` otherwise.
+    /// "Dad and Ava" while a real-time match is paused for them, or the host's name when it is paused because the
+    /// host's app went to the background; `nil` otherwise.
     private var pausedNames: String? {
+        guard session.lobby.isMatchPaused else { return nil }
         let names = awayNames
-        guard session.lobby.isMatchPaused, !names.isEmpty else { return nil }
-        return AwayCopy.list(names)
+        if !names.isEmpty { return AwayCopy.list(names) }
+        guard host == nil, let hostName = session.lobby.host?.name else { return nil }
+        return hostName
     }
 
     /// The host's "Keep playing without them", or "End the game" (with a confirmation) when too few players would

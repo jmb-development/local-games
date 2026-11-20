@@ -196,9 +196,16 @@ extension HostSession {
         return !awayPlayers.isEmpty
     }
 
-    /// Mirrors `isHoldingForAway` into the lobby and stops or restarts the clocks to match.
+    /// True while a running real-time match is stopped for any reason: someone's seat is held, or the host's app
+    /// is in the background. Every phone pauses and inputs are ignored. Turn-based matches never pause.
+    var isRealtimeMatchPaused: Bool {
+        guard let m = match, !m.isFinished, m.game.info.tickRate != nil else { return false }
+        return !matchClocksShouldRun
+    }
+
+    /// Mirrors `isRealtimeMatchPaused` into the lobby and stops or restarts the clocks to match.
     func syncPause() {
-        let paused = isHoldingForAway
+        let paused = isRealtimeMatchPaused
         if lobby.isMatchPaused != paused { lobby.isMatchPaused = paused }
         syncClocks()
     }
@@ -358,7 +365,7 @@ extension HostSession {
     func apply(_ input: GameInput<Data>, source: InputSource) {
         guard let m = match, !m.isFinished else { return }
         if case .tick = input, m.clockPaused { return }   // a tick already queued when the clocks stopped
-        if case .action = input, isHoldingForAway { return }   // paused for someone: inputs would be stale
+        if case .action = input, isRealtimeMatchPaused { return }   // paused: inputs would be stale
         let effects: [GameEffect]
         do {
             effects = try m.runtime.apply(input)

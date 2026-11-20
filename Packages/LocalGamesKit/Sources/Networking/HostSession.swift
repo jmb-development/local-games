@@ -369,7 +369,9 @@ public final class HostSession: PlaySession {
 
     /// The host's app is going to the background (call on `scenePhase == .background`). iOS suspends it soon and
     /// the radio drops every phone. Stops the match's clocks (ticks and timers) and every seat-hold countdown, so
-    /// nothing runs out and no game hears a huge `elapsed` while the host is away.
+    /// nothing runs out and no game hears a huge `elapsed` while the host is away, and tells every phone a
+    /// real-time match is paused (`LobbyState.isMatchPaused`) before the radio goes, so none keeps playing and
+    /// sending inputs to a host that has stopped.
     public func enterBackground() {
         guard !hasLeft else { return }
         pump.perform { [weak self] in
@@ -377,7 +379,7 @@ public final class HostSession: PlaySession {
             self.isInBackground = true
             for timer in self.awayTimers.values { timer.cancel() }
             self.awayTimers = [:]
-            self.syncClocks()
+            self.publishLobby()   // syncs the pause and the clocks, then tells every phone
         }
     }
 
@@ -391,7 +393,7 @@ public final class HostSession: PlaySession {
             self.isInBackground = false
             self.transport.restartDiscovery()
             for pid in self.awayPlayers.sorted(by: { $0.rawValue < $1.rawValue }) { self.armAwayTimer(pid) }
-            self.syncClocks()
+            self.publishLobby()   // phones still linked play on; the rest hear it in their welcome
         }
     }
 
