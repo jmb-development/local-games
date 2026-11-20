@@ -645,6 +645,8 @@ private struct CallSlot: View {
         var fill: HexColor?
         var isCall: Bool
         var big: Bool
+        /// What VoiceOver reads instead of the words shown (the contact readout says "miles an hour").
+        var spoken: String?
         var key: String { "\(isCall)|\(title)|\(sub ?? "")" }
     }
 
@@ -701,6 +703,30 @@ private struct CallSlot: View {
             }
             .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous))
             .accessibilityElement(children: .combine)
+        } else if let sub = item.sub {
+            // A swing that met the ball (`Baseball.ContactReadout`): the timing on top, how it came off the spoon
+            // and how fast under it, on the timing's tile. 49 pt tall in the compact slot (60) and 62 in the
+            // column's (66) at the default text size; capped at xLarge like the turn pill so it stays in its slot.
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: AppTheme.Spacing.xs) {
+                    if let symbol = item.symbol { Image(systemName: symbol) }
+                    Text(item.title)
+                }
+                .font(compact ? .headline.weight(.heavy) : .title3.weight(.heavy))
+                Text(sub)
+                    .font(compact ? .footnote.weight(.bold) : .subheadline.weight(.bold))
+                    .monospacedDigit()
+            }
+            .fontDesign(.rounded)
+            .foregroundStyle(item.fill.map { DesignTokens.label(on: $0).color } ?? AppTheme.Ink.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .padding(.horizontal, AppTheme.Spacing.s)
+            .padding(.vertical, compact ? 5 : AppTheme.Spacing.xs)
+            .hudSolid(in: RoundedRectangle(cornerRadius: AppTheme.Radius.tile, style: .continuous), tint: item.fill?.color)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(item.spoken ?? "\(item.title). \(sub)"))
         } else {
             // In the compact slot a long instruction wraps to two lines on a tile; everything else is one line
             // in a capsule.
@@ -760,14 +786,17 @@ private struct CallSlot: View {
             }
             return Item(title: "Missed it", symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
         }
-        // A swing: mine at once, anyone's once the call is in.
+        // A swing: mine at once, anyone's once the call is in. Contact adds how it came off the spoon and how fast.
         if let report = swingReport {
+            let readout = contactReadout
+            func contact(_ title: String, _ symbol: String, _ fill: HexColor?) -> Item {
+                Item(title: title, sub: readout?.detail, symbol: symbol, fill: fill, isCall: false, big: true,
+                     spoken: readout.map { "\(title). \($0.spokenDetail)" })
+            }
             switch report.grade {
-            case .perfect?: return Item(title: "Perfect", symbol: "star.fill", fill: DesignTokens.Accent.butter.light,
-                                        isCall: false, big: true)
-            case .good?: return Item(title: report.line, symbol: "checkmark.circle.fill", fill: DesignTokens.Accent.sage.light,
-                                     isCall: false, big: true)
-            case .early?, .late?: return Item(title: report.line, symbol: "circle.lefthalf.filled", fill: nil, isCall: false, big: true)
+            case .perfect?: return contact("Perfect", "star.fill", DesignTokens.Accent.butter.light)
+            case .good?: return contact(report.line, "checkmark.circle.fill", DesignTokens.Accent.sage.light)
+            case .early?, .late?: return contact(report.line, "circle.lefthalf.filled", nil)
             case nil: return Item(title: report.line, symbol: "xmark.circle.fill", fill: nil, isCall: false, big: false)
             }
         }
@@ -817,7 +846,15 @@ private struct CallSlot: View {
     private var swingReport: Baseball.SwingReport? {
         if view.batter == me, view.phase == .pitch || view.phase == .play, let mine = client.myReport { return mine }
         guard view.phase == .play, let pitch = view.pitch, let swing = view.swing else { return nil }
-        return Baseball.swingReport(pitch: pitch, swing: swing)
+        return Baseball.swingReport(pitch: pitch, swing: swing, difficulty: view.level)
+    }
+
+    /// The contact readout for the swing `swingReport` describes (nil for a miss): mine at once, from my own
+    /// judgment; anyone's from the pitch and swing in the view, the same numbers the host used.
+    private var contactReadout: Baseball.ContactReadout? {
+        if view.batter == me, view.phase == .pitch || view.phase == .play, client.myReport != nil { return client.myReadout }
+        guard view.phase == .play, let pitch = view.pitch, let swing = view.swing else { return nil }
+        return Baseball.contactReadout(pitch: pitch, swing: swing, difficulty: view.level)
     }
 
     // MARK: The call

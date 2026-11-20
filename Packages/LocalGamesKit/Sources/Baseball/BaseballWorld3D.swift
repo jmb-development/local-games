@@ -1283,7 +1283,8 @@ final class SpoonBallScene {
         if let ring {
             let p = F.aimWorld(ring.aim)
             if simd_distance(spoonRing.position, p) > 0.0001 { spoonRing.position = p }
-            let r = F.aimRadii(power: ring.power)
+            // The rules' ring at the match's level (`SpoonBallDifficulty.Tuning.reach`; 1 on Easy).
+            let r = F.aimRadii(power: ring.power) * Float(view.level.tuning.reach)
             let scale = SIMD3<Float>(r.x, r.y, 1)
             if simd_distance(spoonRingOval.scale, scale) > 0.0001 { spoonRingOval.scale = scale }
         }
@@ -1384,7 +1385,8 @@ final class SpoonBallScene {
         var struck: (age: Double, butter: Bool)?
         if let age = contactAge(view: view, client: client, now: now, playTime: playTime), age < 0.45,
            let pitch = view.pitch {
-            let grade = client.myContact?.grade ?? view.swing.flatMap { Baseball.contact(pitch: pitch, swing: $0)?.grade }
+            let grade = client.myContact?.grade
+                ?? view.swing.flatMap { Baseball.contact(pitch: pitch, swing: $0, difficulty: view.level)?.grade }
             if grade == .perfect || grade == .good { struck = (age, grade == .perfect) }
         }
         Self.setEnabled(contactShock, struck != nil)

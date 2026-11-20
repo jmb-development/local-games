@@ -346,20 +346,30 @@ public final class BaseballClient {
                                    power: min(max(power, 0), 1), x: batAim.x)
         mySwing = swing
         mySwingAt = now
-        myContact = Baseball.contact(pitch: pitch, swing: swing)
+        myContact = Baseball.contact(pitch: pitch, swing: swing, difficulty: level)
         return .swing(swing)
     }
 
     /// The report on my last swing (shown at once on my phone).
     public var myReport: Baseball.SwingReport? {
         guard let swing = mySwing, let pitch = view?.pitch, pitch.number == swing.pitch else { return nil }
-        return Baseball.swingReport(pitch: pitch, swing: swing)
+        return Baseball.swingReport(pitch: pitch, swing: swing, difficulty: level)
     }
 
     /// Where my contact is sending the ball (before the host's small spread), for the instant flight off the spoon.
     public var myPreview: Baseball.BattedBall? {
         guard let contact = myContact, let pitch = view?.pitch else { return nil }
-        return Baseball.ballPreview(contact, pitch: pitch)
+        return Baseball.ballPreview(contact, pitch: pitch, difficulty: level)
+    }
+
+    /// The match's level (`SpoonBallDifficulty`), from the latest view: the same numbers the host judges by.
+    public var level: SpoonBallDifficulty { view?.level ?? .easy }
+
+    /// The readout for my last swing (timing, how it came off the spoon, exit speed), at once on my phone; nil for
+    /// a miss.
+    public var myReadout: Baseball.ContactReadout? {
+        guard let contact = myContact, let pitch = view?.pitch, pitch.number == mySwing?.pitch else { return nil }
+        return Baseball.contactReadout(contact, pitch: pitch, difficulty: level)
     }
 
     /// Once the pitch has gone by on this screen without a swing, tell the host (it would also time out).
@@ -389,7 +399,7 @@ public final class BaseballClient {
     /// ever steer, and whose try in the last moment before the window waits for it (`tryOrWait`).
     public func field(at now: Double) -> Baseball.Action? {
         guard canField, let view, let chance = view.chance else { return nil }
-        if Baseball.isTooEarlyToField(playTime(at: now), chance: chance) {
+        if Baseball.isTooEarlyToField(playTime(at: now), chance: chance, difficulty: view.level) {
             if chaseIsMine { return nil }
             if earlyTapAt == nil {
                 earlyTapAt = now
