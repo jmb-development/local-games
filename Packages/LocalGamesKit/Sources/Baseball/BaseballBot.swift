@@ -23,7 +23,8 @@ import RealtimeKit
 ///   to 0.5 units), stopping just before the circle; the weakest sometimes leave it to the auto-run.
 /// - **Throwing:** when its catch opens a throw choice, it thinks a moment (quicker with skill) and throws to the
 ///   best base by the same race the host runs (`Baseball.bestThrow`); a weaker bot more often guesses a base or
-///   lets the window run out (the usual throw).
+///   lets the window run out (the usual throw). On a live play (base running) it never holds the ball: it throws
+///   the moment it has it, to the best base or, with nobody to get, in (`Baseball.throwInBase`).
 public struct BaseballBot: GameBot {
     public typealias Game = Baseball
 
@@ -351,21 +352,24 @@ public struct BaseballBot: GameBot {
             } else {
                 pickBase = nil
             }
+            // Live: a computer never holds the ball, so it always throws (below).
+            if view.run != nil, pickBase == nil {
+                pickBase = choice.auto
+                pickSensible = true
+            }
         }
         // A live play's throw may come without a catch of its own (a loose ball picked up): its clock is the play's.
         let t = now - (view.run != nil ? playArrived : chanceArrived)
-        guard var base = pickBase, t >= pickAt - 1e-6 else { return .wait }
         if view.run != nil {
-            // Too late for a pick to count (the host throws for it from here): it lets the ball go.
-            guard t <= choice.lastPick else {
-                pickBase = nil
-                return .wait
-            }
-            // Live: nobody to throw at yet, so it holds the ball; the best throw is the one as it lets go.
-            guard !choice.targets.isEmpty else { return .wait }
-            if pickSensible { base = choice.auto }
-            if !choice.targets.contains(base) { base = choice.auto }
+            // Live: it throws the moment it has the ball (the ball leaves at the fielder's own release,
+            // `Baseball.liveRelease`): to the best base as of now, or with nobody to get, in (`ThrowChoice.auto`,
+            // `Baseball.throwInBase`). A weaker one sometimes throws to another lit base instead.
+            guard let guess = pickBase, t >= chance.time, t <= choice.lastPick else { return .wait }
+            let base = !pickSensible && choice.targets.contains(guess) ? guess : choice.auto
+            pickBase = nil
+            return .play(.throwTo(Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: t)))
         }
+        guard let base = pickBase, t >= pickAt - 1e-6 else { return .wait }
         pickBase = nil
         return .play(.throwTo(Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: t)))
     }

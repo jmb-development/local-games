@@ -699,6 +699,9 @@ public final class BaseballClient {
     @ObservationIgnored var lastSentStick: Vec2?
     /// The drawn correction on the steered fielder (blended out when the route changes under it).
     @ObservationIgnored private var chaseBlend = ChaseBlend()
+    /// A live play's missed ball as last seen loose (`fielderSpot`): once a teammate picks it up the fielder who
+    /// missed it is still drawn from it (backing the play up), and the one who picked it up too, until the pick-up.
+    @ObservationIgnored private var looseMiss: (pitch: Int, hit: Baseball.HitRecord)?
 
     /// The open chance is mine to run (it may already be tried for).
     public var chaseIsMine: Bool {
@@ -969,6 +972,7 @@ public final class BaseballClient {
         let chance = drawnChance(chance)
         // A live play's bases are covered from contact (`Baseball.LiveCovers`), the same on every phone.
         let covers = view?.phase == .play ? view?.run?.covers : nil
+        if let raw = looseMissSpot(index, hit: hit, chance: chance, covers: covers, at: time) { return raw }
         let raw = Baseball.fielderPosition(index, hit: hit, chance: chance, choice: choice, held: held, route: route,
                                            covers: covers, at: time)
         guard let steered = chance ?? hit?.chance, steered.fielder == index else { return raw }
@@ -977,6 +981,25 @@ public final class BaseballClient {
             Baseball.fielderPosition(index, hit: hit, chance: chance, choice: choice, held: held, route: old,
                                      covers: covers, at: time) - raw
         }
+    }
+
+    /// After a live play's loose ball is picked up (the view's chance is the pick-up, or the throw from it) the
+    /// view no longer carries the miss: the fielder who missed it is drawn from the loose ball as this phone last
+    /// saw it (backing up the play, `Baseball.fielderPosition`), not sent home, and the one who picked it up runs
+    /// the same run into the pick-up on a phone drawing a moment behind it. Nil: the play's own drawing applies.
+    private func looseMissSpot(_ index: Int, hit: Baseball.HitRecord?, chance: Baseball.FieldChance?,
+                               covers: Baseball.LiveCovers?, at time: Double) -> Vec2? {
+        guard let covers, let view else { return nil }
+        if let hit, hit.chance != nil, hit.fielded == false, hit.throwTo == nil, chance == nil {
+            looseMiss = (view.pitchNumber, hit)
+            return nil
+        }
+        guard let miss = looseMiss, miss.pitch == view.pitchNumber, let missed = miss.hit.chance,
+              let pickup = chance ?? hit?.chance, pickup.isPickup, pickup.fielder == miss.hit.fielder else { return nil }
+        let mine = index == missed.fielder && index != miss.hit.fielder
+        let running = index == miss.hit.fielder && time < pickup.time
+        guard mine || running else { return nil }
+        return Baseball.fielderPosition(index, hit: miss.hit, route: miss.hit.route, covers: covers, at: time)
     }
 
     // MARK: Throwing

@@ -956,6 +956,11 @@ final class SpoonBallScene {
             }
             // Run to, never jumped to (`BaseballClient.followedFielder`; not the fielder I'm steering).
             p = client.followedFielder(i, to: p, at: now)
+            // Making a throw (`Baseball.throwPose`): the transfer and wind-up up to the release, a step toward the
+            // throw, then the follow-through; facing where it goes.
+            let throwPose = playing ? Baseball.throwPose(i, hit: hit, covers: view.run?.covers,
+                                                         at: client.motionTime(at: now)) : nil
+            if let throwPose { p = p + throwPose.toward * (Baseball.throwStep(fielder: i) * throwPose.step) }
             // How far the catcher is from its spot behind the plate (used for the catcher only).
             let catcherAway = Float((p - Baseball.fielderHomes[1]).length)
             if i == 1, catcherAway < Fig.catcherHome, !catcherUp { continue }
@@ -972,7 +977,8 @@ final class SpoonBallScene {
             // the way it runs, the head turned to the ball.
             var watching = Fig.yaw(facing: (playing ? ball ?? .zero : .zero) - feet)
             if i == 0, !playing { watching = Fig.pitcherYaw }
-            var yaw = figure.turn(toward: run > 0.5 ? heading ?? watching : watching, delta: dt)
+            if let throwPose { watching = Fig.yaw(facing: F.world(throwPose.toward, height: 0)) }
+            var yaw = figure.turn(toward: run > 0.5 && throwPose == nil ? heading ?? watching : watching, delta: dt)
             // Laid out for it (`BaseballClient.layoutPose`): turned at once the way it dived, not running, the whole
             // figure tipped over about its feet and lifted a little, mitt out (the slide along the ground is in
             // `p`); the ring, the contact shadow and the token stay flat on the table.
@@ -1017,8 +1023,11 @@ final class SpoonBallScene {
                 figure.pose(Fig.pitching(ball: ball.map(place.local), time: view.phase == .pitch ? pitchTime : 0))
             } else {
                 let hands = place.world(figure.glove)
-                let throwing = figure.watch.update(distance: playing ? ball.map { simd_distance($0, hands) } : nil,
-                                                   delta: dt)
+                let watched = figure.watch.update(distance: playing ? ball.map { simd_distance($0, hands) } : nil,
+                                                  delta: dt)
+                // A throw on the play is drawn from its own clock (transfer, wind-up, release, follow-through,
+                // `Baseball.throwPose`); the ball watch catches any other (a toss back in).
+                let throwing = throwPose.map { Float($0.progress) } ?? watched
                 var weight: Float = 0
                 if i == nearest, let ball {
                     weight = Fig.reachWeight(distance: simd_distance(ball, place.world([0, Fig.hipY + Fig.shoulderUp, 0])))
@@ -1251,7 +1260,7 @@ final class SpoonBallScene {
         case pitch(Baseball.PitchRecord, time: Double)
         /// My hit, before the host's play arrives: off the spoon along the preview line.
         case preview(Baseball.BattedBall, contact: SIMD3<Float>, since: Double)
-        case play(Baseball.HitRecord, time: Double, contact: SIMD3<Float>, lead: Lead?)
+        case play(Baseball.HitRecord, covers: Baseball.LiveCovers?, time: Double, contact: SIMD3<Float>, lead: Lead?)
         /// On its way to a fielding chance's glove, then waiting there for the call, or lifted into the throwing
         /// hand while a throw is picked (`choice`).
         case chance(Baseball.FieldChance, choice: Baseball.ThrowChoice?, time: Double, contact: SIMD3<Float>, lead: Lead?)
@@ -1310,7 +1319,7 @@ final class SpoonBallScene {
             guard let pitch = view.pitch else { return .hidden }
             let contact = contactPoint(pitch)
             let before = lead(client: client, view: view, pitch: pitch)
-            if let hit { return .play(hit, time: motionTime, contact: contact, lead: before) }
+            if let hit { return .play(hit, covers: view.run?.covers, time: motionTime, contact: contact, lead: before) }
             if let chance {
                 return .chance(chance, choice: view.throwChoice, time: playTime, contact: contact, lead: before)
             }
@@ -1393,10 +1402,10 @@ final class SpoonBallScene {
             guard t >= 0 else { return ago == 0 ? contact : nil }
             let (p, h) = Baseball.previewFlight(ballLine, at: t)
             return Self.inPlay(p, h, t: t, contact: contact)
-        case let .play(hit, time, contact, lead):
+        case let .play(hit, covers, time, contact, lead):
             let t = time - ago
             guard t >= 0 else { return nil }
-            let (p, h) = Baseball.ballInPlay(hit, at: t)
+            let (p, h) = Baseball.ballInPlay(hit, covers: covers, at: t)
             return handOff(Self.inPlay(p, h, t: t, contact: contact), lead: lead, contact: contact, at: t)
         case let .chance(chance, choice, time, contact, lead):
             let t = time - ago

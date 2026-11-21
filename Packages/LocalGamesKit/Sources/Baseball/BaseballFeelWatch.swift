@@ -80,9 +80,9 @@ extension SpoonBallFeel {
             let clock = client.motionTime(at: now)
             if let plan = Baseball.throwTimeline(hit) {
                 if let call = client.throwCall(for: hit, run: view.run) {
-                    add("throw", out: call.out, spot: bag(plan.base), age: clock - plan.arrive)
+                    add("throw", out: call.out, spot: bag(plan.base), age: clock - plan.caught)
                 }
-                if let relay = plan.relayArrive, hit.runners[0] >= 0 {
+                if let relay = plan.relayCaught ?? plan.relayArrive, hit.runners[0] >= 0 {
                     add("relay", out: hit.runners[0] == 0, spot: bag(1), age: clock - relay)
                 }
             } else if let arrive = autoThrowArrival(hit), hit.runners[0] == 0 {

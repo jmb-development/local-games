@@ -217,7 +217,7 @@ extension BaseballClient {
         if view.run != nil {
             // A live play (base running): the throw the host makes if nobody picks, the computer's own; no star
             // while a throw would get nobody.
-            return choice.targets.isEmpty ? nil : choice.auto
+            return choice.targets.contains(choice.auto) ? choice.auto : nil
         }
         return Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
     }

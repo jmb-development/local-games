@@ -14,7 +14,10 @@ import RealtimeKit
 ///   until first), with **All** in the middle, picked to begin with and again on every new play. Tap a base to pick
 ///   the runner who was last there (tap again: All). A picked runner gets a check; a runner running or waiting gets
 ///   a badge (a running figure, an hourglass), not colour alone; runners out or home are faint and take no touch; a
-///   base with nobody on it is faint too, so the diamond never changes shape. It takes the bottom-left column's
+///   base with nobody on it is faint too, so the diamond never changes shape. A runner between bases is also a dot
+///   on the chalk path where they are, every frame (`BaseballClient.runnerDots`), with a chevron the way they run,
+///   the picked one painted in the team colour. (A runner the camera has left out also gets an arrow at the
+///   screen's edge, `RunnerEdgeArrows`.) It takes the bottom-left column's
 ///   place (the column steps aside while I run the runners).
 /// - **Right thumb**: the kit's round **Run** (primary, an arrow on, where the Swing disc sits) and, with the ball
 ///   in play, **Back** (secondary, an arrow back) beside it. Run sends the picked runner (or everyone) one more base
@@ -50,6 +53,7 @@ struct RunnerPad: View {
             let canAct = go.enabled || back.enabled
             let headline = client.runnerHeadline(at: now)
             ZStack {
+                if moment == .play { RunnerEdgeArrows(client: client, clock: clock, tint: tint) }
                 VStack(alignment: .leading, spacing: L.hintGap) {
                     if moment == .steal {
                         hint(headline, urgent: go.urgent, width: L.stealHintWidth, alignment: .leading)
@@ -91,10 +95,15 @@ struct RunnerPad: View {
             return Picker.Base(spot, look: Self.look(pick, allPicked: all), title: base == 0 ? "Bat" : nil,
                                spoken: "\(name), \(pick.stateWords)", badge: pick.badge)
         }
+        // The runners between bases as dots that move with them, every frame while anyone runs (the 3D scene's
+        // own live legs, on the play clock).
+        let client = client, clock = clock
+        let moving = picks.contains { $0.mark == .running } && !clock.isPaused
         return Picker(bases: bases, centre: Picker.Centre("All", isSelected: all, spoken: "All runners"),
                       tint: tint.color, buttonSide: L.runnerBase,
                       onPick: { spot in selectBase(spot == .home ? 0 : spot.base) },
-                      onCentre: { selectAll() }, showsBest: false)
+                      onCentre: { selectAll() }, showsBest: false,
+                      dots: { client.runnerDots(at: clock.now()) }, dotsMoving: moving)
             .frame(width: L.pickerSide, height: L.pickerSide)
     }
 
@@ -163,6 +172,64 @@ struct RunnerPad: View {
     private func send(go: Bool) {
         guard !clock.isPaused else { return }   // paused: touches don't count
         if let action = client.sendRun(go: go, at: clock.now()) { onAction(action) }
+    }
+}
+
+/// My runners off the screen, found: while a play is live, each runner of mine between bases whom the camera has
+/// left out gets a small arrow at the screen's edge pointing at them (`SpoonBallRunnerEdge`), in my team's colour
+/// with the base they are going for on it ("2nd"), gone the moment they are back in the picture or standing on a
+/// base. Projected through this frame's camera (`BaseballClient.cameraShot`) from the same live runners the
+/// picker's dots use (`BaseballClient.runnerDots`). Kept out of the corners (the thumbs, the app's circles, the
+/// scoreboard). Never touchable. (On screen, every runner already stands in a team ring and the base they are
+/// going for glows butter on the field.)
+struct RunnerEdgeArrows: View {
+    let client: BaseballClient
+    let clock: SystemClock
+    let tint: HexColor
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 30, paused: clock.isPaused)) { _ in
+            GeometryReader { geo in
+                Canvas { context, size in
+                    guard let shot = client.cameraShot else { return }
+                    let w = Float(size.width), h = Float(size.height)
+                    for dot in client.runnerDots(at: clock.now()) {
+                        let field = Baseball.basePath(dot.s)
+                        guard let p = shot.project(SpoonBallFraming.world(field, height: 1.2), width: w, height: h),
+                              let edge = SpoonBallRunnerEdge.place(p, width: w, height: h) else { continue }
+                        Self.draw(&context, at: CGPoint(x: CGFloat(edge.point.x), y: CGFloat(edge.point.y)),
+                                  angle: CGFloat(edge.angle), base: dot.target, tint: tint.color)
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// A team-colour disc with a chalk ring and the base's short name, and a chevron on its rim pointing at the
+    /// runner.
+    private static func draw(_ context: inout GraphicsContext, at c: CGPoint, angle: CGFloat, base: Int, tint: Color) {
+        let r: CGFloat = 17
+        let disc = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+        context.fill(disc, with: .color(tint))
+        context.stroke(disc, with: .color(SpoonBallKit.Palette.chalk), lineWidth: 2.5)
+        let ux = cos(angle), uy = sin(angle)
+        let nx = -uy, ny = ux
+        let tip = CGPoint(x: c.x + ux * (r + 9), y: c.y + uy * (r + 9))
+        var nose = Path()
+        nose.move(to: CGPoint(x: c.x + ux * (r + 1) + nx * 7, y: c.y + uy * (r + 1) + ny * 7))
+        nose.addLine(to: tip)
+        nose.addLine(to: CGPoint(x: c.x + ux * (r + 1) - nx * 7, y: c.y + uy * (r + 1) - ny * 7))
+        nose.closeSubpath()
+        context.fill(nose, with: .color(tint))
+        context.stroke(nose, with: .color(SpoonBallKit.Palette.chalk), lineWidth: 2)
+        let label = base >= 4 ? "Home" : SpoonBallKit.BasePicker.Spot.allCases[base - 1].shortTitle
+        let text = Text(label).font(.system(size: base >= 4 ? 10 : 12, weight: .heavy, design: .rounded))
+            .foregroundStyle(ReadableLabel(on: tint))
+        context.draw(text, at: c)
     }
 }
 

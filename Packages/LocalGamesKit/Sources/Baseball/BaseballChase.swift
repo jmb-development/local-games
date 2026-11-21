@@ -295,7 +295,7 @@ extension Baseball {
     public static let layoutWindow = 0.15
     /// Seconds from the ball reaching a fielder who laid out for it until they are up and can throw
     /// (`throwOpens`).
-    public static let diveGetUp = 1.0
+    public static let diveGetUp = 0.75
     /// Seconds a lay-out takes to stretch full length (the body flies out, `layoutPose`).
     public static let layoutStretch = 0.22
     /// Seconds a fielder on the ground takes to get back up (the end of `diveGetUp`, or quicker after a miss).

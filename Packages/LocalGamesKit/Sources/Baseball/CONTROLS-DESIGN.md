@@ -51,7 +51,7 @@ the kit's own numbers.
 | Chase Run / Catch / Dive disc | `ThumbStickFace` floating where the thumb lands (the push is `SpoonBallStick`'s maths, unchanged), and at rest a faint 104 pt face in the bottom-left corner where the batting stick rests (the column steps aside while my side fields), with a "Drag to run" `HintPill` over it for the first two chances in a game (`SpoonBallStickCue`) + one `ActionButton` (primary, drawn over the right half, with its timing ring: `SpoonBallCatchRing`, gold exactly while a press is in time, which on a quick ball runs on while it waits in the glove: "Catch it now!"). It says Catch, or Dive (butter, a falling figure, a firm tap as it turns) when the run is coming up just short and a dive would cover it (`BaseballClient.diveIsTheTry`); the press is then the dive (`rightThumbPress`). One press either way: there is no second button (the separate Dive disc is gone, see "Catch or dive" below) | left / right |
 | Throw pad (1st, 2nd, 3rd, Home) | `BaseFace` x 4 on a round plate with chalk base paths: live bases painted in the team colour with a light label and a chalk ring (`paintsLive`), the best throw `.best` (breathing halo, star), `.waiting` (cream, no ring) before the pick opens, and one short pop as it opens (`SpoonBallThrowPad.openPulse`; none under Reduce Motion). On a live play it is up whenever the ball is in my fielder's hand (the catch, or the pick-up of a loose ball) and anyone is on the bases, and every base takes the throw (`takesThrow`); the star only where a throw would get someone. The pad's own touch rules and `SpoonBallThrowPad.Layout` are unchanged | right thumb |
 | Throw meter ring | still off (`Baseball.throwMeter`, John's call); its ring is unchanged and only draws if it is turned on | right thumb |
-| Runner diamond + All | `BasePicker` with `centre: "All"`, 52 pt bases, `showsBest: false`. Each runner shows at the last base they touched (the batter at home, "Bat", until first): tap a base to pick the runner who was last there (the one off the bag when two share it), tap it again or All for everyone. All to begin with and again every play. A check on the picked runner (the pick follows them round the bases), a badge on a runner running (a figure) or waiting (an hourglass), the state in VoiceOver's words | left thumb |
+| Runner diamond + All | `BasePicker` with `centre: "All"`, 52 pt bases, `showsBest: false`. Each runner shows at the last base they touched (the batter at home, "Bat", until first): tap a base to pick the runner who was last there (the one off the bag when two share it), tap it again or All for everyone. All to begin with and again every play. A check on the picked runner (the pick follows them round the bases), a badge on a runner running (a figure) or waiting (an hourglass), the state in VoiceOver's words. A runner off their bag is also a dot on the chalk base path where they really are, moving with them every frame (`BaseballClient.runnerDots`, the scene's own live legs on the play clock): ink with a chalk ring, a small chalk chevron the way they run (pointing back on a Back), the picked runner's dot painted in the team colour and a size bigger. The dot is drawn only; the base they last touched is still the button that picks them. On the field every runner stands in a team ring and the base they are going for glows butter; a runner of mine between bases whom the camera has left out gets a small team-colour arrow at the screen's edge pointing at them, with the base they are going for on it, gone once they are in the picture or on a base (`RunnerEdgeArrows`, `SpoonBallRunnerEdge`; kept out of the thumbs' corners, the app's circles and the scoreboard) | left thumb |
 | Run / Back | `ActionButton` Run (primary, 108, where the Swing disc sits, an arrow on) + Back (secondary, 72, an arrow back), one short word each ("Run", "Back"; "Steal" during the pitch: `RunnerButton.word`), the whole call for VoiceOver ("Runner on 2nd: run to 3rd", "All back"). The runners are live (`Baseball.LiveRunner`): Run sends the pick (or All) one base on from where they are going, a base a tap; Back sends them back to the last base they touched. Both work any time the ball is live, so a runner can be turned round and sent again. Nothing chosen: the batter runs to first, a forced runner a base, everyone else stays. Tag-ups: while a fly is up and the runners wait on their bags, Run is quiet (on the plate, an hourglass: `RunnerButton.waiting`; a tap still sends them, early); the moment the fly is caught it turns butter, says "Go!", pulses and gives a firm tap, and the base ahead glows on the field (`DrawnRunner.lit`). During a steal only Run (Back never works then) | right thumb |
 | Steal (before the pitch) | `ActionButton` secondary, 72, on the right edge just above the call slot (`SpoonBallLayout.stealButton`; the batter and the cocked spoon fill the upper left), only for a batter who runs their own runners (one on one: `BaseballClient.armsSteal`) with someone on base, while the pitcher gets ready. "Steal", then painted "Stay" (a tap calls it off); the runners go with the wind-up. It takes its own touch on the Swing half | right thumb |
 | Runner headline ("Wait at 2nd for the catch", "Caught! Tap Go!", "Left too soon! Back to 2nd" for a runner off the bag at the catch, "Out at 2nd!" as it is made, "Running to 3rd") | two-line `HintPill`: over Run and Back with the ball in play; over the picker during a steal, so the zone, the pitch and the call slot stay clear. An Out or a Safe shows only once the host has made it (the runner touched the bag, or the ball got there) | over the thumb |
@@ -235,7 +235,33 @@ grounder by 1.2 s, with the camera only just onto the play. Now:
   a live play; the star (and the throw the host makes if nobody picks) is where a throw would get someone. A touch
   counts 0.3 s after it appears; the pick is open 1.87 s, and a person who hasn't picked when an out is about to
   slip away gets the best throw made for them (kept as the fallback John liked). It used to stay down until a
-  throw could get someone, so on a clean single it never came up at all.
+  throw could get someone, so on a clean single it never came up at all. With no out to be had anywhere the host
+  throws it in for them 0.8 s after the pick opens (`throwInWait`), to the base the lead runner is going for or
+  the one ahead of them (`throwInBase`).
+- **Nobody holds the ball** (John: "the fielders just hang onto the ball"). Every live throw leaves at the
+  fielder's release: glove to hand and the throw, 0.3 s in the infield (0.4 s seen), 0.9 s for a loose ball an
+  infielder picks up off the grass (the grip first, `regrip`), 0.75 s with the crow hop in the outfield (1.0 s
+  seen; 0.3 s with the rules table, whose outfield balls are fielded deeper and later), up from a dive 0.95 s;
+  the relay turn on the bag stays 1.0 s (0.8 s with the rules table): a kid's pivot, now drawn as one.
+  Computers throw the moment they have it, and with nobody to get they throw it in. A throw to a cover still
+  running over is lobbed up to 0.35 s softer to arrive with them (`softLob`), and a cover later still takes it on
+  the way and carries it onto the bag (`HitRecord.throwHeld`): the call is made once they are on the bag with it,
+  exactly as when the fielder used to hold it. The figure shows the time a throw takes as a throw: the ball into
+  the throwing hand, a step (a crow hop from the outfield) and the arm drawn back and through at the release, facing
+  where it goes (`Baseball.throwPose`). The extra bases the old 1.6 s "gather" kept now come from the kid
+  outfielder's arm: a throw from past 40 units out carries at 0.55 of an infielder's speed, at most 0.65 s slower
+  (`outfieldArm`, `longThrowExtra`: a really long one comes in on a hop).
+
+  | Glove to release (game s, bot games) | before | now |
+  |---|---|---|
+  | Infield grounder | 0.30 to 2.2 (mean 0.91: the hold for the cover) | 0.30 |
+  | Infield catch in the air | 0.30 + the cover's run | 0.30 |
+  | Outfield catch | 2.57 | 0.75 |
+  | Loose ball picked up, infield | 0.94 (up to 2.5) | 0.90 |
+  | Loose ball picked up, outfield | 2.94 (the pick's time running out) | 0.75 |
+  | Dive | 2.7 | 0.95 |
+  | Relay turn on the bag | 1.0 (0.8 rules table) | 1.0 (0.8), drawn as a turn |
+  | Never thrown, held to the end of the play | 451 of 1,370 plays, 2.0 s | none |
 
 ## What my thumbs have, every moment of a ball in play (`SpoonBallFieldingWait`, `BaseballFieldingHelp.swift`)
 

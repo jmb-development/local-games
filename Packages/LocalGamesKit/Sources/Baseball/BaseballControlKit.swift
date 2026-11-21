@@ -1180,6 +1180,12 @@ extension SpoonBallKit {
         /// Whether a base can be `.best` (the throw pad's picker); false packs the bases closer (the runner
         /// picker), and a `.best` base is then drawn `.live`, so its halo never reaches past the room kept.
         var showsBest: Bool = true
+        /// The runner picker's live runners between bases (`RunnerDot`), asked every frame while `dotsMoving`
+        /// (otherwise when the picker redraws): each a dot on the chalk base path where the runner is, with a small
+        /// chevron the way they are going; the picked runner's painted in the tint and a size bigger. Drawn only
+        /// (the bases take the touches: a runner is picked by the base they last touched).
+        var dots: (() -> [RunnerDot])? = nil
+        var dotsMoving = false
 
         /// The plate's diameter for bases of `buttonSide`, with or without the middle button.
         /// (The maths is `SpoonBallKitGeometry`'s, platform-free, so the play layouts are tested with it.)
@@ -1247,9 +1253,70 @@ extension SpoonBallKit {
                     }
                     .position(spotPoint(base.spot))
                 }
+                if let dots {
+                    // Over the bases, so a runner just off one shows on its rim; takes no touch.
+                    TimelineView(.animation(paused: !dotsMoving)) { _ in
+                        Canvas { context, _ in
+                            for dot in dots() {
+                                Self.drawDot(dot, in: &context, tint: tint, at: Self.pathPoint(
+                                    dot.s, centre: CGPoint(x: half, y: half), spread: spread, buttonSide: b))
+                            }
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
             }
             .frame(width: total, height: total)
             .accessibilityElement(children: .contain)
+        }
+
+        /// Where a runner `s` bases round (0 home ... 4 home again) sits on the picker's chalk diamond, and the way
+        /// along it (a unit vector, y down): between two bases' rims, a little inside each, so the whole of a leg
+        /// shows between the buttons (a runner just off a base is on its rim).
+        static func pathPoint(_ s: Double, centre: CGPoint, spread: CGFloat, buttonSide: CGFloat)
+            -> (point: CGPoint, along: CGVector) {
+            let order: [Spot] = [.home, .first, .second, .third, .home]
+            let c = min(max(s, 0), 4)
+            let i = min(Int(c), 3)
+            let f = CGFloat(c - Double(i))
+            let a = order[i].direction, z = order[i + 1].direction
+            let from = CGPoint(x: centre.x + a.x * spread, y: centre.y + a.y * spread)
+            let to = CGPoint(x: centre.x + z.x * spread, y: centre.y + z.y * spread)
+            let dx = to.x - from.x, dy = to.y - from.y
+            let length = max((dx * dx + dy * dy).squareRoot(), 1)
+            let inset = min(buttonSide * dotInset, length / 2)
+            let d = inset + f * (length - 2 * inset)
+            return (CGPoint(x: from.x + dx / length * d, y: from.y + dy / length * d),
+                    CGVector(dx: dx / length, dy: dy / length))
+        }
+
+        /// How far inside a base's rim (a share of the base's width from its middle) a runner dot starts and ends.
+        static let dotInset: CGFloat = 0.3
+        /// A runner dot's diameter, and the picked runner's.
+        static let dotSide: CGFloat = 18
+        static let pickedDotSide: CGFloat = 23
+
+        private static func drawDot(_ dot: RunnerDot, in context: inout GraphicsContext, tint: Color,
+                                    at place: (point: CGPoint, along: CGVector)) {
+            let side = dot.picked ? pickedDotSide : dotSide
+            let rect = CGRect(x: place.point.x - side / 2, y: place.point.y - side / 2, width: side, height: side)
+            let disc = Path(ellipseIn: rect)
+            context.fill(disc, with: .color(dot.picked ? tint : SpoonBallKit.Palette.ink))
+            context.stroke(disc, with: .color(SpoonBallKit.Palette.chalk), lineWidth: dot.picked ? 3 : 2.5)
+            guard dot.heading != 0 else { return }
+            // A small chalk chevron pointing the way they run (back toward the base behind on a Back).
+            let sign = CGFloat(dot.heading)
+            let ux = place.along.dx * sign, uy = place.along.dy * sign
+            let nx = -uy, ny = ux
+            let r = side * 0.2
+            let tip = CGPoint(x: place.point.x + ux * r * 1.1, y: place.point.y + uy * r * 1.1)
+            var chevron = Path()
+            chevron.move(to: CGPoint(x: tip.x - ux * r * 1.6 + nx * r, y: tip.y - uy * r * 1.6 + ny * r))
+            chevron.addLine(to: tip)
+            chevron.addLine(to: CGPoint(x: tip.x - ux * r * 1.6 - nx * r, y: tip.y - uy * r * 1.6 - ny * r))
+            context.stroke(chevron, with: .color(SpoonBallKit.Palette.chalk),
+                           style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
         }
 
         /// A `.best` base on a picker with no room for the halo: drawn `.live`.

@@ -210,8 +210,8 @@ final class BaseballRunningRulesTests: XCTestCase {
         var hit = B.HitRecord(kind: .single, speed: 60, launch: 10, spray: 0, hang: 0, distance: 60, fielder: 7,
                               fieldX: 0, fieldY: 70, fieldTime: 4, runners: [1, -1, -1, -1], runs: 0)
         let ball = B.liveBall(chance: nil, choice: nil, hit: hit, run: play, at: 1)
-        // An outfielder (left field) gathers it before the throw.
-        XCTAssertEqual(ball?.leaves ?? 0, 4 + B.throwRelease + B.rulesTableGather, accuracy: 1e-9)
+        // An outfielder (centre field) has it away at the release (the rules table's, no real flight), never held.
+        XCTAssertEqual(ball?.leaves ?? 0, 4 + B.rulesTableOutfieldRelease, accuracy: 1e-9)
         XCTAssertEqual(ball?.from, Vec2(0, 70))
         // A margin: plenty to get to second on a ball that deep.
         let margin = B.liveRunMargin(play, ball: ball!, runner: 0, to: 2, at: 1)

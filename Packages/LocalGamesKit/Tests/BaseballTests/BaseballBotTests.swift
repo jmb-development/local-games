@@ -16,7 +16,10 @@ final class BaseballBotTests: XCTestCase {
                 let result = try XCTUnwrap(arena.run(timeLimit: 3600), "\(count) players, seed \(seed)")
                 XCTAssertTrue(arena.rejections.isEmpty, "\(arena.rejections)")
                 XCTAssertEqual(result.standings.count, count)
-                XCTAssertGreaterThanOrEqual(arena.state.inning, Baseball.innings)
+                // Every inning is played, unless the mercy rule ends it sooner.
+                if arena.state.ending != .mercy {
+                    XCTAssertGreaterThanOrEqual(arena.state.inning, Baseball.innings)
+                }
                 for s in arena.state.stats.values {
                     hits += s.hits
                     atBats += s.atBats

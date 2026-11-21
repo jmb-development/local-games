@@ -554,10 +554,13 @@ public final class SpoonBallRecorder: @unchecked Sendable {
             line.add("release", hit.throwAt)
             if let plan = Baseball.throwTimeline(hit) {
                 line.add("arrive", plan.arrive)
+                // Taken by the cover on the way to the bag: when they are on it with the ball (the call).
+                if plan.metOnTheWay { line.add("onBag", plan.caught) }
                 if let start = plan.relayStart, let arrive = plan.relayArrive {
                     line.add("relayTo", Self.baseName(plan.relayBase))
                     line.add("relayRelease", start)
                     line.add("relayArrive", arrive)
+                    if plan.relayMetOnTheWay, let on = plan.relayCaught { line.add("relayOnBag", on) }
                 }
             }
             if let glove = hit.chance?.time, let release = hit.throwAt { line.add("held", release - glove) }
@@ -690,7 +693,9 @@ public final class SpoonBallRecorder: @unchecked Sendable {
                     if r.retouch == true { line.add("why", "off the bag after a catch") }
                 }
                 if let hit = a.hit, let plan = Baseball.throwTimeline(hit) {
-                    let arrive = plan.relayStart != nil && plan.relayBase == e.base ? plan.relayArrive : plan.base == e.base ? plan.arrive : nil
+                    // When the ball is on the bag in the cover's glove (the call's moment).
+                    let arrive = plan.relayStart != nil && plan.relayBase == e.base ? (plan.relayCaught ?? plan.relayArrive)
+                        : plan.base == e.base ? plan.caught : nil
                     line.add("ballAt", arrive)
                 }
                 if let onBag = run.covers?.onBag(e.base) { line.add("coverOn", onBag) }

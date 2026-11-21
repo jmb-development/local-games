@@ -46,6 +46,70 @@ struct RunnerDesk {
     }
 }
 
+/// The small arrow at the screen's edge pointing at a runner of mine who is between bases and off screen
+/// (`RunnerEdgeArrows`): where on the edge it sits and which way it points. Platform-free, so it is tested.
+public enum SpoonBallRunnerEdge {
+    /// How far in from the screen's edge the arrow's middle sits (points).
+    public static let margin: Float = 26
+    /// The corners it keeps out of: the thumbs' bottom corners, and the app's circles (top left) and the
+    /// scoreboard (top right). Widths from the side, heights from the top or bottom edge.
+    public static let bottomCorner = SIMD2<Float>(230, 150)
+    public static let topLeft = SIMD2<Float>(130, 64)
+    public static let topRight = SIMD2<Float>(210, 64)
+
+    /// Where the arrow for a runner whose screen point is `p` goes on a `width` x `height` screen, and its angle
+    /// (radians, screen axes, 0 pointing right): on the edge on the line from the screen's middle to them, slid
+    /// along the edge out of the corners it keeps clear of. Nil when the runner is on screen.
+    public static func place(_ p: SIMD2<Float>, width: Float, height: Float) -> (point: SIMD2<Float>, angle: Float)? {
+        guard width > 4 * margin, height > 4 * margin else { return nil }
+        if p.x >= 0, p.x <= width, p.y >= 0, p.y <= height { return nil }
+        let c = SIMD2<Float>(width / 2, height / 2)
+        let d = p - c
+        guard abs(d.x) > 1e-3 || abs(d.y) > 1e-3 else { return nil }
+        let hx = width / 2 - margin, hy = height / 2 - margin
+        let s = min(abs(d.x) > 1e-3 ? hx / abs(d.x) : .infinity, abs(d.y) > 1e-3 ? hy / abs(d.y) : .infinity)
+        var q = c + d * s
+        let onSide = abs(abs(q.x - c.x) - hx) < 0.5
+        func keepOut(_ corner: SIMD2<Float>, left: Bool, top: Bool) {
+            let inX = left ? q.x < corner.x : q.x > width - corner.x
+            let inY = top ? q.y < corner.y : q.y > height - corner.y
+            guard inX, inY else { return }
+            if onSide {
+                q.y = top ? corner.y : height - corner.y
+            } else {
+                q.x = left ? corner.x : width - corner.x
+            }
+        }
+        keepOut(bottomCorner, left: true, top: false)
+        keepOut(bottomCorner, left: false, top: false)
+        keepOut(topLeft, left: true, top: true)
+        keepOut(topRight, left: false, top: true)
+        return (q, atan2(p.y - q.y, p.x - q.x))
+    }
+}
+
+/// A runner between bases on the runner pad's diamond (`BaseballClient.runnerDots`): who (`start`, where they
+/// started the play), where on the base path (`s`, 0 home ... 4 home again), which way they are going (`heading`: 1
+/// on, -1 back, 0 stopped) and whether they are the picked runner. The base they last touched stays the button
+/// that picks them.
+public struct RunnerDot: Sendable, Hashable, Identifiable {
+    public var start: Int
+    public var s: Double
+    public var heading: Int
+    public var picked: Bool
+    /// The base they are going for (1 ... 4).
+    public var target: Int
+    public var id: Int { start }
+
+    public init(start: Int, s: Double, heading: Int, picked: Bool, target: Int = 0) {
+        self.start = start
+        self.s = s
+        self.heading = heading
+        self.picked = picked
+        self.target = target
+    }
+}
+
 /// A base on the diamond picker with a runner on it: the base (`base`, 0 home), the runner it picks (`start`: where
 /// they started the play; the batter is 0), whether they are picked, and how they stand. A runner shows at the
 /// last base they touched (the batter at home until they touch first), so to send the runner who is going from
@@ -341,7 +405,11 @@ extension BaseballClient {
         let t = playTime(at: now)
         let spots = controlRunners(at: now)
         // An Out or a Safe just now.
-        if let last = run.events?.last, t - last.at < Self.runCallShows, t >= last.at {
+        // A Safe waits for the runner as this phone draws them (gliding over a correction) to be on the bag.
+        let gliding = runDesk.drawn[run.events?.last?.start ?? -1].map { s in
+            run.events?.last.map { s < Double($0.base) - 0.02 } ?? false
+        } ?? false
+        if let last = run.events?.last, t - last.at < Self.runCallShows, t >= last.at, last.out || !gliding {
             return "\(last.out ? "Out" : "Safe") at \(Baseball.runBaseName(last.base))!"
         }
         let holding = spots.filter(\.holding)
@@ -472,6 +540,38 @@ extension BaseballClient {
         runDesk.drawnAt = now
         return spots
     }
+
+    /// The runners on the runner pad's diamond as they are now (`RunnerDot`), for a dot that moves along its base
+    /// path with them: the same live legs the scene draws the figures from (`modelRunners` on the play clock, with
+    /// the glide over a jump the scene is drawing, `runnerSpots`), read without stepping anything, so the pad can
+    /// ask every frame. Only runners off their bag (running, or stopped between bases) have a dot: one standing on
+    /// a base (or only leading off it) is that base's button. Empty when there is no live play or the controls
+    /// aren't mine.
+    public func runnerDots(at now: Double) -> [RunnerDot] {
+        guard runsRunners, let view, view.phase == .play else { return [] }
+        let t = playTime(at: now)
+        guard let spots = modelRunners(at: t) else { return [] }
+        let before = modelRunners(at: t - Self.dotLook) ?? spots
+        let picked = runDesk.selection
+        var dots: [RunnerDot] = []
+        for spot in spots where !spot.out && !spot.scored {
+            let carried = runDesk.blend[spot.start].map { $0.offset * Self.blendLeft($0.at, now: now) } ?? 0
+            let s = min(max(spot.s + carried, 0), 4)
+            // On a bag, or standing at a lead-off: the base's button shows them.
+            let onBase = abs(s - s.rounded()) < 0.04
+            let leading = !spot.moving && abs(s - Double(spot.touched)) <= Baseball.leadOff(base: spot.touched % 4) + 0.03
+            guard !onBase, !leading else { continue }
+            let was = before.first { $0.start == spot.start }?.s ?? spot.s
+            let heading = s > was + 1e-4 ? 1 : s < was - 1e-4 ? -1 : 0
+            let target = heading < 0 ? Int(floor(s + 1e-6)) : spot.target
+            dots.append(RunnerDot(start: spot.start, s: s, heading: heading, picked: picked == spot.start,
+                                  target: max(1, min(4, target))))
+        }
+        return dots
+    }
+
+    /// How far back (play seconds) `runnerDots` looks to tell which way a runner is going.
+    static let dotLook = 0.05
 
     /// Seconds a runner's jump glides out over.
     static let runBlendSeconds = 0.3

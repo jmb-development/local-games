@@ -415,6 +415,10 @@ extension Baseball {
         public var misplayX: Double?
         public var misplayY: Double?
         public var misplayTouch: Double?
+
+        /// A live play's pick-up of a loose ball (`Baseball.stepLive`), not a chance to catch it: no window, no
+        /// hang, no dive. Drawn from where the ball lies, never along the batted ball's flight.
+        public var isPickup: Bool { window == 0 && hang == 0 && !dive && layout == nil }
         enum CodingKeys: String, CodingKey {
             case fielder = "f", x, y, time = "t", window = "w", hang = "h", dive = "d", by, layout = "lo"
             case difficulty = "df", flight = "bl", foul = "fo", layoutX = "lx", layoutY = "ly"
@@ -502,11 +506,21 @@ extension Baseball {
         /// every other play (which says so from the throw choice, as before).
         public var relayTo: Int? = nil
         public var relayAt: Double? = nil
+        /// A live play's throw to a cover not yet on the bag (`Baseball.resolveLiveThrow`): it never waits in the
+        /// hand. `throwFlight`: its seconds in the air when it is lobbed softer than a straight throw to meet the
+        /// cover (nil: `Baseball.throwFlight`); `throwHeld`: when the cover, who took it on the run, is on the bag
+        /// with it, the moment the call is made (nil: as it lands in the glove there). `relayFlight` and
+        /// `relayHeld` the same for the throw on. Nil on every other throw.
+        public var throwFlight: Double? = nil
+        public var throwHeld: Double? = nil
+        public var relayFlight: Double? = nil
+        public var relayHeld: Double? = nil
         enum CodingKeys: String, CodingKey {
             case kind = "k", speed = "v", launch = "la", spray = "sp", hang = "ht", distance = "d", fielder = "fi"
             case fieldX = "fx", fieldY = "fy", fieldTime = "ft", runners = "rn", runs = "rs", chance = "ch", fielded = "fd"
             case choice = "tc", throwTo = "tt", throwAt = "ta", counted = "cr", route = "rt", wide = "wd", slow = "sw"
-            case realFlight = "rf", relayTo = "rb", relayAt = "ra"
+            case realFlight = "rf", relayTo = "rb", relayAt = "ra", throwFlight = "tf", throwHeld = "th"
+            case relayFlight = "qf", relayHeld = "qh"
         }
 
         /// Outs made on the play.
