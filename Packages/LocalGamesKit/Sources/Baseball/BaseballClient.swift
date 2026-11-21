@@ -285,6 +285,13 @@ public final class BaseballClient {
     /// Where the current play began on the pitch clock (`pitchTime` = `playTime` + this).
     public var playStartOnPitchClock: Double { playArrival - pitchArrival }
     public func phaseTime(at now: Double) -> Double { now - phaseArrival }
+    /// The pitcher's aim clock at `now` in a person's own seconds (left, and the whole of it): the phase's game
+    /// seconds (`total`, `PublicView.phaseSeconds`) over the game's pace (`Baseball.clockRate`), so it counts down
+    /// a real second a second whatever the pace.
+    public func aimClock(total: Double, at now: Double) -> (left: Double, total: Double) {
+        let rate = Baseball.clockRate(view)
+        return (max(0, total - phaseTime(at: now)) / rate, total / rate)
+    }
 
     // MARK: Batting
 

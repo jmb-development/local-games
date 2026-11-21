@@ -737,12 +737,12 @@ private struct AimClock: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            let remaining = max(0, total - client.phaseTime(at: clock.now()))
+            let (remaining, whole) = client.aimClock(total: total, at: clock.now())
             let left = Int(remaining.rounded(.up))
             let urgent = left <= 4
             ZStack {
                 Circle()
-                    .trim(from: 0, to: CGFloat(min(1, remaining / max(total, 0.1))))
+                    .trim(from: 0, to: CGFloat(min(1, remaining / max(whole, 0.1))))
                     .stroke(urgent ? AppTheme.Accent.tomato : AppTheme.Accent.sage,
                             style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .rotationEffect(.degrees(-90))

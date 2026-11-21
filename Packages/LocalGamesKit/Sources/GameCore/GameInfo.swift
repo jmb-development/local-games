@@ -76,6 +76,12 @@ public struct GameInfo: Hashable, Codable, Sendable, Identifiable {
     /// (`clockRate`), its computer players think on a clock running at this rate (`PausableBotClock(rate:)`), and
     /// each phone reads its match clock at the rate the host's view says (`MatchTimeline.rate`). The game's own
     /// times (in its views, actions and rules) are all game seconds.
+    ///
+    /// One exception: a `.scheduleTick(after:)` delay is real seconds, not scaled (`HostSession.scheduleTick`), as
+    /// it is for an event-driven game. No game with a `timeScale` returns one today (Spoon Ball, the only one, is
+    /// ticked at `tickRate`); a game that does must convert its delay itself (game seconds over `clockRate`).
+    /// A wait on a person (an aim clock, a turn timer) should count real seconds too: the game sets it in game
+    /// seconds as the real seconds times `timeScale` (`Baseball.aimGameSeconds`).
     public var timeScale: Double?
     /// When true the host may broadcast public/private views over the unreliable channel (lower latency,
     /// may drop). Only set this for real-time games whose views are full snapshots.

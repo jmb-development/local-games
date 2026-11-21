@@ -67,8 +67,12 @@ public enum Baseball: GameDefinition {
     /// A half-inning also ends once the batting team has scored this many runs (keeps blowouts short).
     public static let runLimit = 5
 
-    /// Seconds the pitcher has to aim before a gentle pitch is thrown for them.
+    /// Seconds the pitcher has to aim before a gentle pitch is thrown for them: a person's own seconds, whatever
+    /// the game's pace (`aimGameSeconds` on the game clock).
     public static let aimSeconds: Double = 12
+    /// `aimSeconds` on the game clock, which runs at `pace` game seconds a real second: a wait on a person is
+    /// counted in real time, not slowed with the play.
+    public static var aimGameSeconds: Double { aimSeconds * pace }
     /// The pitcher's wind-up before the release (every phone shows it).
     public static let windup: Double = 0.8
     /// After the ball reaches the plate the host waits this long for a swing or take before calling a take.
@@ -689,7 +693,7 @@ public enum Baseball: GameDefinition {
         state.batter = nextBatter(&state)
         state.pitcher = nextPitcher(&state)
         state.fieldBy = chooseFieldBy(state)
-        beginPhase(&state, .aim, seconds: aimSeconds)
+        beginPhase(&state, .aim, seconds: aimGameSeconds)
         return state
     }
 
@@ -799,7 +803,7 @@ public enum Baseball: GameDefinition {
                 // The pitch in flight is void; the new pair starts this pitch over.
                 state.pitch = nil
                 state.pitchNumber += 1
-                beginPhase(&state, .aim, seconds: aimSeconds)
+                beginPhase(&state, .aim, seconds: aimGameSeconds)
             }
             return []
         }
@@ -1267,7 +1271,7 @@ public enum Baseball: GameDefinition {
             return afterPlay(&state)
         case .switchSides:
             guard state.step - state.phaseStep >= state.phaseSteps else { return [] }
-            beginPhase(&state, .aim, seconds: aimSeconds)
+            beginPhase(&state, .aim, seconds: aimGameSeconds)
             return []
         case .over:
             return []
@@ -1292,7 +1296,7 @@ public enum Baseball: GameDefinition {
             state.strikes = 0
             state.atBatOver = false
         }
-        beginPhase(&state, .aim, seconds: aimSeconds)
+        beginPhase(&state, .aim, seconds: aimGameSeconds)
         return []
     }
 
