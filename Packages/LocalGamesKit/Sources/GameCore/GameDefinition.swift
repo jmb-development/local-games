@@ -90,6 +90,11 @@ public protocol GameDefinition {
     /// immediately. Called repeatedly until it returns `[]` (bounded), so it must converge.
     static func autoActions(local: inout LocalState, me: PlayerID,
                             publicView: PublicView, privateView: PrivateView) -> [Action]
+
+    /// The choices each player makes for their own phone (`PhoneSetting`), given the host's lobby picks
+    /// (resolved). Never sent anywhere: the lobby shows them to every player and each phone's view reads its own.
+    /// Default: none. (Last, so adding it left every other requirement's place in the witness table as it was.)
+    static func phoneSettings(lobby: GameSettingValues) -> [PhoneSetting]
 }
 
 public extension GameDefinition {
@@ -100,6 +105,8 @@ public extension GameDefinition {
     static func initialState(players: [PlayerInfo], seed: UInt64, settings: GameSettingValues) -> State {
         initialState(players: players, seed: seed)
     }
+
+    static func phoneSettings(lobby: GameSettingValues) -> [PhoneSetting] { [] }
 }
 
 public extension GameDefinition where LocalState == NoLocalState {

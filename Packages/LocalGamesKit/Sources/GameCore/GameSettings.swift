@@ -58,3 +58,31 @@ public struct GameSetting: Hashable, Sendable, Identifiable {
 
 /// A game's lobby settings as picked: the chosen `GameSetting.Choice.id` by `GameSetting.id`.
 public typealias GameSettingValues = [String: String]
+
+/// A choice each player makes for their own phone, such as how they like to pitch in Spoon Ball. Unlike a
+/// `GameSetting` (the host's pick, the same for everyone and handed to the game's state), it never leaves the
+/// phone: it is kept in that phone's `UserDefaults` under `storageKey` and read only by that phone's game view.
+/// The lobby shows a game's phone settings to every player, host or not, so each can pick their own.
+///
+/// `storageKey` may depend on the host's picks (`GameDefinition.phoneSettings(lobby:)`): Spoon Ball keeps one
+/// pitching choice per difficulty, so each level keeps its own default until the player changes it.
+public struct PhoneSetting: Hashable, Sendable, Identifiable {
+    /// The title, the choices and the default (used while this phone has never picked).
+    public var setting: GameSetting
+    /// This phone's `UserDefaults` key for the pick (a `GameSetting.Choice.id`).
+    public var storageKey: String
+
+    public var id: String { storageKey }
+
+    public init(setting: GameSetting, storageKey: String) {
+        self.setting = setting
+        self.storageKey = storageKey
+    }
+
+    /// The pick to use for `stored` (what `UserDefaults` holds under `storageKey`): it when it is one of the
+    /// choices, otherwise the default.
+    public func value(stored: String?) -> String {
+        if let stored, setting.choices.contains(where: { $0.id == stored }) { return stored }
+        return setting.defaultChoice
+    }
+}

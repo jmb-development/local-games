@@ -26,7 +26,9 @@ import SwiftUI
 /// Every slot is reserved in both layouts, so nothing moves between pitches, and nothing sits over the strike
 /// zone. My controls: the aim stick under my left thumb moves the spoon ring (it rests bottom-left, and floats to
 /// wherever the thumb lands on the left half), and pressing and holding the Swing disc
-/// bottom-right loads the swing (let go to swing), when I bat; the pitch chips and zone pad when I pitch; tap
+/// bottom-right loads the swing (let go to swing), when I bat; when I pitch, the same floating stick moves the
+/// target, with the pitch chips beside it, and the right thumb holds the Throw disc or draws the pitch, as this
+/// phone's pitching mode says (`PitchingControls`, `SpoonBallPitchMode`); tap
 /// anywhere to catch (bottom-right disc) when a ball comes to my side's glove (test builds, `Baseball.chaseFielding`:
 /// when I run the fielder, the left thumb is a stick that runs them and the right has Catch and Dive,
 /// `StickFieldingControls`; a teammate's phone cheers them on); after my catch, when a throw can get
@@ -49,6 +51,11 @@ struct SpoonBallView: View {
     @State private var whiffs = 0
     @State private var thrown = 0
     @State private var catches = 0
+    /// The "Perfect!" / "Good!" pop after my pitch goes (`SpoonBallPitchPop`), how many pitches have popped, and
+    /// the Perfect ones (a success tap).
+    @State private var pitchPop: SpoonBallPitchPop?
+    @State private var pops = 0
+    @State private var perfectPitches = 0
     /// The throw meter's hold on the pad (`Baseball.throwMeter`; unused while it is off).
     @State private var throwMeter = SpoonBallThrowMeter()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -73,6 +80,8 @@ struct SpoonBallView: View {
             SpoonBallHUD(view: view, client: client, clock: clock, me: context.me, players: context.players)
 
             controls(view)
+
+            pitchPopLayer
 
             if client.runsRunners {
                 // Base running: my side's runners, under the left thumb.
@@ -113,6 +122,12 @@ struct SpoonBallView: View {
                 }
                 // The left thumb's aim stick moves the spoon ring on.
                 client.stepAimStick(at: clock.now())
+                // Pitching: the target starts down the middle (so its dotted preview shows) and the pitching
+                // stick moves it on.
+                if client.isPitching {
+                    client.startAiming()
+                    client.stepPitchAim(at: clock.now())
+                }
                 #if DEBUG
                 if SpoonBallDemoDriver.isOn {
                     demo.step(client: client, view: context.publicView, now: clock.now(), release: releaseSwing,
@@ -140,6 +155,7 @@ struct SpoonBallView: View {
         .sensoryFeedback(.impact(weight: .light, intensity: 1), trigger: contacts)
         .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.4), trigger: whiffs)
         .sensoryFeedback(.impact(weight: .medium), trigger: thrown)
+        .sensoryFeedback(.success, trigger: perfectPitches)
         .sensoryFeedback(.impact(weight: .medium), trigger: catches)
         .sensoryFeedback(.selection, trigger: client.isBatting && view.phase == .pitch ? view.pitchNumber : 0)
     }
@@ -154,12 +170,13 @@ struct SpoonBallView: View {
                             onRelease: releaseSwing, onAccessibleSwing: accessibleSwing)
                 .transition(.opacity)
         } else if client.isPitching && view.phase == .aim {
-            // Mirrored like the pitcher's camera behind the mound, so a touch on the board's left aims at the
-            // left of the zone as the pitcher sees it.
-            PitchingControls(client: client, clock: clock, aimSeconds: view.phaseSeconds,
-                             onRelease: throwPitch, onAccessibleThrow: accessibleThrow,
-                             mirrored: SpoonBallFraming.isMirrored(for: client, at: clock.now()))
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+            // Mirrored like the pitcher's camera behind the mound, so a push right on the stick moves the target
+            // right as the pitcher sees it.
+            PitchingControls(client: client, clock: clock, view: view, tint: tint,
+                             mirrored: SpoonBallFraming.isMirrored(for: client, at: clock.now()),
+                             onWindUp: windUp, onLetGo: throwPitch, onDrawn: throwDrawn,
+                             onAccessibleThrow: accessibleThrow)
+                .transition(.opacity)
         } else if view.phase == .play, let choice = view.throwChoice {
             // A throw being picked: the live bases are marked on the field on every phone (never touchable), and
             // the thrower picks on the throw pad under the right thumb (`ThrowPad`).
@@ -243,19 +260,76 @@ struct SpoonBallView: View {
         thrown += 1
     }
 
+    /// Hold mode: the right thumb went down, start the wind-up (at the target, down the middle if none moved yet).
+    private func windUp() {
+        guard !clock.isPaused else { return }
+        client.startAiming()
+        client.beginWindUp(at: clock.now())
+    }
+
     private func throwPitch() {
         guard !clock.isPaused, let action = client.throwPitch(at: clock.now()) else { return }
         context.send(action)
         thrown += 1
+        if case let .pitch(aim) = action, let release = aim.release {
+            popPitch(Baseball.pitchGrade(release: release, kind: aim.kind), onTarget: false)
+        }
+    }
+
+    /// Draw mode: a finished stroke, scored and thrown (nothing for a tap or a smudge).
+    private func throwDrawn(_ stroke: [SpoonBallDrawPitch.Sample]) {
+        guard !clock.isPaused,
+              let drawn = client.throwDrawn(stroke, mirrored: SpoonBallFraming.isMirrored(for: client, at: clock.now()),
+                                            at: clock.now()) else { return }
+        context.send(drawn.action)
+        thrown += 1
+        popPitch(drawn.score.grade, onTarget: drawn.score.hitTarget)
     }
 
     /// VoiceOver: a Good release on the current target (or down the middle).
     private func accessibleThrow() {
-        guard !clock.isPaused, client.isPitching, context.publicView.phase == .aim else { return }
-        let kind = client.pitchKind
-        context.send(.pitch(BaseballClient.aim(kind: kind, target: client.aimTarget ?? .zero,
-                                               release: kind.sweetSpot + (kind.perfectBand + kind.goodBand) / 2)))
+        guard !clock.isPaused, let action = client.accessiblePitch() else { return }
+        context.send(action)
         thrown += 1
+    }
+
+    /// The "nice!" moment for a pitch that went out Perfect or Good (nothing for a miss).
+    private func popPitch(_ grade: Baseball.PitchGrade, onTarget: Bool) {
+        pops += 1
+        guard let pop = SpoonBallPitchPop(grade: grade, onTarget: onTarget, id: pops) else { return }
+        withAnimation(.smooth(duration: 0.2)) { pitchPop = pop }
+        if grade == .perfect { perfectPitches += 1 }
+    }
+
+    /// The pop in the hint's spot over the right thumb (`SpoonBallPitchingLayout`), for a moment after the pitch.
+    private var pitchPopLayer: some View {
+        typealias L = SpoonBallPitchingLayout
+        return VStack(alignment: .trailing, spacing: L.hintGap - L.meterPad) {
+            ZStack(alignment: .trailing) {
+                if let pop = pitchPop {
+                    SpoonBallPitchPopView(pop: pop)
+                        .id(pop.id)
+                        .transition(.opacity)
+                }
+            }
+            .frame(width: L.hintSize.width, height: L.hintSize.height, alignment: .trailing)
+            Color.clear
+                .frame(width: L.meterWidth, height: L.clusterHeight)
+        }
+        .padding(.trailing, SpoonBallLayout.sideMargin)
+        .padding(.bottom, SpoonBallLayout.padBottom)
+        .spoonBallThumbReach(.bottomTrailing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: pitchPop?.id) {
+            // Real time, not the match's: a pause doesn't hold the pop up.
+            guard let id = pitchPop?.id else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            if pitchPop?.id == id {
+                withAnimation(.easeOut(duration: 0.3)) { pitchPop = nil }
+            }
+        }
     }
 
     private func accessibilitySummary(_ view: Baseball.PublicView) -> String {
