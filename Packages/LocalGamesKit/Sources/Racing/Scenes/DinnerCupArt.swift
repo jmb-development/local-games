@@ -9,6 +9,7 @@ import RealtimeKit
 enum DinnerCupArt {
     static let arts: [String: RaceSceneArt.Type] = [
         "dinner.settingUp": SettingUpArt.self,
+        "dinner.cooking": CookingArt.self,
     ]
 
     /// Scene units per centimetre for the giant kitchen's things (as the room itself: `RaceScenery.roomUnit`).
@@ -31,7 +32,7 @@ enum DinnerCupArt {
             let x = (Float(k) - 1.5) * 9
             kit.part(kit.roundBox, skin, size: [7.5, 6, 26], at: [x, 5.5, rimZ + 8], in: hand)
         }
-        kit.part(kit.roundBox, skin, size: [40, 14, 34], at: [0, 5, rimZ - 18], in: hand)
+        kit.part(kit.roundBox, skin, size: [40, 14, 34], at: [0, 7, rimZ - 18], in: hand)
         kit.part(kit.roundBox, skin, size: [9, 7, 22], at: [-22, 6, rimZ - 4], in: hand,
                  turn: simd_quatf(angle: 0.5, axis: [0, 1, 0]))
         // Wrist, cuff and sleeve, rising up and away from the road.
@@ -74,7 +75,7 @@ enum DinnerCupArt {
     /// hidden while idle, nudging out at the side it comes from while it warns, rolling right across (the way its
     /// shove goes) while it acts. With `dropsOff`, the side it rolls toward is an open edge and it drops over it.
     static func animateRoller(_ e: Entity, trap: RaceSceneCourse.Trap, radius: Float, phase: RaceSceneCourse.Phase,
-                              through: Double, time: Double, dropsOff: Bool = false) {
+                              through: Double, time: Double, dropsOff drop: Float? = nil) {
         var direction: Float = 1
         if case let .knock(speed) = trap.hazard.effect, speed < 0 { direction = -1 }
         let reach = Float(trap.hazard.halfWidth) + 38
@@ -96,11 +97,10 @@ enum DinnerCupArt {
             let t = Float(through)
             z = start + direction * 2 * reach * t
             roll = (z - start) / radius
-            // Over the open edge (the road's own half width) it drops away and is gone.
+            // Over the open edge (the road's own half width) it drops `drop` to the worktop and rolls on there.
             let past = direction * z - (Float(RaceTracks.halfWidth) + radius * 0.4)
-            if dropsOff, past > 0 {
-                y -= past * past / 6
-                if y < -90 { Race3DScene.setEnabled(e, false) }
+            if let drop, past > 0 {
+                y = max(y - past * past / 6, radius - drop)
             }
         }
         e.position = [0, y, z]
@@ -332,9 +332,10 @@ final class SettingUpArt: RaceSceneArt {
             DinnerCupArt.animateHand(object, phase: phase, through: through, time: time)
         case DinnerCup.Look.rollingCan:
             // Can alley's right side is the counter's open edge: the cans roll off it.
-            let dropsOff = trap.hazard.at > 0.4 && trap.hazard.at < 0.4755
+            // Can alley's road is 45 up, open on the right: its cans drop over the edge to the worktop.
+            let alley = trap.hazard.at > 0.4 && trap.hazard.at < 0.4755
             DinnerCupArt.animateRoller(object, trap: trap, radius: 17, phase: phase, through: through, time: time,
-                                       dropsOff: dropsOff)
+                                       dropsOff: alley ? 45 + Race3DScene.deckTop : nil)
         case DinnerCup.Look.rollingOrange:
             DinnerCupArt.animateRoller(object, trap: trap, radius: 20, phase: phase, through: through, time: time)
         default:
@@ -363,6 +364,437 @@ final class SettingUpArt: RaceSceneArt {
         bag.orientation = simd_quatf(angle: -1.45 * eased + wobble, axis: [1, 0, 0])
         let down = tipped > 0.6
         for o in spilled { Race3DScene.setEnabled(o, down) }
+    }
+}
+
+
+// MARK: - 2. Cooking
+
+/// Cooking: carrots being chopped on the board, a row of spice jars round the chicane, the stove with the big
+/// frying pan on it (onions frying in the middle, a spatula sweeping round), its handle resting on an upturned
+/// mixing bowl, and a wooden spoon down to the counter. When the stove clicks on the burner glows, flames lick up
+/// round the pan, the oil spits and steam rises.
+@MainActor
+final class CookingArt: RaceSceneArt {
+    /// The pan's and the bowl's middles: the centres of the scene's two big corners (`DinnerCup.cooking`'s
+    /// corners at (400, 1050) and (-1010, 1050), radii 290 and 240).
+    static let panCentre = Vec2(110, 760)
+    static let bowlCentre = Vec2(-770, 810)
+    /// The pan's rim radius, just outside the road's outer rail round the corner (290 + 140).
+    static let panRim: Float = 445
+    /// The spice jars (by place along the chicane and side) left out because the chicane's other leg passes too
+    /// close behind them.
+    static let jarGaps: Set<String> = ["0,1", "1,-1", "4,1", "5,1", "6,1", "7,1", "9,-1"]
+
+    private let carrot = HexColor(0xEE7A2A)
+    /// What comes on with the stove: the burner's glowing ring, the little flames round the pan's base, the steam.
+    private var glow: Entity?
+    private var tongues: [Entity] = []
+    private var steam: [Entity] = []
+    private var knobs: [Entity] = []
+
+    override func build(in kit: RaceSceneKit) {
+        let u = DinnerCupArt.unit
+
+        // The board: carrots waiting by it and chopped coins scattered on its edges.
+        for (f, lateral, turn) in [(0.985, 215.0, 0.3), (0.02, 235.0, -0.2), (0.115, -220.0, 0.5)] {
+            DinnerCupArt.onWorktop(carrotEntity(kit: kit), kit: kit, at: f, lateral: lateral, turn: Float(turn))
+        }
+        let orange = KitchenMaterial.matteFood(carrot)
+        for c in 0..<14 {
+            let side: Double = c % 2 == 0 ? -1 : 1
+            let coin = Entity()
+            kit.part(kit.cylinder, orange, size: [9, 2, 9], at: [0, 1, 0], in: coin)
+            KitchenProps.castsShadows(coin, false)
+            kit.place(coin, at: 0.03 + Double(c) * 0.007, lateral: side * (88 + Double((c * 37) % 40)))
+        }
+
+        // The spice jars round the chicane, just outside its rails.
+        let fills = [HexColor(0xB8321F), HexColor(0xD9A23A), HexColor(0x6E8B3D), HexColor(0x7A4A26),
+                     HexColor(0xE0C27A), HexColor(0x9C2A2A)]
+        var n = 0
+        var jarAt = 0.17, k = 0
+        while jarAt < 0.32 {
+            for side in [-1.0, 1.0] where !Self.jarGaps.contains("\(k),\(Int(side))") {
+                let jar = KitchenProps.jar(unit: u, fill: fills[n % fills.count], level: 0.55 + Float(n % 3) * 0.12,
+                                           height: 14 + Float(n % 2) * 3, radius: 5)
+                DinnerCupArt.onWorktop(jar, kit: kit, at: jarAt, lateral: side * 182, turn: Float(n) * 0.7)
+                n += 1
+            }
+            jarAt += 0.016
+            k += 1
+        }
+
+        // The stove: a dark glass hob under the pan, its knobs at the front.
+        let hob = Entity()
+        kit.part(kit.roundBox, KitchenMaterial.enamel(tint: HexColor(0x2A2B2E)), size: [910, 6, 910],
+                 at: [0, 3, 0], in: hob)
+        kit.part(kit.box, KitchenMaterial.steelBrushed, size: [920, 4, 920], at: [0, 1.5, 0], in: hob)
+        hob.position = Race3DScene.world(Self.panCentre, y: 0)
+        KitchenProps.castsShadows(hob, false)
+        kit.root.addChild(hob)
+        // (In the hob's corner away from the road and the pan.)
+        for (i, offset) in [Vec2(-400, -280), Vec2(-360, -340), Vec2(-310, -390)].enumerated() {
+            let knob = Entity()
+            kit.part(kit.cylinder, KitchenMaterial.steel, size: [22, 10, 22], at: [0, 11, 0], in: knob)
+            kit.part(kit.box, KitchenMaterial.matteFood(HexColor(0x2A2B2E)), size: [4, 4, 18], at: [0, 17, 0],
+                     in: knob)
+            knob.position = Race3DScene.world(Self.panCentre + offset, y: 0)
+            knob.orientation = simd_quatf(angle: Float(i) * 0.4, axis: [0, 1, 0])
+            KitchenProps.castsShadows(knob, false)
+            kit.root.addChild(knob)
+            knobs.append(knob)
+        }
+
+        // The burner's ring, glowing once the stove is on, and its little flames round the pan's base.
+        let ring = Entity()
+        if let mesh = KitchenProps.lathe(profile: [[455, 7], [478, 7], [478, 9], [455, 9]], segments: 48) {
+            ring.addChild(ModelEntity(mesh: mesh, materials: [KitchenMaterial.unlit(HexColor(0xFF7A2E))]))
+        }
+        ring.position = Race3DScene.world(Self.panCentre, y: 0)
+        kit.root.addChild(ring)
+        Race3DScene.setEnabled(ring, false)
+        glow = ring
+        let blue = KitchenMaterial.unlit(HexColor(0x4E8BFF), opacity: 0.85)
+        // (Not where the road goes over the pan's rim: about -49° on the way in, 140° on the way out.)
+        for i in 0..<20 {
+            let a = Float(i) / 20 * 2 * .pi
+            let degrees = a * 180 / .pi
+            let clear = [-49 + 360, 140].allSatisfy { gate -> Bool in
+                let d = abs((degrees - Float(gate) + 540).truncatingRemainder(dividingBy: 360) - 180)
+                return d > 25
+            }
+            guard clear else { continue }
+            let tongue = Entity()
+            kit.part(kit.sphere, blue, size: [9, 22, 9], at: [0, 18, 0], in: tongue)
+            tongue.position = Race3DScene.world(Self.panCentre, y: 0) + [cos(a) * 468, 0, sin(a) * 468]
+            kit.root.addChild(tongue)
+            Race3DScene.setEnabled(tongue, false)
+            tongues.append(tongue)
+        }
+
+        // The frying pan: a wide cast-iron skillet, its floor the road's height, its rim above the road's rails.
+        let pan = Entity()
+        let iron = KitchenMaterial.matteFood(KitchenPalette.castIron)
+        let profile: [SIMD2<Float>] = [[0, 9], [420, 9], [440, 45], [Self.panRim, 82], [Self.panRim + 7, 84],
+                                       [Self.panRim - 6, 86], [436, 50], [430, 30], [0, 30]]
+        if let mesh = KitchenProps.lathe(profile: profile, segments: 64) {
+            pan.addChild(ModelEntity(mesh: mesh, materials: [iron]))
+        }
+        // Onions frying in the middle (hiding the inner rail), with a few chopped carrots and peppers.
+        let onion = KitchenMaterial.glazedFood(HexColor(0xE8C27A))
+        kit.part(kit.sphere, onion, size: [168, 42, 168], at: [0, 30, 0], in: pan)
+        let bits = [carrot, HexColor(0x6FA84A), HexColor(0xC8402E), HexColor(0xF2DFA6)]
+        for i in 0..<22 {
+            let a = Float(i) * 2.4
+            let r = Float(30 + (i * 53) % 120)
+            let lift = 42 * sqrt(max(0, 1 - (r / 168) * (r / 168)))
+            kit.part(kit.roundBox, KitchenMaterial.glazedFood(bits[i % bits.count]), size: [16, 9, 16],
+                     at: [cos(a) * r, 30 + lift, sin(a) * r], in: pan,
+                     turn: simd_quatf(angle: a, axis: [0, 1, 0]))
+        }
+        pan.position = Race3DScene.world(Self.panCentre, y: 0)
+        KitchenProps.castsShadows(pan, false)
+        kit.root.addChild(pan)
+
+        // Steam over the pan once the stove is on.
+        let white = KitchenMaterial.glazedFood(HexColor(0xF4F2EE), opacity: 0.55)
+        for i in 0..<8 {
+            let puff = Entity()
+            kit.part(kit.sphere, white, size: [30, 24, 30], at: .zero, in: puff)
+            let a = Float(i) * 0.8
+            puff.position = Race3DScene.world(Self.panCentre, y: 80) + [cos(a) * 110, 0, sin(a) * 110]
+            kit.root.addChild(puff)
+            Race3DScene.setEnabled(puff, false)
+            steam.append(puff)
+        }
+
+        // The pan's handle: rivets where it meets the pan, a hanging hole at its far end.
+        let rivets = Entity()
+        for z: Float in [-40, 40] {
+            kit.part(kit.cylinder, KitchenMaterial.steel, size: [9, 4, 9], at: [0, 1, z], in: rivets)
+        }
+        kit.place(rivets, at: 0.56, lateral: 0)
+        let hole = Entity()
+        kit.part(kit.cylinder, KitchenMaterial.matteFood(HexColor(0x1E1E20)), size: [16, 2, 26], at: [0, 1, 0],
+                 in: hole)
+        kit.place(hole, at: 0.605, lateral: 0)
+
+        // The upturned mixing bowl the handle rests on.
+        let bowl = Entity()
+        let outside: [SIMD2<Float>] = [[0, 0], [420, 0], [405, 48], [360, 86], [270, 106], [0, 110]]
+        if let mesh = KitchenProps.lathe(profile: outside, segments: 64) {
+            bowl.addChild(ModelEntity(mesh: mesh, materials: [KitchenMaterial.ceramic(tint: KitchenPalette.glazes[1])]))
+        }
+        bowl.position = Race3DScene.world(Self.bowlCentre, y: 0)
+        KitchenProps.castsShadows(bowl, false)
+        kit.root.addChild(bowl)
+
+        // The wooden spoon's bowl, lying on the counter past where it comes down.
+        let scoop = Entity()
+        kit.part(kit.sphere, KitchenMaterial.wood(.light), size: [70, 14, 54], at: [0, 6, 0], in: scoop)
+        DinnerCupArt.onWorktop(scoop, kit: kit, at: 0.8, lateral: -205)
+
+        // Along the counter home: a kettle and a utensil crock.
+        DinnerCupArt.onWorktop(KitchenProps.kettle(unit: u), kit: kit, at: 0.91, lateral: -230, turn: 0.4)
+        DinnerCupArt.onWorktop(KitchenProps.utensilCrock(unit: u), kit: kit, at: 0.94, lateral: 225)
+        DinnerCupArt.onWorktop(KitchenProps.pottedHerb(unit: u), kit: kit, at: 0.88, lateral: 240)
+    }
+
+    /// A whole carrot lying on its side, its leafy top at -x.
+    private func carrotEntity(kit: RaceSceneKit) -> Entity {
+        let e = Entity()
+        let lie = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])
+        kit.part(kit.cylinder, KitchenMaterial.matteFood(carrot), size: [14, 120, 14], at: [0, 14, 0], in: e,
+                 turn: lie)
+        kit.part(kit.sphere, KitchenMaterial.matteFood(carrot), size: [10, 10, 10], at: [60, 12, 0], in: e)
+        for i in 0..<3 {
+            kit.part(kit.cylinder, KitchenMaterial.matteFood(KitchenPalette.leaf), size: [3, 50, 3],
+                     at: [-78, 18 + Float(i) * 3, Float(i - 1) * 6], in: e,
+                     turn: simd_quatf(angle: .pi / 2 + Float(i - 1) * 0.25, axis: [0, 0, 1]))
+        }
+        return e
+    }
+
+    // MARK: Hazards
+
+    override func hazard(_ trap: RaceSceneCourse.Trap, kit: RaceSceneKit) -> Entity? {
+        switch trap.hazard.look {
+        case DinnerCup.Look.knife: return knife(trap, kit: kit)
+        case DinnerCup.Look.shaker: return shaker(kit: kit)
+        case DinnerCup.Look.spatula: return spatula(kit: kit)
+        case DinnerCup.Look.flame: return flame(kit: kit)
+        case DinnerCup.Look.oil: return oil(kit: kit)
+        default: return nil
+        }
+    }
+
+    /// A chef's knife across the road, its blade's edge at the origin, its handle (and the hand on it) off the
+    /// road on the hazard's own side.
+    private func knife(_ trap: RaceSceneCourse.Trap, kit: RaceSceneKit) -> Entity {
+        let root = Entity()
+        let side: Float = trap.hazard.lateral < 0 ? -1 : 1
+        let reach = Float(trap.hazard.halfWidth)
+        let blade = Entity()
+        blade.name = "blade"
+        kit.part(kit.box, KitchenMaterial.steel, size: [3, 30, reach * 2 + 20], at: [0, 15, 0], in: blade)
+        kit.part(kit.box, KitchenMaterial.steelBrushed, size: [5, 6, reach * 2 + 20], at: [0, 31, 0], in: blade)
+        kit.part(kit.roundBox, KitchenMaterial.wood(.dark), size: [10, 16, 70], at: [0, 26, side * (reach + 45)],
+                 in: blade)
+        for z: Float in [-20, 0, 20] {
+            kit.part(kit.cylinder, KitchenMaterial.steel, size: [4, 11, 4], at: [0, 26, side * (reach + 45) + z],
+                     in: blade, turn: simd_quatf(angle: .pi / 2, axis: [0, 0, 1]))
+        }
+        // The hand gripping the handle, the sleeve rising up and away from the road.
+        let skin = KitchenMaterial.matteFood(KitchenPalette.skin.mixed(with: HexColor(0xC98A65), amount: 0.25))
+        kit.part(kit.roundBox, skin, size: [24, 22, 46], at: [0, 38, side * (reach + 48)], in: blade)
+        let lean = simd_quatf(angle: side * 0.6, axis: [1, 0, 0])
+        kit.part(kit.cylinder, KitchenMaterial.toyPaint(HexColor(0xD9573B)), size: [22, 200, 22],
+                 at: [0, 140, side * (reach + 110)], in: blade, turn: lean)
+        root.addChild(blade)
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    /// A hand holding a red-capped spice jar upside down, chilli flakes (a child named "flakes") under it.
+    private func shaker(kit: RaceSceneKit) -> Entity {
+        let root = Entity()
+        // Upside down: its lid at the bottom, about 16 up.
+        let jar = KitchenProps.jar(unit: DinnerCupArt.unit, fill: HexColor(0xB8321F), level: 0.6, height: 14, radius: 5)
+        jar.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0])
+        jar.position = [0, 100, 0]
+        root.addChild(jar)
+        let skin = KitchenMaterial.matteFood(KitchenPalette.skin.mixed(with: HexColor(0xC98A65), amount: 0.25))
+        kit.part(kit.roundBox, skin, size: [40, 50, 70], at: [0, 72, -20], in: root)
+        kit.part(kit.cylinder, KitchenMaterial.toyPaint(HexColor(0x4C78B0)), size: [26, 220, 26], at: [0, 150, -120],
+                 in: root, turn: simd_quatf(angle: -0.9, axis: [1, 0, 0]))
+        let flakes = Entity()
+        flakes.name = "flakes"
+        let red = KitchenMaterial.matteFood(HexColor(0xC8402E))
+        for i in 0..<18 {
+            let a = Float(i) * 2.1
+            let r = Float(4 + (i * 7) % 28)
+            kit.part(kit.box, red, size: [5, 2, 4], at: [cos(a) * r, Float((i * 13) % 60), sin(a) * r], in: flakes,
+                     turn: simd_quatf(angle: a, axis: [0, 1, 0]))
+        }
+        root.addChild(flakes)
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    /// A giant spatula, its blade flat on the road at the origin, its handle rising up and back over the left.
+    private func spatula(kit: RaceSceneKit) -> Entity {
+        let root = Entity()
+        let black = KitchenMaterial.toyPaint(HexColor(0x2A2B2E))
+        kit.part(kit.roundBox, black, size: [34, 4, 60], at: [0, 2, 0], in: root)
+        for z: Float in [-18, -6, 6, 18] {
+            kit.part(kit.box, KitchenMaterial.matteFood(HexColor(0x1A1A1C)), size: [22, 5, 3], at: [0, 2.5, z],
+                     in: root)
+        }
+        let lean = simd_quatf(angle: -0.8, axis: [1, 0, 0])
+        kit.part(kit.cylinder, black, size: [8, 200, 8], at: [0, 72, -90], in: root, turn: lean)
+        kit.part(kit.cylinder, KitchenMaterial.wood(.dark), size: [12, 90, 12], at: [0, 175, -210], in: root,
+                 turn: lean)
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    /// A gas flame: a blue base and an orange tip, scaled up from the road (child "flame").
+    private func flame(kit: RaceSceneKit) -> Entity {
+        let root = Entity()
+        let flame = Entity()
+        flame.name = "flame"
+        kit.part(kit.sphere, KitchenMaterial.unlit(HexColor(0x4E8BFF), opacity: 0.8), size: [26, 34, 26],
+                 at: [0, 22, 0], in: flame)
+        kit.part(kit.sphere, KitchenMaterial.unlit(HexColor(0xFFB347), opacity: 0.85), size: [18, 40, 18],
+                 at: [0, 56, 0], in: flame)
+        kit.part(kit.sphere, KitchenMaterial.unlit(HexColor(0xFFE29A), opacity: 0.8), size: [9, 22, 9],
+                 at: [0, 88, 0], in: flame)
+        root.addChild(flame)
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    /// Spitting oil: a few droplets (children named "drop0"...), bubbling on the road before they spit.
+    private func oil(kit: RaceSceneKit) -> Entity {
+        let root = Entity()
+        let gold = KitchenMaterial.glazedFood(HexColor(0xE9B44C), opacity: 0.9)
+        for i in 0..<6 {
+            let drop = Entity()
+            drop.name = "drop\(i)"
+            kit.part(kit.sphere, gold, size: [7, 7, 7], at: .zero, in: drop)
+            root.addChild(drop)
+        }
+        KitchenProps.castsShadows(root, false)
+        return root
+    }
+
+    override func animate(_ object: Entity, trap: RaceSceneCourse.Trap, phase: RaceSceneCourse.Phase,
+                          through: Double, time: Double) -> Bool {
+        let t = Float(through)
+        switch trap.hazard.look {
+        case DinnerCup.Look.knife:
+            // Resting a little above the board, raised high as it warns, chopping down and staying down while it
+            // acts.
+            Race3DScene.setEnabled(object, true)
+            var y: Float = 70 + Float(sin(time * 1.3)) * 4
+            switch phase {
+            case .idle: break
+            case .warning: y = 70 + 90 * t * t * (3 - 2 * t) + Float(sin(time * 24)) * 2 * t
+            case .acting: y = t < 0.15 ? 160 * (1 - t / 0.15) : (t > 0.85 ? 70 * (t - 0.85) / 0.15 : 0)
+            }
+            object.position = [0, y, 0]
+        case DinnerCup.Look.shaker:
+            switch phase {
+            case .idle:
+                Race3DScene.setEnabled(object, false)
+            case .warning:
+                Race3DScene.setEnabled(object, true)
+                let e = t * t * (3 - 2 * t)
+                object.position = [Float(sin(time * 9)) * 6 * t, 320 - 200 * e, 0]
+                if let flakes = object.findEntity(named: "flakes") { Race3DScene.setEnabled(flakes, false) }
+            case .acting:
+                Race3DScene.setEnabled(object, true)
+                object.position = [Float(sin(time * 30)) * 14, 110, 0]
+                if let flakes = object.findEntity(named: "flakes") {
+                    Race3DScene.setEnabled(flakes, true)
+                    // Falling from the jar's lid to the road, over and over.
+                    let fall = Float((time * 2.5).truncatingRemainder(dividingBy: 1))
+                    flakes.position = [0, 10 - fall * 130, 0]
+                }
+            }
+        case DinnerCup.Look.spatula:
+            // Sweeps across from the pan's wall in toward the onions in the middle (the way its shove goes).
+            let reach = Float(trap.hazard.halfWidth) + 40
+            switch phase {
+            case .idle:
+                Race3DScene.setEnabled(object, false)
+            case .warning:
+                Race3DScene.setEnabled(object, true)
+                object.position = [Float(sin(time * 14)) * 3 * t, 30 * (1 - t), -reach]
+            case .acting:
+                Race3DScene.setEnabled(object, true)
+                object.position = [0, 0, -reach + 2 * reach * t]
+            }
+        case DinnerCup.Look.flame:
+            guard let flame = object.findEntity(named: "flame") else { return false }
+            let flicker = 1 + Float(sin(time * 31)) * 0.08 + Float(sin(time * 17)) * 0.06
+            switch phase {
+            case .idle:
+                Race3DScene.setEnabled(object, false)
+            case .warning:
+                Race3DScene.setEnabled(object, true)
+                let s = 0.15 + 0.2 * t
+                flame.scale = [s * flicker, s * flicker, s * flicker]
+            case .acting:
+                Race3DScene.setEnabled(object, true)
+                let s = t < 0.2 ? 0.35 + 0.65 * t / 0.2 : 1
+                flame.scale = [s * flicker, s * flicker * 1.1, s * flicker]
+            }
+        case DinnerCup.Look.oil:
+            switch phase {
+            case .idle:
+                Race3DScene.setEnabled(object, false)
+            case .warning, .acting:
+                Race3DScene.setEnabled(object, true)
+                for i in 0..<6 {
+                    guard let drop = object.findEntity(named: "drop\(i)") else { continue }
+                    let a = Float(i) * 1.05
+                    let r = Float(6 + (i * 11) % 20)
+                    if phase == .warning {
+                        // Bubbling: swelling and popping on the road.
+                        let s = 0.6 + 0.5 * Float(abs(sin(time * 9 + Double(i))))
+                        drop.position = [cos(a) * r, 2, sin(a) * r]
+                        drop.scale = [s, 0.5 * s, s]
+                    } else {
+                        // Spitting up and falling back, outward.
+                        let h = 4 * t * (1 - t)
+                        drop.position = [cos(a) * (r + 30 * t), 2 + 70 * h, sin(a) * (r + 30 * t)]
+                        drop.scale = [1, 1, 1]
+                    }
+                }
+            }
+        default:
+            return false
+        }
+        return true
+    }
+
+    // MARK: The stove coming on
+
+    override func update(time: Double, displayTime: Double, events: RaceSceneMoment, kit: RaceSceneKit) {
+        var warming = false
+        var on = false
+        if let at = events.onStep(0), time > 0 {
+            if events.step >= at { on = true } else { warming = true }
+        }
+        // The knobs turn as it clicks on.
+        for (i, knob) in knobs.enumerated() {
+            let base = Float(i) * 0.4
+            knob.orientation = simd_quatf(angle: base + (on || warming ? -1.2 : 0), axis: [0, 1, 0])
+        }
+        // The ring flickers while it lights, then glows.
+        if let glow {
+            let lit = on || (warming && sin(displayTime * 20) > 0.2)
+            Race3DScene.setEnabled(glow, lit)
+        }
+        for (i, tongue) in tongues.enumerated() {
+            Race3DScene.setEnabled(tongue, on)
+            guard on else { continue }
+            let s = 1 + Float(sin(displayTime * 19 + Double(i) * 1.3)) * 0.18
+            tongue.scale = [1, s, 1]
+        }
+        for (i, puff) in steam.enumerated() {
+            Race3DScene.setEnabled(puff, on)
+            guard on else { continue }
+            // Rising, swelling and thinning out, one after another.
+            let cycle = (displayTime * 0.35 + Double(i) / Double(steam.count)).truncatingRemainder(dividingBy: 1)
+            let a = Float(i) * 0.8
+            let r: Float = 110 + Float(cycle) * 30
+            puff.position = Race3DScene.world(Self.panCentre, y: 70 + Float(cycle) * 220) + [cos(a) * r, 0, sin(a) * r]
+            let s = 0.6 + Float(cycle) * 1.2
+            puff.scale = [s, s, s]
+        }
     }
 }
 #endif
