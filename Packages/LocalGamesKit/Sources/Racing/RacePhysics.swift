@@ -12,7 +12,8 @@ public enum RacePhysics {
     public static let params = CarParams(maxSpeed: 240, acceleration: 170, brake: 480, turnRate: 3.0, drag: 90,
                                          maxReverseSpeed: 80, fullTurnSpeed: 60)
     /// Collision radius of a car, sized to the kart as drawn (about 22 long and 14 wide, see
-    /// `KartModel.displayScale`), so two karts side by side touch where they look like they do.
+    /// `KartModel.displayScale`): between its half-width and half-length, so karts side by side stop a little apart
+    /// and a nose sinks a little into whatever it hits.
     public static let carRadius: Double = 8.8
     /// Off the road, speed is capped at this fraction of `params.maxSpeed`.
     public static let offTrackSpeedFactor: Double = 0.4

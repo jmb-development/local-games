@@ -19,7 +19,7 @@ import AppUI
 ///
 /// The model's forward is +x (like a 2D kart at heading 0), +z is its right, it sits on y = 0; it is built about 28
 /// long and 18 wide over the wheels and drawn at `displayScale` (about 22 by 14 on the road; the physics' collision
-/// circle is 11). Wheels are 4 in radius (axles at y = 4), the
+/// circle is `RacePhysics.carRadius`, 8.8). Wheels are 4 in radius (axles at y = 4), the
 /// tray's top is at 4.2, roofs top out between 12 and 17 and the driver's helmet clears every roof by about a
 /// helmet's height (`helmetClearance`), so the chase camera, behind and a little above, always sees the driver peg.
 /// Each body has its own shape from behind (a flat box with a folded handle, a tall toaster, a flared cup, a long
