@@ -423,13 +423,12 @@ public enum CookoutCup {
                 RaceScene.Level(at: D.tray.to, height: table),
             ],
             sections: [
-                // The table: plates and cakes on the left, the drop to the lawn on the right.
-                RaceScene.Section(from: D.tray.to, to: D.ramp - 0.006, surface: .wood, left: .wall, right: .open),
+                // The table, out to its end: plates and cakes on the left, the drop to the lawn on the right.
+                RaceScene.Section(from: D.tray.to, to: D.gap.from, surface: .wood, left: .wall, right: .open),
                 // After the scoop falls, a slick of ice cream on the table.
                 RaceScene.Section(from: D.scoop.from, to: D.scoop.to, surface: .wood, left: .wall, right: .open,
                                   after: (event: D.drop, surface: .iceCream)),
-                // The watermelon slices: no sides, then the jump over the half watermelon.
-                .ledge(from: D.ramp - 0.006, to: D.gap.from, surface: .wood),
+                // Off the table's end: the jump over the half watermelon.
                 .gap(from: D.gap.from, to: D.gap.to, surface: .grass),
                 // The log bench, and down its sawn end: no sides.
                 .ledge(from: D.gap.to, to: D.log.to + 0.030, surface: .wood),
