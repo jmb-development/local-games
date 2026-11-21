@@ -68,6 +68,7 @@ final class CookoutCupTests: XCTestCase {
 
     private let picnic = RaceCourse(scene: CookoutCup.patioPicnic)
     private let grill = RaceCourse(scene: CookoutCup.grillsOn)
+    private let garden = RaceCourse(scene: CookoutCup.gardenGames)
 
     private func state(on scene: RaceScene) -> Racing.State {
         let players = [PlayerInfo(id: PlayerID("p0"), name: "P0", colorIndex: 0)]
@@ -211,5 +212,47 @@ extension CookoutCupTests {
         XCTAssertEqual(height(0.48), 80, accuracy: 0.5, "the side shelf")
         XCTAssertEqual(height(0.8), 150, accuracy: 0.5, "the warming rack")
         XCTAssertEqual(height(0.9), 90, accuracy: 0.5, "back on the grate")
+    }
+}
+
+extension CookoutCupTests {
+    // MARK: Garden Games
+
+    /// Off the end of the herb bed at full tilt, across any of the road's width, you clear the paddling pool.
+    func testTheHerbBedJumpClearsThePaddlingPool() {
+        assertJumpClears(CookoutCup.gardenGames, course: garden, ramp: CookoutCup.GardenGames.ramp,
+                         gapTo: CookoutCup.GardenGames.pool.to)
+    }
+
+    /// Along the bed the drop to the lawn is on the left; round its corner it's walled; the lawn is walled.
+    func testTheHerbBedIsOpenOnTheLeft() throws {
+        let rules = try XCTUnwrap(garden.scene)
+        let lap = garden.track.length
+        let edge = 0.24 * lap
+        XCTAssertEqual(rules.edge(atDistance: edge, lateral: -1), .open)
+        XCTAssertEqual(rules.edge(atDistance: edge, lateral: 1), .wall)
+        XCTAssertEqual(rules.edge(atDistance: 0.3 * lap, lateral: -1), .wall)
+        XCTAssertEqual(rules.edge(atDistance: 0.55 * lap, lateral: -1), .wall)
+        XCTAssertEqual(rules.edge(atDistance: 0.55 * lap, lateral: 1), .wall)
+    }
+
+    /// The hose's puddle drags from the start; once the tap's on the mud spreads back along the road.
+    func testTheMudSpreadsOnceTheTapIsOn() throws {
+        let rules = try XCTUnwrap(garden.scene)
+        let lap = garden.track.length
+        let g = CookoutCup.GardenGames.self
+        let puddle = (g.puddle.from + g.puddle.to) / 2 * lap
+        let spread = (g.spread.from + g.spread.to) / 2 * lap
+        XCTAssertLessThan(rules.surface(atDistance: puddle, events: RaceSceneMoment(on: [nil], step: 10)).speed, 0.9)
+        XCTAssertEqual(rules.surface(atDistance: spread, events: RaceSceneMoment(on: [nil], step: 500)).speed, 1)
+        XCTAssertLessThan(rules.surface(atDistance: spread, events: RaceSceneMoment(on: [600], step: 650)).speed, 0.9)
+    }
+
+    func testGardenHeightsClimbAndDropWhereTheStorySays() {
+        let lap = garden.track.length
+        func height(_ f: Double) -> Double { garden.roadHeight(atDistance: f * lap) }
+        XCTAssertEqual(height(0.05), 0, accuracy: 0.5, "on the lawn")
+        XCTAssertEqual(height(0.3), 55, accuracy: 0.5, "on the herb bed")
+        XCTAssertEqual(height(0.5), 0, accuracy: 0.5, "back on the lawn")
     }
 }
