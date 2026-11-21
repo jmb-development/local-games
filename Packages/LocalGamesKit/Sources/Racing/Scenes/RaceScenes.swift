@@ -58,29 +58,25 @@ public enum RaceScenes {
         }
     }
 
-    /// Keeps only the pads and boxes on solid, hazard-free road (none in a gap, on a platform run, or under a
-    /// hazard's reach), so nothing waits where a kart can't get to it.
-    static func keepReachable(_ spots: [RaceCircuit.Spot], scene: RaceSceneCourse) -> [RaceCircuit.Spot] {
+    /// True when a pad or box at `distance`, `lateral` sits on solid, hazard-free road (not in a gap, on a platform
+    /// run, beside one of the scene's own set pieces, or under a hazard's reach), so nothing waits where a kart
+    /// can't get to it. `RaceCourse` keeps only these when it places a scene's pads and boxes.
+    static func isReachable(distance: Double, lateral: Double, scene: RaceSceneCourse) -> Bool {
         let lap = scene.lapLength
         func along(_ a: Double, _ b: Double) -> Double {
             var x = a - b
             if x > lap / 2 { x -= lap } else if x < -lap / 2 { x += lap }
             return x
         }
+        guard !scene.isGap(atDistance: distance) else { return false }
         // The scene's own set pieces (a ramp, a butter slick, a steak) keep their road to themselves.
-        let pieces = scene.scene.pieces.map { (distance: ($0.at - floor($0.at)) * lap, lateral: $0.lateral) }
-        return spots.filter { spot in
-            guard !scene.isGap(atDistance: spot.distance) else { return false }
-            guard !pieces.contains(where: { abs(along(spot.distance, $0.distance)) < 90 }) else { return false }
-            let p = scene.track.pose(atDistance: spot.distance, lateralOffset: spot.lateral).position
-            return !scene.traps.contains { t in
-                var along = spot.distance - t.distance
-                if along > scene.lapLength / 2 { along -= scene.lapLength } else if along < -scene.lapLength / 2 {
-                    along += scene.lapLength
-                }
-                return scene.covers(t, p)
-                    || abs(along) < t.hazard.halfLength + 40 && abs(spot.lateral - t.hazard.lateral) < t.hazard.halfWidth + 30
-            }
+        let pieces = scene.scene.pieces.map { ($0.at - floor($0.at)) * lap }
+        guard !pieces.contains(where: { abs(along(distance, $0)) < 90 }) else { return false }
+        let p = scene.track.pose(atDistance: distance, lateralOffset: lateral).position
+        return !scene.traps.contains { t in
+            scene.covers(t, p)
+                || abs(along(distance, t.distance)) < t.hazard.halfLength + 40
+                && abs(lateral - t.hazard.lateral) < t.hazard.halfWidth + 30
         }
     }
 

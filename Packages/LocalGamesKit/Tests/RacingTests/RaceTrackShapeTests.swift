@@ -53,7 +53,7 @@ final class RaceTrackShapeTests: XCTestCase {
 
     func testBendsBankTheirOutsideAndStraightsStayFlat() {
         // The oval runs clockwise on screen: every bend turns right, so its outside is on the left (negative).
-        let oval = RaceTracks.track(0)
+        let oval = RaceTracks.classics[0].track   // the Breakfast Table oval (its slot has a scene now)
         let berms = RaceTrackShape.berms(oval.centerline.points)
         XCTAssertEqual(berms.count, oval.centerline.points.count)
         XCTAssertTrue(berms.allSatisfy { $0 <= 1e-9 })
