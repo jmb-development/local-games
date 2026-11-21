@@ -66,7 +66,7 @@ final class SpoonBallEffects {
         } ?? KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.6)
         puffs = (0..<profile.particles(SpoonBallEffects.puffPool)).map { _ in
             let e = SpoonBallEffects.piece(plane, puffMaterial, into: root)
-            e.components.set(BillboardComponent())
+            e.facesCamera()
             return e
         }
 
@@ -104,14 +104,14 @@ final class SpoonBallEffects {
             flashChalk = KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.8)
         }
         let flash = SpoonBallEffects.piece(plane, flashChalk, into: root)
-        flash.components.set(BillboardComponent())
+        flash.facesCamera()
         self.flash = flash
 
         let starMaterial: any RealityKit.Material = SpoonBallEffects.starTexture().map {
             KitchenMaterial.unlitTexture($0, tint: KitchenPalette.butter, key: "spoonball-glint")
         } ?? KitchenMaterial.unlit(KitchenPalette.butter, opacity: 0.8)
         let glint = Entity()
-        glint.components.set(BillboardComponent())
+        glint.facesCamera()
         glint.isEnabled = false
         root.addChild(glint)
         let star = ModelEntity(mesh: plane, materials: [starMaterial])

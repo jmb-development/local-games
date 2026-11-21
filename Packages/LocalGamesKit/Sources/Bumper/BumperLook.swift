@@ -206,7 +206,7 @@ enum BumperLook {
         let aspect = Float(image.width) / Float(image.height)
         let tag = ModelEntity(mesh: .generatePlane(width: height * aspect, height: height), materials: [material])
         tag.name = "nameTag"
-        tag.components.set(BillboardComponent())
+        tag.facesCamera()
         tag.components.set(DynamicLightShadowComponent(castsShadow: false))
         return tag
     }

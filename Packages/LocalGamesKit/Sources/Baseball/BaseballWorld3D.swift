@@ -556,7 +556,7 @@ final class SpoonBallScene {
                                     upright: true, lift: -0.01))
         halo.addChild(Self.flatRing(radius: r * 1.42, width: r * 0.2, colour: KitchenPalette.chalk, opacity: 0.95,
                                     upright: true, lift: 0))
-        halo.components.set(BillboardComponent())
+        halo.facesCamera()
         ball.addChild(halo)
         root.addChild(ball)
 

@@ -979,7 +979,7 @@ final class Board3DScene {
         material.blending = .transparent(opacity: .init(floatLiteral: 1))
         let h: Float = 3.2
         let card = ModelEntity(mesh: .generatePlane(width: h * 5, height: h), materials: [material])
-        card.components.set(BillboardComponent())
+        card.facesCamera()
         card.components.set(DynamicLightShadowComponent(castsShadow: false))
         labelCache[text] = card
         return card

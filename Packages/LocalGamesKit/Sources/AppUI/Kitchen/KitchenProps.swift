@@ -520,7 +520,7 @@ public enum KitchenProps {
         material.blending = .transparent(opacity: .init(floatLiteral: 1))
         let badge = ModelEntity(mesh: .generatePlane(width: height * 3, height: height), materials: [material])
         badge.name = "nameBadge"
-        badge.components.set(BillboardComponent())
+        badge.facesCamera()
         badge.components.set(DynamicLightShadowComponent(castsShadow: false))
         return badge
     }
