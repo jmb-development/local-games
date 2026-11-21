@@ -74,7 +74,7 @@ extension SpoonBallFeel {
         if view.phase == .play, let hit = view.hit, hit.runners.count == 4 {
             let clock = client.motionTime(at: now)
             if let plan = Baseball.throwTimeline(hit) {
-                if let call = Baseball.throwCall(hit, run: view.run) {
+                if let call = client.throwCall(for: hit, run: view.run) {
                     add("throw", out: call.out, spot: bag(plan.base), age: clock - plan.arrive)
                 }
                 if let relay = plan.relayArrive, hit.runners[0] >= 0 {
@@ -107,7 +107,7 @@ extension SpoonBallFeel {
         }
         if let hit = view.hit, hit.runners.count == 4 {
             if let plan = Baseball.throwTimeline(hit) {
-                if let call = Baseball.throwCall(hit, run: view.run), call.out { starts.insert(call.start) }
+                if let call = client.throwCall(for: hit, run: view.run), call.out { starts.insert(call.start) }
                 if plan.relayArrive != nil, hit.runners[0] == 0 { starts.insert(0) }
             } else if view.run?.raced != true, autoThrowArrival(hit) != nil, hit.runners[0] == 0 {
                 starts.insert(0)

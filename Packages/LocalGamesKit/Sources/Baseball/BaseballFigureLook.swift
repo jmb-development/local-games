@@ -6,7 +6,7 @@ import RealtimeKit
 
 /// Spoon Ball's players in RealityKit: the kitchen games' shared toy person (`ToyFigureLook`, AppUI) in Spoon
 /// Ball's outfit (a team cap, the Basils' cream band, the fielder's oven mitt) and team palette
-/// (`SpoonBallFigure.palette(team:)`), drawn at the people's scale (`SpoonBallProportions.figure`). Built once per
+/// (`SpoonBallOutfit.palette(team:)`), drawn at the people's scale (`SpoonBallProportions.figure`). Built once per
 /// team and glove hand, then cloned; posed by `SpoonBallFigureRig` (the shared `ToyFigureRig`).
 extension SpoonBallLook {
     typealias Fig = SpoonBallFigure
@@ -19,7 +19,8 @@ extension SpoonBallLook {
     static func figure(team: Int, glove: SpoonBallFigure.Side) -> Entity {
         let t = min(max(team, 0), 1)
         // The band from the team's kit (`SpoonBallPieces.Kind.hasBand`, which the 2D team style agrees with).
-        return ToyFigureLook.figure(palette: Fig.palette(team: t), outfit: Fig.outfit(team: t, glove: glove),
+        return ToyFigureLook.figure(palette: SpoonBallOutfit.palette(team: t),
+                                    outfit: SpoonBallOutfit.outfit(team: t, glove: glove),
                                     scale: SpoonBallProportions.figure)
     }
 

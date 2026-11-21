@@ -5,7 +5,7 @@ import AppUI
 
 /// The proof that moving Spoon Ball's toy person into the shared `ToyFigure` (RealtimeKit), `ToyFigurePalette` and
 /// `ToyFigureLook` (AppUI) changed nothing Spoon Ball draws: every team's figure, built through the shared API
-/// (`SpoonBallFigure.outfit(team:glove:)` into `ToyFigure.models`, and `SpoonBallFigure.palette(team:)`), has
+/// (`SpoonBallOutfit.outfit(team:glove:)` into `ToyFigure.models`, and `SpoonBallOutfit.palette(team:)`), has
 /// exactly the meshes and the palette recorded from the Baseball-only figure before the move (main at f1a8157).
 final class BaseballFigureUnchangedTests: XCTestCase {
     typealias Fig = SpoonBallFigure
@@ -74,9 +74,9 @@ final class BaseballFigureUnchangedTests: XCTestCase {
     func testASpoonBallFigureThroughTheSharedFigureIsUnchanged() {
         var built: [(Bool, String, Fig.Model)] = []
         for (team, glove) in [(0, Fig.Side.left), (0, .right), (1, .left), (1, .right)] {
-            let outfit = Fig.outfit(team: team, glove: glove)
+            let outfit = SpoonBallOutfit.outfit(team: team, glove: glove)
             XCTAssertEqual(outfit, Fig.Outfit(cap: true, band: team == 1, mitt: glove))
-            XCTAssertEqual(Fig.models(outfit), Fig.models(band: team == 1, glove: glove))
+            XCTAssertEqual(Fig.models(outfit), SpoonBallOutfit.models(band: team == 1, glove: glove))
             for model in Fig.models(outfit) { built.append((team == 1, "\(glove)", model)) }
         }
         XCTAssertEqual(built.count, recorded.count)
@@ -100,7 +100,7 @@ final class BaseballFigureUnchangedTests: XCTestCase {
         }
 
         for team in 0...1 {
-            let palette = Fig.palette(team: team)
+            let palette = SpoonBallOutfit.palette(team: team)
             XCTAssertEqual(palette.key, "spoonball-figure-\(team)", "the same texture and material cache keys")
             XCTAssertEqual(palette.colours.map(\.rgb), colours[team], "team \(team)")
             XCTAssertEqual(palette.paint, TeamColor.spoonBall[team].bright)
