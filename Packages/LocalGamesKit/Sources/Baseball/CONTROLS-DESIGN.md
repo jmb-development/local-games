@@ -9,45 +9,50 @@ in your team's colour. Timing always uses the same three colours, picked to sit 
 red, Basils green): sky blue for good, gold with a chalk edge for perfect, plum for too much. Each also has a second
 cue besides colour: a chalk edge, a bigger knob, a check or a cross. Team colours never go on a timing element
 (meter zones, timing rings, the gesture target). Labels are large and rounded: headline for hints and meter
-captions, up to title 3 on the bases, never the 12 pt HUD caption, because the players are 6 to 8. Today's
-boxes go: the square aim pad, the bread board, the thermometer, the rounded-rectangle Go/Back and the rotated-square
-runner buttons.
+captions, up to title 3 on the bases, never the 12 pt HUD caption, because the players are 6 to 8. The old
+boxes are gone: the square aim pad, the bread board, the thermometer, the beige oat discs, the rounded-rectangle
+Go/Back and the rotated-square runner buttons. Every play control is now drawn with the kit (see "On screen now"
+below), with no dev flag: it is what the App Store build shows.
 
 ## The pieces
 
 | Piece | What it is | Size |
 |---|---|---|
 | `ThumbStickFace` / `ThumbStick` | Base ring with chevrons and a glazed knob. At rest: cream knob. Held: knob in the team colour, plus an arc on the rim showing the lean. Disabled: faded. `Face` only draws (use it for a floating stick); `ThumbStick` handles its own touches through a `Binding<CGPoint>`, and always ends with `onRelease` (lifted, cancelled by the system, or disabled under the thumb) | 148 pt base |
-| `ActionButton` | Round disc with a symbol and one word. Primary is painted, secondary sits on the plate. Fires on tap, or on press and release (a hold always gets its release, even on a system cancel). Optional `TimingRing`: neutral ink progress, gold window | 108 / 76 pt |
+| `ActionButton` | Round disc with a symbol and one word. Primary is painted, secondary sits on the plate. Fires on tap, or on press and release (a hold always gets its release, even on a system cancel). Optional `TimingRing`: neutral ink progress, gold window, ink tick `marks`; `ringSpan` draws the track only as far round as a meter goes, `ringInside` puts the ring just inside the disc's edge (a button with no room round it). `spoken:` gives VoiceOver the whole of a short word ("Go 3rd" says "Runner on 2nd: go to 3rd"). VoiceOver meets it as a real button (`accessibilityRepresentation`), so a disabled one reads "dimmed". Draw-only use: `showsPressed`, `.disabled` for the quiet look and `.allowsHitTesting(false)` over the caller's own touch surface | 108 / 76 pt |
 | `HoldMeter` | Hold-and-release meter: `.arc` (240 degrees, with a caption in the middle), `.bar` or `.column`. `Zones.pitch(kind)` uses the host's bands | 168 x 112 arc |
-| `BasePicker` | Four round bases on a round plate, joined by chalk base paths, with an optional "All" in the middle (the bases move out to keep the halo clear of it). Each base is `empty`, `live`, `best` (butter halo + star), `selected` (check) or `done` | 72 pt bases (58 for runners) |
+| `BasePicker` / `BaseFace` | Four round bases on a round plate, joined by chalk base paths, with an optional "All" in the middle (the bases move out to keep the halo clear of it). Each base is `empty`, `waiting` (full ink, no ring, no touch yet), `live`, `best` (butter halo + star), `selected` (check) or `done`, and may carry a state `badge` (a symbol at its lower left: a runner running or waiting). `showsBest: false` packs the bases closer (no room kept for a halo). `BaseFace` draws one base only, for a caller with its own touch rules (the throw pad, which paints its live bases: `paintsLive`) | 72 pt bases (52 for runners) |
 | `PitchChip` | Pill with a badge, a name and a blurb, or (`compact:`) a round disc with just the badge. When picked it's painted with an outline ring | 54 pt tall; 52 pt disc |
 | `GestureTrail` | Fading stroke with a chalk edge, a fingertip, an optional dashed guide, and a target that shows waiting, hit or missed | caller's frame |
-| `HintPill` | A short instruction on the plate, in headline type | 40 pt tall |
+| `HintPill` | A short instruction on the plate, in headline type; `lines: 2` wraps a long one in a narrow corner | 40 pt tall (52 for two lines) |
 
 Every touch target is at least 44 pt. VoiceOver gets labels, values and named actions: stick nudges, the meter's
 zone in words, and the selected trait on picks. Dynamic Type works where there's room to grow; fixed discs cap
 it and shrink the word to fit. Springs become short fades under Reduce Motion, and the plate turns solid under
 Reduce Transparency.
 
-## Today's controls, mapped
+The sizes the play layouts need (the ring round a button, the picker's spread and plate) live in plain Swift,
+`SpoonBallKitGeometry` (`BaseballControlLayout.swift`), which the kit reads, so the layouts are tested on Linux with
+the kit's own numbers.
 
-| Today (BaseballControls / RunnerPad / ThrowPad) | Kit piece | Where |
+## The controls, mapped (all built)
+
+| Before | Kit piece | Where |
 |---|---|---|
-| Batting aim pad (zone square) + left-half drag + "Drag to aim" | `ThumbStick` (aim) + `HintPill` "Aim" on the first pitch | left thumb |
-| Swing disc and its power ring | `ActionButton` primary, press/release, `progress` = load | right thumb |
+| Batting aim pad (zone square) + left-half drag + "Push to aim" | `ThumbStickFace` at rest in the aim spot (104 pt), and floating under the thumb anywhere on the left half (the push is `SpoonBallAimStick`'s maths, unchanged) + `HintPill` "Aim" for the first pitches | left thumb |
+| Swing disc and its power ring | `ActionButton` primary, drawn over the whole right half (which still takes the touch): the full 108 pt Swing disc, its `TimingRing` just inside the edge (`ringInside`; a ring outside would reach into the call slot, and the call slot can't move up without covering first base). The ring is the power (`SpoonBallSwingMeter`: ink ticks at a tap, half and full power; no gold, since the power isn't timed); its track runs only as far round as full power (`ringSpan`), so full reads full | right thumb |
 | Pitch chips (Sizzler, Swirl, Simmer) | `PitchChip(compact: 52)` x 3, a column of discs beside the aim stick | left thumb |
 | Zone bread board (where to pitch) | a floating `ThumbStickFace` anywhere on the left half, pushed like the batting stick; the target and its dotted pitch preview move that way. "Aim" `HintPill` until it moves | left thumb |
 | Pitching hint row | `HintPill`: the pitch and what to do ("Hold the Swirl", "Let go on the gold!", "Swirl: draw a curl"); "Throw it! 5" when time runs short (replaces the aim clock) | above the right thumb |
 | Bread board's press, hold, let go + heat gauge | hold mode: `ActionButton` "Throw" inside a `HoldMeter(.arc, zones: .pitch(kind))`; the whole right half is the button | right thumb |
 | (new) draw the pitch | draw mode: a plate showing the pitch's shape; the dashed guide is laid under the thumb where it lands, with a `GestureTrail` and target ring | right thumb |
-| Catch disc (tap anywhere) | `ActionButton` "Catch" + timing ring; the tap-anywhere layer can stay under it | right thumb |
-| Chase Run / Catch / Dive disc | `ThumbStickFace` (floating, moves the fielder) + `ActionButton` Catch (primary) + Dive (secondary) | left / right |
-| Throw pad (1st, 2nd, 3rd, Home) | `BasePicker`, the best throw as `.best` | right thumb |
-| Throw meter ring | `HoldMeter` with `style: .column` beside the picker (a hold on a base needs a press/release hook on the picker: a small follow-up) | right thumb |
-| Runner diamond + All | `BasePicker` with `centre: "All"`, 58 pt bases | left thumb |
-| Go / Back | `ActionButton` Go (primary) + Back (secondary) | right thumb |
-| Runner headline ("Go at the catch") | `HintPill` | over the left thumb |
+| Catch disc (tap anywhere, no steering) | `ActionButton` "Catch", drawn over the tap-anywhere layer, which still takes the tap | right thumb |
+| Chase Run / Catch / Dive disc | `ThumbStickFace` floating where the thumb lands (the push is `SpoonBallStick`'s maths, unchanged), and at rest a small faint face just right of the bottom-left column, under everything the follow camera follows, with a "Drag to run" `HintPill` beside it for the first two chances in a game (`SpoonBallStickCue`) + `ActionButton` Catch (primary, drawn over the right half, with its timing ring: `SpoonBallCatchRing`, gold exactly while a press is in time) + Dive (secondary, its own round touch, painted butter when the run is coming up short) | left / right |
+| Throw pad (1st, 2nd, 3rd, Home) | `BaseFace` x 4 on a round plate with chalk base paths: live bases painted in the team colour with a light label and a chalk ring (`paintsLive`), the best throw `.best` (breathing halo, star), `.waiting` (cream, no ring) before the pick opens, and one short pop as it opens (`SpoonBallThrowPad.openPulse`; none under Reduce Motion). The pad's own touch rules and `SpoonBallThrowPad.Layout` are unchanged | right thumb |
+| Throw meter ring | still off (`Baseball.throwMeter`, John's call); its ring is unchanged and only draws if it is turned on | right thumb |
+| Runner diamond + All | `BasePicker` with `centre: "All"`, 52 pt bases, `showsBest: false`, a check on the picked runner, a badge on a runner running (a figure) or waiting (an hourglass), the state in VoiceOver's words | left thumb |
+| Go / Back | `ActionButton` Go (primary, 108, where the Swing disc sits) + Back (secondary, 72), one short word each ("Go 3rd", "All go", "Back 2nd", "Steal!": `RunnerButton.word`), the whole call for VoiceOver; an hourglass on Go while it waits for the catch. During a steal only Go (Back never works then) | right thumb |
+| Runner headline ("Wait at 2nd for the catch") | two-line `HintPill`: over Go and Back with the ball in play; over the picker during a steal, so the zone, the pitch and the call slot stay clear | over the thumb |
 | Scoreboard, turn pill, call slot, pitch note, moment cards, throw markers | not controls: unchanged | top / field |
 
 ## Screens (852 x 393 landscape; `(x)(...)` are the app's circles, `[score]` the scoreboard)
@@ -97,13 +102,13 @@ FIELDING
 +------------------------------------------------------------------+
 | (x)(...)                                             [  score  ] |
 |                                                                  |
-|                ball in the air                                   |
-|  .---.                                      ( Dive )             |
-| (  o->)  move the fielder                              .-----.   |
-|  '---'                                                ( CATCH )  |
-|                                                        '-----'   |
+|                ball in the air                       .-ring-.    |
+|  .---.   (floats under the thumb,                  .' .---. '.   |
+| (  o->)   anywhere on the left)        ( Dive )   : ( CATCH ) :  |
+|                                                    '. '---' .'   |
+| [ who's up / call / pitch ]  (o) ( Drag to run )     '------'    |
 +------------------------------------------------------------------+
-  left thumb: run there              right thumb: catch or dive
+  left thumb: run there (stick at rest: (o))   right thumb: catch or dive
 
 FIELDING: throw
 +------------------------------------------------------------------+
@@ -114,29 +119,65 @@ FIELDING: throw
 +------------------------------------------------------------------+
                                  right thumb: tap a base (* best)
 
-RUNNING
+RUNNING (ball in play)
 +------------------------------------------------------------------+
 | (x)(...)                                             [  score  ] |
-| ( Fly ball! Wait for the catch )                                 |
-|         ( 2nd )                                                  |
-| ( 3rd )  (All)  ( 1st )                     ( Back )             |
-|         ( Bat )                                        .-----.   |
-|                                                       (  GO   )  |
-|                                                        '-----'   |
+|                                             ( Wait at 1st for  ) |
+|        ( 2nd )                               ( the catch       ) |
+| ( 3rd ) (All) ( 1st*~ )                               .-----.    |
+|                                   ( Back 1st )       (  GO  )    |
+|        ( Bat> )                                       '-----'    |
 +------------------------------------------------------------------+
-  left thumb: pick runners                right thumb: go or back
+  left thumb: pick runners (* picked, ~ waiting, > running)   right thumb: go or back
+
+RUNNING (a steal, during the pitch: the batting shot's HUD round it)
++------------------------------------------------------------------+
+| (x)(...)            [ turn strip ]                   [  score  ] |
+| ( Tap Steal: they  )     the zone and the pitch                  |
+| ( go on the pitch  )                                 [ call    ] |
+|        ( 2nd )                                                   |
+| ( 3rd ) (All) ( 1st )                                 .-----.    |
+|        ( Bat )                                       ( STEAL! )  |
++------------------------------------------------------------------+
+  left thumb: pick runners                    right thumb: steal
 ```
+
+## On screen now (where each set sits, and who decides)
+
+- Which set a phone shows is `SpoonBallControlSet.current` (batting, pitching, a throw pick with or without the
+  pad, steered fielding, tap fielding, or none), tested; the runner controls come on top when
+  `BaseballClient.runsRunners`.
+- Places: batting `SpoonBallLayout` (the "Aim" hint is now the kit pill, 92 x 40, in the same spot as the
+  pitching one), pitching `SpoonBallPitchingLayout`, the throw pad `SpoonBallThrowPad.Layout` (its `plate` is the
+  round plate, 6 pt past the buttons), fielding and running `SpoonBallActionLayout`. Fielding: Catch 108 pt, 18 pt
+  in from the safe corner so its ring stays on screen; Dive 76 pt to its left, 18 pt clear of the ring, its bottom
+  24 pt higher; the stick at rest just right of the column, under the follow camera's box (`followFloor`).
+  Running: Go 108 pt where the Swing disc sits (8 pt in); Back 72 pt to its left, its bottom 12 pt higher; the
+  runner picker (174 pt) in the bottom-left column's place (the column steps aside while I run); the hint over Go
+  and Back in play (as wide as the pair), over the picker during a steal. All checked on the SE, the notched and
+  Dynamic Island phones (an island on either side) and a 12.9-inch iPad with its thumb-reach insets
+  (`BaseballControlLayoutTests`): inside the safe area, clear of the HUD that is up and of each other; on the
+  phones, in play, inside the corners the camera tests measure as kept clear (the catch disc's, the pitching pad's,
+  the column's); during a steal, clear of the batting shot's HUD as my phone draws it (`watchersHUD`) and of the
+  zone, the spoon ring and every pitch as the batting and plate-side shots project them at the shipped size, and of
+  the bases in the steal-throw shot. Spoon Ball is landscape only (`gameOrientation(.landscape)`).
+- The touch surfaces did not change: Swing and Catch are still their whole half, tap fielding the whole screen,
+  Dive its own circle, the throw pad its squares with the same guards, the picker and Go and Back buttons that fire
+  on the lift. The kit pieces over them only draw, so the same actions go to the host at the same moments.
+- No left-handed mirroring: the controls had none before and have none now.
 
 ## Notes for the branches adopting it
 
 - The pieces only draw and report. Rules, timing windows, cameras and placement stay in the game code
   (`SpoonBallLayout`, `spoonBallThumbReach`, `SpoonBallFraming`'s keep-clear rectangles). Check every new
   arrangement against `BaseballFramingTests`.
-- Fielding joystick: use `ThumbStickFace` at the touch-down point for a floating stick. Use `ThumbStick` for a
-  fixed one. Value is in the unit disc, y down.
-- Batting aim stick: `ThumbStick(value: $aim, tint: team, label: "Aim")`. Swing:
-  `ActionButton("Swing", systemImage: "hand.tap.fill", tint: team, progress: load, window: sweet,
-  onPress: startLoad, onRelease: swing)`.
+- Fielding joystick (built): `ThumbStickFace` at the touch-down point for a floating stick, its value the
+  knob's offset over the stick's reach. Use `ThumbStick` for a fixed one. Value is in the unit disc, y down.
+- Batting (built): the aim stick is a floating `ThumbStickFace` like the fielding one (a fixed `ThumbStick` would
+  have changed the feel: the ring moves as fast as it is pushed, from wherever the thumb lands). Swing is
+  `ActionButton("Swing", ..., size: 108, progress: SpoonBallSwingMeter.progress(fill), marks:
+  SpoonBallSwingMeter.marks, ringSpan: SpoonBallSwingMeter.sweep, ringInside: true, showsPressed: loading, ...)`
+  drawn over the right half.
 - Pitching (`PitchingControls`, built): two modes, picked per phone in the lobby under "How I pitch · on this
   phone" (`SpoonBallPitchMode`, a GameCore `PhoneSetting`; stored per level, so Easy defaults to hold and Pro to
   draw until the player picks; it can also be switched mid-match from the "..." game options menu). Both throw

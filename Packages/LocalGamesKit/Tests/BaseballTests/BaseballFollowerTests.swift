@@ -108,17 +108,25 @@ final class BaseballFollowerTests: XCTestCase {
             var lines: [String] = []
             var held: [Double] = []
             var backs = 0
+            // The round Go button while they wait (its word and the hourglass), and its word once caught.
+            var waitingGo: [RunnerButton] = []
+            var caughtWords: [String] = []
             var found: MotionProbe.Play?
             for seed in UInt64(1)...40 where found == nil {
                 lines = []
                 held = []
                 backs = 0
+                waitingGo = []
+                caughtWords = []
                 found = try MotionProbe.play(seed: seed, bases: 2, tap: tap,
                                              accept: { ($0.chance?.hang ?? 0) > 0 }) { phone, now in
                     guard let view = phone.view, view.phase == .play else { return }
                     let line = phone.runnerHeadline(at: now) ?? "-"
                     if line != lines.last { lines.append(line) }
+                    if line.hasPrefix("Caught!") { caughtWords.append(phone.runButton(go: true, at: now).word) }
                     if line.hasPrefix("Wait") {
+                        let go = phone.runButton(go: true, at: now)
+                        if go.enabled { waitingGo.append(go) }
                         if phone.runButton(go: false, at: now).enabled { backs += 1 }
                         if let runner = phone.followedRunners(at: now).first(where: { $0.start == 2 }) {
                             held.append(runner.s)
@@ -131,8 +139,15 @@ final class BaseballFollowerTests: XCTestCase {
             XCTAssertEqual(backs, 0, "nowhere to go back to from second")
             XCTAssertLessThanOrEqual(held.max() ?? 0, 2 + B.leadOff(base: 2) + 1e-6, "waiting by the bag")
             XCTAssertGreaterThanOrEqual(held.min() ?? 0, 2 - 1e-6)
+            XCTAssertFalse(waitingGo.isEmpty, "Go can be pressed while they wait")
+            for go in waitingGo {
+                XCTAssertEqual(go.title, "Go at the catch")
+                XCTAssertEqual(go.word, "Go", "the round button's word; the hint says to wait")
+                XCTAssertTrue(go.waits)
+            }
             if tap {
                 XCTAssertTrue(lines.contains("Caught! Go to 3rd!"), "\(lines)")
+                XCTAssertTrue(caughtWords.contains("Go 3rd!"), "\(caughtWords)")
             } else {
                 XCTAssertTrue(lines.contains { $0.hasPrefix("Running") }, "\(lines)")
             }
