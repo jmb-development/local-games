@@ -448,8 +448,9 @@ struct StickFieldingControls: View {
         }
         .defersSystemGestures(on: .bottom)
         .onAppear {
-            // The run is the stick's from now (on Pro the fielder stands until it is pushed).
-            if !voiceOverEnabled, !clock.isPaused { send(client.stickOpened(now: clock.now())) }
+            // The run is the stick's from now (on Pro the fielder stands until it is pushed); paused, the open
+            // mark waits for play to resume (`chaseTick` sends it).
+            if !voiceOverEnabled { send(client.stickOpened(now: clock.now(), paused: clock.isPaused)) }
         }
         .onDisappear {
             // The layer went (the try, or the play ended under a held thumb): nothing is held any more.
@@ -737,12 +738,12 @@ private struct AimClock: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            let remaining = max(0, total - client.phaseTime(at: clock.now()))
+            let (remaining, whole) = client.aimClock(total: total, at: clock.now())
             let left = Int(remaining.rounded(.up))
             let urgent = left <= 4
             ZStack {
                 Circle()
-                    .trim(from: 0, to: CGFloat(min(1, remaining / max(total, 0.1))))
+                    .trim(from: 0, to: CGFloat(min(1, remaining / max(whole, 0.1))))
                     .stroke(urgent ? AppTheme.Accent.tomato : AppTheme.Accent.sage,
                             style: StrokeStyle(lineWidth: 3, lineCap: .round))
                     .rotationEffect(.degrees(-90))

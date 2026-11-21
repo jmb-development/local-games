@@ -1098,7 +1098,9 @@ extension Baseball {
         let settledAt = round(phaseElapsed(state), 3)
         state.run?.closes = settledAt
         let outsBefore = state.outs
-        var effects = applyHit(&state, hit, continuing: true)
+        // The race ran the runners at its own pace (`runnerLegSeconds` a base), not the settled play's clock
+        // (`HitRecord.duration`): the play lasts as the ball has it (`baseDuration`) and until the race is done.
+        var effects = applyHit(&state, hit, continuing: true, length: hit.baseDuration)
         state.phaseSteps = max(state.phaseSteps, Int(((finish + throwSettle) * stepRate).rounded(.up)))
         if state.outs > outsBefore + (hit.runners.first == 0 && hit.hang > 0 ? 1 : 0) {
             effects.append(.haptic(.success, players: state.teams[1 - state.half]))

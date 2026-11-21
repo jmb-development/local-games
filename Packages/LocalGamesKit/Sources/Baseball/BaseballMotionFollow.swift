@@ -1,0 +1,208 @@
+import Foundation
+import GameCore
+import RealtimeKit
+
+// MARK: - Smooth running (platform-free, tested in BaseballMotionFeelTests)
+
+/// **Smooth running**: the scene never moves a runner or a fielder straight to where the play has them this frame.
+/// Each figure follows its spot (`Follower`) the way a person runs: it speeds up and slows down at most
+/// `Follower.Limits.accel` (no standing start to full stride in a frame, no dead stop from full stride), never runs
+/// faster than `top`, keeps a stride behind a spot that is moving (closing any gap over `lead` seconds) and is always
+/// slow enough to stop where the spot is, so it eases to a stop on the spot (on the bag, at the ball) when the spot
+/// stops dead, not short of it or past it.
+/// A spot that jumps (a phone that caught up with the host, a new pitch, a call that put a runner back) is run to,
+/// not jumped to; only a jump too far to run (`snap`: someone who scored or was put out leaving the field) is jumped.
+///
+/// A runner whom the play stops between bases (the race waits while the fielder picks a throw, a runner holding on
+/// a fly off the bag) stands leaning toward the base they are headed for (`DrawnRunner.holding`, `lean`), so it
+/// reads as waiting, not as stuck.
+public struct Follower: Sendable, Hashable {
+    public struct Limits: Sendable, Hashable {
+        /// The fastest it runs (field units a second; for a runner, bases a second).
+        public var top: Double
+        /// The most it speeds up or slows down in a second.
+        public var accel: Double
+        /// Seconds it closes a gap over.
+        public var lead: Double
+        /// A gap further than this is jumped.
+        public var snap: Double
+    }
+
+    /// A runner on the base path, in bases: up to a third faster than the running speed (a sprinter's top end, to
+    /// make up ground the play's own drawing asks for), to full speed in about a quarter of a second, any gap closed
+    /// over a tenth of a second.
+    public static let runner = Limits(top: 1.35 * Baseball.runnerSpeed, accel: 2.2, lead: 0.12, snap: 3.5)
+    /// A fielder on the field, in field units: up to a runner's sprint and a half (a fielder covering a bag), to
+    /// full speed in about a third of a second.
+    public static let fielder = Limits(top: 1.5 * Baseball.baseDistance * Baseball.runnerSpeed, accel: 60, lead: 0.12,
+                                       snap: 40)
+
+    /// Which figure this is, for as long as it is followed (`DrawnRunner.id`).
+    public var id = 0
+    public private(set) var position: Vec2
+    public private(set) var velocity = Vec2.zero
+    /// The spot it is following, and how fast that spot moved last step.
+    public private(set) var spot: Vec2
+    public private(set) var spotSpeed = Vec2.zero
+    /// How far it leans into a wait (0...1), easing in and out.
+    public private(set) var lean = 0.0
+
+    public init(at position: Vec2) {
+        self.position = position
+        spot = position
+    }
+
+    /// Moves `dt` seconds toward `target` (this frame's spot) within `limits`.
+    public mutating func step(to target: Vec2, dt: Double, limits: Limits) {
+        guard dt > 1e-6 else {
+            if (target - position).length > limits.snap { jump(to: target) }
+            return
+        }
+        spotSpeed = (target - spot) * (1 / dt)
+        if spotSpeed.length > limits.top { spotSpeed = spotSpeed * (limits.top / spotSpeed.length) }
+        spot = target
+        let gap = target - position
+        let distance = gap.length
+        if distance > limits.snap {
+            jump(to: target)
+            return
+        }
+        // Run with the spot (its own speed, fed forward, so a figure keeping up with a moving spot doesn't trail
+        // it), closing any gap over `lead`.
+        var want = spotSpeed + gap * (1 / limits.lead)
+        // Never faster than it can stop in (with a little to spare) beyond the spot's own speed, so when the spot
+        // stops dead (a runner on the bag) it eases to a stop on it, not past it.
+        let cap = min(limits.top, max(spotSpeed.length, (2 * 0.85 * limits.accel * distance).squareRoot()))
+        if want.length > cap { want = want * (cap / want.length) }
+        var change = want - velocity
+        let most = limits.accel * dt
+        if change.length > most { change = change * (most / change.length) }
+        velocity = velocity + change
+        position = position + velocity * dt
+        // Settled on the spot.
+        if (target - position).length < 2e-4, spotSpeed.length < 1e-3, velocity.length < limits.accel * dt {
+            position = target
+            velocity = .zero
+        }
+    }
+
+    /// Leans into a wait (`waiting`) or out of it, over a fifth of a second.
+    public mutating func ease(waiting: Bool, dt: Double) {
+        lean = min(max(lean + (waiting ? 1 : -1) * max(dt, 0) / 0.2, 0), 1)
+    }
+
+    private mutating func jump(to target: Vec2) {
+        position = target
+        spot = target
+        velocity = .zero
+        spotSpeed = .zero
+        lean = 0
+    }
+}
+
+/// The followers behind the figures the scene draws (`BaseballClient.followedRunners`, `followedFielder`).
+struct SceneFollow {
+    var runners: [Int: Follower] = [:]
+    var runnersAt: Double?
+    /// The play the runners' keys (their starting bases) belong to (`followedRunners`).
+    var runnersPitch: Int?
+    /// Runners from the play before still running in to score once the next pitch's view took them off the
+    /// diamond, keyed below zero.
+    var ghosts: [Int: Follower] = [:]
+    /// The next runner figure's `Follower.id`.
+    var nextID = 1
+    var fielders: [Int: Follower] = [:]
+    var fieldersAt: [Int: Double] = [:]
+}
+
+extension BaseballClient {
+    /// The runners as the scene draws them at `now` (`drawnRunners`), each run to smoothly (`Follower.runner`):
+    /// call once a frame. A runner the play stops between bases holds there leaning toward the next base.
+    public func followedRunners(at now: Double, still: Bool = false) -> [DrawnRunner] {
+        var drawn = drawnRunners(at: now, still: still)
+        let dt = follow.runnersAt.map { min(max(now - $0, 0), 0.25) } ?? 0
+        follow.runnersAt = now
+        // The runners are keyed by the bases they started the play from, which change when a play is over and when
+        // a new one starts.
+        let pitch = view.map { $0.pitchNumber * 2 + ($0.phase == .play ? 1 : 0) }
+        var before = follow.runners
+        var next: [Int: Follower] = [:]
+        if pitch != follow.runnersPitch {
+            // A new play, or the end of one: the runners are keyed by the bases they now start from, so each figure
+            // carries on from the one drawn before that was headed nearest there (the batter who was running to
+            // second is now the runner on second).
+            var keyed: [Int: Follower] = [:]
+            for runner in drawn.sorted(by: { $0.s > $1.s }) {
+                let near = before.min { abs($0.value.spot.x - runner.s) < abs($1.value.spot.x - runner.s) }
+                if let near, abs(near.value.spot.x - runner.s) < 1,
+                   abs(near.value.position.x - runner.s) < Follower.runner.snap {
+                    keyed[runner.start] = near.value
+                    before[near.key] = nil
+                }
+            }
+            // Anyone left who was still on the way home finishes the run in (off the field once there).
+            for (key, f) in before where f.spot.x >= 4 - 1e-6 && f.position.x < 4 - 1e-3 {
+                follow.ghosts[-1 - key - 4 * (follow.ghosts.count + 1)] = f
+            }
+            before = keyed
+            follow.runnersPitch = pitch
+        }
+        for i in drawn.indices {
+            let runner = drawn[i]
+            var f: Follower
+            if let known = before[runner.start] {
+                f = known
+            } else {
+                f = Follower(at: Vec2(runner.s, 0))
+                f.id = follow.nextID
+                follow.nextID += 1
+            }
+            let target = Vec2(runner.s, 0)
+            f.step(to: target, dt: dt, limits: Follower.runner)
+            // Stopped by the play off the bag (and off their lead-off), not out: waiting, leaning toward where
+            // they are headed.
+            let base = Int(runner.s.rounded(.down))
+            let offBag = abs(runner.s - runner.s.rounded()) > 0.04
+                && abs(runner.s - Double(base) - Baseball.leadOff(base: base)) > 0.04
+            let waiting = runner.visible && offBag && dt > 0 && f.spotSpeed.length < 1e-4
+                && (f.position - target).length < 0.05
+            f.ease(waiting: waiting || runner.holding, dt: dt)
+            drawn[i].s = f.position.x
+            drawn[i].id = f.id
+            if f.lean > 0 {
+                drawn[i].holding = drawn[i].holding || waiting
+                drawn[i].lean = max(drawn[i].lean, f.lean)
+            }
+            next[runner.start] = f
+        }
+        follow.runners = next
+        for (key, var f) in follow.ghosts {
+            f.step(to: Vec2(4, 0), dt: dt, limits: Follower.runner)
+            if f.position.x >= 4 - 1e-3 || view?.phase == .switchSides || view?.phase == .over {
+                follow.ghosts[key] = nil
+            } else {
+                follow.ghosts[key] = f
+                var ghost = DrawnRunner(start: key, s: f.position.x, visible: true)
+                ghost.id = f.id
+                drawn.append(ghost)
+            }
+        }
+        return drawn
+    }
+
+    /// Fielder `index`'s spot as the scene draws it at `now`: run to smoothly (`Follower.fielder`) from where it was
+    /// drawn, except the fielder this phone is steering, who goes exactly where the thumb takes them. Call once a
+    /// frame for each fielder.
+    public func followedFielder(_ index: Int, to spot: Vec2, at now: Double) -> Vec2 {
+        let dt = follow.fieldersAt[index].map { min(max(now - $0, 0), 0.25) } ?? 0
+        follow.fieldersAt[index] = now
+        if chaseIsMine, view?.chance?.fielder == index {
+            follow.fielders[index] = Follower(at: spot)
+            return spot
+        }
+        var f = follow.fielders[index] ?? Follower(at: spot)
+        f.step(to: spot, dt: dt, limits: Follower.fielder)
+        follow.fielders[index] = f
+        return f.position
+    }
+}

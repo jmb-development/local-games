@@ -24,7 +24,7 @@ extension Baseball {
 
     /// A settled real-flight play after any fielding chance's glove (`ballInPlay` for those plays): a home run
     /// flies its flight over the wall and on; a ball caught in the air is tossed back in from the glove; any other
-    /// ball goes on along its flight (past a glove that missed it, the glove's nudge easing back out) to where it is
+    /// ball goes on along its flight (off a glove that missed it: `misplayFlight`) to where it is
     /// picked up (`fieldX`, `fieldY` at `fieldTime`, eased onto), then is scooped up and thrown in as before.
     static func flightInPlay(_ hit: HitRecord, _ flight: BallFlight, at time: Double)
         -> (position: Vec2, height: Double) {
@@ -38,6 +38,17 @@ extension Baseball {
             let held = waitingAtGlove(chance, after: 0)
             let toss = Easing.clamp01((time - chance.time - 0.35) / 0.7)
             return (Vec2.lerp(field, fielderHomes[0], toss), held + (2 - held) * toss + 3 * 4 * toss * (1 - toss))
+        }
+        // Past a glove that didn't hold it: glancing off it (`misplayFlight`), as the host judged the pick-up.
+        let missed = hit.chance.flatMap { hit.fielded == true ? nil : misplayFlight($0) }
+        if let missed, let chance = hit.chance, time > chance.time {
+            if time <= hit.fieldTime {
+                let q = missed.position(at: time)
+                // Onto the pick-up spot over the last `flightNudgeSeconds` (or all the way from the glove).
+                let start = max(chance.time, hit.fieldTime - flightNudgeSeconds)
+                let onto = hit.fieldTime > start ? Easing.clamp01((time - start) / (hit.fieldTime - start)) : 1
+                return (Vec2(q.x, q.y) + (field - missed.point(at: hit.fieldTime)) * onto, q.z)
+            }
         }
         if time <= hit.fieldTime {
             let q = flight.position(at: time)
@@ -57,7 +68,7 @@ extension Baseball {
         // double play, otherwise back to second.
         let target = hit.kind == .groundOut || hit.kind == .doublePlay ? basePosition(1) : basePosition(2)
         let held = time - hit.fieldTime
-        let from = flight.height(at: hit.fieldTime)
+        let from = (missed ?? flight).height(at: hit.fieldTime)
         if held < pickupSeconds {
             let k = Easing.easeOut(Easing.clamp01(held / pickupSeconds))
             return (field, from + (throwHeight - from) * k)
@@ -69,16 +80,15 @@ extension Baseball {
 
     /// A foul pop-up nobody caught (`PublicView.foul`), `time` seconds into the play on the drawn play's clock
     /// (`BaseballClient.motionTime`, held at the glove until the miss arrives, as for a fair ball dropped): on its
-    /// way to the glove spot as the chance drew it (`flightToGlove`), then on along its flight, the nudge onto the
-    /// glove spot easing back out over `flightNudgeSeconds`, as past a glove that missed a fair ball
-    /// (`flightInPlay`).
+    /// way to the glove spot as the chance drew it (`flightToGlove`), then glancing off the glove
+    /// (`misplayFlight`), as off a glove that missed a fair ball (`flightInPlay`).
     public static func missedFoulBall(_ chance: FieldChance, at time: Double) -> (position: Vec2, height: Double) {
         guard let launch = chance.flight else { return ballToGlove(chance, at: time) }
         let flight = ballFlight(launch)
         if time <= chance.time { return flightToGlove(chance, flight, at: time) }
-        let q = flight.position(at: time)
-        let fade = max(0, 1 - (time - chance.time) / flightNudgeSeconds)
-        return (Vec2(q.x, q.y) + (chance.point - flight.point(at: chance.time)) * fade, q.z)
+        // Off the glove (`misplayFlight`), from the glove spot.
+        let q = (misplayFlight(chance) ?? flight).position(at: time)
+        return (Vec2(q.x, q.y), q.z)
     }
 
     /// The ball of a fielding chance still open, `time` seconds into the play: on its way to the glove spot

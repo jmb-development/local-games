@@ -713,7 +713,35 @@ final class BaseballGameTests: XCTestCase {
 
     func testPitcherWhoWaitsTooLongThrowsAGentlePitch() throws {
         var sim = Table(playerCount: 2, seed: 4)
-        try run(&sim, B.aimSeconds + 0.1)
+        try run(&sim, B.aimGameSeconds + 0.1)
+        XCTAssertEqual(sim.state.phase, .pitch)
+        XCTAssertEqual(sim.state.pitch?.kind, .simmer)
+    }
+
+    /// A wait on a person counts real seconds, not the game's slowed ones: the host gives the pitcher `aimSeconds`
+    /// of their own time (`aimGameSeconds` on the game clock, which runs at `pace`), and the phone's aim clock
+    /// (`BaseballClient.aimClock`, on its match clock at the host's pace) shows the same 12 seconds counting down a
+    /// real second a second.
+    func testThePitchersAimClockCountsRealSeconds() throws {
+        var sim = Table(playerCount: 2, seed: 4)
+        XCTAssertEqual(sim.state.phase, .aim)
+        let view = sim.publicView()
+        XCTAssertEqual(view.phaseSeconds, B.aimSeconds * B.pace, accuracy: B.dt)
+        let rate = B.clockRate(view)
+        XCTAssertEqual(rate, B.pace)
+        let phone = BaseballClient(me: sim[1])
+        phone.receive(view, at: 100)
+        let start = phone.aimClock(total: view.phaseSeconds, at: 100)
+        XCTAssertEqual(start.total, B.aimSeconds, accuracy: 0.02)
+        XCTAssertEqual(start.left, B.aimSeconds, accuracy: 0.02)
+        // Five real seconds later (five times the rate on the phone's match clock), seven are left.
+        let later = phone.aimClock(total: view.phaseSeconds, at: 100 + 5 * rate)
+        XCTAssertEqual(later.left, B.aimSeconds - 5, accuracy: 0.02)
+        XCTAssertEqual(phone.aimClock(total: view.phaseSeconds, at: 100 + 20 * rate).left, 0)
+        // The host throws the gentle pitch when the person's 12 seconds are up, not 12 game seconds (16 real).
+        try run(&sim, B.aimGameSeconds - 0.1)
+        XCTAssertEqual(sim.state.phase, .aim)
+        try run(&sim, 0.2)
         XCTAssertEqual(sim.state.phase, .pitch)
         XCTAssertEqual(sim.state.pitch?.kind, .simmer)
     }

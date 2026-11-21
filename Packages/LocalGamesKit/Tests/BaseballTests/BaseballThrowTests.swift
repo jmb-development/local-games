@@ -660,7 +660,7 @@ final class BaseballThrowTests: XCTestCase {
                 }
                 for start in 0...3 where hit.runners[start] >= 0 {
                     XCTAssertEqual(B.runner(start: start, end: hit.runners[start], hit: hit, at: t).s,
-                                   B.pendingRunner(start: start, at: t), accuracy: 1e-9)
+                                   B.pendingRunner(start: start, at: t, holdFrom: play.choice.opens), accuracy: 1e-9)
                 }
                 t += 0.05
             }
@@ -731,7 +731,7 @@ final class BaseballThrowTests: XCTestCase {
             phone.receive(view, at: play.choice.opens)
             var settled = false
             func runner(_ start: Int, _ t: Double) -> Double {
-                guard settled else { return B.pendingRunner(start: start, at: t) }
+                guard settled else { return B.pendingRunner(start: start, at: t, holdFrom: play.choice.opens) }
                 return B.runner(start: start, end: hit.runners[start], hit: hit, held: phone.heldUntil,
                                 at: phone.motionTime(at: t)).s
             }
@@ -783,7 +783,8 @@ final class BaseballThrowTests: XCTestCase {
         for (_, hit) in Self.settledThrows(limit: 400) {
             let plan = try XCTUnwrap(B.throwTimeline(hit))
             for start in 0...3 where hit.runners[start] >= 0 {
-                let end = B.throwRunnerEnd(start: start, end: hit.runners[start], plan: plan)
+                let end = B.throwRunnerEnd(start: start, end: hit.runners[start], plan: plan,
+                                           holdFrom: hit.choice?.opens)
                 XCTAssertEqual(end.out, hit.runners[start] == 0)
                 if start == plan.base - 1 {
                     if end.out {
@@ -825,7 +826,8 @@ final class BaseballThrowTests: XCTestCase {
             // Every runner's part ends with time for the call before the play is over...
             let plan = try XCTUnwrap(B.throwTimeline(hit))
             for start in 0...3 where hit.runners[start] >= 0 {
-                let end = B.throwRunnerEnd(start: start, end: hit.runners[start], plan: plan)
+                let end = B.throwRunnerEnd(start: start, end: hit.runners[start], plan: plan,
+                                           holdFrom: hit.choice?.opens)
                 XCTAssertLessThanOrEqual(end.at, hit.duration - 0.8, "runner from \(start)")
             }
             // ...and the held-back clock has caught up by then.
