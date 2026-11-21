@@ -84,11 +84,11 @@ struct SpoonBallView: View {
             pitchPopLayer
 
             if client.runsRunners {
-                // Base running: my side's runners, under the left thumb.
+                // Base running: my side's runners, picked under the left thumb, sent with Go or Back under the
+                // right (each corner moves in on an iPad, `spoonBallThumbReach`).
                 RunnerPad(client: client, clock: clock, tint: SpoonBallColors.style(view.team(of: context.me) ?? 0).control,
                           onAction: { context.send($0) })
-                    .spoonBallThumbReach(.bottomLeading)   // iPad: in from the edge and up, where the left thumb is
-                    .transition(.move(edge: .leading).combined(with: .opacity))
+                    .transition(.opacity)
             }
         }
         .background(SpoonBallScene.backdrop)
@@ -164,12 +164,14 @@ struct SpoonBallView: View {
     private func controls(_ view: Baseball.PublicView) -> some View {
         let myTeam = view.team(of: context.me) ?? 0
         let tint = SpoonBallColors.style(myTeam).control
-        if client.isBatting && SpoonBallFraming.showsBattingHUD(view, me: context.me) {
+        // Which set is up is decided in `SpoonBallControlSet` (tested); each is drawn with the control kit.
+        switch SpoonBallControlSet.current(client, view: view) {
+        case .batting:
             // Up through the call too, so the pad and the disc do not come and go between pitches.
             BattingControls(client: client, clock: clock, view: view, tint: tint, onPress: loadSwing,
                             onRelease: releaseSwing, onAccessibleSwing: accessibleSwing)
                 .transition(.opacity)
-        } else if client.isPitching && view.phase == .aim {
+        case .pitching:
             // Mirrored like the pitcher's camera behind the mound, so a push right on the stick moves the target
             // right as the pitcher sees it.
             PitchingControls(client: client, clock: clock, view: view, tint: tint,
@@ -177,26 +179,30 @@ struct SpoonBallView: View {
                              onWindUp: windUp, onLetGo: throwPitch, onDrawn: throwDrawn,
                              onAccessibleThrow: accessibleThrow)
                 .transition(.opacity)
-        } else if view.phase == .play, let choice = view.throwChoice {
+        case .throwPick(let pad):
             // A throw being picked: the live bases are marked on the field on every phone (never touchable), and
             // the thrower picks on the throw pad under the right thumb (`ThrowPad`).
-            ZStack {
-                ThrowMarkers(client: client, clock: clock, choice: choice, tint: tint)
-                if client.showsThrowPad {
-                    ThrowPad(client: client, clock: clock, tint: tint, onThrow: { throwBall($0, touchBegan: $1) },
-                             meter: Baseball.throwMeter ? $throwMeter : nil, onMeterThrow: sendThrow)
+            if let choice = view.throwChoice {
+                ZStack {
+                    ThrowMarkers(client: client, clock: clock, choice: choice, tint: tint)
+                    if pad {
+                        ThrowPad(client: client, clock: clock, tint: tint, onThrow: { throwBall($0, touchBegan: $1) },
+                                 meter: Baseball.throwMeter ? $throwMeter : nil, onMeterThrow: sendThrow)
+                    }
                 }
+                .transition(.opacity)
             }
-            .transition(.opacity)
-        } else if client.steersChance {
-            // The chance is mine to run (test builds, `Baseball.chaseFielding`): the stick under the left thumb,
-            // Catch and Dive under the right.
+        case .stickFielding:
+            // The chance is mine to run (`Baseball.chaseFielding`): the stick under the left thumb, Catch and Dive
+            // under the right.
             StickFieldingControls(client: client, clock: clock, tint: tint, onAction: sendChase,
                                   onAccessibleCatch: field)
                 .transition(.opacity)
-        } else if client.isFielding && view.phase == .play && view.chance != nil {
+        case .tapFielding:
             FieldingControls(client: client, tint: tint, onCatch: field)
                 .transition(.opacity)
+        case .idle:
+            EmptyView()
         }
     }
 

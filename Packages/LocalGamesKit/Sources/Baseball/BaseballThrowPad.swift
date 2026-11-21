@@ -6,7 +6,8 @@ import RealtimeKit
 
 /// Where to throw after a field, under the right thumb: four round buttons in a diamond laid out like the field
 /// seen from home (second at the top, first on the right, third on the left, home at the bottom), each with its
-/// base's name on it. Only the player who made the catch (`ThrowChoice.thrower`) sees it; it appears as soon as
+/// base's name on it, drawn as the control kit's base picker (`SpoonBallKit.BaseFace` on a round cream plate with
+/// chalk base paths between the bases). Only the player who made the catch (`ThrowChoice.thrower`) sees it; it appears as soon as
 /// their fielder has the ball and its buttons come alive when the pick opens (`BaseballClient.canThrow`, with the
 /// fresh-touch guard after a steered catch). The base the computer fielder would pick (`Baseball.bestThrow`: the
 /// lead runner's force when it beats them) is lit as the best throw. A base with no play is drawn quiet and takes
@@ -60,6 +61,9 @@ public enum SpoonBallThrowPad {
     /// From the right edge and the bottom of the safe area to the pad.
     public static let sideMargin: CGFloat = 12
     public static let bottomMargin: CGFloat = 10
+    /// The round plate under the buttons reaches this far past the pad's square (inside the margins above, so it
+    /// stays inside the safe area).
+    public static let platePadding: CGFloat = 6
 
     /// The button side for a Dynamic Type scaled side (`@ScaledMetric`), kept between the default and the largest.
     public static func clampedSide(_ scaled: CGFloat) -> CGFloat {
@@ -97,6 +101,12 @@ public enum SpoonBallThrowPad {
         }
 
         public var centre: CGPoint { CGPoint(x: bounds.midX, y: bounds.midY) }
+
+        /// The round plate under the buttons (drawn only; touches go by the buttons' squares): the circle through
+        /// the buttons' outer edges, `platePadding` more.
+        public var plate: CGRect {
+            bounds.insetBy(dx: -SpoonBallThrowPad.platePadding, dy: -SpoonBallThrowPad.platePadding)
+        }
 
         /// The centre of the button at `spot`.
         public func centre(of spot: Spot) -> CGPoint {
@@ -270,6 +280,7 @@ struct ThrowPad: View {
             TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
                 let now = clock.now()
                 ZStack(alignment: .topLeading) {
+                    PadPlate(layout: layout)
                     ForEach(SpoonBallThrowPad.bases, id: \.self) { base in
                         let c = layout.localCentre(of: base)
                         ThrowPadButton(base: base, look: client.throwPadLook(base, at: now), tint: tint,
@@ -344,10 +355,43 @@ struct ThrowPad: View {
     }
 }
 
-/// One pad button: a circle with its base's name and a little base shape over it. Live: painted in my team's
-/// deep colour with a white label; the best throw also gets a butter ring round it (gently breathing, still
-/// under Reduce Motion) and a star; picked: a check; idle and done: quiet oat. The pad (`ThrowPad`) takes the
-/// touches; the button only draws them (`pressed`) and carries VoiceOver's activate (`action`).
+/// The pad's plate: the control kit's frosted cream disc (`spoonBallPlate`) a little past the buttons
+/// (`SpoonBallThrowPad.Layout.plate`), with the chalk base paths running between the four bases, so the pad reads
+/// as a little diamond. Drawn only: touches go by the buttons' squares.
+private struct PadPlate: View {
+    let layout: SpoonBallThrowPad.Layout
+
+    var body: some View {
+        // Second, first, home, third: round the diamond.
+        let corners = [2, 1, 4, 3].map { layout.localCentre(of: $0) }
+        ZStack(alignment: .topLeading) {
+            Circle()
+                .fill(.clear)
+                .spoonBallPlate(in: Circle())
+                .padding(-SpoonBallThrowPad.platePadding)
+            Path { p in
+                p.addLines(corners)
+                p.closeSubpath()
+            }
+            .stroke(SpoonBallKit.Palette.chalk, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+            Path { p in
+                p.addLines(corners)
+                p.closeSubpath()
+            }
+            .stroke(SpoonBallKit.Palette.ink.opacity(0.1), style: StrokeStyle(lineWidth: 1, lineJoin: .round))
+        }
+        .frame(width: layout.bounds.width, height: layout.bounds.height)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One pad button, in the control kit's base look (`SpoonBallKit.BaseFace`): live, the cream base with a ring in
+/// my team's colour; the best throw, painted in my team's colour with a butter halo (gently breathing, still under
+/// Reduce Motion) and a star; waiting (the pick opens in a moment), the cream base with no ring yet; picked,
+/// painted with a check; idle and done, faint. The name ("1st", "2nd", "3rd", "Home") is in the kit's big rounded
+/// type, so it reads at a glance. The pad (`ThrowPad`) takes the touches; the button only draws them (`pressed`)
+/// and carries VoiceOver's activate (`action`).
 private struct ThrowPadButton: View {
     let base: Int
     let look: SpoonBallThrowPad.Look
@@ -360,12 +404,13 @@ private struct ThrowPadButton: View {
     let needle: Double?
     /// The throw for VoiceOver's activate (with the meter on, a release in the middle of the green).
     let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isLive: Bool { look == .live || look == .best }
 
     var body: some View {
-        face
+        SpoonBallKit.BaseFace(title: SpoonBallThrowPad.label(base), look: Self.kitLook(look), tint: tint.color,
+                              side: side, pressed: pressed && isLive,
+                              haloScale: look == .best ? 1 + 0.04 * CGFloat(sin(now * 5)) : 1)
             .overlay { if let needle { ThrowMeterRing(needle: needle, side: side) } }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("Throw to \(Baseball.baseName(base))"))
@@ -376,45 +421,16 @@ private struct ThrowPadButton: View {
             .accessibilityHidden(look == .idle)
     }
 
-    private var face: some View {
-        let lit = isLive || look == .picked
-        let fill: Color? = lit ? tint.color : look == .waiting ? nil : AppTheme.Surface.oat
-        let ink: Color = lit ? DesignTokens.label(on: tint).color
-            : look == .waiting ? AppTheme.Ink.primary : AppTheme.Ink.secondary
-        let breathe: CGFloat = look == .best && !reduceMotion ? 1 + 0.04 * CGFloat(sin(now * 5)) : 1
-        let symbol = look == .picked ? "checkmark" : look == .best ? "star.fill" : base == 4 ? "pentagon.fill"
-            : "diamond.fill"
-        return VStack(spacing: 1) {
-            Image(systemName: symbol)
-                .font(.system(size: side * 0.2, weight: .bold))
-                .rotationEffect(.degrees(base == 4 && look != .picked && look != .best ? 180 : 0))
-            Text(SpoonBallThrowPad.label(base))
-                .font(base == 4 ? .headline.weight(.bold) : .title3.weight(.bold))
-                .fontDesign(.rounded)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+    /// The kit's look for a pad look.
+    static func kitLook(_ look: SpoonBallThrowPad.Look) -> SpoonBallKit.BasePicker.Look {
+        switch look {
+        case .idle: return .empty
+        case .waiting: return .waiting
+        case .live: return .live
+        case .best: return .best
+        case .picked: return .selected
+        case .done: return .done
         }
-        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .foregroundStyle(ink)
-        .padding(AppTheme.Spacing.xxs)
-        .frame(width: side, height: side)
-        .hudSolid(in: Circle(), tint: fill)
-        .overlay {
-            // The best throw: a butter ring 3 pt out (the current-turn colour), so it is not colour alone (the
-            // star says it too).
-            if look == .best {
-                Circle()
-                    .strokeBorder(AppTheme.Accent.butter, lineWidth: 4)
-                    .padding(-6)
-                    .scaleEffect(breathe)
-            }
-        }
-        .opacity(look == .idle || look == .done ? 0.55 : 1)
-        // Pressed: sinks a little (no movement under Reduce Motion; the darker press reads instead).
-        .scaleEffect(pressed && isLive && !reduceMotion ? 0.94 : 1)
-        .brightness(pressed && isLive ? -0.06 : 0)
-        .animation(AppTheme.Motion.resolved(AppTheme.Motion.press, reduceMotion: reduceMotion), value: pressed)
-        .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: look)
     }
 }
 
