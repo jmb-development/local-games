@@ -387,7 +387,11 @@ final class BaseballRunningTests: XCTestCase {
         let go = phone.runButton(go: true, at: 50)
         XCTAssertTrue(go.enabled)
         XCTAssertTrue(go.urgent, "a tag-up is on: the button pulses")
-        XCTAssertEqual(go.word, "Run")
+        XCTAssertEqual(go.word, "Go!")
+        XCTAssertFalse(go.waiting)
+        XCTAssertEqual(phone.runnerHeadline(at: 50), "Caught! Tap Go!")
+        // The base ahead glows on the field, where to go.
+        XCTAssertEqual(phone.drawnRunners(at: 50).first { $0.start == 3 }?.lit, 4)
         try sim.send(call(sim, runners: 1 << 3, go: true), as: by)
         XCTAssertEqual(try runner(sim, 3).goal, 4)
         try tick(&sim, to: chance.time + 0.6)

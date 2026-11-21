@@ -1049,7 +1049,8 @@ public final class BaseballClient {
     /// green (`SpoonBallThrowMeter.reachesGreen`), judged slow but never wide.
     public func throwTo(base: Int, at now: Double, touchBegan: Double? = nil,
                         release: Double? = nil, late: Bool = false) -> Baseball.Action? {
-        guard canThrow(at: now, touchBegan: touchBegan), let view, let choice = view.throwChoice, choice.targets.contains(base) else { return nil }
+        guard canThrow(at: now, touchBegan: touchBegan), let view, let choice = view.throwChoice,
+              takesThrow(base, choice: choice) else { return nil }
         let attempt = Baseball.ThrowAttempt(pitch: view.pitchNumber, base: base, time: playTime(at: now),
                                             release: release, late: release != nil && late ? true : nil)
         myThrow = attempt

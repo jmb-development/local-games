@@ -510,6 +510,9 @@ struct SpoonBallHUD: View {
         let batting = SpoonBallFraming.showsBattingHUD(view, me: me)
         // The home run banner only comes in the field shot, never with the strip.
         let strip = SpoonBallTopSlot.occupant(toast: toastShowing, homeRun: false, turnStrip: batting) == .turnStrip
+        // My side fields a ball in play: the column steps aside for my thumbs and its call goes up top
+        // (`SpoonBallPlayLine`).
+        let playLine = !batting && SpoonBallPlayLine.isUp(view, me: me)
         ZStack {
             // Top-right: the scoreboard (the top-left is the app's Leave and menu circles). Between them, the top
             // slot (`SpoonBallLayout.topSlot`): the turn strip in the batting shot, beside the scoreboard, or the
@@ -531,6 +534,22 @@ struct SpoonBallHUD: View {
                                 .frame(width: Self.turnStripSize.width, height: Self.turnStripSize.height)
                                 .transition(.opacity)
                         }
+                        if playLine {
+                            // The play line: what to do (or why there is nothing to press), then the call. It steps
+                            // aside for a toast and for the home run banner (`SpoonBallTopSlot`).
+                            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                                let homeRun = client.moment(at: clock.now())?.card.kind == .homeRun
+                                let shown = SpoonBallTopSlot.occupant(toast: toastShowing, homeRun: homeRun,
+                                                                      turnStrip: true) == .turnStrip
+                                CallSlot(view: view, client: client, clock: clock, me: me, players: players,
+                                         alignment: .center, row: true)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: Self.scoreboardSize.height)
+                                    .opacity(shown ? 1 : 0)
+                                    .animation(AppTheme.Motion.state, value: shown)
+                            }
+                            .transition(.opacity)
+                        }
                     }
                     .padding(.leading, SpoonBallLayout.chromeSize.width + SpoonBallTopSlot.gap)
                     Scoreboard(view: view)
@@ -542,6 +561,7 @@ struct SpoonBallHUD: View {
             .padding(.trailing, AppTheme.Spacing.s)
             .allowsHitTesting(false)
             .animation(AppTheme.Motion.state, value: strip)
+            .animation(AppTheme.Motion.state, value: playLine)
 
             if batting {
                 // Batting shot: the call slot, on the right above the Swing disc.
@@ -562,7 +582,9 @@ struct SpoonBallHUD: View {
                 .transition(.opacity)
             } else {
                 // Field and pitching shots, bottom-left: who is up, the call slot and how the pitch came out.
-                // While I aim a pitch, the pitch chips take this corner and the column steps aside.
+                // While I aim a pitch, the pitch chips take this corner and the column steps aside; so it does while
+                // I run my runners (the runner picker is here) and while my side fields a ball in play (the
+                // fielding stick is here: its call is the play line up top instead).
                 VStack {
                     Spacer()
                     HStack {
@@ -584,8 +606,9 @@ struct SpoonBallHUD: View {
                 }
                 .padding(.horizontal, AppTheme.Spacing.s)
                 .padding(.bottom, 10)
-                .opacity((client.isPitching && view.phase == .aim) || client.runsRunners ? 0 : 1)
-                .animation(AppTheme.Motion.state, value: (client.isPitching && view.phase == .aim) || client.runsRunners)
+                .opacity((client.isPitching && view.phase == .aim) || client.runsRunners || playLine ? 0 : 1)
+                .animation(AppTheme.Motion.state,
+                           value: (client.isPitching && view.phase == .aim) || client.runsRunners || playLine)
                 .allowsHitTesting(false)
                 .transition(.opacity)
             }
@@ -810,12 +833,15 @@ private struct CallSlot: View {
     let client: BaseballClient
     let clock: SystemClock
     let me: PlayerID
-    /// For naming the teammate running the fielder ("Go, Sam!").
+    /// For naming the teammate running the fielder or making the throw ("Sam's ball", "Sam's throw").
     let players: [PlayerInfo]
     /// Which corner of the slot the card sits in and pops from (leading in the column, trailing on the right).
     let alignment: Alignment
     /// The batting shot's smaller slot (180 x 60): a size down, and a long note may take two lines.
     var compact = false
+    /// The play line (`SpoonBallPlayLine`): one row in the top slot, as tall as the scoreboard, while my side
+    /// fields a ball in play. What to do (or why there is nothing to press) comes first there, then the call.
+    var row = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What the slot holds: a short note (a capsule) or a call (a card with a line under it).
@@ -834,8 +860,9 @@ private struct CallSlot: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 30, paused: view.phase != .play)) { _ in
-            let item = current
-            let anchor: UnitPoint = alignment == .bottomTrailing ? .bottomTrailing : .bottomLeading
+            let item = row ? currentInRow : current
+            let anchor: UnitPoint = alignment == .center ? .center
+                : alignment == .bottomTrailing ? .bottomTrailing : .bottomLeading
             ZStack(alignment: alignment) {
                 if let item {
                     // One card at a time: the old card goes at once (no fade out) while the new one sets down,
@@ -855,7 +882,37 @@ private struct CallSlot: View {
 
     @ViewBuilder
     private func card(_ item: Item) -> some View {
-        if item.isCall {
+        if row {
+            // One row: the symbol (or the call's dot), the words big, and the second line after a dot.
+            HStack(spacing: AppTheme.Spacing.xs) {
+                if item.isCall, let fill = item.fill {
+                    Circle()
+                        .fill(fill.color)
+                        .overlay { Circle().strokeBorder(AppTheme.Ink.primary.opacity(0.25), lineWidth: 0.5) }
+                        .frame(width: 12, height: 12)
+                } else if let symbol = item.symbol {
+                    Image(systemName: symbol)
+                }
+                Text(item.title)
+                    .font(.title3.weight(.heavy))
+                if let sub = item.sub {
+                    Text("· \(sub)")
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(rowInk(item, secondary: true))
+                }
+            }
+            .font(.title3.weight(.heavy))
+            .fontDesign(.rounded)
+            .foregroundStyle(rowInk(item, secondary: false))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .padding(.horizontal, AppTheme.Spacing.m)
+            .frame(maxHeight: .infinity)
+            .hudSolid(in: Capsule(), tint: item.isCall ? nil : item.fill?.color)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(item.spoken ?? [item.title, item.sub].compactMap { $0 }.joined(separator: ". ")))
+        } else if item.isCall {
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
                     .font(compact ? (item.big ? .title3.weight(.heavy) : .headline.weight(.heavy))
@@ -935,6 +992,26 @@ private struct CallSlot: View {
         }
     }
 
+    /// The play line's ink: on a note's own fill, the label colour for it; on the cream, ink (quiet for a call's
+    /// second part).
+    private func rowInk(_ item: Item, secondary: Bool) -> Color {
+        if !item.isCall, let fill = item.fill { return DesignTokens.label(on: fill).color }
+        return secondary ? AppTheme.Ink.secondary : AppTheme.Ink.primary
+    }
+
+    /// The play line's card: what to do now (or why there is nothing to press) comes before the call, except a
+    /// call that says something (an Out or a Safe, or how the play ended); a live play's bare "In play" waits
+    /// behind the note.
+    private var currentInRow: Item? {
+        guard view.phase == .play else { return nil }
+        var called: Item?
+        if revealClock >= revealTime, !client.moments.takesOverCall(for: view) { called = call }
+        let live = view.run.map { $0.done == nil } ?? false
+        let saysSomething = !live || view.hit.flatMap { Baseball.throwCallText(client.throwCall(for: $0, run: view.run)) } != nil
+        if let called, saysSomething { return called }
+        return moment ?? called
+    }
+
     /// The call once it is revealed, otherwise the moment note; nothing between half-innings or at the end. A home
     /// run's banner is its call (`SpoonBallMoments.takesOverCall`), so the slot is empty once it lands.
     private var current: Item? {
@@ -960,6 +1037,10 @@ private struct CallSlot: View {
                             symbol: "hand.tap.fill",
                             fill: DesignTokens.Accent.butter.light, isCall: false, big: true)
             }
+        }
+        // Nothing to press after my try: how it went for a moment, then why (the ball is loose, it's on its way).
+        if row, let wait = fieldingWaitItem, !(client.myCatchAt.map { clock.now() - $0 < Self.catchNoteSeconds } ?? false) {
+            return wait
         }
         // My catch, at once. In time but the fielder wasn't there: where to run next time.
         if view.phase == .play, let made = client.myCatchMade {
@@ -989,7 +1070,9 @@ private struct CallSlot: View {
             return Item(title: "Missed it", symbol: "xmark.circle.fill", fill: nil, isCall: false, big: true)
         }
         // A swing: mine at once, anyone's once the call is in. Contact adds how it came off the spoon and how fast.
-        if let report = swingReport {
+        // Not on the play line: once the ball is in play my side's fielders have the play to watch, not the swing
+        // ("Good, aim higher / Weak, 56 mph" sat over John's stick).
+        if !row, let report = swingReport {
             let readout = contactReadout
             func contact(_ title: String, _ symbol: String, _ fill: HexColor?) -> Item {
                 Item(title: title, sub: readout?.detail, symbol: symbol, fill: fill, isCall: false, big: true,
@@ -1013,11 +1096,8 @@ private struct CallSlot: View {
                         big: false)
         }
         if view.phase == .play, let chance = view.chance, view.isFielding(me) {
-            // A teammate runs this one: my phone watches and cheers.
-            if let chaser = client.chaser {
-                let name = players.first(where: { $0.id == chaser })?.name ?? "team"
-                return Item(title: "Go, \(name)!", symbol: "figure.run", fill: nil, isCall: false, big: true)
-            }
+            // A teammate runs this one: my phone has nothing to press, and says whose ball it is.
+            if let wait = fieldingWaitItem { return wait }
             // Mine to run: the stick, then Catch (or Dive) as the ball arrives.
             if client.steersChance {
                 let now = clock.now()
@@ -1052,12 +1132,25 @@ private struct CallSlot: View {
             return Item(title: "Catch! Tap when the rings meet", symbol: "hand.raised.fill", fill: nil, isCall: false,
                         big: false)
         }
+        // My side fields and there is nothing for me to press: say why.
+        if let wait = fieldingWaitItem { return wait }
         // Two on my side and I catch this half: my job while there is nothing else to say ("You catch"). The
         // pitcher's phone has the pitching controls to say theirs (a label here would come and go every pitch).
         if view.phase == .aim || view.phase == .pitch, let role = view.defenseRole(of: me), role == .field {
             return Item(title: role.label, symbol: role.symbol, fill: nil, isCall: false, big: false)
         }
         return nil
+    }
+
+    /// How long my catch's note ("Got it", "Missed it") holds the play line before the line says what happens next.
+    private static let catchNoteSeconds = 1.2
+
+    /// Why my side's phone has nothing to press on this ball in play (`SpoonBallFieldingWait`): "Sam's ball",
+    /// "Getting the ball", "Wait for the throw". Nil when the controls are up.
+    private var fieldingWaitItem: Item? {
+        guard let wait = client.fieldingWait(at: clock.now()) else { return nil }
+        let words = wait.words { id in players.first(where: { $0.id == id })?.name ?? "Your teammate" }
+        return Item(title: words, symbol: wait.symbol, fill: nil, isCall: false, big: true)
     }
 
     private var swingReport: Baseball.SwingReport? {
@@ -1112,7 +1205,9 @@ private struct CallSlot: View {
             guard let hit = view.hit else { return nil }
             // Base running: a live play is called as it goes (the last Out or Safe), and put on the board at the end.
             if let run = view.run, run.done == nil {
-                return item("In play", Baseball.throwCallText(client.throwCall(for: hit, run: run)) ?? "Run!", batting)
+                // "Run!" is the batting side's word; a fielder gets the bare call.
+                let call = Baseball.throwCallText(client.throwCall(for: hit, run: run))
+                return item("In play", call ?? (view.isFielding(me) ? nil : "Run!"), batting)
             }
             var title = hit.kind.title
             var sub: String?

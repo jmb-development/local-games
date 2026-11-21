@@ -467,8 +467,8 @@ public enum SpoonBallDrawPitch {
 /// pitching shot's keep-clear rectangles (`BaseballFramingTests`: the chips' bottom-left and the pad's
 /// bottom-right). Both modes share the left thumb and the hint; under the right thumb the hold mode's Throw disc
 /// and the draw mode's picture plate sit in the same spot, so the right thumb rests in one place whichever mode a
-/// phone uses. The hold mode's timing meter is not under the thumb: it is the meter card top-right under the
-/// scoreboard (`timingMeter`, the batting shot's power meter spot), up while the Throw half is held.
+/// phone uses. The hold mode's timing meter is not under the thumb: it is a big card top-right under the
+/// scoreboard (`timingMeter`), up while the Throw half is held.
 ///
 ///                        667 x 375 (no insets)          852 x 393 (59 / 59 / 21)
 ///     aim stick at rest  x 12 to 116, y 261 to 365      x 71 to 175, y 258 to 362   (the batting stick's spot)
@@ -477,7 +477,7 @@ public enum SpoonBallDrawPitch {
 ///     right-thumb frame  x 501 to 655, y 238 to 360     x 627 to 781, y 235 to 357  (`meter`; the arc was here)
 ///     Throw disc         x 528 to 628, y 265 to 365     x 654 to 754, y 262 to 362
 ///     picture plate      x 518 to 639, y 244 to 365     x 644 to 765, y 241 to 362
-///     timing meter       x 559 to 655, y 52 to 112      x 685 to 781, y 52 to 112   (while the Throw half is held)
+///     timing meter       x 479 to 655, y 52 to 180      x 605 to 781, y 52 to 180   (while the Throw half is held)
 ///
 /// Under a thumb, the aim stick is drawn where the thumb lands on the left half, and the draw mode's guide where
 /// it lands on the right half: each is a touch anywhere on its half, as the batting stick and Swing are.
@@ -585,11 +585,19 @@ public struct SpoonBallPitchingLayout: Sendable, Equatable {
         return CGRect(x: meterCentre.x - side / 2, y: floor - side, width: side, height: side)
     }
 
-    /// Hold mode's timing meter (the kit's `HoldMeter` bar in a `MeterCard`): top-right under the scoreboard,
-    /// exactly where the batting shot's power meter is (`SpoonBallLayout.meterCard`), so a meter is always in
-    /// one place; up only while the Throw half is held.
+    /// Hold mode's timing meter (the kit's `HoldMeter` as a fat bar, with a gold arrow at the window and a tall
+    /// needle, in a big `MeterCard`): top-right, right under the scoreboard and as wide as it, where the batting
+    /// shot's power meter is (`SpoonBallLayout.meterCard`), but much taller: from the scoreboard down to just above
+    /// the hint. Up only while the Throw half is held. It was the swing's small card (96 x 60), and John found the
+    /// timing "a little hard to gauge since it's so small". In the pitcher's own view (`SpoonBallFraming.moundSide`)
+    /// everything the pitcher watches is left of it: on the SE the batter's right edge is at x 456 (toy scale; 452
+    /// today), the zone's at 384, against the card's 479; on the 852 phone 555 against 605
+    /// (`BaseballFramingTests.testThePitchersViewKeepsItsRequirements` checks it with the card in).
+    public static let timingMeterSize = CGSize(width: SpoonBallLayout.scoreboardSize.width, height: 128)
     public var timingMeter: CGRect {
-        SpoonBallLayout(size: size, leading: leading, trailing: trailing, bottom: bottom).meterCard
+        let batting = SpoonBallLayout(size: size, leading: leading, trailing: trailing, bottom: bottom)
+        return CGRect(x: batting.scoreboard.maxX - Self.timingMeterSize.width, y: SpoonBallLayout.meterCardTop,
+                      width: Self.timingMeterSize.width, height: Self.timingMeterSize.height)
     }
 
     /// Every piece, named, in either mode.

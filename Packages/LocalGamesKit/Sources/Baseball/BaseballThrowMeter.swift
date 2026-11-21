@@ -137,7 +137,7 @@ public struct SpoonBallThrowMeter: Sendable, Equatable {
         guard start == nil, client.showsThrowPad else { return false }
         client.notePadTouch(at: now)
         guard client.canThrow(at: now),
-              let choice = client.view?.throwChoice, choice.targets.contains(base) else { return false }
+              let choice = client.view?.throwChoice, client.takesThrow(base, choice: choice) else { return false }
         self.base = base
         start = now
         // The last moment this phone lets go for the thumb (`releaseIfDue`).

@@ -2038,11 +2038,13 @@ class BaseballFramingTests: XCTestCase {
                                  (layout.plate, "plate")] {
                 XCTAssertTrue(pad.contains(rect), "\(name) \(rect) in the pad's corner \(pad) on \(at)")
             }
-            // The timing meter: top-right, right under the scoreboard (the batting shot's power meter spot), well
+            // The timing meter: top-right, right under the scoreboard and as wide as it, big (it was 96 x 60), well
             // clear of every thumb piece.
             let batting = SpoonBallLayout(size: layout.size, leading: layout.leading, trailing: layout.trailing,
                                           bottom: layout.bottom)
-            XCTAssertEqual(layout.timingMeter, batting.meterCard)
+            XCTAssertEqual(layout.timingMeter.minY, SpoonBallLayout.meterCardTop)
+            XCTAssertEqual(layout.timingMeter.width, batting.scoreboard.width, "as wide as the scoreboard")
+            XCTAssertGreaterThanOrEqual(layout.timingMeter.height, 120, "big")
             XCTAssertGreaterThan(layout.timingMeter.minY, batting.scoreboard.maxY, "under the scoreboard on \(at)")
             XCTAssertEqual(layout.timingMeter.maxX, batting.scoreboard.maxX, "its right edge on the scoreboard's")
             for (rect, name) in layout.pieces where name != "timing meter" {

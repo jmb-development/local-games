@@ -50,12 +50,14 @@ public enum SpoonBallKitGeometry {
 ///
 /// **Fielding** (the field shot, the follow camera on the ball):
 ///
-/// - **The right thumb's pair**: Catch, a kit `ActionButton` 108 across, in the bottom-right corner, `margin` in
-///   so the timing ring round it (`SpoonBallKitGeometry.ringReach` out) stays on screen; Dive, 76 across, beside
-///   it on the left, a little higher (along the thumb's arc) and far enough off that the ring never touches it.
+/// - **The right thumb's one button**: Catch, a kit `ActionButton` 108 across, in the bottom-right corner,
+///   `margin` in so the timing ring round it (`SpoonBallKitGeometry.ringReach` out) stays on screen. It turns to
+///   Dive in its own place when the run comes up just short (`BaseballClient.diveIsTheTry`); there is no second
+///   button (the Dive disc that stood to its left is gone: a dive was always one press, and two buttons read as
+///   two steps).
 /// - **The stick at rest** (`stickRest`, drawn only: the stick appears wherever the thumb lands on the left half):
-///   a small faint stick face just right of the bottom-left column, low enough to be under everything the follow
-///   camera follows (`followFloor`), with the "Drag to run" words beside it for my first chances in a game
+///   a faint stick face in the bottom-left corner where the batting stick rests (the column steps aside while my
+///   side fields, `SpoonBallPlayLine`), with the "Drag to run" words over it for my first chances in a game
 ///   (`stickWords`, `SpoonBallStickCue`).
 ///
 /// **Running** (my side's runners: a steal, during the pitch, and a ball in play):
@@ -73,8 +75,8 @@ public enum SpoonBallKitGeometry {
 ///                        667 x 375 (no insets)          852 x 393 (59 / 59 / 21)
 ///     Catch              x 541 to 649, y 249 to 357     x 667 to 775, y 246 to 354
 ///     its timing ring    x 527 to 663, y 235 to 371     x 653 to 789, y 232 to 368
-///     Dive               x 447 to 523, y 257 to 333     x 573 to 649, y 254 to 330
-///     stick at rest      x 222 to 281, y 306 to 365     x 281 to 323, y 320 to 362
+///     stick at rest      x 12 to 116, y 261 to 365      x 71 to 175, y 258 to 362
+///     "Drag to run"      x 12 to 162, y 217 to 257      x 71 to 221, y 214 to 254
 ///     Go                 x 551 to 659, y 259 to 367     x 677 to 785, y 256 to 364
 ///     Back               x 471 to 543, y 283 to 355     x 597 to 669, y 280 to 352
 ///     runner hint, play  x 471 to 659, y 201 to 253     x 597 to 785, y 198 to 250
@@ -104,18 +106,13 @@ public struct SpoonBallActionLayout: Sendable, Equatable {
         public init(_ phase: Baseball.Phase) { self = phase == .pitch ? .steal : .play }
     }
 
-    /// The kit's action buttons (`SpoonBallKit.Metrics.primaryButton`, `.secondaryButton`).
+    /// The kit's main action button (`SpoonBallKit.Metrics.primaryButton`).
     public static let primarySide: CGFloat = 108
-    public static let secondarySide: CGFloat = 76
     /// From the safe area's right edge and bottom to Catch's disc: its timing ring and 4 pt more.
     public static var margin: CGFloat { SpoonBallKitGeometry.ringReach + 4 }
-    /// The clear gap between Catch and Dive: past the ring, with room to spare.
-    public static var pairGap: CGFloat { SpoonBallKitGeometry.ringReach + 4 }
-    /// How far Dive's bottom stands above Catch's.
-    public static let secondaryLift: CGFloat = 24
 
-    /// Go has no ring: it sits as far in as the Swing disc. Back, a little smaller than Dive so the pair fits the
-    /// kept-clear corner, its gap from Go and how far its bottom stands above Go's.
+    /// Go has no ring: it sits as far in as the Swing disc. Back, a little smaller than the kit's secondary
+    /// button so the pair fits the kept-clear corner, its gap from Go and how far its bottom stands above Go's.
     public static var runMargin: CGFloat { SpoonBallLayout.discMargin }
     public static let backSide: CGFloat = 72
     public static let runGap: CGFloat = 8
@@ -134,13 +131,9 @@ public struct SpoonBallActionLayout: Sendable, Equatable {
     public static let hintGap: CGFloat = 6
     public static var stealHintWidth: CGFloat { pickerSide + 12 }
 
-    /// The fielding stick at rest: at most this big, never smaller than the least (it is drawn only, so it need
-    /// not be a touch target), this far right of the column; the words beside it.
-    public static let stickRestLargest: CGFloat = 64
-    public static let stickRestLeast: CGFloat = 40
-    public static let stickRestGap: CGFloat = 10
+    /// The "Drag to run" words over the fielding stick at rest, and their gap from it (the batting "Aim" hint's).
     public static let stickWordsSize = CGSize(width: 150, height: 40)
-    public static let stickWordsGap: CGFloat = 8
+    public static var stickWordsGap: CGFloat { SpoonBallLayout.padLabelGap }
 
     private var right: CGFloat { size.width - trailing }
     private var floor: CGFloat { size.height - bottom }
@@ -161,29 +154,21 @@ public struct SpoonBallActionLayout: Sendable, Equatable {
         primary.insetBy(dx: -SpoonBallKitGeometry.ringReach, dy: -SpoonBallKitGeometry.ringReach)
     }
 
-    /// Dive's disc.
-    public var secondary: CGRect {
-        CGRect(x: primary.minX - Self.pairGap - Self.secondarySide,
-               y: primary.maxY - Self.secondaryLift - Self.secondarySide,
-               width: Self.secondarySide, height: Self.secondarySide)
-    }
-
     /// The follow camera keeps everything it follows (the ball, the glove ring, the runner) above this line: the
     /// bottom of its box (`SpoonBallFraming.followBottom`, a share of the half-height below the middle).
     public var followFloor: CGFloat { size.height * (1 + CGFloat(SpoonBallFraming.followBottom)) / 2 }
 
-    /// The stick at rest: just right of the bottom-left column, its bottom on the column's, as big as fits under
-    /// `followFloor` (2 pt clear), between the least and the largest.
-    public var stickRest: CGRect {
-        let column = batting.column
-        let side = min(Self.stickRestLargest, max(Self.stickRestLeast, column.maxY - followFloor - 2))
-        return CGRect(x: column.maxX + Self.stickRestGap, y: column.maxY - side, width: side, height: side)
-    }
+    /// The stick at rest: where the left thumb lands, in the bottom-left corner, exactly where the batting and
+    /// pitching sticks rest (`SpoonBallLayout.aimPad`), full size. That corner is the bottom-left column's, which
+    /// steps aside while my side fields a ball in play (`SpoonBallPlayLine`), and the cameras keep it clear of the
+    /// play. (It used to be a small faint face squeezed in right of the column, under the follow box, because the
+    /// column's cards sat where the thumb went: John's playtest.)
+    public var stickRest: CGRect { batting.aimPad }
 
-    /// "Drag to run" beside the stick at rest, centred on it (the pill itself may be narrower).
+    /// "Drag to run" over the stick at rest, where the batting "Aim" hint sits (the pill itself may be narrower).
     public var stickWords: CGRect {
         let rest = stickRest
-        return CGRect(x: rest.maxX + Self.stickWordsGap, y: rest.midY - Self.stickWordsSize.height / 2,
+        return CGRect(x: rest.minX, y: rest.minY - Self.stickWordsGap - Self.stickWordsSize.height,
                       width: Self.stickWordsSize.width, height: Self.stickWordsSize.height)
     }
 
@@ -222,11 +207,10 @@ public struct SpoonBallActionLayout: Sendable, Equatable {
 
     // MARK: Each set's pieces, and the HUD round them
 
-    /// The pieces each set shows: fielding (Catch with its ring, Dive, the stick at rest and its words) and
-    /// running (Go, Back in the field shot, the hint and the picker).
+    /// The pieces each set shows: fielding (Catch, or Dive in its place, with its ring; the stick at rest and its
+    /// words) and running (Go, Back in the field shot, the hint and the picker).
     public var fieldingPieces: [(rect: CGRect, name: String)] {
-        [(primaryRing, "Catch and its ring"), (secondary, "Dive"), (stickRest, "stick at rest"),
-         (stickWords, "Drag to run")]
+        [(primaryRing, "Catch and its ring"), (stickRest, "stick at rest"), (stickWords, "Drag to run")]
     }
     public func runningPieces(_ moment: RunnerMoment) -> [(rect: CGRect, name: String)] {
         var pieces: [(rect: CGRect, name: String)] = [(go, "Go")]
@@ -290,7 +274,11 @@ public enum SpoonBallControlSet: Sendable, Hashable {
         if client.isPitching && view.phase == .aim { return .pitching }
         if view.phase == .play, view.throwChoice != nil { return .throwPick(pad: client.showsThrowPad) }
         if client.steersChance { return .stickFielding }
-        if client.isFielding && view.phase == .play && view.chance != nil { return .tapFielding }
+        // A ball coming to my side's glove that is mine to take (nobody runs it, or I do). A teammate's ball is
+        // theirs: nothing to press here, and the play line says whose it is (`SpoonBallFieldingWait`).
+        if client.isFielding && view.phase == .play, let chance = view.chance, chance.by == nil || chance.by == client.me {
+            return .tapFielding
+        }
         return .idle
     }
 }

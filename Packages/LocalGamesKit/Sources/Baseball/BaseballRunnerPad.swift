@@ -20,10 +20,13 @@ import RealtimeKit
 ///   in play, **Back** (secondary, an arrow back) beside it. Run sends the picked runner (or everyone) one more base
 ///   each tap; Back sends them back to the last base they touched. Both work any time the ball is live, so a runner
 ///   can be turned round and sent again. VoiceOver hears the whole of it ("Runner on 2nd: run to 3rd"), and
-///   "dimmed" when it can't be used. Run pulses when a tag-up is on. During a steal the right button is Steal, and
-///   Back is not shown: it never does anything then.
+///   "dimmed" when it can't be used. While a fly is up and the runners wait on their bags for it, Run is quiet (on
+///   the plate, an hourglass); the moment it is caught and a tag-up is on, Run turns butter, says "Go!", pulses and
+///   gives a firm tap, and the base ahead glows on the field (`BaseballClient.drawnRunners`). During a steal the
+///   right button is Steal, and Back is not shown: it never does anything then.
 /// - **The hint** (the kit's hint pill, up to two lines) says what is happening ("Wait at 2nd for the catch",
-///   "Caught! Tap Run to tag up", "Out at 2nd!" as it is made): over Run and Back with the ball in play; over the
+///   "Caught! Tap Go!", "Left too soon! Back to 2nd", "Out at 2nd!" as it is made): over Run and Back with the
+///   ball in play; over the
 ///   picker during a steal, so the zone, the pitch and the call slot stay clear.
 ///
 /// The touches are what they were: a tap on a base picks it (again: back to All), a tap on Run or Back sends the
@@ -141,12 +144,19 @@ struct RunnerPad: View {
                 .padding(.bottom, L.backLift)
                 .transition(.opacity)
             }
-            SpoonBallKit.ActionButton(go.word, systemImage: "arrow.right",
-                                      tint: tint.color, size: L.primarySide, spoken: go.title) {
+            // Waiting for a fly: quiet, on the plate, an hourglass. The catch: "Go!", painted butter, pulsing, with
+            // a firm tap, the moment a tag-up is allowed.
+            SpoonBallKit.ActionButton(go.word,
+                                      systemImage: go.urgent ? "figure.run" : go.waiting ? "hourglass" : "arrow.right",
+                                      emphasis: go.waiting ? .secondary : .primary,
+                                      tint: go.urgent ? SpoonBallKit.Palette.best : tint.color, size: L.primarySide,
+                                      spoken: go.title) {
                 send(go: true)
             }
             .disabled(!go.enabled)
             .scaleEffect(pulse)
+            .sensoryFeedback(trigger: go.urgent) { _, on in on ? SensoryFeedback.impact(weight: .heavy) : nil }
+            .animation(AppTheme.Motion.state, value: go.urgent)
         }
     }
 

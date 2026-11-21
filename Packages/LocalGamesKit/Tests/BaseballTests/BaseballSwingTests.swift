@@ -153,16 +153,17 @@ class BaseballSwingTests: XCTestCase {
         XCTAssertEqual(W.caption(0), "Easy")
         XCTAssertEqual(W.caption(W.share(B.mediumSwingPower)), "Big")
         XCTAssertEqual(W.caption(1), "Full!")
-        // The card sits under the scoreboard and above the Steal button, clear of every other batting piece, on
-        // the SE, the notched and Dynamic Island phones and a 12.9-inch iPad.
+        // The bar lies over the turn strip, exactly in its place (which the batting shot keeps clear of the whole
+        // field), clear of every other batting piece, on the SE, the notched and Dynamic Island phones and a
+        // 12.9-inch iPad; far longer than the old 96 pt card.
         for layout in [SpoonBallLayout(size: CGSize(width: 667, height: 375)),
                        SpoonBallLayout(size: CGSize(width: 852, height: 393), leading: 59, trailing: 59, bottom: 21),
                        SpoonBallLayout(size: CGSize(width: 844, height: 390), leading: 47, trailing: 47, bottom: 21),
                        SpoonBallLayout(size: CGSize(width: 1366, height: 1024), leading: 0, trailing: 0, bottom: 20)] {
             let card = layout.meterCard
-            XCTAssertGreaterThan(card.minY, layout.scoreboard.maxY, "under the scoreboard on \(layout.size)")
-            XCTAssertLessThan(card.maxY, layout.stealButton.minY, "above the Steal button on \(layout.size)")
-            for (rect, name) in layout.battingHUD where name != "power meter" {
+            XCTAssertEqual(card, layout.turnStrip, "in the turn strip's place on \(layout.size)")
+            XCTAssertGreaterThanOrEqual(card.width, 3 * 96)
+            for (rect, name) in layout.battingHUD where name != "turn strip" {
                 XCTAssertFalse(card.intersects(rect), "the power meter clear of the \(name) on \(layout.size)")
             }
         }

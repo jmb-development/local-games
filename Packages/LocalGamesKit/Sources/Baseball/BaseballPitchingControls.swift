@@ -366,10 +366,11 @@ struct PitchingControls: View {
         }
     }
 
-    /// Hold mode's timing meter, top-right under the scoreboard (`SpoonBallPitchingLayout.timingMeter`, where the
-    /// batting shot's power meter is), where no thumb covers it: the kit's meter card with the hold meter as a
-    /// bar filling as the thumb holds (the same needle and bands: blue for Good, gold with a chalk edge for
-    /// Perfect, plum past the top) and the zone in one word. Up only while the Throw half is held.
+    /// Hold mode's timing meter, top-right under the scoreboard (`SpoonBallPitchingLayout.timingMeter`, 176 x 128),
+    /// where no thumb covers it and nothing the pitcher watches is: the kit's big meter card, the zone in one big
+    /// word over a fat bar (30 pt) with the same needle and bands (blue for Good, gold with a chalk edge for
+    /// Perfect, plum past the top), a gold arrow pointing at the gold, and a tall needle that never hides it. Up
+    /// only while the Throw half is held.
     private var timingCard: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: client.windStart == nil)) { _ in
             let holding = client.windStart != nil
@@ -383,8 +384,10 @@ struct PitchingControls: View {
                 case .over: return "Wild!"
                 }
             }()
-            SpoonBallKit.MeterCard(caption: caption, systemImage: client.pitchKind.symbol) {
-                SpoonBallKit.HoldMeter(value: needle, zones: zones, style: .bar, isHolding: holding)
+            SpoonBallKit.MeterCard(caption: caption, systemImage: client.pitchKind.symbol,
+                                   size: SpoonBallPitchingLayout.timingMeterSize) {
+                SpoonBallKit.HoldMeter(value: needle, zones: zones, style: .bar, isHolding: holding,
+                                       trackWidth: 30, pointer: true)
             }
             .opacity(holding && mode == .hold ? 1 : 0)
             .animation(AppTheme.Motion.state, value: holding)

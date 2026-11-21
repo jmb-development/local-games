@@ -82,18 +82,23 @@ public struct RunnerPick: Sendable, Hashable, Identifiable {
 
 /// The Run or the Back button: whether it does anything now, what it does in full (`title`: "Run to 3rd",
 /// "Runner on 2nd: run to 3rd", "All back"; what VoiceOver says), the short word on the round button (`word`:
-/// "Run", "Back", "Steal"), and whether it is wanted right now (a tag-up: it pulses).
+/// "Run", "Back", "Steal", "Go!"), whether it is wanted right now (`urgent`: a tag-up, the moment the fly is
+/// caught: "Go!", painted butter and pulsing), and whether the runners are waiting for a fly to come down
+/// (`waiting`: Run is drawn quiet, on the plate, with an hourglass, until the catch lights it; a tap still sends
+/// them, early, and they will have to come back).
 public struct RunnerButton: Sendable, Hashable {
     public var enabled: Bool
     public var title: String
     public var urgent: Bool
     public var word: String
+    public var waiting: Bool
 
-    init(enabled: Bool, title: String, urgent: Bool, word: String? = nil) {
+    init(enabled: Bool, title: String, urgent: Bool, word: String? = nil, waiting: Bool = false) {
         self.enabled = enabled
         self.title = title
         self.urgent = urgent
         self.word = word ?? title
+        self.waiting = waiting
     }
 }
 
@@ -273,7 +278,20 @@ extension BaseballClient {
             title = go ? "All run" : "All back"
         }
         if tagging { title = "Caught! " + title }
-        return RunnerButton(enabled: true, title: title, urgent: tagging, word: go ? "Run" : "Back")
+        // The fly is still up and the runners Run would send are holding on their bags for it: Run waits, quiet.
+        let waiting = go && run.flyUp && moved.keys.contains { start in
+            spots.first { $0.start == start }?.holding ?? false
+        }
+        if waiting { title = "Wait for the catch. " + title }
+        return RunnerButton(enabled: true, title: title, urgent: tagging, word: tagging ? "Go!" : go ? "Run" : "Back",
+                            waiting: waiting)
+    }
+
+    /// The tag-up is on for the runner who started at `start` (1...3): the fly is caught and they stand on their
+    /// own bag, free to go. The base ahead of them glows on the field (`drawnRunners`), and Run says "Go!".
+    func tagUpOpen(_ spot: Baseball.RunnerSpot, run: Baseball.RunPlay) -> Bool {
+        run.caught && (1...3).contains(spot.start) && !spot.out && !spot.scored && !spot.moving && !spot.retouch
+            && spot.touched == spot.start
     }
 
     /// How far fielder `index` is drawn from where the play has it at `now`, when the ball was hit with stealers
@@ -305,8 +323,9 @@ extension BaseballClient {
         return Baseball.stealSpot(steal, base: start, at: swing.time).s
     }
 
-    /// One line on what is happening to my runners ("Wait at 2nd for the catch", "Caught! Tap Run to tag up",
-    /// "Out at 2nd!" as it is made, "Running to 3rd").
+    /// One line on what is happening to my runners ("Wait at 2nd for the catch", "Caught! Tap Go!" the moment a
+    /// tag-up is on, "Left too soon! Back to 2nd" for a runner who was off the bag at the catch, "Out at 2nd!" as
+    /// it is made, "Running to 3rd").
     public func runnerHeadline(at now: Double) -> String? {
         guard runsRunners, let view else { return nil }
         if view.phase == .pitch {
@@ -332,9 +351,15 @@ extension BaseballClient {
             }
             return "Wait on your bases for the catch"
         }
-        if spots.contains(where: \.retouch) { return "Caught! Back to the bag" }
+        // Off the bag when the ball was caught: they left too soon, and must touch it again before going on (they
+        // can be thrown out going back).
+        let early = spots.filter(\.retouch)
+        if early.count == 1, let one = early.first, (1...3).contains(one.start) {
+            return "Left too soon! Back to \(Baseball.runBaseName(one.start))"
+        }
+        if !early.isEmpty { return "Left too soon! Back to the bag" }
         let go = runButton(go: true, at: now)
-        if go.urgent { return "Caught! Tap Run to tag up" }
+        if go.urgent { return "Caught! Tap Go!" }
         let moving = spots.filter(\.moving)
         if moving.count == 1, let one = moving.first {
             if Double(one.target) < one.s {
@@ -502,8 +527,11 @@ extension BaseballClient {
         if let live = runnerSpots(at: now) {
             // Live runners are on the play clock (the host's), the batter's leg included.
             let batterOff = self.playTime(at: now) >= Baseball.trotStart
+            let run = view.run
             for spot in live {
-                let lit = !spot.out && (spot.moving || spot.holding) ? spot.target : nil
+                var lit = !spot.out && (spot.moving || spot.holding) ? spot.target : nil
+                // A tag-up on: the base ahead glows the moment the fly is caught, where to go.
+                if lit == nil, let run, run.done == nil, tagUpOpen(spot, run: run) { lit = spot.start + 1 }
                 drawn.append(DrawnRunner(start: spot.start, s: spot.s,
                                          visible: !spot.out && (spot.start != 0 || batterOff),
                                          holding: spot.holding, lit: lit))

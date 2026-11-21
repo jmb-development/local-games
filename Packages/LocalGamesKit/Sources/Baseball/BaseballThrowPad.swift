@@ -184,12 +184,26 @@ public enum SpoonBallThrowPad {
 }
 
 extension BaseballClient {
-    /// The throw pad is up on this phone: a throw is being picked and it is mine (I made the catch). Everyone else
-    /// watches the throw on the field. On a live play (base running) it waits until someone is running, so there
-    /// is a base to throw to.
+    /// The throw pad is up on this phone: a throw is being picked and it is mine (I made the catch, or my fielder
+    /// picked up the loose ball). Everyone else watches the throw on the field. On a live play (base running) it is
+    /// up from the moment the ball is in my fielder's hand for as long as anyone is still on the bases (running or
+    /// standing on a bag), whether or not a throw would get them yet: every base takes a throw on a live play
+    /// (`takesThrow`), and a base where one would get someone is starred. It used to wait until a throw could get
+    /// someone (`ThrowChoice.targets`), so on a clean single it never came up at all and the host threw for the
+    /// player (John: "the throw stuff wasn't always showing up"). The host's own throw when the pick runs out stays
+    /// as the fallback. Down only once nobody is left on the bases (a fly caught with the bases empty).
     public var showsThrowPad: Bool {
-        guard isFielding, let view, view.phase == .play, let choice = view.throwChoice else { return false }
-        return choice.thrower == me && (view.run == nil || !choice.targets.isEmpty)
+        guard isFielding, let view, view.phase == .play, let choice = view.throwChoice, choice.thrower == me else {
+            return false
+        }
+        guard let run = view.run else { return true }
+        return !choice.targets.isEmpty || run.runners.contains(where: \.inPlay)
+    }
+
+    /// Whether a throw to `base` can be picked on the open choice: a base where it would get someone, or, on a
+    /// live play, any base (the host takes any base then: `Baseball.validateThrow`).
+    func takesThrow(_ base: Int, choice: Baseball.ThrowChoice) -> Bool {
+        choice.targets.contains(base) || (view?.run != nil && (1...4).contains(base))
     }
 
     /// The base the pad lights as the best throw: where the computer fielder would throw
@@ -197,8 +211,9 @@ extension BaseballClient {
     public var recommendedThrow: Int? {
         guard let view, view.phase == .play, let choice = view.throwChoice, let chance = view.chance else { return nil }
         if view.run != nil {
-            // A live play (base running): the throw the host makes if nobody picks, the computer's own.
-            return choice.auto
+            // A live play (base running): the throw the host makes if nobody picks, the computer's own; no star
+            // while a throw would get nobody.
+            return choice.targets.isEmpty ? nil : choice.auto
         }
         return Baseball.bestThrow(chance: chance, choice: choice, bases: view.bases, outs: view.outs)
     }
@@ -207,7 +222,7 @@ extension BaseballClient {
     public func throwPadLook(_ base: Int, at now: Double) -> SpoonBallThrowPad.Look {
         guard showsThrowPad, let choice = view?.throwChoice else { return .idle }
         if let mine = myThrow { return mine.base == base ? .picked : .done }
-        guard choice.targets.contains(base) else { return .idle }
+        guard takesThrow(base, choice: choice) else { return .idle }
         guard canThrow(at: now, checkMash: false) else { return playTime(at: now) > choice.lastPick ? .done : .waiting }
         return recommendedThrow == base ? .best : .live
     }

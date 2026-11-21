@@ -121,35 +121,41 @@ final class BaseballControlLayoutTests: XCTestCase {
 
     // MARK: Fielding
 
-    /// On every screen: Catch (with its timing ring), Dive, the stick at rest and its words sit wholly inside the
-    /// safe area, clear of the app's chrome, the scoreboard, the bottom-left column (which stays up while I field)
-    /// and each other, the buttons whole touch targets in reach of a thumb resting in the bottom-right corner, and
-    /// Dive clear of Catch's ring. On the phones, Catch sits in the corner the follow camera keeps clear for it,
-    /// and its ring in the pitching pad's corner.
+    /// On every screen: Catch (with its timing ring; Dive takes its place, never a second button), the stick at
+    /// rest and its words sit wholly inside the safe area, clear of the app's chrome, the scoreboard, the play line
+    /// up top and each other, Catch a whole touch target in reach of a thumb resting in the bottom-right corner. The
+    /// stick at rest and its words are where the batting stick and its "Aim" rest, in the bottom-left column's
+    /// place (the column steps aside while my side fields). On the phones, Catch sits in the corner the follow
+    /// camera keeps clear for it, and its ring in the pitching pad's corner.
     func testTheFieldingControlsFitEveryScreen() {
         for screen in Self.screens {
             let l = screen.actions, at = screen.name
             let pieces = l.fieldingPieces
+            XCTAssertFalse(pieces.contains { $0.name.contains("Dive") }, "one button: Dive is Catch's place")
             for (rect, name) in pieces {
                 XCTAssertTrue(screen.safe.contains(rect), "\(name) \(rect) in the safe area on \(at)")
-                for (hud, hudName) in l.hud(.play) {
+                for (hud, hudName) in l.hud(.play) + [(screen.batting.topSlot, "play line")] {
                     XCTAssertFalse(rect.intersects(hud), "\(name) over the \(hudName) on \(at)")
                 }
-                XCTAssertFalse(rect.intersects(screen.batting.column), "\(name) over the bottom-left column on \(at)")
             }
             for (i, a) in pieces.enumerated() {
                 for b in pieces[(i + 1)...] {
                     XCTAssertFalse(a.rect.intersects(b.rect), "\(a.name) over \(b.name) on \(at)")
                 }
             }
-            // The discs are round, so the clear gap is the centres' distance less the radii (Catch's ring included).
-            let gap = hypot(l.primary.midX - l.secondary.midX, l.primary.midY - l.secondary.midY)
-                - l.primaryRing.width / 2 - l.secondary.width / 2
-            XCTAssertGreaterThanOrEqual(gap, 4 - 1e-9, "Dive clear of Catch's ring on \(at)")
-            XCTAssertGreaterThanOrEqual(l.secondary.width, 44)
+            // Where the batting stick and its "Aim" rest (each corner moved in by the thumb reach on an iPad, as the
+            // batting controls are).
+            let reached = SpoonBallLayout(size: screen.size, leading: screen.leading + screen.reachX,
+                                          trailing: screen.trailing + screen.reachX, bottom: screen.bottom + screen.reachY)
+            XCTAssertEqual(l.stickRest, reached.aimPad, "the stick rests where the batting stick does on \(at)")
+            XCTAssertEqual(l.stickWords.minY, reached.aimLabel.minY, "the words where the Aim hint is on \(at)")
+            if screen.isPhone {
+                for rect in [l.stickRest, l.stickWords] {
+                    XCTAssertTrue(screen.batting.column.contains(rect), "in the column's place on \(at)")
+                }
+            }
             XCTAssertGreaterThanOrEqual(l.primary.width, 44)
-            XCTAssertLessThan(l.secondary.midY, l.primary.midY, "Dive a little higher, along the thumb's arc, on \(at)")
-            Self.assertInReach([l.primary, l.secondary], on: screen)
+            Self.assertInReach([l.primary], on: screen)
             if screen.isPhone {
                 let clear = KeptClear(screen)
                 XCTAssertTrue(clear.catchDisc.contains(l.primary), "Catch in the catch disc's corner on \(at)")
@@ -158,27 +164,21 @@ final class BaseballControlLayoutTests: XCTestCase {
         }
     }
 
-    /// The stick at rest, and "Drag to run" beside it, sit under everything the follow camera follows (the bottom of
-    /// its box, `followFloor`), just right of the bottom-left column and clear of the catch disc's corner, so they
-    /// cover neither the ball's path nor the catch; the stick face never smaller than the least. The words show for
-    /// my first two chances in a game, each chance counted once.
+    /// The stick at rest, and "Drag to run" over it, sit in the bottom-left corner the cameras keep clear of the play
+    /// (the column's), so they cover neither the ball's path nor the catch. The words show for my first two chances
+    /// in a game, each chance counted once.
     func testTheStickAtRestStaysUnderThePlay() {
         for screen in Self.screens {
             let l = screen.actions, at = screen.name
             // The follow box's bottom edge, from the camera's own numbers (a share of the half-height).
             XCTAssertEqual(l.followFloor, screen.size.height / 2 * (1 + CGFloat(F.followBottom)), accuracy: 1e-4)
             for (rect, name) in [(l.stickRest, "stick at rest"), (l.stickWords, "Drag to run")] {
-                XCTAssertGreaterThanOrEqual(rect.minY, l.followFloor, "\(name) under the play on \(at)")
-                XCTAssertGreaterThan(rect.minX, screen.batting.column.maxX, "\(name) right of the column on \(at)")
                 if screen.isPhone {
+                    XCTAssertTrue(KeptClear(screen).column.contains(rect), "\(name) in the kept-clear corner on \(at)")
                     XCTAssertFalse(rect.intersects(KeptClear(screen).catchDisc), "\(name) clear of the catch on \(at)")
                 }
             }
-            XCTAssertGreaterThanOrEqual(l.stickRest.width, L.stickRestLeast)
-            XCTAssertLessThanOrEqual(l.stickRest.width, L.stickRestLargest)
         }
-        // The SE has room for a bigger face than the Dynamic Island phones (the same height, less of it under the box).
-        XCTAssertGreaterThan(Self.screens[0].actions.stickRest.width, Self.screens[2].actions.stickRest.width)
 
         var cue = SpoonBallStickCue()
         XCTAssertTrue(cue.showsWords(3), "the first chance")
@@ -241,24 +241,20 @@ final class BaseballControlLayoutTests: XCTestCase {
         let se = Self.screens[0].actions, wide = Self.screens[2].actions
         XCTAssertEqual(se.primary, CGRect(x: 541, y: 249, width: 108, height: 108))
         XCTAssertEqual(se.primaryRing, CGRect(x: 527, y: 235, width: 136, height: 136))
-        XCTAssertEqual(se.secondary, CGRect(x: 447, y: 257, width: 76, height: 76))
         XCTAssertEqual(se.go, CGRect(x: 551, y: 259, width: 108, height: 108))
         XCTAssertEqual(se.back, CGRect(x: 471, y: 283, width: 72, height: 72))
         XCTAssertEqual(se.runnerHint(.play), CGRect(x: 471, y: 201, width: 188, height: 52))
         XCTAssertEqual(se.runnerHint(.steal), CGRect(x: 12, y: 135, width: 186, height: 52))
         XCTAssertEqual(se.runnerPicker, CGRect(x: 12, y: 193, width: 174, height: 174))
-        XCTAssertEqual(se.stickRest.minX, 222)
-        XCTAssertEqual(se.stickRest.maxY, 365)
-        XCTAssertEqual(se.stickRest.width, 59.25, accuracy: 1e-4)
+        XCTAssertEqual(se.stickRest, CGRect(x: 12, y: 261, width: 104, height: 104))
+        XCTAssertEqual(se.stickWords, CGRect(x: 12, y: 217, width: 150, height: 40))
+        XCTAssertEqual(wide.stickRest, CGRect(x: 71, y: 258, width: 104, height: 104))
         XCTAssertEqual(wide.primary, CGRect(x: 667, y: 246, width: 108, height: 108))
-        XCTAssertEqual(wide.secondary, CGRect(x: 573, y: 254, width: 76, height: 76))
         XCTAssertEqual(wide.go, CGRect(x: 677, y: 256, width: 108, height: 108))
         XCTAssertEqual(wide.back, CGRect(x: 597, y: 280, width: 72, height: 72))
         XCTAssertEqual(wide.runnerHint(.play), CGRect(x: 597, y: 198, width: 188, height: 52))
         XCTAssertEqual(wide.runnerHint(.steal), CGRect(x: 71, y: 132, width: 186, height: 52))
         XCTAssertEqual(wide.runnerPicker, CGRect(x: 71, y: 190, width: 174, height: 174))
-        XCTAssertEqual(wide.stickRest.minX, 281)
-        XCTAssertEqual(wide.stickRest.width, 41.67, accuracy: 0.01)
     }
 
     /// During a steal (the pitch on its way) the runner controls are up over the batting shot and then the

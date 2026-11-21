@@ -92,11 +92,13 @@ struct BattingControls: View {
                 .spoonBallThumbReach(.bottomTrailing)
                 .allowsHitTesting(false)
         }
-        // The power meter where the thumb isn't: top-right, right under the scoreboard (`SpoonBallLayout.meterCard`).
+        // The power meter where the thumb isn't: over the turn strip, beside the scoreboard (`SpoonBallLayout.meterCard`).
         .overlay(alignment: .topTrailing) {
             SwingPowerCard(client: client, clock: clock)
-                .padding(.top, SpoonBallLayout.meterCardTop)
-                .padding(.trailing, SpoonBallLayout.sideMargin)
+                .frame(width: SpoonBallLayout.turnStripSize.width, height: SpoonBallLayout.turnStripSize.height)
+                .padding(.top, SpoonBallLayout.topMargin)
+                .padding(.trailing, SpoonBallLayout.sideMargin + SpoonBallLayout.scoreboardSize.width
+                         + SpoonBallLayout.turnStripGap)
         }
         .defersSystemGestures(on: .bottom)
         // The load ended without the thumb's release reaching us (the pitch went by, a cancelled touch): the next
@@ -274,10 +276,10 @@ private struct SwingButton: View {
     }
 }
 
-/// The swing's power meter, top-right under the scoreboard (`SpoonBallLayout.meterCard`), where the right thumb
-/// doesn't cover it: the kit's meter card with a power bar (`SpoonBallSwingMeter`: filling left to right while the
-/// thumb is down, ink ticks at a tap, half and full power, then holding at the power swung and draining) and the
-/// size of the swing in words ("Easy swing", "Big swing", "Full power!"). Up only while the swing loads and for a
+/// The swing's power meter, laid over the turn strip beside the scoreboard (`SpoonBallLayout.meterCard`), where the
+/// right thumb doesn't cover it: a long power bar on a solid capsule (`SpoonBallSwingMeter`: filling left to right
+/// while the thumb is down, ink ticks at a tap, half and full power, then holding at the power swung and draining)
+/// and the size of the swing in one word beside it ("Easy", "Big", "Full!"). Up only while the swing loads and for a
 /// moment after (`SpoonBallSwingMeter.showsCard`), and during the first-pitch ghost hold so the lesson shows where
 /// to look. Redraws per frame only then. Drawn only.
 private struct SwingPowerCard: View {
@@ -296,11 +298,27 @@ private struct SwingPowerCard: View {
                                                              now: now)
             let shown = ghostFill != nil
                 || SpoonBallSwingMeter.showsCard(loading: loading, swungAt: client.mySwingAt, now: now)
-            SpoonBallKit.MeterCard(caption: SpoonBallSwingMeter.caption(fill), systemImage: "hand.tap.fill") {
+            // On a solid capsule (not the kit's see-through plate), so the turn strip under it doesn't show through.
+            HStack(spacing: 6) {
+                Image(systemName: "hand.tap.fill")
+                    .font(.system(size: 15, weight: .bold))
+                Text(SpoonBallSwingMeter.caption(fill))
+                    .font(.headline.weight(.heavy))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .frame(width: 48, alignment: .leading)
                 SpoonBallKit.PowerBar(value: fill, marks: SpoonBallSwingMeter.barMarks)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .fontDesign(.rounded)
+            .foregroundStyle(AppTheme.Ink.primary)
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .hudSolid(in: Capsule())
             .opacity(shown ? 1 : 0)
-            .scaleEffect(shown || reduceMotion ? 1 : 0.92, anchor: .topTrailing)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.96, anchor: .center)
             .animation(AppTheme.Motion.resolved(AppTheme.Motion.state, reduceMotion: reduceMotion), value: shown)
         }
         .allowsHitTesting(false)
@@ -343,11 +361,14 @@ struct FieldingControls: View {
 /// runs the way it is pushed, as seen on screen (up is away from the camera). Right half: Catch, timed as the ball
 /// arrives: the kit's Catch button with its timing ring running round to the top as the ball comes in, the catch
 /// window in gold (`SpoonBallCatchRing`), the button lit while a press is in time (`BaseballClient.catchCue`, on
-/// both levels). The kit's Dive button sits beside it (it dives the way the stick points, or at the ball), painted
-/// butter when the run is coming up just short. While no thumb is on the stick, a small faint stick face rests just
-/// right of the bottom-left column, under everything the camera follows, so there is plainly a stick to drag, with
-/// "Drag to run" beside it for my first chances in a game (`SpoonBallStickCue`). Places: `SpoonBallActionLayout`.
-/// The top HUD band stays clear.
+/// both levels). One button, one press: when my run is coming up just short and a dive would cover it
+/// (`BaseballClient.diveIsTheTry`), the same button turns butter and says Dive, keeping its ring, and the press is
+/// the dive (the way the stick points, or at the ball). There used to be a separate Dive button beside Catch,
+/// lit whenever the window was near, and John couldn't tell whether a dive was Dive then Catch or Dive with Catch;
+/// it was always one press, so now there is only ever one button to press. While no thumb is on the stick, a faint
+/// stick face rests in the bottom-left corner where the batting stick rests (the HUD's column steps aside while my
+/// side fields), so there is plainly a stick to drag, with "Drag to run" over it for my first chances in a game
+/// (`SpoonBallStickCue`). Places: `SpoonBallActionLayout`. The top HUD band stays clear (the play line is there).
 struct StickFieldingControls: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -362,7 +383,6 @@ struct StickFieldingControls: View {
     @State private var stickOrigin: CGPoint?
     @State private var stickPoint: CGPoint?
     @State private var catchDown = false
-    @State private var diveDown = false
     /// VoiceOver keeps the fielder running to the ball by themselves (the stick never opens the run).
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
@@ -375,22 +395,20 @@ struct StickFieldingControls: View {
                 catchZone
             }
             .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
-            // The buttons say what the right thumb does now; only Dive takes a touch of its own (Catch is the whole
-            // right half under it).
+            // The one button says what the right thumb does now (Catch, or Dive); the whole right half under it
+            // takes the touch.
             TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
                 let now = clock.now()
                 let cue = client.catchCue(at: now)
-                let band = client.chaseBandIsOpen(at: now)
-                let urgent = client.showsDive(at: now)
-                HStack(alignment: .bottom, spacing: L.pairGap) {
-                    diveButton(live: band, urgent: urgent)
-                        .padding(.bottom, L.secondaryLift)
-                    catchButton(cue: cue)
-                }
-                // A light tick as the window opens: press now.
-                .sensoryFeedback(trigger: cue?.live ?? false) { _, live in
-                    live ? SensoryFeedback.impact(weight: .light, intensity: 0.8) : nil
-                }
+                let dive = client.diveIsTheTry(at: now)
+                tryButton(cue: cue, dive: dive)
+                    // A light tick as the window opens: press now. A firmer one as the button turns to Dive.
+                    .sensoryFeedback(trigger: cue?.live ?? false) { _, live in
+                        live ? SensoryFeedback.impact(weight: .light, intensity: 0.8) : nil
+                    }
+                    .sensoryFeedback(trigger: dive) { _, dive in
+                        dive ? SensoryFeedback.impact(weight: .medium) : nil
+                    }
             }
             .padding(.trailing, L.margin)
             .padding(.bottom, L.margin)
@@ -483,7 +501,8 @@ struct StickFieldingControls: View {
         .accessibilityHidden(true)
     }
 
-    /// The right half: Catch, the moment the thumb goes down.
+    /// The right half: the try, the moment the thumb goes down (a catch, or a dive when the button says Dive:
+    /// `BaseballClient.rightThumbPress`).
     private var catchZone: some View {
         Rectangle()
             .fill(.clear)
@@ -494,64 +513,30 @@ struct StickFieldingControls: View {
                         guard !catchDown else { return }
                         catchDown = true
                         guard !clock.isPaused else { return }
-                        send(client.catchPress(at: clock.now()))
+                        send(client.rightThumbPress(at: clock.now()))
                     }
                     .onEnded { _ in catchDown = false }
             )
             .accessibilityElement()
             .accessibilityLabel(Text("Catch"))
-            .accessibilityHint(Text("Tap as the ball arrives"))
+            .accessibilityHint(Text("Tap as the ball arrives. When you are just short, it dives."))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onAccessibleCatch() }
     }
 
-    /// The Catch button with its timing ring (`SpoonBallCatchRing`): it runs round to the top as the ball comes in,
-    /// with the window in gold; the button is lit while a press is in time. Drawn only.
-    private func catchButton(cue: Baseball.CatchCue?) -> some View {
+    /// The one button with its timing ring (`SpoonBallCatchRing`): it runs round to the top as the ball comes in,
+    /// with the window in gold; the button is lit while a press is in time. Catch in my team's colour, or Dive,
+    /// painted butter with a falling figure, when the run comes up just short (`dive`). Drawn only.
+    private func tryButton(cue: Baseball.CatchCue?, dive: Bool) -> some View {
         let ring = cue.map(SpoonBallCatchRing.ring)
-        return SpoonBallKit.ActionButton("Catch", systemImage: "hand.raised.fill", tint: tint.color,
+        return SpoonBallKit.ActionButton(dive ? "Dive" : "Catch", systemImage: dive ? "figure.fall" : "hand.raised.fill",
+                                         tint: dive ? SpoonBallKit.Palette.best : tint.color,
                                          size: L.primarySide, progress: ring?.progress, window: ring?.window,
                                          showsPressed: catchDown, action: {})
-            .disabled(!(cue?.live ?? false))
+            .disabled(!(dive || (cue?.live ?? false)))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-    }
-
-    /// The Dive button: lit once the catch band is open, painted butter when the run is coming up just short. Its
-    /// touch circle is exactly the disc drawn (and never reaches over the Catch half beside it); a dive goes the
-    /// moment the thumb comes down, as Catch does.
-    private func diveButton(live: Bool, urgent: Bool) -> some View {
-        SpoonBallKit.ActionButton("Dive", systemImage: "figure.fall", emphasis: urgent ? .primary : .secondary,
-                                  tint: urgent ? SpoonBallKit.Palette.best : tint.color, size: L.secondarySide,
-                                  showsPressed: diveDown, action: {})
-            .disabled(!live)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .frame(width: L.secondarySide, height: L.secondarySide)
-            .overlay {
-                Circle()
-                    .fill(.clear)
-                    .contentShape(Circle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in
-                                guard !diveDown else { return }
-                                diveDown = true
-                                dive()
-                            }
-                            .onEnded { _ in diveDown = false }
-                    )
-                    .accessibilityElement()
-                    .accessibilityLabel(Text("Dive"))
-                    .accessibilityHint(Text("Dives for the ball"))
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { dive() }
-            }
-    }
-
-    private func dive() {
-        guard !clock.isPaused else { return }
-        send(client.divePress(at: clock.now()))
+            .animation(AppTheme.Motion.state, value: dive)
     }
 
     private func send(_ action: Baseball.Action?) {

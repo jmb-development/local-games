@@ -764,6 +764,13 @@ extension SpoonBallKit {
         var caption: String? = nil
         /// What VoiceOver calls it.
         var label: String = "Power meter"
+        /// The bar's or column's track thickness (nil: the kit's `Metrics.meterTrack`, 14), at most the frame's
+        /// thickness less 16. The big pitch meter uses a fat one.
+        var trackWidth: CGFloat? = nil
+        /// The big meter's marks (bar and column): a gold arrow over the gold window pointing at where to let go,
+        /// and a tall needle across the track for the value instead of a round knob, so the knob never hides the
+        /// window it is passing through.
+        var pointer: Bool = false
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
@@ -863,8 +870,8 @@ extension SpoonBallKit {
         // MARK: Bar and column
 
         private func drawBar(_ ctx: inout GraphicsContext, size: CGSize, value: Double, zone: Zone, vertical: Bool) {
-            let lw = max(6, min(Metrics.meterTrack, (vertical ? size.width : size.height) - 16))
-            let inset: CGFloat = lw * 0.9 + 3
+            let lw = max(6, min(trackWidth ?? Metrics.meterTrack, (vertical ? size.width : size.height) - 16))
+            let inset: CGFloat = pointer ? 8 : lw * 0.9 + 3
             let track: CGRect
             if vertical {
                 track = CGRect(x: (size.width - lw) / 2, y: inset, width: lw, height: max(1, size.height - 2 * inset))
@@ -899,7 +906,49 @@ extension SpoonBallKit {
                 inside.stroke(trail, with: .color(SpoonBallKit.Palette.ink.opacity(0.45)),
                               style: StrokeStyle(lineWidth: 3, lineCap: .round))
             }
-            drawKnob(&ctx, at: spot(value), zone: zone, radius: lw * 0.85)
+            guard pointer else {
+                drawKnob(&ctx, at: spot(value), zone: zone, radius: lw * 0.85)
+                return
+            }
+            // The arrow at the gold: a gold triangle with a chalk edge, just off the track, pointing at the
+            // window's middle.
+            let gold = spot((zones.perfect.lowerBound + zones.perfect.upperBound) / 2)
+            let arrowLength: CGFloat = 12, arrowHalf: CGFloat = 11
+            var arrow = Path()
+            if vertical {
+                let x = track.minX - 4
+                arrow.move(to: CGPoint(x: x, y: gold.y))
+                arrow.addLine(to: CGPoint(x: x - arrowLength, y: gold.y - arrowHalf))
+                arrow.addLine(to: CGPoint(x: x - arrowLength, y: gold.y + arrowHalf))
+            } else {
+                let y = track.minY - 4
+                arrow.move(to: CGPoint(x: gold.x, y: y))
+                arrow.addLine(to: CGPoint(x: gold.x - arrowHalf, y: y - arrowLength))
+                arrow.addLine(to: CGPoint(x: gold.x + arrowHalf, y: y - arrowLength))
+            }
+            arrow.closeSubpath()
+            ctx.fill(arrow, with: .color(SpoonBallKit.Palette.perfect))
+            ctx.stroke(arrow, with: .color(SpoonBallKit.Palette.ink.opacity(0.85)),
+                       style: StrokeStyle(lineWidth: 1.5, lineJoin: .round))
+            drawNeedle(&ctx, at: spot(value), zone: zone, across: lw + 16, vertical: vertical)
+        }
+
+        /// The big meter's needle: a tall rounded bar across the track (chalk, gold in the gold with a halo, plum
+        /// past the top), ink-edged, so it reads over any zone and never hides the window.
+        private func drawNeedle(_ ctx: inout GraphicsContext, at point: CGPoint, zone: Zone, across: CGFloat,
+                                vertical: Bool) {
+            let thin: CGFloat = isHolding ? 9 : 8
+            let rect = vertical ? CGRect(x: point.x - across / 2, y: point.y - thin / 2, width: across, height: thin)
+                : CGRect(x: point.x - thin / 2, y: point.y - across / 2, width: thin, height: across)
+            let shape = Path(roundedRect: rect, cornerRadius: thin / 2, style: .continuous)
+            if zone == .perfect {
+                let halo = Path(roundedRect: rect.insetBy(dx: -6, dy: -6), cornerRadius: thin / 2 + 6, style: .continuous)
+                ctx.fill(halo, with: .color(SpoonBallKit.Palette.perfect.opacity(0.35)))
+            }
+            let fill = zone == .perfect ? SpoonBallKit.Palette.perfect
+                : zone == .over ? SpoonBallKit.Palette.over : SpoonBallKit.Palette.chalk
+            ctx.fill(shape, with: .color(fill))
+            ctx.stroke(shape, with: .color(SpoonBallKit.Palette.ink.opacity(0.9)), lineWidth: 2)
         }
 
         // MARK: Knob
@@ -927,41 +976,50 @@ extension SpoonBallKit {
 // MARK: - 3b. Meter card (a meter where the thumb isn't)
 
 extension SpoonBallKit {
-    /// A meter shown top-right while a thumb holds a button (`SpoonBallLayout.meterCard`, right under the
-    /// scoreboard, above the Steal button), so the thumb never covers it: a small plate with the button's symbol
-    /// and one short word in headline type ("Big", "Now!") over the meter as a bar filling to the right, so the
-    /// meter is never read by its colour or length alone. The caller fades it in and out; it takes no touches and
-    /// is hidden from VoiceOver (the button it belongs to carries the value).
+    /// A meter shown while a thumb holds a button, where the thumb never covers it, reading at a glance: a plate
+    /// with the button's symbol and one short word, so the meter is never read by its colour or length alone. The
+    /// pitch's (`SpoonBallPitchingLayout.timingMeter`, 176 x 128, right under the scoreboard) is a big word over a
+    /// fat bar with its gold arrow; a short card puts the word beside the meter instead. (The swing's power meter is
+    /// a long bar over the turn strip, `SwingPowerCard`.) The caller fades it in and out; it takes no touches and is
+    /// hidden from VoiceOver (the button it belongs to carries the value).
     ///
-    ///     SpoonBallKit.MeterCard(caption: "Big", systemImage: "hand.tap.fill") {
-    ///         SpoonBallKit.PowerBar(value: fill, marks: SpoonBallSwingMeter.barMarks)
+    ///     SpoonBallKit.MeterCard(caption: "Now!", systemImage: kind.symbol) {
+    ///         SpoonBallKit.HoldMeter(value: needle, zones: zones, style: .bar, trackWidth: 30, pointer: true)
     ///     }
     struct MeterCard<Meter: View>: View {
         let caption: String
         var systemImage: String? = nil
+        /// The card's size: the word sits over the meter on a card this tall or taller, beside it otherwise.
+        var size: CGSize = SpoonBallPitchingLayout.timingMeterSize
         @ViewBuilder let meter: Meter
 
+        /// The least height that stacks the word over the meter.
+        static var stackedHeight: CGFloat { 90 }
+
         var body: some View {
-            VStack(spacing: 0) {
+            let stacked = size.height >= Self.stackedHeight
+            let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 2))
+            layout {
                 HStack(spacing: 4) {
-                    if let systemImage {
+                    // Beside the bar there is room for the word alone.
+                    if stacked, let systemImage {
                         Image(systemName: systemImage)
-                            .font(.system(size: 14, weight: .bold))
+                            .font(.system(size: 22, weight: .bold))
                     }
                     Text(caption)
-                        .font(.headline.weight(.heavy))
+                        .font(stacked ? .largeTitle.weight(.heavy) : .title3.weight(.heavy))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                        .minimumScaleFactor(0.5)
                 }
-                .frame(height: 22)
+                .frame(width: stacked ? nil : 54, height: stacked ? 40 : nil)
                 meter
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .fontDesign(.rounded)
             .foregroundStyle(Palette.ink)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .frame(width: SpoonBallLayout.meterCardSize.width, height: SpoonBallLayout.meterCardSize.height)
+            .frame(width: size.width, height: size.height)
             .spoonBallPlate(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .allowsHitTesting(false)
@@ -977,11 +1035,15 @@ extension SpoonBallKit {
         let value: Double
         /// Ticks along the track (shares, 0 ... 1, from the left).
         var marks: [Double] = []
+        /// The track's thickness (nil: the kit's `Metrics.meterTrack`), at most the frame's height less 16.
+        var trackWidth: CGFloat? = nil
 
         var body: some View {
             Canvas { ctx, size in
-                let lw = max(6, min(Metrics.meterTrack, size.height - 16))
-                let inset = lw * 0.9 + 3
+                let lw = max(6, min(trackWidth ?? Metrics.meterTrack, size.height - 16))
+                // The knob: as before on the kit's track, no bigger than 12 on a fat one (so the bar stays long).
+                let r = min(lw * 0.85, 12)
+                let inset = r + 3
                 let track = CGRect(x: inset, y: (size.height - lw) / 2, width: max(1, size.width - 2 * inset), height: lw)
                 let v = CGFloat(min(max(value, 0), 1))
                 func x(_ share: CGFloat) -> CGFloat { track.minX + share * track.width }
@@ -999,7 +1061,6 @@ extension SpoonBallKit {
                     tick.addLine(to: CGPoint(x: at, y: track.maxY + 4))
                     ctx.stroke(tick, with: .color(Palette.ink.opacity(0.8)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 }
-                let r = lw * 0.85
                 let knob = Path(ellipseIn: CGRect(x: x(v) - r, y: track.midY - r, width: 2 * r, height: 2 * r))
                 ctx.fill(knob, with: .color(Palette.chalk))
                 ctx.stroke(knob, with: .color(Palette.ink.opacity(0.85)), lineWidth: 2)

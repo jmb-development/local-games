@@ -1904,7 +1904,7 @@ public struct SpoonBallCamera: Sendable {
 ///     "Aim" hint         x 12 to 104, y 217 to 257     x 71 to 163, y 214 to 254
 ///     call slot          x 475 to 655, y 197 to 257    x 601 to 781, y 194 to 254
 ///     Swing disc         x 551 to 659, y 259 to 367    x 677 to 785, y 256 to 364
-///     meter card         x 559 to 655, y 52 to 112     x 685 to 781, y 52 to 112 (while a thumb holds)
+///     power meter        the turn strip's place, over it (while a thumb holds)
 public struct SpoonBallLayout: Sendable, Hashable {
     public var size: CGSize
     public var leading: CGFloat
@@ -1947,19 +1947,9 @@ public struct SpoonBallLayout: Sendable, Hashable {
     /// The call slot in the batting shot, just over the Swing disc.
     public static let callSlotSize = CGSize(width: 180, height: 60)
     public static var callSlotBottom: CGFloat { discMargin + discSize + 2 }
-    /// The meter card: the swing's power while the Swing half is held (and a moment after the swing,
-    /// `SpoonBallSwingMeter`), and the pitch's hold-and-let-go meter while the Throw half is held
-    /// (`SpoonBallPitchingLayout.timingMeter`, the same place). Top-right, right under the scoreboard, at its
-    /// right edge: a small card (the button's symbol and one short word over the meter as a bar), clear of both
-    /// thumbs, the Steal button and the call slot below it, the zone and the spoon. Small because a bar as wide as
-    /// the scoreboard covered the first baseman, the right fielder and a runner on first in the batting shot, and
-    /// the now-batting card's band (96 wide it stays right of all of them: on the SE the first baseman's right
-    /// edge is at x 555, the card's left at 559), and short because the Steal button stands below it (its top at
-    /// y 119 on the SE, the card's bottom at 112). Up only while a thumb holds, so that corner of the picture is
-    /// free the rest of the time.
-    public static let meterCardSize = CGSize(width: 96, height: 60)
+    /// The gap from the scoreboard down to the pitch's timing meter (`SpoonBallPitchingLayout.timingMeter`), and
+    /// how far that meter's top is below the top of the safe area.
     public static let meterCardGap: CGFloat = 6
-    /// How far the meter card's top is below the top of the safe area.
     public static var meterCardTop: CGFloat { topMargin + scoreboardSize.height + meterCardGap }
 
     private var right: CGFloat { size.width - trailing }
@@ -2009,18 +1999,19 @@ public struct SpoonBallLayout: Sendable, Hashable {
         CGRect(x: right - Self.sideMargin - Self.stealSide, y: floor - Self.stealBottom - Self.stealSide,
                width: Self.stealSide, height: Self.stealSide)
     }
-    /// The meter card (`meterCardSize`): right under the scoreboard, its right edge on the scoreboard's, above the
-    /// Steal button.
-    public var meterCard: CGRect {
-        CGRect(x: scoreboard.maxX - Self.meterCardSize.width, y: Self.meterCardTop,
-               width: Self.meterCardSize.width, height: Self.meterCardSize.height)
-    }
+    /// The swing's power meter, while the Swing half is held (and a moment after the swing, `SpoonBallSwingMeter`):
+    /// a long bar on a solid capsule laid exactly over the turn strip (330 x 30, beside the scoreboard), which it
+    /// covers for that second. It was a 96 x 60 card under the scoreboard (a word over a 57 pt bar), too small to
+    /// read mid-swing (John's playtest), and it could not grow there: as wide as the scoreboard it covered the
+    /// first baseman, the right fielder and a runner on first in today's look (`BaseballFramingTests`), and the
+    /// Steal button stands below it. The strip's place is kept clear of the whole field already, so the bar is
+    /// about 260 pt long, nearly five times the old one, and nothing new is covered.
+    public var meterCard: CGRect { turnStrip }
     /// Every HUD rectangle of the batting shot, named (the Steal button too: it is up only with someone on base;
-    /// and the power meter, up only while the Swing half is held; the shot keeps clear of both always).
+    /// the power meter is the turn strip's place).
     public var battingHUD: [(rect: CGRect, name: String)] {
         [(chrome, "chrome"), (turnStrip, "turn strip"), (scoreboard, "scoreboard"), (aimPad, "aim pad"),
-         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc"), (stealButton, "Steal button"),
-         (meterCard, "power meter")]
+         (aimLabel, "aim label"), (callSlot, "call slot"), (swingDisc, "Swing disc"), (stealButton, "Steal button")]
     }
 
     /// The batting shot's HUD as a phone that is not batting draws it (a runner stealing, a fielder, anyone
