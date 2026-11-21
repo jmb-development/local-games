@@ -106,6 +106,12 @@ final class Football3DScene {
     /// Impact crumbs: pool size and how long one lasts (seconds).
     static let crumbCount = 40
     static let crumbLife: Double = 0.5
+    /// Ghosts in a shot's streak, and how fast the loose ball must go to leave one.
+    static let trailLength = 6
+    static let trailSpeed: Double = 520
+    /// How far apart the streak's ghosts sit, and a jump that clears it (a reset, not a flight).
+    static let trailSpacing: Float = 9
+    static let trailJump: Float = 80
 
     /// Name signs: larger than the first build's 14 (they were hard to read at phone size), centred high enough
     /// that the card's bottom edge (badgeY - badgeHeight / 2 = 61.5) clears the tallest piece (the mill, 47.4,
@@ -168,6 +174,12 @@ final class Football3DScene {
     /// will come down, so a pass never arrives out of nowhere.
     private lazy var receiverRing = Entity()
     private lazy var landingMark = Entity()
+    /// A chevron in my colour at the edge of the view pointing to my figurine when the camera has lost it.
+    private lazy var edgeArrow = Entity()
+    private var edgeArrowColour: Int?
+    /// A fading streak behind a struck shot or a hard pass: chalk ghosts on the ball's recent path.
+    private var trail: [ModelEntity] = []
+    private var trailPoints: [SIMD3<Float>] = []
     /// The two goal baskets, indexed by the team defending them; the one scored in billows.
     private var baskets: [Entity] = []
     private var billow: (goal: Int, started: Double)?
@@ -331,6 +343,37 @@ final class Football3DScene {
         landingMark.isEnabled = false
         root.addChild(landingMark)
 
+        // Two flat bars meeting at the tip (local +X), plus a short tail.
+        // A box's length runs along local X; turned by a about +Y it runs along (cos a, 0, -sin a).
+        for (turn, length, at) in [(-Float.pi * 0.75, Float(16), SIMD3<Float>(-5.66, 0, 5.66)),
+                                   (Float.pi * 0.75, Float(16), SIMD3<Float>(-5.66, 0, -5.66)),
+                                   (Float(0), Float(14), SIMD3<Float>(-9, 0, 0))] {
+            let bar = ModelEntity(mesh: .generateBox(width: length, height: 1.2, depth: 4.5, cornerRadius: 0.6),
+                                  materials: [KitchenMaterial.toyPaint(KitchenPalette.chalk)])
+            bar.orientation = simd_quatf(angle: turn, axis: [0, 1, 0])
+            bar.position = at + SIMD3<Float>(0, 0.6, 0)
+            bar.components.set(DynamicLightShadowComponent(castsShadow: false))
+            edgeArrow.addChild(bar)
+        }
+        // Larger than it looks in plan: the camera sees the board at 35 degrees, which shortens it toward the
+        // far and near sides.
+        edgeArrow.scale = SIMD3<Float>(repeating: 1.4)
+        edgeArrow.isEnabled = false
+        root.addChild(edgeArrow)
+
+        // Shrinking, fading ghosts (fewer on lower tiers).
+        let ghostMesh = MeshResource.generateSphere(radius: Float(Football.ballRadius) * 0.8)
+        let ghosts = GraphicsSettings.profile.particles(Self.trailLength)
+        for k in 0..<ghosts {
+            let fade = 1 - Float(k + 1) / Float(ghosts + 1)
+            let e = ModelEntity(mesh: ghostMesh, materials: [KitchenMaterial.unlit(KitchenPalette.chalk, opacity: 0.12 + 0.3 * fade)])
+            e.scale = SIMD3<Float>(repeating: 0.45 + 0.5 * fade)
+            e.components.set(DynamicLightShadowComponent(castsShadow: false))
+            e.isEnabled = false
+            root.addChild(e)
+            trail.append(e)
+        }
+
         // Where a charging shot is aimed, drawn in chalk on the goal's mouth.
         aimMarker = ModelEntity(mesh: .generateCylinder(height: 1, radius: 7), materials: [KitchenMaterial.chalk()])
         aimMarker.orientation = simd_quatf(angle: .pi / 2, axis: [0, 0, 1])   // facing along x
@@ -451,6 +494,7 @@ final class Football3DScene {
             }
         }
         lastBall = p
+        updateTrail(b, reduceMotion: reduceMotion)
         ballShadow.position = Self.world(p, y: 0.5)
         KitchenProps.settleContactShadow(ballShadow, height: Float(b.z), unit: 1)
 
@@ -525,6 +569,66 @@ final class Football3DScene {
             target += (swingTarget - target) * k
         }
         camera.look(at: target, from: eye, relativeTo: nil)
+        updateEdgeArrow(view, mine: mine, fov: Double(drawnFOV), playing: latest.phase == .play && goalSwing < 0.01)
+    }
+
+    /// The streak behind a fast loose ball (a shot or a firm pass): the ghosts sit on its recent path, a ball's
+    /// width apart whatever the frame rate or slow motion, nearest first; as it slows the streak shortens behind
+    /// it. A jump (a kickoff reset) clears it.
+    private func updateTrail(_ b: Football.BallView, reduceMotion: Bool) {
+        guard !trail.isEmpty else { return }
+        let fast = b.owner == nil && (b.velocity.length + abs(b.vz)) > Self.trailSpeed && !reduceMotion
+        let here = Self.world(b.position, y: Float(b.z + Football.ballRadius))
+        if let first = trailPoints.first, simd_distance(first, here) > Self.trailJump {
+            trailPoints.removeAll()
+        }
+        if fast {
+            if trailPoints.first.map({ simd_distance($0, here) >= Self.trailSpacing }) ?? true {
+                trailPoints.insert(here, at: 0)
+                if trailPoints.count > trail.count + 1 { trailPoints.removeLast() }
+            }
+        } else if !trailPoints.isEmpty {
+            // Shrinking from the far end while following the ball.
+            trailPoints.insert(here, at: 0)
+            trailPoints.removeLast(min(2, trailPoints.count))
+        }
+        for (k, ghost) in trail.enumerated() {
+            let index = k + 1
+            if index < trailPoints.count {
+                ghost.position = trailPoints[index]
+                Self.setEnabled(ghost, true)
+            } else {
+                Self.setEnabled(ghost, false)
+            }
+        }
+    }
+
+    /// Points at my figurine from the edge of the view when the camera has lost it (it's far from the ball).
+    private func updateEdgeArrow(_ view: Football.PublicView, mine: Int?, fov: Double, playing: Bool) {
+        // Shown once I'm within the margin of the edge, hidden only once I'm well clear of it, so it never
+        // flickers as I run along the line.
+        let shown = edgeArrow.isEnabled
+        guard playing, let mine, mine < view.figures.count,
+              let at = FootballFraming.edgeMarker(me: view.figures[mine].position, cameraX: cameraX, focusZ: focusZ,
+                                                  fov: fov, aspect: viewAspect, margin: shown ? 0.12 : 0.09,
+                                                  bottomMargin: shown ? 0.2 : 0.17) else {
+            Self.setEnabled(edgeArrow, false)
+            return
+        }
+        let me = view.figures[mine].position
+        let controller = view.figures[mine].controller
+        let colour = players.first(where: { $0.id == controller })?.colorIndex
+        if let colour, colour != edgeArrowColour {
+            let paint = KitchenMaterial.toyPaint(player: colour)
+            for case let bar as ModelEntity in edgeArrow.children { bar.model?.materials = [paint] }
+            edgeArrowColour = colour
+        }
+        // Nudged a little toward me and back, so it reads as pointing.
+        let heading = (me - at).angle
+        let nudge = Vec2(angle: heading) * (3 * sin(time * 6))
+        edgeArrow.position = Self.world(at + nudge, y: 0.5)
+        edgeArrow.orientation = Self.rotation(heading: heading)
+        Self.setEnabled(edgeArrow, true)
     }
 
     /// A goal: the basket that was scored in billows out and settles with one small overshoot, and a burst of
