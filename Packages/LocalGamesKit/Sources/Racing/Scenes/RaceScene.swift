@@ -125,6 +125,9 @@ public struct RaceScene: Sendable {
         public var isGap: Bool
         /// After this event is on (`Event`), the stretch drives like this instead (the stove is on: hot steel).
         public var after: (event: Int, surface: Surface)?
+        /// How deep an open side is drawn below the road (a pan handle or a bowl's rim, standing clear of the
+        /// worktop). Nil draws open sides right down to the worktop. Looks only: falling off works the same.
+        public var thickness: Double?
 
         public init(from: Double, to: Double, surface: Surface = .deck, left: Edge = .wall, right: Edge = .wall,
                     after: (event: Int, surface: Surface)? = nil) {
@@ -139,9 +142,13 @@ public struct RaceScene: Sendable {
             return s
         }
 
-        /// Open on both sides.
-        public static func ledge(from: Double, to: Double, surface: Surface = .deck) -> Section {
-            Section(from: from, to: to, surface: surface, left: .open, right: .open)
+        /// Open on both sides. With `thickness`, its sides are drawn only that deep (something held up off the
+        /// worktop, like a pan handle), not as a solid wall down to the worktop.
+        public static func ledge(from: Double, to: Double, surface: Surface = .deck,
+                                 thickness: Double? = nil) -> Section {
+            var s = Section(from: from, to: to, surface: surface, left: .open, right: .open)
+            s.thickness = thickness
+            return s
         }
     }
 

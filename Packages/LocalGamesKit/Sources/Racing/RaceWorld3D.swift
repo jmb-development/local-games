@@ -1534,16 +1534,19 @@ final class Race3DScene {
     /// A vertical fence along lateral offset `offset` (rendered double-sided).
     /// With `heights`, the fence follows the road over hills (its top is `height` above the road there); with
     /// `from`, its foot stays at that fixed height instead (a hill's crust side, from the table up to the road).
+    /// With `depth`, its foot is that far below its top instead (a thin band, like a pan handle's edge).
     /// `only` keeps just some segments.
     static func wallMesh(_ points: [Vec2], _ rights: [Vec2], offset: Double, height: Float, heights: [Float]? = nil,
-                         from fixedFoot: Float? = nil, only: (Int) -> Bool = { _ in true }) -> MeshResource? {
+                         from fixedFoot: Float? = nil, depth: Float? = nil,
+                         only: (Int) -> Bool = { _ in true }) -> MeshResource? {
         let n = points.count
         var positions: [SIMD3<Float>] = []
         var indices: [UInt32] = []
         for i in 0..<n {
             let p = points[i] + rights[i] * offset
             let road = heights?[i] ?? 0
-            positions += [world(p, y: fixedFoot ?? road), world(p, y: road + height)]
+            let foot = depth.map { road + height - $0 } ?? fixedFoot ?? road
+            positions += [world(p, y: foot), world(p, y: road + height)]
         }
         for i in 0..<n where only(i) {
             let a = UInt32(i * 2), b = UInt32(((i + 1) % n) * 2)
