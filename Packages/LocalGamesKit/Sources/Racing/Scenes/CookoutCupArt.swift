@@ -58,7 +58,8 @@ enum CookoutKit {
         root.name = "cookoutYard"
         let plan = RaceScenery.roomPlan(for: kit.scene.track)
         let centre = Race3DScene.world(plan.centre, y: 0)
-        let rx = Float(plan.clothHalf.x) + 60, rz = Float(plan.clothHalf.y) + 60
+        // An ellipse round the cloth's rectangle (not inside it), so the table's far edge stays inside the fence.
+        let rx = (Float(plan.clothHalf.x) + 60) * 1.42, rz = (Float(plan.clothHalf.y) + 60) * 1.42
         let height = max(rx, rz) * 0.9
 
         // The sky: an unlit dome, pale at the horizon and deeper blue overhead, stretched to the yard's shape, with
@@ -779,7 +780,7 @@ final class PatioPicnicArt: RaceSceneArt {
         let angle = Float.pi / 2 * over
         let radius = 4.2 * CookoutKit.unit
         glass.orientation = glassTurn * simd_quatf(angle: angle, axis: [1, 0, 0])
-        glass.position = glassBase + glassTurn.act([0, sin(angle) * radius, (1 - cos(angle)) * radius * 0.5])
+        glass.position = glassBase + glassTurn.act([0, sin(angle) * radius, (1 - cos(angle)) * radius])
         if let glassDrink { Race3DScene.setEnabled(glassDrink, !fallen) }
         if let spill { Race3DScene.setEnabled(spill, fallen) }
     }
