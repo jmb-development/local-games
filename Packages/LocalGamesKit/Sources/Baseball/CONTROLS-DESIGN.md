@@ -140,7 +140,8 @@ RUNNING
 - Pitching (`PitchingControls`, built): two modes, picked per phone in the lobby under "How I pitch · on this
   phone" (`SpoonBallPitchMode`, a GameCore `PhoneSetting`; stored per level, so Easy defaults to hold and Pro to
   draw until the player picks; it can also be switched mid-match from the "..." game options menu). Both throw
-  the same `.pitch(Aim)`; the host and the bots don't know which. One pitch per aim (`BaseballClient.pitchSent`).
+  the same `.pitch(Aim)`; the host and the bots don't know which. One pitch per aim (`BaseballClient.pitchSent`;
+  a pause clears it, since the host may never have had the pitch).
   A Perfect or Good pitch pops "Perfect!" / "Good!" with a ring that turns gold in the hint's spot as the
   controls fade (`SpoonBallPitchPopView`). VoiceOver: the Throw button's value is the time left, announced at 5.
   Everything a person times counts real seconds whatever the game's pace: the time left (`BaseballClient.aimClock`),
@@ -149,8 +150,9 @@ RUNNING
     from the client each frame. Let go in the gold for Perfect, the blue for Good; early hangs, late goes wild.
   - Draw (`SpoonBallDrawPitch`): Sizzler a quick flick up, Swirl a curl, Simmer a rainbow. The stroke is scored
     on shape, pace and finish into a release the host grades like a held one; finishing off the ring nudges the
-    pitch that way (at most 0.3). The stroke is measured from where the thumb landed (the start dot), so a guide
-    slid in from an edge doesn't count against it; a pause drops a stroke being drawn.
+    pitch that way (at most 0.3). The stroke is measured from where the thumb landed (the start dot), and the
+    guide and ring are drawn from there too (`drawnGuide`), so what is traced on screen is what is scored; a pause
+    or a mode change drops a stroke being drawn, and a mode change lets a wind-up go unthrown.
   - Places: `SpoonBallPitchingLayout`, checked in `BaseballFramingTests` on the 667, 852 and 844 phones.
 - Ends are covered: `ThumbStick` calls `onRelease` and a hold `ActionButton` calls its release whether the thumb
   lifts, the system cancels the touch, the control is disabled under the thumb, or it leaves the screen. A tap

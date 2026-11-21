@@ -476,6 +476,27 @@ final class BaseballPitchModesTests: XCTestCase {
         XCTAssertNil(pitcher.throwIfBoiledOver(at: 5))
     }
 
+    /// Switching to draw mid-hold (the "..." menu) lets the wind-up go unthrown: it can't boil over into a pitch
+    /// the player never threw, nothing is sent, and the stroke that follows isn't refused for a wind-up that is
+    /// still going.
+    func testAModeChangeLetsAWindUpGoUnthrown() throws {
+        let sim = GameSimulator<B>(playerCount: 2, seed: 6)
+        let pitcher = BaseballClient(me: sim[1])
+        pitcher.receive(sim.publicView(), at: 0)
+        pitcher.resetAimIfNeeded()
+        pitcher.startAiming()
+        pitcher.pitchKind = .sizzler
+        XCTAssertFalse(pitcher.cancelWindUp(), "nothing to let go")
+        pitcher.beginWindUp(at: 1)
+        XCTAssertTrue(pitcher.cancelWindUp())
+        XCTAssertNil(pitcher.windStart)
+        XCTAssertFalse(pitcher.pitchSent)
+        XCTAssertNil(pitcher.throwIfBoiledOver(at: 1 + 10 * H.boilsOverAfter(.sizzler)), "it never boils over")
+        XCTAssertNil(pitcher.throwPitch(at: 20), "and the lift throws nothing")
+        let good = stroke(.sizzler, seconds: pace(.sizzler) * B.clockRate(sim.publicView()))
+        XCTAssertNotNil(pitcher.throwDrawn(good, mirrored: true, at: 21), "a stroke now throws")
+    }
+
     /// Near an edge the guide is laid slid in from under the thumb (`anchor(for:kind:in:)`), but the stroke is
     /// measured from where the thumb landed: the shape traced from the thumb is Perfect, on the ring and nudges
     /// nothing, however far the guide slid, on the 667 and 852 phones' drawing halves.
@@ -505,6 +526,52 @@ final class BaseballPitchModesTests: XCTestCase {
         // And the slide is real near the corner, so the test means something.
         let corner = CGPoint(x: 323, y: 286)
         XCTAssertGreaterThan(abs(D.anchor(for: corner, kind: .simmer, in: surfaces[0]).x - corner.x), 20)
+    }
+
+    /// What is drawn is what is scored: the guide and ring drawn while the thumb is down (`drawnGuide`) start under
+    /// the thumb, and tracing them exactly is Perfect, ends on the ring's centre and nudges nothing, near an edge
+    /// too. Traced where the slid guide used to be drawn (at the anchor), the same stroke ends off the ring by the
+    /// whole slide.
+    func testTheDrawnGuideIsTheOneScored() throws {
+        let surfaces = [CGRect(x: 6, y: 6, width: 321, height: 284), CGRect(x: 6, y: 6, width: 414, height: 302)]
+        var slid = 0
+        for surface in surfaces {
+            for kind in B.PitchKind.allCases {
+                for touch in [CGPoint(x: surface.maxX - 4, y: surface.maxY - 4),
+                              CGPoint(x: surface.minX + 4, y: surface.minY + 4),
+                              CGPoint(x: surface.maxX - 10, y: surface.midY), CGPoint(x: surface.midX, y: surface.midY)] {
+                    let anchor = D.anchor(for: touch, kind: kind, in: surface)
+                    let drawn = D.drawnGuide(kind, touchStart: touch, anchor: anchor)
+                    XCTAssertEqual(drawn.count, D.guidePoints)
+                    XCTAssertEqual(drawn[0].x, touch.x, accuracy: 1e-9, "\(kind): the guide starts under the thumb")
+                    XCTAssertEqual(drawn[0].y, touch.y, accuracy: 1e-9)
+                    // The ring drawn at the guide's end is the ring scored.
+                    let ring = D.unit(drawn[drawn.count - 1], touchStart: touch, anchor: anchor, kind: kind)
+                    XCTAssertEqual(ring.x, D.target(kind).x, accuracy: 1e-9)
+                    XCTAssertEqual(ring.y, D.target(kind).y, accuracy: 1e-9)
+                    func traced(_ points: [CGPoint]) -> [D.Sample] {
+                        points.enumerated().map { i, p in
+                            D.Sample(D.unit(p, touchStart: touch, anchor: anchor, kind: kind),
+                                     time: 10 + pace(kind) * Double(i) / Double(points.count - 1))
+                        }
+                    }
+                    for level in SpoonBallDifficulty.allCases {
+                        let score = try XCTUnwrap(D.score(traced(drawn), kind: kind, level: level))
+                        XCTAssertEqual(score.grade, .perfect, "\(kind) at \(touch) on \(level): \(score)")
+                        XCTAssertTrue(score.hitTarget)
+                        XCTAssertEqual(score.miss.length, 0, accuracy: 1e-9)
+                        XCTAssertEqual(score.nudge, .zero)
+                    }
+                    // The old drawing, at the slid anchor: its end misses the scored ring by the slide.
+                    let old = D.guide(kind).map { D.point($0, anchor: anchor, kind: kind) }
+                    let slide = Double(hypot(anchor.x - touch.x, anchor.y - touch.y))
+                    let oldScore = try XCTUnwrap(D.score(traced(old), kind: kind, level: .pro))
+                    XCTAssertEqual(oldScore.miss.length, slide / Double(D.drawScale), accuracy: 1e-9)
+                    if slide > 1 { slid += 1 }
+                }
+            }
+        }
+        XCTAssertGreaterThan(slid, 4, "some guides slid, so the test means something")
     }
 
     /// The guide laid under a thumb near an edge slides in to stay on the drawing surface, and a point and its

@@ -67,6 +67,48 @@ final class BaseballPauseTests: XCTestCase {
         XCTAssertNotNil(pitcher.throwPitch(at: 3.5))
     }
 
+    /// A pitch let go just as the match paused may never reach the host (it takes no input while paused), and play
+    /// resumes in the same aim: the pause clears this phone's one-pitch-an-aim mark, so the pitcher can wind up,
+    /// nudge and throw again instead of waiting out the clock. A pitch that did reach the host still can't be
+    /// followed by a second: the host has moved on from the aim and refuses it.
+    func testAPitchTheHostNeverHadCanBeThrownAgainAfterAPause() throws {
+        var sim = GameSimulator<B>(playerCount: 2, seed: 4)
+        let pitcher = BaseballClient(me: sim[1])
+        pitcher.receive(sim.publicView(), at: 0)
+        pitcher.resetAimIfNeeded()
+        pitcher.placeTarget(Vec2(0.2, 0.1), at: 0)
+        pitcher.beginWindUp(at: 1)
+        XCTAssertNotNil(pitcher.throwPitch(at: 1.5), "let go as the pause begins: lost, the host never has it")
+        XCTAssertTrue(pitcher.pitchSent)
+        pitcher.beginWindUp(at: 1.6)
+        XCTAssertNil(pitcher.windStart, "one pitch an aim, as far as this phone knows")
+
+        pitcher.releaseHeldInputs(at: 1.7)
+        // Play resumes in the same aim (the same view, the same pitch number).
+        XCTAssertEqual(sim.state.phase, .aim)
+        pitcher.receive(sim.publicView(), at: 1.7)
+        pitcher.resetAimIfNeeded()
+        XCTAssertFalse(pitcher.pitchSent)
+        pitcher.nudgeTarget(Vec2(0.1, 0), mirrored: false, at: 1.8)
+        XCTAssertEqual(try XCTUnwrap(pitcher.aimTarget).x, 0.3, accuracy: 1e-9, "the target moves again")
+        pitcher.beginWindUp(at: 2)
+        XCTAssertNotNil(pitcher.windStart, "and winds up again")
+        let pitch = try XCTUnwrap(pitcher.throwPitch(at: 2.5))
+        try sim.send(pitch, as: sim[1])
+        XCTAssertEqual(sim.state.phase, .pitch, "the host takes it")
+
+        // That one reached the host. Another pause before its view arrives frees this phone again, but the host
+        // refuses a second pitch, and once the view comes nothing more winds up.
+        pitcher.releaseHeldInputs(at: 2.6)
+        let second = try XCTUnwrap(pitcher.accessiblePitch())
+        XCTAssertThrowsError(try sim.send(second, as: sim[1]))
+        pitcher.receive(sim.publicView(), at: 2.7)
+        pitcher.resetAimIfNeeded()
+        pitcher.beginWindUp(at: 2.8)
+        XCTAssertNil(pitcher.windStart)
+        XCTAssertNil(pitcher.accessiblePitch())
+    }
+
     /// The now-batting card (and the inning and home run cards, timed the same way) stays where it was through a
     /// pause and runs out when it would have, since the cards are timed on the same game time.
     func testAMomentCardHoldsThroughAPause() throws {

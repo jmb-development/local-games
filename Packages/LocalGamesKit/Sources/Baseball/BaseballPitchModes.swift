@@ -133,8 +133,8 @@ public enum SpoonBallHoldPitch {
 /// - **Simmer**: a rainbow hook: up and over, then a little drop at the end (it floats up and drops late).
 ///
 /// A small plate bottom-right shows the shape as a picture. Where the thumb lands, the shape is laid under it as a
-/// faint dashed guide (`drawScale`, slid in if it would leave the screen: `anchor(for:kind:in:)`) with the target
-/// ring at its end. The stroke is scored on three things, each 0 ... 1:
+/// faint dashed guide (`drawScale`) starting under the thumb, with the target ring at its end (`drawnGuide`): the
+/// guide drawn is the guide the stroke is scored against. The stroke is scored on three things, each 0 ... 1:
 ///
 /// - `shape`: how closely it follows the guide, wherever and however big it is drawn (both are resampled along
 ///   their length, centred and the stroke scaled to the guide's length; the mean gap between them).
@@ -152,7 +152,8 @@ public enum SpoonBallHoldPitch {
 /// Easy is a little more forgiving than Pro (`tolerance`): the same shapes, with wider allowances.
 ///
 /// Guide units: `drawScale` points each, x right and y up, the guide's own (`guide(_:)`: it fits in -1 ... 1).
-/// Pure: the view records the thumb's points with their times and converts them (`unit(_:anchor:kind:scale:)`).
+/// Pure: the view records the thumb's points with their times and converts them
+/// (`unit(_:touchStart:anchor:kind:scale:)`), and draws the guide with the inverse (`drawnGuide`).
 public enum SpoonBallDrawPitch {
     /// One sample of the thumb: where (guide units) and when (seconds, any clock).
     public struct Sample: Hashable, Sendable {
@@ -264,8 +265,9 @@ public enum SpoonBallDrawPitch {
 
     /// A point of a stroke whose thumb landed at `touchStart`, in guide units, for a guide laid at `anchor`
     /// (`anchor(for:kind:in:)`). Measured from where the thumb landed, so every stroke begins at the guide's
-    /// start: near an edge the guide is drawn slid in from under the thumb, but the shape the thumb draws from
-    /// where it landed is what counts, and a true trace still ends on the ring.
+    /// start: the shape the thumb draws from where it landed is what counts, and a true trace ends on the ring.
+    /// Once the thumb is down the guide is drawn the same way (`drawnGuide`), so what is on screen is what is
+    /// scored.
     public static func unit(_ location: CGPoint, touchStart: CGPoint, anchor: CGPoint, kind: Baseball.PitchKind,
                             scale: CGFloat = drawScale) -> Vec2 {
         unit(CGPoint(x: location.x - (touchStart.x - anchor.x), y: location.y - (touchStart.y - anchor.y)),
@@ -277,6 +279,21 @@ public enum SpoonBallDrawPitch {
                              scale: CGFloat = drawScale) -> CGPoint {
         let d = v - start(kind)
         return CGPoint(x: anchor.x + CGFloat(d.x) * scale, y: anchor.y - CGFloat(d.y) * scale)
+    }
+
+    /// The inverse of `unit(_:touchStart:anchor:kind:scale:)`: where a guide point is drawn once the thumb that
+    /// landed at `touchStart` is down (the guide laid at `anchor`, moved with the thumb onto where it landed).
+    public static func point(_ v: Vec2, touchStart: CGPoint, anchor: CGPoint, kind: Baseball.PitchKind,
+                             scale: CGFloat = drawScale) -> CGPoint {
+        let p = point(v, anchor: anchor, kind: kind, scale: scale)
+        return CGPoint(x: p.x + (touchStart.x - anchor.x), y: p.y + (touchStart.y - anchor.y))
+    }
+
+    /// The guide as drawn while a thumb that landed at `touchStart` is down: its first point under the thumb and
+    /// its last the target ring's centre, exactly the guide the stroke is scored against (`unit(_:touchStart:...)`).
+    public static func drawnGuide(_ kind: Baseball.PitchKind, touchStart: CGPoint, anchor: CGPoint,
+                                  scale: CGFloat = drawScale) -> [CGPoint] {
+        guide(kind).map { point($0, touchStart: touchStart, anchor: anchor, kind: kind, scale: scale) }
     }
 
     /// The box (screen points, y down) the guide and its target ring take when laid from `anchor`.

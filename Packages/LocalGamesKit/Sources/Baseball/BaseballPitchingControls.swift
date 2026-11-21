@@ -117,8 +117,14 @@ struct PitchingControls: View {
         // Paused (`BaseballClient.releaseHeldInputs`): a stroke being drawn is dropped, unthrown, and the thumb
         // under it draws nothing more until it lifts (its time would count the pause).
         .onChange(of: client.heldInputsReleased) { _, _ in dropStroke() }
+        // The mode changed under the thumb: a stroke is dropped, and a wind-up is let go unthrown (it would
+        // otherwise boil over into a pitch the player never threw); either way the thumb waits to lift.
         .onChange(of: mode) { _, _ in
             dropStroke()
+            if client.cancelWindUp() {
+                throwing = false
+                if throwTouching { waitsForLift = true }
+            }
             tooShort = false
         }
         // The countdown: the hint shows it once it is short, VoiceOver reads it as the Throw button's value and
@@ -424,7 +430,9 @@ struct PitchingControls: View {
     }
 
     private func holdChanged() {
-        guard !throwing else { return }
+        // A thumb whose stroke or wind-up was dropped (a pause, or the mode changed under it) does nothing until
+        // it lifts.
+        guard !throwing, !waitsForLift else { return }
         throwing = true
         onWindUp()
     }
@@ -487,13 +495,13 @@ struct PitchingControls: View {
         }
     }
 
-    /// Draw mode, while the thumb is down: the guide laid where it landed (slid in from an edge if need be), the
-    /// target ring at its end, the start dot under the thumb (the stroke is measured from there) and the fading
-    /// trail.
+    /// Draw mode, while the thumb is down: the guide laid from where it landed, the target ring at its end, the
+    /// start dot under the thumb and the fading trail. The guide and ring are drawn as the stroke is measured
+    /// (`SpoonBallDrawPitch.drawnGuide`), so tracing the guide on screen is tracing the scored one.
     @ViewBuilder private var liveGuide: some View {
         if mode == .draw, let anchor, let touchStart {
             let kind = client.pitchKind
-            let guide = SpoonBallDrawPitch.guide(kind).map { SpoonBallDrawPitch.point($0, anchor: anchor, kind: kind) }
+            let guide = SpoonBallDrawPitch.drawnGuide(kind, touchStart: touchStart, anchor: anchor)
             TimelineView(.animation(minimumInterval: 1 / 60)) { _ in
                 ZStack(alignment: .topLeading) {
                     SpoonBallKit.GestureTrail(points: trail, now: clock.now(), tint: tint.color, fade: 0.9,

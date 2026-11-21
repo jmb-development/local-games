@@ -1067,6 +1067,7 @@ public final class BaseballClient {
     public private(set) var windStart: Double?
     /// A pitch already went out for this aim (let go, boiled over, drawn or VoiceOver's Throw): nothing more can
     /// wind up or be thrown until the next aim, so a thumb still down after a boil-over can't send a second one.
+    /// A pause clears it (`releaseHeldInputs`), since the host may never have had that pitch.
     public private(set) var pitchSent = false
     /// Counts the pauses that let go of what thumbs held (`releaseHeldInputs`), so a view can drop what only it
     /// holds (a stroke being drawn) when one comes.
@@ -1213,6 +1214,15 @@ public final class BaseballClient {
         return .pitch(Self.aim(kind: pitchKind, target: target, release: release))
     }
 
+    /// Lets go of a wind-up without throwing (the pitching mode changed under the thumb): nothing is sent, it can't
+    /// boil over, and a fresh press winds up anew. True when there was one.
+    @discardableResult
+    public func cancelWindUp() -> Bool {
+        guard windStart != nil else { return false }
+        windStart = nil
+        return true
+    }
+
     /// Held to the top of the gauge: it boils over and throws by itself (a wild one).
     public func throwIfBoiledOver(at now: Double) -> Baseball.Action? {
         guard let held = heldSeconds(at: now), held >= SpoonBallHoldPitch.boilsOverAfter(pitchKind) else {
@@ -1277,8 +1287,14 @@ extension BaseballClient {
     ///
     /// An action already on its way when the pause began may still reach the host before it holds; that is
     /// inherent and left alone.
+    ///
+    /// This aim's pitch counts as not sent again (`pitchSent`): a pitch let go just as the pause began may never
+    /// have reached the host (it takes no input while paused), and play resumes in the same aim. One that did reach
+    /// it moves it on to `.pitch`, so this phone's controls stand down, and the host refuses a second
+    /// (`validatePitch` wants `.aim`).
     public func releaseHeldInputs(at now: Double) {
         heldInputsReleased += 1
+        pitchSent = false
         chargeStart = nil
         windStart = nil
         // The pitching aim stick lets go too: the target stays where it is.
