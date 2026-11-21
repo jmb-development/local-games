@@ -149,7 +149,8 @@ final class KartTests: XCTestCase {
             let track = course.track
             let name = RaceTracks.info(id).name
             XCTAssertTrue(course === RaceCourse.course(id), "cached")
-            let again = RaceCourse(id: id, track: track)
+            // Built again from scratch, the way a race builds it (a scene keeps only its reachable pads).
+            let again = RaceCourse(circuit: RaceCircuit.build(RaceTracks.info(id)))
             XCTAssertEqual(again.pads, course.pads, "\(name): deterministic")
             XCTAssertEqual(again.boxes, course.boxes, "\(name): deterministic")
             XCTAssertGreaterThanOrEqual(course.pads.count, 1, name)

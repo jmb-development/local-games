@@ -210,7 +210,8 @@ final class RacingCupTests: XCTestCase {
             }
         }
         let result = try XCTUnwrap(sim.result)
-        XCTAssertEqual(result.headline, "Tidy-Up Cup: \(RaceFormat.time(total))")
+        let cup = try XCTUnwrap(RaceCups.cup(1)).name
+        XCTAssertEqual(result.headline, "\(cup): \(RaceFormat.time(total))")
         XCTAssertEqual(result.standings.first?.detail, "Total \(RaceFormat.time(total))")
     }
 
