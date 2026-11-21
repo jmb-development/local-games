@@ -457,7 +457,7 @@ public enum SpoonBallFraming {
     }
 
     /// Whether the shot this phone wants now is mirrored (`ShotKind.mirrored`: the pitcher's own view from behind
-    /// the mound), for controls laid out for the view from behind the plate, like the pitch aim pad.
+    /// the mound), for controls laid out for the view from behind the plate, like the pitching aim stick.
     public static func isMirrored(for client: BaseballClient, at now: Double) -> Bool {
         shotKind(for: client, at: now).mirrored
     }
