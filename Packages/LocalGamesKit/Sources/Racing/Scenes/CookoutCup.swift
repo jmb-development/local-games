@@ -10,7 +10,7 @@ import RealtimeKit
 /// cooler a hill and a ketchup bottle a tower. Giant people only ever show as a hand or a utensil reaching in.
 public enum CookoutCup {
     /// The finished scenes, in story order.
-    public static let scenes: [RaceScene] = [patioPicnic, grillsOn]
+    public static let scenes: [RaceScene] = [patioPicnic, grillsOn, gardenGames]
 
     /// What the 3D view draws for each of the cup's hazards and platforms (`RaceScene.Hazard.look`,
     /// `RaceScene.Platform.look`), read by `CookoutCupArt`.
@@ -28,6 +28,10 @@ public enum CookoutCup {
         public static let spatula = 11
         /// A barbecue-sauce bottle squeezed from above: a sticky brown puddle.
         public static let sauce = 12
+        /// An oscillating lawn sprinkler sweeping its spray across the road: the water shoves you to the right.
+        public static let sprinkler = 20
+        /// The kids' big beach ball rolling across the road from the right (its shadow first): it knocks you left.
+        public static let ball = 21
     }
 
     /// The backyard's colours: wooden decking, red-and-white picnic check, lawn and a summer sky.
@@ -268,5 +272,106 @@ public enum CookoutCup {
         /// the side shelf's.
         static let grillTop = (minX: -347.0, maxX: 845.0, minZ: -705.0, maxZ: 630.0)
         static let shelfTop = (minX: -1000.0, maxX: -404.0, minZ: 25.0, maxZ: 705.0)
+    }
+
+    // MARK: 3. Garden Games
+
+    /// The garden, where the kids were playing: a mown lawn, a raised herb bed, a paddling pool and croquet hoops.
+    ///
+    /// The start is on the lawn, through the sprinkler sweeping its spray across, round an S between the flower
+    /// pots and up a garden trowel onto the herb bed's wooden edge (herbs on the right, a drop to the lawn on the
+    /// left). Round the bed's corner and off its end in a jump over the paddling pool, back down onto the lawn,
+    /// through the croquet hoops where the kids' beach ball comes rolling across, round another S and along the
+    /// hose, where its leak has made a muddy patch. On lap 2 or 3 a hand turns the tap on and the mud spreads.
+    static let gardenGames: RaceScene = {
+        let track = RaceScene.filleted(
+            [Vec2(-1000, -500), Vec2(200, -500), Vec2(200, -100), Vec2(1000, -100), Vec2(1000, 520), Vec2(-200, 520),
+             Vec2(-200, 150), Vec2(-1000, 150)],
+            radii: [260, 190, 190, 240, 240, 180, 180, 210], start: 0.5)
+        // Lap fractions (about 5,310 long: 0.01 is about 53).
+        let bed = 55.0
+        typealias G = GardenGames
+        let theme = RaceTheme(
+            road: RaceRGB(0.55, 0.42, 0.3), kerb: RaceRGB(0.85, 0.5, 0.32), ground: RaceRGB(0.4, 0.65, 0.3),
+            groundAlt: RaceRGB(0.36, 0.6, 0.27), barrier: RaceRGB(0.5, 0.34, 0.22), prop: RaceRGB(0.25, 0.55, 0.25),
+            propAlt: RaceRGB(0.9, 0.75, 0.3), sky: RaceRGB(0.58, 0.8, 0.97), pattern: .stripes, props: .trees)
+        return RaceScene(
+            cup: .cookout, order: 2, name: "Garden Games", symbol: "camera.macro", theme: theme, track: track,
+            art: G.art,
+            pieces: [
+                // The end of the herb bed: three ramps across the road, lips at the paddling pool.
+                RaceScene.Piece(.ramp, at: G.ramp, lateral: -46),
+                RaceScene.Piece(.ramp, at: G.ramp, lateral: 0),
+                RaceScene.Piece(.ramp, at: G.ramp, lateral: 46),
+            ],
+            levels: [
+                RaceScene.Level(at: 0.000, height: 0),
+                // Up the trowel onto the herb bed's edge, along it and round its corner.
+                RaceScene.Level(at: G.trowel.from, height: 0),
+                RaceScene.Level(at: G.trowel.to, height: bed),
+                RaceScene.Level(at: G.pool.from, height: bed),
+                // Over the paddling pool, down onto the lawn.
+                RaceScene.Level(at: G.pool.to, height: 0),
+            ],
+            sections: [
+                // The lawn from the hose round to the S bend before the bed.
+                RaceScene.Section(from: G.puddle.to, to: G.trowel.from - 0.002, surface: G.lawn),
+                // Up the trowel leant against the bed: a drop to the lawn on the left.
+                RaceScene.Section(from: G.trowel.from - 0.002, to: G.trowel.to, surface: .steel, left: .open,
+                                  right: .wall),
+                // Along the bed's wooden edge: herbs on the right, the drop on the left.
+                RaceScene.Section(from: G.trowel.to, to: 0.2625, surface: .board, left: .open, right: .wall),
+                // Round the bed's corner (a watering can on the outside).
+                RaceScene.Section(from: 0.2625, to: 0.433, surface: .board),
+                // The end of the bed: no sides, then the jump over the paddling pool.
+                .ledge(from: 0.433, to: G.pool.from, surface: .board),
+                .gap(from: G.pool.from, to: G.pool.to, surface: .plastic),
+                // Back on the lawn, through the croquet hoops and round the second S.
+                RaceScene.Section(from: G.pool.to, to: G.spread.from, surface: G.lawn),
+                // Where the mud spreads once the tap's on.
+                RaceScene.Section(from: G.spread.from, to: G.puddle.from, surface: G.lawn,
+                                  after: (event: G.tap, surface: G.mud)),
+                // The hose's leak: a muddy patch.
+                RaceScene.Section(from: G.puddle.from, to: G.puddle.to, surface: G.mud),
+            ],
+            hazards: [
+                // The sprinkler's spray sweeping back across the road toward it, right to left (the right lane
+                // first: a bigger offset comes round sooner), shoving you to the right, out of its way.
+                RaceScene.Hazard(at: G.sprinkler, lateral: -42, halfLength: 28, halfWidth: 28, period: 150, offset: 0,
+                                 warn: 36, active: 24, effect: .knock(200), look: Look.sprinkler),
+                RaceScene.Hazard(at: G.sprinkler, lateral: 0, halfLength: 28, halfWidth: 28, period: 150, offset: 12,
+                                 warn: 36, active: 24, effect: .knock(200), look: Look.sprinkler),
+                RaceScene.Hazard(at: G.sprinkler, lateral: 42, halfLength: 28, halfWidth: 28, period: 150, offset: 24,
+                                 warn: 36, active: 24, effect: .knock(200), look: Look.sprinkler),
+                // The beach ball rolling across the lawn from the right.
+                RaceScene.Hazard(at: G.ball, lateral: 0, halfLength: 30, halfWidth: 66, round: false, period: 180,
+                                 offset: 40, warn: 45, active: 24, effect: .knock(-260), look: Look.ball),
+            ],
+            events: [
+                // The tap goes on on lap 2 or 3.
+                RaceScene.Event(laps: 2...3, warn: 90),
+            ])
+    }()
+
+    /// Where Garden Games' parts are, for its art.
+    enum GardenGames {
+        static let art = "cookout.garden"
+        /// The trowel up onto the herb bed, and the middle of the ramps at the bed's end (their lips, 26 further
+        /// on, are where the paddling pool starts).
+        static let trowel = (from: 0.196, to: 0.214)
+        static let ramp = 0.4600
+        /// The jump over the paddling pool.
+        static let pool = (from: 0.4649, to: 0.4749)
+        /// The sprinkler and the beach ball.
+        static let sprinkler = 0.040
+        static let ball = 0.520
+        /// The hose's muddy patch, the stretch the mud spreads over once the tap's on, and the event.
+        static let puddle = (from: 0.700, to: 0.745)
+        static let spread = (from: 0.650, to: 0.700)
+        static let tap = 0
+        /// The mown lawn: short enough to drive at full speed (unlike the rough grass verges).
+        static let lawn = RaceScene.Surface(.grass)
+        /// Mud: it drags and slides a little.
+        static let mud = RaceScene.Surface(.gravy, grip: 0.85, speed: 0.78)
     }
 }
