@@ -5,12 +5,17 @@ import AppUI
 import RealtimeKit
 
 // MARK: - Catching (one tap) and batting (aim, hold and let go)
+//
+// Drawn with the control kit (`SpoonBallKit`, CONTROLS-DESIGN.md): the sticks are the kit's stick face, the
+// actions its round buttons. The touch surfaces are the same as before (each half of the screen, or the whole of
+// it), so what a touch sends, and when, is unchanged; the kit's pieces here only draw.
 
 /// A full-screen layer (below the top HUD band) that acts the moment a thumb goes down anywhere on it: a catch
-/// is timed by the touch itself, and a child never has to find a small button.
+/// is timed by the touch itself, and a child never has to find a small button. `down` follows the thumb, for the
+/// button's pressed look.
 private struct TapAnywhere: View {
+    @Binding var down: Bool
     let action: () -> Void
-    @State private var down = false
 
     var body: some View {
         Rectangle()
@@ -29,44 +34,15 @@ private struct TapAnywhere: View {
     }
 }
 
-/// The big round action in the bottom-right corner (the main-action size): painted in my team's deep colour with
-/// a white (or ink) symbol and word while a touch counts, a quiet oat disc when it doesn't. It only draws; the
-/// touch layer under it takes the touch.
-private struct ActionDisc: View {
-    let title: String
-    let symbol: String
-    let tint: HexColor
-    let isLive: Bool
-    /// Bumps on every tap (a bounce).
-    let taps: Int
-
-    var body: some View {
-        VStack(spacing: AppTheme.Spacing.xxs) {
-            Image(systemName: symbol)
-                .font(.system(size: 32, weight: .bold))
-                .symbolEffect(.bounce, value: taps)
-            Text(title)
-                .font(.headline.weight(.bold))
-                .fontDesign(.rounded)
-        }
-        .foregroundStyle(isLive ? DesignTokens.label(on: tint).color : AppTheme.Ink.secondary)
-        .frame(width: AppTheme.HUD.mainActionSize, height: AppTheme.HUD.mainActionSize)
-        .hudSolid(in: Circle(), tint: isLive ? tint.color : AppTheme.Surface.oat)
-        .scaleEffect(isLive ? 1 : 0.92)
-        .animation(AppTheme.Motion.state, value: isLive)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 /// Batting, two thumbs. The left half is the aim stick (`SpoonBallAimStick`): a floating stick that appears where
 /// the left thumb lands and moves the spoon ring on the zone in the 3D view the way it is pushed, as fast as it is
-/// pushed; let go, the ring stays where it is. At rest the stick is drawn faintly bottom-left, where the thumb
-/// usually lands (`RestingAimStick`, in `SpoonBallLayout.aimPad`), with the "Push to aim" label over it while I am
-/// learning. Bottom-right is the Swing disc: the thumb going down starts loading the swing (the meter round the disc
-/// fills, and the spoon ring shrinks as the power grows), and the thumb lifting swings, timed by the release, with
-/// the power loaded so far. A quick tap still swings, lightly, with the biggest ring. The controls stay up through
-/// a ball, strike or foul call, so nothing comes and goes between pitches. Places and sizes: `SpoonBallLayout`.
+/// pushed; let go, the ring stays where it is. At rest the kit's stick face is drawn bottom-left, where the thumb
+/// usually lands (`RestingAimStick`, in `SpoonBallLayout.aimPad`), with the kit's "Aim" hint over it while I am
+/// learning. Bottom-right is the kit's Swing button (`SwingButton`): the thumb going down anywhere on the right
+/// half starts loading the swing (the ring round the button fills, and the spoon ring shrinks as the power grows),
+/// and the thumb lifting swings, timed by the release, with the power loaded so far. A quick tap still swings,
+/// lightly, with the biggest ring. The controls stay up through a ball, strike or foul call, so nothing comes and
+/// goes between pitches. Places and sizes: `SpoonBallLayout`; nothing is drawn over the zone or the pitch's path.
 struct BattingControls: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -78,7 +54,6 @@ struct BattingControls: View {
     /// VoiceOver: swing now at half power, with no hold.
     let onAccessibleSwing: () -> Void
     @State private var pressed = false
-    @State private var swings = 0
     /// Where the left thumb landed on the stick's half and where it is now (points in that half), while it is down.
     @State private var stickOrigin: CGPoint?
     @State private var stickPoint: CGPoint?
@@ -93,17 +68,12 @@ struct BattingControls: View {
         }
         .overlay(alignment: .bottomLeading) {
             VStack(alignment: .leading, spacing: SpoonBallLayout.padLabelGap) {
-                if client.showsAimHint {
-                    Text("Push to aim")
-                        .textRole(.hudCaption)
-                        .foregroundStyle(AppTheme.Ink.primary)
-                        .lineLimit(1)
-                        .padding(.horizontal, AppTheme.Spacing.s)
-                        .frame(height: SpoonBallLayout.padLabelSize.height)
-                        .hudSolid()
-                        .transition(.opacity)
-                        .accessibilityHidden(true)
-                }
+                SpoonBallKit.HintPill(text: "Aim", systemImage: "scope", tint: tint.color)
+                    .frame(height: SpoonBallLayout.padLabelSize.height)
+                    .frame(maxWidth: SpoonBallLayout.padLabelSize.width, alignment: .leading)
+                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    .opacity(client.showsAimHint ? 1 : 0)
+                    .accessibilityHidden(true)
                 RestingAimStick(client: client, clock: clock, tint: tint, hidden: stickOrigin != nil)
                     .frame(width: SpoonBallLayout.padSide, height: SpoonBallLayout.padSide)
             }
@@ -115,9 +85,11 @@ struct BattingControls: View {
             .allowsHitTesting(false)
         }
         .overlay(alignment: .bottomTrailing) {
-            SwingDisc(client: client, clock: clock, tint: tint, swings: swings)
+            SwingButton(client: client, clock: clock, tint: tint)
+                .frame(width: SpoonBallLayout.discSize, height: SpoonBallLayout.discSize)
                 .padding(SpoonBallLayout.discMargin)
                 .spoonBallThumbReach(.bottomTrailing)
+                .allowsHitTesting(false)
         }
         .defersSystemGestures(on: .bottom)
         // The load ended without the thumb's release reaching us (the pitch went by, a cancelled touch): the next
@@ -156,7 +128,6 @@ struct BattingControls: View {
                     .onEnded { _ in
                         guard pressed else { return }
                         pressed = false
-                        swings += 1
                         onRelease()
                     }
             )
@@ -207,25 +178,18 @@ struct BattingControls: View {
             .accessibilityAction(named: Text("Back to the middle")) { client.setAim(.zero) }
     }
 
-    /// The stick under the thumb: its ring where the thumb landed and the knob under the thumb (never past the
-    /// ring), as the fielding stick draws it.
+    /// The stick under the thumb: the kit's stick face where the thumb landed, its knob leaning toward the thumb
+    /// (the push is `SpoonBallAimStick`'s maths; the face only draws it).
     @ViewBuilder private var stickDrawing: some View {
         if let origin = stickOrigin, let point = stickPoint {
             let radius = CGFloat(SpoonBallAimStick.radius)
             let knob = SpoonBallAimStick.knob(from: Vec2(origin), to: Vec2(point))
-            ZStack {
-                Circle()
-                    .fill(AppTheme.Surface.oat.opacity(0.35))
-                    .overlay(Circle().strokeBorder(AppTheme.Surface.oat.opacity(0.9), lineWidth: 3))
-                    .frame(width: radius * 2, height: radius * 2)
-                    .position(origin)
-                Circle()
-                    .fill(tint.color)
-                    .overlay(Circle().strokeBorder(AppTheme.Surface.oat, lineWidth: 2))
-                    .frame(width: SpoonBallAimStick.knobSize, height: SpoonBallAimStick.knobSize)
-                    .position(knob.cgPoint)
-            }
-            .allowsHitTesting(false)
+            SpoonBallKit.ThumbStickFace(value: CGPoint(x: (CGFloat(knob.x) - origin.x) / radius,
+                                                       y: (CGFloat(knob.y) - origin.y) / radius),
+                                        isActive: true, tint: tint.color, diameter: SpoonBallLayout.padSide)
+                .position(origin)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -237,10 +201,10 @@ struct BattingControls: View {
     }
 }
 
-/// The aim stick at rest, drawn faintly where the left thumb usually lands (`SpoonBallLayout.aimPad`): its ring and
-/// its knob, so there is plainly a stick to push. While the first-pitch teaching ghost slides the ring, a chalk
-/// fingertip pushes the knob the way the ring is going (`SpoonBallAimStick.ghostPush`). Hidden while a thumb is on
-/// the stick (it is drawn under the thumb then). Drawn only: touches pass through to the stick's half.
+/// The aim stick at rest, where the left thumb usually lands (`SpoonBallLayout.aimPad`): the kit's stick face, cream
+/// and quiet, so there is plainly a stick to push. While the first-pitch teaching ghost slides the ring, the knob
+/// leans the way the ring is going (`SpoonBallAimStick.ghostPush`) under a chalk fingertip. Hidden while a thumb
+/// is on the stick (it is drawn under the thumb then). Drawn only: touches pass through to the stick's half.
 private struct RestingAimStick: View {
     let client: BaseballClient
     let clock: SystemClock
@@ -254,32 +218,22 @@ private struct RestingAimStick: View {
             let t = client.ghostTime(at: clock.now())
             let sliding = t.map { $0 < SpoonBallAimDemo.ghostAimSeconds } ?? false
             let push = t.map { SpoonBallAimStick.ghostPush(at: $0) } ?? .zero
-            GeometryReader { geo in
-                let side = min(geo.size.width, geo.size.height)
-                let radius = side / 2
-                let knob = CGPoint(x: radius + CGFloat(push.x) * radius, y: radius - CGFloat(push.y) * radius)
-                let knobSize = SpoonBallAimStick.knobSize
-                ZStack {
+            // The ghost's push is +y up; the face's value is +y down.
+            let value = CGPoint(x: CGFloat(push.x), y: -CGFloat(push.y))
+            let side = SpoonBallLayout.padSide
+            let travel = SpoonBallKit.ThumbStickFace.travel(side)
+            ZStack {
+                SpoonBallKit.ThumbStickFace(value: value, isActive: sliding, tint: tint.color, diameter: side)
+                if sliding {
+                    // The teaching ghost's fingertip on the knob.
                     Circle()
-                        .fill(AppTheme.Surface.oat.opacity(0.25))
-                        .overlay(Circle().strokeBorder(AppTheme.Surface.oat.opacity(0.7), lineWidth: 3))
-                        .frame(width: side, height: side)
-                        .position(x: radius, y: radius)
-                    Circle()
-                        .fill(tint.color.opacity(0.7))
-                        .overlay(Circle().strokeBorder(AppTheme.Surface.oat.opacity(0.9), lineWidth: 2))
-                        .frame(width: knobSize, height: knobSize)
-                        .position(knob)
-                    if sliding {
-                        // The teaching ghost's fingertip on the knob.
-                        Circle()
-                            .fill(KitchenPalette.chalk.color.opacity(0.5))
-                            .overlay(Circle().strokeBorder(AppTheme.Ink.primary.opacity(0.5), lineWidth: 1.5))
-                            .frame(width: 28, height: 28)
-                            .position(knob)
-                    }
+                        .fill(KitchenPalette.chalk.color.opacity(0.5))
+                        .overlay(Circle().strokeBorder(AppTheme.Ink.primary.opacity(0.5), lineWidth: 1.5))
+                        .frame(width: 28, height: 28)
+                        .offset(x: value.x * travel, y: value.y * travel)
                 }
             }
+            .frame(width: side, height: side)
         }
         .opacity(hidden ? 0 : 1)
         .animation(AppTheme.Motion.state, value: hidden)
@@ -288,22 +242,18 @@ private struct RestingAimStick: View {
     }
 }
 
-/// The Swing disc with its power meter: a track round the disc's edge that is always there while I bat, with
-/// three chalk ticks (a tap, half power, full power), and a butter fill that sweeps round from the top while the
-/// thumb is down (full after `Baseball.swingChargeSeconds`), with an ink edge on its leading end so it never rests
-/// on colour alone. On release the fill holds for 0.4 s at the power swung, then drains. It redraws per frame only
-/// while a swing is loading, just after one, or during the first-pitch ghost hold.
-private struct SwingDisc: View {
+/// The Swing button: the kit's primary action button in my team's colour, the whole Swing disc
+/// (`SpoonBallLayout.swingDisc`, 108 across), with the kit's timing ring just inside its edge as the power meter
+/// (`SpoonBallSwingMeter`: ink ticks at a tap, half and full power, the ring filling clockwise from the top while
+/// the thumb is down, then holding at the power swung and draining). The ring's track runs only as far round as
+/// the meter sweeps, so full power reads full. Inside the edge, so nothing reaches past the disc (the call slot is
+/// just above it). "Let go" while loading; an oat disc when a swing can't be made. It redraws per frame only while
+/// a swing is loading, just after one, or during the first-pitch ghost hold (which shows a ghost press and swells
+/// it a little). Drawn only: the right half takes the touch.
+private struct SwingButton: View {
     let client: BaseballClient
     let clock: SystemClock
     let tint: HexColor
-    let swings: Int
-
-    /// How much of the circle the meter sweeps at full power (so the full tick is not the tap tick).
-    static let sweep = 0.86
-    /// Seconds the fill holds at the power swung, and then takes to drain.
-    static let freeze = 0.4
-    static let drain = 0.2
 
     var body: some View {
         let loading = client.chargeStart != nil
@@ -311,86 +261,45 @@ private struct SwingDisc: View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: !(loading || ghost || client.mySwing != nil))) { _ in
             let now = clock.now()
             let ghostFill = client.ghostTime(at: now).flatMap { SpoonBallAimDemo.ghostHold(at: $0) }
-            let fill = ghostFill ?? Self.fill(client: client, now: now)
-            ActionDisc(title: loading ? "Let go" : "Swing", symbol: "hand.tap.fill", tint: tint,
-                       isLive: client.canSwing || loading, taps: swings)
-                .overlay {
-                    Canvas { ctx, size in
-                        Self.drawMeter(&ctx, size: size, fill: fill)
-                    }
-                    .allowsHitTesting(false)
-                }
+            let fill = ghostFill ?? SpoonBallSwingMeter.fill(loading: client.chargePower(at: now),
+                                                             swung: client.mySwing?.power, swungAt: client.mySwingAt,
+                                                             now: now)
+            SpoonBallKit.ActionButton(loading ? "Let go" : "Swing", systemImage: "hand.tap.fill", tint: tint.color,
+                                      size: SpoonBallLayout.discSize, progress: SpoonBallSwingMeter.progress(fill),
+                                      marks: SpoonBallSwingMeter.marks, ringSpan: SpoonBallSwingMeter.sweep,
+                                      ringInside: true, showsPressed: loading || ghostFill != nil,
+                                      onPress: {}, onRelease: {})
+                .disabled(!(client.canSwing || loading))
                 .scaleEffect(1 + 0.1 * CGFloat(ghostFill ?? 0))
         }
         .accessibilityHidden(true)
     }
-
-    /// The meter's fill, 0 (a tap) ... 1 (full power): the load so far, or the power just swung (held, then
-    /// draining).
-    private static func fill(client: BaseballClient, now: Double) -> Double {
-        func share(_ power: Double) -> Double {
-            min(max((power - Baseball.minimumSwingPower) / (1 - Baseball.minimumSwingPower), 0), 1)
-        }
-        if let power = client.chargePower(at: now) { return share(power) }
-        if let swing = client.mySwing, let at = client.mySwingAt {
-            let age = now - at
-            if age < freeze { return share(swing.power) }
-            return share(swing.power) * max(0, 1 - (age - freeze) / drain)
-        }
-        return 0
-    }
-
-    private static func drawMeter(_ ctx: inout GraphicsContext, size: CGSize, fill: Double) {
-        let centre = CGPoint(x: size.width / 2, y: size.height / 2)
-        let radius = min(size.width, size.height) / 2 - 6
-        func angle(_ share: Double) -> Angle { .degrees(-90 + 360 * sweep * share) }
-        func spot(_ share: Double, _ r: CGFloat) -> CGPoint {
-            let a = angle(share).radians
-            return CGPoint(x: centre.x + r * CGFloat(cos(a)), y: centre.y + r * CGFloat(sin(a)))
-        }
-        var track = Path()
-        track.addArc(center: centre, radius: radius, startAngle: angle(0), endAngle: angle(1), clockwise: false)
-        ctx.stroke(track, with: .color(KitchenPalette.rubber.color.opacity(0.25)), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-        if fill > 0.005 {
-            var arc = Path()
-            arc.addArc(center: centre, radius: radius, startAngle: angle(0), endAngle: angle(fill), clockwise: false)
-            ctx.stroke(arc, with: .color(AppTheme.Accent.butter), style: StrokeStyle(lineWidth: 8, lineCap: .round))
-            // The leading end: an ink hairline round the cap.
-            let end = spot(fill, radius)
-            ctx.stroke(Path(ellipseIn: CGRect(x: end.x - 4, y: end.y - 4, width: 8, height: 8)),
-                       with: .color(AppTheme.Ink.primary.opacity(0.8)), lineWidth: 1)
-        }
-        // Ticks: a tap, half power and full power.
-        let half = (Baseball.mediumSwingPower - Baseball.minimumSwingPower) / (1 - Baseball.minimumSwingPower)
-        for share in [0, half, 1] {
-            var tick = Path()
-            tick.move(to: spot(share, radius - 4))
-            tick.addLine(to: spot(share, radius + 4))
-            ctx.stroke(tick, with: .color(KitchenPalette.chalk.color), style: StrokeStyle(lineWidth: 2, lineCap: .round))
-        }
-    }
 }
 
-/// Fielding: while a fielding chance is open, tap anywhere as the ring closes on the glove spot.
+/// Fielding without steering: while a fielding chance is open, tap anywhere as the ring closes on the glove spot.
+/// The kit's Catch button sits under the right thumb to say so (lit while a catch can be made, pressed while a thumb
+/// is down); the whole screen below the top band takes the tap.
 struct FieldingControls: View {
     let client: BaseballClient
     let tint: HexColor
     let onCatch: () -> Void
-    @State private var taps = 0
+    @State private var down = false
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            TapAnywhere {
-                taps += 1
-                onCatch()
-            }
-            .accessibilityElement()
-            .accessibilityLabel(Text("Catch"))
-            .accessibilityHint(Text("Tap when the closing ring meets the ring at the fielder"))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { onCatch() }
-            ActionDisc(title: "Catch", symbol: "hand.raised.fill", tint: tint, isLive: client.canField, taps: taps)
-                .padding(AppTheme.Spacing.m)
+            TapAnywhere(down: $down) { onCatch() }
+                .accessibilityElement()
+                .accessibilityLabel(Text("Catch"))
+                .accessibilityHint(Text("Tap when the closing ring meets the ring at the fielder"))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { onCatch() }
+            SpoonBallKit.ActionButton("Catch", systemImage: "hand.raised.fill", tint: tint.color,
+                                      size: SpoonBallActionLayout.primarySide, showsPressed: down, action: {})
+                .disabled(!client.canField)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .padding(.trailing, SpoonBallActionLayout.margin)
+                .padding(.bottom, SpoonBallActionLayout.margin)
                 .spoonBallThumbReach(.bottomTrailing)
         }
         .defersSystemGestures(on: .bottom)
@@ -398,14 +307,21 @@ struct FieldingControls: View {
 }
 
 /// Running the fielder on the stick (the chance is mine to run, `BaseballClient.steersChance`). Left half: a
-/// floating stick that appears where the thumb lands (`SpoonBallStick`); the fielder runs the way it is pushed, as
-/// seen on screen (up is away from the camera). Right half: Catch, timed as the ball arrives (a ring closes onto the
-/// Catch disc and it lights while a press is in time, `BaseballClient.catchCue`, on both levels), with the Dive disc
-/// beside it (it dives the way the stick points, or at the ball). The top HUD band stays clear.
+/// floating stick that appears where the thumb lands (`SpoonBallStick`), drawn as the kit's stick face; the fielder
+/// runs the way it is pushed, as seen on screen (up is away from the camera). Right half: Catch, timed as the ball
+/// arrives: the kit's Catch button with its timing ring running round to the top as the ball comes in, the catch
+/// window in gold (`SpoonBallCatchRing`), the button lit while a press is in time (`BaseballClient.catchCue`, on
+/// both levels). The kit's Dive button sits beside it (it dives the way the stick points, or at the ball), painted
+/// butter when the run is coming up just short. While no thumb is on the stick, a small faint stick face rests just
+/// right of the bottom-left column, under everything the camera follows, so there is plainly a stick to drag, with
+/// "Drag to run" beside it for my first chances in a game (`SpoonBallStickCue`). Places: `SpoonBallActionLayout`.
+/// The top HUD band stays clear.
 struct StickFieldingControls: View {
     let client: BaseballClient
     let clock: SystemClock
     let tint: HexColor
+    /// "Drag to run" beside the stick at rest (my first chances in a game).
+    var showsDragWords: Bool = false
     /// Sends what a touch came to (a steering mark, the catch or the dive).
     let onAction: (Baseball.Action) -> Void
     /// VoiceOver: the catch as a plain tap (the fielder runs there by itself).
@@ -415,10 +331,10 @@ struct StickFieldingControls: View {
     @State private var stickPoint: CGPoint?
     @State private var catchDown = false
     @State private var diveDown = false
-    @State private var catchTaps = 0
-    @State private var diveTaps = 0
     /// VoiceOver keeps the fielder running to the ball by themselves (the stick never opens the run).
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+
+    typealias L = SpoonBallActionLayout
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -427,25 +343,28 @@ struct StickFieldingControls: View {
                 catchZone
             }
             .padding(.top, GameChrome.landscapeCorner.height + AppTheme.Spacing.l)
-            // The discs say what the right thumb does now; only Dive takes a touch of its own (Catch is the whole
+            // The buttons say what the right thumb does now; only Dive takes a touch of its own (Catch is the whole
             // right half under it).
             TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
                 let now = clock.now()
                 let cue = client.catchCue(at: now)
                 let band = client.chaseBandIsOpen(at: now)
                 let urgent = client.showsDive(at: now)
-                HStack(alignment: .bottom, spacing: AppTheme.Spacing.s) {
-                    diveDisc(live: band, urgent: urgent)
-                    catchDisc(cue: cue)
+                HStack(alignment: .bottom, spacing: L.pairGap) {
+                    diveButton(live: band, urgent: urgent)
+                        .padding(.bottom, L.secondaryLift)
+                    catchButton(cue: cue)
                 }
                 // A light tick as the window opens: press now.
                 .sensoryFeedback(trigger: cue?.live ?? false) { _, live in
                     live ? SensoryFeedback.impact(weight: .light, intensity: 0.8) : nil
                 }
             }
-            .padding(AppTheme.Spacing.m)
+            .padding(.trailing, L.margin)
+            .padding(.bottom, L.margin)
             .spoonBallThumbReach(.bottomTrailing)
         }
+        .overlay { stickAtRest }
         .defersSystemGestures(on: .bottom)
         .onAppear {
             // The run is the stick's from now (on Pro the fielder stands until it is pushed); paused, the open
@@ -486,25 +405,50 @@ struct StickFieldingControls: View {
             .accessibilityHidden(true)
     }
 
-    /// The stick under the thumb: its ring where the thumb landed and the knob under the thumb (never past the ring).
+    /// The stick under the thumb: the kit's stick face where the thumb landed, as big as the stick's reach
+    /// (`SpoonBallStick.radius`), its knob leaning toward the thumb. The push is `SpoonBallStick`'s maths; the
+    /// face only draws it.
     @ViewBuilder private var stickDrawing: some View {
         if let origin = stickOrigin, let point = stickPoint {
             let radius = CGFloat(SpoonBallStick.radius)
             let knob = SpoonBallStick.knob(from: Vec2(origin), to: Vec2(point))
-            ZStack {
-                Circle()
-                    .fill(AppTheme.Surface.oat.opacity(0.35))
-                    .overlay(Circle().strokeBorder(AppTheme.Surface.oat.opacity(0.9), lineWidth: 3))
-                    .frame(width: radius * 2, height: radius * 2)
-                    .position(origin)
-                Circle()
-                    .fill(tint.color)
-                    .overlay(Circle().strokeBorder(AppTheme.Surface.oat, lineWidth: 2))
-                    .frame(width: 46, height: 46)
-                    .position(knob.cgPoint)
-            }
-            .allowsHitTesting(false)
+            SpoonBallKit.ThumbStickFace(value: CGPoint(x: (CGFloat(knob.x) - origin.x) / radius,
+                                                       y: (CGFloat(knob.y) - origin.y) / radius),
+                                        isActive: true, tint: tint.color, diameter: radius * 2)
+                .position(origin)
+                .allowsHitTesting(false)
         }
+    }
+
+    /// The stick at rest (`SpoonBallActionLayout.stickRest`, `stickWords`): a faint stick face, and the words for
+    /// my first chances. Hidden while a thumb is on the stick (it is drawn under the thumb then). Drawn only.
+    private var stickAtRest: some View {
+        GeometryReader { geo in
+            let insets = geo.safeAreaInsets
+            let full = CGSize(width: geo.size.width + insets.leading + insets.trailing,
+                              height: geo.size.height + insets.top + insets.bottom)
+            let reachX = CGFloat(ThumbReach.sideInset(width: Double(geo.size.width), height: Double(geo.size.height)))
+            let reachY = CGFloat(ThumbReach.bottomInset(width: Double(geo.size.width), height: Double(geo.size.height)))
+            let l = L(size: full, leading: insets.leading + reachX, trailing: insets.trailing + reachX,
+                      bottom: insets.bottom + reachY)
+            let rest = l.stickRest, words = l.stickWords
+            ZStack(alignment: .topLeading) {
+                SpoonBallKit.ThumbStickFace(value: .zero, isActive: false, tint: tint.color, diameter: rest.width)
+                    .opacity(0.6)
+                    .position(x: rest.midX - insets.leading, y: rest.midY - insets.top)
+                if showsDragWords {
+                    SpoonBallKit.HintPill(text: "Drag to run", systemImage: "hand.draw.fill", tint: tint.color)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                        .frame(width: words.width, height: words.height, alignment: .leading)
+                        .position(x: words.midX - insets.leading, y: words.midY - insets.top)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .opacity(stickOrigin == nil ? 1 : 0)
+        .animation(AppTheme.Motion.state, value: stickOrigin == nil)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// The right half: Catch, the moment the thumb goes down.
@@ -518,7 +462,6 @@ struct StickFieldingControls: View {
                         guard !catchDown else { return }
                         catchDown = true
                         guard !clock.isPaused else { return }
-                        catchTaps += 1
                         send(client.catchPress(at: clock.now()))
                     }
                     .onEnded { _ in catchDown = false }
@@ -530,39 +473,29 @@ struct StickFieldingControls: View {
             .accessibilityAction { onAccessibleCatch() }
     }
 
-    /// The Catch disc with its timing ring: closing onto the disc as the ball comes in, a butter band round it as
-    /// wide as the window, the disc lit while a press is in time.
-    private func catchDisc(cue: Baseball.CatchCue?) -> some View {
-        let size = AppTheme.HUD.mainActionSize
-        let closing = CGFloat(cue?.closing ?? 1)
-        let live = cue?.live ?? false
-        return ActionDisc(title: "Catch", symbol: "hand.raised.fill", tint: tint, isLive: live, taps: catchTaps)
-            .overlay {
-                if let cue {
-                    ZStack {
-                        Circle()
-                            .strokeBorder(AppTheme.Accent.butter.opacity(0.45),
-                                          lineWidth: max(4, size * CGFloat(cue.window) * 0.6))
-                            .frame(width: size + 16, height: size + 16)
-                        Circle()
-                            .strokeBorder(live ? AppTheme.Accent.butter : AppTheme.Surface.oat, lineWidth: 4)
-                            .frame(width: size + 16 + closing * size * 0.9, height: size + 16 + closing * size * 0.9)
-                            .opacity(cue.closing >= 1 ? 0 : 1)
-                    }
-                    .allowsHitTesting(false)
-                }
-            }
+    /// The Catch button with its timing ring (`SpoonBallCatchRing`): it runs round to the top as the ball comes in,
+    /// with the window in gold; the button is lit while a press is in time. Drawn only.
+    private func catchButton(cue: Baseball.CatchCue?) -> some View {
+        let ring = cue.map(SpoonBallCatchRing.ring)
+        return SpoonBallKit.ActionButton("Catch", systemImage: "hand.raised.fill", tint: tint.color,
+                                         size: L.primarySide, progress: ring?.progress, window: ring?.window,
+                                         showsPressed: catchDown, action: {})
+            .disabled(!(cue?.live ?? false))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
-    /// The Dive disc: live once the catch band is open, painted bright when the run is coming up just short.
-    /// Drawn at four fifths of the Catch disc and laid out at that size too, so its touch circle is exactly the
-    /// disc drawn (and never reaches over the Catch half beside it).
-    private func diveDisc(live: Bool, urgent: Bool) -> some View {
-        let size = AppTheme.HUD.mainActionSize * 0.8
-        return ActionDisc(title: "Dive", symbol: "figure.fall",
-                          tint: urgent ? DesignTokens.Accent.butter.light : tint, isLive: live, taps: diveTaps)
-            .scaleEffect(0.8)
-            .frame(width: size, height: size)
+    /// The Dive button: lit once the catch band is open, painted butter when the run is coming up just short. Its
+    /// touch circle is exactly the disc drawn (and never reaches over the Catch half beside it); a dive goes the
+    /// moment the thumb comes down, as Catch does.
+    private func diveButton(live: Bool, urgent: Bool) -> some View {
+        SpoonBallKit.ActionButton("Dive", systemImage: "figure.fall", emphasis: urgent ? .primary : .secondary,
+                                  tint: urgent ? SpoonBallKit.Palette.best : tint.color, size: L.secondarySide,
+                                  showsPressed: diveDown, action: {})
+            .disabled(!live)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .frame(width: L.secondarySide, height: L.secondarySide)
             .overlay {
                 Circle()
                     .fill(.clear)
@@ -586,7 +519,6 @@ struct StickFieldingControls: View {
 
     private func dive() {
         guard !clock.isPaused else { return }
-        diveTaps += 1
         send(client.divePress(at: clock.now()))
     }
 
