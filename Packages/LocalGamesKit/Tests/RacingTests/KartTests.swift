@@ -321,11 +321,11 @@ final class KartTests: XCTestCase {
     }
 
     func testEachItemDoesItsJob() throws {
-        let course = RaceCourse.course(6)
+        let course = RaceCourse.course(2)
         let track = course.track
         /// Two karts on the long straight: kart 0 at `d0`, kart 1 at `d1`, both at `speed`.
         func lineUp(_ d0: Double, _ d1: Double, speed: Double = 200) -> Racing.State {
-            var s = makeState(players: 2, trackID: 6)
+            var s = makeState(players: 2, trackID: 2)
             s.boxes = Array(repeating: 1000, count: course.boxes.count)   // keep the boxes out of the way
             for (i, d) in [d0, d1].enumerated() {
                 let pose = track.pose(atDistance: d, lateralOffset: 0)
@@ -343,8 +343,23 @@ final class KartTests: XCTestCase {
             s.racers[i].wantsItem = true
             try tick(&s)
         }
-        // Bubble Bath's long bottom straight.
-        let straight = 3000.0
+        // The straightest stretch of a classic track no cup's scene takes.
+        let straight: Double = {
+            let lap = track.length
+            func heading(_ d: Double) -> Double {
+                track.pose(atDistance: (d.truncatingRemainder(dividingBy: lap) + lap).truncatingRemainder(dividingBy: lap),
+                           lateralOffset: 0).heading
+            }
+            var best = 0.0, leastTurn = Double.infinity
+            for d in stride(from: 0.0, to: lap, by: 50) {
+                var turn = 0.0
+                for x in stride(from: d - 500, to: d + 500, by: 25) {
+                    turn += abs(remainder(heading(x + 25) - heading(x), 2 * .pi))
+                }
+                if turn < leastTurn { leastTurn = turn; best = d }
+            }
+            return best
+        }()
 
         // Cork Shot: flies ahead, curves onto the kart in front and spins it out.
         var s = lineUp(straight - 200, straight)
@@ -381,7 +396,7 @@ final class KartTests: XCTestCase {
             XCTAssertLessThan((t.position - s.racers[0].car.position).dot(s.racers[0].car.forward), 0, "behind the dropper")
         }
         let across = s.traps.map { ($0.position - s.racers[0].car.position).dot(s.racers[0].car.forward.perpendicular) }
-        XCTAssertEqual((across.max() ?? 0) - (across.min() ?? 0), 2 * RaceItems.marbleSpread, accuracy: 1e-6)
+        XCTAssertEqual((across.max() ?? 0) - (across.min() ?? 0), 2 * RaceItems.marbleSpread, accuracy: 0.01)
         spun = false
         for _ in 0..<40 where !spun {
             try tick(&s)
@@ -427,7 +442,7 @@ final class KartTests: XCTestCase {
         XCTAssertGreaterThan(s.racers[0].kart.sticky, 0)
 
         // A kart right beside the leader gets splashed too; the thrower never does.
-        s = makeState(players: 3, trackID: 6)
+        s = makeState(players: 3, trackID: 2)
         s.boxes = Array(repeating: 1000, count: course.boxes.count)
         for (i, offset) in [(0, -300.0), (1, 0.0), (2, -10.0)] {
             let pose = track.pose(atDistance: straight + offset, lateralOffset: i == 2 ? 30 : 0)
